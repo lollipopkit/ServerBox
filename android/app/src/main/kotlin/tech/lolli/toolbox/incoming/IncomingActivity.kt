@@ -43,7 +43,8 @@ internal object IncomingIntentPolicy {
         Intent.ACTION_PROCESS_TEXT ->
             extraProcessText?.takeIf { it.isNotBlank() }?.let { Result.Text(it) } ?: Result.Empty
         Intent.ACTION_SEND -> {
-            if (extraStreams.isEmpty() && !extraText.isNullOrBlank()) {
+            val hasGrantedClipFiles = hasReadGrantFlag && (clipUris.isNotEmpty() || clipOverflow)
+            if (extraStreams.isEmpty() && !hasGrantedClipFiles && !extraText.isNullOrBlank()) {
                 Result.Text(extraText)
             } else {
                 extractGrantedFiles(hasReadGrantFlag, extraStreams, clipUris, clipOverflow, clipItemCount, maxUris)

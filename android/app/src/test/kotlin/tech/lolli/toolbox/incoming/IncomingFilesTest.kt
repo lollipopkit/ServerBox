@@ -233,6 +233,50 @@ class IncomingFilesTest {
         } catch (_: IOException) {
         }
 
+        try {
+            IncomingFiles.copyBounded(
+                src = ByteArrayInputStream(ByteArray(8)),
+                dst = ByteArrayOutputStream(),
+                usableSpace = { 5L },
+                totalCopied = LongArray(1),
+                marginBytes = 10L,
+                spaceCheckInterval = 4L,
+            )
+            fail("Expected out of space IOException")
+        } catch (_: IOException) {
+        }
+
+        // Stop polling once declaredLength is reached so the next read observes EOF immediately.
+        var pollCalls = 0
+        val declaredOut = ByteArrayOutputStream()
+        var firstRead = true
+        val exactStream = object : InputStream() {
+            override fun read(): Int = -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                return if (firstRead) {
+                    firstRead = false
+                    b[off] = 1
+                    b[off + 1] = 2
+                    2
+                } else {
+                    -1
+                }
+            }
+        }
+        IncomingFiles.copyBounded(
+            src = exactStream,
+            dst = declaredOut,
+            usableSpace = { 100L },
+            totalCopied = LongArray(1),
+            awaitInput = {
+                pollCalls++
+                true
+            },
+            declaredLength = 2L,
+        )
+        assertEquals(1, pollCalls)
+        assertEquals(2, declaredOut.size())
+
         var cancelled = false
         try {
             IncomingFiles.copyBounded(
@@ -361,11 +405,11 @@ class IncomingFilesTest {
         tracker.onDragStarted()
         val dropGen1 = tracker.onDropAccepted()
         assertFalse(tracker.onDragEnded(eventResult = true))
-        assertTrue(tracker.shouldEmitExitFor(dropGen1))
+        assertTrue(tracker.isCurrent(dropGen1))
 
-        // Starting a newer drag invalidates late exits from the previous drop.
+        // Starting a newer drag invalidates late delivery and exits from the previous drop.
         tracker.onDragStarted()
-        assertFalse(tracker.shouldEmitExitFor(dropGen1))
+        assertFalse(tracker.isCurrent(dropGen1))
         tracker.onDropAccepted()
         assertTrue(tracker.onDragEnded(eventResult = false))
     }
@@ -396,16 +440,29 @@ class IncomingFilesTest {
             ),
         )
 
-        // ACTION_SEND with EXTRA_TEXT and no EXTRA_STREAM prefers text over clipData.
+        // ACTION_SEND with EXTRA_TEXT and ungranted clipData prefers text.
         assertEquals(
             IncomingIntentPolicy.Result.Text("hello"),
             IncomingIntentPolicy.extract(
                 action = Intent.ACTION_SEND,
-                hasReadGrantFlag = true,
+                hasReadGrantFlag = false,
                 extraProcessText = null,
                 extraText = "hello",
                 extraStreams = emptyList(),
                 clipUris = listOf("content://other/thumb"),
+            ),
+        )
+
+        // ACTION_SEND with EXTRA_TEXT and granted clipData preserves the attached file.
+        assertEquals(
+            IncomingIntentPolicy.Result.Files(listOf("content://other/photo")),
+            IncomingIntentPolicy.extract(
+                action = Intent.ACTION_SEND,
+                hasReadGrantFlag = true,
+                extraProcessText = null,
+                extraText = "caption",
+                extraStreams = emptyList(),
+                clipUris = listOf("content://other/photo"),
             ),
         )
 

@@ -19,13 +19,16 @@ import java.io.File
 import java.io.FileDescriptor
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.FutureTask
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 
 /**
@@ -161,12 +164,38 @@ object IncomingFiles {
         val handle = CopyHandle(isCancelled)
         val started = AtomicBoolean(false)
         val completed = AtomicBoolean(false)
-        val workerRef = java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<*>?>()
+        val watchdogRef = AtomicReference<ScheduledFuture<*>?>()
+        val task = FutureTask<Unit> {
+            if (!started.compareAndSet(false, true)) return@FutureTask
+            val result = try {
+                onBeforeCopy()
+                Result.success(
+                    copyWithHandle(
+                        context = context,
+                        uris = uris,
+                        handle = handle,
+                        maxDurationMs = maxDurationMs,
+                    ),
+                )
+            } catch (e: Exception) {
+                Result.failure(e)
+            } finally {
+                onFinally()
+            }
+            watchdogRef.get()?.cancel(false)
+            if (completed.compareAndSet(false, true)) {
+                onComplete(result)
+            } else {
+                result.getOrNull()?.let { deleteTree(it.dir) }
+            }
+        }
+        executor.execute(task)
         val watchdogFuture = watchdogExecutor.schedule(
             {
                 if (completed.compareAndSet(false, true)) {
                     handle.cancel(isTimeout = true)
-                    workerRef.get()?.cancel(true)
+                    task.cancel(true)
+                    executor.remove(task)
                     // If the task never left the queue, run cleanup here; otherwise its finally runs it.
                     if (started.compareAndSet(false, true)) {
                         onFinally()
@@ -177,37 +206,9 @@ object IncomingFiles {
             maxDurationMs,
             TimeUnit.MILLISECONDS,
         )
-        try {
-            val future = executor.submit {
-                if (!started.compareAndSet(false, true)) return@submit
-                val result = try {
-                    onBeforeCopy()
-                    Result.success(
-                        copyWithHandle(
-                            context = context,
-                            uris = uris,
-                            handle = handle,
-                            maxDurationMs = maxDurationMs,
-                        ),
-                    )
-                } catch (e: Exception) {
-                    Result.failure(e)
-                } finally {
-                    onFinally()
-                }
-                watchdogFuture.cancel(false)
-                if (completed.compareAndSet(false, true)) {
-                    onComplete(result)
-                } else {
-                    result.getOrNull()?.let { deleteTree(it.dir) }
-                }
-            }
-            workerRef.set(future)
-        } catch (e: java.util.concurrent.RejectedExecutionException) {
+        watchdogRef.set(watchdogFuture)
+        if (completed.get()) {
             watchdogFuture.cancel(false)
-            handle.cancel()
-            onFinally()
-            throw e
         }
     }
 
@@ -316,6 +317,7 @@ object IncomingFiles {
                                 awaitInput = pollFd?.let { fd ->
                                     { awaitReadable(fd, handle, deadlineNanos) }
                                 },
+                                declaredLength = descriptor.declaredLength,
                                 onCancel = { handle.cancel() },
                                 isCancelled = handle::isCancelled,
                                 deadlineNanos = deadlineNanos,
@@ -342,6 +344,7 @@ object IncomingFiles {
         usableSpace: () -> Long,
         totalCopied: LongArray,
         awaitInput: (() -> Boolean)? = null,
+        declaredLength: Long = -1L,
         onCancel: () -> Unit = {},
         isCancelled: () -> Boolean = { false },
         deadlineNanos: Long = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(MAX_COPY_DURATION_MS),
@@ -362,7 +365,7 @@ object IncomingFiles {
         var idleSinceNanos = nowNanos()
         while (true) {
             checkCopyState(isCancelled, deadlineNanos, onCancel, nowNanos, isTimedOut)
-            if (canPoll && awaitInput != null) {
+            if (canPoll && awaitInput != null && (declaredLength < 0L || fileBytes < declaredLength)) {
                 canPoll = awaitInput()
             }
             val n = src.read(buf)

@@ -37,7 +37,7 @@ internal class DragExitTracker {
     }
 
     @Synchronized
-    fun shouldEmitExitFor(dragGeneration: Long): Boolean = generation == dragGeneration
+    fun isCurrent(dragGeneration: Long): Boolean = generation == dragGeneration
 }
 
 /**
@@ -171,6 +171,11 @@ class DropListener(
         batch: IncomingFiles.Batch,
         dragGeneration: Long,
     ) {
+        // Never deliver a stale drop's copy into a newer drag's target.
+        if (!exitTracker.isCurrent(dragGeneration)) {
+            IncomingFiles.discardBatchAsync(appContext, batch.dir)
+            return
+        }
         try {
             channel.invokeMethod(
                 "performOperation",
@@ -207,7 +212,7 @@ class DropListener(
     }
 
     private fun exitIfCurrent(dragGeneration: Long) {
-        if (exitTracker.shouldEmitExitFor(dragGeneration)) {
+        if (exitTracker.isCurrent(dragGeneration)) {
             invokeChannel("exited", null)
         }
     }

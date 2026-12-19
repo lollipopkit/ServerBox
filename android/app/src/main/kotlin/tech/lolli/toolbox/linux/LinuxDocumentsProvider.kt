@@ -277,18 +277,21 @@ class LinuxDocumentsProvider : DocumentsProvider() {
             (if ((pfdMode and ParcelFileDescriptor.MODE_APPEND) != 0) OsConstants.O_APPEND else 0) or
             OsConstants.O_NONBLOCK or
             OsConstants.O_NOFOLLOW
-        if (creates && isLink(raw.path) && !exists(file.path)) {
-            throw FileNotFoundException("$documentId is a dangling link")
-        }
         var didCreate = false
         val fd: FileDescriptor = try {
             if (creates) {
-                try {
-                    Os.open(file.path, baseFlags or OsConstants.O_CREAT or OsConstants.O_EXCL, REGULAR_FILE_MODE)
-                        .also { didCreate = true }
-                } catch (e: ErrnoException) {
-                    if (e.errno != OsConstants.EEXIST) throw e
-                    Os.open(file.path, baseFlags, 0)
+                // Serialize create-mode opens with renameDocument so rename cannot overwrite a newly created target.
+                synchronized(mutationLock) {
+                    if (isLink(raw.path) && !exists(file.path)) {
+                        throw FileNotFoundException("$documentId is a dangling link")
+                    }
+                    try {
+                        Os.open(file.path, baseFlags or OsConstants.O_CREAT or OsConstants.O_EXCL, REGULAR_FILE_MODE)
+                            .also { didCreate = true }
+                    } catch (e: ErrnoException) {
+                        if (e.errno != OsConstants.EEXIST) throw e
+                        Os.open(file.path, baseFlags, 0)
+                    }
                 }
             } else {
                 Os.open(file.path, baseFlags, 0)
