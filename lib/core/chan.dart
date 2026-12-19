@@ -637,6 +637,13 @@ abstract final class MethodChans {
         // Asked before a drop from another app is copied in: see [DropZones].
         case 'acceptsDrop':
           return DropZones.accepting;
+        // Asked after `performOperation` so unconsumed Android copies are discarded.
+        case 'takeDropConsumed':
+          final raw = call.arguments;
+          final paths = raw is List
+              ? raw.whereType<String>().toList(growable: false)
+              : const <String>[];
+          return DropZones.takeConsumed(paths);
         // Android asks for the permission asynchronously, so the call that
         // triggered the prompt has already been refused by the time the user
         // answers it. This is the only edge that says the answer was yes, and

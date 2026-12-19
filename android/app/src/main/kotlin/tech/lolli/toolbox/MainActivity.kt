@@ -266,14 +266,26 @@ class MainActivity: FlutterFragmentActivity() {
                         pendingLink = null
                     }
                     // What `IncomingActivity` took in from another app.
-                    "takeIncoming" -> result.success(IncomingInbox.take())
+                    "takeIncoming" -> {
+                        val next = IncomingInbox.take()
+                        result.success(next)
+                        if (next != null && IncomingInbox.hasPending()) {
+                            window.decorView.post {
+                                if (!isDestroyed && !isFinishing) {
+                                    try {
+                                        linkChannel?.invokeMethod("opened", null)
+                                    } catch (e: RuntimeException) {
+                                        android.util.Log.w("MainActivity", "Failed to nudge incoming queue", e)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     "discardIncoming" -> {
-                        val dirs = (method.arguments as? List<*>).orEmpty()
+                        val paths = (method.arguments as? List<*>).orEmpty()
                             .filterIsInstance<String>()
-                            .mapNotNull { File(it).parentFile }
-                            .toSet()
-                        val appContext = applicationContext
-                        runBackground { dirs.forEach { IncomingFiles.discardBatch(appContext, it) } }
+                            .filter(String::isNotBlank)
+                        IncomingFiles.discardPathsAsync(applicationContext, paths)
                         result.success(null)
                     }
                     "setShortcuts" -> {
@@ -552,11 +564,26 @@ class MainActivity: FlutterFragmentActivity() {
             this,
             binaryMessenger,
             accepts = { answer ->
-                channel.invokeMethod("acceptsDrop", null, object : MethodChannel.Result {
-                    override fun success(result: Any?) = answer(result == true)
-                    override fun error(code: String, message: String?, details: Any?) = answer(false)
-                    override fun notImplemented() = answer(false)
-                })
+                try {
+                    channel.invokeMethod("acceptsDrop", null, object : MethodChannel.Result {
+                        override fun success(result: Any?) = answer(result == true)
+                        override fun error(code: String, message: String?, details: Any?) = answer(false)
+                        override fun notImplemented() = answer(false)
+                    })
+                } catch (_: RuntimeException) {
+                    answer(false)
+                }
+            },
+            confirmConsumed = { paths, answer ->
+                try {
+                    channel.invokeMethod("takeDropConsumed", paths, object : MethodChannel.Result {
+                        override fun success(result: Any?) = answer(result == true)
+                        override fun error(code: String, message: String?, details: Any?) = answer(false)
+                        override fun notImplemented() = answer(false)
+                    })
+                } catch (_: RuntimeException) {
+                    answer(false)
+                }
             },
             onFailed = { incomingFailed() },
         )
@@ -792,7 +819,9 @@ class MainActivity: FlutterFragmentActivity() {
     }
 
     private fun incomingFailed() {
-        Toast.makeText(this, R.string.incoming_failed, Toast.LENGTH_LONG).show()
+        if (!isFinishing && !isDestroyed) {
+            Toast.makeText(this, R.string.incoming_failed, Toast.LENGTH_LONG).show()
+        }
     }
 
     /** A new intent only: see [launchIntentIsStale] for the one that is not. */
@@ -865,6 +894,7 @@ class MainActivity: FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        dropListener?.dispose()
         ForegroundService.unregisterStopAllHandler(this)
         shortcutExecutor.shutdown()
         backgroundExecutor.shutdown()

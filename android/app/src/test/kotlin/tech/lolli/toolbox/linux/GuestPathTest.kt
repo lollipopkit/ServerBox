@@ -139,5 +139,8 @@ class GuestPathTest {
         assertTrue(GuestPath.isWithin("/a", "/a/b"))
         assertFalse(GuestPath.isWithin("/a", "/ab"))
         assertTrue(GuestPath.isWithin("/", "/x"))
+        assertEquals("/data/rootfs", GuestPath.join("/data/rootfs/", emptyList()))
+        assertEquals("/", GuestPath.join("/", emptyList()))
+        assertEquals("/usr/bin", GuestPath.join("/", listOf("usr", "bin")))
     }
 }

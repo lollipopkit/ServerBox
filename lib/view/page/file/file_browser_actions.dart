@@ -320,6 +320,7 @@ extension _Actions on _FileBrowserPageState {
     DropZones.leave(this);
     final refOf = widget.args.refOf;
     if (refOf == null || files.isEmpty) return;
+    DropZones.markConsumed([for (final f in files) f.path]);
 
     final queue = ref.read(fileTransferProvider.notifier);
     final dropped = <({FileRef source, FileRef destination, bool isDir})>[];

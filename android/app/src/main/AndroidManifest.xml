@@ -198,6 +198,7 @@
              this app's own providers. -->
         <activity
             android:name=".incoming.IncomingActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|locale|layoutDirection|fontScale|colorMode"
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"

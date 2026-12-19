@@ -215,6 +215,7 @@ final class _TerminalPaletteStudioState
           DropZones.leave(this);
         }
         if (details.files.isEmpty) return;
+        DropZones.markConsumed([for (final f in details.files) f.path]);
         final mode = widget.setting.termTheme.fetch();
         final currentEditDark = ref.read(_paletteStudioProvider(_stateKey)).editDark;
         unawaited(

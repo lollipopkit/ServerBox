@@ -80,8 +80,10 @@ internal object GuestPath {
         return join(root, done)
     }
 
-    private fun join(root: String, parts: List<String>): String =
-        if (parts.isEmpty()) root else root.trimEnd('/') + "/" + parts.joinToString("/")
+    internal fun join(root: String, parts: List<String>): String {
+        val base = root.trimEnd('/').ifEmpty { "/" }
+        return if (parts.isEmpty()) base else (if (base == "/") "" else base) + "/" + parts.joinToString("/")
+    }
 
     /**
      * The non-empty components of [path]. With [clamp], `.` is dropped and
