@@ -36,6 +36,8 @@ internal object IncomingIntentPolicy {
         extraText: String?,
         extraStreams: List<T>,
         clipUris: List<T>,
+        clipOverflow: Boolean = false,
+        clipItemCount: Int = clipUris.size,
         maxUris: Int = IncomingFiles.MAX_URIS,
     ): Result<T> = when (action) {
         Intent.ACTION_PROCESS_TEXT ->
@@ -44,11 +46,11 @@ internal object IncomingIntentPolicy {
             if (extraStreams.isEmpty() && !extraText.isNullOrBlank()) {
                 Result.Text(extraText)
             } else {
-                extractGrantedFiles(hasReadGrantFlag, extraStreams, clipUris, maxUris)
+                extractGrantedFiles(hasReadGrantFlag, extraStreams, clipUris, clipOverflow, clipItemCount, maxUris)
             }
         }
         Intent.ACTION_SEND_MULTIPLE ->
-            extractGrantedFiles(hasReadGrantFlag, extraStreams, clipUris, maxUris)
+            extractGrantedFiles(hasReadGrantFlag, extraStreams, clipUris, clipOverflow, clipItemCount, maxUris)
         else -> Result.Empty
     }
 
@@ -56,17 +58,20 @@ internal object IncomingIntentPolicy {
         hasReadGrantFlag: Boolean,
         extraStreams: List<T>,
         clipUris: List<T>,
+        clipOverflow: Boolean,
+        clipItemCount: Int,
         maxUris: Int,
     ): Result<T> {
         // Android only grants Intent read permissions for URIs carried in clipData
         // (EXTRA_STREAM is migrated into clipData when the sender sets the flag).
         if (!hasReadGrantFlag) {
-            return if (extraStreams.isNotEmpty() || clipUris.isNotEmpty()) {
+            return if (extraStreams.isNotEmpty() || clipUris.isNotEmpty() || clipOverflow) {
                 Result.PermissionMissing
             } else {
                 Result.Empty
             }
         }
+        if (clipOverflow) return Result.TooMany(clipItemCount)
         if (clipUris.isEmpty()) return Result.Empty
         val allowed = clipUris.toSet()
         val deduped = LinkedHashSet<T>()
@@ -132,8 +137,12 @@ class IncomingActivity : Activity() {
         val pid = Process.myPid()
         val uid = Process.myUid()
         try {
-            IncomingFiles.copyExecutor.execute {
-                val result = runCatching {
+            IncomingFiles.copyAsync(
+                context = appContext,
+                executor = IncomingFiles.copyExecutor,
+                uris = uris,
+                isCancelled = cancelled::get,
+                onBeforeCopy = {
                     val missingPermission = uris.any {
                         appContext.checkUriPermission(
                             it,
@@ -143,25 +152,26 @@ class IncomingActivity : Activity() {
                         ) != PackageManager.PERMISSION_GRANTED
                     }
                     if (missingPermission) throw SecurityException("missing read permission for incoming URI")
-                    IncomingFiles.copy(appContext, uris, cancelled::get)
-                }
-                runOnUiThread {
-                    if (cancelled.get() || isFinishing || isDestroyed) {
-                        result.getOrNull()?.let { IncomingFiles.discardBatchAsync(appContext, it.dir) }
-                        return@runOnUiThread
+                },
+                onComplete = { result ->
+                    runOnUiThread {
+                        if (cancelled.get() || isFinishing || isDestroyed) {
+                            result.getOrNull()?.let { IncomingFiles.discardBatchAsync(appContext, it.dir) }
+                            return@runOnUiThread
+                        }
+                        result.fold(
+                            onSuccess = { batch ->
+                                deliver(JSONObject().put("kind", "files").put("paths", JSONArray(batch.paths)))
+                            },
+                            onFailure = {
+                                Log.w(TAG, "copy failed", it)
+                                showFailedToast()
+                            },
+                        )
+                        finish()
                     }
-                    result.fold(
-                        onSuccess = { batch ->
-                            deliver(JSONObject().put("kind", "files").put("paths", JSONArray(batch.paths)))
-                        },
-                        onFailure = {
-                            Log.w(TAG, "copy failed", it)
-                            showFailedToast()
-                        },
-                    )
-                    finish()
-                }
-            }
+                },
+            )
         } catch (e: RejectedExecutionException) {
             Log.w(TAG, "copy executor full", e)
             showFailedToast()
@@ -171,7 +181,12 @@ class IncomingActivity : Activity() {
 
     private fun deliver(payload: JSONObject) {
         val appContext = applicationContext
-        val token = IncomingInbox.offer(appContext, payload.toString())
+        val token = IncomingInbox.stage(payload.toString())
+        if (token == null) {
+            Log.w(TAG, "incoming inbox full")
+            showFailedToast()
+            return
+        }
         // Reordered rather than cleared to: what is above `MainActivity` in
         // its task (a sign-in in progress, a picker awaiting its result) stays.
         try {
@@ -184,9 +199,10 @@ class IncomingActivity : Activity() {
                             Intent.FLAG_ACTIVITY_SINGLE_TOP,
                     ),
             )
+            IncomingInbox.commit(appContext, token)
         } catch (e: RuntimeException) {
             Log.w(TAG, "failed to launch MainActivity", e)
-            IncomingInbox.removeAndDiscard(appContext, token)
+            IncomingInbox.rollback(appContext, token)
             showFailedToast()
         }
     }
@@ -209,11 +225,16 @@ class IncomingActivity : Activity() {
                     .filterNotNull()
             else -> emptyList()
         }
-        val clipUris = buildList {
-            val clip = intent.clipData ?: return@buildList
-            val cap = minOf(clip.itemCount, MAX_CLIP_ITEMS_SCANNED)
-            for (i in 0 until cap) {
-                clip.getItemAt(i).uri?.let(::add)
+        val clip = intent.clipData
+        val clipItemCount = clip?.itemCount ?: 0
+        val clipOverflow = clipItemCount > MAX_CLIP_ITEMS_SCANNED
+        val clipUris = if (clip == null || clipOverflow) {
+            emptyList()
+        } else {
+            buildList {
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i).uri?.let(::add)
+                }
             }
         }
         IncomingIntentPolicy.extract(
@@ -223,6 +244,8 @@ class IncomingActivity : Activity() {
             extraText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
             extraStreams = extraStreams,
             clipUris = clipUris,
+            clipOverflow = clipOverflow,
+            clipItemCount = clipItemCount,
         )
     } catch (e: RuntimeException) {
         Log.w(TAG, "malformed incoming intent", e)
@@ -243,21 +266,32 @@ class IncomingActivity : Activity() {
 }
 
 /** Pure bounded FIFO queue extracted from [IncomingInbox] for JVM unit tests. */
-internal class BoundedInboxQueue(private val maxPending: Int = MAX_PENDING) {
+internal class BoundedInboxQueue(
+    private val maxPending: Int = MAX_PENDING,
+    private val maxStaged: Int = MAX_STAGED,
+) {
     data class Entry(val id: Long, val payload: String)
 
     private val nextId = AtomicLong(1L)
     private val queue = ArrayDeque<Entry>()
 
+    /** Stages [payload] without evicting existing entries until [commit] runs. */
     @Synchronized
-    fun offer(payload: String): Pair<Long, List<String>> {
-        val evicted = mutableListOf<String>()
-        while (queue.size >= maxPending) {
-            evicted.add(queue.removeFirst().payload)
-        }
+    fun stage(payload: String): Long? {
+        if (queue.size >= maxPending + maxStaged) return null
         val id = nextId.getAndIncrement()
         queue.addLast(Entry(id, payload))
-        return id to evicted
+        return id
+    }
+
+    /** Enforces [maxPending] after launch succeeds, returning evicted payloads for async cleanup. */
+    @Synchronized
+    fun commit(): List<String> {
+        val evicted = mutableListOf<String>()
+        while (queue.size > maxPending) {
+            evicted.add(queue.removeFirst().payload)
+        }
+        return evicted
     }
 
     @Synchronized
@@ -275,6 +309,7 @@ internal class BoundedInboxQueue(private val maxPending: Int = MAX_PENDING) {
 
     companion object {
         const val MAX_PENDING = 16
+        const val MAX_STAGED = 8
     }
 }
 
@@ -282,17 +317,17 @@ internal class BoundedInboxQueue(private val maxPending: Int = MAX_PENDING) {
 object IncomingInbox {
     private val inbox = BoundedInboxQueue()
 
-    fun offer(context: Context, payload: String): Long {
-        val (id, evicted) = inbox.offer(payload)
-        for (old in evicted) discardAsync(context, old)
-        return id
+    fun stage(payload: String): Long? = inbox.stage(payload)
+
+    fun commit(context: Context, @Suppress("UNUSED_PARAMETER") token: Long) {
+        for (old in inbox.commit()) discardAsync(context, old)
     }
 
     fun take(): String? = inbox.take()
 
     fun hasPending(): Boolean = inbox.hasPending()
 
-    fun removeAndDiscard(context: Context, token: Long) {
+    fun rollback(context: Context, token: Long) {
         val removed = inbox.remove(token) ?: return
         discardAsync(context, removed)
     }

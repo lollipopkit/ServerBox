@@ -11,23 +11,33 @@ import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Tracks whether an Android drag ended in a drop so `exited` never races `performOperation`. */
+/** Tracks drag generations and drops so `exited` never races `performOperation` or newer drags. */
 internal class DragExitTracker {
+    private var generation = 0L
     private var droppedThisDrag = false
 
-    fun onDragStarted() {
+    @Synchronized
+    fun onDragStarted(): Long {
+        generation++
         droppedThisDrag = false
+        return generation
     }
 
-    fun onDropAccepted() {
+    @Synchronized
+    fun onDropAccepted(): Long {
         droppedThisDrag = true
+        return generation
     }
 
+    @Synchronized
     fun onDragEnded(eventResult: Boolean): Boolean {
         val shouldExit = !droppedThisDrag || !eventResult
         droppedThisDrag = false
         return shouldExit
     }
+
+    @Synchronized
+    fun shouldEmitExitFor(dragGeneration: Long): Boolean = generation == dragGeneration
 }
 
 /**
@@ -102,68 +112,65 @@ class DropListener(
             return false
         }
         val uriList = uris.toList()
-        exitTracker.onDropAccepted()
+        val dragGeneration = exitTracker.onDropAccepted()
         // Nothing is copied for a drop that lands where no target takes it.
         try {
             accepts { yes ->
                 if (yes && isAlive()) {
-                    copy(uriList, grant)
+                    copy(uriList, grant, dragGeneration)
                 } else {
                     releaseQuietly(grant)
-                    invokeChannel("exited", null)
+                    exitIfCurrent(dragGeneration)
                 }
             }
         } catch (e: RuntimeException) {
             releaseQuietly(grant)
-            invokeChannel("exited", null)
+            exitIfCurrent(dragGeneration)
             onFailed(e)
             return false
         }
         return true
     }
 
-    private fun copy(uris: List<Uri>, grant: DragAndDropPermissions) {
+    private fun copy(uris: List<Uri>, grant: DragAndDropPermissions, dragGeneration: Long) {
         val appContext = activity.applicationContext
         try {
-            IncomingFiles.dropExecutor.execute {
-                val result = try {
-                    Result.success(
-                        IncomingFiles.copy(
-                            appContext,
-                            uris,
-                            isCancelled = { destroyed.get() },
-                            maxDurationMs = IncomingFiles.DROP_COPY_TIMEOUT_MS,
-                        ),
-                    )
-                } catch (e: Exception) {
-                    Result.failure(e)
-                } finally {
-                    releaseQuietly(grant)
-                }
-                activity.runOnUiThread {
-                    if (!isAlive()) {
-                        result.getOrNull()?.let { IncomingFiles.discardBatchAsync(appContext, it.dir) }
-                        return@runOnUiThread
+            IncomingFiles.copyAsync(
+                context = appContext,
+                executor = IncomingFiles.dropExecutor,
+                uris = uris,
+                isCancelled = { destroyed.get() },
+                maxDurationMs = IncomingFiles.DROP_COPY_TIMEOUT_MS,
+                onFinally = { releaseQuietly(grant) },
+                onComplete = { result ->
+                    activity.runOnUiThread {
+                        if (!isAlive()) {
+                            result.getOrNull()?.let { IncomingFiles.discardBatchAsync(appContext, it.dir) }
+                            return@runOnUiThread
+                        }
+                        result.fold(
+                            onSuccess = { batch -> deliverBatch(appContext, batch, dragGeneration) },
+                            onFailure = {
+                                Log.w(TAG, "copy failed", it)
+                                exitIfCurrent(dragGeneration)
+                                onFailed(it)
+                            },
+                        )
                     }
-                    result.fold(
-                        onSuccess = { batch -> deliverBatch(appContext, batch) },
-                        onFailure = {
-                            Log.w(TAG, "copy failed", it)
-                            invokeChannel("exited", null)
-                            onFailed(it)
-                        },
-                    )
-                }
-            }
+                },
+            )
         } catch (e: RejectedExecutionException) {
-            releaseQuietly(grant)
             Log.w(TAG, "copy executor full", e)
-            invokeChannel("exited", null)
+            exitIfCurrent(dragGeneration)
             onFailed(e)
         }
     }
 
-    private fun deliverBatch(appContext: android.content.Context, batch: IncomingFiles.Batch) {
+    private fun deliverBatch(
+        appContext: android.content.Context,
+        batch: IncomingFiles.Batch,
+        dragGeneration: Long,
+    ) {
         try {
             channel.invokeMethod(
                 "performOperation",
@@ -194,8 +201,14 @@ class DropListener(
         } catch (e: RuntimeException) {
             Log.w(TAG, "performOperation failed", e)
             IncomingFiles.discardBatchAsync(appContext, batch.dir)
-            invokeChannel("exited", null)
+            exitIfCurrent(dragGeneration)
             onFailed(e)
+        }
+    }
+
+    private fun exitIfCurrent(dragGeneration: Long) {
+        if (exitTracker.shouldEmitExitFor(dragGeneration)) {
+            invokeChannel("exited", null)
         }
     }
 

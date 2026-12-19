@@ -14,14 +14,17 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
 import android.util.Log
+import java.io.Closeable
 import java.io.File
 import java.io.FileDescriptor
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.LockSupport
 
@@ -66,10 +69,21 @@ object IncomingFiles {
     private val shareCopyThreadIds = AtomicInteger(0)
     private val dropCopyThreadIds = AtomicInteger(0)
     private val cleanupThreadIds = AtomicInteger(0)
+    private val watchdogThreadIds = AtomicInteger(0)
 
     /** Separate bounded executors so slow drops cannot starve incoming shares. */
     val copyExecutor: ThreadPoolExecutor = newCopyExecutor("incoming-share-copy", shareCopyThreadIds)
     val dropExecutor: ThreadPoolExecutor = newCopyExecutor("incoming-drop-copy", dropCopyThreadIds)
+
+    /** Watchdog scheduler that cancels blocked provider calls and reads past deadlines. */
+    private val watchdogExecutor: ScheduledThreadPoolExecutor = ScheduledThreadPoolExecutor(
+        1,
+        daemonFactory("incoming-watchdog", watchdogThreadIds),
+    ).apply {
+        setKeepAliveTime(30L, TimeUnit.SECONDS)
+        allowCoreThreadTimeOut(true)
+        removeOnCancelPolicy = true
+    }
 
     /** Single daemon worker for off-main-thread batch deletions. */
     private val cleanupExecutor: ThreadPoolExecutor = ThreadPoolExecutor(
@@ -85,6 +99,118 @@ object IncomingFiles {
 
     internal data class ParsedAuthority(val userId: Int?, val authority: String)
 
+    /** Coordinates cancellation and timeout across worker and watchdog threads. */
+    internal class CopyHandle(private val externalCancelled: () -> Boolean) {
+        @Volatile
+        var timedOut = false
+            private set
+
+        @Volatile
+        private var cancelled = false
+        private var signal: CancellationSignal? = null
+        private var stream: Closeable? = null
+
+        fun isCancelled(): Boolean = timedOut || cancelled || externalCancelled()
+
+        fun attachSignal(next: CancellationSignal?) {
+            val cancelNow: Boolean
+            synchronized(this) {
+                signal = next
+                cancelNow = next != null && isCancelled()
+            }
+            if (cancelNow && next != null) runCatching { next.cancel() }
+        }
+
+        fun attachStream(next: Closeable?) {
+            val closeNow: Boolean
+            synchronized(this) {
+                stream = next
+                closeNow = next != null && isCancelled()
+            }
+            if (closeNow && next != null) runCatching { next.close() }
+        }
+
+        fun cancel(isTimeout: Boolean = false) {
+            val toCancel: CancellationSignal?
+            val toClose: Closeable?
+            synchronized(this) {
+                if (isTimeout) timedOut = true
+                cancelled = true
+                toCancel = signal
+                toClose = stream
+            }
+            toCancel?.let { runCatching { it.cancel() } }
+            toClose?.let { runCatching { it.close() } }
+        }
+    }
+
+    /**
+     * Runs [copy] on [executor] with an independent deadline watchdog so blocked
+     * provider calls time out without waiting for the worker thread to return.
+     */
+    internal fun copyAsync(
+        context: Context,
+        executor: ThreadPoolExecutor,
+        uris: List<Uri>,
+        isCancelled: () -> Boolean = { false },
+        maxDurationMs: Long = MAX_COPY_DURATION_MS,
+        onBeforeCopy: () -> Unit = {},
+        onFinally: () -> Unit = {},
+        onComplete: (Result<Batch>) -> Unit,
+    ) {
+        val handle = CopyHandle(isCancelled)
+        val started = AtomicBoolean(false)
+        val completed = AtomicBoolean(false)
+        val workerRef = java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<*>?>()
+        val watchdogFuture = watchdogExecutor.schedule(
+            {
+                if (completed.compareAndSet(false, true)) {
+                    handle.cancel(isTimeout = true)
+                    workerRef.get()?.cancel(true)
+                    // If the task never left the queue, run cleanup here; otherwise its finally runs it.
+                    if (started.compareAndSet(false, true)) {
+                        onFinally()
+                    }
+                    onComplete(Result.failure(IOException("copy timed out")))
+                }
+            },
+            maxDurationMs,
+            TimeUnit.MILLISECONDS,
+        )
+        try {
+            val future = executor.submit {
+                if (!started.compareAndSet(false, true)) return@submit
+                val result = try {
+                    onBeforeCopy()
+                    Result.success(
+                        copyWithHandle(
+                            context = context,
+                            uris = uris,
+                            handle = handle,
+                            maxDurationMs = maxDurationMs,
+                        ),
+                    )
+                } catch (e: Exception) {
+                    Result.failure(e)
+                } finally {
+                    onFinally()
+                }
+                watchdogFuture.cancel(false)
+                if (completed.compareAndSet(false, true)) {
+                    onComplete(result)
+                } else {
+                    result.getOrNull()?.let { deleteTree(it.dir) }
+                }
+            }
+            workerRef.set(future)
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            watchdogFuture.cancel(false)
+            handle.cancel()
+            onFinally()
+            throw e
+        }
+    }
+
     /**
      * Copies [uris] into a new batch directory. All or nothing: a failure
      * removes what was copied and throws.
@@ -96,15 +222,35 @@ object IncomingFiles {
         isCancelled: () -> Boolean = { false },
         maxDurationMs: Long = MAX_COPY_DURATION_MS,
     ): Batch {
+        val handle = CopyHandle(isCancelled)
+        val watchdogFuture = watchdogExecutor.schedule(
+            { handle.cancel(isTimeout = true) },
+            maxDurationMs,
+            TimeUnit.MILLISECONDS,
+        )
+        return try {
+            copyWithHandle(context, uris, handle, maxDurationMs)
+        } finally {
+            watchdogFuture.cancel(false)
+        }
+    }
+
+    @Throws(IOException::class, SecurityException::class)
+    private fun copyWithHandle(
+        context: Context,
+        uris: List<Uri>,
+        handle: CopyHandle,
+        maxDurationMs: Long,
+    ): Batch {
         if (uris.isEmpty()) throw IOException("no files")
         if (uris.size > MAX_URIS) throw IOException("too many files: ${uris.size}")
         val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(maxDurationMs)
         val resolver = context.contentResolver
         val metas = ArrayList<Meta>(uris.size)
         for (uri in uris) {
-            checkCopyState(isCancelled, deadlineNanos)
+            checkCopyState(handle, deadlineNanos)
             refuseUnsafe(context, uri)
-            metas.add(meta(resolver, uri, isCancelled, deadlineNanos))
+            metas.add(meta(resolver, uri, handle, deadlineNanos))
         }
         for (m in metas) {
             val size = m.size ?: continue
@@ -124,10 +270,10 @@ object IncomingFiles {
         try {
             val taken = mutableSetOf<String>()
             val paths = uris.mapIndexed { i, uri ->
-                checkCopyState(isCancelled, deadlineNanos)
+                checkCopyState(handle, deadlineNanos)
                 if (dir.usableSpace < SPACE_MARGIN) throw IOException("out of space")
                 val out = File(dir, unique(sanitize(metas[i].name ?: uri.lastPathSegment), taken))
-                copyOne(resolver, uri, out, dir, totalCopied, isCancelled, deadlineNanos)
+                copyOne(resolver, uri, out, dir, totalCopied, handle, deadlineNanos)
                 out.path
             }
             return Batch(dir, paths)
@@ -145,33 +291,47 @@ object IncomingFiles {
         out: File,
         dir: File,
         totalCopied: LongArray,
-        isCancelled: () -> Boolean,
+        handle: CopyHandle,
         deadlineNanos: Long,
     ) {
         val signal = CancellationSignal()
-        val afd = try {
-            resolver.openAssetFileDescriptor(uri, "r", signal)
-        } catch (e: OperationCanceledException) {
-            throw IOException("copy cancelled", e)
-        } ?: throw IOException("no stream for $uri")
-        afd.use { descriptor ->
-            val pollFd = descriptor.parcelFileDescriptor?.fileDescriptor
-            descriptor.createInputStream().use { src ->
-                out.outputStream().use { dst ->
-                    copyBounded(
-                        src = src,
-                        dst = dst,
-                        usableSpace = { dir.usableSpace },
-                        totalCopied = totalCopied,
-                        awaitInput = pollFd?.let { fd ->
-                            { awaitReadable(fd, signal, isCancelled, deadlineNanos) }
-                        },
-                        onCancel = { signal.cancel() },
-                        isCancelled = isCancelled,
-                        deadlineNanos = deadlineNanos,
-                    )
+        handle.attachSignal(signal)
+        try {
+            val afd = try {
+                resolver.openAssetFileDescriptor(uri, "r", signal)
+            } catch (e: OperationCanceledException) {
+                throw abortReason(handle, e)
+            } ?: throw IOException("no stream for $uri")
+            afd.use { descriptor ->
+                val pollFd = descriptor.parcelFileDescriptor?.fileDescriptor
+                descriptor.createInputStream().use { src ->
+                    handle.attachStream(src)
+                    try {
+                        out.outputStream().use { dst ->
+                            copyBounded(
+                                src = src,
+                                dst = dst,
+                                usableSpace = { dir.usableSpace },
+                                totalCopied = totalCopied,
+                                awaitInput = pollFd?.let { fd ->
+                                    { awaitReadable(fd, handle, deadlineNanos) }
+                                },
+                                onCancel = { handle.cancel() },
+                                isCancelled = handle::isCancelled,
+                                deadlineNanos = deadlineNanos,
+                                isTimedOut = { handle.timedOut },
+                            )
+                        }
+                    } catch (e: IOException) {
+                        if (handle.isCancelled()) throw abortReason(handle, e)
+                        throw e
+                    } finally {
+                        handle.attachStream(null)
+                    }
                 }
             }
+        } finally {
+            handle.attachSignal(null)
         }
     }
 
@@ -185,6 +345,7 @@ object IncomingFiles {
         onCancel: () -> Unit = {},
         isCancelled: () -> Boolean = { false },
         deadlineNanos: Long = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(MAX_COPY_DURATION_MS),
+        isTimedOut: () -> Boolean = { false },
         idleTimeoutMs: Long = READ_IDLE_TIMEOUT_MS,
         maxFileBytes: Long = MAX_FILE_BYTES,
         maxBatchBytes: Long = MAX_BATCH_BYTES,
@@ -200,7 +361,7 @@ object IncomingFiles {
         val idleTimeoutNanos = TimeUnit.MILLISECONDS.toNanos(idleTimeoutMs)
         var idleSinceNanos = nowNanos()
         while (true) {
-            checkCopyState(isCancelled, deadlineNanos, onCancel, nowNanos)
+            checkCopyState(isCancelled, deadlineNanos, onCancel, nowNanos, isTimedOut)
             if (canPoll && awaitInput != null) {
                 canPoll = awaitInput()
             }
@@ -234,8 +395,7 @@ object IncomingFiles {
      */
     private fun awaitReadable(
         fd: FileDescriptor,
-        signal: CancellationSignal,
-        isCancelled: () -> Boolean,
+        handle: CopyHandle,
         deadlineNanos: Long,
     ): Boolean {
         val poll = StructPollfd().apply {
@@ -245,11 +405,11 @@ object IncomingFiles {
         val fds = arrayOf(poll)
         val idleDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(READ_IDLE_TIMEOUT_MS)
         while (true) {
-            checkCopyState(isCancelled, deadlineNanos, signal::cancel)
+            checkCopyState(handle, deadlineNanos)
             val now = System.nanoTime()
             val remainingIdleMs = TimeUnit.NANOSECONDS.toMillis(idleDeadline - now)
             if (remainingIdleMs <= 0L) {
-                signal.cancel()
+                handle.cancel(isTimeout = true)
                 throw IOException("read timed out")
             }
             val timeoutMs = minOf(remainingIdleMs, READ_POLL_SLICE_MS.toLong()).toInt().coerceAtLeast(1)
@@ -266,12 +426,26 @@ object IncomingFiles {
         }
     }
 
+    private fun checkCopyState(handle: CopyHandle, deadlineNanos: Long) {
+        if (handle.timedOut) throw IOException("copy timed out")
+        if (handle.isCancelled()) {
+            handle.cancel()
+            throw IOException("copy cancelled")
+        }
+        if (System.nanoTime() - deadlineNanos >= 0L) {
+            handle.cancel(isTimeout = true)
+            throw IOException("copy timed out")
+        }
+    }
+
     private fun checkCopyState(
         isCancelled: () -> Boolean,
         deadlineNanos: Long,
         onCancel: (() -> Unit)? = null,
         nowNanos: () -> Long = System::nanoTime,
+        isTimedOut: () -> Boolean = { false },
     ) {
+        if (isTimedOut()) throw IOException("copy timed out")
         if (isCancelled()) {
             onCancel?.invoke()
             throw IOException("copy cancelled")
@@ -281,6 +455,9 @@ object IncomingFiles {
             throw IOException("copy timed out")
         }
     }
+
+    private fun abortReason(handle: CopyHandle, cause: Throwable): IOException =
+        IOException(if (handle.timedOut) "copy timed out" else "copy cancelled", cause)
 
     /**
      * Refuses what would read this app's own data on another app's say-so.
@@ -410,12 +587,13 @@ object IncomingFiles {
     private fun meta(
         resolver: ContentResolver,
         uri: Uri,
-        isCancelled: () -> Boolean,
+        handle: CopyHandle,
         deadlineNanos: Long,
     ): Meta {
         val signal = CancellationSignal()
+        handle.attachSignal(signal)
         return try {
-            checkCopyState(isCancelled, deadlineNanos, signal::cancel)
+            checkCopyState(handle, deadlineNanos)
             resolver.query(
                 uri,
                 arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
@@ -432,11 +610,14 @@ object IncomingFiles {
                 Meta(name, size)
             } ?: Meta(null, null)
         } catch (e: OperationCanceledException) {
-            throw IOException("copy cancelled", e)
+            throw abortReason(handle, e)
         } catch (e: IOException) {
             throw e
         } catch (_: Exception) {
+            if (handle.isCancelled()) throw abortReason(handle, IOException("meta aborted"))
             Meta(null, null)
+        } finally {
+            handle.attachSignal(null)
         }
     }
 
@@ -611,8 +792,8 @@ object IncomingFiles {
 
     private fun newCopyExecutor(prefix: String, ids: AtomicInteger): ThreadPoolExecutor =
         ThreadPoolExecutor(
-            2,
-            2,
+            4,
+            4,
             30L,
             TimeUnit.SECONDS,
             LinkedBlockingQueue(16),

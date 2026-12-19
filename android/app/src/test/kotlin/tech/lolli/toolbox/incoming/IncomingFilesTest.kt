@@ -310,27 +310,48 @@ class IncomingFilesTest {
     }
 
     @Test
-    fun boundedInboxQueueEvictsOldestAndRemovesExactToken() {
-        val queue = BoundedInboxQueue(maxPending = 2)
-        val (id1, evicted1) = queue.offer("dup")
-        val (id2, evicted2) = queue.offer("dup")
-        assertTrue(evicted1.isEmpty())
-        assertTrue(evicted2.isEmpty())
-        // Remove the second identical payload, keeping the first.
-        assertEquals("dup", queue.remove(id2))
+    fun boundedInboxQueueStagesCommitsAndRollsBackWithoutLosingOldest() {
+        val queue = BoundedInboxQueue(maxPending = 2, maxStaged = 1)
+        val id1 = queue.stage("first")!!
+        assertTrue(queue.commit().isEmpty())
+        val id2 = queue.stage("second")!!
+        assertTrue(queue.commit().isEmpty())
+
+        // Rollback on a full queue removes only the staged item and keeps existing ones.
+        val failedId = queue.stage("failed-launch")!!
+        assertEquals("failed-launch", queue.remove(failedId))
         assertTrue(queue.hasPending())
-        val (_, evicted3) = queue.offer("second")
-        assertTrue(evicted3.isEmpty())
-        val (_, evicted4) = queue.offer("third")
-        assertEquals(listOf("dup"), evicted4)
+
+        // Staging past maxPending + maxStaged refuses cleanly without eviction.
+        val id3 = queue.stage("third")!!
+        assertNull(queue.stage("over-staged-limit"))
+        assertEquals(listOf("first"), queue.commit())
         assertNull(queue.remove(id1))
         assertEquals("second", queue.take())
         assertEquals("third", queue.take())
+        assertNull(queue.remove(id2))
+        assertNull(queue.remove(id3))
         assertFalse(queue.hasPending())
     }
 
     @Test
-    fun dragExitTrackerSuppressesPrematureExitAfterAcceptedDrop() {
+    fun copyHandleCancelsStreamOnTimeout() {
+        val handle = IncomingFiles.CopyHandle { false }
+        var closed = false
+        handle.attachStream(java.io.Closeable { closed = true })
+        assertFalse(handle.isCancelled())
+        handle.cancel(isTimeout = true)
+        assertTrue(handle.timedOut)
+        assertTrue(handle.isCancelled())
+        assertTrue(closed)
+
+        var lateClosed = false
+        handle.attachStream(java.io.Closeable { lateClosed = true })
+        assertTrue(lateClosed)
+    }
+
+    @Test
+    fun dragExitTrackerSuppressesPrematureAndStaleExits() {
         val tracker = DragExitTracker()
         // Cancelled drag without drop sends exited.
         tracker.onDragStarted()
@@ -338,11 +359,13 @@ class IncomingFilesTest {
 
         // Accepted drop with event.result == true keeps hover state alive until performOperation.
         tracker.onDragStarted()
-        tracker.onDropAccepted()
+        val dropGen1 = tracker.onDropAccepted()
         assertFalse(tracker.onDragEnded(eventResult = true))
+        assertTrue(tracker.shouldEmitExitFor(dropGen1))
 
-        // Accepted drop where system still reported failure sends exited.
+        // Starting a newer drag invalidates late exits from the previous drop.
         tracker.onDragStarted()
+        assertFalse(tracker.shouldEmitExitFor(dropGen1))
         tracker.onDropAccepted()
         assertTrue(tracker.onDragEnded(eventResult = false))
     }
@@ -427,6 +450,34 @@ class IncomingFilesTest {
                 extraStreams = many,
                 clipUris = many,
             ) is IncomingIntentPolicy.Result.TooMany,
+        )
+
+        // Incomplete ClipData scan fails closed instead of importing a partial allowlist.
+        assertEquals(
+            IncomingIntentPolicy.Result.TooMany(500),
+            IncomingIntentPolicy.extract(
+                action = Intent.ACTION_SEND_MULTIPLE,
+                hasReadGrantFlag = true,
+                extraProcessText = null,
+                extraText = null,
+                extraStreams = listOf("content://other/a"),
+                clipUris = emptyList<String>(),
+                clipOverflow = true,
+                clipItemCount = 500,
+            ),
+        )
+        assertEquals(
+            IncomingIntentPolicy.Result.PermissionMissing,
+            IncomingIntentPolicy.extract(
+                action = Intent.ACTION_SEND_MULTIPLE,
+                hasReadGrantFlag = false,
+                extraProcessText = null,
+                extraText = null,
+                extraStreams = emptyList<String>(),
+                clipUris = emptyList<String>(),
+                clipOverflow = true,
+                clipItemCount = 500,
+            ),
         )
     }
 }

@@ -381,13 +381,14 @@ class LinuxDocumentsProvider : DocumentsProvider() {
         notifyChildren(Doc(doc.system, GuestPath.parent(doc.path)))
     }
 
-    override fun renameDocument(documentId: String, displayName: String): String = synchronized(mutationLock) {
+    override fun renameDocument(documentId: String, displayName: String): String? = synchronized(mutationLock) {
         val doc = parse(documentId)
         if (doc.path == "/") throw UnsupportedOperationException("Cannot rename the root")
         val file = resolve(doc, followLast = false)
         if (!exists(file.path)) throw FileNotFoundException(documentId)
         val name = LinuxDocumentsPolicy.checkName(displayName)
-        if (name == file.name) return@synchronized doc.id
+        // Return null for a no-op so Android keeps existing URI grants for the unchanged ID.
+        if (name == file.name) return@synchronized null
         val target = File(file.parentFile, name)
         val markerPath = File(container, "${doc.system}/$MARKER").path
         if (target.path == markerPath) throw IllegalArgumentException("Invalid name: $displayName")
