@@ -395,6 +395,86 @@ class IncomingFilesTest {
     }
 
     @Test
+    fun runWithWatchdogRunsFinallyOnceOnRejectTimeoutAndSuccess() {
+        val rejected = java.util.concurrent.ThreadPoolExecutor(
+            1,
+            1,
+            1L,
+            TimeUnit.SECONDS,
+            java.util.concurrent.LinkedBlockingQueue(1),
+        )
+        rejected.shutdown()
+        var rejectFinally = 0
+        var rejectComplete = 0
+        try {
+            IncomingFiles.runWithWatchdog(
+                executor = rejected,
+                maxDurationMs = 500L,
+                handle = IncomingFiles.CopyHandle { false },
+                work = { "never" },
+                onFinally = { rejectFinally++ },
+                onComplete = { rejectComplete++ },
+            )
+            fail("Expected RejectedExecutionException")
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            assertEquals(1, rejectFinally)
+            assertEquals(0, rejectComplete)
+        }
+
+        val busy = java.util.concurrent.ThreadPoolExecutor(
+            1,
+            1,
+            1L,
+            TimeUnit.SECONDS,
+            java.util.concurrent.LinkedBlockingQueue(2),
+        )
+        try {
+            val gate = java.util.concurrent.CountDownLatch(1)
+            busy.execute { gate.await(2, TimeUnit.SECONDS) }
+
+            val done = java.util.concurrent.CountDownLatch(1)
+            val finallyCount = java.util.concurrent.atomic.AtomicInteger(0)
+            var result: Result<String>? = null
+            IncomingFiles.runWithWatchdog(
+                executor = busy,
+                maxDurationMs = 50L,
+                handle = IncomingFiles.CopyHandle { false },
+                work = { "late" },
+                onFinally = { finallyCount.incrementAndGet() },
+                onComplete = {
+                    result = it
+                    done.countDown()
+                },
+            )
+            assertTrue(done.await(2, TimeUnit.SECONDS))
+            assertTrue(result!!.isFailure)
+            assertEquals(1, finallyCount.get())
+            assertEquals(0, busy.queue.size)
+            gate.countDown()
+
+            val okDone = java.util.concurrent.CountDownLatch(1)
+            val okFinally = java.util.concurrent.atomic.AtomicInteger(0)
+            var okResult: Result<String>? = null
+            IncomingFiles.runWithWatchdog(
+                executor = busy,
+                maxDurationMs = 500L,
+                handle = IncomingFiles.CopyHandle { false },
+                work = { "ok" },
+                onFinally = { okFinally.incrementAndGet() },
+                onComplete = {
+                    okResult = it
+                    okDone.countDown()
+                },
+            )
+            assertTrue(okDone.await(2, TimeUnit.SECONDS))
+            assertEquals("ok", okResult!!.getOrNull())
+            assertEquals(1, okFinally.get())
+        } finally {
+            busy.shutdownNow()
+        }
+    }
+
+    @Test
     fun dragExitTrackerSuppressesPrematureAndStaleExits() {
         val tracker = DragExitTracker()
         // Cancelled drag without drop sends exited.

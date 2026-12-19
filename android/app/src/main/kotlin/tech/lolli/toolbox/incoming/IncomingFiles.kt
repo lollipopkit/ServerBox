@@ -162,21 +162,41 @@ object IncomingFiles {
         onComplete: (Result<Batch>) -> Unit,
     ) {
         val handle = CopyHandle(isCancelled)
+        runWithWatchdog(
+            executor = executor,
+            maxDurationMs = maxDurationMs,
+            handle = handle,
+            work = { activeHandle ->
+                onBeforeCopy()
+                copyWithHandle(
+                    context = context,
+                    uris = uris,
+                    handle = activeHandle,
+                    maxDurationMs = maxDurationMs,
+                )
+            },
+            onFinally = onFinally,
+            onDiscardLate = { deleteTree(it.dir) },
+            onComplete = onComplete,
+        )
+    }
+
+    internal fun <T> runWithWatchdog(
+        executor: ThreadPoolExecutor,
+        maxDurationMs: Long,
+        handle: CopyHandle,
+        work: (CopyHandle) -> T,
+        onFinally: () -> Unit = {},
+        onDiscardLate: (T) -> Unit = {},
+        onComplete: (Result<T>) -> Unit,
+    ) {
         val started = AtomicBoolean(false)
         val completed = AtomicBoolean(false)
         val watchdogRef = AtomicReference<ScheduledFuture<*>?>()
         val task = FutureTask<Unit> {
             if (!started.compareAndSet(false, true)) return@FutureTask
             val result = try {
-                onBeforeCopy()
-                Result.success(
-                    copyWithHandle(
-                        context = context,
-                        uris = uris,
-                        handle = handle,
-                        maxDurationMs = maxDurationMs,
-                    ),
-                )
+                Result.success(work(handle))
             } catch (e: Exception) {
                 Result.failure(e)
             } finally {
@@ -186,29 +206,53 @@ object IncomingFiles {
             if (completed.compareAndSet(false, true)) {
                 onComplete(result)
             } else {
-                result.getOrNull()?.let { deleteTree(it.dir) }
+                result.getOrNull()?.let(onDiscardLate)
             }
         }
-        executor.execute(task)
-        val watchdogFuture = watchdogExecutor.schedule(
-            {
-                if (completed.compareAndSet(false, true)) {
-                    handle.cancel(isTimeout = true)
-                    task.cancel(true)
-                    executor.remove(task)
-                    // If the task never left the queue, run cleanup here; otherwise its finally runs it.
-                    if (started.compareAndSet(false, true)) {
-                        onFinally()
+        try {
+            executor.execute(task)
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            handle.cancel()
+            completed.set(true)
+            if (started.compareAndSet(false, true)) {
+                onFinally()
+            }
+            throw e
+        }
+        val watchdogFuture = try {
+            watchdogExecutor.schedule(
+                {
+                    if (completed.compareAndSet(false, true)) {
+                        handle.cancel(isTimeout = true)
+                        task.cancel(true)
+                        executor.remove(task)
+                        // If the task never left the queue, run cleanup here; otherwise its finally runs it.
+                        if (started.compareAndSet(false, true)) {
+                            onFinally()
+                        }
+                        onComplete(Result.failure(IOException("copy timed out")))
                     }
-                    onComplete(Result.failure(IOException("copy timed out")))
+                },
+                maxDurationMs,
+                TimeUnit.MILLISECONDS,
+            )
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            if (completed.compareAndSet(false, true)) {
+                handle.cancel()
+                task.cancel(true)
+                executor.remove(task)
+                if (started.compareAndSet(false, true)) {
+                    onFinally()
                 }
-            },
-            maxDurationMs,
-            TimeUnit.MILLISECONDS,
-        )
-        watchdogRef.set(watchdogFuture)
-        if (completed.get()) {
-            watchdogFuture.cancel(false)
+                throw e
+            }
+            null
+        }
+        if (watchdogFuture != null) {
+            watchdogRef.set(watchdogFuture)
+            if (completed.get()) {
+                watchdogFuture.cancel(false)
+            }
         }
     }
 
