@@ -612,6 +612,27 @@ void main() {
       ),
       isTrue,
     );
+    expect(
+      TailscaleAccount.isSafeAuthUrl(
+        'http://attacker.example/register',
+        controlUrl: 'http://headscale.local:8080',
+      ),
+      isFalse,
+    );
+    expect(
+      TailscaleAccount.isSafeAuthUrl(
+        'http://headscale.local:9090/register',
+        controlUrl: 'http://headscale.local:8080',
+      ),
+      isFalse,
+    );
+    expect(
+      TailscaleAccount.isSafeAuthUrl(
+        'http://headscale.local/register',
+        controlUrl: 'http://headscale.local:80',
+      ),
+      isTrue,
+    );
     expect(TailscaleAccount.isSafeAuthUrl('file:///etc/passwd'), isFalse);
     expect(TailscaleAccount.isSafeAuthUrl('smb://evil.local/share'), isFalse);
     expect(TailscaleAccount.isSafeAuthUrl('https://u:p@login.tailscale.com/a/1'), isFalse);

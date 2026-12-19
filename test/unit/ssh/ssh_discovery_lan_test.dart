@@ -22,7 +22,10 @@ void main() {
       expect(discovery.credential, isNull);
       expect(
         LanSshDiscovery.isSupported,
-        Platform.isLinux || Platform.isMacOS,
+        Platform.isLinux ||
+            Platform.isMacOS ||
+            Platform.isAndroid ||
+            Platform.isIOS,
       );
     });
 

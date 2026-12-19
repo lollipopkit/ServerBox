@@ -1,0 +1,464 @@
+part of 'view.dart';
+
+/// Optional folded userspace Tailscale sign-in card shown during onboarding
+/// when no system Tailscale CLI or saved [TailscaleAccount] exists yet.
+extension _TailscaleOnboarding on _SshDiscoveryViewState {
+  bool _shouldShowTailscaleOnboarding(_SshDiscoveryState ui) {
+    if (!widget.collapseCredentials) return false;
+    if (_tsSource != null) return true;
+    if (!ui.sourcesLoaded) return false;
+    final hasExisting = ui.sources.any(
+      (s) => s is TailscaleDiscovery || s is UserspaceTailscaleDiscovery,
+    );
+    if (hasExisting) return false;
+    return widget.offerTailscale ?? TailscaleManager.shared.isAvailable;
+  }
+
+  String _nextTailscaleAccountName() {
+    final existing = {
+      for (final a in ref.read(tailscaleAccountProvider).accounts)
+        a.name.toLowerCase(),
+    };
+    const base = 'personal';
+    if (!existing.contains(base)) return base;
+    for (var i = 2; i < 1000; i++) {
+      final candidate = '$base-$i';
+      if (!existing.contains(candidate)) return candidate;
+    }
+    return '$base-${ShortId.generate()}';
+  }
+
+  Widget _buildTailscaleOnboarding(
+    BuildContext context,
+    _SshDiscoveryState ui,
+  ) {
+    final source = _tsSource;
+    final st = source == null ? null : ui.stateOf(source.id);
+    final summary = switch (_tsPhase) {
+      _Phase.done when st != null => Text(l10n.discoveryFound(st.hosts.length)),
+      _Phase.running => Text(l10n.tailscaleStateConnecting),
+      _Phase.failed => Text(_tsError?.message ?? libL10n.fail),
+      _ => null,
+    };
+    return ExpandableTile(
+      key: const ValueKey('discovery-collapsed-tailscale'),
+      initiallyExpanded: _tsPhase != _Phase.idle,
+      leading: const Icon(Icons.hub_outlined),
+      title: const Text('Tailscale'),
+      summary: summary,
+      children: [
+        UIs.height7,
+        if (_tsPhase == _Phase.done && source != null && st != null)
+          ..._buildResults(
+            context,
+            source,
+            st,
+            ui,
+            onDisconnect: _disconnectTailscaleOnboarding,
+          )
+        else if (_tsPhase == _Phase.failed)
+          _SshDiscoveryViewState._card(context, [
+            ListTile(
+              leading: const Icon(Icons.hub_outlined),
+              title: Text(_tsError?.message ?? libL10n.fail),
+              subtitle: _tsError?.tip == null
+                  ? null
+                  : Text(_tsError!.tip!, style: UIs.textGrey),
+              trailing: FilledButton.tonal(
+                onPressed: _resetTailscaleOnboarding,
+                child: Text(libL10n.retry),
+              ),
+            ),
+          ])
+        else
+          _buildTailscaleAuthCard(context),
+      ],
+    );
+  }
+
+  Widget _buildTailscaleAuthCard(BuildContext context) {
+    final running = _tsPhase == _Phase.running;
+    return _SshDiscoveryViewState._card(
+      context,
+      [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                ChoiceChip(
+                  label: Text(l10n.tailscaleAuthInteractive),
+                  selected: _tsMode == TailscaleAuthMode.interactive,
+                  onSelected: running
+                      ? null
+                      : (_) => _setTsState(() {
+                          _tsMode = TailscaleAuthMode.interactive;
+                          _tsInlineError = null;
+                        }),
+                ),
+                ChoiceChip(
+                  label: Text(l10n.tailscaleAuthKey),
+                  selected: _tsMode == TailscaleAuthMode.authKey,
+                  onSelected: running
+                      ? null
+                      : (_) => _setTsState(() {
+                          _tsMode = TailscaleAuthMode.authKey;
+                          _tsInlineError = null;
+                        }),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_tsMode == TailscaleAuthMode.interactive)
+          ListTile(
+            leading: const Icon(Icons.login_outlined),
+            title: Text(
+              running ? l10n.tailscaleStateConnecting : l10n.tailscaleSignIn,
+            ),
+            trailing: running
+                ? Btn.text(
+                    onTap: _cancelTailscaleOnboarding,
+                    text: libL10n.cancel,
+                  )
+                : FilledButton.tonal(
+                    onPressed: _connectTailscaleOnboarding,
+                    child: Text(l10n.tailscaleSignIn),
+                  ),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              _SshDiscoveryViewState._minPad,
+              12,
+              13,
+              13,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Input(
+                        controller: _tsKeyCtrl,
+                        label: l10n.tailscaleAuthKey,
+                        hint: 'tskey-auth-...',
+                        obscureText: true,
+                        enabled: !running,
+                        autoCorrect: false,
+                        suggestion: false,
+                        noWrap: true,
+                        onChanged: (_) {
+                          if (_tsInlineError != null) {
+                            _setTsState(() => _tsInlineError = null);
+                          }
+                        },
+                        onSubmitted: (_) => _connectTailscaleOnboarding(),
+                      ),
+                    ),
+                    UIs.width13,
+                    if (running)
+                      Btn.text(
+                        onTap: _cancelTailscaleOnboarding,
+                        text: libL10n.cancel,
+                      )
+                    else
+                      FilledButton.tonal(
+                        onPressed: _connectTailscaleOnboarding,
+                        child: Text(l10n.connect),
+                      ),
+                  ],
+                ),
+                if (_tsInlineError case final msg?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      msg,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+      footer: running ? const _Progress() : null,
+    );
+  }
+
+  Future<void> _connectTailscaleOnboarding() async {
+    if (!mounted || _tsPhase == _Phase.running) return;
+    if (!TailscaleManager.shared.isAvailable) {
+      _setTsState(() {
+        _tsPhase = _Phase.failed;
+        _tsError = SshDiscoveryException(l10n.tailscaleUnavailable);
+      });
+      return;
+    }
+    final mode = _tsMode;
+    final authKey = _tsKeyCtrl.text.trim();
+    if (mode == TailscaleAuthMode.authKey && authKey.isEmpty) {
+      _setTsState(
+        () => _tsInlineError = '${libL10n.empty}: ${l10n.tailscaleAuthKey}',
+      );
+      return;
+    }
+
+    final gen = ++_tsGen;
+    final TailscaleAccountNotifier tsNotifier;
+    if (_tsNotifier case final existing?) {
+      tsNotifier = existing;
+    } else {
+      tsNotifier = ref.read(tailscaleAccountProvider.notifier);
+      _tsNotifier = tsNotifier;
+    }
+    _setTsState(() {
+      _tsPhase = _Phase.running;
+      _tsError = null;
+      _tsInlineError = null;
+    });
+
+    final previous = _tsAccount;
+    final createdFresh = previous == null;
+    final account = previous == null
+        ? TailscaleAccount(
+            id: ShortId.generate(),
+            name: _nextTailscaleAccountName(),
+            authMode: mode,
+            authKey: mode == TailscaleAuthMode.authKey ? authKey : null,
+          )
+        : TailscaleAccount(
+            id: previous.id,
+            name: previous.name,
+            controlUrl: previous.controlUrl,
+            hostname: previous.hostname,
+            authMode: mode,
+            authKey: mode == TailscaleAuthMode.authKey ? authKey : null,
+            ephemeral: previous.ephemeral,
+          );
+
+    try {
+      if (createdFresh) {
+        tsNotifier.add(account);
+        _tsAccountOwned = true;
+      } else if (account != previous) {
+        tsNotifier.update(previous, account, reconcile: false);
+        await TailscaleManager.shared.onAccountUpdated(previous, account);
+        if (!mounted || gen != _tsGen) return;
+      }
+      _tsAccount = account;
+
+      if (mode == TailscaleAuthMode.interactive) {
+        final nodeState = await TailscaleManager.shared.startInteractiveLogin(
+          account,
+        );
+        if (!mounted || gen != _tsGen) return;
+        if (nodeState.isRunning) {
+          await _discoverTailscaleAccount(account, gen: gen);
+        } else if (nodeState.authUrl case final url?) {
+          _watchTailscaleAccount(account, gen: gen);
+          await openOrCopyTailscaleAuthUrl(
+            url,
+            controlUrl: account.controlUrl,
+            isMounted: () => mounted && gen == _tsGen,
+          );
+        } else {
+          _cleanupUnusedOnboardingAccount(account, disconnect: true);
+          if (!mounted || gen != _tsGen) return;
+          _setTsState(() {
+            _tsPhase = _Phase.failed;
+            _tsError = SshDiscoveryException(
+              nodeState.lastError ?? l10n.tailscaleStateNeedsLogin,
+            );
+          });
+        }
+      } else {
+        await TailscaleManager.shared.ensureRunning(account);
+        if (!mounted || gen != _tsGen) return;
+        await _discoverTailscaleAccount(account, gen: gen);
+      }
+    } on TailscaleErr catch (e) {
+      if (createdFresh && _tsAccount?.id == account.id) {
+        _cleanupUnusedOnboardingAccount(account, disconnect: true);
+      }
+      if (!mounted || gen != _tsGen) return;
+      _setTsState(() {
+        _tsPhase = _Phase.failed;
+        _tsError = SshDiscoveryException(e.message);
+      });
+    } catch (e, s) {
+      Loggers.app.warning('Tailscale onboarding connect', e, s);
+      if (createdFresh && _tsAccount?.id == account.id) {
+        _cleanupUnusedOnboardingAccount(account, disconnect: true);
+      }
+      if (!mounted || gen != _tsGen) return;
+      _setTsState(() {
+        _tsPhase = _Phase.failed;
+        _tsError = SshDiscoveryException(l10n.discoveryFailed, tip: '$e');
+      });
+    }
+  }
+
+  void _watchTailscaleAccount(TailscaleAccount account, {required int gen}) {
+    unawaited(_tsStateSub?.cancel());
+    _tsStateSub = TailscaleManager.shared.stateChanges
+        .where((event) => event.$1 == account.id)
+        .listen((event) {
+          if (!mounted || gen != _tsGen || _tsAccount?.id != account.id) return;
+          if (event.$2.isRunning && _tsPhase == _Phase.running) {
+            unawaited(_discoverTailscaleAccount(account, gen: gen));
+          }
+        });
+  }
+
+  Future<void> _discoverTailscaleAccount(
+    TailscaleAccount account, {
+    required int gen,
+  }) async {
+    await _tsStateSub?.cancel();
+    _tsStateSub = null;
+    if (!mounted || gen != _tsGen) return;
+    final source = UserspaceTailscaleDiscovery(account);
+    try {
+      final run = await source.discover();
+      if (!mounted || gen != _tsGen) return;
+      final found = {
+        for (final h in run.hosts) _SshDiscoveryViewState._keyOf(source, h): h,
+      };
+      _tsSource = source;
+      _notifier.upsertOnboardingSource(source);
+      _notifier.markDone(
+        source.id,
+        hosts: run.hosts,
+        scope: run.scope,
+        foundHosts: found,
+      );
+      _setTsState(() {
+        _tsPhase = _Phase.done;
+        _tsError = null;
+      });
+    } on SshDiscoveryException catch (e) {
+      _cleanupUnusedOnboardingAccount(account, disconnect: true);
+      if (!mounted || gen != _tsGen) return;
+      _setTsState(() {
+        _tsPhase = _Phase.failed;
+        _tsError = e;
+      });
+    } catch (e, s) {
+      Loggers.app.warning('Tailscale onboarding discover', e, s);
+      _cleanupUnusedOnboardingAccount(account, disconnect: true);
+      if (!mounted || gen != _tsGen) return;
+      _setTsState(() {
+        _tsPhase = _Phase.failed;
+        _tsError = SshDiscoveryException(l10n.discoveryFailed, tip: '$e');
+      });
+    }
+  }
+
+  void _cleanupUnusedOnboardingAccount(
+    TailscaleAccount account, {
+    required bool disconnect,
+  }) {
+    if (!_tsAccountOwned) {
+      if (disconnect) unawaited(_disconnectQuietly(account.id));
+      return;
+    }
+    try {
+      if (Stores.tailscaleAccount.serverIdsUsing(account.id).isEmpty) {
+        _tsNotifier?.delete(account);
+        if (_tsAccount?.id == account.id) {
+          _tsAccount = null;
+          _tsAccountOwned = false;
+        }
+        return;
+      }
+    } catch (e, s) {
+      Loggers.app.warning('Tailscale onboarding cleanup', e, s);
+    }
+    if (disconnect) unawaited(_disconnectQuietly(account.id));
+  }
+
+  Future<void> _disconnectQuietly(String accountId) async {
+    try {
+      await TailscaleManager.shared.disconnect(accountId);
+    } catch (e, s) {
+      Loggers.app.warning('Tailscale onboarding disconnect', e, s);
+    }
+  }
+
+  void _cancelTailscaleOnboarding() {
+    _tsGen++;
+    unawaited(_tsStateSub?.cancel());
+    _tsStateSub = null;
+    final account = _tsAccount;
+    _setTsState(() {
+      _tsPhase = _Phase.idle;
+      _tsError = null;
+      _tsInlineError = null;
+    });
+    if (account != null) {
+      _cleanupUnusedOnboardingAccount(account, disconnect: true);
+    }
+  }
+
+  Future<void> _disconnectTailscaleOnboarding() async {
+    _tsGen++;
+    await _tsStateSub?.cancel();
+    _tsStateSub = null;
+    final source = _tsSource;
+    final account = _tsAccount;
+    if (source != null) {
+      _notifier.removeOnboardingSource(source.id);
+    }
+    _tsKeyCtrl.clear();
+    _setTsState(() {
+      _tsPhase = _Phase.idle;
+      _tsError = null;
+      _tsInlineError = null;
+      _tsSource = null;
+    });
+    if (account != null) {
+      _cleanupUnusedOnboardingAccount(account, disconnect: true);
+    }
+  }
+
+  void _resetTailscaleOnboarding() {
+    _tsGen++;
+    unawaited(_tsStateSub?.cancel());
+    _tsStateSub = null;
+    _setTsState(() {
+      _tsPhase = _Phase.idle;
+      _tsError = null;
+      _tsInlineError = null;
+    });
+  }
+
+  void _disposeTailscaleOnboarding() {
+    _tsGen++;
+    unawaited(_tsStateSub?.cancel());
+    _tsStateSub = null;
+    final account = _tsAccount;
+    final notifier = _tsNotifier;
+    if (account != null && _tsAccountOwned && notifier != null) {
+      _tsAccount = null;
+      _tsAccountOwned = false;
+      // Defer provider mutations out of State.dispose().
+      scheduleMicrotask(() {
+        try {
+          if (Stores.tailscaleAccount.serverIdsUsing(account.id).isEmpty) {
+            notifier.delete(account);
+          }
+        } catch (e, s) {
+          Loggers.app.warning('Tailscale onboarding dispose cleanup', e, s);
+        }
+      });
+    }
+  }
+}

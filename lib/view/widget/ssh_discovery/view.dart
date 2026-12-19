@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -12,13 +13,19 @@ import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/core/ssh_discovery/sources.dart';
 import 'package:server_box/core/ssh_discovery/ssh_discovery.dart';
 import 'package:server_box/core/ssh_discovery/ssh_host_draft.dart';
+import 'package:server_box/core/ssh_discovery/tailscale.dart';
+import 'package:server_box/core/tailscale/engine.dart';
+import 'package:server_box/core/tailscale/errors.dart';
+import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/core/utils/server_dedup.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/store/credential.dart';
 import 'package:server_box/data/store/node.dart';
 import 'package:server_box/data/store/pending_ref.dart';
@@ -27,9 +34,11 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/store/tailscale_account.dart';
 import 'package:server_box/view/widget/column_inset.dart';
 import 'package:server_box/view/widget/search_pill.dart';
+import 'package:server_box/view/widget/tailscale_auth_url.dart';
 
 part 'actions.dart';
 part 'same_machine.dart';
+part 'tailscale_onboarding.dart';
 
 enum _Phase { idle, running, done, failed }
 
@@ -78,6 +87,8 @@ final class _SourceState {
 final class _SshDiscoveryState {
   const _SshDiscoveryState({
     this.sources = const [],
+    this.sourcesLoaded = false,
+    this.onboardingSourceIds = const {},
     this.sourceStates = const {},
     this.current,
     this.selected = const {},
@@ -89,6 +100,8 @@ final class _SshDiscoveryState {
   });
 
   final List<SshDiscovery> sources;
+  final bool sourcesLoaded;
+  final Set<String> onboardingSourceIds;
   final Map<String, _SourceState> sourceStates;
   final String? current;
   final Map<String, DiscoveredSshHost> selected;
@@ -104,6 +117,8 @@ final class _SshDiscoveryState {
 
   _SshDiscoveryState copyWith({
     List<SshDiscovery>? sources,
+    bool? sourcesLoaded,
+    Set<String>? onboardingSourceIds,
     Map<String, _SourceState>? sourceStates,
     Object? current = _unset,
     Map<String, DiscoveredSshHost>? selected,
@@ -115,6 +130,8 @@ final class _SshDiscoveryState {
   }) {
     return _SshDiscoveryState(
       sources: sources ?? this.sources,
+      sourcesLoaded: sourcesLoaded ?? this.sourcesLoaded,
+      onboardingSourceIds: onboardingSourceIds ?? this.onboardingSourceIds,
       sourceStates: sourceStates ?? this.sourceStates,
       current: identical(current, _unset) ? this.current : current as String?,
       selected: selected ?? this.selected,
@@ -145,6 +162,7 @@ final class _SshDiscoveryNotifier extends Notifier<_SshDiscoveryState> {
     if (given == null) return const _SshDiscoveryState();
     return _SshDiscoveryState(
       sources: given,
+      sourcesLoaded: true,
       sourceStates: {for (final s in given) s.id: const _SourceState()},
       current: given.firstOrNull?.id,
     );
@@ -153,8 +171,44 @@ final class _SshDiscoveryNotifier extends Notifier<_SshDiscoveryState> {
   void setSources(List<SshDiscovery> sources) {
     state = state.copyWith(
       sources: sources,
-      sourceStates: {for (final s in sources) s.id: const _SourceState()},
-      current: sources.firstOrNull?.id,
+      sourcesLoaded: true,
+      sourceStates: {
+        for (final s in sources)
+          s.id: state.sourceStates[s.id] ?? const _SourceState(),
+      },
+      current: state.current ?? sources.firstOrNull?.id,
+    );
+  }
+
+  void upsertOnboardingSource(SshDiscovery source) {
+    final nextSources = List<SshDiscovery>.of(state.sources);
+    final idx = nextSources.indexWhere((s) => s.id == source.id);
+    if (idx >= 0) {
+      nextSources[idx] = source;
+    } else {
+      nextSources.add(source);
+    }
+    state = state.copyWith(
+      sources: nextSources,
+      onboardingSourceIds: {...state.onboardingSourceIds, source.id},
+    );
+  }
+
+  void removeOnboardingSource(String id) {
+    final nextSources = [
+      for (final s in state.sources)
+        if (s.id != id) s,
+    ];
+    final nextIds = Set<String>.of(state.onboardingSourceIds)..remove(id);
+    final nextStates = Map<String, _SourceState>.of(state.sourceStates)
+      ..remove(id);
+    final nextSelected = Map<String, DiscoveredSshHost>.of(state.selected)
+      ..removeWhere((key, _) => key.startsWith('$id/'));
+    state = state.copyWith(
+      sources: nextSources,
+      onboardingSourceIds: nextIds,
+      sourceStates: nextStates,
+      selected: nextSelected,
     );
   }
 
@@ -295,15 +349,19 @@ final class SshDiscoveryView extends ConsumerStatefulWidget {
     this.header = const [],
     this.columnWidth,
     this.thisDevice = true,
+    this.collapseCredentials = false,
     this.sources,
     @visibleForTesting this.probe,
+    @visibleForTesting this.offerTailscale,
   }) : onPick = null;
 
   const SshDiscoveryView.pick({super.key, required this.onPick, this.sources})
     : probe = null,
+      offerTailscale = null,
       header = const [],
       columnWidth = null,
-      thisDevice = false;
+      thisDevice = false,
+      collapseCredentials = false;
 
   /// Scrolls with the list, above it.
   final List<Widget> header;
@@ -314,6 +372,13 @@ final class SshDiscoveryView extends ConsumerStatefulWidget {
 
   /// Offers the device running the app, above the sources.
   final bool thisDevice;
+
+  /// Folds sources that require a credential (such as Cloudflare) into
+  /// collapsed rows instead of showing their token field upfront.
+  final bool collapseCredentials;
+
+  /// Overrides whether the folded userspace Tailscale onboarding card shows.
+  final bool? offerTailscale;
 
   final ValueChanged<DiscoveredSshHost>? onPick;
 
@@ -333,6 +398,19 @@ final class _SshDiscoveryViewState extends ConsumerState<SshDiscoveryView> {
   late final _stateKey = (Object(), widget.sources);
   final _tokenCtrls = <String, TextEditingController>{};
   final _filterCtrls = <String, TextEditingController>{};
+  final _tsKeyCtrl = TextEditingController();
+  TailscaleAuthMode _tsMode = TailscaleAuthMode.interactive;
+  TailscaleAccount? _tsAccount;
+  TailscaleAccountNotifier? _tsNotifier;
+  bool _tsAccountOwned = false;
+  UserspaceTailscaleDiscovery? _tsSource;
+  _Phase _tsPhase = _Phase.idle;
+  SshDiscoveryException? _tsError;
+  String? _tsInlineError;
+  StreamSubscription<(String, TailscaleNodeState)>? _tsStateSub;
+  int _tsGen = 0;
+
+  void _setTsState(VoidCallback fn) => setState(fn);
 
   static const _minPad = 17.0;
   static const _filterFrom = 7;
@@ -372,6 +450,8 @@ final class _SshDiscoveryViewState extends ConsumerState<SshDiscoveryView> {
 
   @override
   void dispose() {
+    _disposeTailscaleOnboarding();
+    _tsKeyCtrl.dispose();
     for (final ctrl in _tokenCtrls.values) {
       ctrl.dispose();
     }
@@ -392,7 +472,9 @@ final class _SshDiscoveryViewState extends ConsumerState<SshDiscoveryView> {
         },
       );
     }
-    final first = sources.firstOrNull;
+    final first = widget.collapseCredentials
+        ? sources.firstWhereOrNull((s) => s.credential == null)
+        : sources.firstOrNull;
     if (first != null && first.auto) {
       Future.microtask(() => _run(first));
     }
@@ -458,24 +540,79 @@ final class _SshDiscoveryViewState extends ConsumerState<SshDiscoveryView> {
     _SshDiscoveryState ui, {
     required bool localExists,
   }) {
-    final source = ui.sources.firstWhereOrNull((s) => s.id == ui.current);
+    final primarySources = widget.collapseCredentials
+        ? [
+            for (final s in ui.sources)
+              if (s.credential == null && !ui.onboardingSourceIds.contains(s.id))
+                s,
+          ]
+        : ui.sources;
+    final collapsedSources = widget.collapseCredentials
+        ? [
+            for (final s in ui.sources)
+              if (s.credential != null) s,
+          ]
+        : const <SshDiscovery>[];
+    final source =
+        primarySources.firstWhereOrNull((s) => s.id == ui.current) ??
+        primarySources.firstOrNull;
+    final showTailscale = _shouldShowTailscaleOnboarding(ui);
     return [
       if (_offersThisDevice && (!localExists || ui.selfAdded)) ...[
         _card(context, [_buildThisDevice(context, ui, exists: localExists)]),
         UIs.height13,
       ],
-      if (ui.sources.length > 1) ...[_buildTabs(ui), UIs.height13],
+      if (primarySources.length > 1) ...[
+        _buildTabs(ui, primarySources, selectedId: source!.id),
+        UIs.height13,
+      ],
       if (source != null) ..._buildSource(context, source, ui),
+      if (source != null && (showTailscale || collapsedSources.isNotEmpty))
+        UIs.height13,
+      if (showTailscale) _buildTailscaleOnboarding(context, ui),
+      for (final (i, s) in collapsedSources.indexed) ...[
+        if (i > 0 || showTailscale) UIs.height13,
+        _buildCollapsedSource(context, s, ui),
+      ],
     ];
   }
 
-  Widget _buildTabs(_SshDiscoveryState ui) {
+  Widget _buildCollapsedSource(
+    BuildContext context,
+    SshDiscovery source,
+    _SshDiscoveryState ui,
+  ) {
+    final st = ui.stateOf(source.id);
+    final summary = switch (st.phase) {
+      _Phase.done => Text(l10n.discoveryFound(st.hosts.length)),
+      _Phase.running => Text(l10n.discoveryScanning),
+      _Phase.failed => Text(st.error?.message ?? libL10n.fail),
+      _Phase.idle => null,
+    };
+    return ExpandableTile(
+      key: ValueKey('discovery-collapsed-${source.id}'),
+      initiallyExpanded: st.phase != _Phase.idle,
+      leading: Icon(source.icon),
+      title: Text(source.label),
+      summary: summary,
+      children: [
+        UIs.height7,
+        ..._buildSource(context, source, ui),
+      ],
+    );
+  }
+
+  Widget _buildTabs(
+    _SshDiscoveryState ui,
+    List<SshDiscovery> sources, {
+    required String selectedId,
+  }) {
     return SegmentedTabs<String>(
       expand: true,
-      selected: ui.current!,
-      onSelected: (id) => _show(ui.sources.firstWhere((s) => s.id == id)),
+      selected: selectedId,
+      onSelected: (id) => _show(sources.firstWhere((s) => s.id == id)),
       segments: [
-        for (final s in ui.sources)
+        for (final s in sources)
           SegmentedTab(
             value: s.id,
             icon: s.icon,
@@ -621,8 +758,9 @@ final class _SshDiscoveryViewState extends ConsumerState<SshDiscoveryView> {
     BuildContext context,
     SshDiscovery source,
     _SourceState st,
-    _SshDiscoveryState ui,
-  ) {
+    _SshDiscoveryState ui, {
+    VoidCallback? onDisconnect,
+  }) {
     final servers = ref.watch(serversProvider).servers.values;
     bool exists(DiscoveredSshHost h) =>
         ui.known.contains(_keyOf(source, h)) || servers.any(h.isServer);
@@ -673,7 +811,12 @@ final class _SshDiscoveryViewState extends ConsumerState<SshDiscoveryView> {
                 ),
                 text: allSelected ? libL10n.clear : l10n.discoverySelectAll,
               ),
-            if (source.credential != null)
+            if (onDisconnect != null)
+              Btn.text(
+                onTap: onDisconnect,
+                text: l10n.disconnect,
+              )
+            else if (source.credential != null)
               Btn.text(
                 onTap: () => _disconnect(source),
                 text: l10n.disconnect,

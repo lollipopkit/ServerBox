@@ -20,6 +20,8 @@ import android.view.Menu
 import android.view.View
 import android.widget.Toast
 import java.io.File
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import tech.lolli.toolbox.incoming.DropListener
@@ -500,6 +502,21 @@ class MainActivity: FlutterFragmentActivity() {
                         keepAliveInBackground = method.arguments as? Boolean ?: false
                         result.success(null)
                     }
+                    "localIpv4Cidrs" -> {
+                        try {
+                            backgroundExecutor.execute {
+                                val cidrs = readLocalIpv4Cidrs()
+                                runOnUiThread {
+                                    try {
+                                        result.success(cidrs)
+                                    } catch (_: RuntimeException) {
+                                    }
+                                }
+                            }
+                        } catch (_: RejectedExecutionException) {
+                            result.success(emptyList<String>())
+                        }
+                    }
                     "updateSessions" -> {
                         val payload = method.arguments as? String
                         if (payload == null) {
@@ -636,6 +653,37 @@ class MainActivity: FlutterFragmentActivity() {
     }
 
     private fun notificationsAllowed(): Boolean = AppNotifications.areAllowed(this)
+
+    private fun readLocalIpv4Cidrs(): List<String> {
+        val out = ArrayList<String>()
+        val ifaces = try {
+            NetworkInterface.getNetworkInterfaces()
+        } catch (e: Exception) {
+            android.util.Log.w("MainActivity", "Failed to list local IPv4 CIDRs: ${e.message}")
+            return emptyList()
+        } ?: return emptyList()
+        while (ifaces.hasMoreElements()) {
+            val iface = try {
+                ifaces.nextElement()
+            } catch (_: Exception) {
+                continue
+            }
+            try {
+                if (!iface.isUp || iface.isLoopback || iface.isPointToPoint) continue
+                val addrs = iface.interfaceAddresses ?: continue
+                for (item in addrs) {
+                    val addr = item.address as? Inet4Address ?: continue
+                    if (addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress) continue
+                    val prefix = item.networkPrefixLength.toInt()
+                    val host = addr.hostAddress ?: continue
+                    if (prefix in 1..30) out.add("$host/$prefix")
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("MainActivity", "Skipping interface ${iface.name}: ${e.message}")
+            }
+        }
+        return out
+    }
 
     /**
      * How the process ended last time, as the system recorded it.

@@ -148,6 +148,8 @@
 		<key>UIViewControllerBasedStatusBarAppearance</key>
 		<false />
 
+		<key>NSLocalNetworkUsageDescription</key>
+		<string>Access your local network to discover and connect to your server.</string>
 		<key>NSFaceIDUsageDescription</key>
 		<string>ServerBox uses Face ID to unlock the app.</string>
 		<key>NSCameraUsageDescription</key>

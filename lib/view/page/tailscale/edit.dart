@@ -22,8 +22,8 @@ import 'package:server_box/view/widget/group_title.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/ssh_discovery/view.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
+import 'package:server_box/view/widget/tailscale_auth_url.dart';
 import 'package:server_box/view/widget/tailscale_peers_sheet.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 /// Shared status label + badge tint for a [TailscaleNodeState].
 (String label, Color? bg, Color? fg) tailscaleStatusBadgeStyle(
@@ -909,27 +909,12 @@ extension on _TailscaleAccountEditPageState {
     TailscaleAuthMode.authKey => l10n.tailscaleAuthKey,
   };
 
-  Future<void> _openOrCopyAuthUrl(String url, String? controlUrl) async {
-    if (!TailscaleAccount.isSafeAuthUrl(url, controlUrl: controlUrl)) {
-      if (mounted) {
-        Toast.error(libL10n.fail, body: '${libL10n.invalid}: $url');
-      }
-      return;
-    }
-    final uri = Uri.tryParse(url);
-    var launched = false;
-    if (uri != null) {
-      try {
-        launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } catch (_) {
-        launched = false;
-      }
-    }
-    if (!launched && mounted) {
-      Pfs.copy(url);
-      Toast.show('$url (${libL10n.copy})');
-    }
-  }
+  Future<void> _openOrCopyAuthUrl(String url, String? controlUrl) =>
+      openOrCopyTailscaleAuthUrl(
+        url,
+        controlUrl: controlUrl,
+        isMounted: () => mounted,
+      );
 
   Future<void> _onConnect(TailscaleAccount existing) async {
     if (!TailscaleManager.shared.isAvailable) {

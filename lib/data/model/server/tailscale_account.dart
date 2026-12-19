@@ -97,7 +97,13 @@ class TailscaleAccount {
       final ctrl = controlUrl?.trim() ?? '';
       if (ctrl.isEmpty) return false;
       final ctrlUri = Uri.tryParse(ctrl);
-      return ctrlUri != null && ctrlUri.scheme.toLowerCase() == 'http';
+      if (ctrlUri == null || ctrlUri.scheme.toLowerCase() != 'http') {
+        return false;
+      }
+      final uriPort = uri.hasPort ? uri.port : 80;
+      final ctrlPort = ctrlUri.hasPort ? ctrlUri.port : 80;
+      return uri.host.toLowerCase() == ctrlUri.host.toLowerCase() &&
+          uriPort == ctrlPort;
     }
     return false;
   }

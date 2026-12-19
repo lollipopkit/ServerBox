@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/core/chan.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/ssh_discovery/parse.dart';
 import 'package:server_box/core/ssh_discovery/ssh_discovery.dart';
@@ -20,8 +21,13 @@ final class LanSshDiscovery implements SshDiscovery {
   static const _maxConcurrency = 128;
   static const _hostEnumerationLimit = 4096;
 
-  /// The neighbour tables and interfaces are read with Linux and macOS tools.
-  static bool get isSupported => Platform.isLinux || Platform.isMacOS;
+  /// Linux and macOS read neighbour tables and mDNS; Android and iOS scan
+  /// subnets read via [MethodChans.localIpv4Cidrs].
+  static bool get isSupported =>
+      Platform.isLinux ||
+      Platform.isMacOS ||
+      Platform.isAndroid ||
+      Platform.isIOS;
 
   @override
   String get id => 'lan';
@@ -63,12 +69,14 @@ final class LanSshDiscovery implements SshDiscovery {
     }
     candidates.addAll(await mdns);
 
+    final selfIps = {for (final c in cidrs) c.ip};
     // Keep only addresses that may identify another reachable host.
     candidates.removeWhere(
       (a) =>
+          selfIps.contains(a) ||
           a.isLoopback ||
           a.isLinkLocal ||
-          a.address == '0.0.0.0' ||
+          (a.type == InternetAddressType.IPv4 && a.rawAddress[0] == 0) ||
           _isBroadcastOrMulticast(a),
     );
 
@@ -166,6 +174,9 @@ final class LanSshDiscovery implements SshDiscovery {
   }
 
   static Future<List<DiscoveryCidr>> _localIPv4Cidrs() async {
+    if (Platform.isAndroid || Platform.isIOS) {
+      return DiscoveryParse.cidrsFromList(await MethodChans.localIpv4Cidrs());
+    }
     if (_isLinux) {
       final s = await _run('ip', ['-o', '-4', 'addr', 'show', 'scope', 'global']);
       return s == null ? const [] : DiscoveryParse.ipAddr(s);

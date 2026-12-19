@@ -71,6 +71,26 @@ bridge0: flags=8863<UP> mtu 1500
     expect(cidrs[1].hosts().map((e) => e.address), ['10.7.0.1', '10.7.0.2']);
   });
 
+  test('cidrsFromList: parses valid IPv4 CIDRs and skips malformed entries', () {
+    final cidrs = DiscoveryParse.cidrsFromList([
+      '192.168.31.12/24',
+      '10.7.0.2/30',
+      '10.8.0.2/32',
+      '0.0.0.5/24',
+      '127.0.0.1/8',
+      '169.254.1.2/16',
+      'fe80::1/64',
+      'bad',
+      '192.168.1.1/0',
+      ' 172.16.0.5/28 ',
+    ]);
+    expect(cidrs.map((c) => '$c'), [
+      '192.168.31.0/24',
+      '10.7.0.0/30',
+      '172.16.0.0/28',
+    ]);
+  });
+
   test('dns-sd: service names from a browse, addresses from a lookup', () {
     const browse = [
       'Browsing for _ssh._tcp',

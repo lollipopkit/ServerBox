@@ -524,6 +524,21 @@ abstract final class MethodChans {
     }
   }
 
+  /// Active non-loopback IPv4 interface CIDRs (`"ip/prefix"`), read natively
+  /// because `dart:io`'s `NetworkInterface` omits subnet masks.
+  static Future<List<String>> localIpv4Cidrs() async {
+    if (!isAndroid && !isIOS) return const [];
+    try {
+      final raw = await _channel
+          .invokeListMethod<String>('localIpv4Cidrs')
+          .timeout(const Duration(seconds: 3));
+      return raw ?? const [];
+    } catch (e, s) {
+      Loggers.app.warning('Failed to read local IPv4 CIDRs', e, s);
+      return const [];
+    }
+  }
+
   /// Sets the per-app language, and records what the system then holds as
   /// `agreed`.
   static Future<void> setAppLocale(String tag) => _invokeVoid(

@@ -13,11 +13,14 @@ import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/core/ssh_discovery/ssh_discovery.dart';
 import 'package:server_box/core/ssh_discovery/ssh_host_draft.dart';
+import 'package:server_box/core/tailscale/engine.dart';
+import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -231,6 +234,123 @@ void main() {
       isEmpty,
     );
   });
+
+  testWidgets('collapseCredentials folds token sources until opened', (
+    tester,
+  ) async {
+    final cf = _Source('Cloudflare', [_host('ssh.example.com')], token: true);
+    await pump(
+      tester,
+      SshDiscoveryView.batch(
+        thisDevice: false,
+        collapseCredentials: true,
+        probe: _noKey,
+        sources: [cf],
+      ),
+    );
+    expect(find.text('Cloudflare'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('needs read'), findsNothing);
+
+    await tester.tap(find.text('Cloudflare'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('needs read'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'secret');
+    await tester.tap(find.text(_l10n.connect));
+    await tester.pump();
+    expect(cf.inputs, ['secret']);
+    expect(find.text('ssh.example.com'), findsOneWidget);
+
+    // Collapsing again shows how many hosts were found on the header row.
+    await tester.tap(find.text('Cloudflare'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text(_l10n.discoveryFound(1)), findsOneWidget);
+    expect(find.text('ssh.example.com'), findsNothing);
+  });
+
+  testWidgets(
+    'collapseCredentials keeps primary sources separate from collapsed token sources',
+    (tester) async {
+      final auto = _Source('auto', [_host('auto.example.com')], auto: true);
+      final cf = _Source('Cloudflare', [_host('cf.example.com')], token: true);
+      await pump(
+        tester,
+        SshDiscoveryView.batch(
+          thisDevice: false,
+          collapseCredentials: true,
+          probe: _noKey,
+          sources: [cf, auto],
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(auto.runs, 1);
+      expect(find.text('auto.example.com'), findsOneWidget);
+      expect(find.byType(SegmentedTabs<String>), findsNothing);
+      expect(find.text('Cloudflare'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'collapseCredentials shows folded Tailscale onboarding when requested',
+    (tester) async {
+      final prevManager = TailscaleManager.shared;
+      addTearDown(() => TailscaleManager.shared = prevManager);
+      TailscaleManager.shared = TailscaleManager(
+        engine: _StubTailscaleEngine(available: true),
+      );
+
+      final lan = _Source('lan', [_host('192.168.31.10')]);
+      final cf = _Source('Cloudflare', [_host('cf.example.com')], token: true);
+      await pump(
+        tester,
+        SshDiscoveryView.batch(
+          thisDevice: false,
+          collapseCredentials: true,
+          offerTailscale: true,
+          probe: _noKey,
+          sources: [lan, cf],
+        ),
+      );
+      expect(find.text('lan'), findsOneWidget);
+      expect(find.text('Tailscale'), findsOneWidget);
+      expect(find.text('Cloudflare'), findsOneWidget);
+      expect(find.text(_l10n.tailscaleAuthInteractive), findsNothing);
+
+      await tester.tap(find.text('Tailscale'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text(_l10n.tailscaleAuthInteractive), findsOneWidget);
+      expect(find.text(_l10n.tailscaleAuthKey), findsOneWidget);
+
+      await tester.tap(find.text(_l10n.tailscaleAuthKey));
+      await tester.pump();
+      expect(find.byType(TextField), findsOneWidget);
+
+      // Empty auth key validates inline without hiding the form.
+      await tester.tap(find.text(_l10n.connect));
+      await tester.pump();
+      expect(
+        find.text('${libL10n.empty}: ${_l10n.tailscaleAuthKey}'),
+        findsOneWidget,
+      );
+      expect(find.byType(TextField), findsOneWidget);
+
+      // When the runtime is unavailable, tapping connect reports it cleanly.
+      TailscaleManager.shared = TailscaleManager(
+        engine: _StubTailscaleEngine(available: false),
+      );
+      await tester.tap(find.text(_l10n.connect));
+      await tester.pump();
+      expect(find.text(_l10n.tailscaleUnavailable), findsOneWidget);
+    },
+  );
 
   testWidgets('a failed run says why, and offers a file when it can', (
     tester,
@@ -1323,4 +1443,69 @@ final class _Servers extends ServersNotifier {
       serverOrder: [...state.serverOrder, spi.id],
     );
   }
+}
+
+final class _StubTailscaleEngine implements TailscaleEngine {
+  _StubTailscaleEngine({required this.available});
+
+  final bool available;
+
+  @override
+  bool get isAvailable => available;
+
+  @override
+  Future<int> openNode({
+    required TailscaleAccount account,
+    required String stateDir,
+    required String defaultHostname,
+  }) => throw UnimplementedError();
+
+  @override
+  int lookupNode(String accountId) => 0;
+
+  @override
+  Future<void> startNode(int handle) => throw UnimplementedError();
+
+  @override
+  Future<void> startLoginInteractive(int handle) => throw UnimplementedError();
+
+  @override
+  Future<void> waitUp(int handle, Duration timeout) =>
+      throw UnimplementedError();
+
+  @override
+  Future<TailscaleNodeState> getState(int handle) => throw UnimplementedError();
+
+  @override
+  Future<String> statusJson(int handle, Duration timeout) =>
+      throw UnimplementedError();
+
+  @override
+  Future<TailscaleConn> dialTcp(
+    int handle,
+    String host,
+    int port,
+    Duration timeout,
+  ) => throw UnimplementedError();
+
+  @override
+  bool validateTailcatAddr(String address) => false;
+
+  @override
+  Future<TailscaleConn> dialTailcatTcp(
+    String address,
+    int port, {
+    String? derpMapUrl,
+    required Duration timeout,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> logoutNode(int handle, Duration timeout) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> closeNode(int handle) async {}
+
+  @override
+  void setAccountDeleted(String accountId, {required bool deleted}) {}
 }

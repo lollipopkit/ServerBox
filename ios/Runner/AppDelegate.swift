@@ -61,6 +61,55 @@ import UserNotifications
         return super.application(application, didFinishLaunchingWithOptions: launchOptions)
     }
 
+    private static func localIpv4Cidrs() -> [String] {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return [] }
+        defer { freeifaddrs(ifaddr) }
+        var out: [String] = []
+        var ptr: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = ptr {
+            defer { ptr = current.pointee.ifa_next }
+            let flags = current.pointee.ifa_flags
+            guard (flags & UInt32(IFF_UP)) != 0,
+                  (flags & UInt32(IFF_RUNNING)) != 0,
+                  (flags & UInt32(IFF_LOOPBACK)) == 0,
+                  (flags & UInt32(IFF_POINTOPOINT)) == 0
+            else { continue }
+            guard let addrPtr = current.pointee.ifa_addr,
+                  let maskPtr = current.pointee.ifa_netmask,
+                  addrPtr.pointee.sa_family == UInt8(AF_INET),
+                  maskPtr.pointee.sa_family == UInt8(AF_INET),
+                  addrPtr.pointee.sa_len >= 8
+            else { continue }
+            var addr = in_addr()
+            let addrRaw = UnsafeRawPointer(addrPtr)
+            withUnsafeMutableBytes(of: &addr) { dst in
+                dst.copyBytes(from: UnsafeRawBufferPointer(start: addrRaw.advanced(by: 4), count: 4))
+            }
+            // Darwin truncates IPv4 ifa_netmask sa_len to the last non-zero byte (e.g. 5–7),
+            // so read raw bytes within sa_len instead of rebinding to sockaddr_in.
+            let maskLen = Int(maskPtr.pointee.sa_len)
+            let maskRaw = UnsafeRawPointer(maskPtr)
+            var mask: UInt32 = 0
+            for i in 0..<4 {
+                let offset = 4 + i
+                let byte = offset < maskLen ? maskRaw.load(fromByteOffset: offset, as: UInt8.self) : 0
+                mask = (mask << 8) | UInt32(byte)
+            }
+            let inverted = ~mask
+            // Skip non-contiguous masks.
+            guard (inverted & (inverted &+ 1)) == 0 else { continue }
+            let prefix = mask.nonzeroBitCount
+            guard (1...30).contains(prefix) else { continue }
+            var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+            guard inet_ntop(AF_INET, &addr, &buf, socklen_t(INET_ADDRSTRLEN)) != nil else { continue }
+            let ip = String(cString: buf)
+            if ip.hasPrefix("0.") || ip.hasPrefix("127.") || ip.hasPrefix("169.254.") { continue }
+            out.append("\(ip)/\(prefix)")
+        }
+        return out
+    }
+
     /// The `aps-environment` of the embedded provisioning profile.
     private static func apsEnvironment() -> String {
         guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
@@ -272,6 +321,11 @@ import UserNotifications
             // A `serverbox://` link, held the same way.
             case "takeOpenedLink":
                 result(IncomingShare.takeLink())
+            case "localIpv4Cidrs":
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let cidrs = Self.localIpv4Cidrs()
+                    DispatchQueue.main.async { result(cidrs) }
+                }
             default:
                 result(FlutterMethodNotImplemented)
             }

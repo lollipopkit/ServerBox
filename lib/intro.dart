@@ -236,12 +236,17 @@ final class _IntroPage extends StatelessWidget {
   }
 
   /// This device and every [SshDiscovery] this build has, to add as servers.
+  ///
+  /// Sources that require a credential (such as a Cloudflare API token) start
+  /// folded so first-launch users who do not use them are not shown a bare
+  /// secret field.
   static Widget _buildDiscovery(BuildContext ctx, double padTop) {
     final l10n = ctx.l10n;
     return SafeArea(
       bottom: false,
       child: SshDiscoveryView.batch(
         columnWidth: PageColumns.columnWidth,
+        collapseCredentials: true,
         header: [
           _head(
             ctx,

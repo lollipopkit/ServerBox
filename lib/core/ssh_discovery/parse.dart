@@ -41,6 +41,22 @@ abstract final class DiscoveryParse {
       DiscoveryCidr.of(InternetAddress(m.group(1)!), int.parse(m.group(2)!)),
   ];
 
+  /// `"ip/prefix"` entries returned by Android/iOS native interface queries.
+  static List<DiscoveryCidr> cidrsFromList(Iterable<String> entries) {
+    final res = <DiscoveryCidr>[];
+    for (final raw in entries) {
+      final parts = raw.trim().split('/');
+      if (parts.length != 2) continue;
+      final ip = InternetAddress.tryParse(parts[0]);
+      final prefix = int.tryParse(parts[1]);
+      if (ip == null || ip.type != InternetAddressType.IPv4) continue;
+      if (ip.rawAddress[0] == 0 || ip.isLoopback || ip.isLinkLocal) continue;
+      if (prefix == null || prefix < 1 || prefix > 30) continue;
+      res.add(DiscoveryCidr.of(ip, prefix));
+    }
+    return res;
+  }
+
   /// `ifconfig` (macOS): the netmask in hex, the broadcast when given. A line
   /// that names `inet` and does not match is logged and skipped.
   static List<DiscoveryCidr> ifconfig(String out) {
