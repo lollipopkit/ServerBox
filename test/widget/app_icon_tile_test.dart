@@ -89,9 +89,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, isEmpty);
 
+    await tester.tap(find.text('Berry'));
+    await tester.pumpAndSettle();
+    expect(calls, [AppIconStyle.berry]);
+    expect(saved, AppIconStyle.berry);
+
     await tester.tap(find.text('Lollipop'));
     await tester.pumpAndSettle();
-    expect(calls, [AppIconStyle.lollipop]);
+    expect(calls, [AppIconStyle.berry, AppIconStyle.lollipop]);
     expect(saved, AppIconStyle.lollipop);
   });
 
@@ -219,6 +224,16 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('Pride'), findsOneWidget);
+    expect(find.text('Berry'), findsOneWidget);
+    expect(find.text(_en.appIconClean), findsOneWidget);
+    expect(find.text('Lollipop'), findsOneWidget);
+    final prideTop = tester.getTopLeft(find.text('Pride')).dy;
+    final berryTop = tester.getTopLeft(find.text('Berry')).dy;
+    final cleanTop = tester.getTopLeft(find.text(_en.appIconClean)).dy;
+    final lollipopTop = tester.getTopLeft(find.text('Lollipop')).dy;
+    expect(prideTop, closeTo(berryTop, 1.0));
+    expect(cleanTop, closeTo(lollipopTop, 1.0));
+    expect(cleanTop, greaterThan(prideTop));
     final prideText = tester.widget<Text>(find.text('Pride'));
     expect(prideText.style?.fontWeight, FontWeight.w600);
   });

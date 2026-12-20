@@ -133,7 +133,20 @@ class AppIconManagerTest {
         }
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, states[AppIconManager.ICON_CLEAN])
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, states[AppIconManager.ICON_PRIDE])
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, states[AppIconManager.ICON_BERRY])
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, states[AppIconManager.ICON_LOLLIPOP])
+    }
+
+    @Test
+    fun berryAliasSwitchesCleanlyFromDefault() {
+        val plan = AppIconManager.planTransition(AppIconManager.ICON_BERRY) {
+            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+        }!!
+        assertEquals(2, plan.size)
+        assertEquals(AppIconManager.ICON_BERRY, plan[0].alias.id)
+        assertTrue(plan[0].enabled)
+        assertEquals(AppIconManager.ICON_CLEAN, plan[1].alias.id)
+        assertFalse(plan[1].enabled)
     }
 
     @Test

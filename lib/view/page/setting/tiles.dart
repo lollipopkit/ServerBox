@@ -122,13 +122,19 @@ final class _AppIconTileState extends State<AppIconTile> {
           child: Image.asset('assets/app_icon.png', fit: BoxFit.contain),
         ),
       ),
-      AppIconStyle.pride => ClipRRect(
-        borderRadius: radius,
-        child: Image.asset(
-          isDark
-              ? 'assets/app_icon_pride_dark.png'
-              : 'assets/app_icon_pride.png',
-          fit: BoxFit.cover,
+      AppIconStyle.pride => DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          border: Border.all(color: Hairline.color(context)),
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: Image.asset(
+            isDark
+                ? 'assets/app_icon_pride_dark.png'
+                : 'assets/app_icon_pride.png',
+            fit: BoxFit.cover,
+          ),
         ),
       ),
       AppIconStyle.berry => ClipRRect(
@@ -181,7 +187,8 @@ final class _AppIconTileState extends State<AppIconTile> {
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              if (constraints.maxWidth >= 340) {
+              final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+              if (constraints.maxWidth >= 380 * textScale) {
                 return Row(
                   children: [
                     for (var i = 0; i < order.length; i++) ...[

@@ -1,10 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="lightCanvas" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#FFF9FA"/>
-      <stop offset="50%" stop-color="#FAF9FE"/>
-      <stop offset="100%" stop-color="#F2F7FD"/>
-    </linearGradient>
     <filter id="drop" x="-30%" y="-30%" width="160%" height="180%">
       <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="rgba(72,82,126,0.13)"/>
       <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="rgba(72,82,126,0.06)"/>
@@ -13,94 +8,14 @@
       <feDropShadow dx="0" dy="9" stdDeviation="9.5" flood-color="rgba(72,82,126,0.13)"/>
       <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="rgba(72,82,126,0.06)"/>
     </filter>
-    <filter id="glowY" x="-70%" y="-70%" width="240%" height="240%">
-      <feGaussianBlur stdDeviation="13" result="b"/>
-      <feFlood flood-color="#5BCEFA" flood-opacity="0.58" result="c"/>
-      <feComposite in="c" in2="b" operator="in" result="g"/>
-      <feMerge><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
-    <filter id="glowB" x="-70%" y="-70%" width="240%" height="240%">
-      <feGaussianBlur stdDeviation="13" result="b"/>
-      <feFlood flood-color="#FFFFFF" flood-opacity="0.58" result="c"/>
-      <feComposite in="c" in2="b" operator="in" result="g"/>
-      <feMerge><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
-    <filter id="glowG" x="-70%" y="-70%" width="240%" height="240%">
-      <feGaussianBlur stdDeviation="13" result="b"/>
-      <feFlood flood-color="#F5A9B8" flood-opacity="0.58" result="c"/>
-      <feComposite in="c" in2="b" operator="in" result="g"/>
-      <feMerge><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
 
-    <linearGradient id="rackBody" x1="0.1" y1="0" x2="0.9" y2="1">
-      <stop offset="0%" stop-color="#485B7B"/>
-      <stop offset="50%" stop-color="#3B4C69"/>
-      <stop offset="100%" stop-color="#303F58"/>
-    </linearGradient>
-    <linearGradient id="rackCushion" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
-      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.03"/>
-      <stop offset="100%" stop-color="#1E283A" stop-opacity="0.18"/>
-    </linearGradient>
 
-    <linearGradient id="standRim" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#CAD8E6"/>
-      <stop offset="52%" stop-color="#A6B8CC"/>
-      <stop offset="100%" stop-color="#8C9FB5"/>
-    </linearGradient>
-    <linearGradient id="standFill" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#B6C6D8"/>
-      <stop offset="55%" stop-color="#A4B7CC"/>
-      <stop offset="100%" stop-color="#96AAC0"/>
-    </linearGradient>
-    <linearGradient id="standStem" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#95A8BE"/>
-      <stop offset="50%" stop-color="#AEBFD2"/>
-      <stop offset="100%" stop-color="#8EA2B8"/>
-    </linearGradient>
     <linearGradient id="stemAO" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#283650" stop-opacity="0.22"/>
       <stop offset="100%" stop-color="#283650" stop-opacity="0"/>
     </linearGradient>
 
-    <radialGradient id="redLed" cx="46%" cy="38%" r="60%">
-      <stop offset="0%" stop-color="#FF969A"/>
-      <stop offset="52%" stop-color="#FF7278"/>
-      <stop offset="88%" stop-color="#F8626B"/>
-      <stop offset="100%" stop-color="#FF8C96"/>
-    </radialGradient>
-    <radialGradient id="grnLed" cx="46%" cy="38%" r="60%">
-      <stop offset="0%" stop-color="#8BF4B8"/>
-      <stop offset="52%" stop-color="#52DF94"/>
-      <stop offset="88%" stop-color="#40D084"/>
-      <stop offset="100%" stop-color="#82F0B2"/>
-    </radialGradient>
-    <radialGradient id="redHalo" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#FF747E" stop-opacity="0.26"/>
-      <stop offset="54%" stop-color="#FF747E" stop-opacity="0.083"/>
-      <stop offset="100%" stop-color="#FF747E" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="grnHalo" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#56E298" stop-opacity="0.26"/>
-      <stop offset="54%" stop-color="#56E298" stop-opacity="0.083"/>
-      <stop offset="100%" stop-color="#56E298" stop-opacity="0"/>
-    </radialGradient>
 
-    <linearGradient id="pillY" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFE37E"/>
-      <stop offset="48%" stop-color="#FFCE5C"/>
-      <stop offset="100%" stop-color="#F5B842"/>
-    </linearGradient>
-    <linearGradient id="pillB" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#8AD0FF"/>
-      <stop offset="48%" stop-color="#60B0FF"/>
-      <stop offset="100%" stop-color="#4B98EE"/>
-    </linearGradient>
-    <linearGradient id="pillG" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#85F0B0"/>
-      <stop offset="48%" stop-color="#52DA92"/>
-      <stop offset="100%" stop-color="#3FC27D"/>
-    </linearGradient>
     <linearGradient id="pillLip" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.38"/>
       <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0"/>
