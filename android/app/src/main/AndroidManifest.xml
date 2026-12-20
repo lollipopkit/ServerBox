@@ -151,12 +151,11 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name=".MainActivityClay"
+            android:name=".MainActivityLollipop"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_clay"
+            android:icon="@mipmap/ic_launcher_lollipop"
             android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_clay_round"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

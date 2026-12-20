@@ -8801,5 +8801,5 @@ class AppLocalizationsEs extends AppLocalizations {
   String get appIconBordered => 'Con borde';
 
   @override
-  String get appIconClay => 'Arcilla';
+  String get appIconLollipop => 'Lollipop';
 }

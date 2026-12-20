@@ -14843,11 +14843,11 @@ abstract class AppLocalizations {
   /// **'Bordered'**
   String get appIconBordered;
 
-  /// Launcher icon style: soft 3D clay icon with gradient border.
+  /// Launcher icon style: Lollipop soft 3D icon with gradient border.
   ///
   /// In en, this message translates to:
-  /// **'Clay'**
-  String get appIconClay;
+  /// **'Lollipop'**
+  String get appIconLollipop;
 }
 
 class _AppLocalizationsDelegate

@@ -202,8 +202,8 @@ flutter:
     - assets/app_icon.png
     - assets/app_icon_bordered.png
     - assets/app_icon_bordered_dark.png
-    - assets/app_icon_clay.png
-    - assets/app_icon_clay_dark.png
+    - assets/app_icon_lollipop.png
+    - assets/app_icon_lollipop_dark.png
     # The theme catalog's floor: whose repositories the store offers when its
     # own address does not answer. The list itself is read over HTTPS.
     - assets/catalog/

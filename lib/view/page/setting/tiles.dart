@@ -101,7 +101,7 @@ final class _AppIconTileState extends State<AppIconTile> {
   String _label(AppIconStyle style) => switch (style) {
     AppIconStyle.clean => l10n.appIconClean,
     AppIconStyle.bordered => l10n.appIconBordered,
-    AppIconStyle.clay => l10n.appIconClay,
+    AppIconStyle.lollipop => l10n.appIconLollipop,
   };
 
   Widget _preview(AppIconStyle style, bool isDark) {
@@ -128,10 +128,12 @@ final class _AppIconTileState extends State<AppIconTile> {
           fit: BoxFit.cover,
         ),
       ),
-      AppIconStyle.clay => ClipRRect(
+      AppIconStyle.lollipop => ClipRRect(
         borderRadius: radius,
         child: Image.asset(
-          isDark ? 'assets/app_icon_clay_dark.png' : 'assets/app_icon_clay.png',
+          isDark
+              ? 'assets/app_icon_lollipop_dark.png'
+              : 'assets/app_icon_lollipop.png',
           fit: BoxFit.cover,
         ),
       ),
@@ -146,7 +148,7 @@ final class _AppIconTileState extends State<AppIconTile> {
     const order = [
       AppIconStyle.bordered,
       AppIconStyle.clean,
-      AppIconStyle.clay,
+      AppIconStyle.lollipop,
     ];
     return Column(
       mainAxisSize: MainAxisSize.min,

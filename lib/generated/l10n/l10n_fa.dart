@@ -8732,5 +8732,5 @@ class AppLocalizationsFa extends AppLocalizations {
   String get appIconBordered => 'حاشیه‌دار';
 
   @override
-  String get appIconClay => 'خمیری';
+  String get appIconLollipop => 'Lollipop';
 }

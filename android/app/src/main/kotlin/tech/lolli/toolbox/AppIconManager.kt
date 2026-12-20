@@ -7,14 +7,14 @@ import android.content.pm.PackageManager
 internal object AppIconManager {
     const val ICON_CLEAN = "clean"
     const val ICON_BORDERED = "bordered"
-    const val ICON_CLAY = "clay"
+    const val ICON_LOLLIPOP = "lollipop"
 
     data class Alias(val id: String, val className: String, val enabledByDefault: Boolean)
 
     val aliases: List<Alias> = listOf(
         Alias(ICON_CLEAN, "tech.lolli.toolbox.MainActivityDefault", enabledByDefault = true),
         Alias(ICON_BORDERED, "tech.lolli.toolbox.MainActivityBordered", enabledByDefault = false),
-        Alias(ICON_CLAY, "tech.lolli.toolbox.MainActivityClay", enabledByDefault = false),
+        Alias(ICON_LOLLIPOP, "tech.lolli.toolbox.MainActivityLollipop", enabledByDefault = false),
     )
 
     fun isValidId(id: String): Boolean = aliases.any { it.id == id }

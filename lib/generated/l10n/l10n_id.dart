@@ -8677,5 +8677,5 @@ class AppLocalizationsId extends AppLocalizations {
   String get appIconBordered => 'Berbingkai';
 
   @override
-  String get appIconClay => 'Tanah liat';
+  String get appIconLollipop => 'Lollipop';
 }

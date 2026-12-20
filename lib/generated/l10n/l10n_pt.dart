@@ -8769,5 +8769,5 @@ class AppLocalizationsPt extends AppLocalizations {
   String get appIconBordered => 'Com borda';
 
   @override
-  String get appIconClay => 'Argila';
+  String get appIconLollipop => 'Lollipop';
 }

@@ -39,8 +39,8 @@ void main() {
       AppIconStyle.bordered,
     );
     expect(
-      AppIconStyle.fromId('clay', fallback: AppIconStyle.clean),
-      AppIconStyle.clay,
+      AppIconStyle.fromId('lollipop', fallback: AppIconStyle.clean),
+      AppIconStyle.lollipop,
     );
     expect(
       AppIconStyle.fromId('legacy', fallback: AppIconStyle.bordered),
@@ -74,16 +74,16 @@ void main() {
     expect(find.text(_en.appIcon), findsOneWidget);
     expect(find.text(_en.appIconBordered), findsOneWidget);
     expect(find.text(_en.appIconClean), findsOneWidget);
-    expect(find.text(_en.appIconClay), findsOneWidget);
+    expect(find.text(_en.appIconLollipop), findsOneWidget);
 
     await tester.tap(find.text(_en.appIconBordered));
     await tester.pumpAndSettle();
     expect(calls, isEmpty);
 
-    await tester.tap(find.text(_en.appIconClay));
+    await tester.tap(find.text(_en.appIconLollipop));
     await tester.pumpAndSettle();
-    expect(calls, [AppIconStyle.clay]);
-    expect(saved, AppIconStyle.clay);
+    expect(calls, [AppIconStyle.lollipop]);
+    expect(saved, AppIconStyle.lollipop);
   });
 
   testWidgets('AppIconTile retains previous icon and shows error toast on failure', (
@@ -103,16 +103,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text(_en.appIconClay));
+    await tester.tap(find.text(_en.appIconLollipop));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    expect(attempts, [AppIconStyle.clay]);
+    expect(attempts, [AppIconStyle.lollipop]);
     expect(find.text(libL10n.fail), findsOneWidget);
 
     final cleanText = tester.widget<Text>(find.text(_en.appIconClean));
-    final clayText = tester.widget<Text>(find.text(_en.appIconClay));
+    final lollipopText = tester.widget<Text>(find.text(_en.appIconLollipop));
     expect(cleanText.style?.fontWeight, FontWeight.w600);
-    expect(clayText.style?.fontWeight, isNot(FontWeight.w600));
+    expect(lollipopText.style?.fontWeight, isNot(FontWeight.w600));
     await tester.pumpAndSettle();
   });
 
@@ -132,11 +132,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text(_en.appIconClay));
+    await tester.tap(find.text(_en.appIconLollipop));
     await tester.pump();
     await tester.tap(find.text(_en.appIconClean));
     await tester.pump();
-    expect(calls, [AppIconStyle.clay]);
+    expect(calls, [AppIconStyle.lollipop]);
 
     completer.complete(true);
     await tester.pumpAndSettle();
@@ -159,6 +159,6 @@ void main() {
       return provider is AssetImage ? provider.assetName : '';
     }).toList();
     expect(images, contains('assets/app_icon_bordered_dark.png'));
-    expect(images, contains('assets/app_icon_clay_dark.png'));
+    expect(images, contains('assets/app_icon_lollipop_dark.png'));
   });
 }

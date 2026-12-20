@@ -10429,8 +10429,8 @@
   "@appIconBordered": {
     "description": "Launcher icon style: flat rounded icon with gradient border."
   },
-  "appIconClay": "Clay",
-  "@appIconClay": {
-    "description": "Launcher icon style: soft 3D clay icon with gradient border."
+  "appIconLollipop": "Lollipop",
+  "@appIconLollipop": {
+    "description": "Launcher icon style: Lollipop soft 3D icon with gradient border."
   }
 }

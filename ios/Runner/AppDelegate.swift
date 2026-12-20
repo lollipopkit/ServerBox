@@ -60,7 +60,7 @@ import UserNotifications
     // Single source of truth mapping Dart icon ids to iOS asset catalog names.
     private static let alternateIconMap: [(id: String, name: String)] = [
         ("clean", "AppIconClean"),
-        ("clay", "AppIconClay"),
+        ("lollipop", "AppIconLollipop"),
     ]
     private static let defaultIconId = "bordered"
     private static var didAttemptLegacyIconMigration = false
