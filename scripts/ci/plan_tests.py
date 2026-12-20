@@ -12,12 +12,18 @@ with `-`, everything runs, as on main.
 A path decides what runs as follows, and one it cannot place runs everything:
 
 - Dart: a test runs when its own import closure (the file and what it imports
-  under `lib/` and `test/`) holds a changed Dart file, when it loads `sbm_ffi`
-  and Rust changed, or when the closure names a changed non-Dart path in a
-  string literal (the fixtures, schemas and plists tests read).
-  `test/flutter_test_config.dart` imports the whole app and is not followed;
-  a change to it or to what it imports itself runs everything. Compile errors
-  are `flutter analyze`'s.
+  under `lib/` and `test/`) holds a changed Dart file, when a changed native
+  crate or `crates/sbm_ffi/src/api/<mod>.rs` reaches a `lib/src/rust/api/*.dart`
+  module it imports (excluding `frb_generated*.dart`), when `native/tailscale/`
+  changed and it reaches Tailscale native bindings/engine through `test/`
+  helpers, or when the closure names a changed non-Dart path in a string
+  literal (the fixtures, schemas and plists tests read). `crates/sbm_native/`
+  is monitor-only and selects no Dart tests. Because
+  `test/flutter_test_config.dart` initializes `RustLib` globally for every test
+  file when `sbm_ffi` is built, `api/*.dart` reachability is not intersected
+  with direct `RustLib.init` calls. `test/flutter_test_config.dart` itself
+  imports the whole app and is not followed; a change to it or to what it
+  imports runs everything. Compile errors are `flutter analyze`'s.
 - Rust: the workspace package a path is in, whose path dependency it is in or
   whose sources name it, and every workspace package that depends on those.
 """
@@ -30,6 +36,7 @@ import math
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -49,9 +56,14 @@ DART_ALL = re.compile(
     r"^(\.github/|pubspec\.(yaml|lock)$|analysis_options\.yaml$|l10n\.yaml$|build\.yaml$|scripts/ci/)"
 )
 NATIVE = re.compile(r"^(crates/|third_party/|native/tailscale/|hook/|Cargo\.(toml|lock)$)")
-# What a test does to call into sbm_ffi or serverbox_tsnet: one that only names
-# its types runs none of it.
-LOADS_NATIVE = re.compile(r"RustLib\.init|ExternalLibrary\.open|TailscaleNativeBindings")
+TAILSCALE_NATIVE = re.compile(r"TailscaleNativeBindings|NativeTailscaleEngine")
+TAILSCALE_NATIVE_FILES = frozenset({
+    "lib/core/tailscale/bindings.dart",
+    "lib/core/tailscale/engine.dart",
+})
+FRB_GENERATED = "lib/src/rust/frb_generated"
+API_DART_PREFIX = "lib/src/rust/api/"
+MOD_PREFIX_RE = re.compile(r"\b(?:super|crate::api)::")
 SUBMODULE = re.compile(r"^packages/[^/]+")
 # Tests read UI text from the localization, so new or reworded text breaks
 # none of them, and a key removed or retyped fails `flutter analyze`: only a
@@ -85,7 +97,7 @@ def changed_paths(changed: str | None) -> list[str] | None:
     away is listed once more as `gone:`; only that entry is kept."""
     if not changed or changed == "-":
         return None
-    lines = [l.strip() for l in Path(changed).read_text().splitlines() if l.strip()]
+    lines = [l.strip() for l in Path(changed).read_text(encoding="utf-8").splitlines() if l.strip()]
     gone = {l.removeprefix("gone:") for l in lines if l.startswith("gone:")}
     return [l for l in lines if l.startswith("gone:") or l not in gone]
 
@@ -137,7 +149,7 @@ def _normalize(path: str) -> str:
 def dart_packages(directory: str) -> set[str]:
     """The packages the app takes by path from [directory] (a submodule):
     read from `pubspec.yaml`, so the planner needs no submodule checked out."""
-    pubspec = (ROOT / "pubspec.yaml").read_text()
+    pubspec = (ROOT / "pubspec.yaml").read_text(encoding="utf-8")
     return {
         name for name, path in re.findall(r"^\s+([\w]+):\s*\n\s+path:\s*(\S+)", pubspec, re.M)
         if under(path, directory)
@@ -152,22 +164,305 @@ def plan_dart(changed: str | None, timings_file: str | None) -> dict:
     selected, reason = select_dart(tests, changed_paths(changed))
     timings = {}
     if timings_file and Path(timings_file).exists():
-        timings = json.loads(Path(timings_file).read_text())
+        timings = json.loads(Path(timings_file).read_text(encoding="utf-8"))
     return {"reason": reason, "count": len(selected), "shards": shard(selected, timings)}
+
+
+def _normalize_dep_dir(rel: str) -> str:
+    """Collapses `third_party/<repo>/...` to `third_party/<repo>` so edits to
+    any subcrate inside a vendored workspace map to the root dependency."""
+    parts = rel.split("/")
+    if len(parts) >= 2 and parts[0] == "third_party":
+        return "/".join(parts[:2])
+    return rel
+
+
+def _iter_non_dev_deps(data: dict) -> list[tuple[str, str, dict]]:
+    """Returns `(alias_name, real_pkg_name, spec)` for dependencies and
+    build-dependencies (including target-specific tables), skipping dev-deps."""
+    deps: list[tuple[str, str, dict]] = []
+    tables: list[dict] = [data]
+    targets = data.get("target")
+    if isinstance(targets, dict):
+        tables.extend(cfg for cfg in targets.values() if isinstance(cfg, dict))
+    for container in tables:
+        for section in ("dependencies", "build-dependencies"):
+            table = container.get(section)
+            if not isinstance(table, dict):
+                continue
+            for alias, spec in table.items():
+                if isinstance(spec, dict):
+                    real_pkg = spec.get("package", alias)
+                    deps.append((alias, real_pkg, spec))
+    return deps
+
+
+def _extract_api_mod_refs(text: str) -> set[str]:
+    """Extracts sibling module names referenced via `super::` or `crate::api::`,
+    handling nested brace groups like `super::{a::{x, y} as z, b}`."""
+    refs: set[str] = set()
+    for match in MOD_PREFIX_RE.finditer(text):
+        pos = match.end()
+        if pos < len(text) and text[pos] == "{":
+            depth = 0
+            token_start: int | None = None
+            ignore_until_sep = False
+            i = pos
+            while i < len(text):
+                ch = text[i]
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    if token_start is not None and depth == 1:
+                        _record_mod_token(text[token_start:i], refs)
+                        token_start = None
+                    depth -= 1
+                    if depth == 0:
+                        break
+                    if depth == 1:
+                        ignore_until_sep = True
+                elif depth == 1:
+                    if ch in (",", ";"):
+                        if token_start is not None:
+                            _record_mod_token(text[token_start:i], refs)
+                            token_start = None
+                        ignore_until_sep = False
+                    elif not ch.isspace() and not ignore_until_sep and token_start is None:
+                        token_start = i
+                i += 1
+        else:
+            m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)", text[pos:])
+            if m and m.group(1) not in ("self", "super", "crate"):
+                refs.add(m.group(1))
+    return refs
+
+
+def _record_mod_token(raw: str, out: set[str]) -> None:
+    name = raw.strip().split("::", 1)[0].split(" as ", 1)[0].strip()
+    if name and name not in ("self", "super", "crate", "*"):
+        out.add(name)
+
+
+def _load_native_api_map(sources: dict[str, str], root: Path | None = None) -> dict:
+    """Derives crate -> `sbm_ffi` API Dart module reachability directly from
+    `Cargo.toml`, `crates/*/Cargo.toml`, and `crates/sbm_ffi/src/api/*.rs`."""
+    base = root if root is not None else ROOT
+    dir_to_pkgs: dict[str, set[str]] = {}
+    pkg_idents: dict[str, set[str]] = {}
+    reverse_deps: dict[str, set[str]] = {}
+    workspace_members: set[str] = set()
+    workspace_deps: dict[str, dict] = {}
+
+    root_manifest = base / "Cargo.toml"
+    if root_manifest.is_file():
+        ws = tomllib.loads(root_manifest.read_text(encoding="utf-8", errors="replace"))
+        workspace = ws.get("workspace", {})
+        for member in workspace.get("members", ()):
+            workspace_members.add(_normalize(member))
+        raw_ws_deps = workspace.get("dependencies", {})
+        if isinstance(raw_ws_deps, dict):
+            workspace_deps = {
+                k: v for k, v in raw_ws_deps.items() if isinstance(v, dict)
+            }
+
+    for manifest_path in sorted((base / "crates").glob("*/Cargo.toml")):
+        data = tomllib.loads(manifest_path.read_text(encoding="utf-8", errors="replace"))
+        pkg_name = data.get("package", {}).get("name")
+        if not pkg_name:
+            continue
+        pkg_dir = manifest_path.parent.relative_to(base).as_posix()
+        dir_to_pkgs.setdefault(pkg_dir, set()).add(pkg_name)
+        pkg_idents.setdefault(pkg_name, set()).add(pkg_name.replace("-", "_"))
+        for alias, real_pkg, spec in _iter_non_dev_deps(data):
+            dep_path = spec.get("path")
+            dep_base = manifest_path.parent.relative_to(base)
+            if not dep_path and spec.get("workspace"):
+                ws_spec = workspace_deps.get(real_pkg) or workspace_deps.get(alias)
+                if ws_spec:
+                    dep_path = ws_spec.get("path")
+                    real_pkg = ws_spec.get("package", real_pkg)
+                    dep_base = Path(".")
+            if not dep_path or real_pkg == pkg_name:
+                continue
+            dep_dir = _normalize_dep_dir(
+                _normalize((dep_base / dep_path).as_posix())
+            )
+            dir_to_pkgs.setdefault(dep_dir, set()).add(real_pkg)
+            idents = pkg_idents.setdefault(real_pkg, set())
+            idents.add(real_pkg.replace("-", "_"))
+            idents.add(alias.replace("-", "_"))
+            reverse_deps.setdefault(real_pkg, set()).add(pkg_name)
+
+    api_dir = base / "crates/sbm_ffi/src/api"
+    api_text: dict[str, str] = {}
+    if api_dir.is_dir():
+        for rs in sorted(api_dir.glob("*.rs")):
+            if rs.stem != "mod":
+                api_text[rs.stem] = rs.read_text(encoding="utf-8", errors="replace")
+
+    api_rev: dict[str, set[str]] = {}
+    for stem, text in api_text.items():
+        for ref in _extract_api_mod_refs(text):
+            if ref in api_text and ref != stem:
+                api_rev.setdefault(ref, set()).add(stem)
+
+    def expand_stems(seeds: set[str]) -> set[str]:
+        seen: set[str] = set()
+        stack = list(seeds)
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            stack.extend(api_rev.get(cur, ()))
+        return seen
+
+    crate_to_apis: dict[str, set[str]] = {}
+    for dep_name, idents in pkg_idents.items():
+        if dep_name == "sbm_ffi":
+            continue
+        pat = re.compile(r"\b(?:" + "|".join(re.escape(i) for i in sorted(idents)) + r")\b")
+        matched = {stem for stem, text in api_text.items() if pat.search(text)}
+        if matched:
+            crate_to_apis[dep_name] = {
+                f"{API_DART_PREFIX}{s}.dart"
+                for s in expand_stems(matched)
+                if f"{API_DART_PREFIX}{s}.dart" in sources
+            }
+
+    return {
+        "dir_to_pkgs": dir_to_pkgs,
+        "reverse_deps": reverse_deps,
+        "workspace_members": workspace_members,
+        "api_stems": set(api_text),
+        "expand_stems": expand_stems,
+        "crate_to_apis": crate_to_apis,
+    }
+
+
+def _reach(tests: list[str], graph: dict[str, set[str]], touched: set[str]) -> set[str]:
+    if not touched:
+        return set()
+    selected: set[str] = set()
+    for test in tests:
+        seen, stack = set(), [test]
+        while stack:
+            f = stack.pop()
+            if f in seen:
+                continue
+            seen.add(f)
+            if f in touched:
+                selected.add(test)
+                break
+            stack.extend(graph.get(f, ()))
+    return selected
+
+
+def _native_tests_for(
+    path: str,
+    tests: list[str],
+    sources: dict[str, str],
+    graph_no_gen: dict[str, set[str]],
+    all_api_tests: set[str],
+    ts_tests: set[str],
+    native_map: dict,
+) -> set[str]:
+    if under(path, "native/tailscale"):
+        return set(ts_tests)
+    if path in ("Cargo.toml", "Cargo.lock") or under(path, "hook"):
+        return set(all_api_tests) | set(ts_tests)
+    if Path(path).parent.as_posix() == "crates/sbm_ffi/src/api" and path.endswith(".rs"):
+        stem = Path(path).stem
+        dart_path = f"{API_DART_PREFIX}{stem}.dart"
+        if stem in native_map["api_stems"] and dart_path in sources:
+            api_darts = {
+                f"{API_DART_PREFIX}{s}.dart"
+                for s in native_map["expand_stems"]({stem})
+                if f"{API_DART_PREFIX}{s}.dart" in sources
+            }
+            return _reach(tests, graph_no_gen, api_darts)
+        return set(all_api_tests)
+    if under(path, "crates/sbm_ffi"):
+        return set(all_api_tests)
+
+    dir_to_pkgs: dict[str, set[str]] = native_map["dir_to_pkgs"]
+    reverse_deps: dict[str, set[str]] = native_map["reverse_deps"]
+    workspace_members: set[str] = native_map["workspace_members"]
+    roots: set[str] = set()
+    for pkg_dir, pkgs in dir_to_pkgs.items():
+        if under(path, pkg_dir) or under(pkg_dir, path):
+            roots |= pkgs
+    if not roots:
+        if (
+            under(path, "crates")
+            or under(path, "third_party")
+            or any(under(path, m) or under(m, path) for m in workspace_members)
+        ):
+            return set(all_api_tests)
+        return set()
+
+    affected: set[str] = set()
+    stack = list(roots)
+    while stack:
+        cur = stack.pop()
+        if cur in affected:
+            continue
+        affected.add(cur)
+        stack.extend(reverse_deps.get(cur, ()))
+    if "sbm_ffi" not in affected:
+        return set()
+
+    api_darts: set[str] = set()
+    crate_to_apis: dict[str, set[str]] = native_map["crate_to_apis"]
+    for crate in affected:
+        if crate == "sbm_ffi":
+            continue
+        api_darts |= crate_to_apis.get(crate, set())
+    if not api_darts:
+        return set(all_api_tests)
+    return _reach(tests, graph_no_gen, api_darts)
 
 
 def select_dart(tests: list[str], changed: list[str] | None) -> tuple[list[str], str]:
     if changed is None:
         return tests, "not a pull request"
-    sources = {f: (ROOT / f).read_text(errors="replace") for f in git_files("lib/*.dart", "test/*.dart")}
+    sources = {f: (ROOT / f).read_text(encoding="utf-8", errors="replace") for f in git_files("lib/*.dart", "test/*.dart")}
     graph = {f: dart_imports(f, text) for f, text in sources.items()}
+    graph_no_gen = {
+        f: {d for d in deps if not d.startswith(FRB_GENERATED)}
+        for f, deps in graph.items()
+        if not f.startswith(FRB_GENERATED)
+    }
+    test_graph = {
+        f: {d for d in deps if d.startswith("test/") and d != TEST_CONFIG}
+        for f, deps in graph.items()
+        if f.startswith("test/") and f != TEST_CONFIG
+    }
     # What runs before every test file.
     everywhere = {TEST_CONFIG} | graph.get(TEST_CONFIG, set())
     for path in changed:
         if DART_ALL.search(path.removeprefix("gone:")) or path in everywhere:
             return tests, f"{path} changes every test"
 
-    native = {f for f, text in sources.items() if f.startswith("test/") and LOADS_NATIVE.search(text)}
+    all_api_darts = {f for f in sources if f.startswith(API_DART_PREFIX)}
+    frb_direct = {
+        f for f, deps in graph.items()
+        if f.startswith("test/") and f != TEST_CONFIG and (
+            any(d.startswith(FRB_GENERATED) for d in deps)
+            or "test/helpers/rust_lib_helper.dart" in deps
+        )
+    }
+    all_api_tests: set[str] | None = None
+    ts_direct = {
+        f for f, text in sources.items()
+        if f.startswith("test/") and f != TEST_CONFIG and (
+            TAILSCALE_NATIVE.search(text)
+            or bool(graph.get(f, set()) & TAILSCALE_NATIVE_FILES)
+        )
+    }
+    ts_tests = _reach(tests, test_graph, ts_direct)
+    native_map: dict | None = None
+    direct_tests: set[str] = set()
     touched: set[str] = set()
     for path in changed:
         if path.startswith("gone:"):
@@ -179,13 +474,27 @@ def select_dart(tests: list[str], changed: list[str] | None) -> tuple[list[str],
                     t for t in tests if t.startswith(ARCH_GUARD_PREFIX)
                 }
             # Whatever imported a removed Dart file changed with it.
-            if path.endswith(".dart"):
+            if path.endswith(".dart") and not NATIVE.search(path):
                 continue
         if L10N.search(path):
             touched |= {
                 f for f, text in sources.items()
                 if f.startswith("test/") and (path in graph[f] or names(text, path))
             }
+        elif NATIVE.search(path):
+            if native_map is None:
+                native_map = _load_native_api_map(sources)
+            if all_api_tests is None:
+                all_api_tests = _reach(tests, graph_no_gen, all_api_darts) | _reach(
+                    tests, test_graph, frb_direct
+                )
+            direct_tests |= _native_tests_for(
+                path, tests, sources, graph_no_gen, all_api_tests, ts_tests, native_map
+            )
+            # Some unit tests import `hook/*.dart` directly without touching
+            # `lib/src/rust/api/*` or Tailscale bindings.
+            if under(path, "hook") and path.endswith(".dart"):
+                touched.add(path)
         elif path.endswith(".dart"):
             if path not in sources:
                 return tests, f"{path} not in tracked sources"
@@ -194,34 +503,29 @@ def select_dart(tests: list[str], changed: list[str] | None) -> tuple[list[str],
                 touched |= {
                     t for t in tests if t.startswith(ARCH_GUARD_PREFIX)
                 }
-        elif NATIVE.search(path):
-            touched |= native
         elif m := SUBMODULE.search(path):
             # A Dart package the app takes, a crate of the workspace, or
             # neither (the panel's `packages/webui`).
             if dart := dart_packages(m[0]):
                 touched |= {f for f, text in sources.items() if re.search(
                     r"""['"]package:(""" + "|".join(map(re.escape, dart)) + r""")/""", text)}
-            elif m[0] in (ROOT / "Cargo.toml").read_text():
-                touched |= native
+            else:
+                if native_map is None:
+                    native_map = _load_native_api_map(sources)
+                if all_api_tests is None:
+                    all_api_tests = _reach(tests, graph_no_gen, all_api_darts) | _reach(
+                        tests, test_graph, frb_direct
+                    )
+                direct_tests |= _native_tests_for(
+                    path, tests, sources, graph_no_gen, all_api_tests, ts_tests, native_map
+                )
         else:
             naming = {f for f, text in sources.items() if names(text, path)}
             if not naming:
                 return tests, f"nothing names {path}"
             touched |= naming
 
-    selected = []
-    for test in tests:
-        seen, stack = set(), [test]
-        while stack:
-            f = stack.pop()
-            if f in seen:
-                continue
-            seen.add(f)
-            if f in touched:
-                selected.append(test)
-                break
-            stack.extend(graph.get(f, ()))
+    selected = sorted(direct_tests | _reach(tests, graph, touched))
     return selected, f"{len(changed)} changed paths"
 
 
@@ -269,7 +573,7 @@ def plan_rust(changed_file: str | None) -> dict:
     if changed is None:
         return rust_result("not a pull request", members, everything)
 
-    manifest = (ROOT / "Cargo.toml").read_text()
+    manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
     sources: dict[str, str] | None = None
     hit: set[str] = set()
     for path in changed:
@@ -307,7 +611,7 @@ def rust_sources(members: dict) -> dict[str, str]:
     """Each member's Rust sources, as one text."""
     return {
         name: "\n".join(
-            p.read_text(errors="replace")
+            p.read_text(encoding="utf-8", errors="replace")
             for p in (ROOT / m["dir"]).rglob("*.rs") if "target" not in p.parts
         )
         for name, m in members.items()
@@ -326,10 +630,10 @@ def merge_timings(reports: list[str], base: str | None) -> dict[str, float]:
     """Seconds each file ran for, after it was compiled and loaded, from
     `flutter test --file-reporter json:` reports, over [base]'s; only files
     that still exist are kept."""
-    out: dict[str, float] = json.loads(Path(base).read_text()) if base else {}
+    out: dict[str, float] = json.loads(Path(base).read_text(encoding="utf-8")) if base else {}
     for report in reports:
         suites, loaded, last, tests = {}, {}, {}, {}
-        for line in Path(report).read_text().splitlines():
+        for line in Path(report).read_text(encoding="utf-8").splitlines():
             try:
                 e = json.loads(line)
             except ValueError:
