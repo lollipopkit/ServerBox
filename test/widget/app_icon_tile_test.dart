@@ -39,6 +39,10 @@ void main() {
       AppIconStyle.bordered,
     );
     expect(
+      AppIconStyle.fromId('berry', fallback: AppIconStyle.clean),
+      AppIconStyle.berry,
+    );
+    expect(
       AppIconStyle.fromId('lollipop', fallback: AppIconStyle.clean),
       AppIconStyle.lollipop,
     );
@@ -73,6 +77,7 @@ void main() {
 
     expect(find.text(_en.appIcon), findsOneWidget);
     expect(find.text(_en.appIconBordered), findsOneWidget);
+    expect(find.text('Berry'), findsOneWidget);
     expect(find.text(_en.appIconClean), findsOneWidget);
     expect(find.text('Lollipop'), findsOneWidget);
 
@@ -159,6 +164,30 @@ void main() {
       return provider is AssetImage ? provider.assetName : '';
     }).toList();
     expect(images, contains('assets/app_icon_bordered_dark.png'));
+    expect(images, contains('assets/app_icon_berry_dark.png'));
     expect(images, contains('assets/app_icon_lollipop_dark.png'));
+  });
+
+  testWidgets('AppIconTile lays out 4 options cleanly on narrow screens', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      _wrap(
+        AppIconTile(
+          loadIcon: () async => AppIconStyle.berry,
+          saveIcon: (_) async => true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Berry'), findsOneWidget);
+    final berryText = tester.widget<Text>(find.text('Berry'));
+    expect(berryText.style?.fontWeight, FontWeight.w600);
   });
 }

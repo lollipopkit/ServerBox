@@ -13,6 +13,7 @@ class AppIconManagerTest {
     fun validIdsMatchKnownAliases() {
         assertTrue(AppIconManager.isValidId(AppIconManager.ICON_CLEAN))
         assertTrue(AppIconManager.isValidId(AppIconManager.ICON_BORDERED))
+        assertTrue(AppIconManager.isValidId(AppIconManager.ICON_BERRY))
         assertTrue(AppIconManager.isValidId(AppIconManager.ICON_LOLLIPOP))
         assertFalse(AppIconManager.isValidId("unknown"))
         assertFalse(AppIconManager.isValidId(""))
@@ -109,6 +110,7 @@ class AppIconManagerTest {
         val states = mutableMapOf(
             AppIconManager.ICON_CLEAN to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_BORDERED to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+            AppIconManager.ICON_BERRY to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_LOLLIPOP to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
         )
         var calls = 0
@@ -128,5 +130,17 @@ class AppIconManagerTest {
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, states[AppIconManager.ICON_CLEAN])
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, states[AppIconManager.ICON_BORDERED])
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, states[AppIconManager.ICON_LOLLIPOP])
+    }
+
+    @Test
+    fun berryAliasSwitchesCleanlyFromDefault() {
+        val plan = AppIconManager.planTransition(AppIconManager.ICON_BERRY) {
+            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+        }!!
+        assertEquals(2, plan.size)
+        assertEquals(AppIconManager.ICON_BERRY, plan[0].alias.id)
+        assertTrue(plan[0].enabled)
+        assertEquals(AppIconManager.ICON_CLEAN, plan[1].alias.id)
+        assertFalse(plan[1].enabled)
     }
 }

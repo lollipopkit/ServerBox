@@ -13,6 +13,7 @@ import 'package:xterm_plus/xterm_plus.dart' show CustomTextEditState;
 enum AppIconStyle {
   clean,
   bordered,
+  berry,
   lollipop;
 
   String get id => name;
