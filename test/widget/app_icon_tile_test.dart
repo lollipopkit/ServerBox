@@ -39,16 +39,16 @@ void main() {
       AppIconStyle.pride,
     );
     expect(
-      AppIconStyle.fromId('lollipop', fallback: AppIconStyle.clean),
-      AppIconStyle.lollipop,
+      AppIconStyle.fromId('berry', fallback: AppIconStyle.clean),
+      AppIconStyle.berry,
     );
     expect(
       AppIconStyle.fromId('bordered', fallback: AppIconStyle.clean),
       AppIconStyle.clean,
     );
     expect(
-      AppIconStyle.fromId('berry', fallback: AppIconStyle.clean),
-      AppIconStyle.berry,
+      AppIconStyle.fromId('lollipop', fallback: AppIconStyle.clean),
+      AppIconStyle.clean,
     );
     expect(
       AppIconStyle.fromId('legacy', fallback: AppIconStyle.pride),
@@ -83,7 +83,6 @@ void main() {
     expect(find.text('Pride'), findsOneWidget);
     expect(find.text('Berry'), findsOneWidget);
     expect(find.text(_en.appIconClean), findsOneWidget);
-    expect(find.text('Lollipop'), findsOneWidget);
 
     await tester.tap(find.text('Pride'));
     await tester.pumpAndSettle();
@@ -94,10 +93,10 @@ void main() {
     expect(calls, [AppIconStyle.berry]);
     expect(saved, AppIconStyle.berry);
 
-    await tester.tap(find.text('Lollipop'));
+    await tester.tap(find.text(_en.appIconClean));
     await tester.pumpAndSettle();
-    expect(calls, [AppIconStyle.berry, AppIconStyle.lollipop]);
-    expect(saved, AppIconStyle.lollipop);
+    expect(calls, [AppIconStyle.berry, AppIconStyle.clean]);
+    expect(saved, AppIconStyle.clean);
   });
 
   testWidgets('AppIconTile shows pending toast only when switch is queued', (
@@ -145,16 +144,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Lollipop'));
+    await tester.tap(find.text('Berry'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    expect(attempts, [AppIconStyle.lollipop]);
+    expect(attempts, [AppIconStyle.berry]);
     expect(find.text(libL10n.fail), findsOneWidget);
 
     final cleanText = tester.widget<Text>(find.text(_en.appIconClean));
-    final lollipopText = tester.widget<Text>(find.text('Lollipop'));
+    final berryText = tester.widget<Text>(find.text('Berry'));
     expect(cleanText.style?.fontWeight, FontWeight.w600);
-    expect(lollipopText.style?.fontWeight, isNot(FontWeight.w600));
+    expect(berryText.style?.fontWeight, isNot(FontWeight.w600));
     await tester.pumpAndSettle();
   });
 
@@ -174,11 +173,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Lollipop'));
+    await tester.tap(find.text('Berry'));
     await tester.pump();
     await tester.tap(find.text(_en.appIconClean));
     await tester.pump();
-    expect(calls, [AppIconStyle.lollipop]);
+    expect(calls, [AppIconStyle.berry]);
 
     completer.complete(AppIconSetResult.applied);
     await tester.pumpAndSettle();
@@ -202,10 +201,9 @@ void main() {
     }).toList();
     expect(images, contains('assets/app_icon_pride_dark.png'));
     expect(images, contains('assets/app_icon_berry_dark.png'));
-    expect(images, contains('assets/app_icon_lollipop_dark.png'));
   });
 
-  testWidgets('AppIconTile lays out 4 options cleanly on narrow screens', (
+  testWidgets('AppIconTile lays out 3 options cleanly on narrow screens', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(360, 800);
@@ -226,14 +224,6 @@ void main() {
     expect(find.text('Pride'), findsOneWidget);
     expect(find.text('Berry'), findsOneWidget);
     expect(find.text(_en.appIconClean), findsOneWidget);
-    expect(find.text('Lollipop'), findsOneWidget);
-    final prideTop = tester.getTopLeft(find.text('Pride')).dy;
-    final berryTop = tester.getTopLeft(find.text('Berry')).dy;
-    final cleanTop = tester.getTopLeft(find.text(_en.appIconClean)).dy;
-    final lollipopTop = tester.getTopLeft(find.text('Lollipop')).dy;
-    expect(prideTop, closeTo(berryTop, 1.0));
-    expect(cleanTop, closeTo(lollipopTop, 1.0));
-    expect(cleanTop, greaterThan(prideTop));
     final prideText = tester.widget<Text>(find.text('Pride'));
     expect(prideText.style?.fontWeight, FontWeight.w600);
   });

@@ -104,7 +104,6 @@ final class _AppIconTileState extends State<AppIconTile> {
     AppIconStyle.clean => l10n.appIconClean,
     AppIconStyle.pride => 'Pride',
     AppIconStyle.berry => 'Berry',
-    AppIconStyle.lollipop => 'Lollipop',
   };
 
   Widget _preview(AppIconStyle style, bool isDark) {
@@ -146,15 +145,6 @@ final class _AppIconTileState extends State<AppIconTile> {
           fit: BoxFit.cover,
         ),
       ),
-      AppIconStyle.lollipop => ClipRRect(
-        borderRadius: radius,
-        child: Image.asset(
-          isDark
-              ? 'assets/app_icon_lollipop_dark.png'
-              : 'assets/app_icon_lollipop.png',
-          fit: BoxFit.cover,
-        ),
-      ),
     };
     return SizedBox(width: 56, height: 56, child: image);
   }
@@ -167,7 +157,6 @@ final class _AppIconTileState extends State<AppIconTile> {
       AppIconStyle.pride,
       AppIconStyle.berry,
       AppIconStyle.clean,
-      AppIconStyle.lollipop,
     ];
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -185,40 +174,13 @@ final class _AppIconTileState extends State<AppIconTile> {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
-              if (constraints.maxWidth >= 380 * textScale) {
-                return Row(
-                  children: [
-                    for (var i = 0; i < order.length; i++) ...[
-                      if (i > 0) const SizedBox(width: 8),
-                      Expanded(child: _buildOption(order[i], cs, isDark)),
-                    ],
-                  ],
-                );
-              }
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(child: _buildOption(order[0], cs, isDark)),
-                      const SizedBox(width: 10),
-                      Expanded(child: _buildOption(order[1], cs, isDark)),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(child: _buildOption(order[2], cs, isDark)),
-                      const SizedBox(width: 10),
-                      Expanded(child: _buildOption(order[3], cs, isDark)),
-                    ],
-                  ),
-                ],
-              );
-            },
+          child: Row(
+            children: [
+              for (var i = 0; i < order.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(child: _buildOption(order[i], cs, isDark)),
+              ],
+            ],
           ),
         ),
       ],

@@ -17,8 +17,8 @@ class AppIconManagerTest {
         assertTrue(AppIconManager.isValidId(AppIconManager.ICON_CLEAN))
         assertTrue(AppIconManager.isValidId(AppIconManager.ICON_PRIDE))
         assertTrue(AppIconManager.isValidId(AppIconManager.ICON_BERRY))
-        assertTrue(AppIconManager.isValidId(AppIconManager.ICON_LOLLIPOP))
         assertFalse(AppIconManager.isValidId("bordered"))
+        assertFalse(AppIconManager.isValidId("lollipop"))
         assertFalse(AppIconManager.isValidId("unknown"))
         assertFalse(AppIconManager.isValidId(""))
     }
@@ -49,11 +49,11 @@ class AppIconManagerTest {
 
     @Test
     fun transitionEnablesTargetBeforeDisablingActiveAliases() {
-        val plan = AppIconManager.planTransition(AppIconManager.ICON_LOLLIPOP) {
+        val plan = AppIconManager.planTransition(AppIconManager.ICON_BERRY) {
             PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
         }!!
         assertEquals(2, plan.size)
-        assertEquals(AppIconManager.ICON_LOLLIPOP, plan[0].alias.id)
+        assertEquals(AppIconManager.ICON_BERRY, plan[0].alias.id)
         assertTrue(plan[0].enabled)
         assertEquals(AppIconManager.ICON_CLEAN, plan[1].alias.id)
         assertFalse(plan[1].enabled)
@@ -62,7 +62,7 @@ class AppIconManagerTest {
     @Test
     fun transitionBackToCleanDisablesOtherEnabledAliases() {
         val plan = AppIconManager.planTransition(AppIconManager.ICON_CLEAN) { alias ->
-            if (alias.id == AppIconManager.ICON_PRIDE || alias.id == AppIconManager.ICON_LOLLIPOP) {
+            if (alias.id == AppIconManager.ICON_PRIDE || alias.id == AppIconManager.ICON_BERRY) {
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED
             } else {
                 PackageManager.COMPONENT_ENABLED_STATE_DISABLED
@@ -80,7 +80,7 @@ class AppIconManagerTest {
         val plan = AppIconManager.planTransition(AppIconManager.ICON_PRIDE) { alias ->
             when (alias.id) {
                 AppIconManager.ICON_CLEAN -> PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
-                AppIconManager.ICON_LOLLIPOP -> PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
+                AppIconManager.ICON_BERRY -> PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
                 else -> PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
             }
         }!!
@@ -115,12 +115,11 @@ class AppIconManagerTest {
             AppIconManager.ICON_CLEAN to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_PRIDE to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_BERRY to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-            AppIconManager.ICON_LOLLIPOP to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
         )
         var calls = 0
         try {
             AppIconManager.applyWithRollback(
-                targetId = AppIconManager.ICON_LOLLIPOP,
+                targetId = AppIconManager.ICON_BERRY,
                 getState = { states.getValue(it.id) },
                 setState = { alias, state ->
                     calls += 1
@@ -134,7 +133,6 @@ class AppIconManagerTest {
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, states[AppIconManager.ICON_CLEAN])
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, states[AppIconManager.ICON_PRIDE])
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, states[AppIconManager.ICON_BERRY])
-        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, states[AppIconManager.ICON_LOLLIPOP])
     }
 
     @Test
@@ -167,7 +165,6 @@ class AppIconManagerTest {
             AppIconManager.ICON_CLEAN to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_PRIDE to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_BERRY to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-            AppIconManager.ICON_LOLLIPOP to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
         )
         val firstEntered = CountDownLatch(1)
         val releaseFirst = CountDownLatch(1)
@@ -189,7 +186,7 @@ class AppIconManagerTest {
             assertTrue(firstEntered.await(2, TimeUnit.SECONDS))
             val f2 = executor.submit<Boolean> {
                 AppIconManager.applyWithRollback(
-                    targetId = AppIconManager.ICON_LOLLIPOP,
+                    targetId = AppIconManager.ICON_BERRY,
                     getState = { states.getValue(it.id) },
                     setState = { alias, state -> states[alias.id] = state },
                 )
@@ -208,7 +205,7 @@ class AppIconManagerTest {
                 (st == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && alias.enabledByDefault)
         }
         assertEquals(1, active.size)
-        assertEquals(AppIconManager.ICON_LOLLIPOP, active[0].id)
+        assertEquals(AppIconManager.ICON_BERRY, active[0].id)
     }
 
     @Test
@@ -255,7 +252,6 @@ class AppIconManagerTest {
             AppIconManager.ICON_CLEAN to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_PRIDE to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_BERRY to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-            AppIconManager.ICON_LOLLIPOP to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
         )
         var pending: String? = "invalid"
         assertFalse(
@@ -308,7 +304,7 @@ class AppIconManagerTest {
     @Test
     fun ensureActiveAliasEnablesPendingOrDefaultWhenAllDisabled() {
         val updates = mutableListOf<Pair<String, Int>>()
-        var pending: String? = AppIconManager.ICON_LOLLIPOP
+        var pending: String? = AppIconManager.ICON_BERRY
         val repairedPending = AppIconManager.ensureActiveAliasWith(
             getState = { PackageManager.COMPONENT_ENABLED_STATE_DISABLED },
             readPending = { pending },
@@ -318,7 +314,7 @@ class AppIconManagerTest {
         assertTrue(repairedPending)
         assertNull(pending)
         assertEquals(
-            listOf(AppIconManager.ICON_LOLLIPOP to PackageManager.COMPONENT_ENABLED_STATE_ENABLED),
+            listOf(AppIconManager.ICON_BERRY to PackageManager.COMPONENT_ENABLED_STATE_ENABLED),
             updates,
         )
 
@@ -343,7 +339,6 @@ class AppIconManagerTest {
             AppIconManager.ICON_CLEAN to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_PRIDE to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_BERRY to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-            AppIconManager.ICON_LOLLIPOP to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
         )
         var pending: String? = null
 
@@ -360,7 +355,7 @@ class AppIconManagerTest {
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, states[AppIconManager.ICON_CLEAN])
 
         val bgStatus = AppIconManager.queueAndApplyIfBackgroundWith(
-            targetId = AppIconManager.ICON_LOLLIPOP,
+            targetId = AppIconManager.ICON_BERRY,
             getState = { states.getValue(it.id) },
             readPending = { pending },
             setState = { alias, state -> states[alias.id] = state },
@@ -369,7 +364,7 @@ class AppIconManagerTest {
         )
         assertEquals(AppIconManager.QueueResult.QUEUED, bgStatus)
         assertNull(pending)
-        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, states[AppIconManager.ICON_LOLLIPOP])
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, states[AppIconManager.ICON_BERRY])
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, states[AppIconManager.ICON_CLEAN])
     }
 }

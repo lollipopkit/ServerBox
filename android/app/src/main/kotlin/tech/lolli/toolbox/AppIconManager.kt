@@ -10,7 +10,6 @@ internal object AppIconManager {
     const val ICON_CLEAN = "clean"
     const val ICON_PRIDE = "pride"
     const val ICON_BERRY = "berry"
-    const val ICON_LOLLIPOP = "lollipop"
 
     private const val PREFS_NAME = "app_icon"
     private const val KEY_PENDING = "pending"
@@ -21,7 +20,6 @@ internal object AppIconManager {
         Alias(ICON_CLEAN, "tech.lolli.toolbox.MainActivityDefault", enabledByDefault = true),
         Alias(ICON_PRIDE, "tech.lolli.toolbox.MainActivityPride", enabledByDefault = false),
         Alias(ICON_BERRY, "tech.lolli.toolbox.MainActivityBerry", enabledByDefault = false),
-        Alias(ICON_LOLLIPOP, "tech.lolli.toolbox.MainActivityLollipop", enabledByDefault = false),
     )
 
     private val lock = Any()

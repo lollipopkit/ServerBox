@@ -74,7 +74,7 @@ extension AppSettingEntries on AppSettingsHost {
             l10n.appIcon,
             () => const AppIconTile(),
             keywords:
-                'icon launcher logo ${l10n.appIconClean} Pride Berry Lollipop',
+                'icon launcher logo ${l10n.appIconClean} Pride Berry',
           ),
       ]),
       SettingsGroup(libL10n.font, appearance.fontRows().map(row).toList()),
