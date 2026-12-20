@@ -1,0 +1,68 @@
+name: Set up Go
+description: Install the pinned Go toolchain and restore its cache without writing unusable caches off main.
+
+inputs:
+  go-version-file:
+    description: Path to go.mod declaring the Go version
+    required: false
+    default: native/tailscale/go.mod
+  cache-dependency-path:
+    description: Path to go.sum used in the cache key
+    required: false
+    default: native/tailscale/go.sum
+
+runs:
+  using: composite
+  steps:
+    # `actions/setup-go` saves under the current ref; a cache written on a
+    # release tag (`refs/tags/v*`) cannot be read by the next tag and only
+    # consumes the repository's 10 GB quota. Save on `main` only and use a
+    # read-only restore on every other ref.
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ inputs.go-version-file }}
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}
+        cache: ${{ github.ref == 'refs/heads/main' }}
+
+    - id: meta
+      if: github.ref != 'refs/heads/main'
+      shell: bash
+      env:
+        RUNNER_OS_NAME: ${{ runner.os }}
+        RUNNER_ARCH_NAME: ${{ runner.arch }}
+        CACHE_DEP_PATH: ${{ inputs.cache-dependency-path }}
+        CACHE_DEP_HASH: ${{ hashFiles(inputs.cache-dependency-path) }}
+      run: |
+        set -euo pipefail
+        [[ -n "$CACHE_DEP_HASH" ]] || { echo "::error::cache-dependency-path matched no files: $CACHE_DEP_PATH" >&2; exit 1; }
+        gomodcache="$(go env GOMODCACHE | tr -d '\r')"
+        gocache="$(go env GOCACHE | tr -d '\r')"
+        go_version="$(go env GOVERSION | tr -d '\r')"
+        go_version="${go_version#go}"
+        case "$RUNNER_ARCH_NAME" in
+          X64) arch=x64 ;;
+          ARM64) arch=arm64 ;;
+          X86) arch=ia32 ;;
+          *) arch="$(tr '[:upper:]' '[:lower:]' <<< "$RUNNER_ARCH_NAME")" ;;
+        esac
+        if [[ "$RUNNER_OS_NAME" == "Linux" ]]; then
+          prefix="setup-go-${RUNNER_OS_NAME}-${arch}-${ImageOS:-undefined}-go-${go_version}-"
+        else
+          prefix="setup-go-${RUNNER_OS_NAME}-${arch}-go-${go_version}-"
+        fi
+        {
+          echo "gomodcache=$gomodcache"
+          echo "gocache=$gocache"
+          echo "prefix=$prefix"
+          echo "key=${prefix}${CACHE_DEP_HASH}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore Go cache
+      if: github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.meta.outputs.gomodcache }}
+          ${{ steps.meta.outputs.gocache }}
+        key: ${{ steps.meta.outputs.key }}
+        restore-keys: ${{ steps.meta.outputs.prefix }}

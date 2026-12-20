@@ -286,16 +286,13 @@ jobs:
       - uses: ./.github/actions/setup-xcode
       - name: Install Flutter
         uses: ./.github/actions/setup-flutter
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: native/tailscale/go.mod
-          cache-dependency-path: native/tailscale/go.sum
+      - uses: ./.github/actions/setup-go
       # sbm_ffi is built by the build hook, into a target directory and on a
-      # toolchain rust-cache never covered, so it cached nothing this build
-      # used. Not `build-hook-cache` either: a tag cannot save under main's
-      # rule, and what main saves is a debug build this one does not reuse.
-      # The minimal profile skips what the hook's implicit install would fetch
-      # and this build never runs (docs, clippy, rustfmt).
+      # toolchain rust-cache never covered. Not `build-hook-cache` either: tags
+      # cannot share caches across releases, and adding all release targets to
+      # `main` would exceed the repository's 10 GB cache quota. The minimal
+      # profile skips docs, clippy and rustfmt that the hook's implicit install
+      # would otherwise fetch.
       - name: Install the build hook's Rust toolchain
         working-directory: crates/sbm_ffi
         run: rustup toolchain install --profile minimal --no-self-update
@@ -575,10 +572,10 @@ jobs:
           fetch-depth: 0
       - name: Install Flutter
         uses: ./.github/actions/setup-flutter
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: native/tailscale/go.mod
-          cache-dependency-path: native/tailscale/go.sum
+      - uses: ./.github/actions/setup-go
+      - name: Install the build hook's Rust toolchain
+        working-directory: crates/sbm_ffi
+        run: rustup toolchain install --profile minimal --no-self-update
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: "zulu"
@@ -753,10 +750,10 @@ jobs:
       - uses: ./.github/actions/setup-xcode
       - name: Install Flutter
         uses: ./.github/actions/setup-flutter
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: native/tailscale/go.mod
-          cache-dependency-path: native/tailscale/go.sum
+      - uses: ./.github/actions/setup-go
+      - name: Install the build hook's Rust toolchain
+        working-directory: crates/sbm_ffi
+        run: rustup toolchain install --profile minimal --no-self-update
       - name: Setup Rust targets
         shell: bash
         run: |
@@ -842,10 +839,10 @@ jobs:
           fetch-depth: 0
       - name: Install Flutter
         uses: ./.github/actions/setup-flutter
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: native/tailscale/go.mod
-          cache-dependency-path: native/tailscale/go.sum
+      - uses: ./.github/actions/setup-go
+      - name: Install the build hook's Rust toolchain
+        working-directory: crates/sbm_ffi
+        run: rustup toolchain install --profile minimal --no-self-update
       - name: Install dependencies
         run: |
           sudo apt update
@@ -930,10 +927,10 @@ jobs:
           fetch-depth: 0
       - name: Install Flutter
         uses: ./.github/actions/setup-flutter
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: native/tailscale/go.mod
-          cache-dependency-path: native/tailscale/go.sum
+      - uses: ./.github/actions/setup-go
+      - name: Install the build hook's Rust toolchain
+        working-directory: crates/sbm_ffi
+        run: rustup toolchain install --profile minimal --no-self-update
       - name: Build (release)
         if: needs.reproducibilityCheck.outputs.isRelease == 'true'
         shell: bash
