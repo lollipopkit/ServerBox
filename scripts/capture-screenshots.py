@@ -876,10 +876,15 @@ def _find_device_hub(*, timeout: float | None = None) -> Path | None:
     except subprocess.TimeoutExpired:
         return None
     if proc.returncode == 0:
-        dev_dir = Path(proc.stdout.strip())
-        candidate = dev_dir / "Applications" / "DeviceHub.app"
-        if candidate.exists():
-            return candidate
+        raw = proc.stdout.strip()
+        if raw:
+            dev_dir = Path(raw)
+            for candidate in (
+                dev_dir.parent / "Applications" / "DeviceHub.app",
+                dev_dir / "Applications" / "DeviceHub.app",
+            ):
+                if candidate.exists():
+                    return candidate
     fallback = Path("/Applications/Xcode.app/Contents/Applications/DeviceHub.app")
     return fallback if fallback.exists() else None
 

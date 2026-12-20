@@ -28,6 +28,11 @@ abstract final class AgentScreen {
   static final _settings = _Routes();
   static final _tabs = <AppTab, _Routes>{};
   static final _wsTabs = <String, _Routes>{};
+  static final _pageRouteVersion = ValueNotifier<int>(0);
+
+  /// Fires whenever any watched navigator pushes, pops, removes, or replaces a
+  /// [PageRoute] (for example, opening or closing Settings over the tabs).
+  static Listenable get pageRouteChanges => _pageRouteVersion;
 
   /// The app's own navigator: a page pushed there covers every tab.
   static NavigatorObserver get rootObserver => _root;
@@ -209,17 +214,27 @@ final class _Routes extends NavigatorObserver {
     return pages.last;
   }
 
-  @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      _routes.add(route);
+  static void _notifyPageRoute(Route<dynamic>? route) {
+    if (route is PageRoute<dynamic>) AgentScreen._pageRouteVersion.value++;
+  }
 
   @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      _routes.remove(route);
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routes.add(route);
+    _notifyPageRoute(route);
+  }
 
   @override
-  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      _routes.remove(route);
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routes.remove(route);
+    _notifyPageRoute(route);
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routes.remove(route);
+    _notifyPageRoute(route);
+  }
 
   @override
   void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
@@ -230,6 +245,9 @@ final class _Routes extends NavigatorObserver {
       _routes[at] = newRoute;
     } else {
       _routes.add(newRoute);
+    }
+    if (newRoute is PageRoute<dynamic> || oldRoute is PageRoute<dynamic>) {
+      AgentScreen._pageRouteVersion.value++;
     }
   }
 }

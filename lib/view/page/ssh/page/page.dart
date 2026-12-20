@@ -51,6 +51,7 @@ import 'package:server_box/data/terminal/tmux/tmux_control_shell_session.dart';
 import 'package:server_box/data/terminal/tmux/tmux_ids.dart';
 import 'package:server_box/data/terminal/virtual_key_support.dart';
 import 'package:server_box/src/rust/api/files.dart';
+import 'package:server_box/view/agent/screen.dart';
 import 'package:server_box/view/page/agent/activity.dart';
 import 'package:server_box/view/page/agent/view.dart';
 import 'package:server_box/view/page/file/server_file.dart';
@@ -1720,10 +1721,14 @@ class SSHPageState extends ConsumerState<SSHPage>
       return;
     }
     var syncScheduled = false;
+    bool? lastVisible;
     void syncVisibility() {
       syncScheduled = false;
       if (!mounted) return;
-      if (_isVisibleSessionPage) {
+      final visible = _isVisibleSessionPage;
+      if (visible == lastVisible) return;
+      lastVisible = visible;
+      if (visible) {
         _programStatusSeen();
         TermSessionManager.setActive(_sessionId, hasTerminal: true);
         if (_sess.moshLinkStatus.value?.isStale == true) {
@@ -1738,8 +1743,8 @@ class SSHPageState extends ConsumerState<SSHPage>
       }
     }
 
-    // Defer until after the frame so enclosing `BackScope` widgets have
-    // rebuilt for the new `currentHomeTabProvider` / `visibleListenable` state.
+    // Defer until after the frame so enclosing `BackScope` widgets and route
+    // stacks have settled for the new home-tab, session, or Settings state.
     void listener() {
       if (!mounted || syncScheduled) return;
       syncScheduled = true;
@@ -1749,6 +1754,7 @@ class SSHPageState extends ConsumerState<SSHPage>
 
     _visibilityListener = listener;
     visibleListenable.addListener(listener);
+    AgentScreen.pageRouteChanges.addListener(listener);
     // The other half of the same question. Leaving the terminal page takes
     // this shell off screen exactly as selecting another tab within it does,
     // and nothing was telling the session manager so — which left the Live
@@ -1764,6 +1770,9 @@ class SSHPageState extends ConsumerState<SSHPage>
     final listener = _visibilityListener;
     if (visibleListenable != null && listener != null) {
       visibleListenable.removeListener(listener);
+    }
+    if (listener != null) {
+      AgentScreen.pageRouteChanges.removeListener(listener);
     }
     _visibilityListener = null;
   }
