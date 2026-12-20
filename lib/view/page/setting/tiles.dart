@@ -106,16 +106,35 @@ final class _AppIconTileState extends State<AppIconTile> {
     AppIconStyle.berry => 'Berry',
   };
 
+  /// Background matches `values*/ic_launcher_background.xml` on Android and
+  /// `darkCanvas` in `scripts/icons/clean_dark.svg` on iOS dark mode.
+  /// Uses [ThemeData.platform] so widget tests can cover both variants.
+  BoxDecoration _cleanDecoration(bool isDark, BorderRadius radius) {
+    final isIOSDark =
+        isDark && Theme.of(context).platform == TargetPlatform.iOS;
+    return BoxDecoration(
+      color: isIOSDark
+          ? null
+          : isDark
+          ? const Color(0xFF000000)
+          : const Color(0xFFF8F8FC),
+      gradient: isIOSDark
+          ? const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFF202020), Color(0xFF101010)],
+            )
+          : null,
+      borderRadius: radius,
+      border: Border.all(color: Hairline.color(context)),
+    );
+  }
+
   Widget _preview(AppIconStyle style, bool isDark) {
     final radius = BorderRadius.circular(14);
     final Widget image = switch (style) {
-      // Matches android/app/src/main/res/values*/ic_launcher_background.xml.
       AppIconStyle.clean => DecoratedBox(
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF181D2E) : const Color(0xFFF8F8FC),
-          borderRadius: radius,
-          border: Border.all(color: Hairline.color(context)),
-        ),
+        decoration: _cleanDecoration(isDark, radius),
         child: Padding(
           padding: const EdgeInsets.all(6),
           child: Image.asset('assets/app_icon.png', fit: BoxFit.contain),

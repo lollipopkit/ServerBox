@@ -12,9 +12,13 @@ import 'package:server_box/view/page/setting/tiles.dart';
 
 final _en = AppLocalizationsEn();
 
-Widget _wrap(Widget child, {Brightness brightness = Brightness.light}) {
+Widget _wrap(
+  Widget child, {
+  Brightness brightness = Brightness.light,
+  TargetPlatform? platform,
+}) {
   return MaterialApp(
-    theme: ThemeData(brightness: brightness),
+    theme: ThemeData(brightness: brightness, platform: platform),
     locale: const Locale('en'),
     localizationsDelegates: const [
       ...app_locale.appLocalizationsDelegates,
@@ -186,24 +190,79 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('AppIconTile renders dark thumbnails in dark mode', (tester) async {
-    await tester.pumpWidget(
-      _wrap(
-        AppIconTile(
-          loadIcon: () async => AppIconStyle.pride,
-          saveIcon: (_) async => AppIconSetResult.applied,
+  testWidgets('AppIconTile renders clean and dark thumbnails per mode and platform', (tester) async {
+    Future<BoxDecoration> pumpAndReadCleanDecoration({
+      required Brightness brightness,
+      required TargetPlatform platform,
+    }) async {
+      await tester.pumpWidget(
+        _wrap(
+          AppIconTile(
+            loadIcon: () async => AppIconStyle.pride,
+            saveIcon: (_) async => AppIconSetResult.applied,
+          ),
+          brightness: brightness,
+          platform: platform,
         ),
-        brightness: Brightness.dark,
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
+      final cleanImage = find.byWidgetPredicate(
+        (w) =>
+            w is Image &&
+            w.image is AssetImage &&
+            (w.image as AssetImage).assetName == 'assets/app_icon.png',
+      );
+      final decoration = tester
+          .widget<DecoratedBox>(
+            find
+                .ancestor(of: cleanImage, matching: find.byType(DecoratedBox))
+                .first,
+          )
+          .decoration;
+      expect(decoration, isA<BoxDecoration>());
+      return decoration as BoxDecoration;
+    }
 
+    final androidDark = await pumpAndReadCleanDecoration(
+      brightness: Brightness.dark,
+      platform: TargetPlatform.android,
+    );
     final images = tester.widgetList<Image>(find.byType(Image)).map((w) {
       final provider = w.image;
       return provider is AssetImage ? provider.assetName : '';
     }).toList();
     expect(images, contains('assets/app_icon_pride_dark.png'));
     expect(images, contains('assets/app_icon_berry_dark.png'));
+    expect(androidDark.color, const Color(0xFF000000));
+    expect(androidDark.gradient, isNull);
+
+    final iosDark = await pumpAndReadCleanDecoration(
+      brightness: Brightness.dark,
+      platform: TargetPlatform.iOS,
+    );
+    expect(iosDark.color, isNull);
+    expect(
+      iosDark.gradient,
+      const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFF202020), Color(0xFF101010)],
+      ),
+    );
+
+    final iosLight = await pumpAndReadCleanDecoration(
+      brightness: Brightness.light,
+      platform: TargetPlatform.iOS,
+    );
+    expect(iosLight.color, const Color(0xFFF8F8FC));
+    expect(iosLight.gradient, isNull);
+
+    final androidLight = await pumpAndReadCleanDecoration(
+      brightness: Brightness.light,
+      platform: TargetPlatform.android,
+    );
+    expect(androidLight.color, const Color(0xFFF8F8FC));
+    expect(androidLight.gradient, isNull);
   });
 
   testWidgets('AppIconTile lays out 3 options cleanly on narrow screens', (
