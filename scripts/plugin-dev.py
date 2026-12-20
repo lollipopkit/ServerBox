@@ -860,14 +860,25 @@ def _check_wasm_no_host_paths(
             candidates.append(str(path).encode("utf-8"))
     for stage_path in (REPRODUCIBLE_STAGE_ROOT, REPRODUCIBLE_STAGE_ROOT.resolve()):
         candidates.append(str(stage_path).encode("utf-8"))
-    if str(home).rstrip("/\\") != "/user":
-        # Require a trailing separator on HOME so `/root` literals in Linux
-        # probe code do not false-positive inside root-owned build containers.
-        candidates.append((str(home).rstrip("/\\") + "/").encode("utf-8"))
+    home_str = str(home).rstrip("/\\")
+    if home_str not in ("/user", "/root"):
+        candidates.append((home_str + "/").encode("utf-8"))
     if sysroot is not None and str(sysroot).rstrip("/\\") != "/rustc":
         candidates.append(str(sysroot).encode("utf-8"))
     hits = sorted({c.decode("utf-8", errors="replace") for c in candidates if len(c) > 2 and c in wasm_bytes})
-    for pat in (rb"/Users/[^/\x00]+/", rb"/home/[^/\x00]+/", rb"[A-Za-z]:\\Users\\[^\\\x00]+\\"):
+    # For `/root/` and `/home/<name>/`, match toolchain/build subpaths because
+    # LLVM merges adjacent Linux FHS literals (e.g. `"/home"` + `"/lib/"` -> `/home/lib/`,
+    # `"/root"` + `"/run/"` -> `/root/run/`, `"/home/deploy"` + `"..."`).
+    leak_subdirs = (
+        rb"(?:\.cargo|\.rustup|\.local|\.cache|\.config|_work|actions-runner|fdroiddata|"
+        rb"src|target|work|workspace|runner|build|proj|projects|dev|code|git|repos|repo|"
+        rb"flutter_server_box)"
+    )
+    for pat in (
+        rb"/Users/[^/\x00]+/",
+        rb"/(?:root|home/[^/\x00]+)/" + leak_subdirs + rb"/",
+        rb"[A-Za-z]:[\\/]Users[\\/][^\\/\x00]+[\\/]",
+    ):
         m = re.search(pat, wasm_bytes)
         if m:
             hits.append(m.group(0).decode("utf-8", errors="replace"))
