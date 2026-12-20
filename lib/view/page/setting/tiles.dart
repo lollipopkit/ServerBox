@@ -54,7 +54,7 @@ final class AppIconTile extends StatefulWidget {
     @visibleForTesting this.saveIcon,
   });
 
-  final Future<AppIconStyle> Function()? loadIcon;
+  final Future<AppIconStyle?> Function()? loadIcon;
   final Future<AppIconSetResult> Function(AppIconStyle style)? saveIcon;
 
   @override

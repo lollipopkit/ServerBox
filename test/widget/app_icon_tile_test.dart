@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/chan.dart';
@@ -29,35 +30,37 @@ Widget _wrap(Widget child, {Brightness brightness = Brightness.light}) {
 }
 
 void main() {
-  test('AppIconStyle parses known ids and falls back cleanly', () {
-    expect(
-      AppIconStyle.fromId('clean', fallback: AppIconStyle.pride),
-      AppIconStyle.clean,
+  test('AppIconStyle parses known ids and returns null for unknown ids', () {
+    expect(AppIconStyle.tryFromId('clean'), AppIconStyle.clean);
+    expect(AppIconStyle.tryFromId('pride'), AppIconStyle.pride);
+    expect(AppIconStyle.tryFromId('berry'), AppIconStyle.berry);
+    expect(AppIconStyle.tryFromId('bordered'), isNull);
+    expect(AppIconStyle.tryFromId('lollipop'), isNull);
+    expect(AppIconStyle.tryFromId('legacy'), isNull);
+    expect(AppIconStyle.tryFromId(null), isNull);
+  });
+
+  test('MethodChans.getAppIconOn handles valid, unknown, null, and error responses', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('test/app_icon_chan');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    messenger.setMockMethodCallHandler(channel, (_) async => 'pride');
+    expect(await MethodChans.getAppIconOn(channel), AppIconStyle.pride);
+
+    messenger.setMockMethodCallHandler(channel, (_) async => 'AppIconLollipop');
+    expect(await MethodChans.getAppIconOn(channel), isNull);
+
+    messenger.setMockMethodCallHandler(channel, (_) async => null);
+    expect(await MethodChans.getAppIconOn(channel), isNull);
+
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => throw PlatformException(code: 'APP_ICON', message: 'boom'),
     );
-    expect(
-      AppIconStyle.fromId('pride', fallback: AppIconStyle.clean),
-      AppIconStyle.pride,
-    );
-    expect(
-      AppIconStyle.fromId('berry', fallback: AppIconStyle.clean),
-      AppIconStyle.berry,
-    );
-    expect(
-      AppIconStyle.fromId('bordered', fallback: AppIconStyle.clean),
-      AppIconStyle.clean,
-    );
-    expect(
-      AppIconStyle.fromId('lollipop', fallback: AppIconStyle.clean),
-      AppIconStyle.clean,
-    );
-    expect(
-      AppIconStyle.fromId('legacy', fallback: AppIconStyle.pride),
-      AppIconStyle.pride,
-    );
-    expect(
-      AppIconStyle.fromId(null, fallback: AppIconStyle.clean),
-      AppIconStyle.clean,
-    );
+    expect(await MethodChans.getAppIconOn(channel), isNull);
   });
 
   testWidgets('AppIconTile loads active icon, ignores duplicate tap, and switches', (
@@ -226,5 +229,65 @@ void main() {
     expect(find.text(_en.appIconClean), findsOneWidget);
     final prideText = tester.widget<Text>(find.text('Pride'));
     expect(prideText.style?.fontWeight, FontWeight.w600);
+  });
+
+  testWidgets('AppIconTile leaves selection empty for unknown legacy icon and allows retry/reset to Clean', (
+    tester,
+  ) async {
+    final calls = <AppIconStyle>[];
+    var shouldFail = true;
+    await tester.pumpWidget(
+      _wrap(
+        AppIconTile(
+          loadIcon: () async => null,
+          saveIcon: (style) async {
+            calls.add(style);
+            if (shouldFail) {
+              shouldFail = false;
+              return AppIconSetResult.failed;
+            }
+            return AppIconSetResult.applied;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    for (final label in ['Pride', 'Berry', _en.appIconClean]) {
+      expect(
+        tester.widget<Text>(find.text(label)).style?.fontWeight,
+        isNot(FontWeight.w600),
+      );
+      final semantics = tester.widget<Semantics>(
+        find
+            .ancestor(
+              of: find.text(label),
+              matching: find.byWidgetPredicate(
+                (w) => w is Semantics && w.properties.selected != null,
+              ),
+            )
+            .first,
+      );
+      expect(semantics.properties.selected, isFalse);
+    }
+
+    await tester.tap(find.text(_en.appIconClean));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(calls, [AppIconStyle.clean]);
+    expect(find.text(libL10n.fail), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.text(_en.appIconClean)).style?.fontWeight,
+      isNot(FontWeight.w600),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(_en.appIconClean));
+    await tester.pumpAndSettle();
+    expect(calls, [AppIconStyle.clean, AppIconStyle.clean]);
+    expect(
+      tester.widget<Text>(find.text(_en.appIconClean)).style?.fontWeight,
+      FontWeight.w600,
+    );
   });
 }

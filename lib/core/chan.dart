@@ -19,11 +19,11 @@ enum AppIconStyle {
 
   String get id => name;
 
-  static AppIconStyle fromId(String? id, {required AppIconStyle fallback}) {
+  static AppIconStyle? tryFromId(String? id) {
     for (final style in values) {
       if (style.id == id) return style;
     }
-    return fallback;
+    return null;
   }
 
   static AppIconStyle get platformDefault => AppIconStyle.clean;
@@ -568,15 +568,22 @@ abstract final class MethodChans {
     label: 'Failed to set the app locale',
   );
 
-  /// Active launcher icon style on iOS and Android.
-  static Future<AppIconStyle> getAppIcon() async {
-    final fallback = AppIconStyle.platformDefault;
-    final raw = await _invoke<String>(
-      'getAppIcon',
-      supported: isIOS || isAndroid,
-      label: 'Failed to read app icon',
-    );
-    return AppIconStyle.fromId(raw, fallback: fallback);
+  /// Active launcher icon style on iOS and Android, or `null` when the
+  /// platform reports an unrecognized legacy icon id or the lookup fails.
+  static Future<AppIconStyle?> getAppIcon() async {
+    if (!isIOS && !isAndroid) return AppIconStyle.platformDefault;
+    return getAppIconOn(_channel);
+  }
+
+  @visibleForTesting
+  static Future<AppIconStyle?> getAppIconOn(MethodChannel channel) async {
+    try {
+      final raw = await channel.invokeMethod<String>('getAppIcon');
+      return AppIconStyle.tryFromId(raw);
+    } catch (e, s) {
+      Loggers.app.warning('Failed to read app icon', e, s);
+      return null;
+    }
   }
 
   /// Switches the launcher icon on iOS and Android.

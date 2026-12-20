@@ -63,21 +63,42 @@ import UserNotifications
         ("berry", "AppIconBerry"),
     ]
     private static let defaultIconId = "clean"
-    private static var didAttemptLegacyIconMigration = false
+    private static let maxLegacyIconMigrationAttempts = 3
+    private static var legacyIconMigrationAttempts = 0
+    private static var legacyIconMigrationInFlight = false
+    private static var legacyIconMigrationDone = false
+    private static var pendingSetAppIconCount = 0
     private static var userTouchedAppIcon = false
 
     private static func migrateLegacyAlternateIconIfNeeded() {
-        guard !didAttemptLegacyIconMigration, !userTouchedAppIcon else { return }
-        didAttemptLegacyIconMigration = true
+        guard !legacyIconMigrationDone,
+              !legacyIconMigrationInFlight,
+              pendingSetAppIconCount == 0,
+              !userTouchedAppIcon,
+              legacyIconMigrationAttempts < maxLegacyIconMigrationAttempts
+        else { return }
         let application = UIApplication.shared
-        guard application.supportsAlternateIcons else { return }
+        guard application.supportsAlternateIcons else {
+            legacyIconMigrationDone = true
+            return
+        }
         guard let current = application.alternateIconName,
               !alternateIconMap.contains(where: { $0.name == current })
-        else { return }
+        else {
+            legacyIconMigrationDone = true
+            return
+        }
+        legacyIconMigrationInFlight = true
+        legacyIconMigrationAttempts += 1
         // TODO(appearance): remove after installs using the old alternate icon have migrated.
         application.setAlternateIconName(nil) { error in
-            if let error = error {
-                NSLog("AppDelegate: failed to reset legacy alternate icon %@: %@", current, error.localizedDescription)
+            DispatchQueue.main.async {
+                legacyIconMigrationInFlight = false
+                if let error = error {
+                    NSLog("AppDelegate: failed to reset legacy alternate icon %@: %@", current, error.localizedDescription)
+                } else {
+                    legacyIconMigrationDone = true
+                }
             }
         }
     }
@@ -371,16 +392,19 @@ import UserNotifications
                     result(FlutterError(code: "UNSUPPORTED", message: "Alternate app icons are not supported", details: nil))
                     return
                 }
-                Self.userTouchedAppIcon = true
                 if UIApplication.shared.alternateIconName == mapped.name {
+                    Self.userTouchedAppIcon = true
                     result(nil)
                     return
                 }
+                Self.pendingSetAppIconCount += 1
                 UIApplication.shared.setAlternateIconName(mapped.name) { error in
                     DispatchQueue.main.async {
+                        Self.pendingSetAppIconCount = max(0, Self.pendingSetAppIconCount - 1)
                         if let error = error {
                             result(FlutterError(code: "APP_ICON", message: error.localizedDescription, details: nil))
                         } else {
+                            Self.userTouchedAppIcon = true
                             result(nil)
                         }
                     }
