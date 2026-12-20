@@ -247,6 +247,97 @@ void _putNoTs<T extends Object>(SqliteProp<T> prop, T value) {
   );
 }
 
+final class _ThemeSnapshot {
+  const _ThemeSnapshot({
+    required this.themeMode,
+    required this.colorSeed,
+    required this.useSystemPrimaryColor,
+    required this.appIconStyle,
+    required this.appThemePackage,
+    required this.appThemePaletteEnabled,
+    required this.appBackgroundStyle,
+    required this.appBackgroundPath,
+    required this.appBackgroundOpacity,
+    required this.appBackgroundBlur,
+    required this.appBackgroundTile,
+    required this.appCardRadius,
+    required this.appTileRadius,
+    required this.appButtonRadius,
+    required this.appThemePreset,
+  });
+
+  final int themeMode;
+  final int colorSeed;
+  final bool useSystemPrimaryColor;
+  final IconStyle appIconStyle;
+  final String appThemePackage;
+  final bool appThemePaletteEnabled;
+  final BackgroundStyle appBackgroundStyle;
+  final String appBackgroundPath;
+  final double appBackgroundOpacity;
+  final double appBackgroundBlur;
+  final double appBackgroundTile;
+  final double appCardRadius;
+  final double appTileRadius;
+  final double appButtonRadius;
+  final String appThemePreset;
+
+  static _ThemeSnapshot capture(ThemeSettings ts) => _ThemeSnapshot(
+    themeMode: ts.themeMode.fetch(),
+    colorSeed: ts.colorSeed.fetch(),
+    useSystemPrimaryColor: ts.useSystemPrimaryColor.fetch(),
+    appIconStyle: ts.appIconStyle.fetch(),
+    appThemePackage: ts.appThemePackage.fetch(),
+    appThemePaletteEnabled: ts.appThemePaletteEnabled.fetch(),
+    appBackgroundStyle: ts.appBackgroundStyle.fetch(),
+    appBackgroundPath: ts.appBackgroundPath.fetch(),
+    appBackgroundOpacity: ts.appBackgroundOpacity.fetch(),
+    appBackgroundBlur: ts.appBackgroundBlur.fetch(),
+    appBackgroundTile: ts.appBackgroundTile.fetch(),
+    appCardRadius: ts.appCardRadius.fetch(),
+    appTileRadius: ts.appTileRadius.fetch(),
+    appButtonRadius: ts.appButtonRadius.fetch(),
+    appThemePreset: ts.appThemePreset.fetch(),
+  );
+
+  static void applyDefaultLight(ThemeSettings ts) {
+    final def = ThemePackages.defaultTheme;
+    _putNoTs(ts.themeMode, ThemeMode.light.index);
+    _putNoTs(ts.colorSeed, def.seed);
+    _putNoTs(ts.useSystemPrimaryColor, def.systemColor);
+    _putNoTs(ts.appIconStyle, def.iconStyle);
+    _putNoTs(ts.appThemePackage, '');
+    _putNoTs(ts.appThemePaletteEnabled, true);
+    _putNoTs(ts.appBackgroundStyle, def.backgroundStyle);
+    _putNoTs(ts.appBackgroundPath, def.backgroundPath ?? '');
+    _putNoTs(ts.appBackgroundOpacity, def.opacity);
+    _putNoTs(ts.appBackgroundBlur, def.blur);
+    _putNoTs(ts.appBackgroundTile, def.backgroundTile);
+    _putNoTs(ts.appCardRadius, def.cardRadius);
+    _putNoTs(ts.appTileRadius, def.tileRadius);
+    _putNoTs(ts.appButtonRadius, def.buttonRadius);
+    _putNoTs(ts.appThemePreset, BuiltinTheme.defaultTheme.id);
+  }
+
+  void restore(ThemeSettings ts) {
+    _putNoTs(ts.themeMode, themeMode);
+    _putNoTs(ts.colorSeed, colorSeed);
+    _putNoTs(ts.useSystemPrimaryColor, useSystemPrimaryColor);
+    _putNoTs(ts.appIconStyle, appIconStyle);
+    _putNoTs(ts.appThemePackage, appThemePackage);
+    _putNoTs(ts.appThemePaletteEnabled, appThemePaletteEnabled);
+    _putNoTs(ts.appBackgroundStyle, appBackgroundStyle);
+    _putNoTs(ts.appBackgroundPath, appBackgroundPath);
+    _putNoTs(ts.appBackgroundOpacity, appBackgroundOpacity);
+    _putNoTs(ts.appBackgroundBlur, appBackgroundBlur);
+    _putNoTs(ts.appBackgroundTile, appBackgroundTile);
+    _putNoTs(ts.appCardRadius, appCardRadius);
+    _putNoTs(ts.appTileRadius, appTileRadius);
+    _putNoTs(ts.appButtonRadius, appButtonRadius);
+    _putNoTs(ts.appThemePreset, appThemePreset);
+  }
+}
+
 final class _ShotJournal {
   final serverIds = <String>[];
   final pveServerIds = <String>[];
@@ -820,6 +911,7 @@ void main() {
     bool? prevGlobeEnabled;
     bool? prevServerPageGlobe;
     bool? prevRememberPwd;
+    _ThemeSnapshot? prevRunTheme;
 
     HttpClient? httpClient;
     final journal = _ShotJournal();
@@ -887,6 +979,14 @@ void main() {
       prevServerPageGlobe = Stores.setting.serverPageGlobe.fetch();
       if (prevServerPageGlobe) {
         _putNoTs(Stores.setting.serverPageGlobe, false);
+      }
+      final ts = ThemeHost.settings;
+      prevRunTheme = _ThemeSnapshot.capture(ts);
+      final lockedMode = ThemePackages.activeTheme?.lockedMode;
+      if (lockedMode != null && lockedMode != ThemeMode.light) {
+        _ThemeSnapshot.applyDefaultLight(ts);
+      } else if (prevRunTheme.themeMode != ThemeMode.light.index) {
+        _putNoTs(ts.themeMode, ThemeMode.light.index);
       }
 
       if (Platform.isMacOS && _kMacSize.isNotEmpty) {
@@ -1333,21 +1433,7 @@ void main() {
           final installedBefore = {
             for (final pkg in ThemePackages.listInstalled()) pkg.installationId,
           };
-          final prevThemeMode = ts.themeMode.fetch();
-          final prevColorSeed = ts.colorSeed.fetch();
-          final prevSystemColor = ts.useSystemPrimaryColor.fetch();
-          final prevIconStyle = ts.appIconStyle.fetch();
-          final prevThemePackage = ts.appThemePackage.fetch();
-          final prevPaletteEnabled = ts.appThemePaletteEnabled.fetch();
-          final prevBgStyle = ts.appBackgroundStyle.fetch();
-          final prevBgPath = ts.appBackgroundPath.fetch();
-          final prevBgOpacity = ts.appBackgroundOpacity.fetch();
-          final prevBgBlur = ts.appBackgroundBlur.fetch();
-          final prevBgTile = ts.appBackgroundTile.fetch();
-          final prevCardRadius = ts.appCardRadius.fetch();
-          final prevTileRadius = ts.appTileRadius.fetch();
-          final prevButtonRadius = ts.appButtonRadius.fetch();
-          final prevThemePreset = ts.appThemePreset.fetch();
+          final prevTheme = _ThemeSnapshot.capture(ts);
           try {
             unawaited(ThemeStorePage.route.go(ctx));
             await _pumpFor(tester, const Duration(seconds: 2));
@@ -1371,21 +1457,7 @@ void main() {
             debugPrint('[screenshot] failed themes: $e\n$s');
             recordFailure('themes', e);
           } finally {
-            _putNoTs(ts.themeMode, prevThemeMode);
-            _putNoTs(ts.colorSeed, prevColorSeed);
-            _putNoTs(ts.useSystemPrimaryColor, prevSystemColor);
-            _putNoTs(ts.appIconStyle, prevIconStyle);
-            _putNoTs(ts.appThemePackage, prevThemePackage);
-            _putNoTs(ts.appThemePaletteEnabled, prevPaletteEnabled);
-            _putNoTs(ts.appBackgroundStyle, prevBgStyle);
-            _putNoTs(ts.appBackgroundPath, prevBgPath);
-            _putNoTs(ts.appBackgroundOpacity, prevBgOpacity);
-            _putNoTs(ts.appBackgroundBlur, prevBgBlur);
-            _putNoTs(ts.appBackgroundTile, prevBgTile);
-            _putNoTs(ts.appCardRadius, prevCardRadius);
-            _putNoTs(ts.appTileRadius, prevTileRadius);
-            _putNoTs(ts.appButtonRadius, prevButtonRadius);
-            _putNoTs(ts.appThemePreset, prevThemePreset);
+            prevTheme.restore(ts);
             for (final pkg in ThemePackages.listInstalled()) {
               if (!installedBefore.contains(pkg.installationId)) {
                 await ThemePackages.remove(pkg.installationId);
@@ -1672,6 +1744,7 @@ void main() {
           Stores.setting.serverPageGlobe.fetch() != prevServerPageGlobe) {
         _putNoTs(Stores.setting.serverPageGlobe, prevServerPageGlobe);
       }
+      prevRunTheme?.restore(ThemeHost.settings);
     }
 
     debugPrint(

@@ -80,6 +80,7 @@ def run(
     *,
     env: dict[str, str] | None = None,
     cwd: Path | None = None,
+    input_data: str | None = None,
     capture: bool = False,
     check: bool = True,
     timeout: float | None = None,
@@ -88,6 +89,7 @@ def run(
         cmd,
         cwd=str(cwd or REPO_ROOT),
         env=env,
+        input=input_data,
         text=True,
         capture_output=capture,
         check=check,
@@ -288,6 +290,52 @@ def resolve_tls_cert_sha256(
     return None
 
 
+def _resolve_ssh() -> str:
+    """Resolve ssh, avoiding Homebrew ssh on macOS (Local Network privacy block)."""
+    resolved = shutil.which("ssh")
+    system_ssh = Path("/usr/bin/ssh")
+    if (
+        sys.platform == "darwin"
+        and system_ssh.is_file()
+        and os.access(system_ssh, os.X_OK)
+        and (resolved is None or resolved == "/opt/homebrew/bin/ssh")
+    ):
+        return str(system_ssh)
+    return resolved or "ssh"
+
+
+def _rsync_supports_secluded_args(rsync_bin: str) -> bool:
+    proc = run([rsync_bin, "--help"], capture=True, check=False)
+    if proc.returncode != 0:
+        return False
+    text = proc.stdout + proc.stderr
+    return (
+        "--secluded-args" in text
+        or "--protect-args" in text
+        or bool(re.search(r"(?m)^\s*-s[,\s]", text))
+    )
+
+
+def _resolve_rsync() -> tuple[str, bool]:
+    """Return (rsync_path, supports_secluded_args)."""
+    resolved = shutil.which("rsync")
+    candidates: list[str] = []
+    if resolved:
+        candidates.append(resolved)
+    # Only fall back to Homebrew rsync when PATH selected Apple's openrsync
+    # (or no rsync was found), preserving explicit non-Apple PATH overrides.
+    if resolved in (None, "/usr/bin/rsync"):
+        for fallback in ("/opt/homebrew/bin/rsync", "/usr/local/bin/rsync"):
+            if fallback not in candidates and Path(fallback).is_file() and os.access(fallback, os.X_OK):
+                candidates.append(fallback)
+    if not candidates:
+        raise RuntimeError("rsync executable not found")
+    for candidate in candidates:
+        if _rsync_supports_secluded_args(candidate):
+            return candidate, True
+    return candidates[0], False
+
+
 def fetch_pve_cert_sha256_over_ssh(ssh_host: str) -> str | None:
     """Read PVE's leaf TLS cert SHA-256 fingerprint over authenticated SSH."""
     cmd = (
@@ -296,7 +344,7 @@ def fetch_pve_cert_sha256_over_ssh(ssh_host: str) -> str | None:
         "openssl x509 -in \"$f\" -noout -fingerprint -sha256; exit 0; "
         "fi; done; exit 1"
     )
-    proc = run(["ssh", "--", ssh_host, cmd], capture=True, check=False)
+    proc = run([_resolve_ssh(), "--", ssh_host, cmd], capture=True, check=False)
     if proc.returncode != 0:
         return None
     m = re.search(r"=\s*([0-9A-Fa-f:]{95})", proc.stdout)
@@ -475,9 +523,10 @@ def ephemeral_pve_token(
         # Mark before invoking SSH so a SIGINT/SIGTERM mid-command still runs
         # the idempotent cleanup in `finally`.
         attempted_create = True
+        ssh_bin = _resolve_ssh()
         proc = run(
             [
-                "ssh",
+                ssh_bin,
                 "--",
                 ssh_host,
                 f"pveum user token add root@pam {shlex.quote(token_name)} "
@@ -498,7 +547,7 @@ def ephemeral_pve_token(
             return
         acl_proc = run(
             [
-                "ssh",
+                ssh_bin,
                 "--",
                 ssh_host,
                 f"pveum acl modify / --tokens {shlex.quote(token_id)} --roles PVEAuditor",
@@ -522,10 +571,11 @@ def ephemeral_pve_token(
         }
     finally:
         if attempted_create:
+            ssh_bin = _resolve_ssh()
             log(f"Revoking temporary PVE token {token_id}...")
             acl_rm = run(
                 [
-                    "ssh",
+                    ssh_bin,
                     "--",
                     ssh_host,
                     f"pveum acl delete / --tokens {shlex.quote(token_id)} --roles PVEAuditor",
@@ -535,7 +585,7 @@ def ephemeral_pve_token(
             )
             tok_rm = run(
                 [
-                    "ssh",
+                    ssh_bin,
                     "--",
                     ssh_host,
                     f"pveum user token remove root@pam {shlex.quote(token_name)}",
@@ -546,7 +596,7 @@ def ephemeral_pve_token(
             if tok_rm.returncode != 0:
                 check_proc = run(
                     [
-                        "ssh",
+                        ssh_bin,
                         "--",
                         ssh_host,
                         "pveum user token list root@pam --output-format json",
@@ -960,6 +1010,7 @@ def boot_simulator(
     *,
     booted_sims: list[str] | None = None,
     status_bar_sims: list[str] | None = None,
+    sim_appearances: dict[str, str] | None = None,
 ) -> bool:
     """Boot simulator if shutdown; register ownership before waiting for bootstatus."""
     devices = list_simulators()
@@ -984,6 +1035,17 @@ def boot_simulator(
         log(f"Note: bootstatus exited {status_proc.returncode} for {udid}, but state is Booted; continuing.")
     if status_bar_sims is not None and udid not in status_bar_sims:
         status_bar_sims.append(udid)
+    if sim_appearances is not None and udid not in sim_appearances:
+        app_proc = run(["xcrun", "simctl", "ui", udid, "appearance"], capture=True, check=False)
+        if app_proc.returncode == 0:
+            prev_appearance = app_proc.stdout.strip().lower()
+            if prev_appearance in ("light", "dark"):
+                sim_appearances[udid] = prev_appearance
+        else:
+            log(f"Warning: could not read appearance for simulator {udid}: {app_proc.stderr.strip()}")
+    set_app_proc = run(["xcrun", "simctl", "ui", udid, "appearance", "light"], capture=True, check=False)
+    if set_app_proc.returncode != 0:
+        log(f"Warning: could not set light appearance for simulator {udid}: {set_app_proc.stderr.strip()}")
     # Clean Apple marketing status bar: 9:41, 100% charged, full signal.
     run(
         [
@@ -1582,21 +1644,29 @@ def upload_target(
     if ":" not in remote:
         raise ValueError(f"Invalid --remote format (expected host:/path): {remote}")
     host, base_path = remote.split(":", 1)
+    host = host.strip()
+    if not host or host.startswith("-"):
+        raise ValueError(f"Invalid --remote host: {host!r}")
     base_path = base_path.rstrip("/")
+    if not base_path or "\n" in base_path or "\x00" in base_path:
+        raise ValueError(f"Invalid --remote path: {base_path!r}")
     remote_dir = f"{base_path}/{target}"
     today = dt.date.today().strftime("%Y%m%d")
     backup_dir = f"{remote_dir}.bak-{today}"
 
+    ssh_bin = _resolve_ssh()
     if backup:
         prep = (
-            f"mkdir -p {shlex.quote(remote_dir)} && "
-            f"if [ -n \"$(ls -A {shlex.quote(remote_dir)} 2>/dev/null)\" ] && "
-            f"[ ! -e {shlex.quote(backup_dir)} ]; then "
-            f"cp -a {shlex.quote(remote_dir)} {shlex.quote(backup_dir)}; fi"
+            "set -eu\n"
+            f"mkdir -p -- {shlex.quote(remote_dir)}\n"
+            f"entries=$(ls -A -- {shlex.quote(remote_dir)})\n"
+            f"if [ -n \"$entries\" ] && [ ! -e {shlex.quote(backup_dir)} ] && "
+            f"[ ! -L {shlex.quote(backup_dir)} ]; then "
+            f"cp -a -- {shlex.quote(remote_dir)} {shlex.quote(backup_dir)}; fi\n"
         )
     else:
-        prep = f"mkdir -p {shlex.quote(remote_dir)}"
-    run(["ssh", "--", host, prep])
+        prep = f"set -eu\nmkdir -p -- {shlex.quote(remote_dir)}\n"
+    run([ssh_bin, "--", host, "sh", "-s"], input_data=prep)
 
     if names is not None:
         includes = []
@@ -1608,17 +1678,27 @@ def upload_target(
         includes = ["--include=*.png", "--include=*.jpg"]
         log(f"Uploading {target} PNG + JPG screenshots to {host}:{remote_dir}/...")
 
-    run(
+    rsync_bin, supports_secluded = _resolve_rsync()
+    rsync_cmd = [rsync_bin, "-avz"]
+    if supports_secluded:
+        rsync_cmd.append("-s")
+        remote_dest = f"{host}:{remote_dir}/"
+    else:
+        # openrsync lacks -s/--secluded-args, so remote_dir is parsed by the
+        # remote login shell (quote it to prevent word splitting or expansion).
+        remote_dest = f"{host}:{shlex.quote(f'{remote_dir}/')}"
+    rsync_cmd.extend(
         [
-            "rsync",
-            "-avz",
-            "-s",
+            "-e",
+            ssh_bin,
             *includes,
             "--exclude=*",
+            "--",
             f"{target_dir}/",
-            f"{host}:{remote_dir}/",
+            remote_dest,
         ]
     )
+    run(rsync_cmd)
 
 
 def _run_cleanup_sweep(
@@ -1991,6 +2071,7 @@ def main() -> int:
     sim_devices = list_simulators()
     booted_sims: list[str] = []
     status_bar_sims: list[str] = []
+    sim_appearances: dict[str, str] = {}
     succeeded = []
     skipped: list[str] = []
     failed = []
@@ -2075,7 +2156,12 @@ def main() -> int:
                     elif target == "iphone":
                         dev, reason = find_simulator(
                             sim_devices,
-                            preferred_names=[r"^iPhone 18 Pro$", r"^iPhone 18", r"^iPhone "],
+                            preferred_names=[
+                                r"^iPhone 18 Pro Max$",
+                                r"^iPhone 18 Pro$",
+                                r"^iPhone 18",
+                                r"^iPhone ",
+                            ],
                             explicit_udid=args.iphone_udid or None,
                             exclude_pattern=r"\bduo\b",
                         )
@@ -2089,6 +2175,7 @@ def main() -> int:
                             udid,
                             booted_sims=booted_sims,
                             status_bar_sims=status_bar_sims,
+                            sim_appearances=sim_appearances,
                         )
                         ok, captured_names, all_shots_ok, shot_failures = run_capture(
                             target=target,
@@ -2117,6 +2204,7 @@ def main() -> int:
                             udid,
                             booted_sims=booted_sims,
                             status_bar_sims=status_bar_sims,
+                            sim_appearances=sim_appearances,
                         )
                         duo_display = args.duo_display.strip() or detect_simulator_display(udid)
                         if not duo_display:
@@ -2169,6 +2257,7 @@ def main() -> int:
                             udid,
                             booted_sims=booted_sims,
                             status_bar_sims=status_bar_sims,
+                            sim_appearances=sim_appearances,
                         )
                         if not ensure_ipad_orientation(
                             udid,
@@ -2240,11 +2329,24 @@ def main() -> int:
                         failed.append(f"{target} ({count} captured; failed: {detail})")
             finally:
                 for udid in status_bar_sims:
-                    clear_simulator_status_bar(udid)
+                    try:
+                        clear_simulator_status_bar(udid)
+                    except Exception as exc:
+                        log(f"Warning: failed to clear status bar for {udid}: {exc}")
+                for udid, prev_appearance in sim_appearances.items():
+                    if prev_appearance == "light":
+                        continue
+                    try:
+                        run(["xcrun", "simctl", "ui", udid, "appearance", prev_appearance], check=False)
+                    except Exception as exc:
+                        log(f"Warning: failed to restore appearance for {udid}: {exc}")
                 if not args.keep_simulators:
                     for udid in booted_sims:
                         log(f"Shutting down simulator {udid}...")
-                        shutdown_simulator(udid)
+                        try:
+                            shutdown_simulator(udid)
+                        except Exception as exc:
+                            log(f"Warning: failed to shut down simulator {udid}: {exc}")
     except ValueError as exc:
         log(f"Error: {exc}")
         return 2
