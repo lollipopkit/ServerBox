@@ -463,6 +463,24 @@ async fn a_machine_tool_refuses_before_it_acts() {
         ))
         .await;
     assert_eq!(body["result"]["isError"], true, "{body}");
+    let (_, body) = mcp
+        .post(rpc(
+            4,
+            "tools/call",
+            json!({ "name": "container_action", "arguments": { "action": "run", "image": "alpine:3" } }),
+        ))
+        .await;
+    assert_eq!(body["result"]["isError"], true, "{body}");
+    assert!(body.to_string().contains("run_command"), "{body}");
+    let (_, body) = mcp
+        .post(rpc(
+            5,
+            "tools/call",
+            json!({ "name": "container_action", "arguments": { "action": { "action": "run", "image": "alpine:3" } } }),
+        ))
+        .await;
+    assert_eq!(body["result"]["isError"], true, "{body}");
+    assert!(body.to_string().contains("run_command"), "{body}");
 }
 
 /// A container action where neither runtime answers is a tool error, never a

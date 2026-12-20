@@ -10,6 +10,7 @@ use super::{Audit, Machine, Run, Stage, tmux};
 use crate::access::{CommandPolicy, evaluate_layers};
 use crate::{CallToolResult, structured, tool_error};
 use sbm_parser::SystemType;
+use sbm_parser::container::ContainerAction;
 
 /// Answers [name] on [m]; `None` for a tool that is not one of
 /// [`crate::catalog::shell`]'s, or is `run_command` (see [`run_command`]).
@@ -90,16 +91,25 @@ pub async fn call(m: &dyn Machine, name: &str, arguments: &Value) -> Option<Call
             }
         }
         "container_action" => {
+            const RUN_REFUSED: &str = "`container_action` does not support `run`; use `run_command` with the `exec` scope instead";
             // Both the flat tagged object (`{ "action": "stop", "id": "…" }`)
             // and a nested `{ "action": { "action": "stop", … } }` envelope.
             let raw = match arguments.get("action") {
                 Some(inner) if inner.is_object() => inner,
                 _ => arguments,
             };
-            let action = match serde_json::from_value(raw.clone()) {
+            if raw.get("action").and_then(Value::as_str) == Some("run") {
+                return Some(tool_error(RUN_REFUSED));
+            }
+            let action: ContainerAction = match serde_json::from_value(raw.clone()) {
                 Ok(action) => action,
                 Err(e) => return Some(tool_error(format!("invalid action: {e}"))),
             };
+            // Creating/running arbitrary containers bypasses `exec` and command
+            // policies via runtime flags; MCP callers must use `run_command`.
+            if matches!(action, ContainerAction::Run { .. }) {
+                return Some(tool_error(RUN_REFUSED));
+            }
             match containers::apply(m, action).await {
                 Ok(response) => structured(response),
                 Err(issue) => tool_error(format!("refused: {} ({})", issue, issue.code())),
@@ -219,5 +229,34 @@ mod tests {
         assert!(call(&m, "run_command", &json!({})).await.is_none());
         let refused = call(&m, "kill_process", &json!({ "pid": 1 })).await.unwrap();
         assert_eq!(refused.is_error, Some(true));
+    }
+
+    #[tokio::test]
+    async fn container_action_refuses_run_for_flat_and_nested_payloads() {
+        let m = Fake::new(SystemType::Linux, vec![]);
+        for args in [
+            json!({ "action": "run" }),
+            json!({ "action": "run", "image": "alpine:3" }),
+            json!({ "action": "run", "image": "alpine:3", "name": "x", "args": "-p 8080:80" }),
+            json!({ "action": { "action": "run", "image": "alpine:3", "args": "--rm" } }),
+        ] {
+            let res = call(&m, "container_action", &args).await.unwrap();
+            assert_eq!(res.is_error, Some(true), "{args}");
+            let text = res
+                .content
+                .iter()
+                .filter_map(|c| c.as_text().map(|t| t.text.as_str()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(text.contains("run_command"), "{text}");
+        }
+        for args in [
+            json!({ "action": "RUN", "image": "alpine:3" }),
+            json!({ "action": { "action": { "action": "run", "image": "alpine:3" } } }),
+        ] {
+            let res = call(&m, "container_action", &args).await.unwrap();
+            assert_eq!(res.is_error, Some(true), "{args}");
+        }
+        assert!(m.asked.lock().unwrap().is_empty());
     }
 }

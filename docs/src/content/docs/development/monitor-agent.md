@@ -227,11 +227,13 @@ argument or value), and `fs_*` tools record `fs` audit rows.
 | `exec` | `run_command` |
 | `process` | `kill_process` |
 | `service` | `service_action` |
-| `container` | `container_action` |
+| `container` | `container_action` (lifecycle and image actions only; creating/running containers requires `run_command` with `exec`) |
 | `cron` | `cron_edit` |
 | `virt` | `virt_power` |
 | `stacks` | `stack_action` |
 | `power` | `power` |
+
+Where the Monitor account can reach a container runtime socket, starting existing privileged containers via `container_action` can still grant host-level privileges.
 
 #### Command rules and `config.toml` ceiling
 

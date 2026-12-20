@@ -31,7 +31,11 @@ pub enum Scope {
     Process,
     /// Starting, stopping, restarting, enabling or disabling services (`service_action`).
     Service,
-    /// Managing containers and images (`container_action`).
+    /// Managing containers and images (`container_action`: lifecycle and image
+    /// actions; creating/running containers goes through `run_command` under
+    /// [`Scope::Exec`]). Where the account can reach a container runtime
+    /// socket, starting existing privileged containers can still grant
+    /// host-level privileges.
     Container,
     /// Editing scheduled tasks (`cron_edit`).
     Cron,

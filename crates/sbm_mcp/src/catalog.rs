@@ -124,7 +124,7 @@ pub fn shell(scope: Scope) -> Vec<Tool> {
         )],
         Scope::Container => vec![tool(
             "container_action",
-            "Performs a Docker or Podman action and returns the refreshed listing.",
+            "Performs a Docker or Podman lifecycle or image action and returns the refreshed listing. To create or run a container, use `run_command` with the `exec` scope.",
             json!({
                 "type": "object",
                 "properties": {
@@ -140,8 +140,7 @@ pub fn shell(scope: Scope) -> Vec<Tool> {
                             "remove_image",
                             "pull_image",
                             "prune_images",
-                            "prune_system",
-                            "run"
+                            "prune_system"
                         ]
                     },
                     "id": { "type": "string", "description": "Container or image ID/name for start, stop, restart, remove, remove_image." },
@@ -149,10 +148,7 @@ pub fn shell(scope: Scope) -> Vec<Tool> {
                     "reference": { "type": "string", "description": "Image reference `repo:tag` (for `pull_image`)." },
                     "all_unused": { "type": "boolean", "description": "Remove all unused images rather than dangling only (for `prune_images`)." },
                     "all_unused_images": { "type": "boolean", "description": "Include unused images in `prune_system`." },
-                    "include_volumes": { "type": "boolean", "description": "Include volumes in `prune_system`." },
-                    "image": { "type": "string", "description": "Image to start (for `run`)." },
-                    "name": { "type": "string", "description": "Container name (for `run`, optional empty string)." },
-                    "args": { "type": "string", "description": "Extra CLI flags for `run`, shell-quoted." }
+                    "include_volumes": { "type": "boolean", "description": "Include volumes in `prune_system`." }
                 },
                 "required": ["action"],
                 "additionalProperties": false
@@ -399,5 +395,19 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), total);
         assert!(monitor(Scope::Settings).is_empty());
+    }
+
+    #[test]
+    fn container_action_schema_excludes_run() {
+        let tool = shell(Scope::Container).into_iter().find(|t| t.name == "container_action").unwrap();
+        assert!(tool.description.as_deref().unwrap_or_default().contains("run_command"));
+        assert_eq!(tool.input_schema["required"], json!(["action"]));
+        assert_eq!(tool.input_schema["additionalProperties"], false);
+        let props = tool.input_schema["properties"].as_object().unwrap();
+        let actions = props["action"]["enum"].as_array().unwrap();
+        assert!(!actions.iter().any(|v| v == "run"), "{actions:?}");
+        for removed in ["image", "name", "args"] {
+            assert!(!props.contains_key(removed), "{removed} should not be exposed");
+        }
     }
 }
