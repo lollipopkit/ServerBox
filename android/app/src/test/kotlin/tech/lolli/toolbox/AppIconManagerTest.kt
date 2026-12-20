@@ -7,6 +7,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class AppIconManagerTest {
     @Test
@@ -142,5 +145,55 @@ class AppIconManagerTest {
         assertTrue(plan[0].enabled)
         assertEquals(AppIconManager.ICON_CLEAN, plan[1].alias.id)
         assertFalse(plan[1].enabled)
+    }
+
+    @Test
+    fun concurrentApplySerializesAndLeavesSingleEnabledAlias() {
+        val states = mutableMapOf(
+            AppIconManager.ICON_CLEAN to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+            AppIconManager.ICON_BORDERED to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+            AppIconManager.ICON_BERRY to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+            AppIconManager.ICON_LOLLIPOP to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+        )
+        val firstEntered = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val f1 = executor.submit<Boolean> {
+                AppIconManager.applyWithRollback(
+                    targetId = AppIconManager.ICON_BERRY,
+                    getState = { states.getValue(it.id) },
+                    setState = { alias, state ->
+                        if (firstEntered.count > 0) {
+                            firstEntered.countDown()
+                            releaseFirst.await(2, TimeUnit.SECONDS)
+                        }
+                        states[alias.id] = state
+                    },
+                )
+            }
+            assertTrue(firstEntered.await(2, TimeUnit.SECONDS))
+            val f2 = executor.submit<Boolean> {
+                AppIconManager.applyWithRollback(
+                    targetId = AppIconManager.ICON_LOLLIPOP,
+                    getState = { states.getValue(it.id) },
+                    setState = { alias, state -> states[alias.id] = state },
+                )
+            }
+            // Wait briefly so the second caller blocks on the lock before releasing the first.
+            Thread.sleep(50)
+            releaseFirst.countDown()
+            assertTrue(f1.get(5, TimeUnit.SECONDS))
+            assertTrue(f2.get(5, TimeUnit.SECONDS))
+        } finally {
+            executor.shutdownNow()
+        }
+        val active = AppIconManager.aliases.filter { alias ->
+            val st = states.getValue(alias.id)
+            st == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                (st == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && alias.enabledByDefault)
+        }
+        assertEquals(1, active.size)
+        assertEquals(AppIconManager.ICON_LOLLIPOP, active[0].id)
     }
 }

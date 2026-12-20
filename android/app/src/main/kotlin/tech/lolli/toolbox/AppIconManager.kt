@@ -60,17 +60,19 @@ internal object AppIconManager {
         else -> alias.enabledByDefault
     }
 
+    private val lock = Any()
+
     /**
-     * Applies [planTransition] with best-effort rollback so a partial failure
-     * never leaves two launcher aliases enabled simultaneously.
+     * Applies [planTransition] under [lock] with best-effort rollback so
+     * concurrent calls or partial failures never leave two aliases enabled.
      */
     internal fun applyWithRollback(
         targetId: String,
         getState: (Alias) -> Int,
         setState: (Alias, Int) -> Unit,
-    ): Boolean {
+    ): Boolean = synchronized(lock) {
         val previous = aliases.associateWith(getState)
-        val plan = planTransition(targetId) { previous.getValue(it) } ?: return false
+        val plan = planTransition(targetId) { previous.getValue(it) } ?: return@synchronized false
         val applied = ArrayList<Alias>(plan.size)
         try {
             for (step in plan) {
@@ -92,13 +94,13 @@ internal object AppIconManager {
             }
             throw e
         }
-        return true
+        true
     }
 
-    fun getCurrent(context: Context): String {
+    fun getCurrent(context: Context): String = synchronized(lock) {
         val pm = context.packageManager
         val pkg = context.packageName
-        return currentIconId { alias ->
+        currentIconId { alias ->
             pm.getComponentEnabledSetting(ComponentName(pkg, alias.className))
         }
     }
