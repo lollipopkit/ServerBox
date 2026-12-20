@@ -60,9 +60,13 @@ fn format_command_error(stdout: &[u8], stderr: &[u8], secret: &str) -> String {
                 combined = combined.replace(inner, "[REDACTED]");
             }
         }
-        let pct_encoded = url_percent_encode(secret);
-        if pct_encoded != secret {
-            combined = combined.replace(&pct_encoded, "[REDACTED]");
+        let pct_upper = url_percent_encode(secret, true);
+        if pct_upper != secret {
+            combined = combined.replace(&pct_upper, "[REDACTED]");
+        }
+        let pct_lower = url_percent_encode(secret, false);
+        if pct_lower != secret && pct_lower != pct_upper {
+            combined = combined.replace(&pct_lower, "[REDACTED]");
         }
     }
     let trimmed = combined.trim();
@@ -77,13 +81,15 @@ fn format_command_error(stdout: &[u8], stderr: &[u8], secret: &str) -> String {
     }
 }
 
-fn url_percent_encode(s: &str) -> String {
+fn url_percent_encode(s: &str, uppercase: bool) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
             out.push(b as char);
-        } else {
+        } else if uppercase {
             out.push_str(&format!("%{b:02X}"));
+        } else {
+            out.push_str(&format!("%{b:02x}"));
         }
     }
     out

@@ -229,16 +229,26 @@ const AS_ACCT_FN: &str = r#"as_acct() {
   _cmd="$1"; _arg="${2:-}"
   _uid=$(stat -c '%u' -- "$home" 2>/dev/null || stat -f '%u' -- "$home" 2>/dev/null || echo '')
   [ -n "$_uid" ] || return 1
+  if [ "$_uid" = 0 ]; then
+    # If `$home` is a root-owned symlink targeting a non-root directory, drop to the target owner.
+    _tuid=$(stat -L -c '%u' -- "$home" 2>/dev/null || stat -L -f '%u' -- "$home" 2>/dev/null || echo '')
+    [ -n "$_tuid" ] || return 1
+    _uid="$_tuid"
+    _u=$(stat -L -c '%U' -- "$home" 2>/dev/null || stat -L -f '%Su' -- "$home" 2>/dev/null || echo '')
+  else
+    _u=$(stat -c '%U' -- "$home" 2>/dev/null || stat -f '%Su' -- "$home" 2>/dev/null || echo '')
+  fi
   if [ "$_uid" = 0 ] || [ "$(id -u)" = "$_uid" ]; then
     sh -c "$_cmd" _ "$home" "$_arg"
     return
   fi
-  _u=$(stat -c '%U' -- "$home" 2>/dev/null || stat -f '%Su' -- "$home" 2>/dev/null || echo '')
   [ -n "$_u" ] && [ "$_u" != UNKNOWN ] || return 1
   if command -v runuser >/dev/null 2>&1; then
     runuser -u "$_u" -- sh -c "$_cmd" _ "$home" "$_arg"
   elif command -v su >/dev/null 2>&1; then
-    su -s /bin/sh "$_u" -c 'exec sh -c "$1" _ "$2" "$3"' _ "$_cmd" "$home" "$_arg"
+    # Pass values via environment so BusyBox `su` and leading-dash cache names work cleanly.
+    _SBM_CMD="$_cmd" _SBM_HOME="$home" _SBM_ARG="$_arg" \
+      su -s /bin/sh "$_u" -c 'exec sh -c "$_SBM_CMD" _ "$_SBM_HOME" "$_SBM_ARG"'
   else
     return 1
   fi

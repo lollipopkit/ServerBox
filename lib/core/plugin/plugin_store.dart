@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:ffi/ffi.dart';
 import 'package:fl_lib/fl_lib.dart' show Loggers;
 
 /// Thrown when a plugin's store exceeds [PluginStore.maxStoreBytes] or
@@ -92,6 +94,39 @@ final class _StoredValue {
 /// Operations on the same `(pluginId, scope)` file are serialized in FIFO order
 /// to prevent concurrent load split-brain, torn `.part` rewrites, or stale
 /// rollbacks.
+typedef _PosixChmodDarwinNative = ffi.Int32 Function(
+  ffi.Pointer<Utf8> path,
+  ffi.Uint16 mode,
+);
+typedef _PosixChmodUnixNative = ffi.Int32 Function(
+  ffi.Pointer<Utf8> path,
+  ffi.Uint32 mode,
+);
+typedef _PosixChmodDart = int Function(ffi.Pointer<Utf8> path, int mode);
+
+final _PosixChmodDart? _posixChmod = _loadPosixChmod();
+
+_PosixChmodDart? _loadPosixChmod() {
+  if (!(Platform.isLinux ||
+      Platform.isMacOS ||
+      Platform.isAndroid ||
+      Platform.isIOS)) {
+    return null;
+  }
+  try {
+    final lib = ffi.DynamicLibrary.process();
+    if (Platform.isMacOS || Platform.isIOS) {
+      return lib.lookupFunction<_PosixChmodDarwinNative, _PosixChmodDart>(
+        'chmod',
+      );
+    }
+    return lib.lookupFunction<_PosixChmodUnixNative, _PosixChmodDart>('chmod');
+  } catch (e, s) {
+    Loggers.app.warning('Failed to resolve libc chmod', e, s);
+    return null;
+  }
+}
+
 final class PluginStore {
   static const defaultBucket = 'default';
   static const maxBucketBytes = 128;
@@ -314,15 +349,27 @@ final class PluginStore {
     final backupPath = '${file.path}.corrupt';
     try {
       await file.rename(backupPath);
-      if (Platform.isLinux || Platform.isMacOS) {
-        await _restrictMode(backupPath);
-      }
+      await _restrictMode(backupPath);
     } catch (e, s) {
       Loggers.app.warning('Failed to move corrupt plugin store ${file.path}', e, s);
     }
   }
 
   Future<void> _restrictMode(String path) async {
+    final chmod = _posixChmod;
+    if (chmod != null) {
+      final ptr = path.toNativeUtf8();
+      try {
+        final rc = chmod(ptr, 0x180); // 0o600
+        if (rc != 0) {
+          Loggers.app.warning('libc chmod 0600 failed for $path (rc=$rc)');
+        }
+        return;
+      } finally {
+        malloc.free(ptr);
+      }
+    }
+    if (!(Platform.isLinux || Platform.isMacOS)) return;
     try {
       final res = await Process.run('chmod', ['600', '--', path]);
       if (res.exitCode != 0) {
@@ -438,9 +485,7 @@ final class PluginStore {
     final tmp = File('${file.path}.$pid.$seq.part');
     try {
       await tmp.create(exclusive: true);
-      if (Platform.isLinux || Platform.isMacOS) {
-        await _restrictMode(tmp.path);
-      }
+      await _restrictMode(tmp.path);
       await tmp.writeAsBytes(encoded, flush: true);
       _throwIfPastDeadline(deadline, timeout);
       await tmp.rename(file.path);
@@ -1193,9 +1238,7 @@ final class PluginStore {
     final tmp = File('${dst.path}.$pid.${_tmpSeq++}.part');
     try {
       await tmp.create(exclusive: true);
-      if (Platform.isLinux || Platform.isMacOS) {
-        await _restrictMode(tmp.path);
-      }
+      await _restrictMode(tmp.path);
       final raf = await tmp.open(mode: FileMode.writeOnly);
       var writeFailed = false;
       try {
