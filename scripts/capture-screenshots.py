@@ -845,16 +845,36 @@ def _parse_primary_ui_orientation(text: str) -> str | None:
     return hit if hit is not None else first_non_ambiguous
 
 
-def get_simulator_ui_orientation(udid: str) -> str | None:
+def get_simulator_ui_orientation(
+    udid: str,
+    *,
+    timeout: float | None = None,
+) -> str | None:
     """Return the primary display's `UI Orientation` from `simctl io enumerate`."""
-    proc = run(["xcrun", "simctl", "io", udid, "enumerate"], capture=True, check=False)
+    try:
+        proc = run(
+            ["xcrun", "simctl", "io", udid, "enumerate"],
+            capture=True,
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     if proc.returncode != 0:
         return None
     return _parse_primary_ui_orientation(proc.stdout)
 
 
-def _find_device_hub() -> Path | None:
-    proc = run(["xcode-select", "-p"], capture=True, check=False)
+def _find_device_hub(*, timeout: float | None = None) -> Path | None:
+    try:
+        proc = run(
+            ["xcode-select", "-p"],
+            capture=True,
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     if proc.returncode == 0:
         dev_dir = Path(proc.stdout.strip())
         candidate = dev_dir / "Applications" / "DeviceHub.app"
@@ -877,31 +897,56 @@ def ensure_ipad_orientation(
     `simctl io enumerate` reports the requested orientation.
     """
     desired_lower = desired.lower()
+    deadline = time.monotonic() + timeout_s
+
+    def remaining() -> float:
+        return max(0.0, deadline - time.monotonic())
 
     def matches(orientation: str | None) -> bool:
         return bool(orientation and orientation.lower().startswith(desired_lower))
 
-    current = get_simulator_ui_orientation(udid)
+    budget = remaining()
+    if budget <= 0:
+        return False
+    current = get_simulator_ui_orientation(udid, timeout=budget)
     if matches(current):
         return True
 
-    device_hub = _find_device_hub()
+    budget = remaining()
+    device_hub = _find_device_hub(timeout=budget) if budget > 0 else None
     if device_hub is not None:
-        run(["open", "-a", str(device_hub)], check=False)
+        budget = remaining()
+        if budget > 0:
+            try:
+                run(["open", "-a", str(device_hub)], check=False, timeout=budget)
+            except subprocess.TimeoutExpired:
+                pass
+
+    if remaining() <= 0:
+        log(
+            f"Timed out waiting for iPad simulator to switch to {desired_lower} "
+            f"(last seen: {current or 'unknown'})."
+        )
+        return False
 
     hint = "Rotate Left (⌘←)" if desired_lower == "landscape" else "Rotate to Portrait"
     log(
         f"iPad simulator ({udid}) is currently {current or 'unknown'}. "
         f"Please {hint} in DeviceHub (waiting up to {timeout_s}s)..."
     )
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
-        current = get_simulator_ui_orientation(udid)
+    while (budget := remaining()) > 0:
+        time.sleep(min(1.0, budget))
+        budget = remaining()
+        if budget <= 0:
+            break
+        current = get_simulator_ui_orientation(udid, timeout=budget)
         if matches(current):
             log(f"iPad simulator orientation is now {current}!")
             return True
-    log(f"Timed out waiting for iPad simulator to switch to {desired_lower}.")
+    log(
+        f"Timed out waiting for iPad simulator to switch to {desired_lower} "
+        f"(last seen: {current or 'unknown'})."
+    )
     return False
 
 
@@ -2126,8 +2171,8 @@ def main() -> int:
                             timeout_s=args.unfold_timeout,
                         ):
                             log(
-                                f"Skipping {target}: simulator stayed in "
-                                f"{get_simulator_ui_orientation(udid) or 'unknown'} orientation"
+                                f"Skipping {target}: orientation did not reach "
+                                f"{args.ipad_orientation}"
                             )
                             skipped.append(f"{target} (not {args.ipad_orientation})")
                             continue

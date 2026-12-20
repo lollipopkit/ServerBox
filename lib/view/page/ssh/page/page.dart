@@ -1719,7 +1719,9 @@ class SSHPageState extends ConsumerState<SSHPage>
         _visibilityListener != null) {
       return;
     }
-    void listener() {
+    var syncScheduled = false;
+    void syncVisibility() {
+      syncScheduled = false;
       if (!mounted) return;
       if (_isVisibleSessionPage) {
         _programStatusSeen();
@@ -1734,6 +1736,15 @@ class SSHPageState extends ConsumerState<SSHPage>
       } else {
         TermSessionManager.hideTerminal(_sessionId);
       }
+    }
+
+    // Defer until after the frame so enclosing `BackScope` widgets have
+    // rebuilt for the new `currentHomeTabProvider` / `visibleListenable` state.
+    void listener() {
+      if (!mounted || syncScheduled) return;
+      syncScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => syncVisibility());
+      WidgetsBinding.instance.ensureVisualUpdate();
     }
 
     _visibilityListener = listener;
