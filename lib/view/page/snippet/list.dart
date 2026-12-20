@@ -535,7 +535,7 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
       showTrailingActionOnHover: true,
       showTrailingActionWhenSelected: true,
       liveBarColor: selected ? scheme.primary : null,
-      outerPadding: const EdgeInsets.only(bottom: 2),
+      outerPadding: const EdgeInsets.only(bottom: 4),
       contentPadding: const EdgeInsetsDirectional.fromSTEB(9, 7, 6, 7),
       useSidebarTheme: true,
       selected: selected,
@@ -554,7 +554,6 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
     final autoCount = snippet.autoRunOn?.length ?? 0;
     final preview = _snippetPreviewLine(snippet);
     return CardX(
-      margin: EdgeInsets.zero,
       child: ListTile(
         contentPadding: const EdgeInsetsDirectional.fromSTEB(13, 2, 6, 2),
         leading: Container(

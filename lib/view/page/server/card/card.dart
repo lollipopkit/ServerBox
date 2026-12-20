@@ -255,7 +255,9 @@ class ServerCard extends StatelessWidget {
         : 0.0;
     final narrow =
         innerWidth > 0 && innerWidth < ServerCardSizes.rowNarrowBreakpoint;
-    if (narrow) return ServerCardSizes.rowNarrow;
+    if (narrow) {
+      return _hasBody ? ServerCardSizes.rowNarrow : ServerCardSizes.row;
+    }
     return layoutStyle == StatusLayoutStyle.crisp
         ? ServerCardSizes.rowCrisp
         : ServerCardSizes.row;

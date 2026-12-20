@@ -329,11 +329,15 @@ class ServerCardLine extends StatelessWidget {
         : '$custom · $word';
 
     return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: ServerCardSizes.rowNarrow),
+      constraints: BoxConstraints(
+        minHeight: focus == null
+            ? ServerCardSizes.row
+            : ServerCardSizes.rowNarrow,
+      ),
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: isCrisp ? 7 : 11,
-          vertical: 7,
+          vertical: focus == null ? 4 : 7,
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -400,7 +404,7 @@ class ServerCardLine extends StatelessWidget {
                   ),
               ],
             ),
-            const SizedBox(height: 6),
+            SizedBox(height: focus == null ? 2 : 6),
             Padding(
               padding: const EdgeInsets.only(left: 15),
               child: focus == null
