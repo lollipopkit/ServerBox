@@ -954,7 +954,10 @@ final class _SnippetFlowSheetState extends ConsumerState<_SnippetFlowSheet> {
         },
         running: _running,
         fillWidth: true,
-        onFailed: _handleRunFailed,
+        onFailed: () {
+          if (!mounted || gen != _runGeneration) return;
+          _handleRunFailed();
+        },
       ),
     );
   }

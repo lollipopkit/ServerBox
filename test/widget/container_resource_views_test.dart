@@ -1095,12 +1095,29 @@ void main() {
     );
 
     await _pumpAt(tester, width: 390, child: containerView([first, second]));
+    expect(
+      tester.getTopLeft(find.text('alpha')).dy,
+      lessThan(tester.getTopLeft(find.text('beta')).dy),
+    );
     await tester.tap(find.byKey(const ValueKey('container-ports-toggle-cid-a')));
     await tester.pump();
     expect(find.text('443→443'), findsOneWidget);
     expect(find.text('3001→3001'), findsNothing);
 
-    await _pumpAt(tester, width: 390, child: containerView([second, first]));
+    // _groupContainers sorts by name, so renaming cid-a moves its row below cid-b.
+    const renamedFirst = ContainerPs(
+      id: 'cid-a',
+      name: 'zeta',
+      image: 'example/alpha:1',
+      ports: '80→80, 443→443',
+      rawStatus: 'Up 1 hour',
+      status: ContainerStatus.running,
+    );
+    await _pumpAt(tester, width: 390, child: containerView([second, renamedFirst]));
+    expect(
+      tester.getTopLeft(find.text('beta')).dy,
+      lessThan(tester.getTopLeft(find.text('zeta')).dy),
+    );
     expect(find.text('443→443'), findsOneWidget);
     expect(find.text('3001→3001'), findsNothing);
     expect(tester.takeException(), isNull);
