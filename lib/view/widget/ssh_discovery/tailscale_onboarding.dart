@@ -262,6 +262,12 @@ extension _TailscaleOnboarding on _SshDiscoveryViewState {
         if (!mounted || gen != _tsGen) return;
         if (nodeState.isRunning) {
           await _discoverTailscaleAccount(account, gen: gen);
+        } else if (nodeState.state == TailscaleBackendState.needsMachineAuth) {
+          if (!mounted || gen != _tsGen) return;
+          _setTsState(() {
+            _tsPhase = _Phase.failed;
+            _tsError = SshDiscoveryException(l10n.tailscaleStateNeedsApproval);
+          });
         } else if (nodeState.authUrl case final url?) {
           _watchTailscaleAccount(account, gen: gen);
           await openOrCopyTailscaleAuthUrl(
@@ -286,36 +292,75 @@ extension _TailscaleOnboarding on _SshDiscoveryViewState {
       }
     } on TailscaleErr catch (e) {
       if (!mounted || gen != _tsGen) return;
-      if (createdFresh && _tsAccount?.id == account.id) {
-        _cleanupUnusedOnboardingAccount(account, disconnect: true);
-      }
-      _setTsState(() {
-        _tsPhase = _Phase.failed;
-        _tsError = SshDiscoveryException(e.message);
-      });
+      _handleConnectFailure(
+        account,
+        createdFresh: createdFresh,
+        error: SshDiscoveryException(e.message),
+      );
     } catch (e, s) {
       Loggers.app.warning('Tailscale onboarding connect', e, s);
       if (!mounted || gen != _tsGen) return;
-      if (createdFresh && _tsAccount?.id == account.id) {
-        _cleanupUnusedOnboardingAccount(account, disconnect: true);
-      }
-      _setTsState(() {
-        _tsPhase = _Phase.failed;
-        _tsError = SshDiscoveryException(l10n.discoveryFailed, tip: '$e');
-      });
+      _handleConnectFailure(
+        account,
+        createdFresh: createdFresh,
+        error: SshDiscoveryException(l10n.discoveryFailed, tip: '$e'),
+      );
     }
   }
 
+  void _handleConnectFailure(
+    TailscaleAccount account, {
+    required bool createdFresh,
+    required SshDiscoveryException error,
+  }) {
+    final needsApproval =
+        TailscaleManager.shared.stateOf(account.id).state ==
+        TailscaleBackendState.needsMachineAuth;
+    // Keep the registered account when manual approval is pending so the user
+    // can approve it and retry without re-enrolling.
+    if (!needsApproval && createdFresh && _tsAccount?.id == account.id) {
+      _cleanupUnusedOnboardingAccount(account, disconnect: true);
+    }
+    _setTsState(() {
+      _tsPhase = _Phase.failed;
+      _tsError = needsApproval
+          ? SshDiscoveryException(l10n.tailscaleStateNeedsApproval)
+          : error;
+    });
+  }
+
   void _watchTailscaleAccount(TailscaleAccount account, {required int gen}) {
-    unawaited(_tsStateSub?.cancel());
+    final old = _tsStateSub;
+    _tsStateSub = null;
+    if (old != null) unawaited(old.cancel());
     _tsStateSub = TailscaleManager.shared.stateChanges
         .where((event) => event.$1 == account.id)
         .listen((event) {
           if (!mounted || gen != _tsGen || _tsAccount?.id != account.id) return;
-          if (event.$2.isRunning && _tsPhase == _Phase.running) {
+          if (_tsPhase != _Phase.running) return;
+          final st = event.$2;
+          if (st.isRunning) {
             unawaited(_discoverTailscaleAccount(account, gen: gen));
+          } else if (st.state == TailscaleBackendState.needsMachineAuth) {
+            _failWatch(SshDiscoveryException(l10n.tailscaleStateNeedsApproval));
+          } else if (st.state == TailscaleBackendState.stopped) {
+            _failWatch(
+              SshDiscoveryException(
+                st.lastError ?? l10n.tailscaleStateDisconnected,
+              ),
+            );
           }
         });
+  }
+
+  void _failWatch(SshDiscoveryException error) {
+    final sub = _tsStateSub;
+    _tsStateSub = null;
+    if (sub != null) unawaited(sub.cancel());
+    _setTsState(() {
+      _tsPhase = _Phase.failed;
+      _tsError = error;
+    });
   }
 
   Future<void> _discoverTailscaleAccount(
@@ -347,20 +392,31 @@ extension _TailscaleOnboarding on _SshDiscoveryViewState {
       });
     } on SshDiscoveryException catch (e) {
       if (!mounted || gen != _tsGen) return;
-      _cleanupUnusedOnboardingAccount(account, disconnect: true);
-      _setTsState(() {
-        _tsPhase = _Phase.failed;
-        _tsError = e;
-      });
+      _handleDiscoverFailure(account, e);
     } catch (e, s) {
       Loggers.app.warning('Tailscale onboarding discover', e, s);
       if (!mounted || gen != _tsGen) return;
-      _cleanupUnusedOnboardingAccount(account, disconnect: true);
-      _setTsState(() {
-        _tsPhase = _Phase.failed;
-        _tsError = SshDiscoveryException(l10n.discoveryFailed, tip: '$e');
-      });
+      _handleDiscoverFailure(
+        account,
+        SshDiscoveryException(l10n.discoveryFailed, tip: '$e'),
+      );
     }
+  }
+
+  void _handleDiscoverFailure(
+    TailscaleAccount account,
+    SshDiscoveryException error,
+  ) {
+    // In auth-key mode the node is already registered and any one-off key is
+    // spent, so keep the account for retries; cancel/disconnect/dispose still
+    // delete unused accounts.
+    if (account.authMode != TailscaleAuthMode.authKey) {
+      _cleanupUnusedOnboardingAccount(account, disconnect: true);
+    }
+    _setTsState(() {
+      _tsPhase = _Phase.failed;
+      _tsError = error;
+    });
   }
 
   void _cleanupUnusedOnboardingAccount(

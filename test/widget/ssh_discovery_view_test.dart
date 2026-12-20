@@ -438,6 +438,164 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Tailscale onboarding keeps account on NeedsMachineAuth',
+    (tester) async {
+      final engine = _StubTailscaleEngine(
+        available: true,
+        state: const TailscaleNodeState(
+          state: TailscaleBackendState.needsMachineAuth,
+        ),
+        onWaitUp: () => throw const TailscaleErr(
+          type: TailscaleErrType.authFailed,
+          message: 'needs approval',
+        ),
+      );
+      final prevManager = TailscaleManager.shared;
+      addTearDown(() => TailscaleManager.shared = prevManager);
+      TailscaleManager.shared = TailscaleManager(
+        engine: engine,
+        stateRootResolver: () async => '/tmp/server_box_ts_test',
+      );
+
+      await pump(
+        tester,
+        SshDiscoveryView.batch(
+          thisDevice: false,
+          collapseCredentials: true,
+          offerTailscale: true,
+          probe: _noKey,
+          sources: [_Source('lan', [_host('192.168.31.10')])],
+        ),
+      );
+      await tester.tap(find.text('Tailscale'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text(_l10n.tailscaleAuthKey));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'tskey-auth-approval');
+      await tester.tap(find.text(_l10n.connect));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text(_l10n.tailscaleStateNeedsApproval), findsOneWidget);
+      expect(Stores.tailscaleAccount.fetch(), hasLength(1));
+      expect(engine.closeCalls, 0);
+    },
+  );
+
+  testWidgets(
+    'Tailscale onboarding preserves auth-key account on discovery failure for retry',
+    (tester) async {
+      var statusCalls = 0;
+      final engine = _StubTailscaleEngine(
+        available: true,
+        onStatusJson: () async {
+          statusCalls++;
+          if (statusCalls == 1) {
+            throw const TailscaleErr(
+              type: TailscaleErrType.timeout,
+              message: 'status timeout',
+            );
+          }
+          return jsonEncode({'BackendState': 'Running', 'Peer': {}});
+        },
+      );
+      final prevManager = TailscaleManager.shared;
+      addTearDown(() => TailscaleManager.shared = prevManager);
+      TailscaleManager.shared = TailscaleManager(
+        engine: engine,
+        stateRootResolver: () async => '/tmp/server_box_ts_test',
+      );
+
+      await pump(
+        tester,
+        SshDiscoveryView.batch(
+          thisDevice: false,
+          collapseCredentials: true,
+          offerTailscale: true,
+          probe: _noKey,
+          sources: [_Source('lan', [_host('192.168.31.10')])],
+        ),
+      );
+      await tester.tap(find.text('Tailscale'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text(_l10n.tailscaleAuthKey));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'tskey-auth-oneoff');
+      await tester.tap(find.text(_l10n.connect));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('status timeout'), findsOneWidget);
+      final firstId = Stores.tailscaleAccount.fetch().single.id;
+      expect(engine.closeCalls, 0);
+
+      await tester.tap(find.text(libL10n.retry));
+      await tester.pump();
+      await tester.tap(find.text(_l10n.connect));
+      await tester.pump();
+      await tester.pump();
+
+      expect(statusCalls, 2);
+      expect(Stores.tailscaleAccount.fetch().single.id, firstId);
+      expect(find.text(_l10n.disconnect), findsOneWidget);
+      expect(engine.closeCalls, 0);
+    },
+  );
+
+  testWidgets(
+    'Tailscale interactive login exits connecting state when node stops',
+    (tester) async {
+      final engine = _StubTailscaleEngine(
+        available: true,
+        state: const TailscaleNodeState(
+          state: TailscaleBackendState.needsLogin,
+          authUrl: 'https://login.tailscale.com/a/fake',
+        ),
+      );
+      final prevManager = TailscaleManager.shared;
+      addTearDown(() => TailscaleManager.shared = prevManager);
+      TailscaleManager.shared = TailscaleManager(
+        engine: engine,
+        stateRootResolver: () async => '/tmp/server_box_ts_test',
+      );
+
+      await pump(
+        tester,
+        SshDiscoveryView.batch(
+          thisDevice: false,
+          collapseCredentials: true,
+          offerTailscale: true,
+          probe: _noKey,
+          sources: [_Source('lan', [_host('192.168.31.10')])],
+        ),
+      );
+      await tester.tap(find.text('Tailscale'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.widgetWithText(FilledButton, _l10n.tailscaleSignIn));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text(_l10n.tailscaleStateConnecting), findsOneWidget);
+      final acct = Stores.tailscaleAccount.fetch().single;
+      engine.state = const TailscaleNodeState(
+        state: TailscaleBackendState.stopped,
+        lastError: 'node stopped',
+      );
+      await TailscaleManager.shared.refreshState(acct.id);
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('node stopped'), findsOneWidget);
+      expect(find.text(libL10n.retry), findsOneWidget);
+      // Let TailscaleManager._watchInteractiveLogin observe `stopped` and exit.
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+
   testWidgets('a failed run says why, and offers a file when it can', (
     tester,
   ) async {
@@ -1532,10 +1690,17 @@ final class _Servers extends ServersNotifier {
 }
 
 final class _StubTailscaleEngine implements TailscaleEngine {
-  _StubTailscaleEngine({required this.available, this.onStatusJson});
+  _StubTailscaleEngine({
+    required this.available,
+    this.onStatusJson,
+    this.onWaitUp,
+    this.state = const TailscaleNodeState(state: TailscaleBackendState.running),
+  });
 
   final bool available;
   final Future<String> Function()? onStatusJson;
+  final Future<void> Function()? onWaitUp;
+  TailscaleNodeState state;
   int _nextHandle = 1;
   final _handles = <String, int>{};
   int closeCalls = 0;
@@ -1560,11 +1725,11 @@ final class _StubTailscaleEngine implements TailscaleEngine {
   Future<void> startLoginInteractive(int handle) async {}
 
   @override
-  Future<void> waitUp(int handle, Duration timeout) async {}
+  Future<void> waitUp(int handle, Duration timeout) =>
+      onWaitUp != null ? onWaitUp!() : Future<void>.value();
 
   @override
-  Future<TailscaleNodeState> getState(int handle) async =>
-      const TailscaleNodeState(state: TailscaleBackendState.running);
+  Future<TailscaleNodeState> getState(int handle) async => state;
 
   @override
   Future<String> statusJson(int handle, Duration timeout) =>
