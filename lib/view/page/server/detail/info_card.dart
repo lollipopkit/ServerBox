@@ -1,4 +1,5 @@
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
@@ -8,6 +9,7 @@ import 'package:server_box/data/model/server/status/gpu.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/widget/built_from.dart';
+import 'package:server_box/view/widget/edge_fade_scroll.dart';
 
 /// One line of an info card: what it is, what it is at, and whether it stays
 /// off screen until asked for — see [SecretText].
@@ -389,15 +391,46 @@ class _SecretTextState extends ConsumerState<SecretText> {
       mainAxisSize: MainAxisSize.min,
       children: [
         // Flexible, and one line: an IPv6 address is 39 characters, masked or
-        // not, and at its own width it pushed the button out of the card.
+        // not, and at its own width it pushed the button out of the card. Once
+        // revealed, keep LTR direction and allow horizontal scrolling (mouse
+        // drag included) with edge fades so the tail remains reachable.
         Flexible(
-          child: Text(
-            shown ? widget.value : '•' * widget.value.length,
-            style: UIs.text13Grey,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.right,
-          ),
+          child: shown
+              ? Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: EdgeFadeScroll(
+                    fade: 16,
+                    builder: (context, controller) {
+                      final behavior = ScrollConfiguration.of(context);
+                      return ScrollConfiguration(
+                        behavior: behavior.copyWith(
+                          scrollbars: false,
+                          dragDevices: {
+                            ...behavior.dragDevices,
+                            PointerDeviceKind.mouse,
+                          },
+                        ),
+                        child: SingleChildScrollView(
+                          controller: controller,
+                          scrollDirection: Axis.horizontal,
+                          child: Text(
+                            widget.value,
+                            style: UIs.text13Grey,
+                            maxLines: 1,
+                            softWrap: false,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                )
+              : Text(
+                  '•' * widget.value.length,
+                  style: UIs.text13Grey,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                ),
         ),
         _button(
           icon: shown

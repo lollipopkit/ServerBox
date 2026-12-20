@@ -23,6 +23,7 @@ import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/page/server/chart.dart';
 import 'package:server_box/view/page/server/detail/detail_parts.dart';
 import 'package:server_box/view/page/server/detail/focus_parts.dart';
+import 'package:server_box/view/page/server/detail/info_card.dart';
 import 'package:server_box/view/page/server/detail/view.dart';
 
 import '../helpers/route_fixture.dart';
@@ -328,4 +329,89 @@ void main() {
       }
     },
   );
+
+  testWidgets('DetailHostStrip omits public IP and SecretText scrolls when revealed', (
+    tester,
+  ) async {
+    const ipv6 = '2606:4700:4700:1234:5678:9abc:def0:1111';
+    final status = richStatus()..ips = const [ipv6];
+    final srv = ServerState(
+      spi: spi,
+      status: status,
+      latencyMs: 14,
+      conn: ServerConn.connected,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          localizationsDelegates: app_locale.appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) {
+              app_locale.l10n = AppLocalizations.of(context)!;
+              context.setLibL10n();
+              return Scaffold(
+                body: SizedBox(
+                  width: 300,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DetailHostStrip(srv: srv, style: StatusLayoutStyle.bento),
+                      DetailHostStrip(srv: srv, style: StatusLayoutStyle.crisp),
+                      ServerDetailInfoCard(
+                        icon: Icons.info_outline,
+                        title: 'Info',
+                        rows: ServerDetailInfoCard.aboutRows(srv),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('14ms'), findsNWidgets(2));
+    expect(
+      find.descendant(
+        of: find.byType(DetailHostStrip),
+        matching: find.byType(SecretText),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(DetailHostStrip),
+        matching: find.textContaining('2606:4700'),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(SecretText),
+        matching: find.byType(Scrollable),
+      ),
+      findsNothing,
+    );
+
+    await tester.tap(find.byIcon(Icons.visibility_outlined));
+    await tester.pumpAndSettle();
+
+    final scrollableFinder = find.descendant(
+      of: find.byType(SecretText),
+      matching: find.byType(Scrollable),
+    );
+    final scrollable = tester.state<ScrollableState>(scrollableFinder);
+    expect(scrollable.position.axis, Axis.horizontal);
+    expect(scrollable.position.maxScrollExtent, greaterThan(0));
+    scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(scrollable.position.pixels, scrollable.position.maxScrollExtent);
+    expect(tester.takeException(), isNull);
+  });
 }
