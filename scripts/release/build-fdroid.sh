@@ -148,9 +148,9 @@ dart --packages="$REPO_ROOT/scripts/release/empty-package-config.json" \
 # before Flutter bundles assets into the APK. Never pass
 # `--skip-verify-signature`: shipping a mismatched `SIGNATURE` causes the app
 # to reject the bundled plugin with `badSignature`.
-# `DEFAULT_BUILDER_IMAGE` is pinned to Debian glibc `rust:1-slim` so Debian
-# F-Droid and Ubuntu CI builds produce byte-identical `wasm32-wasip2` outputs
-# matching the committed `plugins/*/SIGNATURE` files.
+# F-Droid builds directly on a linux/amd64 Debian glibc host (without
+# `--docker`), matching `DEFAULT_BUILDER_IMAGE` used by Ubuntu CI and macOS
+# signing builds so emitted `wasm32-wasip2` bytes match `plugins/*/SIGNATURE`.
 plugin_build_args=(--toolchain "$rust_toolchain")
 if [ "${FDROID_OFFLINE:-false}" = true ]; then
   plugin_build_args+=(--offline)

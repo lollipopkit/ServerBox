@@ -49,15 +49,25 @@ MAX_HANDSHAKE_BYTES = 16 * 1024
 MAX_WS_MESSAGE_BYTES = 1024 * 1024
 MAX_STORE_PACKAGE_BYTES = 8 * 1024 * 1024
 DEFAULT_SIGNING_KEY_ID = "serverbox-2026"
-# Pinned to Debian glibc `rust:1-slim` (rustc 1.100.1) so emitted
-# `wasm32-wasip2` bytes match Debian F-Droid and Ubuntu CI runners bit-for-bit;
-# Alpine/musl host rustc produces a different byte order for the same source.
-DEFAULT_BUILDER_IMAGE = (
-    "rust@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819"
+# Pinned to the linux/amd64 manifest of Debian glibc `rust:1-slim` (rustc 1.100.1;
+# multi-arch index digest: sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819).
+# Host rustc architecture and libc affect emitted `wasm32-wasip2` bytes (arm64 vs
+# amd64 and Alpine/musl vs Debian glibc differ); pinning the amd64 glibc manifest
+# guarantees byte-identical outputs across Apple Silicon, Ubuntu CI, and Debian
+# F-Droid builders without colliding with a locally cached arm64 image under the
+# index digest.
+DEFAULT_BUILDER_PLATFORM = "linux/amd64"
+DEFAULT_BUILDER_DIGEST = (
+    "sha256:997d77b94b731f0a9fb2ece9f9f7619dd524f7239b141e6d5d6b39ef1b218a1b"
 )
-DEFAULT_UI_BUILDER_IMAGE = (
-    "node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f"
+DEFAULT_BUILDER_IMAGE = f"rust@{DEFAULT_BUILDER_DIGEST}"
+# Pinned to the linux/amd64 manifest of `node:24-alpine` (multi-arch index
+# digest: sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f)
+# so desk app UI bundles stay reproducible across architectures as dependencies evolve.
+DEFAULT_UI_BUILDER_DIGEST = (
+    "sha256:315dfd2667ee8871f17e3ff68ceb3712a85c42f50356853103d1d341e7b5fb70"
 )
+DEFAULT_UI_BUILDER_IMAGE = f"node@{DEFAULT_UI_BUILDER_DIGEST}"
 # Cargo hashes absolute source paths (manifest & path deps) into crate metadata
 # and symbol order, even with `--remap-path-prefix`. Staging reproducible builds
 # under a fixed POSIX path keeps emitted `wasm32-wasip2` bytes identical across
@@ -705,6 +715,7 @@ def _run_build_desk_ui_in_docker(
         "docker",
         "run",
         "--rm",
+        *(["--platform", DEFAULT_BUILDER_PLATFORM] if ui_image.endswith(f"@{DEFAULT_UI_BUILDER_DIGEST}") else []),
         "-v",
         f"{repo_root}:/src",
         "-w",
@@ -823,6 +834,7 @@ def _run_build_in_docker(
         "docker",
         "run",
         "--rm",
+        *(["--platform", DEFAULT_BUILDER_PLATFORM] if args.builder_image.endswith(f"@{DEFAULT_BUILDER_DIGEST}") else []),
         "-v",
         f"{repo_root}:/src",
         "-w",

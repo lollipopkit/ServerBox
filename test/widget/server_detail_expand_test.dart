@@ -50,7 +50,7 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
-  /// A status with something for the About card to list.
+  /// A status with a temperature reading and a changing uptime.
   ServerStatus statusWith(String uptime) {
     final status = InitStatus.status;
     status.more[StatusCmdType.host] = 'test-host';
@@ -98,7 +98,7 @@ void main() {
     // card stays as the user left it, and the next card with rows would
     // otherwise silently become the subject.
     final card = find.ancestor(
-      of: find.text(libL10n.temperature),
+      of: find.text(libL10n.sensors),
       matching: find.byType(CardX),
     );
     final coretempInCard = find.descendant(
