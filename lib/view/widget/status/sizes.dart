@@ -158,6 +158,36 @@ abstract final class ServerCardSizes {
   static const tile = 92.0;
   static const tileTouch = 94.0;
   static const tileCompact = 56.0;
+
+  /// Full grid-tile height at [scaler]: keeps [tile] / [tileTouch] until the
+  /// title row, value row, padding, gaps, and bottom strip outgrow it.
+  static double tileHeightFor(TextScaler scaler, {required bool mobile}) {
+    final base = mobile ? tileTouch : tile;
+    final titleH = math.max(
+      19.0,
+      math.max(scaler.scale(12.5) * 1.2, scaler.scale(9.5)).ceilToDouble(),
+    );
+    final valueH = math.max(
+      22.0,
+      math.max(scaler.scale(19.0) * 1.05, scaler.scale(10.0) * 1.1)
+          .ceilToDouble(),
+    );
+    // Vertical padding (18) + two gaps (12) + tallest built-in bottom strip (6).
+    return math.max(base, 36.0 + titleH + valueH);
+  }
+
+  /// Compact grid-tile height at [scaler], matching `StatusGridTileShell`.
+  static double tileCompactHeightFor(
+    TextScaler scaler, {
+    bool hasValue = true,
+  }) {
+    final titleH = math.max(6.0, (scaler.scale(12.5) * 1.2).ceilToDouble());
+    final valueH = hasValue
+        ? 4.0 + (scaler.scale(11.0) * 1.15).ceilToDouble()
+        : 0.0;
+    return math.max(tileCompact, 18.0 + math.max(action, titleH + valueH));
+  }
+
   static const gridColumn = 172.0;
   static const rowNarrowBreakpoint = 480.0;
   static const rowNetBreakpoint = 960.0;

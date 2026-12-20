@@ -145,7 +145,7 @@ class ServerCard extends StatelessWidget {
           _ when compact => _restingAlternative(readings),
           true => ShapeCross(
             t: cross,
-            fromHeight: _restingAltHeight(readings),
+            fromHeight: _restingAltHeight(context, readings),
             from: cross < 1 ? _restingAlternative(readings) : null,
             to: _full(context, arrival, fold),
             minToWidth: UIs.columnWidth,
@@ -190,12 +190,16 @@ class ServerCard extends StatelessWidget {
     );
   }
 
-  double _restingAltHeight(ServerCardReadings? readings) {
+  double _restingAltHeight(
+    BuildContext context,
+    ServerCardReadings? readings,
+  ) {
     if (density == ServerListDensity.grid) {
+      final scaler = MediaQuery.textScalerOf(context);
       if (readings == null || readings.all.isEmpty) {
-        return ServerCardSizes.tileCompact;
+        return ServerCardSizes.tileCompactHeightFor(scaler);
       }
-      return isMobile ? ServerCardSizes.tileTouch : ServerCardSizes.tile;
+      return ServerCardSizes.tileHeightFor(scaler, mobile: isMobile);
     }
     final innerWidth = pageWidth > 0 ? pageWidth - 8.0 : 0.0;
     final narrow =

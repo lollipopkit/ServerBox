@@ -227,6 +227,138 @@ void main() {
     expect(find.text('bottom-bar'), findsOneWidget);
   });
 
+  testWidgets('StatusGridTileShell scales without overflow and aligns row height', (
+    tester,
+  ) async {
+    final mobile = ServerCardSizes.tileHeightFor(
+      const TextScaler.linear(1.0),
+      mobile: true,
+    );
+    expect(mobile, ServerCardSizes.tileTouch);
+
+    for (final scale in const [1.0, 2.5, 3.0, 4.5]) {
+      final scaler = TextScaler.linear(scale);
+      final expected = ServerCardSizes.tileHeightFor(scaler, mobile: false);
+      await tester.pumpWidget(
+        wrap(
+          MediaQuery(
+            data: MediaQueryData(textScaler: scaler),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: StatusGridTileShell(
+                    dotColor: StatePalette.running,
+                    title: StatusGridTileShell.defaultTitle('srv-1'),
+                    tagText: 'CPU',
+                    valueText: '42%',
+                    rightNote: '4C',
+                    bottom: const SizedBox(height: 3.5),
+                  ),
+                ),
+                Expanded(
+                  child: StatusGridTileShell(
+                    dotColor: StatePalette.running,
+                    selected: true,
+                    title: StatusGridTileShell.defaultTitle('up-1'),
+                    tagText: 'HTTP',
+                    valueText: '99.9%',
+                    rightNote: '18ms',
+                    bottom: const SizedBox(height: 6),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          width: ServerCardSizes.gridColumn * 2,
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'scale=$scale');
+      final heights = tester
+          .widgetList<StatusGridTileShell>(find.byType(StatusGridTileShell))
+          .map((w) => tester.getSize(find.byWidget(w)).height)
+          .toList();
+      expect(heights[0], closeTo(expected, 0.01), reason: 'scale=$scale');
+      expect(heights[1], closeTo(expected, 0.01), reason: 'scale=$scale');
+
+      if (scale == 1.0) {
+        final firstTileRect = tester.getRect(
+          find.byType(StatusGridTileShell).first,
+        );
+        // Short tail labels stay flush-right and leave >50% width for title/value.
+        expect(
+          tester.getRect(find.text('CPU')).right,
+          closeTo(firstTileRect.right - 11, 0.01),
+        );
+        expect(
+          tester.getRect(find.text('4C')).right,
+          closeTo(firstTileRect.right - 11, 0.01),
+        );
+        expect(
+          tester.getRect(find.text('srv-1')).width,
+          greaterThan((firstTileRect.width - 22) * 0.5),
+        );
+        expect(
+          tester.getRect(find.text('42%')).width,
+          greaterThan((firstTileRect.width - 22) * 0.5),
+        );
+      }
+    }
+
+    // Tall bottom widget grows past tileHeight without clipping or overflow.
+    const tallScaler = TextScaler.linear(3.0);
+    final baseAt3x = ServerCardSizes.tileHeightFor(tallScaler, mobile: false);
+    await tester.pumpWidget(
+      wrap(
+        MediaQuery(
+          data: const MediaQueryData(textScaler: tallScaler),
+          child: StatusGridTileShell(
+            dotColor: StatePalette.running,
+            title: StatusGridTileShell.defaultTitle('tall-host'),
+            tagText: 'PROD',
+            valueText: '64%',
+            rightNote: '4C',
+            bottom: const Text('bottom-bar'),
+          ),
+        ),
+        width: ServerCardSizes.gridColumn,
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    final tallRect = tester.getRect(find.byType(StatusGridTileShell));
+    expect(tallRect.height, greaterThan(baseAt3x));
+    expect(
+      tester.getRect(find.text('bottom-bar')).bottom,
+      lessThanOrEqualTo(tallRect.bottom),
+    );
+
+    // Compact tile grows with text scale and matches tileCompactHeightFor.
+    final compactExpected = ServerCardSizes.tileCompactHeightFor(tallScaler);
+    await tester.pumpWidget(
+      wrap(
+        MediaQuery(
+          data: const MediaQueryData(textScaler: tallScaler),
+          child: StatusGridTileShell(
+            compact: true,
+            dotColor: StatePalette.running,
+            title: StatusGridTileShell.defaultTitle('offline-host'),
+            valueText: 'Offline',
+            bottom: const SizedBox.shrink(),
+          ),
+        ),
+        width: ServerCardSizes.gridColumn,
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getSize(find.byType(StatusGridTileShell)).height,
+      closeTo(compactExpected, 0.01),
+    );
+  });
+
   testWidgets('StatusNoticeBanner renders child and handles optional onTap', (
     tester,
   ) async {

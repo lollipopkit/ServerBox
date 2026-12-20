@@ -585,11 +585,13 @@ final class StatusGridTileShell extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     if (compact) {
       final act = selected == null ? action : null;
+      final minHeight = ServerCardSizes.tileCompactHeightFor(
+        MediaQuery.textScalerOf(context),
+        hasValue: valueText.isNotEmpty,
+      );
       return _applyBorder(
         ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: ServerCardSizes.tileCompact,
-          ),
+          constraints: BoxConstraints(minHeight: minHeight),
           child: Padding(
             padding: EdgeInsets.fromLTRB(
               11,
@@ -651,81 +653,104 @@ final class StatusGridTileShell extends StatelessWidget {
       );
     }
 
+    final tileHeight = ServerCardSizes.tileHeightFor(
+      MediaQuery.textScalerOf(context),
+      mobile: isMobile,
+    );
     return _applyBorder(
-      SizedBox(
-        height: isMobile ? ServerCardSizes.tileTouch : ServerCardSizes.tile,
+      ConstrainedBox(
+        constraints: BoxConstraints(minHeight: tileHeight),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
+          child: LayoutBuilder(
+            builder: (_, cons) {
+              final sideMaxWidth = cons.maxWidth.isFinite
+                  ? cons.maxWidth * 0.4
+                  : double.infinity;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 6,
                 children: [
-                  if (selected case final sel?) ServerCardCheck(selected: sel),
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: dotColor,
-                      shape: BoxShape.circle,
-                    ),
+                  Row(
+                    children: [
+                      if (selected case final sel?)
+                        ServerCardCheck(selected: sel),
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: dotColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(child: title),
+                      if (tagText.isNotEmpty) ...[
+                        const SizedBox(width: 4),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: sideMaxWidth),
+                          child: Text(
+                            tagText,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              height: 1,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.outline,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                  const SizedBox(width: 6),
-                  Expanded(child: title),
-                  if (tagText.isNotEmpty) ...[
-                    const SizedBox(width: 4),
-                    Text(
-                      tagText,
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        height: 1,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.outline,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          valueText,
+                          style: TextStyle(
+                            fontSize: valueCompact ? 13 : 19,
+                            height: 1.05,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.4,
+                            color: valueColor,
+                            fontFeatures: kTabularFigures,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                      maxLines: 1,
-                    ),
-                  ],
-                ],
-              ),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Text(
-                      valueText,
-                      style: TextStyle(
-                        fontSize: valueCompact ? 13 : 19,
-                        height: 1.05,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.4,
-                        color: valueColor,
-                        fontFeatures: kTabularFigures,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                      if (sparkline != null) ...[
+                        const SizedBox(width: 6),
+                        SizedBox(width: 52, height: 22, child: sparkline),
+                      ] else if (rightNote != null &&
+                          rightNote!.isNotEmpty) ...[
+                        const SizedBox(width: 6),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: sideMaxWidth),
+                          child: Text(
+                            rightNote!,
+                            style: TextStyle(
+                              fontSize: 10,
+                              height: 1.1,
+                              color: scheme.outline,
+                              fontFeatures: kTabularFigures,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                  if (sparkline != null) ...[
-                    const SizedBox(width: 6),
-                    SizedBox(width: 52, height: 22, child: sparkline),
-                  ] else if (rightNote != null && rightNote!.isNotEmpty) ...[
-                    const SizedBox(width: 6),
-                    Text(
-                      rightNote!,
-                      style: TextStyle(
-                        fontSize: 10,
-                        height: 1.1,
-                        color: scheme.outline,
-                        fontFeatures: kTabularFigures,
-                      ),
-                      maxLines: 1,
-                    ),
-                  ],
+                  bottom,
                 ],
-              ),
-              bottom,
-            ],
+              );
+            },
           ),
         ),
       ),
