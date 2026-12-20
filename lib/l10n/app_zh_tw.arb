@@ -2441,5 +2441,6 @@
   "traceFailProxyDenial": "代理拒絕",
   "traceFailUserDecision": "已取消",
   "traceFailConfig": "設定錯誤",
-  "traceNodeLocal": "本機"
+  "traceNodeLocal": "本機",
+  "discoveryLocalNetworkDenied": "請在系統設定中允許存取區域網路後重試。"
 }

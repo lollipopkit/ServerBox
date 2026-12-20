@@ -2441,5 +2441,6 @@
   "traceFailProxyDenial": "Proxy negato",
   "traceFailUserDecision": "Annullato",
   "traceFailConfig": "Errore di config.",
-  "traceNodeLocal": "Locale"
+  "traceNodeLocal": "Locale",
+  "discoveryLocalNetworkDenied": "Consenti l'accesso alla rete locale nelle Impostazioni e riprova."
 }

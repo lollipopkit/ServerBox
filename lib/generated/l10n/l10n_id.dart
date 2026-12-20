@@ -8646,4 +8646,8 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get traceNodeLocal => 'Lokal';
+
+  @override
+  String get discoveryLocalNetworkDenied =>
+      'Izinkan akses Jaringan Lokal di Pengaturan, lalu coba lagi.';
 }

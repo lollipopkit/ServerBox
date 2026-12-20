@@ -2441,5 +2441,6 @@
   "traceFailProxyDenial": "Proxy geweigerd",
   "traceFailUserDecision": "Geannuleerd",
   "traceFailConfig": "Configuratiefout",
-  "traceNodeLocal": "Lokaal"
+  "traceNodeLocal": "Lokaal",
+  "discoveryLocalNetworkDenied": "Sta toegang tot het lokale netwerk toe in Instellingen en probeer het opnieuw."
 }

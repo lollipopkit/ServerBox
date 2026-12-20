@@ -2452,5 +2452,6 @@
   "traceFailProxyDenial": "پراکسی رد شد",
   "traceFailUserDecision": "لغو شد",
   "traceFailConfig": "خطای پیکربندی",
-  "traceNodeLocal": "محلی"
+  "traceNodeLocal": "محلی",
+  "discoveryLocalNetworkDenied": "دسترسی به شبکه محلی را در تنظیمات مجاز کنید و دوباره تلاش کنید."
 }

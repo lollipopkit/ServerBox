@@ -8645,4 +8645,8 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get traceNodeLocal => 'Yerel';
+
+  @override
+  String get discoveryLocalNetworkDenied =>
+      'Ayarlar\'da Yerel Ağ erişimine izin verin ve tekrar deneyin.';
 }

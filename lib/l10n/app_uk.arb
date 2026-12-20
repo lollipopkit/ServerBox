@@ -2441,5 +2441,6 @@
   "traceFailProxyDenial": "Відмова проксі",
   "traceFailUserDecision": "Скасовано",
   "traceFailConfig": "Помилка конф.",
-  "traceNodeLocal": "Локальний"
+  "traceNodeLocal": "Локальний",
+  "discoveryLocalNetworkDenied": "Дозвольте доступ до локальної мережі в налаштуваннях і повторіть спробу."
 }

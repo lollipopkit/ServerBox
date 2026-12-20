@@ -10392,5 +10392,9 @@
   "traceNodeLocal": "Local",
   "@traceNodeLocal": {
     "description": "Label for local node kind in connection trace."
+  },
+  "discoveryLocalNetworkDenied": "Allow Local Network access in Settings, then try again.",
+  "@discoveryLocalNetworkDenied": {
+    "description": "Tip shown on iOS when LAN discovery fails because Local Network access is denied or pending."
   }
 }

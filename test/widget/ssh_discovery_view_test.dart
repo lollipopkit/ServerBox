@@ -3,6 +3,9 @@
 /// go with the servers they jump through.
 library;
 
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +17,7 @@ import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/core/ssh_discovery/ssh_discovery.dart';
 import 'package:server_box/core/ssh_discovery/ssh_host_draft.dart';
 import 'package:server_box/core/tailscale/engine.dart';
+import 'package:server_box/core/tailscale/errors.dart';
 import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
@@ -349,6 +353,88 @@ void main() {
       await tester.tap(find.text(_l10n.connect));
       await tester.pump();
       expect(find.text(_l10n.tailscaleUnavailable), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'stale Tailscale onboarding discovery failure does not disconnect a newer attempt',
+    (tester) async {
+      final status1 = Completer<String>();
+      final status2 = Completer<String>();
+      var statusCalls = 0;
+      final engine = _StubTailscaleEngine(
+        available: true,
+        onStatusJson: () {
+          statusCalls++;
+          return statusCalls == 1 ? status1.future : status2.future;
+        },
+      );
+      final prevManager = TailscaleManager.shared;
+      addTearDown(() => TailscaleManager.shared = prevManager);
+      TailscaleManager.shared = TailscaleManager(
+        engine: engine,
+        stateRootResolver: () async => '/tmp/server_box_ts_test',
+      );
+
+      await pump(
+        tester,
+        SshDiscoveryView.batch(
+          thisDevice: false,
+          collapseCredentials: true,
+          offerTailscale: true,
+          probe: _noKey,
+          sources: [_Source('lan', [_host('192.168.31.10')])],
+        ),
+      );
+
+      await tester.tap(find.text('Tailscale'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text(_l10n.tailscaleAuthKey));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'tskey-auth-test');
+      await tester.tap(find.text(_l10n.connect));
+      await tester.pump();
+      await tester.pump();
+      expect(statusCalls, 1);
+
+      // Reference the onboarding account from a saved server so cancelling
+      // retains the account and the next attempt reuses the same ID.
+      final acct = Stores.tailscaleAccount.fetch().single;
+      final tsNode = Stores.node.ensureTailscaleNode(
+        acct.id,
+        accountName: acct.name,
+      );
+      sshServerFixture(
+        name: 'ts-ref-srv',
+        id: 'ts-ref-srv',
+        host: '100.64.0.9',
+        via: tsNode.id,
+      ).save();
+
+      await tester.tap(find.text(libL10n.cancel));
+      await tester.pump();
+      await tester.pump();
+      final closesAfterCancel = engine.closeCalls;
+
+      await tester.tap(find.text(_l10n.connect));
+      await tester.pump();
+      await tester.pump();
+      expect(statusCalls, 2);
+
+      // Failing the cancelled attempt must not close the active node.
+      status1.completeError(
+        const TailscaleErr(type: TailscaleErrType.timeout, message: 'stale'),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(engine.closeCalls, closesAfterCancel);
+
+      status2.complete(jsonEncode({'BackendState': 'Running', 'Peer': {}}));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(_l10n.disconnect), findsOneWidget);
+      expect(engine.closeCalls, closesAfterCancel);
     },
   );
 
@@ -1446,9 +1532,13 @@ final class _Servers extends ServersNotifier {
 }
 
 final class _StubTailscaleEngine implements TailscaleEngine {
-  _StubTailscaleEngine({required this.available});
+  _StubTailscaleEngine({required this.available, this.onStatusJson});
 
   final bool available;
+  final Future<String> Function()? onStatusJson;
+  int _nextHandle = 1;
+  final _handles = <String, int>{};
+  int closeCalls = 0;
 
   @override
   bool get isAvailable => available;
@@ -1458,27 +1548,29 @@ final class _StubTailscaleEngine implements TailscaleEngine {
     required TailscaleAccount account,
     required String stateDir,
     required String defaultHostname,
-  }) => throw UnimplementedError();
+  }) async => _handles.putIfAbsent(account.id, () => _nextHandle++);
 
   @override
-  int lookupNode(String accountId) => 0;
+  int lookupNode(String accountId) => _handles[accountId] ?? 0;
 
   @override
-  Future<void> startNode(int handle) => throw UnimplementedError();
+  Future<void> startNode(int handle) async {}
 
   @override
-  Future<void> startLoginInteractive(int handle) => throw UnimplementedError();
+  Future<void> startLoginInteractive(int handle) async {}
 
   @override
-  Future<void> waitUp(int handle, Duration timeout) =>
-      throw UnimplementedError();
+  Future<void> waitUp(int handle, Duration timeout) async {}
 
   @override
-  Future<TailscaleNodeState> getState(int handle) => throw UnimplementedError();
+  Future<TailscaleNodeState> getState(int handle) async =>
+      const TailscaleNodeState(state: TailscaleBackendState.running);
 
   @override
   Future<String> statusJson(int handle, Duration timeout) =>
-      throw UnimplementedError();
+      onStatusJson != null
+      ? onStatusJson!()
+      : Future.value(jsonEncode({'BackendState': 'Running', 'Peer': {}}));
 
   @override
   Future<TailscaleConn> dialTcp(
@@ -1500,11 +1592,13 @@ final class _StubTailscaleEngine implements TailscaleEngine {
   }) => throw UnimplementedError();
 
   @override
-  Future<void> logoutNode(int handle, Duration timeout) =>
-      throw UnimplementedError();
+  Future<void> logoutNode(int handle, Duration timeout) async {}
 
   @override
-  Future<void> closeNode(int handle) async {}
+  Future<void> closeNode(int handle) async {
+    closeCalls++;
+    _handles.removeWhere((_, v) => v == handle);
+  }
 
   @override
   void setAccountDeleted(String accountId, {required bool deleted}) {}

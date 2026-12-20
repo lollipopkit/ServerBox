@@ -2441,5 +2441,6 @@
   "traceFailProxyDenial": "프록시 거부",
   "traceFailUserDecision": "취소됨",
   "traceFailConfig": "설정 오류",
-  "traceNodeLocal": "로컬"
+  "traceNodeLocal": "로컬",
+  "discoveryLocalNetworkDenied": "설정에서 로컬 네트워크 접근을 허용한 후 다시 시도하세요."
 }

@@ -2441,5 +2441,6 @@
   "traceFailProxyDenial": "Proxy ditolak",
   "traceFailUserDecision": "Dibatalkan",
   "traceFailConfig": "Kesalahan konfig.",
-  "traceNodeLocal": "Lokal"
+  "traceNodeLocal": "Lokal",
+  "discoveryLocalNetworkDenied": "Izinkan akses Jaringan Lokal di Pengaturan, lalu coba lagi."
 }

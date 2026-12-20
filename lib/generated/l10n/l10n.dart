@@ -14788,6 +14788,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Local'**
   String get traceNodeLocal;
+
+  /// Tip shown on iOS when LAN discovery fails because Local Network access is denied or pending.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow Local Network access in Settings, then try again.'**
+  String get discoveryLocalNetworkDenied;
 }
 
 class _AppLocalizationsDelegate

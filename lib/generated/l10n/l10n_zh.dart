@@ -8205,6 +8205,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get traceNodeLocal => '本地';
+
+  @override
+  String get discoveryLocalNetworkDenied => '请在系统设置中允许访问本地网络后重试。';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -16411,4 +16414,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get traceNodeLocal => '本機';
+
+  @override
+  String get discoveryLocalNetworkDenied => '請在系統設定中允許存取區域網路後重試。';
 }

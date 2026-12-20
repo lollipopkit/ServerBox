@@ -8333,4 +8333,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get traceNodeLocal => '로컬';
+
+  @override
+  String get discoveryLocalNetworkDenied => '설정에서 로컬 네트워크 접근을 허용한 후 다시 시도하세요.';
 }

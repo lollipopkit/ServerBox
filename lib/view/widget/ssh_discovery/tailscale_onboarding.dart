@@ -285,20 +285,20 @@ extension _TailscaleOnboarding on _SshDiscoveryViewState {
         await _discoverTailscaleAccount(account, gen: gen);
       }
     } on TailscaleErr catch (e) {
+      if (!mounted || gen != _tsGen) return;
       if (createdFresh && _tsAccount?.id == account.id) {
         _cleanupUnusedOnboardingAccount(account, disconnect: true);
       }
-      if (!mounted || gen != _tsGen) return;
       _setTsState(() {
         _tsPhase = _Phase.failed;
         _tsError = SshDiscoveryException(e.message);
       });
     } catch (e, s) {
       Loggers.app.warning('Tailscale onboarding connect', e, s);
+      if (!mounted || gen != _tsGen) return;
       if (createdFresh && _tsAccount?.id == account.id) {
         _cleanupUnusedOnboardingAccount(account, disconnect: true);
       }
-      if (!mounted || gen != _tsGen) return;
       _setTsState(() {
         _tsPhase = _Phase.failed;
         _tsError = SshDiscoveryException(l10n.discoveryFailed, tip: '$e');
@@ -322,8 +322,9 @@ extension _TailscaleOnboarding on _SshDiscoveryViewState {
     TailscaleAccount account, {
     required int gen,
   }) async {
-    await _tsStateSub?.cancel();
+    final sub = _tsStateSub;
     _tsStateSub = null;
+    await sub?.cancel();
     if (!mounted || gen != _tsGen) return;
     final source = UserspaceTailscaleDiscovery(account);
     try {
@@ -345,16 +346,16 @@ extension _TailscaleOnboarding on _SshDiscoveryViewState {
         _tsError = null;
       });
     } on SshDiscoveryException catch (e) {
-      _cleanupUnusedOnboardingAccount(account, disconnect: true);
       if (!mounted || gen != _tsGen) return;
+      _cleanupUnusedOnboardingAccount(account, disconnect: true);
       _setTsState(() {
         _tsPhase = _Phase.failed;
         _tsError = e;
       });
     } catch (e, s) {
       Loggers.app.warning('Tailscale onboarding discover', e, s);
-      _cleanupUnusedOnboardingAccount(account, disconnect: true);
       if (!mounted || gen != _tsGen) return;
+      _cleanupUnusedOnboardingAccount(account, disconnect: true);
       _setTsState(() {
         _tsPhase = _Phase.failed;
         _tsError = SshDiscoveryException(l10n.discoveryFailed, tip: '$e');
@@ -409,9 +410,11 @@ extension _TailscaleOnboarding on _SshDiscoveryViewState {
   }
 
   Future<void> _disconnectTailscaleOnboarding() async {
-    _tsGen++;
-    await _tsStateSub?.cancel();
+    final gen = ++_tsGen;
+    final sub = _tsStateSub;
     _tsStateSub = null;
+    await sub?.cancel();
+    if (!mounted || gen != _tsGen) return;
     final source = _tsSource;
     final account = _tsAccount;
     if (source != null) {

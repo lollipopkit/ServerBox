@@ -2441,5 +2441,6 @@
   "traceFailProxyDenial": "Proksi rədd edildi",
   "traceFailUserDecision": "Ləğv edildi",
   "traceFailConfig": "Konfiqurasiya xətası",
-  "traceNodeLocal": "Yerli"
+  "traceNodeLocal": "Yerli",
+  "discoveryLocalNetworkDenied": "Ayarlarda Yerli Şəbəkə girişinə icazə verin və yenidən cəhd edin."
 }

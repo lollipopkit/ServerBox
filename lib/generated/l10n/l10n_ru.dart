@@ -8715,4 +8715,8 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get traceNodeLocal => 'Локальный';
+
+  @override
+  String get discoveryLocalNetworkDenied =>
+      'Разрешите доступ к локальной сети в настройках и повторите попытку.';
 }

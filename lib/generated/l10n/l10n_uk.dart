@@ -8713,4 +8713,8 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get traceNodeLocal => 'Локальний';
+
+  @override
+  String get discoveryLocalNetworkDenied =>
+      'Дозвольте доступ до локальної мережі в налаштуваннях і повторіть спробу.';
 }

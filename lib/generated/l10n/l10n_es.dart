@@ -8770,4 +8770,8 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get traceNodeLocal => 'Local';
+
+  @override
+  String get discoveryLocalNetworkDenied =>
+      'Permite el acceso a la red local en Ajustes e inténtalo de nuevo.';
 }

@@ -8701,4 +8701,8 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get traceNodeLocal => 'محلی';
+
+  @override
+  String get discoveryLocalNetworkDenied =>
+      'دسترسی به شبکه محلی را در تنظیمات مجاز کنید و دوباره تلاش کنید.';
 }

@@ -8729,4 +8729,8 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get traceNodeLocal => 'Lokaal';
+
+  @override
+  String get discoveryLocalNetworkDenied =>
+      'Sta toegang tot het lokale netwerk toe in Instellingen en probeer het opnieuw.';
 }

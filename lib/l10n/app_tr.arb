@@ -2441,5 +2441,6 @@
   "traceFailProxyDenial": "Proxy reddetti",
   "traceFailUserDecision": "İptal edildi",
   "traceFailConfig": "Yapılandırma hatası",
-  "traceNodeLocal": "Yerel"
+  "traceNodeLocal": "Yerel",
+  "discoveryLocalNetworkDenied": "Ayarlar'da Yerel Ağ erişimine izin verin ve tekrar deneyin."
 }

@@ -2441,5 +2441,6 @@
   "traceFailProxyDenial": "Отказ прокси",
   "traceFailUserDecision": "Отменено",
   "traceFailConfig": "Ошибка конф.",
-  "traceNodeLocal": "Локальный"
+  "traceNodeLocal": "Локальный",
+  "discoveryLocalNetworkDenied": "Разрешите доступ к локальной сети в настройках и повторите попытку."
 }
