@@ -106,13 +106,6 @@ class MetricChartSpec {
   /// different readings of the same numbers.
   final double axis;
 
-  /// Whether a single-series chart draws a vertical gradient wash under its
-  /// line. True for Bento; false for Crisp's clean line-only style.
-  final bool areaFill;
-
-  /// Whether the newest sample point draws a crisp terminal dot.
-  final bool showEndDot;
-
   const MetricChartSpec({
     required this.series,
     required this.format,
@@ -123,8 +116,6 @@ class MetricChartSpec {
     this.height = 110,
     this.fill = false,
     this.axis = 1,
-    this.areaFill = true,
-    this.showEndDot = false,
   });
 
   bool get hasData => series.any((s) => s.hasSpots);
@@ -182,19 +173,16 @@ class MetricChart extends StatelessWidget {
           // arrive. From two on it is the line, and a dot per sample on it
           // would be what is read instead.
           dotData: FlDotData(
-            show: activeSpots[i].length == 1 || spec.showEndDot,
-            checkToShowDot: (spot, barData) =>
-                barData.spots.length == 1 ||
-                identical(spot, barData.spots.last),
+            show: activeSpots[i].length == 1,
             getDotPainter: (_, _, _, _) => FlDotCirclePainter(
-              radius: spec.showEndDot ? 2.6 : 2,
+              radius: 2,
               color: activeSeries[i].color,
               strokeWidth: 0,
             ),
           ),
           belowBarData: BarAreaData(
-            show: singleSeries && spec.areaFill,
-            gradient: singleSeries && spec.areaFill
+            show: singleSeries,
+            gradient: singleSeries
                 ? LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,

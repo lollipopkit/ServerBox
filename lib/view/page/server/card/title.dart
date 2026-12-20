@@ -18,7 +18,6 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/bmc.dart';
 import 'package:server_box/view/page/server/card/arrival.dart';
 import 'package:server_box/view/page/server/card/name_hero.dart';
-import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/page/server/state_ui.dart';
 import 'package:server_box/view/page/server/trust_cert.dart';
 import 'package:server_box/view/widget/built_from.dart';
@@ -34,7 +33,6 @@ class ServerCardTitle extends StatelessWidget {
     super.key,
     required this.srv,
     required this.openness,
-    this.style = StatusLayoutStyle.bento,
     this.readings,
     this.stale,
     this.selected,
@@ -46,7 +44,6 @@ class ServerCardTitle extends StatelessWidget {
   });
 
   final ServerState srv;
-  final StatusLayoutStyle style;
   final ServerCardReadings? readings;
   final DateTime? stale;
   final bool heroName;
@@ -90,7 +87,6 @@ class ServerCardTitle extends StatelessWidget {
         srv.needsPasswordChange,
         selected,
         highlighted,
-        style,
         dotColor,
         stale != null,
         scheme.brightness,
@@ -102,10 +98,7 @@ class ServerCardTitle extends StatelessWidget {
         bmcPowering,
         onBmcPowerOn != null,
       ],
-      builder: (ctx) => switch (style) {
-        StatusLayoutStyle.bento => _bentoTitle(ctx, line, dotColor),
-        StatusLayoutStyle.crisp => _crispTitle(ctx, line, dotColor),
-      },
+      builder: (ctx) => _bentoTitle(ctx, line, dotColor),
     );
   }
 
@@ -176,75 +169,6 @@ class ServerCardTitle extends StatelessWidget {
           onBmcPowerOn: onBmcPowerOn,
         ),
       ],
-    );
-  }
-
-  Widget _crispTitle(BuildContext context, String? line, Color dotColor) {
-    final scheme = Theme.of(context).colorScheme;
-    final subColor = switch (srv.conn) {
-      ServerConn.failed when _isBmcOff => scheme.outline,
-      ServerConn.failed =>
-        srv.needsInteractiveAuth ? StatePalette.warn : StatePalette.failed,
-      _ when stale != null => StatePalette.warn,
-      _ => scheme.outline,
-    };
-    return LayoutBuilder(
-      builder: (_, cons) => Row(
-        children: [
-          if (selected case final sel?) ServerCardCheck(selected: sel),
-          Container(
-            width: ServerCardSizes.dot,
-            height: ServerCardSizes.dot,
-            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: ServerNameHero(
-              id: srv.spi.id,
-              enabled: heroName,
-              child: Text(
-                srv.spi.name,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  height: 1.2,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ),
-          if (line != null && line.isNotEmpty) ...[
-            const SizedBox(width: 7),
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: cons.maxWidth.isFinite
-                    ? cons.maxWidth * 0.45
-                    : double.infinity,
-              ),
-              child: Text(
-                line,
-                style: TextStyle(
-                  fontSize: 11,
-                  height: 1.2,
-                  color: subColor,
-                  fontFeatures: kTabularFigures,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-          const SizedBox(width: 5),
-          ServerCardConnAction(
-            srv: srv,
-            selected: selected,
-            bmcPower: bmcPower,
-            bmcPowering: bmcPowering,
-            onBmcPowerOn: onBmcPowerOn,
-          ),
-        ],
-      ),
     );
   }
 }

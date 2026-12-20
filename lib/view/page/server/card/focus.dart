@@ -206,16 +206,14 @@ class ServerCardFocus extends StatelessWidget {
     return _surface(context, t, child: body, padding: ServerCardSizes.focusPad);
   }
 
-  /// Shared chart spec builder for both Bento and Crisp server cards so card
-  /// curves match the detail page's time window, scale, and styling.
+  /// Shared chart spec builder for server cards so card curves match the
+  /// detail page's time window, scale, and styling.
   static MetricChartSpec chartSpec(
     ServerMetric m, {
     required bool stale,
     DateTime? staleAt,
     required double height,
     double axis = 0,
-    bool areaFill = true,
-    bool showEndDot = false,
   }) {
     final lineColor = stale
         ? StatePalette.idle
@@ -237,8 +235,6 @@ class ServerCardFocus extends StatelessWidget {
       height: height,
       fill: true,
       axis: axis,
-      areaFill: areaFill,
-      showEndDot: showEndDot,
     );
   }
 

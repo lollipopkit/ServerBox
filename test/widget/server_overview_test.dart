@@ -101,7 +101,6 @@ void main() {
     WidgetTester tester, {
     required double width,
     ServerStatus? status,
-    StatusLayoutStyle? style,
     ServerConn conn = ServerConn.finished,
   }) async {
     tester.view.physicalSize = Size(width, 600);
@@ -116,7 +115,7 @@ void main() {
           home: Scaffold(
             body: Align(
               alignment: Alignment.topCenter,
-              child: ServerOverview(ids: const [id], style: style),
+              child: ServerOverview(ids: const [id]),
             ),
           ),
         ),
@@ -164,30 +163,16 @@ void main() {
     expect(find.text('90.0%'), findsNothing);
   });
 
-  testWidgets('Bento renders three independent meters at both wide and phone widths', (
+  testWidgets('renders three independent meters at both wide and phone widths', (
     tester,
   ) async {
     for (final width in [1000.0, 390.0]) {
-      await pump(tester, width: width, style: StatusLayoutStyle.bento);
+      await pump(tester, width: width);
 
       expect(find.byType(MiniProgressBar), findsNWidgets(3));
       expect(find.text('CPU'), findsOneWidget);
       expect(find.text(shortMetricName(libL10n.memory)), findsOneWidget);
       expect(find.text(shortMetricName(libL10n.disk)), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    }
-  });
-
-  testWidgets('Crisp renders flat typographic metrics without overflow', (
-    tester,
-  ) async {
-    for (final width in [1000.0, 390.0]) {
-      await pump(tester, width: width, style: StatusLayoutStyle.crisp);
-
-      expect(find.byType(MiniProgressBar), findsNothing);
-      expect(find.text('1/1'), findsOneWidget);
-      expect(find.text('50.0%'), findsOneWidget);
-      expect(find.text('40.0%'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
   });

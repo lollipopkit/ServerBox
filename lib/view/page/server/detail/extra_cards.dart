@@ -25,7 +25,6 @@ extension on _ServerDetailPageState {
       icon: icon,
       title: title,
       meta: meta,
-      style: _layoutStyle,
       mark: mark,
       verdict: verdict,
       headline: headline,
@@ -77,12 +76,7 @@ extension on _ServerDetailPageState {
       headline: (value: l10n.unavailable, note: err.split('\n').first),
       extra: [
         Padding(
-          padding: EdgeInsets.fromLTRB(
-            _layoutStyle == StatusLayoutStyle.crisp ? 4 : 17,
-            0,
-            _layoutStyle == StatusLayoutStyle.crisp ? 4 : 17,
-            7,
-          ),
+          padding: const EdgeInsets.fromLTRB(17, 0, 17, 7),
           child: SelectableText(
             err,
             style: UIs.text12Grey.copyWith(fontFamily: 'monospace'),
@@ -128,7 +122,7 @@ extension on _ServerDetailPageState {
   }
 
   /// Unified Storage & S.M.A.R.T. card combining per-mount usage/IO bars with
-  /// the 5-column drive health table (mirroring the Bento/Crisp redesign).
+  /// the 5-column drive health table.
   Widget? _buildStorageAndSmart(ServerState srv) {
     final ss = srv.status;
     final flat = ss.disk.isEmpty ? const <({Disk disk, int depth})>[] : _flattenDisks(ss.disk);
@@ -205,7 +199,6 @@ extension on _ServerDetailPageState {
           DetailMountRow(
             disk: entry.disk,
             status: ss,
-            style: _layoutStyle,
             depth: entry.depth,
           ),
       ],
@@ -213,24 +206,17 @@ extension on _ServerDetailPageState {
         if (hasSmart)
           DetailSmartTable(
             smarts: sortedSmarts,
-            style: _layoutStyle,
             onTapSmart: _onTapDiskSmartItem,
           )
         else if (blocks.isNotEmpty)
           DetailBlockDevicesTable(
             devices: blocks,
-            style: _layoutStyle,
             onTap: openBlockDevicesSheet,
           ),
         if (smartNoPerm) _buildSmartNoPermNotice(srv),
         if (smartErr != null)
           Padding(
-            padding: EdgeInsets.fromLTRB(
-              _layoutStyle == StatusLayoutStyle.crisp ? 4 : 16,
-              4,
-              _layoutStyle == StatusLayoutStyle.crisp ? 4 : 16,
-              6,
-            ),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
             child: Text(
               '${l10n.diskHealth}: ${smartErr.split('\n').first}',
               maxLines: 2,
@@ -240,12 +226,7 @@ extension on _ServerDetailPageState {
           ),
         if (hasSmart && blocks.isNotEmpty)
           Padding(
-            padding: EdgeInsets.fromLTRB(
-              _layoutStyle == StatusLayoutStyle.crisp ? 4 : 16,
-              2,
-              _layoutStyle == StatusLayoutStyle.crisp ? 4 : 16,
-              4,
-            ),
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
             child: Align(
               alignment: Alignment.centerLeft,
               child: InkWell(
@@ -375,7 +356,7 @@ extension on _ServerDetailPageState {
       icon: Icons.lan_outlined,
       title: 'Network Interfaces & TCP',
       meta: '${ifaces.length} interfaces',
-      header: DetailNetTableHeader(style: _layoutStyle),
+      header: const DetailNetTableHeader(),
       rows: [
         for (final (i, dev) in ifaces.indexed)
           DetailIfaceRow(
@@ -391,7 +372,6 @@ extension on _ServerDetailPageState {
             sizeIn: ns.sizeIn(device: dev),
             sizeOut: ns.sizeOut(device: dev),
             showDivider: i > 0,
-            style: _layoutStyle,
           ),
       ],
       extra: [
@@ -399,7 +379,6 @@ extension on _ServerDetailPageState {
           DetailTcpPillBar(
             tcp: ss.tcp,
             tcpStates: ss.tcpStates,
-            style: _layoutStyle,
           ),
       ],
       initiallyExpanded: _getInitExpand(ifaces.length, 6),
@@ -425,7 +404,6 @@ extension on _ServerDetailPageState {
   Widget _buildGpuItem(GpuItem item) {
     return DetailGpuRichRow(
       item: item,
-      style: _layoutStyle,
       onTap: () => _onTapGpuItem(item),
     );
   }
@@ -503,7 +481,7 @@ extension on _ServerDetailPageState {
 
   Widget _buildSmartNoPermNotice(ServerState srv) {
     final scheme = Theme.of(context).colorScheme;
-    final padH = _layoutStyle == StatusLayoutStyle.crisp ? 4.0 : 16.0;
+    const padH = 16.0;
     return Padding(
       padding: EdgeInsets.fromLTRB(padH, 4, padH, 6),
       child: Row(
@@ -723,7 +701,6 @@ extension on _ServerDetailPageState {
         if (smart.temperature case final t?) ReadingFmt.temp(t),
       ].join(' · '),
       dot: _smartTone(smart).color(Theme.of(context).colorScheme),
-      style: _layoutStyle,
       // Nothing to open for a device with no attributes, and a chevron that
       // opens an empty sheet is worse than no chevron.
       onTap: applicable ? () => _onTapDiskSmartItem(smart) : null,
@@ -857,19 +834,14 @@ extension on _ServerDetailPageState {
         if (battery.cycle case final cycle?) '${l10n.cycle} $cycle',
       ].join(' · '),
       v: ReadingFmt.pct(battery.percent?.toDouble()),
-      style: _layoutStyle,
     );
   }
 
   /// What `sensors` (and thermal probes) report, rendered as a multi-column
-  /// thermal & fan grid in both Bento and Crisp styles.
-  ///
-  /// [withWebApps] puts the detected web apps in this card too; Crisp keeps
-  /// them in a card of their own, under its Network filter.
+  /// thermal & fan grid.
   ({Widget card, bool inlinedWebApps})? _buildSensorsWithServices(
-    ServerState srv, {
-    required bool withWebApps,
-  }) {
+    ServerState srv,
+  ) {
     final ss = srv.status;
     final hasSensors = ss.sensors.isNotEmpty;
     final hasTemps = ss.temps.devices.isNotEmpty;
@@ -895,15 +867,13 @@ extension on _ServerDetailPageState {
     // The thermal zones still report when `sensors` failed; what it said is
     // shown with them rather than lost.
     final sensorsErr = hasSensors ? null : ss.sectionErrs['sensors'];
-    final webAppState =
-        withWebApps && !_cardsOff.contains(ServerDetailCards.webApps.name)
+    final webAppState = !_cardsOff.contains(ServerDetailCards.webApps.name)
         ? ref.watch(webAppsProvider(srv.spi.id))
         : null;
     final apps = webAppState?.error == null ? webAppState?.apps : null;
     final inlineApps = apps != null && apps.isNotEmpty;
     final locale = Localizations.localeOf(context).toLanguageTag();
     final scheme = Theme.of(context).colorScheme;
-    final isCrisp = _layoutStyle == StatusLayoutStyle.crisp;
 
     return (
       card: _buildReadoutCard(
@@ -915,17 +885,11 @@ extension on _ServerDetailPageState {
           DetailSensorsGrid(
             temps: temps,
             sensors: ss.sensors,
-            style: _layoutStyle,
             onTapSensor: _onTapSensorItem,
           ),
           if (sensorsErr != null)
             Padding(
-              padding: EdgeInsets.fromLTRB(
-                isCrisp ? 4 : 17,
-                6,
-                isCrisp ? 4 : 17,
-                4,
-              ),
+              padding: const EdgeInsets.fromLTRB(17, 6, 17, 4),
               child: SelectableText(
                 'sensors · ${l10n.unavailable}\n$sensorsErr',
                 style: UIs.text12Grey.copyWith(fontFamily: 'monospace'),
@@ -933,12 +897,7 @@ extension on _ServerDetailPageState {
             ),
           if (inlineApps)
             Padding(
-              padding: EdgeInsets.fromLTRB(
-                isCrisp ? 4 : 16,
-                4,
-                isCrisp ? 4 : 16,
-                8,
-              ),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1094,7 +1053,6 @@ extension on _ServerDetailPageState {
         DetailPveGuestsTable(
           guests: guests,
           statsOf: virt.statsOf,
-          style: _layoutStyle,
           onTapGuest: (_) => openVirt(),
         ),
       ],
@@ -1132,7 +1090,6 @@ extension on _ServerDetailPageState {
     return ServerDetailReadoutRow(
       k: cmd.key,
       v: lines.first,
-      style: _layoutStyle,
       onTap: lines.length > 1 ? () => _onTapCustomItem(cmd) : null,
     );
   }

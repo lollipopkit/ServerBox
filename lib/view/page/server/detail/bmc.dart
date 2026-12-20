@@ -37,7 +37,7 @@ extension on _ServerDetailPageState {
       ]) {
         if (value == null || value.isEmpty) continue;
         rows.add(
-          ServerDetailReadoutRow(k: label, v: value, style: _layoutStyle),
+          ServerDetailReadoutRow(k: label, v: value),
         );
       }
       final boot = system.boot;
@@ -46,7 +46,6 @@ extension on _ServerDetailPageState {
           ServerDetailReadoutRow(
             k: l10n.bmcBoot,
             v: '${boot.target ?? libL10n.unknown} · ${bmcBootEnabledText(boot.enabled!)}',
-            style: _layoutStyle,
           ),
         );
       }
@@ -58,7 +57,6 @@ extension on _ServerDetailPageState {
         ServerDetailReadoutRow(
           k: reading.name,
           v: formatBmcReading(reading),
-          style: _layoutStyle,
         ),
       );
     }
@@ -80,8 +78,7 @@ extension on _ServerDetailPageState {
       _ => (text: bmcPowerText(bmc.powerState), tone: ReadoutVerdict.warn),
     };
 
-    final isCrisp = _layoutStyle == StatusLayoutStyle.crisp;
-    final hPad = isCrisp ? 4.0 : 16.0;
+    const hPad = 16.0;
     final subtitleParts = <String>[
       if (system?.model case final m? when m.isNotEmpty) m,
       'Redfish',
@@ -118,24 +115,19 @@ extension on _ServerDetailPageState {
           Padding(
             padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 8),
             child: Container(
-              padding: EdgeInsets.symmetric(
-                horizontal: isCrisp ? 0 : 12,
-                vertical: isCrisp ? 4 : 9,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: Theme.of(
+                  context,
+                ).colorScheme.onSurface.withValues(alpha: 0.04),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.outlineVariant.withValues(alpha: 0.2),
+                  width: 0.8,
+                ),
               ),
-              decoration: isCrisp
-                  ? null
-                  : BoxDecoration(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.onSurface.withValues(alpha: 0.04),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.outlineVariant.withValues(alpha: 0.2),
-                        width: 0.8,
-                      ),
-                    ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [

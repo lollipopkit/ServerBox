@@ -2730,15 +2730,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get densityGrid => 'Сетка';
 
   @override
-  String get statusLayoutStyle => 'Стиль макета';
-
-  @override
-  String get layoutStyleBento => 'Bento';
-
-  @override
-  String get layoutStyleCrisp => 'Crisp';
-
-  @override
   String get connect => 'Подключиться';
 
   @override

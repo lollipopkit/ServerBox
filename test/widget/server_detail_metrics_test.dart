@@ -744,7 +744,6 @@ void main() {
     final layout = ServerCpuCoreBars.computeLayout(
       maxWidth: gridRect.width,
       coreCount: 12,
-      style: StatusLayoutStyle.bento,
       expanded: false,
       textScaler: MediaQuery.textScalerOf(ctx),
       textDirection: Directionality.of(ctx),
@@ -780,10 +779,8 @@ void main() {
 
   testWidgets(
     'high-core hosts (384 threads) fold by default, expand in chunked strips, '
-    'dismiss tooltip on scroll, and keep expand state across polls in Bento and Crisp',
+    'dismiss tooltip on scroll, and keep expand state across polls',
     (tester) async {
-      addTearDown(() => StatusLayoutPref.put(StatusLayoutStyle.bento));
-
       ServerStatus with384Cores({int offset = 0}) {
         final status = statusOf();
         SingleCpuCore core(String id, int used, int idle) =>
@@ -801,98 +798,92 @@ void main() {
         return status;
       }
 
-      for (final style in StatusLayoutStyle.values) {
-        StatusLayoutPref.put(style);
-        final notifier = await pump(
-          tester,
-          size: const Size(400, 900),
-          status: () => with384Cores(),
-        );
+      final notifier = await pump(
+        tester,
+        size: const Size(400, 900),
+        status: () => with384Cores(),
+      );
 
-        final gridFinder = find.descendant(
+      final gridFinder = find.descendant(
+        of: find.byType(ServerCpuCoreBars),
+        matching: find.byType(CompositedTransformTarget),
+      );
+      final canvasFinder = find.descendant(
+        of: gridFinder,
+        matching: find.byType(CustomPaint),
+      );
+      expect(gridFinder, findsOneWidget);
+      expect(canvasFinder, findsOneWidget);
+      expect(
+        find.descendant(
           of: find.byType(ServerCpuCoreBars),
-          matching: find.byType(CompositedTransformTarget),
-        );
-        final canvasFinder = find.descendant(
-          of: gridFinder,
-          matching: find.byType(CustomPaint),
-        );
-        expect(gridFinder, findsOneWidget);
-        expect(canvasFinder, findsOneWidget);
-        expect(
-          find.descendant(
-            of: find.byType(ServerCpuCoreBars),
-            matching: find.byType(Tooltip),
-          ),
-          findsNothing,
-        );
+          matching: find.byType(Tooltip),
+        ),
+        findsNothing,
+      );
 
-        final collapsedHeight = tester.getSize(gridFinder).height;
-        final showAll = find.text(app_locale.l10n.showAllFmt(384));
-        expect(showAll, findsOneWidget);
+      final collapsedHeight = tester.getSize(gridFinder).height;
+      final showAll = find.text(app_locale.l10n.showAllFmt(384));
+      expect(showAll, findsOneWidget);
 
-        // Expanding reveals all 384 cores in bounded row chunks rather than 384 widgets.
-        await tester.ensureVisible(showAll);
-        await tester.pump();
-        await tester.tap(showAll);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
-        await tester.pump(const Duration(milliseconds: 400));
-        expect(tester.takeException(), isNull);
-        expect(canvasFinder.evaluate().length, inInclusiveRange(2, 16));
-        final expandedHeight = tester.getSize(gridFinder).height;
-        expect(expandedHeight, greaterThan(collapsedHeight * 6));
-        // Long expanded grids expose both top and bottom fold controls.
-        expect(find.text(libL10n.fold), findsNWidgets(2));
+      // Expanding reveals all 384 cores in bounded row chunks rather than 384 widgets.
+      await tester.ensureVisible(showAll);
+      await tester.pump();
+      await tester.tap(showAll);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(tester.takeException(), isNull);
+      expect(canvasFinder.evaluate().length, inInclusiveRange(2, 16));
+      final expandedHeight = tester.getSize(gridFinder).height;
+      expect(expandedHeight, greaterThan(collapsedHeight * 6));
+      // Long expanded grids expose both top and bottom fold controls.
+      expect(find.text(libL10n.fold), findsNWidgets(2));
 
-        // Status poll keeps the expanded state rather than collapsing back.
-        notifier.updateStatus(with384Cores(offset: 3));
-        await tester.pump();
-        expect(find.text(libL10n.fold), findsNWidgets(2));
-        expect(tester.getSize(gridFinder).height, expandedHeight);
+      // Status poll keeps the expanded state rather than collapsing back.
+      notifier.updateStatus(with384Cores(offset: 3));
+      await tester.pump();
+      expect(find.text(libL10n.fold), findsNWidgets(2));
+      expect(tester.getSize(gridFinder).height, expandedHeight);
 
-        // Tapping a core after poll displays the updated live value.
-        final ctx = tester.element(gridFinder);
-        final gridRect = tester.getRect(gridFinder);
-        final layout = ServerCpuCoreBars.computeLayout(
-          maxWidth: gridRect.width,
-          coreCount: 384,
-          style: style,
-          expanded: true,
-          textScaler: MediaQuery.textScalerOf(ctx),
-          textDirection: Directionality.of(ctx),
-          baseTextStyle: DefaultTextStyle.of(ctx).style,
-        );
-        expect(layout.visibleCount, 384);
-        await tester.tapAt(gridRect.topLeft + layout.cellRect(0).center);
-        await tester.pump();
-        expect(find.text('cpu0 · ${ReadingFmt.pct(3)}'), findsOneWidget);
+      // Tapping a core after poll displays the updated live value.
+      final ctx = tester.element(gridFinder);
+      final gridRect = tester.getRect(gridFinder);
+      final layout = ServerCpuCoreBars.computeLayout(
+        maxWidth: gridRect.width,
+        coreCount: 384,
+        expanded: true,
+        textScaler: MediaQuery.textScalerOf(ctx),
+        textDirection: Directionality.of(ctx),
+        baseTextStyle: DefaultTextStyle.of(ctx).style,
+      );
+      expect(layout.visibleCount, 384);
+      await tester.tapAt(gridRect.topLeft + layout.cellRect(0).center);
+      await tester.pump();
+      expect(find.text('cpu0 · ${ReadingFmt.pct(3)}'), findsOneWidget);
 
-        // Scrolling dismisses the active tooltip so it never floats over the bar.
-        await tester.drag(find.byType(SingleChildScrollView).first, const Offset(0, -120));
-        await tester.pump();
-        expect(find.text('cpu0 · ${ReadingFmt.pct(3)}'), findsNothing);
+      // Scrolling dismisses the active tooltip so it never floats over the bar.
+      await tester.drag(find.byType(SingleChildScrollView).first, const Offset(0, -120));
+      await tester.pump();
+      expect(find.text('cpu0 · ${ReadingFmt.pct(3)}'), findsNothing);
 
-        // Folding back from the top fold button restores compact height.
-        final foldBtn = find.text(libL10n.fold).first;
-        await tester.ensureVisible(foldBtn);
-        await tester.pump();
-        await tester.tap(foldBtn);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
-        await tester.pump(const Duration(milliseconds: 400));
-        expect(tester.getSize(gridFinder).height, collapsedHeight);
-        expect(find.text(app_locale.l10n.showAllFmt(384)), findsOneWidget);
-      }
+      // Folding back from the top fold button restores compact height.
+      final foldBtn = find.text(libL10n.fold).first;
+      await tester.ensureVisible(foldBtn);
+      await tester.pump();
+      await tester.tap(foldBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(tester.getSize(gridFinder).height, collapsedHeight);
+      expect(find.text(app_locale.l10n.showAllFmt(384)), findsOneWidget);
     },
   );
 
   testWidgets(
-    'wide Bento promotes expanded CPU cores with smooth crossfade, '
+    'wide view promotes expanded CPU cores with smooth crossfade, '
     'scrolls to align cores/chart, resizes without lag, and omits no-op Fold in Matrix',
     (tester) async {
-      addTearDown(() => StatusLayoutPref.put(StatusLayoutStyle.bento));
-      StatusLayoutPref.put(StatusLayoutStyle.bento);
 
       ServerStatus with36Cores() {
         final status = statusOf();
@@ -1078,7 +1069,6 @@ void main() {
                           width: 180,
                           child: ServerCpuCoreBars(
                             cores: cores,
-                            style: StatusLayoutStyle.bento,
                             expanded: expanded,
                             onToggleExpand: () =>
                                 setState(() => expanded = !expanded),
@@ -1104,7 +1094,6 @@ void main() {
       final layout = ServerCpuCoreBars.computeLayout(
         maxWidth: rect.width,
         coreCount: cores.length,
-        style: StatusLayoutStyle.bento,
         expanded: true,
         textScaler: MediaQuery.textScalerOf(ctx),
         textDirection: Directionality.of(ctx),
@@ -1130,7 +1119,6 @@ void main() {
     final zeroWidth = ServerCpuCoreBars.computeLayout(
       maxWidth: 0,
       coreCount: 16,
-      style: StatusLayoutStyle.bento,
       expanded: false,
       textScaler: TextScaler.noScaling,
       textDirection: TextDirection.ltr,
@@ -1143,7 +1131,6 @@ void main() {
     final ltr = ServerCpuCoreBars.computeLayout(
       maxWidth: 360,
       coreCount: 384,
-      style: StatusLayoutStyle.bento,
       expanded: false,
       textScaler: TextScaler.noScaling,
       textDirection: TextDirection.ltr,
@@ -1183,7 +1170,6 @@ void main() {
     final rtl = ServerCpuCoreBars.computeLayout(
       maxWidth: 360,
       coreCount: 10,
-      style: StatusLayoutStyle.crisp,
       expanded: false,
       textScaler: TextScaler.noScaling,
       textDirection: TextDirection.rtl,

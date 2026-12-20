@@ -65,14 +65,10 @@ void main() {
       stale: false,
       height: 50,
       axis: 0.5,
-      areaFill: false,
-      showEndDot: true,
     );
     expect(normalSpec.series.single.color, ChartPalette.accent);
     expect(normalSpec.height, 50);
     expect(normalSpec.axis, 0.5);
-    expect(normalSpec.areaFill, isFalse);
-    expect(normalSpec.showEndDot, isTrue);
 
     final over = makeMetric(percent: 0.92, binary: true);
     final overSpec = ServerCardFocus.chartSpec(over, stale: false, height: 60);

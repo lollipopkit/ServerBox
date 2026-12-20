@@ -154,19 +154,11 @@ abstract final class ServerCardSizes {
   /// Narrow rows switch to a two-line layout so names and all three core
   /// meters stay readable on phones without truncation.
   static const row = 44.0;
-  static const rowCrisp = 42.0;
   static const rowNarrow = 68.0;
   static const tile = 92.0;
   static const tileTouch = 94.0;
-  static const tileCrisp = 104.0;
-
-  /// A Crisp tile at [textScale]: [tileCrisp] until its three lines (title,
-  /// value, footnote: 47.6 at 1×) and the room between them outgrow it.
-  static double tileCrispFor(double textScale) =>
-      math.max(tileCrisp, 21 + 3 + 8 + 47.6 * textScale);
   static const tileCompact = 56.0;
   static const gridColumnBento = 172.0;
-  static const gridColumnCrisp = 150.0;
   static const rowNarrowBreakpoint = 480.0;
   static const rowNetBreakpoint = 960.0;
 
@@ -174,17 +166,15 @@ abstract final class ServerCardSizes {
   /// [ServerCardLine], [BmcCard], and [UptimerCard] align pixel-for-pixel.
   static ({
     bool showNet,
-    bool showSpark,
     double nameWidth,
     double netWidth,
     double statusWidth,
     double meterGap,
-  }) rowLayout(double width, {required bool isCrisp}) {
+  }) rowLayout(double width) {
     final tight = width < 620;
     return (
       showNet: width >= rowNetBreakpoint,
-      showSpark: isCrisp && width >= 700,
-      nameWidth: tight ? 120.0 : (isCrisp ? 148.0 : 164.0),
+      nameWidth: tight ? 120.0 : 164.0,
       netWidth: 88.0,
       statusWidth: tight ? 56.0 : 68.0,
       meterGap: tight ? 10.0 : 18.0,

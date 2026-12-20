@@ -5,7 +5,6 @@ import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/widget/status/density.dart';
 import 'package:server_box/view/widget/status/metric_row.dart';
-import 'package:server_box/view/widget/status/server_side_tile.dart';
 import 'package:server_box/view/widget/status/sizes.dart';
 
 /// Shared border radius for compact Status-tab banners and wells.
@@ -32,10 +31,9 @@ class ServerCardCheck extends StatelessWidget {
 }
 
 /// Density-aware card wrapper shared by Status-tab items (`BmcCard`,
-/// `UptimerCard`) matching [ServerCard] across Bento and Crisp styles.
+/// `UptimerCard`) matching [ServerCard].
 final class StatusDensityCard extends StatelessWidget {
   final ServerListDensity density;
-  final StatusLayoutStyle? style;
   final RowCardPosition rowPosition;
   final bool highlighted;
   final Color? leftAccentColor;
@@ -46,7 +44,6 @@ final class StatusDensityCard extends StatelessWidget {
   const StatusDensityCard({
     super.key,
     required this.density,
-    this.style,
     this.rowPosition = RowCardPosition.single,
     this.highlighted = false,
     this.leftAccentColor,
@@ -57,31 +54,19 @@ final class StatusDensityCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final layoutStyle = style ?? StatusLayoutPref.current;
     final scheme = Theme.of(context).colorScheme;
-    final isCrispRow =
-        density == ServerListDensity.rows &&
-        layoutStyle == StatusLayoutStyle.crisp;
-
-    final color = switch ((isCrispRow, highlighted)) {
-      (_, true) => scheme.secondaryContainer,
-      (true, false) => Colors.transparent,
-      (false, false) => null,
-    };
+    final color = highlighted ? scheme.secondaryContainer : null;
 
     final (radius, margin) = switch (density) {
-      ServerListDensity.rows =>
-        isCrispRow
-            ? (const BorderRadius.all(Radius.circular(7)), EdgeInsets.zero)
-            : (
-                rowPosition.bentoRadius,
-                EdgeInsets.fromLTRB(
-                  4,
-                  rowPosition.isFirst ? 4 : 0,
-                  4,
-                  rowPosition.isLast ? 4 : 0,
-                ),
-              ),
+      ServerListDensity.rows => (
+        rowPosition.bentoRadius,
+        EdgeInsets.fromLTRB(
+          4,
+          rowPosition.isFirst ? 4 : 0,
+          4,
+          rowPosition.isLast ? 4 : 0,
+        ),
+      ),
       ServerListDensity.grid => (
         const BorderRadius.all(Radius.circular(11)),
         EdgeInsets.zero,
@@ -91,9 +76,7 @@ final class StatusDensityCard extends StatelessWidget {
     };
 
     Widget body = InkWell(onTap: onTap, onLongPress: onLongPress, child: child);
-    if (leftAccentColor != null &&
-        density == ServerListDensity.cards &&
-        layoutStyle == StatusLayoutStyle.bento) {
+    if (leftAccentColor != null && density == ServerListDensity.cards) {
       body = DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: BoxDecoration(
@@ -106,7 +89,7 @@ final class StatusDensityCard extends StatelessWidget {
     }
 
     return FadingCard(
-      outline: isCrispRow ? 0 : 1,
+      outline: 1,
       color: color,
       radius: radius,
       margin: margin,
@@ -115,61 +98,7 @@ final class StatusDensityCard extends StatelessWidget {
   }
 }
 
-/// Renders a [kSideMarkSize] icon with a bottom-right status dot cutout.
-final class StatusMarkBadge extends StatelessWidget {
-  final IconData icon;
-  final Color dotColor;
-  final Color? cutoutBg;
-
-  const StatusMarkBadge({
-    super.key,
-    required this.icon,
-    required this.dotColor,
-    this.cutoutBg,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final bg = cutoutBg ?? cardColorOf(context);
-    return SizedBox(
-      width: kSideMarkSize,
-      height: kSideMarkSize,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Center(
-            child: Icon(
-              icon,
-              size: kSideMarkSize,
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-          Positioned(
-            right: -2,
-            bottom: -2,
-            child: DecoratedBox(
-              decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
-              child: Padding(
-                padding: const EdgeInsets.all(1.5),
-                child: Container(
-                  width: SideMarkDot.size,
-                  height: SideMarkDot.size,
-                  decoration: BoxDecoration(
-                    color: dotColor,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Bento 30x30 badge box whose surface tint and icon tone reflect status
+/// 30x30 badge box whose surface tint and icon tone reflect status
 /// without overlapping a corner indicator dot.
 final class StatusBentoMark extends StatelessWidget {
   final Widget icon;
@@ -268,8 +197,7 @@ final class StatusCardActionSlot extends StatelessWidget {
   }
 }
 
-/// Standard padded card layout shared by BMC and Uptimer cards across Bento
-/// and Crisp styles.
+/// Standard padded card layout shared by BMC and Uptimer cards.
 final class StatusCardShell extends StatelessWidget {
   final String name;
   final String? subtitle;
@@ -277,7 +205,6 @@ final class StatusCardShell extends StatelessWidget {
   final Widget mark;
   final Color dotColor;
   final Widget action;
-  final StatusLayoutStyle style;
   final bool? selected;
   final String? rightText;
   final TextStyle? rightStyle;
@@ -292,7 +219,6 @@ final class StatusCardShell extends StatelessWidget {
     required this.mark,
     required this.dotColor,
     required this.action,
-    this.style = StatusLayoutStyle.bento,
     this.selected,
     this.rightText,
     this.rightStyle,
@@ -303,12 +229,9 @@ final class StatusCardShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isCrisp = style == StatusLayoutStyle.crisp;
 
     return Padding(
-      padding: isCrisp
-          ? const EdgeInsets.fromLTRB(15, 13, 15, 11)
-          : const EdgeInsets.all(ServerCardSizes.pad),
+      padding: const EdgeInsets.all(ServerCardSizes.pad),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -339,27 +262,6 @@ final class StatusCardShell extends StatelessWidget {
                 fontWeight: FontWeight.w600,
                 height: 1.2,
               );
-              if (isCrisp) {
-                return Row(
-                  children: [
-                    if (selected case final sel?)
-                      ServerCardCheck(selected: sel),
-                    mark,
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        name,
-                        style: nameStyle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    ...right,
-                    const SizedBox(width: 5),
-                    action,
-                  ],
-                );
-              }
               return Row(
                 children: [
                   if (selected case final sel?) ServerCardCheck(selected: sel),
@@ -417,7 +319,6 @@ final class StatusRowShell extends StatelessWidget {
   final String? subtitle;
   final Widget? leadingIcon;
   final Color dotColor;
-  final StatusLayoutStyle style;
   final RowCardPosition rowPosition;
   final bool? selected;
   final Widget Function(double maxWidth) middleBuilder;
@@ -433,7 +334,6 @@ final class StatusRowShell extends StatelessWidget {
     this.subtitle,
     this.leadingIcon,
     required this.dotColor,
-    this.style = StatusLayoutStyle.bento,
     this.rowPosition = RowCardPosition.single,
     this.selected,
     required this.middleBuilder,
@@ -447,16 +347,9 @@ final class StatusRowShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isCrisp = style == StatusLayoutStyle.crisp;
-    final border = switch ((isCrisp, rowPosition.isFirst, rowPosition.isLast)) {
-      (true, _, false) => Border(
-        bottom: BorderSide(color: Hairline.color(context)),
-      ),
-      (false, false, _) => Border(
-        top: BorderSide(color: Hairline.color(context)),
-      ),
-      _ => null,
-    };
+    final border = rowPosition.isFirst
+        ? null
+        : Border(top: BorderSide(color: Hairline.color(context)));
 
     return DecoratedBox(
       decoration: BoxDecoration(border: border),
@@ -470,8 +363,8 @@ final class StatusRowShell extends StatelessWidget {
                 minHeight: ServerCardSizes.rowNarrow,
               ),
               child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: isCrisp ? 7 : 11,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
                   vertical: 7,
                 ),
                 child: Column(
@@ -494,12 +387,10 @@ final class StatusRowShell extends StatelessWidget {
                         Expanded(
                           child: Text(
                             name,
-                            style: TextStyle(
+                            style: const TextStyle(
                               fontSize: 13,
                               height: 1.2,
-                              fontWeight: isCrisp
-                                  ? FontWeight.w500
-                                  : FontWeight.w600,
+                              fontWeight: FontWeight.w600,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -543,19 +434,12 @@ final class StatusRowShell extends StatelessWidget {
             );
           }
 
-          final cols = ServerCardSizes.rowLayout(wide, isCrisp: isCrisp);
+          final cols = ServerCardSizes.rowLayout(wide);
 
           return ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: isCrisp
-                  ? ServerCardSizes.rowCrisp
-                  : ServerCardSizes.row,
-            ),
+            constraints: const BoxConstraints(minHeight: ServerCardSizes.row),
             child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: isCrisp ? 7 : 13,
-                vertical: 5,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
               child: Row(
                 children: [
                   if (selected case final sel?) ServerCardCheck(selected: sel),
@@ -572,7 +456,7 @@ final class StatusRowShell extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 9),
-                        if (!isCrisp && leadingIcon != null) ...[
+                        if (leadingIcon != null) ...[
                           leadingIcon!,
                           const SizedBox(width: 7),
                         ],
@@ -583,19 +467,15 @@ final class StatusRowShell extends StatelessWidget {
                             children: [
                               Text(
                                 name,
-                                style: TextStyle(
+                                style: const TextStyle(
                                   fontSize: 13,
                                   height: 1.2,
-                                  fontWeight: isCrisp
-                                      ? FontWeight.w500
-                                      : FontWeight.w600,
+                                  fontWeight: FontWeight.w600,
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              if (!isCrisp &&
-                                  subtitle != null &&
-                                  subtitle!.isNotEmpty)
+                              if (subtitle != null && subtitle!.isNotEmpty)
                                 Text(
                                   subtitle!,
                                   style: TextStyle(
@@ -613,7 +493,6 @@ final class StatusRowShell extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 11),
-                  if (cols.showSpark) const SizedBox(width: 63),
                   Expanded(child: middleBuilder(wide)),
                   if (extraWideColumnsBuilder case final extra?) ...extra(wide),
                   const SizedBox(width: 11),
@@ -645,9 +524,8 @@ final class StatusRowShell extends StatelessWidget {
 }
 
 /// Readable status tile layout shared by Server, BMC, and Uptimer items in
-/// `grid` density across Bento and Crisp styles.
+/// `grid` density.
 final class StatusGridTileShell extends StatelessWidget {
-  final StatusLayoutStyle style;
   final Color dotColor;
   final Color? borderColor;
   final Widget title;
@@ -660,18 +538,10 @@ final class StatusGridTileShell extends StatelessWidget {
   final Widget? sparkline;
   final String? rightNote;
   final bool? selected;
-  final Widget bentoBottom;
-  final String crispSubLeft;
-
-  /// Drawn in place of [crispSubLeft], such as a monitor's recent checks.
-  final Widget? crispSubLeading;
-  final String crispSubRight;
-  final double crispEdgeValue;
-  final Color crispEdgeColor;
+  final Widget bottom;
 
   const StatusGridTileShell({
     super.key,
-    this.style = StatusLayoutStyle.bento,
     required this.dotColor,
     this.borderColor,
     required this.title,
@@ -684,12 +554,7 @@ final class StatusGridTileShell extends StatelessWidget {
     this.sparkline,
     this.rightNote,
     this.selected,
-    required this.bentoBottom,
-    this.crispSubLeft = '',
-    this.crispSubLeading,
-    this.crispSubRight = '',
-    this.crispEdgeValue = 0,
-    required this.crispEdgeColor,
+    required this.bottom,
   });
 
   static Widget defaultTitle(String name) => Text(
@@ -786,110 +651,6 @@ final class StatusGridTileShell extends StatelessWidget {
       );
     }
 
-    if (style == StatusLayoutStyle.crisp) {
-      return _applyBorder(
-        SizedBox(
-          height: ServerCardSizes.tileCrispFor(
-            MediaQuery.textScalerOf(context).scale(14) / 14,
-          ),
-          child: Stack(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(11, 10, 11, 11),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        if (selected case final sel?)
-                          ServerCardCheck(selected: sel),
-                        Container(
-                          width: 6,
-                          height: 6,
-                          decoration: BoxDecoration(
-                            color: dotColor,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(child: title),
-                      ],
-                    ),
-                    Text(
-                      valueText,
-                      style: TextStyle(
-                        fontSize: valueCompact ? 13 : 20,
-                        height: 1.05,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.4,
-                        color: valueColor,
-                        fontFeatures: kTabularFigures,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Row(
-                      children: [
-                        Expanded(
-                          child:
-                              crispSubLeading ??
-                              Text(
-                                crispSubLeft,
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  height: 1.1,
-                                  color: scheme.outline,
-                                  fontFeatures: kTabularFigures,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                        ),
-                        if (crispSubRight.isNotEmpty) ...[
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              crispSubRight,
-                              textAlign: TextAlign.end,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                height: 1.1,
-                                color: scheme.outline,
-                                fontFeatures: kTabularFigures,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: 3,
-                child: Container(
-                  color: scheme.surfaceContainerHighest,
-                  alignment: Alignment.centerLeft,
-                  child: crispEdgeValue > 0
-                      ? FractionallySizedBox(
-                          widthFactor: crispEdgeValue.clamp(0.0, 1.0),
-                          child: Container(color: crispEdgeColor),
-                        )
-                      : null,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
     return _applyBorder(
       SizedBox(
         height: isMobile ? ServerCardSizes.tileTouch : ServerCardSizes.tile,
@@ -963,7 +724,7 @@ final class StatusGridTileShell extends StatelessWidget {
                   ],
                 ],
               ),
-              bentoBottom,
+              bottom,
             ],
           ),
         ),

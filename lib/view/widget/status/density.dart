@@ -38,7 +38,6 @@ enum ServerListDensity {
   /// `test/widget/uptimer_widget_test.dart`, and
   /// `test/widget/status_bmc_card_test.dart`.
   static const cardFolded = 184.0;
-  static const cardFoldedCrisp = 148.0;
   static const cardUnfolded = 332.0;
   static const cardCompact = 64.0;
   static const cardServerFailed = 136.0;

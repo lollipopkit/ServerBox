@@ -2750,15 +2750,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get densityGrid => 'Raster';
 
   @override
-  String get statusLayoutStyle => 'Layout-Stil';
-
-  @override
-  String get layoutStyleBento => 'Bento';
-
-  @override
-  String get layoutStyleCrisp => 'Crisp';
-
-  @override
   String get connect => 'Verbinden';
 
   @override

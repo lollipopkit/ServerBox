@@ -19,7 +19,6 @@ import 'package:server_box/view/widget/status/status_shell.dart';
 final class BmcCardBody extends ConsumerWidget {
   final BmcTarget target;
   final BmcSummaryState summary;
-  final StatusLayoutStyle style;
   final bool highlighted;
   final bool? selected;
 
@@ -27,7 +26,6 @@ final class BmcCardBody extends ConsumerWidget {
     super.key,
     required this.target,
     required this.summary,
-    this.style = StatusLayoutStyle.bento,
     this.highlighted = false,
     this.selected,
   });
@@ -72,24 +70,13 @@ final class BmcCardBody extends ConsumerWidget {
     return const [];
   }
 
-  static bool _showsCrispModel(BmcSummaryState s, StatusLayoutStyle style) {
-    if (style != StatusLayoutStyle.crisp) return false;
-    final model = s.topology?.system?.model?.trim();
-    if (model == null || model.isEmpty) return false;
-    return s.watts == null || s.powerState == PowerState.off;
-  }
-
-  static bool hasContent(
-    BmcSummaryState s, {
-    StatusLayoutStyle style = StatusLayoutStyle.bento,
-  }) {
+  static bool hasContent(BmcSummaryState s) {
     if (s.failure != null) return true;
     if (!s.hasData) return false;
     if (s.watts != null) return true;
     if (allSupportedIntents(s).isNotEmpty) return true;
     final health = s.topology?.system?.health?.trim();
-    if (health != null && health.isNotEmpty) return true;
-    return _showsCrispModel(s, style);
+    return health != null && health.isNotEmpty;
   }
 
   @override
@@ -159,8 +146,6 @@ final class BmcCardBody extends ConsumerWidget {
     if (!s.hasData) return const SizedBox.shrink();
 
     final system = s.topology?.system;
-    final model = system?.model?.trim();
-    final showCrispModel = _showsCrispModel(s, style);
     final health = system?.health?.trim();
     final hasHealth = health != null && health.isNotEmpty;
     final healthAlert = hasHealthAlert(s);
@@ -179,7 +164,6 @@ final class BmcCardBody extends ConsumerWidget {
           : isOff
           ? StatePalette.idle
           : StatePalette.running;
-      final isCrisp = style == StatusLayoutStyle.crisp;
 
       children.add(
         Column(
@@ -195,7 +179,7 @@ final class BmcCardBody extends ConsumerWidget {
                   child: Text(
                     '${watts.toStringAsFixed(0)} W',
                     style: TextStyle(
-                      fontSize: isCrisp ? 22 : 21,
+                      fontSize: 21,
                       height: 1,
                       fontWeight: FontWeight.w600,
                       color: isOff ? Colors.grey : null,
@@ -206,25 +190,23 @@ final class BmcCardBody extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(width: 7),
-                if (!isCrisp) ...[
-                  Flexible(
-                    child: Text(
-                      l10n.power,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: isOff ? scheme.outline : scheme.primary,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                Flexible(
+                  child: Text(
+                    l10n.power,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: isOff ? scheme.outline : scheme.primary,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  const SizedBox(width: 7),
-                ],
+                ),
+                const SizedBox(width: 7),
                 Expanded(
                   child: Text(
                     bmcPowerText(s.powerState),
-                    textAlign: isCrisp ? TextAlign.start : TextAlign.end,
+                    textAlign: TextAlign.end,
                     style: TextStyle(fontSize: 11, color: scheme.outline),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -235,7 +217,7 @@ final class BmcCardBody extends ConsumerWidget {
             const SizedBox(height: 8),
             MiniProgressBar(
               value: ratio,
-              height: isCrisp ? 3 : 4,
+              height: 4,
               color: barColor,
             ),
           ],
@@ -243,53 +225,23 @@ final class BmcCardBody extends ConsumerWidget {
       );
     }
 
-    final showActionBar =
-        hasHealth ||
-        quick.isNotEmpty ||
-        hasOverflowIntents ||
-        showCrispModel;
+    final showActionBar = hasHealth || quick.isNotEmpty || hasOverflowIntents;
 
     if (showActionBar) {
-      if (style == StatusLayoutStyle.crisp) {
-        if (children.isNotEmpty) {
-          children.add(const SizedBox(height: 10));
-        }
-        children.add(
-          Divider(
-            height: Hairline.thickness,
-            thickness: Hairline.thickness,
-            color: Hairline.color(context),
-          ),
-        );
-        children.add(const SizedBox(height: 7));
-        children.add(
-          _buildCrispFooter(
-            context,
-            ref,
-            health: hasHealth ? health : null,
-            model: showCrispModel ? model : null,
-            quick: quick,
-            allIntents: allIntents,
-            hasOverflow: hasOverflowIntents,
-            canAct: canAct,
-          ),
-        );
-      } else {
-        if (children.isNotEmpty) {
-          children.add(const SizedBox(height: 9));
-        }
-        children.add(
-          _buildBentoActionBar(
-            context,
-            ref,
-            health: hasHealth ? health : null,
-            quick: quick,
-            allIntents: allIntents,
-            hasOverflow: hasOverflowIntents,
-            canAct: canAct,
-          ),
-        );
+      if (children.isNotEmpty) {
+        children.add(const SizedBox(height: 9));
       }
+      children.add(
+        _buildBentoActionBar(
+          context,
+          ref,
+          health: hasHealth ? health : null,
+          quick: quick,
+          allIntents: allIntents,
+          hasOverflow: hasOverflowIntents,
+          canAct: canAct,
+        ),
+      );
     }
 
     if (children.isEmpty) return const SizedBox.shrink();
@@ -477,141 +429,6 @@ final class BmcCardBody extends ConsumerWidget {
                 size: 13.5,
                 color: scheme.onSurfaceVariant,
               ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCrispFooter(
-    BuildContext context,
-    WidgetRef ref, {
-    required String? health,
-    required String? model,
-    required List<PowerIntent> quick,
-    required List<PowerIntent> allIntents,
-    required bool hasOverflow,
-    required bool canAct,
-  }) {
-    final scheme = Theme.of(context).colorScheme;
-    final actions = <Widget>[
-      for (final intent in quick)
-        _buildCrispPowerAction(context, ref, intent: intent, canAct: canAct),
-      if (hasOverflow)
-        _wrapActionSemantics(
-          label: libL10n.more,
-          canAct: canAct,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(5),
-            onTap: canAct
-                ? () => unawaited(
-                    _showAllPowerSheet(context, ref, allIntents),
-                  )
-                : null,
-            child: ExcludeSemantics(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-                child: Icon(
-                  Icons.more_horiz,
-                  size: 15,
-                  color: scheme.outline,
-                ),
-              ),
-            ),
-          ),
-        ),
-    ];
-
-    final hasMeta = health != null || model != null;
-    return Row(
-      children: [
-        if (hasMeta)
-          Flexible(
-            flex: actions.isEmpty ? 1 : 2,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (health != null) Flexible(child: _healthBadge(health)),
-                if (health != null && model != null) const SizedBox(width: 8),
-                if (model != null)
-                  Flexible(
-                    flex: 2,
-                    child: Text(
-                      model,
-                      style: TextStyle(fontSize: 11, color: scheme.outline),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        if (actions.isNotEmpty) ...[
-          if (hasMeta) const SizedBox(width: 8),
-          Expanded(
-            flex: 3,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: Wrap(
-                alignment: WrapAlignment.end,
-                spacing: 4,
-                runSpacing: 4,
-                children: actions,
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildCrispPowerAction(
-    BuildContext context,
-    WidgetRef ref, {
-    required PowerIntent intent,
-    required bool canAct,
-  }) {
-    final scheme = Theme.of(context).colorScheme;
-    final isPowerOn = intent == PowerIntent.on_;
-    final destructive = BmcPowerActions.isDestructive(intent);
-    final fg = isPowerOn
-        ? StatePalette.running
-        : destructive
-        ? StatePalette.failed
-        : scheme.onSurfaceVariant;
-    final label = bmcIntentText(intent);
-
-    return _wrapActionSemantics(
-      label: label,
-      canAct: canAct,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(5),
-        onTap: canAct
-            ? () => unawaited(_runPower(context, ref, intent))
-            : null,
-        child: ExcludeSemantics(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(BmcPowerActions.iconOf(intent), size: 13.5, color: fg),
-                const SizedBox(width: 3),
-                Flexible(
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 11,
-                      height: 1.1,
-                      fontWeight: FontWeight.w500,
-                      color: fg,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
             ),
           ),
         ),

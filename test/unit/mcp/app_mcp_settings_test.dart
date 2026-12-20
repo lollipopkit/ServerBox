@@ -101,17 +101,12 @@ void main() {
       expect(sortBy.write('unknown'), isFalse);
     });
 
-    test('validates locale, layout style, grid metric, motion, and editor themes', () {
+    test('validates locale, grid metric, motion, and editor themes', () {
       final locale = prefs[Stores.setting.locale.key]!;
       expect(locale.write(''), isTrue);
       expect(locale.write('en'), isTrue);
       expect(locale.read(), 'en');
       expect(locale.write('xx_INVALID'), isFalse);
-
-      final layout = prefs[Stores.setting.statusLayoutStyle.key]!;
-      expect(layout.write('bento'), isTrue);
-      expect(layout.write('crisp'), isTrue);
-      expect(layout.write('compact'), isFalse);
 
       final gridMetric = prefs[Stores.setting.serverGridMetric.key]!;
       expect(gridMetric.write('mem'), isTrue);

@@ -2718,15 +2718,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get densityGrid => 'Kisi';
 
   @override
-  String get statusLayoutStyle => 'Gaya tata letak';
-
-  @override
-  String get layoutStyleBento => 'Bento';
-
-  @override
-  String get layoutStyleCrisp => 'Crisp';
-
-  @override
   String get connect => 'Hubungkan';
 
   @override

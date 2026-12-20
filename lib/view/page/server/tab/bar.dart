@@ -512,7 +512,6 @@ extension _Bar on _ServerPageState {
       items,
       groups: groups,
       viewport: _heightCache.lastViewport ?? MediaQuery.sizeOf(context),
-      style: StatusLayoutPref.current,
       textScale: _textScale,
       folded: Stores.setting.collapseUIDefault.fetch(),
       unfolded: ServerCardExpanded.reader,

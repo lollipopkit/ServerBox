@@ -19,7 +19,6 @@ import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
-import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/page/server/chart.dart';
 import 'package:server_box/view/page/server/detail/detail_parts.dart';
 import 'package:server_box/view/page/server/detail/focus_parts.dart';
@@ -168,9 +167,7 @@ void main() {
   Future<void> pump(
     WidgetTester tester, {
     required Size size,
-    StatusLayoutStyle style = StatusLayoutStyle.bento,
   }) async {
-    StatusLayoutPref.put(style);
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -206,10 +203,10 @@ void main() {
     }
   }
 
-  testWidgets('follows layout style setting live between Bento and Crisp', (
+  testWidgets('renders detail telemetry layout with KPI strip and core bars', (
     tester,
   ) async {
-    await pump(tester, size: const Size(1200, 900), style: StatusLayoutStyle.bento);
+    await pump(tester, size: const Size(1200, 900));
 
     expect(tester.takeException(), isNull);
     expect(find.byType(DetailHostStrip), findsOneWidget);
@@ -217,7 +214,6 @@ void main() {
     expect(find.byType(ServerCpuCoreBars), findsOneWidget);
     expect(find.byType(DetailFocusBreakdownBar), findsOneWidget);
     expect(find.byType(DetailTopProcsTable), findsOneWidget);
-    expect(find.byType(CrispHeroTelemetryStrip), findsNothing);
     expect(find.text('3.62 GHz'), findsOneWidget);
     expect(find.textContaining('Load 14.28'), findsWidgets);
     expect(find.text('python3 -m vllm.entrypoints'), findsOneWidget);
@@ -229,103 +225,64 @@ void main() {
     expect(find.text('/mnt/models'), findsOneWidget);
     expect(find.text('eth0'), findsOneWidget);
     expect(find.textContaining('vllm-worker'), findsOneWidget);
-
-    // Switch to Crisp live via StatusLayoutPref.
-    StatusLayoutPref.put(StatusLayoutStyle.crisp);
-    for (var i = 0; i < 4; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-
-    expect(tester.takeException(), isNull);
-    expect(find.byType(CrispHeroTelemetryStrip), findsOneWidget);
-    expect(find.byType(CrispMetricList), findsOneWidget);
-    expect(find.byType(CrispSubsystemFilterBar), findsOneWidget);
-    expect(find.byType(ServerCpuCoreBars), findsOneWidget);
-
-    final chart = tester.widget<MetricChart>(find.byType(MetricChart).first);
-    expect(chart.spec.areaFill, isFalse);
-    expect(chart.spec.showEndDot, isTrue);
   });
 
-  testWidgets('Bento and Crisp both toggle between Focus and 2x2 matrix charts', (
+  testWidgets('toggles between Focus and 2x2 matrix charts', (
     tester,
   ) async {
-    for (final style in StatusLayoutStyle.values) {
-      await pump(tester, size: const Size(1200, 900), style: style);
+    await pump(tester, size: const Size(1200, 900));
 
-      expect(find.byType(DetailMatrixCharts), findsNothing);
-      await tester.tap(find.byIcon(Icons.grid_view_rounded));
-      await tester.pump(const Duration(milliseconds: 100));
-
-      expect(tester.takeException(), isNull);
-      expect(find.byType(DetailMatrixCharts), findsOneWidget);
-      expect(find.byType(MetricChart), findsNWidgets(4));
-
-      // Switch back to Focus via the single-chart toggle.
-      await tester.tap(find.byIcon(Icons.show_chart_rounded));
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(find.byType(DetailMatrixCharts), findsNothing);
-      expect(find.byType(MetricChart), findsOneWidget);
-
-      // Re-enter Matrix and verify tapping a tile returns to Focus.
-      await tester.tap(find.byIcon(Icons.grid_view_rounded));
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(find.byType(DetailMatrixCharts), findsOneWidget);
-      await tester.tap(find.byIcon(Icons.open_in_full_rounded).first);
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(find.byType(DetailMatrixCharts), findsNothing);
-    }
-  });
-
-  testWidgets('Crisp subsystem filter tabs filter subsystem cards cleanly', (
-    tester,
-  ) async {
-    await pump(tester, size: const Size(1200, 900), style: StatusLayoutStyle.crisp);
-
-    expect(find.text('/mnt/models'), findsOneWidget);
-    expect(find.text('eth0'), findsOneWidget);
-
-    final filterBar = find.byType(CrispSubsystemFilterBar);
-    await tester.tap(
-      find.descendant(of: filterBar, matching: find.text(libL10n.network)),
-    );
+    expect(find.byType(DetailMatrixCharts), findsNothing);
+    await tester.tap(find.byIcon(Icons.grid_view_rounded));
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(tester.takeException(), isNull);
-    expect(find.text('eth0'), findsOneWidget);
-    expect(find.text('/mnt/models'), findsNothing);
+    expect(find.byType(DetailMatrixCharts), findsOneWidget);
+    expect(find.byType(MetricChart), findsNWidgets(4));
+
+    // Switch back to Focus via the single-chart toggle.
+    await tester.tap(find.byIcon(Icons.show_chart_rounded));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(DetailMatrixCharts), findsNothing);
+    expect(find.byType(MetricChart), findsOneWidget);
+
+    // Re-enter Matrix and verify tapping a tile returns to Focus.
+    await tester.tap(find.byIcon(Icons.grid_view_rounded));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(DetailMatrixCharts), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.open_in_full_rounded).first);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(DetailMatrixCharts), findsNothing);
   });
 
   testWidgets(
-    'Bento and Crisp at 390px phone & 800px breakpoint with 1.5x text scale '
+    '390px phone & 800px breakpoint with 1.5x text scale '
     'and expanded core bars render without overflow',
     (tester) async {
       Stores.setting.textFactor.put(1.5);
       for (final size in const [Size(390, 844), Size(800, 900)]) {
-        for (final style in StatusLayoutStyle.values) {
-          await pump(tester, size: size, style: style);
-          expect(tester.takeException(), isNull);
+        await pump(tester, size: size);
+        expect(tester.takeException(), isNull);
 
-          // Core bars are rendered persistently; verify zero overflow.
-          expect(find.byType(ServerCpuCoreBars), findsOneWidget);
+        // Core bars are rendered persistently; verify zero overflow.
+        expect(find.byType(ServerCpuCoreBars), findsOneWidget);
 
-          // Toggle 2x2 Matrix mode and verify zero overflow. At 1.5x the
-          // toggle can sit past the end of its scrolling header row.
-          await tester.ensureVisible(find.byIcon(Icons.grid_view_rounded));
-          await tester.pump();
-          await tester.tap(find.byIcon(Icons.grid_view_rounded));
-          await tester.pump(const Duration(milliseconds: 200));
-          expect(tester.takeException(), isNull);
-          expect(find.byType(DetailMatrixCharts), findsOneWidget);
+        // Toggle 2x2 Matrix mode and verify zero overflow. At 1.5x the
+        // toggle can sit past the end of its scrolling header row.
+        await tester.ensureVisible(find.byIcon(Icons.grid_view_rounded));
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.grid_view_rounded));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(tester.takeException(), isNull);
+        expect(find.byType(DetailMatrixCharts), findsOneWidget);
 
-          // The next case pumps into the same page and its mode: back to
-          // Focus, so its own tap enters the matrix rather than missing.
-          await tester.ensureVisible(find.byIcon(Icons.show_chart_rounded));
-          await tester.pump();
-          await tester.tap(find.byIcon(Icons.show_chart_rounded));
-          await tester.pump(const Duration(milliseconds: 200));
-          expect(find.byType(DetailMatrixCharts), findsNothing);
-        }
+        // The next case pumps into the same page and its mode: back to
+        // Focus, so its own tap enters the matrix rather than missing.
+        await tester.ensureVisible(find.byIcon(Icons.show_chart_rounded));
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.show_chart_rounded));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.byType(DetailMatrixCharts), findsNothing);
       }
     },
   );
@@ -357,8 +314,7 @@ void main() {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      DetailHostStrip(srv: srv, style: StatusLayoutStyle.bento),
-                      DetailHostStrip(srv: srv, style: StatusLayoutStyle.crisp),
+                      DetailHostStrip(srv: srv),
                       ServerDetailInfoCard(
                         icon: Icons.info_outline,
                         title: 'Info',
@@ -376,7 +332,7 @@ void main() {
     addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
     await tester.pumpAndSettle();
 
-    expect(find.text('14ms'), findsNWidgets(2));
+    expect(find.text('14ms'), findsOneWidget);
     expect(
       find.descendant(
         of: find.byType(DetailHostStrip),

@@ -1,6 +1,5 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/page/server/chart.dart';
 import 'package:server_box/view/page/server/detail/detail_parts.dart';
 import 'package:server_box/view/page/server/detail/readout.dart';
@@ -10,7 +9,7 @@ import 'package:server_box/view/page/server/share_status/data.dart';
 ///
 /// [width] is fixed rather than the screen's, so the image is the same shape
 /// from a phone and from a desktop window. Visual styling follows the server
-/// detail page's [StatusLayoutStyle] (`bento` or `crisp`) and [DetailChartMode].
+/// detail page's [DetailChartMode].
 class StatusPosterCard extends StatelessWidget {
   const StatusPosterCard({
     super.key,
@@ -21,7 +20,6 @@ class StatusPosterCard extends StatelessWidget {
     required this.hideSystem,
     this.hideHost = false,
     required this.dot,
-    this.style = StatusLayoutStyle.bento,
     this.chartMode = DetailChartMode.matrix,
   });
 
@@ -37,10 +35,7 @@ class StatusPosterCard extends StatelessWidget {
   /// The server's state, as the list draws it.
   final Color dot;
 
-  final StatusLayoutStyle style;
   final DetailChartMode chartMode;
-
-  bool get _isCrisp => style == StatusLayoutStyle.crisp;
 
   static const _matrixOrder = [
     PosterSection.cpu,
@@ -94,9 +89,7 @@ class StatusPosterCard extends StatelessWidget {
 
     return Container(
       width: width,
-      padding: _isCrisp
-          ? const EdgeInsets.fromLTRB(16, 16, 16, 13)
-          : const EdgeInsets.all(15),
+      padding: const EdgeInsets.all(15),
       // Square: the image is the poster, and rounded corners would leave
       // transparent pixels around it.
       color: scheme.surface,
@@ -108,7 +101,7 @@ class StatusPosterCard extends StatelessWidget {
           children: [
             _head(scheme),
             if (useMatrix) ...[
-              if (!_isCrisp) const SizedBox(height: 9),
+              const SizedBox(height: 9),
               _matrixGrid(scheme, matrixEntries),
             ],
             ..._detailList(scheme, detailBlocks, hasAbove: useMatrix),
@@ -134,16 +127,7 @@ class StatusPosterCard extends StatelessWidget {
     final uptimeText = poster.uptime ?? poster.line;
 
     return Container(
-      padding: _isCrisp
-          ? const EdgeInsets.only(bottom: 11)
-          : const EdgeInsets.fromLTRB(2, 2, 2, 4),
-      decoration: _isCrisp
-          ? BoxDecoration(
-              border: Border(
-                bottom: BorderSide(color: scheme.onSurface, width: 1.5),
-              ),
-            )
-          : null,
+      padding: const EdgeInsets.fromLTRB(2, 2, 2, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 6,
@@ -173,15 +157,14 @@ class StatusPosterCard extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: scheme.primaryContainer,
-                  borderRadius: BorderRadius.circular(_isCrisp ? 4 : 999),
+                  borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
-                  _isCrisp ? range.toUpperCase() : range,
+                  range,
                   style: TextStyle(
-                    fontSize: _isCrisp ? 10 : 11,
+                    fontSize: 11,
                     fontWeight: FontWeight.w600,
                     fontFamily: 'monospace',
-                    letterSpacing: _isCrisp ? 0.5 : 0,
                     color: scheme.onPrimaryContainer,
                   ),
                 ),
@@ -195,13 +178,12 @@ class StatusPosterCard extends StatelessWidget {
             children: [
               if (!hideSystem && poster.system != null)
                 Text(poster.system!, style: subStyle),
-              if (showHost) _FactChip(text: poster.host!, crisp: _isCrisp, hairline: hairline),
-              if (showIp) _FactChip(text: poster.publicIp!, crisp: _isCrisp, hairline: hairline),
+              if (showHost) _FactChip(text: poster.host!, hairline: hairline),
+              if (showIp) _FactChip(text: poster.publicIp!, hairline: hairline),
               if (uptimeText != null && uptimeText.isNotEmpty)
                 Text(uptimeText, style: subStyle),
               _FactChip(
                 text: transportLabel,
-                crisp: _isCrisp,
                 hairline: hairline,
                 tone: transportTone,
               ),
@@ -217,61 +199,22 @@ class StatusPosterCard extends StatelessWidget {
     List<(PosterSection, PosterBlock)> entries,
   ) {
     final rows = <Widget>[];
-    final hairline = scheme.outlineVariant.withValues(alpha: 0.48);
     for (var i = 0; i < entries.length; i += 2) {
       final left = entries[i];
       final right = i + 1 < entries.length ? entries[i + 1] : null;
-      if (_isCrisp) {
-        rows.add(
-          Container(
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: hairline)),
-            ),
-            child: IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: Container(
-                      padding: right != null
-                          ? const EdgeInsets.fromLTRB(0, 10, 11, 10)
-                          : const EdgeInsets.symmetric(vertical: 10),
-                      decoration: right != null
-                          ? BoxDecoration(
-                              border: Border(right: BorderSide(color: hairline)),
-                            )
-                          : null,
-                      child: _MatrixTile(entry: left, crisp: true),
-                    ),
-                  ),
-                  if (right != null)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(11, 10, 0, 10),
-                        child: _MatrixTile(entry: right, crisp: true),
-                      ),
-                    ),
-                ],
-              ),
-            ),
+      if (rows.isNotEmpty) rows.add(const SizedBox(height: 7));
+      rows.add(
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 7,
+            children: [
+              Expanded(child: _MatrixTile(entry: left)),
+              if (right != null) Expanded(child: _MatrixTile(entry: right)),
+            ],
           ),
-        );
-      } else {
-        if (rows.isNotEmpty) rows.add(const SizedBox(height: 7));
-        rows.add(
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 7,
-              children: [
-                Expanded(child: _MatrixTile(entry: left, crisp: false)),
-                if (right != null)
-                  Expanded(child: _MatrixTile(entry: right, crisp: false)),
-              ],
-            ),
-          ),
-        );
-      }
+        ),
+      );
     }
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -290,27 +233,27 @@ class StatusPosterCard extends StatelessWidget {
     for (var i = 0; i < blocks.length; i++) {
       final entry = blocks[i];
       final next = i + 1 < blocks.length ? blocks[i + 1] : null;
-      if (!_isCrisp && entry.$1.half && next != null && next.$1.half) {
+      if (entry.$1.half && next != null && next.$1.half) {
         rows.add(
           IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 7,
               children: [
-                Expanded(child: _Section(entry, crisp: false)),
-                Expanded(child: _Section(next, crisp: false)),
+                Expanded(child: _Section(entry)),
+                Expanded(child: _Section(next)),
               ],
             ),
           ),
         );
         i++;
       } else {
-        rows.add(_Section(entry, crisp: _isCrisp));
+        rows.add(_Section(entry));
       }
     }
     return [
       for (final (i, row) in rows.indexed) ...[
-        if (!_isCrisp && (hasAbove || i > 0)) const SizedBox(height: 7),
+        if (hasAbove || i > 0) const SizedBox(height: 7),
         row,
       ],
     ];
@@ -323,13 +266,11 @@ class StatusPosterCard extends StatelessWidget {
       color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
     );
     return Padding(
-      padding: _isCrisp
-          ? const EdgeInsets.only(top: 10)
-          : const EdgeInsets.fromLTRB(2, 11, 2, 0),
+      padding: const EdgeInsets.fromLTRB(2, 11, 2, 0),
       child: Row(
         children: [
           ClipRRect(
-            borderRadius: BorderRadius.circular(_isCrisp ? 3 : 4),
+            borderRadius: BorderRadius.circular(4),
             child: Image.asset(
               'assets/app_icon.png',
               width: 16,
@@ -366,13 +307,11 @@ class StatusPosterCard extends StatelessWidget {
 class _FactChip extends StatelessWidget {
   const _FactChip({
     required this.text,
-    required this.crisp,
     required this.hairline,
     this.tone,
   });
 
   final String text;
-  final bool crisp;
   final Color hairline;
   final ReadoutVerdict? tone;
 
@@ -386,7 +325,7 @@ class _FactChip extends StatelessWidget {
         color: toneColor != null
             ? toneColor.withValues(alpha: 0.14)
             : scheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(crisp ? 4 : 6),
+        borderRadius: BorderRadius.circular(6),
         border: toneColor == null ? Border.all(color: hairline, width: 0.8) : null,
       ),
       child: Text(
@@ -405,10 +344,9 @@ class _FactChip extends StatelessWidget {
 }
 
 class _MatrixTile extends StatelessWidget {
-  const _MatrixTile({required this.entry, required this.crisp});
+  const _MatrixTile({required this.entry});
 
   final (PosterSection, PosterBlock) entry;
-  final bool crisp;
 
   @override
   Widget build(BuildContext context) {
@@ -433,7 +371,6 @@ class _MatrixTile extends StatelessWidget {
             binaryScale: b.sparkline!.binaryScale,
             height: 36,
             axis: 0,
-            areaFill: !crisp,
           )
         : null;
 
@@ -451,13 +388,12 @@ class _MatrixTile extends StatelessWidget {
             ),
             Expanded(
               child: Text(
-                crisp ? section.label.toUpperCase() : section.label,
+                section.label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: crisp ? 10 : 11,
-                  fontWeight: crisp ? FontWeight.w700 : FontWeight.w600,
-                  letterSpacing: crisp ? 0.6 : 0,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
                   color: scheme.onSurfaceVariant,
                 ),
               ),
@@ -467,7 +403,6 @@ class _MatrixTile extends StatelessWidget {
                 child: _VerdictPill(
                   text: v.text,
                   tone: v.tone,
-                  crisp: crisp,
                 ),
               ),
           ],
@@ -485,23 +420,21 @@ class _MatrixTile extends StatelessWidget {
           ),
         ),
         if (spark != null)
-          crisp
-              ? IgnorePointer(child: MetricChart(spark))
-              : Container(
-                  padding: const EdgeInsets.fromLTRB(6, 5, 6, 3),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerLowest,
-                    borderRadius: BorderRadius.circular(9),
-                    border: Border.all(
-                      color: scheme.outlineVariant.withValues(alpha: 0.35),
-                    ),
-                  ),
-                  child: IgnorePointer(child: MetricChart(spark)),
-                )
+          Container(
+            padding: const EdgeInsets.fromLTRB(6, 5, 6, 3),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.35),
+              ),
+            ),
+            child: IgnorePointer(child: MetricChart(spark)),
+          )
         else if (b.segments.isNotEmpty)
-          _SegmentedBar(segments: b.segments, crisp: crisp)
+          _SegmentedBar(segments: b.segments)
         else if (b.percent case final p?)
-          _Bar(p, color: accent, crisp: crisp),
+          _Bar(p, color: accent),
         if (sub.isNotEmpty)
           Text(
             sub,
@@ -516,8 +449,6 @@ class _MatrixTile extends StatelessWidget {
       ],
     );
 
-    if (crisp) return content;
-
     return Container(
       padding: const EdgeInsets.fromLTRB(11, 10, 11, 9),
       decoration: BoxDecoration(
@@ -531,10 +462,9 @@ class _MatrixTile extends StatelessWidget {
 }
 
 class _Section extends StatelessWidget {
-  const _Section(this.entry, {required this.crisp});
+  const _Section(this.entry);
 
   final (PosterSection, PosterBlock) entry;
-  final bool crisp;
 
   @override
   Widget build(BuildContext context) {
@@ -549,7 +479,6 @@ class _Section extends StatelessWidget {
       letterSpacing: -0.4,
       fontFeatures: [FontFeature.tabularFigures()],
     );
-    final hairline = scheme.outlineVariant.withValues(alpha: 0.48);
 
     final chartSpec = b.chart != null
         ? MetricChartSpec(
@@ -558,7 +487,6 @@ class _Section extends StatelessWidget {
             times: b.chart!.times,
             binaryScale: b.chart!.binaryScale,
             height: b.chart!.height,
-            areaFill: !crisp,
           )
         : null;
 
@@ -569,26 +497,17 @@ class _Section extends StatelessWidget {
         Row(
           spacing: 6,
           children: [
-            if (!crisp) Icon(section.icon, size: 15, color: accent),
+            Icon(section.icon, size: 15, color: accent),
             Expanded(
               child: Text(
-                crisp
-                    ? [section.label, ?b.title].join(' · ').toUpperCase()
-                    : [section.label, ?b.title].join(' · '),
+                [section.label, ?b.title].join(' · '),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: crisp
-                    ? TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.7,
-                        color: scheme.onSurfaceVariant,
-                      )
-                    : TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurfaceVariant,
-                      ),
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
             ),
             if (b.verdict case final v?)
@@ -596,7 +515,6 @@ class _Section extends StatelessWidget {
                 child: _VerdictPill(
                   text: v.text,
                   tone: v.tone,
-                  crisp: crisp,
                 ),
               )
             else if (b.aside case final aside?)
@@ -645,10 +563,10 @@ class _Section extends StatelessWidget {
         else if (b.note != null && b.percent == null && b.segments.isEmpty)
           Text(b.note!, style: sub),
         if (b.segments.isNotEmpty) ...[
-          _SegmentedBar(segments: b.segments, crisp: crisp),
+          _SegmentedBar(segments: b.segments),
           if (b.note case final note?) Text(note, style: sub),
         ] else if (b.percent case final p?) ...[
-          _Bar(p, color: accent, crisp: crisp),
+          _Bar(p, color: accent),
           if (b.note case final note?) Text(note, style: sub),
         ],
         for (final r in b.rows)
@@ -685,37 +603,24 @@ class _Section extends StatelessWidget {
                 _Bar(
                   p,
                   color: p >= 0.85 ? ReadoutVerdict.warn.color(scheme) : accent,
-                  crisp: crisp,
                 ),
             ],
           ),
         // A picture: a tooltip under the pointer would be saved with it.
         if (chartSpec != null)
-          crisp
-              ? IgnorePointer(child: MetricChart(chartSpec))
-              : Container(
-                  padding: const EdgeInsets.fromLTRB(6, 6, 6, 4),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerLowest,
-                    borderRadius: BorderRadius.circular(9),
-                    border: Border.all(
-                      color: scheme.outlineVariant.withValues(alpha: 0.35),
-                    ),
-                  ),
-                  child: IgnorePointer(child: MetricChart(chartSpec)),
-                ),
+          Container(
+            padding: const EdgeInsets.fromLTRB(6, 6, 6, 4),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.35),
+              ),
+            ),
+            child: IgnorePointer(child: MetricChart(chartSpec)),
+          ),
       ],
     );
-
-    if (crisp) {
-      return Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: hairline)),
-        ),
-        child: body,
-      );
-    }
 
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
@@ -733,12 +638,10 @@ class _VerdictPill extends StatelessWidget {
   const _VerdictPill({
     required this.text,
     required this.tone,
-    required this.crisp,
   });
 
   final String text;
   final ReadoutVerdict tone;
-  final bool crisp;
 
   @override
   Widget build(BuildContext context) {
@@ -747,7 +650,7 @@ class _VerdictPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(crisp ? 4 : 999),
+        borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         text,
@@ -764,17 +667,16 @@ class _VerdictPill extends StatelessWidget {
 }
 
 class _SegmentedBar extends StatelessWidget {
-  const _SegmentedBar({required this.segments, required this.crisp});
+  const _SegmentedBar({required this.segments});
 
   final List<PosterBarSegment> segments;
-  final bool crisp;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final height = crisp ? 3.5 : 5.5;
+    const height = 5.5;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(crisp ? 0 : 3),
+      borderRadius: BorderRadius.circular(3),
       child: SizedBox(
         height: height,
         child: LayoutBuilder(
@@ -806,20 +708,19 @@ class _SegmentedBar extends StatelessWidget {
 }
 
 class _Bar extends StatelessWidget {
-  const _Bar(this.value, {required this.color, required this.crisp});
+  const _Bar(this.value, {required this.color});
 
   final double value;
   final Color color;
-  final bool crisp;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(crisp ? 0 : 3),
+      borderRadius: BorderRadius.circular(3),
       child: LinearProgressIndicator(
         value: value.clamp(0.0, 1.0),
-        minHeight: crisp ? 3.5 : 5,
+        minHeight: 5,
         color: color,
         backgroundColor: scheme.surfaceContainerHighest,
       ),

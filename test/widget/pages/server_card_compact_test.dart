@@ -133,7 +133,7 @@ void main() {
     expect(ServerCardLine.compactUptime('custom-raw'), 'custom-raw');
   });
 
-  testWidgets('ServerCardLine renders wide bento and crisp rows with meters and subtitle', (
+  testWidgets('ServerCardLine renders wide row with meters and subtitle', (
     tester,
   ) async {
     final readings = makeReadings();
@@ -148,7 +148,6 @@ void main() {
         srv: srv,
         readings: readings,
         focus: readings.all.first,
-        style: StatusLayoutStyle.bento,
         rowPosition: RowCardPosition.middle,
         selected: true,
       ),
@@ -163,23 +162,6 @@ void main() {
     expect(find.text('12d'), findsOneWidget);
     expect(find.byType(ServerCardCheck), findsOneWidget);
     expect(find.byType(MiniProgressBar), findsNWidgets(3));
-
-    // Crisp wide layout adds MiniSparkline and metric labels
-    await pumpBox(
-      tester,
-      ServerCardLine(
-        srv: srv,
-        readings: readings,
-        focus: readings.all.first,
-        style: StatusLayoutStyle.crisp,
-        rowPosition: RowCardPosition.first,
-      ),
-      width: 780,
-    );
-
-    expect(find.byType(MiniSparkline), findsOneWidget);
-    expect(find.text('CPU'), findsOneWidget);
-    expect(find.text('55W'), findsOneWidget);
   });
 
   testWidgets('ServerCardLine switches to two-line narrow layout below breakpoint', (
@@ -294,13 +276,12 @@ void main() {
     expect(find.text(staleTime.toAgoStr()), findsOneWidget);
   });
 
-  testWidgets('ServerCardTile renders bento, crisp gridFocus, and collapsed states', (
+  testWidgets('ServerCardTile renders gridFocus and collapsed states', (
     tester,
   ) async {
     final readings = makeReadings();
     final srv = makeSrv();
 
-    // Bento with readings
     await pumpBox(
       tester,
       ServerCardTile(
@@ -308,7 +289,6 @@ void main() {
         readings: readings,
         focus: readings.all.first,
         gridFocus: ServerGridFocusKind.cpu,
-        style: StatusLayoutStyle.bento,
       ),
       width: 220,
     );
@@ -317,7 +297,6 @@ void main() {
     expect(find.byType(MiniSparkline), findsOneWidget);
     expect(find.byType(MiniProgressBar), findsNWidgets(3));
 
-    // Crisp with mem focus shows mem value and other sub-metrics
     await pumpBox(
       tester,
       ServerCardTile(
@@ -325,12 +304,10 @@ void main() {
         readings: readings,
         focus: readings.all.first,
         gridFocus: ServerGridFocusKind.mem,
-        style: StatusLayoutStyle.crisp,
       ),
       width: 220,
     );
     expect(find.text('64%'), findsOneWidget);
-    expect(find.textContaining('CPU 32%'), findsOneWidget);
 
     // Collapsed states (no readings)
     await pumpBox(

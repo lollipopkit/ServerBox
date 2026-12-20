@@ -164,11 +164,8 @@ extension on _ServerDetailPageState {
   Widget _buildRangeChips(
     ServerState srv, {
     required bool wide,
-    StatusLayoutStyle style = StatusLayoutStyle.bento,
   }) {
     final scheme = Theme.of(context).colorScheme;
-    final isCrisp = style == StatusLayoutStyle.crisp;
-    final hairline = scheme.outlineVariant.withValues(alpha: 0.48);
     final custom = _custom;
     final selected = _range;
     final inline = custom != null
@@ -180,20 +177,14 @@ extension on _ServerDetailPageState {
           ]
         : [selected];
 
-    final shape = isCrisp
-        ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))
-        : const StadiumBorder();
+    const shape = StadiumBorder();
 
     Widget chip(HistoryRange range) {
       final on = range == selected;
       final block = range.blockOn(srv);
       final enabled = block == null;
       final body = Material(
-        color: on
-            ? (isCrisp
-                  ? scheme.primary.withValues(alpha: 0.14)
-                  : scheme.secondaryContainer)
-            : Colors.transparent,
+        color: on ? scheme.secondaryContainer : Colors.transparent,
         shape: shape,
         child: InkWell(
           customBorder: shape,
@@ -207,9 +198,9 @@ extension on _ServerDetailPageState {
               range.label,
               style: TextStyle(
                 fontSize: 12,
-                fontWeight: on && isCrisp ? FontWeight.w600 : FontWeight.w400,
+                fontWeight: FontWeight.w400,
                 color: on
-                    ? (isCrisp ? scheme.primary : scheme.onSecondaryContainer)
+                    ? scheme.onSecondaryContainer
                     : enabled
                     ? UIs.textGrey.color
                     : scheme.outline,
@@ -231,9 +222,8 @@ extension on _ServerDetailPageState {
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: isCrisp ? Colors.transparent : scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(isCrisp ? 8 : 30),
-        border: isCrisp ? Border.all(color: hairline, width: 0.8) : null,
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(30),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -244,9 +234,7 @@ extension on _ServerDetailPageState {
           // beside it would say the chart is showing that instead.
           if (custom != null)
             Material(
-              color: isCrisp
-                  ? scheme.primary.withValues(alpha: 0.14)
-                  : scheme.secondaryContainer,
+              color: scheme.secondaryContainer,
               shape: shape,
               child: InkWell(
                 customBorder: shape,
@@ -262,9 +250,7 @@ extension on _ServerDetailPageState {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 12,
-                      color: isCrisp
-                          ? scheme.primary
-                          : scheme.onSecondaryContainer,
+                      color: scheme.onSecondaryContainer,
                     ),
                   ),
                 ),
@@ -286,9 +272,7 @@ extension on _ServerDetailPageState {
                     Icons.date_range,
                     size: 16,
                     color: custom != null
-                        ? (isCrisp
-                              ? scheme.primary
-                              : scheme.onSecondaryContainer)
+                        ? scheme.onSecondaryContainer
                         : UIs.textGrey.color,
                   ),
                 ),

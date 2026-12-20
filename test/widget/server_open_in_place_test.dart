@@ -26,7 +26,6 @@ import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/server/card/card.dart';
 import 'package:server_box/view/page/server/card/notices.dart';
 import 'package:server_box/view/page/server/card/overview.dart';
-import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/page/server/card/swap.dart';
 import 'package:server_box/view/page/server/chart.dart';
 import 'package:server_box/view/page/server/detail/detail_parts.dart';
@@ -590,14 +589,12 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  /// Verifies that both Bento and Crisp cards keep their resting grid geometry
-  /// intact during shared-element flight out and back without layout shifts.
+  /// Verifies that cards keep their resting grid geometry intact during
+  /// shared-element flight out and back without layout shifts.
   Future<void> flightPreservesCardGeometry(
     WidgetTester tester, {
-    required StatusLayoutStyle style,
     bool expanded = true,
   }) async {
-    StatusLayoutPref.put(style);
     addServers(expanded: expanded);
     await pump(tester, size: const Size(1200, 900));
     await answer(tester, everything: true);
@@ -635,26 +632,14 @@ void main() {
   }
 
   testWidgets(
-    'Bento card flies out and back cleanly without shifting grid geometry',
-    (tester) => flightPreservesCardGeometry(
-      tester,
-      style: StatusLayoutStyle.bento,
-    ),
-  );
-
-  testWidgets(
-    'Crisp card flies out and back cleanly without shifting grid geometry',
-    (tester) => flightPreservesCardGeometry(
-      tester,
-      style: StatusLayoutStyle.crisp,
-    ),
+    'card flies out and back cleanly without shifting grid geometry',
+    (tester) => flightPreservesCardGeometry(tester),
   );
 
   testWidgets(
     'folded card flies out and back cleanly without shifting grid geometry',
     (tester) => flightPreservesCardGeometry(
       tester,
-      style: StatusLayoutStyle.bento,
       expanded: false,
     ),
   );

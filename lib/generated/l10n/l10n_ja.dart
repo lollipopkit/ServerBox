@@ -2584,15 +2584,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get densityGrid => 'グリッド';
 
   @override
-  String get statusLayoutStyle => 'レイアウトスタイル';
-
-  @override
-  String get layoutStyleBento => 'Bento';
-
-  @override
-  String get layoutStyleCrisp => 'Crisp';
-
-  @override
   String get connect => '接続';
 
   @override

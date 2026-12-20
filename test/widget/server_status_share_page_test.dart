@@ -109,7 +109,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('desktop layout renders poster with app version, switches style and plain text', (
+  testWidgets('desktop layout renders poster with app version and plain text mode', (
     tester,
   ) async {
     await pumpSharePage(tester, size: const Size(1100, 820));
@@ -129,12 +129,9 @@ void main() {
     expect(summaryText, contains('edge-01.internal'));
     expect(summaryText, contains('8.8.8.8'));
 
-    // Switch back to Image mode, switch style to Crisp, and enable hideHostAndIp.
+    // Switch back to Image mode and enable hideHostAndIp.
     await tester.tap(find.text(libL10n.image));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(app_locale.l10n.layoutStyleCrisp));
-    await tester.pumpAndSettle();
-    expect(find.textContaining(app_locale.l10n.layoutStyleCrisp), findsWidgets);
 
     await tester.tap(find.text(app_locale.l10n.hideHostAndIp));
     await tester.pumpAndSettle();
@@ -157,11 +154,6 @@ void main() {
 
     expect(find.byType(StatusPosterCard), findsOneWidget);
     expect(find.text(StatusPoster.appVersion), findsOneWidget);
-
-    // Quick-toggle Bento -> Crisp from bottom dock.
-    await tester.tap(find.text(app_locale.l10n.layoutStyleBento));
-    await tester.pumpAndSettle();
-    expect(find.text(app_locale.l10n.layoutStyleCrisp), findsOneWidget);
 
     // Open customize sheet via privacy quick pill.
     await tester.tap(find.text(app_locale.l10n.privacy));

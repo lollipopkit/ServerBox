@@ -16,17 +16,15 @@ import 'package:server_box/view/page/bmc/common.dart';
 import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/widget/status/density.dart';
 import 'package:server_box/view/widget/status/element_flight.dart';
-import 'package:server_box/view/widget/status/metric_row.dart';
 import 'package:server_box/view/widget/status/shared_hero.dart';
 import 'package:server_box/view/widget/status/sizes.dart';
 import 'package:server_box/view/widget/status/status_shell.dart';
 
 /// Status-tab card for a standalone [BmcTarget], matching [ServerCard]'s three
-/// density modes (`cards`, `rows`, `grid`) across Bento and Crisp styles.
+/// density modes (`cards`, `rows`, `grid`).
 final class BmcCard extends ConsumerWidget {
   final BmcTarget target;
   final ServerListDensity density;
-  final StatusLayoutStyle? style;
   final RowCardPosition rowPosition;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
@@ -40,7 +38,6 @@ final class BmcCard extends ConsumerWidget {
     super.key,
     required this.target,
     required this.density,
-    this.style,
     this.rowPosition = RowCardPosition.single,
     required this.onTap,
     this.onLongPress,
@@ -53,22 +50,12 @@ final class BmcCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final layoutStyle = style ?? StatusLayoutPref.current;
     final summary = ref.watch(bmcSummaryProvider(target.id));
     final body = switch (density) {
-      ServerListDensity.rows => _buildRow(context, ref, summary, layoutStyle),
-      ServerListDensity.grid => _buildGridTile(
-        context,
-        ref,
-        summary,
-        layoutStyle,
-      ),
-      ServerListDensity.cards || ServerListDensity.auto => _buildCard(
-        context,
-        ref,
-        summary,
-        layoutStyle,
-      ),
+      ServerListDensity.rows => _buildRow(context, ref, summary),
+      ServerListDensity.grid => _buildGridTile(context, ref, summary),
+      ServerListDensity.cards ||
+      ServerListDensity.auto => _buildCard(context, ref, summary),
     };
     final accent = summary.failure != null
         ? (summary.needsCertReview ? StatePalette.warn : StatePalette.failed)
@@ -78,7 +65,6 @@ final class BmcCard extends ConsumerWidget {
         : null;
     return StatusDensityCard(
       density: density,
-      style: layoutStyle,
       rowPosition: rowPosition,
       highlighted: highlighted,
       leftAccentColor: accent,
@@ -136,18 +122,6 @@ final class BmcCard extends ConsumerWidget {
     final system = s.topology?.system;
     return system != null &&
         bmcPlan(system: system, intent: PowerIntent.on_) != null;
-  }
-
-  String? _headerRightText(BmcSummaryState s) {
-    if (s.failure != null) return null;
-    if (!s.hasData && s.isBusy) return libL10n.loadingEllipsis;
-    if (!s.hasData) return null;
-    if (s.watts != null) {
-      final model = s.topology?.system?.model?.trim();
-      if (model != null && model.isNotEmpty) return model;
-      return null;
-    }
-    return bmcPowerText(s.powerState);
   }
 
   /// The power state when the model took the subtitle and no wattage says it.
@@ -213,36 +187,20 @@ final class BmcCard extends ConsumerWidget {
     );
   }
 
-  static Widget buildMarkBadge(
-    BuildContext context, {
+  static Widget buildMark({
     required Color dotColor,
-    Color? cutoutBg,
-  }) => StatusMarkBadge(
-    icon: Icons.developer_board,
+    bool highlighted = false,
+  }) => StatusBentoMark(
+    icon: const Icon(Icons.developer_board, size: 16),
     dotColor: dotColor,
-    cutoutBg: cutoutBg,
+    highlighted: highlighted,
   );
 
-  Widget _buildMark(
-    BuildContext context,
-    BmcSummaryState s,
-    StatusLayoutStyle layoutStyle,
-  ) {
-    final scheme = Theme.of(context).colorScheme;
-    final dotColor = statusDotColor(s);
-    final mark = layoutStyle == StatusLayoutStyle.bento
-        ? StatusBentoMark(
-            icon: const Icon(Icons.developer_board, size: 16),
-            dotColor: dotColor,
-            highlighted: highlighted,
-          )
-        : buildMarkBadge(
-            context,
-            dotColor: dotColor,
-            cutoutBg: highlighted
-                ? scheme.secondaryContainer
-                : cardColorOf(context),
-          );
+  Widget _buildMark(BmcSummaryState s) {
+    final mark = buildMark(
+      dotColor: statusDotColor(s),
+      highlighted: highlighted,
+    );
     return IgnorePointer(
       ignoring: hideMark,
       child: Opacity(
@@ -264,19 +222,15 @@ final class BmcCard extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     BmcSummaryState s,
-    StatusLayoutStyle layoutStyle,
   ) {
     final scheme = Theme.of(context).colorScheme;
     return StatusCardShell(
       name: target.name,
       subtitle: _bentoSubtitle(s),
-      mark: _buildMark(context, s, layoutStyle),
+      mark: _buildMark(s),
       dotColor: statusDotColor(s),
-      style: layoutStyle,
       selected: selected,
-      rightText: layoutStyle == StatusLayoutStyle.crisp
-          ? _headerRightText(s)
-          : _bentoRightText(s),
+      rightText: _bentoRightText(s),
       rightStyle: TextStyle(
         fontSize: 11,
         height: 1.2,
@@ -286,11 +240,10 @@ final class BmcCard extends ConsumerWidget {
         fontFeatures: kTabularFigures,
       ),
       action: _buildAction(context, ref, s, allowPowerOn: false),
-      body: BmcCardBody.hasContent(s, style: layoutStyle)
+      body: BmcCardBody.hasContent(s)
           ? BmcCardBody(
               target: target,
               summary: s,
-              style: layoutStyle,
               highlighted: highlighted,
               selected: selected,
             )
@@ -302,7 +255,6 @@ final class BmcCard extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     BmcSummaryState s,
-    StatusLayoutStyle layoutStyle,
   ) {
     final scheme = Theme.of(context).colorScheme;
     final (rightWord, rightColor) = switch (s) {
@@ -325,17 +277,13 @@ final class BmcCard extends ConsumerWidget {
         color: scheme.onSurfaceVariant,
       ),
       dotColor: statusDotColor(s),
-      style: layoutStyle,
       rowPosition: rowPosition,
       selected: selected,
       rightWord: rightWord,
       rightColor: rightColor,
       middleBuilder: (_) => _buildRowMiddle(scheme, s),
       extraWideColumnsBuilder: (wide) {
-        final cols = ServerCardSizes.rowLayout(
-          wide,
-          isCrisp: layoutStyle == StatusLayoutStyle.crisp,
-        );
+        final cols = ServerCardSizes.rowLayout(wide);
         return [
           if (cols.showNet) ...[
             const SizedBox(width: 11),
@@ -508,7 +456,6 @@ final class BmcCard extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     BmcSummaryState s,
-    StatusLayoutStyle layoutStyle,
   ) {
     final healthAlert = BmcCardBody.hasHealthAlert(s);
     final healthColor =
@@ -559,7 +506,6 @@ final class BmcCard extends ConsumerWidget {
 
     final showPowerSub = s.hasData && s.watts != null && isOn;
     return StatusGridTileShell(
-      style: layoutStyle,
       selected: selected,
       compact: compact,
       action: compact ? _buildAction(context, ref, s) : null,
@@ -571,16 +517,12 @@ final class BmcCard extends ConsumerWidget {
       valueColor: valColor,
       valueCompact: compact,
       rightNote: showPowerSub ? bmcPowerText(s.powerState) : null,
-      bentoBottom: MiniProgressBar(
+      bottom: MiniProgressBar(
         value: fillFactor,
         height: 3.5,
         color: fillColor,
         stale: !isOn,
       ),
-      crispSubLeft: 'BMC',
-      crispSubRight: showPowerSub ? bmcPowerText(s.powerState) : '',
-      crispEdgeValue: hasFail ? 1.0 : fillFactor,
-      crispEdgeColor: hasFail ? StatePalette.failed : fillColor,
     );
   }
 

@@ -1,7 +1,6 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/widget/built_from.dart';
 
 /// What a card's chip says about the thing the card names.
@@ -59,7 +58,6 @@ class ServerDetailReadoutCard extends StatelessWidget {
     super.key,
     required this.icon,
     required this.title,
-    this.style = StatusLayoutStyle.bento,
     this.showIcon = false,
     this.meta,
     this.mark,
@@ -78,9 +76,8 @@ class ServerDetailReadoutCard extends StatelessWidget {
 
   final IconData icon;
   final String title;
-  final StatusLayoutStyle style;
 
-  /// Whether to render the leading [icon] in Bento mode.
+  /// Whether to render the leading [icon].
   final bool showIcon;
 
   /// Subtle right-aligned count/meta text on the header row (e.g. "3 mounts · 3 drives").
@@ -102,7 +99,7 @@ class ServerDetailReadoutCard extends StatelessWidget {
   final ({String value, String note})? headline;
 
   /// Optional column header rendered directly above [rows] when expanded,
-  /// excluded from [kReadoutCardRows] counting and Crisp row dividers.
+  /// excluded from [kReadoutCardRows] counting.
   final Widget? header;
 
   /// The detail, of which the first [kReadoutCardRows] are shown unless
@@ -148,8 +145,6 @@ class ServerDetailReadoutCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final verdict = this.verdict;
     final headline = this.headline;
-    final isCrisp = style == StatusLayoutStyle.crisp;
-    final hairline = scheme.outlineVariant.withValues(alpha: 0.48);
     final expandable = ServerDetailReadoutCard.expandable(
       onTap: onTap,
       header: header,
@@ -167,19 +162,12 @@ class ServerDetailReadoutCard extends StatelessWidget {
         onTap != null ||
         expandable;
     final head = Padding(
-      padding: isCrisp
-          ? EdgeInsets.fromLTRB(
-              4,
-              collapsedOnly ? 10 : 11,
-              4,
-              collapsedOnly ? 10 : (headline == null ? 9 : 7),
-            )
-          : EdgeInsets.fromLTRB(
-              16,
-              collapsedOnly ? 13 : 14,
-              14,
-              collapsedOnly ? 13 : (headline == null ? 10 : 8),
-            ),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        collapsedOnly ? 13 : 14,
+        14,
+        collapsedOnly ? 13 : (headline == null ? 10 : 8),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -187,7 +175,7 @@ class ServerDetailReadoutCard extends StatelessWidget {
             builder: (_, cons) => Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                if (!isCrisp && showIcon) ...[
+                if (showIcon) ...[
                   Icon(icon, size: 16, color: scheme.primary),
                   const SizedBox(width: 8),
                 ],
@@ -197,22 +185,14 @@ class ServerDetailReadoutCard extends StatelessWidget {
                     children: [
                       Flexible(
                         child: Text(
-                          isCrisp ? title.toUpperCase() : title,
+                          title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: isCrisp
-                              ? TextStyle(
-                                  fontSize: 11,
-                                  height: 1.2,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.7,
-                                  color: scheme.onSurface,
-                                )
-                              : const TextStyle(
-                                  fontSize: 13.5,
-                                  height: 1.2,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            height: 1.2,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                       if (mark case final mark?) ...[
@@ -262,19 +242,11 @@ class ServerDetailReadoutCard extends StatelessWidget {
                                       )
                                     : double.infinity,
                               ),
-                              child: _verdictChip(
-                                verdict,
-                                scheme,
-                                crisp: isCrisp,
-                              ),
+                              child: _verdictChip(verdict, scheme),
                             ),
                           ] else
                             Flexible(
-                              child: _verdictChip(
-                                verdict,
-                                scheme,
-                                crisp: isCrisp,
-                              ),
+                              child: _verdictChip(verdict, scheme),
                             ),
                         ],
                         if (onTap != null) ...[
@@ -316,10 +288,10 @@ class ServerDetailReadoutCard extends StatelessWidget {
                     headline.value,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: isCrisp ? 20 : 21,
-                      fontWeight: isCrisp ? FontWeight.w600 : FontWeight.w500,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                    style: const TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w500,
+                      fontFeatures: [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
@@ -351,7 +323,6 @@ class ServerDetailReadoutCard extends StatelessWidget {
         if (onTap != null || expandable)
           InkWell(
             onTap: onTap ?? onToggle,
-            borderRadius: isCrisp ? BorderRadius.circular(6) : null,
             child: head,
           )
         else
@@ -367,21 +338,12 @@ class ServerDetailReadoutCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     ?header,
-                    for (final (i, row) in shownRows.indexed) ...[
-                      if (isCrisp && i > 0)
-                        Divider(height: 1, thickness: 0.6, color: hairline),
-                      row,
-                    ],
+                    ...shownRows,
                     if (rows.length > kReadoutCardRows)
                       InkWell(
                         onTap: onFull,
                         child: Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            isCrisp ? 4 : 17,
-                            7,
-                            isCrisp ? 4 : 17,
-                            7,
-                          ),
+                          padding: const EdgeInsets.fromLTRB(17, 7, 17, 7),
                           child: Text(
                             full ? libL10n.fold : l10n.showAllFmt(rows.length),
                             style: TextStyle(
@@ -398,28 +360,11 @@ class ServerDetailReadoutCard extends StatelessWidget {
         ),
         if (footer.isNotEmpty)
           Padding(
-            padding: EdgeInsets.fromLTRB(
-              isCrisp ? 4 : 17,
-              7,
-              isCrisp ? 4 : 17,
-              isCrisp ? 10 : 13,
-            ),
+            padding: const EdgeInsets.fromLTRB(17, 7, 17, 13),
             child: Text(footer, style: UIs.text11Grey),
           ),
       ],
     );
-
-    if (isCrisp) {
-      return Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(color: hairline, width: 1),
-          ),
-        ),
-        child: content,
-      );
-    }
 
     return CardX(
       radius: BorderRadius.circular(14),
@@ -443,35 +388,9 @@ class ServerDetailReadoutCard extends StatelessWidget {
 
 Widget _verdictChip(
   ({String text, ReadoutVerdict tone}) verdict,
-  ColorScheme scheme, {
-  bool crisp = false,
-}) {
+  ColorScheme scheme,
+) {
   final color = verdict.tone.color(scheme);
-  if (crisp) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 6,
-          height: 6,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 5),
-        Flexible(
-          child: Text(
-            verdict.text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: color,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
   return Container(
     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
     decoration: BoxDecoration(
@@ -505,7 +424,6 @@ class ServerDetailReadoutRow extends StatelessWidget {
     this.sub,
     this.dot,
     this.onTap,
-    this.style = StatusLayoutStyle.bento,
   });
 
   final String k;
@@ -513,26 +431,24 @@ class ServerDetailReadoutRow extends StatelessWidget {
   final String? sub;
   final Color? dot;
   final VoidCallback? onTap;
-  final StatusLayoutStyle style;
 
   @override
   Widget build(BuildContext context) {
     final onTap = this.onTap;
     if (onTap != null) return _body(onTap);
     return BuiltFrom(
-      [k, v, sub, dot, style],
+      [k, v, sub, dot],
       builder: (_) => _body(null),
     );
   }
 
   Widget _body(VoidCallback? onTap) {
     final sub = this.sub;
-    final isCrisp = style == StatusLayoutStyle.crisp;
     final body = Padding(
       padding: EdgeInsets.fromLTRB(
-        isCrisp ? 4 : 17,
+        17,
         7,
-        isCrisp ? (onTap == null ? 4 : 2) : (onTap == null ? 17 : 9),
+        onTap == null ? 17 : 9,
         7,
       ),
       child: Row(

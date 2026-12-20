@@ -25,7 +25,7 @@ void main() {
     expect(find.byIcon(Icons.check_box_outline_blank), findsOneWidget);
   });
 
-  testWidgets('StatusDensityCard handles taps, long press, styles, and accent border', (
+  testWidgets('StatusDensityCard handles taps, long press, highlighted rows, and accent border', (
     tester,
   ) async {
     var tapped = 0;
@@ -35,7 +35,6 @@ void main() {
       wrap(
         StatusDensityCard(
           density: ServerListDensity.cards,
-          style: StatusLayoutStyle.bento,
           leftAccentColor: StatePalette.failed,
           onTap: () => tapped++,
           onLongPress: () => longPressed++,
@@ -52,23 +51,21 @@ void main() {
     expect(tapped, 1);
     expect(longPressed, 1);
 
-    // Crisp row highlighted
     await tester.pumpWidget(
       wrap(
         StatusDensityCard(
           density: ServerListDensity.rows,
-          style: StatusLayoutStyle.crisp,
           highlighted: true,
           rowPosition: RowCardPosition.middle,
           onTap: () => tapped++,
-          child: const Text('Crisp row'),
+          child: const Text('Highlighted row'),
         ),
       ),
     );
-    expect(find.text('Crisp row'), findsOneWidget);
+    expect(find.text('Highlighted row'), findsOneWidget);
   });
 
-  testWidgets('StatusMarkBadge and StatusBentoMark render status tones', (
+  testWidgets('StatusBentoMark renders status tones', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -76,7 +73,6 @@ void main() {
         const Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            StatusMarkBadge(icon: Icons.dns, dotColor: StatePalette.running),
             StatusBentoMark(icon: Icon(Icons.memory), dotColor: StatePalette.failed),
             StatusBentoMark(icon: Icon(Icons.warning), dotColor: StatePalette.warn),
             StatusBentoMark(icon: Icon(Icons.pause), dotColor: StatePalette.idle),
@@ -85,7 +81,6 @@ void main() {
       ),
     );
 
-    expect(find.byIcon(Icons.dns), findsOneWidget);
     expect(find.byIcon(Icons.memory), findsOneWidget);
     expect(find.byIcon(Icons.warning), findsOneWidget);
     expect(find.byIcon(Icons.pause), findsOneWidget);
@@ -126,7 +121,7 @@ void main() {
     expect(pressed, 1);
   });
 
-  testWidgets('StatusCardShell renders bento and crisp variants', (tester) async {
+  testWidgets('StatusCardShell renders card fields and selection state', (tester) async {
     await tester.pumpWidget(
       wrap(
         const StatusCardShell(
@@ -135,7 +130,6 @@ void main() {
           mark: Icon(Icons.dns),
           dotColor: StatePalette.running,
           action: Icon(Icons.more_vert),
-          style: StatusLayoutStyle.bento,
           selected: true,
           rightText: '99.9%',
           body: Text('Card body'),
@@ -148,36 +142,17 @@ void main() {
     expect(find.text('99.9%'), findsOneWidget);
     expect(find.text('Card body'), findsOneWidget);
     expect(find.byType(ServerCardCheck), findsOneWidget);
-
-    await tester.pumpWidget(
-      wrap(
-        const StatusCardShell(
-          name: 'node-2',
-          subtitle: 'hidden in crisp',
-          mark: Icon(Icons.dns),
-          dotColor: StatePalette.running,
-          action: Icon(Icons.more_vert),
-          style: StatusLayoutStyle.crisp,
-          rightText: 'UP',
-        ),
-      ),
-    );
-
-    expect(find.text('node-2'), findsOneWidget);
-    expect(find.text('hidden in crisp'), findsNothing);
-    expect(find.text('UP'), findsOneWidget);
   });
 
   testWidgets('StatusRowShell switches between narrow and wide layouts', (
     tester,
   ) async {
-    Widget buildRow(double width, StatusLayoutStyle style) => wrap(
+    Widget buildRow(double width) => wrap(
       StatusRowShell(
         name: 'edge-1',
         subtitle: 'eu-west',
         leadingIcon: const Icon(Icons.cloud, size: 14),
         dotColor: StatePalette.running,
-        style: style,
         rowPosition: RowCardPosition.middle,
         middleBuilder: (_) => const Text('middle-metrics'),
         extraWideColumnsBuilder: (_) => const [Text('extra-col')],
@@ -191,32 +166,25 @@ void main() {
 
     // Narrow (< rowNarrowBreakpoint)
     await tester.pumpWidget(
-      buildRow(ServerCardSizes.rowNarrowBreakpoint - 40, StatusLayoutStyle.bento),
+      buildRow(ServerCardSizes.rowNarrowBreakpoint - 40),
     );
     expect(find.text('edge-1'), findsOneWidget);
     expect(find.text('narrow-bottom'), findsOneWidget);
     expect(find.text('extra-col'), findsNothing);
     expect(find.text('42ms'), findsOneWidget);
 
-    // Wide bento
+    // Wide
     await tester.pumpWidget(
-      buildRow(ServerCardSizes.rowNarrowBreakpoint + 120, StatusLayoutStyle.bento),
+      buildRow(ServerCardSizes.rowNarrowBreakpoint + 120),
     );
     expect(find.text('edge-1'), findsOneWidget);
     expect(find.text('eu-west'), findsOneWidget);
     expect(find.text('middle-metrics'), findsOneWidget);
     expect(find.text('extra-col'), findsOneWidget);
     expect(find.byIcon(Icons.cloud), findsOneWidget);
-
-    // Wide crisp hides subtitle and leadingIcon
-    await tester.pumpWidget(
-      buildRow(ServerCardSizes.rowNarrowBreakpoint + 120, StatusLayoutStyle.crisp),
-    );
-    expect(find.text('eu-west'), findsNothing);
-    expect(find.byIcon(Icons.cloud), findsNothing);
   });
 
-  testWidgets('StatusGridTileShell renders compact, crisp, and bento layouts', (
+  testWidgets('StatusGridTileShell renders compact and full layouts', (
     tester,
   ) async {
     // Compact
@@ -229,8 +197,7 @@ void main() {
           title: StatusGridTileShell.defaultTitle('compact-host'),
           valueText: '12%',
           action: const Icon(Icons.refresh, size: 14),
-          bentoBottom: const SizedBox.shrink(),
-          crispEdgeColor: StatePalette.running,
+          bottom: const SizedBox.shrink(),
         ),
         width: 220,
       ),
@@ -239,41 +206,16 @@ void main() {
     expect(find.text('12%'), findsOneWidget);
     expect(find.byIcon(Icons.refresh), findsOneWidget);
 
-    // Crisp
+    // Full
     await tester.pumpWidget(
       wrap(
         StatusGridTileShell(
-          style: StatusLayoutStyle.crisp,
-          dotColor: StatePalette.running,
-          title: StatusGridTileShell.defaultTitle('crisp-host'),
-          valueText: '99.5%',
-          bentoBottom: const SizedBox.shrink(),
-          crispSubLeft: '24h',
-          crispSubRight: '18ms',
-          crispEdgeValue: 0.75,
-          crispEdgeColor: StatePalette.running,
-        ),
-        width: 220,
-      ),
-    );
-    expect(find.text('crisp-host'), findsOneWidget);
-    expect(find.text('99.5%'), findsOneWidget);
-    expect(find.text('24h'), findsOneWidget);
-    expect(find.text('18ms'), findsOneWidget);
-    expect(find.byType(FractionallySizedBox), findsOneWidget);
-
-    // Bento
-    await tester.pumpWidget(
-      wrap(
-        StatusGridTileShell(
-          style: StatusLayoutStyle.bento,
           dotColor: StatePalette.running,
           title: StatusGridTileShell.defaultTitle('bento-host'),
           tagText: 'PROD',
           valueText: '64%',
           rightNote: '4C',
-          bentoBottom: const Text('bottom-bar'),
-          crispEdgeColor: StatePalette.running,
+          bottom: const Text('bottom-bar'),
         ),
         width: 220,
       ),

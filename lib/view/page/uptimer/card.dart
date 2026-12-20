@@ -11,16 +11,14 @@ import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/page/uptimer/common.dart';
 import 'package:server_box/view/widget/status/density.dart';
 import 'package:server_box/view/widget/status/element_flight.dart';
-import 'package:server_box/view/widget/status/metric_row.dart';
 import 'package:server_box/view/widget/status/sizes.dart';
 import 'package:server_box/view/widget/status/status_shell.dart';
 
 /// Status-tab card for an Uptimer monitor, matching [ServerCard] and [BmcCard]
-/// across all three density modes (`cards`, `rows`, `grid`) and both styles.
+/// across all three density modes (`cards`, `rows`, `grid`).
 final class UptimerCard extends ConsumerWidget {
   final UptimerMonitorCard monitor;
   final ServerListDensity density;
-  final StatusLayoutStyle? style;
   final RowCardPosition rowPosition;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
@@ -34,7 +32,6 @@ final class UptimerCard extends ConsumerWidget {
     super.key,
     required this.monitor,
     required this.density,
-    this.style,
     this.rowPosition = RowCardPosition.single,
     required this.onTap,
     this.onLongPress,
@@ -60,7 +57,6 @@ final class UptimerCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final layoutStyle = style ?? StatusLayoutPref.current;
     final busy = ref.watch(
       uptimerProvider.select(
         (s) => s.busyIds.contains(monitor.id) || s.isLoading,
@@ -74,25 +70,14 @@ final class UptimerCard extends ConsumerWidget {
     );
 
     final body = switch (density) {
-      ServerListDensity.rows => _buildRow(
-        context,
-        ref,
-        busy: busy,
-        layoutStyle: layoutStyle,
-      ),
-      ServerListDensity.grid => _buildGridTile(
-        context,
-        ref,
-        busy: busy,
-        layoutStyle: layoutStyle,
-      ),
+      ServerListDensity.rows => _buildRow(context, ref, busy: busy),
+      ServerListDensity.grid => _buildGridTile(context, ref, busy: busy),
       ServerListDensity.cards || ServerListDensity.auto => _buildCard(
         context,
         ref,
         busy: busy,
         incidents: incidents,
         maintenance: maintenance,
-        layoutStyle: layoutStyle,
       ),
     };
     final accent = switch (monitor.status) {
@@ -103,7 +88,6 @@ final class UptimerCard extends ConsumerWidget {
     };
     return StatusDensityCard(
       density: density,
-      style: layoutStyle,
       rowPosition: rowPosition,
       highlighted: highlighted,
       leftAccentColor: accent,
@@ -115,14 +99,6 @@ final class UptimerCard extends ConsumerWidget {
 
   Color get _dotColor => uptimerStatusColor(monitor.status);
 
-  String _headerRightText() {
-    if (monitor.status == UptimerMonitorStatus.up &&
-        monitor.uptime30d.uptimePct != null) {
-      return formatUptimePct(monitor.uptime30d.uptimePct);
-    }
-    return uptimerStatusText(monitor.status);
-  }
-
   Color _headerRightColor(ColorScheme scheme) => switch (monitor.status) {
     UptimerMonitorStatus.down => StatePalette.failed,
     UptimerMonitorStatus.maintenance => StatePalette.warn,
@@ -130,21 +106,11 @@ final class UptimerCard extends ConsumerWidget {
     UptimerMonitorStatus.up => scheme.onSurfaceVariant,
   };
 
-  Widget _buildMark(BuildContext context, StatusLayoutStyle layoutStyle) {
-    final scheme = Theme.of(context).colorScheme;
-    if (layoutStyle == StatusLayoutStyle.bento) {
-      return StatusBentoMark(
-        icon: Icon(uptimerTypeIcon(monitor.type), size: 16),
-        dotColor: _dotColor,
-        highlighted: highlighted,
-      );
-    }
-    return StatusMarkBadge(
-      icon: uptimerTypeIcon(monitor.type),
-      dotColor: _dotColor,
-      cutoutBg: highlighted ? scheme.secondaryContainer : cardColorOf(context),
-    );
-  }
+  Widget _buildMark() => StatusBentoMark(
+    icon: Icon(uptimerTypeIcon(monitor.type), size: 16),
+    dotColor: _dotColor,
+    highlighted: highlighted,
+  );
 
   Widget _buildAction(
     BuildContext context,
@@ -197,7 +163,6 @@ final class UptimerCard extends ConsumerWidget {
     required bool busy,
     required List<UptimerIncident> incidents,
     required List<UptimerMaintenanceWindow> maintenance,
-    required StatusLayoutStyle layoutStyle,
   }) {
     final scheme = Theme.of(context).colorScheme;
     final metaLeft = _metaLeftText();
@@ -211,156 +176,88 @@ final class UptimerCard extends ConsumerWidget {
         ? scheme.onSecondaryContainer.withValues(alpha: 0.09)
         : scheme.surfaceContainer;
 
-    final body = layoutStyle == StatusLayoutStyle.crisp
-        ? Column(
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
+          decoration: BoxDecoration(
+            color: wellBg,
+            borderRadius: kStatusCompactRadius,
+          ),
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
               Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        pctText,
-                        style: TextStyle(
-                          fontSize: 22,
-                          height: 1,
-                          fontWeight: FontWeight.w600,
-                          color: isDown ? StatePalette.failed : null,
-                          fontFeatures: kTabularFigures,
-                        ),
+                  Flexible(
+                    flex: 0,
+                    child: Text(
+                      pctText,
+                      style: TextStyle(
+                        fontSize: 20,
+                        height: 1,
+                        fontWeight: FontWeight.w600,
+                        color: isDown ? StatePalette.failed : null,
+                        fontFeatures: kTabularFigures,
                       ),
-                      if (metaRight != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          metaRight,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: scheme.outline,
-                            fontFeatures: kTabularFigures,
-                          ),
-                        ),
-                      ],
-                    ],
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                  const SizedBox(width: 13),
-                  Expanded(child: _buildStrip(ServerListDensity.cards)),
-                ],
-              ),
-              if (alertBanner != null) ...[
-                const SizedBox(height: 8),
-                alertBanner,
-              ] else ...[
-                const SizedBox(height: 8),
-                Divider(
-                  height: Hairline.thickness,
-                  thickness: Hairline.thickness,
-                  color: Hairline.color(context),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  metaLeft,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: scheme.outline,
-                    fontFeatures: kTabularFigures,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ],
-          )
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
-                decoration: BoxDecoration(
-                  color: wellBg,
-                  borderRadius: kStatusCompactRadius,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
-                      children: [
-                        Flexible(
-                          flex: 0,
-                          child: Text(
-                            pctText,
+                  if (monitor.uptime30d.uptimePct != null) ...[
+                    const SizedBox(width: 7),
+                    Text(
+                      uptimerStatusText(monitor.status),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: _dotColor,
+                      ),
+                      maxLines: 1,
+                    ),
+                  ],
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: metaRight == null
+                        ? const SizedBox.shrink()
+                        : Text(
+                            metaRight,
+                            textAlign: TextAlign.end,
                             style: TextStyle(
-                              fontSize: 20,
-                              height: 1,
-                              fontWeight: FontWeight.w600,
-                              color: isDown ? StatePalette.failed : null,
+                              fontSize: 11,
+                              color: scheme.outline,
                               fontFeatures: kTabularFigures,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                        ),
-                        if (monitor.uptime30d.uptimePct != null) ...[
-                          const SizedBox(width: 7),
-                          Text(
-                            uptimerStatusText(monitor.status),
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: _dotColor,
-                            ),
-                            maxLines: 1,
-                          ),
-                        ],
-                        const SizedBox(width: 7),
-                        Expanded(
-                          child: metaRight == null
-                              ? const SizedBox.shrink()
-                              : Text(
-                                  metaRight,
-                                  textAlign: TextAlign.end,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: scheme.outline,
-                                    fontFeatures: kTabularFigures,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    _buildStrip(ServerListDensity.cards),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              if (alertBanner != null) ...[
-                const SizedBox(height: 7),
-                alertBanner,
-              ],
+              const SizedBox(height: 8),
+              _buildStrip(ServerListDensity.cards),
             ],
-          );
+          ),
+        ),
+        if (alertBanner != null) ...[
+          const SizedBox(height: 7),
+          alertBanner,
+        ],
+      ],
+    );
 
     return StatusCardShell(
       name: monitor.name,
       subtitle: metaLeft,
       subtitleColor: isDown ? StatePalette.failed : null,
-      mark: _buildMark(context, layoutStyle),
+      mark: _buildMark(),
       dotColor: _dotColor,
-      style: layoutStyle,
       selected: selected,
-      // Bento's well already carries the percentage and the state.
-      rightText: layoutStyle == StatusLayoutStyle.crisp
-          ? _headerRightText()
-          : null,
       rightMaxWidthFraction: 0.42,
       rightStyle: TextStyle(
         fontSize: 11,
@@ -436,7 +333,6 @@ final class UptimerCard extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref, {
     required bool busy,
-    required StatusLayoutStyle layoutStyle,
   }) {
     final scheme = Theme.of(context).colorScheme;
     final uptimeStr = monitor.uptime30d.uptimePct != null
@@ -455,7 +351,6 @@ final class UptimerCard extends ConsumerWidget {
         color: scheme.onSurfaceVariant,
       ),
       dotColor: _dotColor,
-      style: layoutStyle,
       rowPosition: rowPosition,
       selected: selected,
       rightWord: uptimerStatusText(monitor.status),
@@ -483,10 +378,7 @@ final class UptimerCard extends ConsumerWidget {
         ],
       ),
       extraWideColumnsBuilder: (wide) {
-        final cols = ServerCardSizes.rowLayout(
-          wide,
-          isCrisp: layoutStyle == StatusLayoutStyle.crisp,
-        );
+        final cols = ServerCardSizes.rowLayout(wide);
         return [
           if (cols.showNet) ...[
             const SizedBox(width: 11),
@@ -516,7 +408,6 @@ final class UptimerCard extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref, {
     required bool busy,
-    required StatusLayoutStyle layoutStyle,
   }) {
     final isDown = monitor.status == UptimerMonitorStatus.down;
     final isMaint = monitor.status == UptimerMonitorStatus.maintenance;
@@ -538,7 +429,6 @@ final class UptimerCard extends ConsumerWidget {
     final history = isUp || pct == null ? null : formatUptimePct(pct);
 
     return StatusGridTileShell(
-      style: layoutStyle,
       selected: selected,
       compact: collapsed,
       action: collapsed ? _buildAction(context, ref, busy: busy) : null,
@@ -558,19 +448,7 @@ final class UptimerCard extends ConsumerWidget {
           : null,
       valueCompact: !isUp || pct == null,
       rightNote: latency ?? history,
-      bentoBottom: _buildStrip(ServerListDensity.grid),
-      crispSubLeft: monitor.type.shortLabel,
-      crispSubLeading: monitor.heartbeats.isEmpty
-          ? null
-          : Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: _buildStrip(ServerListDensity.grid),
-            ),
-      crispSubRight: latency ?? history ?? '',
-      crispEdgeValue: isDown
-          ? 1.0
-          : ((monitor.uptime30d.uptimePct ?? 0) / 100).clamp(0.0, 1.0),
-      crispEdgeColor: _dotColor,
+      bottom: _buildStrip(ServerListDensity.grid),
     );
   }
 }

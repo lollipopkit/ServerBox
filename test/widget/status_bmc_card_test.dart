@@ -21,7 +21,6 @@ import 'package:server_box/view/page/bmc/common.dart';
 import 'package:server_box/view/page/bmc/detail.dart';
 import 'package:server_box/view/page/bmc/edit.dart';
 import 'package:server_box/view/page/server/card/card.dart';
-import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/page/server/tab/tab.dart';
 import 'package:server_box/view/widget/status/density.dart';
 
@@ -565,7 +564,6 @@ void main() {
 
     final semanticsHandle = tester.ensureSemantics();
     try {
-      for (final style in StatusLayoutStyle.values) {
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
@@ -582,7 +580,6 @@ void main() {
                   child: BmcCard(
                     target: target,
                     density: ServerListDensity.cards,
-                    style: style,
                     onTap: () {},
                   ),
                 ),
@@ -593,28 +590,26 @@ void main() {
       );
       await settle(tester);
 
-      expect(tester.takeException(), isNull, reason: style.name);
+      expect(tester.takeException(), isNull);
       final restartNode = tester.getSemantics(
         find.bySemanticsLabel(l10nEn.restart),
       );
       expect(
         restartNode.getSemanticsData().hasAction(ui.SemanticsAction.tap),
         isTrue,
-        reason: '${style.name} restart action must remain tappable via semantics',
+        reason: 'restart action must remain tappable via semantics',
       );
       // Destructive ForceOff stays tucked behind the overflow sheet, not inline.
       expect(find.bySemanticsLabel(l10nEn.bmcForceOff), findsNothing);
 
-      if (style == StatusLayoutStyle.crisp) {
-        await tester.tap(find.bySemanticsLabel(libL10n.more));
-        await settle(tester);
-        await tester.tap(find.text(l10nEn.bmcForceOff));
-        await settle(tester);
-        expect(sentIntent, isNull);
-        await tester.tap(find.text(libL10n.ok));
-        await settle(tester);
-        expect(sentIntent, PowerIntent.forceOff);
-      }
+      await tester.tap(find.bySemanticsLabel(libL10n.more));
+      await settle(tester);
+      await tester.tap(find.text(l10nEn.bmcForceOff));
+      await settle(tester);
+      expect(sentIntent, isNull);
+      await tester.tap(find.text(libL10n.ok));
+      await settle(tester);
+      expect(sentIntent, PowerIntent.forceOff);
 
       // Multi-select hides interactive button semantics on card power controls.
       await tester.pumpWidget(
@@ -628,7 +623,6 @@ void main() {
                 child: BmcCard(
                   target: target,
                   density: ServerListDensity.cards,
-                  style: style,
                   selected: true,
                   onTap: () {},
                 ),
@@ -641,7 +635,6 @@ void main() {
       expect(find.bySemanticsLabel(l10nEn.restart), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
-    }
     } finally {
       semanticsHandle.dispose();
     }

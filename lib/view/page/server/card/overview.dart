@@ -25,8 +25,8 @@ const _kRecentWindow = Duration(hours: 24);
 /// How many of them it draws.
 const _kRecentCount = 3;
 
-/// Width below which Bento and Crisp overviews wrap metrics onto a second row
-/// so CPU, Memory, and Disk remain visible on phones without crowding.
+/// Width below which overviews wrap metrics onto a second row so CPU, Memory,
+/// and Disk remain visible on phones without crowding.
 const _kCompactOverviewWidth = 560.0;
 
 /// Width from which the alert/event pill displays text alongside its dot.
@@ -39,12 +39,10 @@ class ServerOverview extends ConsumerStatefulWidget {
     super.key,
     required this.ids,
     this.open = false,
-    this.style,
   });
 
   final List<String> ids;
   final bool open;
-  final StatusLayoutStyle? style;
 
   @override
   ConsumerState<ServerOverview> createState() => _ServerOverviewState();
@@ -135,7 +133,6 @@ class _ServerOverviewState extends ConsumerState<ServerOverview> {
     if (widget.ids.isEmpty) return const SizedBox.shrink();
     ref.listen(serversProvider, (_, _) => _redactedErrorCache.clear());
 
-    final style = widget.style ?? StatusLayoutPref.current;
     final totals = _read(ref);
     final events = Stores.connectionStats.recent(
       limit: _kRecentCount,
@@ -161,10 +158,7 @@ class _ServerOverviewState extends ConsumerState<ServerOverview> {
     ];
 
     return RepaintBoundary(
-      child: switch (style) {
-        StatusLayoutStyle.bento => _buildBento(context, totals, eventRows),
-        StatusLayoutStyle.crisp => _buildCrisp(context, totals, eventRows),
-      },
+      child: _buildBento(context, totals, eventRows),
     );
   }
 
@@ -418,229 +412,6 @@ class _ServerOverviewState extends ConsumerState<ServerOverview> {
         borderRadius: BorderRadius.circular(30),
         onTap: _toggleExpanded,
         child: inner,
-      ),
-    );
-  }
-
-  Widget _buildCrisp(
-    BuildContext context,
-    _Totals totals,
-    List<_Said> eventRows,
-  ) {
-    final scheme = Theme.of(context).colorScheme;
-    final said = _said(totals, eventRows);
-    final allUp = totals.up == totals.count;
-
-    return AnimatedSize(
-      duration: context.motion(Durations.medium2),
-      curve: Curves.fastEaseInToSlowEaseOut,
-      alignment: Alignment.topCenter,
-      child: LayoutBuilder(
-        builder: (context, cons) {
-          final narrow = cons.maxWidth < _kCompactOverviewWidth;
-          final showEventText = cons.maxWidth >= _kShowEventTextWidth;
-          final overInDrawer = totals.over != null;
-          final hasEvents = eventRows.isNotEmpty || overInDrawer;
-
-          final statRow = Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _Dot(allUp ? StatePalette.running : StatePalette.warn),
-              const SizedBox(width: 7),
-              Text(
-                '${totals.up}/${totals.count}',
-                style: const TextStyle(
-                  fontSize: 16,
-                  height: 1,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: kTabularFigures,
-                ),
-              ),
-              const SizedBox(width: 5),
-              Text(
-                l10n.online,
-                style: TextStyle(fontSize: 11, color: scheme.outline),
-              ),
-            ],
-          );
-
-          final sharesRow = Wrap(
-            spacing: narrow ? 13 : 17,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              for (final one in totals.shares)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Text(
-                      ReadingFmt.pct(one.pct),
-                      style: TextStyle(
-                        fontSize: 15,
-                        height: 1,
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: kTabularFigures,
-                        color: one.over ? StatePalette.warn : null,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      one.short,
-                      style: TextStyle(
-                        fontSize: 10,
-                        height: 1,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.outline,
-                      ),
-                    ),
-                  ],
-                ),
-            ],
-          );
-
-          final eventControl = said == null
-              ? null
-              : Semantics(
-                  button: hasEvents,
-                  expanded: hasEvents ? _expanded : null,
-                  label: libL10n.more,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(7),
-                    onTap: hasEvents ? _toggleExpanded : null,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 4,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (said.resolved)
-                            const Icon(
-                              Icons.check_circle_outline,
-                              size: 13,
-                              color: StatePalette.running,
-                            )
-                          else
-                            _Dot(said.color),
-                          if (showEventText || narrow) ...[
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  maxWidth: narrow ? 200 : 240,
-                                ),
-                                child: Text(
-                                  said.resolved
-                                      ? '${said.name} · ${l10n.resolved}'
-                                      : '${said.name} · ${said.text}',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color:
-                                        said.resolved ||
-                                            said.color == StatePalette.running
-                                        ? scheme.onSurfaceVariant
-                                        : said.color,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ),
-                          ],
-                          if (hasEvents) ...[
-                            const SizedBox(width: 3),
-                            AnimatedRotation(
-                              turns: _expanded ? 0.5 : 0,
-                              duration: context.motion(Durations.short4),
-                              child: const Icon(
-                                Icons.expand_more,
-                                size: 16,
-                                color: Colors.grey,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                padding: const EdgeInsets.fromLTRB(3, 4, 3, 10),
-                decoration: BoxDecoration(
-                  border: Border(
-                    bottom: BorderSide(color: Hairline.color(context)),
-                  ),
-                ),
-                child: narrow
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            children: [
-                              statRow,
-                              if (eventControl != null) ...[
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Align(
-                                    alignment: Alignment.centerRight,
-                                    child: eventControl,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          sharesRow,
-                        ],
-                      )
-                    : Row(
-                        children: [
-                          statRow,
-                          Container(
-                            width: Hairline.thickness,
-                            height: 15,
-                            margin: const EdgeInsets.symmetric(horizontal: 15),
-                            color: Hairline.color(context),
-                          ),
-                          sharesRow,
-                          if (eventControl != null) ...[
-                            const SizedBox(width: 11),
-                            Expanded(
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: eventControl,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-              ),
-              if (_expanded && hasEvents)
-                Padding(
-                  padding: const EdgeInsets.only(top: 7),
-                  child: CardX(
-                    margin: EdgeInsets.zero,
-                    clipBehavior: Clip.antiAlias,
-                    child: _eventsList(
-                      context,
-                      totals: totals,
-                      eventRows: eventRows,
-                      includeOverRow: overInDrawer,
-                    ),
-                  ),
-                ),
-            ],
-          );
-        },
       ),
     );
   }

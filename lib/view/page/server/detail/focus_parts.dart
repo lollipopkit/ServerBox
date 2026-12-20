@@ -7,10 +7,8 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/server/block_device.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/status/disk.dart';
-import 'package:server_box/data/provider/server/metric.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/res/chart_palette.dart';
-import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/page/server/detail/metric_model.dart';
 import 'package:server_box/view/widget/status/detail_transition.dart';
 
@@ -298,7 +296,6 @@ class ServerDetailDeviceButton extends StatelessWidget {
 /// pointer hit-testing, and tests.
 final class CpuCoreGridLayout {
   const CpuCoreGridLayout({
-    required this.style,
     required this.maxWidth,
     required this.cols,
     required this.rows,
@@ -309,13 +306,10 @@ final class CpuCoreGridLayout {
     required this.cellWidth,
     required this.cellHeight,
     required this.gap,
-    required this.leftOffset,
-    required this.topOffset,
     required this.totalHeight,
     required this.textDirection,
   });
 
-  final StatusLayoutStyle style;
   final double maxWidth;
   final int cols;
   final int rows;
@@ -326,8 +320,6 @@ final class CpuCoreGridLayout {
   final double cellWidth;
   final double cellHeight;
   final double gap;
-  final double leftOffset;
-  final double topOffset;
   final double totalHeight;
   final TextDirection textDirection;
 
@@ -339,35 +331,35 @@ final class CpuCoreGridLayout {
     final visualCol =
         textDirection == TextDirection.rtl ? cols - 1 - logicalCol : logicalCol;
     return Rect.fromLTWH(
-      leftOffset + visualCol * (cellWidth + gap),
-      topOffset + row * (cellHeight + gap),
+      visualCol * (cellWidth + gap),
+      row * (cellHeight + gap),
       cellWidth,
       cellHeight,
     );
   }
 
   /// Vertical offset of [row] within the full grid.
-  double rowTop(int row) => topOffset + row * (cellHeight + gap);
+  double rowTop(int row) => row * (cellHeight + gap);
 
   int? hitTest(Offset position) {
     if (visibleCount <= 0 || cols <= 0 || rows <= 0) return null;
     if (!position.dx.isFinite || !position.dy.isFinite) return null;
-    if (position.dx < leftOffset ||
+    if (position.dx < 0 ||
         position.dx >= maxWidth ||
-        position.dy < topOffset ||
+        position.dy < 0 ||
         position.dy >= totalHeight) {
       return null;
     }
     final strideX = cellWidth + gap;
     final strideY = cellHeight + gap;
     if (strideX <= 0 || strideY <= 0) return null;
-    final visualCol = ((position.dx - leftOffset) / strideX).floor();
-    final row = ((position.dy - topOffset) / strideY).floor();
+    final visualCol = (position.dx / strideX).floor();
+    final row = (position.dy / strideY).floor();
     if (visualCol < 0 || visualCol >= cols || row < 0 || row >= rows) {
       return null;
     }
-    final inCellX = (position.dx - leftOffset) - visualCol * strideX;
-    final inCellY = (position.dy - topOffset) - row * strideY;
+    final inCellX = position.dx - visualCol * strideX;
+    final inCellY = position.dy - row * strideY;
     if (inCellX > cellWidth || inCellY > cellHeight) return null;
     final logicalCol =
         textDirection == TextDirection.rtl ? cols - 1 - visualCol : visualCol;
@@ -378,7 +370,6 @@ final class CpuCoreGridLayout {
   @override
   bool operator ==(Object other) =>
       other is CpuCoreGridLayout &&
-      other.style == style &&
       other.maxWidth == maxWidth &&
       other.cols == cols &&
       other.rows == rows &&
@@ -389,14 +380,11 @@ final class CpuCoreGridLayout {
       other.cellWidth == cellWidth &&
       other.cellHeight == cellHeight &&
       other.gap == gap &&
-      other.leftOffset == leftOffset &&
-      other.topOffset == topOffset &&
       other.totalHeight == totalHeight &&
       other.textDirection == textDirection;
 
   @override
   int get hashCode => Object.hash(
-    style,
     maxWidth,
     cols,
     rows,
@@ -407,8 +395,6 @@ final class CpuCoreGridLayout {
     cellWidth,
     cellHeight,
     gap,
-    leftOffset,
-    topOffset,
     totalHeight,
     textDirection,
   );
@@ -427,7 +413,6 @@ class ServerCpuCoreBars extends StatefulWidget {
   const ServerCpuCoreBars({
     super.key,
     required this.cores,
-    this.style = StatusLayoutStyle.bento,
     this.expanded,
     this.onToggleExpand,
     this.collapsedRows = defaultVisibleRows,
@@ -437,8 +422,6 @@ class ServerCpuCoreBars extends StatefulWidget {
   /// Each thread's name and its busy share, 0-100, in the machine's order:
   /// a core that stays full is found by staying in its place.
   final List<({String id, double? used})> cores;
-
-  final StatusLayoutStyle style;
 
   /// Whether every thread is shown when the grid exceeds [collapsedRows].
   /// When null, collapse state is kept locally on this widget.
@@ -464,7 +447,6 @@ class ServerCpuCoreBars extends StatefulWidget {
 
   static const _rowsPerChunk = 8;
   static const _gap = 5.0;
-  static const _hairlineWidth = 0.8;
 
   static Object? _cachedMetricsKey;
   static ({double minWidth, double height})? _cachedCellMetrics;
@@ -473,7 +455,6 @@ class ServerCpuCoreBars extends StatefulWidget {
   static CpuCoreGridLayout computeLayout({
     required double maxWidth,
     required int coreCount,
-    required StatusLayoutStyle style,
     required bool expanded,
     required TextScaler textScaler,
     required TextDirection textDirection,
@@ -483,7 +464,6 @@ class ServerCpuCoreBars extends StatefulWidget {
     final safeCollapsedRows = math.max(1, collapsedRows);
     if (maxWidth.isFinite && maxWidth <= 0) {
       return CpuCoreGridLayout(
-        style: style,
         maxWidth: 0,
         cols: 0,
         rows: 0,
@@ -493,9 +473,7 @@ class ServerCpuCoreBars extends StatefulWidget {
         totalCount: math.max(0, coreCount),
         cellWidth: 0,
         cellHeight: 0,
-        gap: style == StatusLayoutStyle.crisp ? 0.0 : _gap,
-        leftOffset: 0,
-        topOffset: 0,
+        gap: _gap,
         totalHeight: 0,
         textDirection: textDirection,
       );
@@ -503,20 +481,14 @@ class ServerCpuCoreBars extends StatefulWidget {
 
     final safeWidth = maxWidth.isFinite ? maxWidth : minWidth;
     final safeCount = coreCount <= 0 ? 0 : coreCount;
-    final isCrisp = style == StatusLayoutStyle.crisp;
-    final gap = isCrisp ? 0.0 : _gap;
-    final leftOffset = isCrisp ? _hairlineWidth : 0.0;
-    final topOffset = isCrisp ? _hairlineWidth : 0.0;
-    final contentWidth = math.max(0.0, safeWidth - leftOffset);
     final metrics = _cellMetricsFor(
-      style: style,
       textScaler: textScaler,
       textDirection: textDirection,
       baseTextStyle: baseTextStyle,
     );
     final cols = math.max(
       1,
-      ((contentWidth + gap) / (metrics.minWidth + gap)).floor(),
+      ((safeWidth + _gap) / (metrics.minWidth + _gap)).floor(),
     );
     final totalRows = safeCount == 0 ? 0 : (safeCount + cols - 1) ~/ cols;
     final collapsed = !expanded && totalRows > safeCollapsedRows;
@@ -524,14 +496,13 @@ class ServerCpuCoreBars extends StatefulWidget {
     final visibleCount = collapsed
         ? math.min(safeCount, cols * safeCollapsedRows)
         : safeCount;
-    final cellWidth = math.max(0.0, (contentWidth - gap * (cols - 1)) / cols);
+    final cellWidth = math.max(0.0, (safeWidth - _gap * (cols - 1)) / cols);
     final cellHeight = metrics.height;
     final totalHeight = rows == 0
         ? 0.0
-        : topOffset + rows * cellHeight + math.max(0, rows - 1) * gap;
+        : rows * cellHeight + math.max(0, rows - 1) * _gap;
 
     return CpuCoreGridLayout(
-      style: style,
       maxWidth: safeWidth,
       cols: cols,
       rows: rows,
@@ -541,97 +512,54 @@ class ServerCpuCoreBars extends StatefulWidget {
       totalCount: safeCount,
       cellWidth: cellWidth,
       cellHeight: cellHeight,
-      gap: gap,
-      leftOffset: leftOffset,
-      topOffset: topOffset,
+      gap: _gap,
       totalHeight: totalHeight,
       textDirection: textDirection,
     );
   }
 
   static ({double minWidth, double height}) _cellMetricsFor({
-    required StatusLayoutStyle style,
     required TextScaler textScaler,
     required TextDirection textDirection,
     required TextStyle baseTextStyle,
   }) {
-    final key = (style, textScaler, textDirection, baseTextStyle);
+    final key = (textScaler, textDirection, baseTextStyle);
     if (_cachedMetricsKey == key && _cachedCellMetrics != null) {
       return _cachedCellMetrics!;
     }
     final scale = textScaler.scale(14) / 14;
-    final ({double minWidth, double height}) metrics;
-    if (style == StatusLayoutStyle.crisp) {
-      final idSize = _measureText(
-        'C99',
-        baseTextStyle.copyWith(
-          fontSize: 9,
-          height: 1.1,
-          fontFeatures: kTabularFigures,
-        ),
-        textScaler,
-        textDirection,
-      );
-      final valSize = _measureText(
-        '100%',
-        baseTextStyle.copyWith(
-          fontSize: 10,
-          height: 1.1,
-          fontWeight: FontWeight.w600,
-          fontFeatures: kTabularFigures,
-        ),
-        textScaler,
-        textDirection,
-      );
-      final height =
-          (5.0 +
-                  math.max(idSize.height, valSize.height) +
-                  4.0 +
-                  2.0 +
-                  5.0 +
-                  _hairlineWidth)
-              .ceilToDouble();
-      final fittedMinW =
-          (idSize.width + 2.0 + valSize.width + 10.0 + _hairlineWidth)
-              .ceilToDouble();
-      metrics = (
-        minWidth: math.max(math.max(56.0, 56.0 * scale), fittedMinW),
-        height: height,
-      );
-    } else {
-      final idSize = _measureText(
-        'C999',
-        baseTextStyle.copyWith(
-          fontSize: 9.5,
-          height: 1.15,
-          fontFeatures: kTabularFigures,
-        ),
-        textScaler,
-        textDirection,
-      );
-      final valSize = _measureText(
-        '100%',
-        baseTextStyle.copyWith(
-          fontSize: 11,
-          height: 1.15,
-          fontWeight: FontWeight.w700,
-          fontFeatures: kTabularFigures,
-        ),
-        textScaler,
-        textDirection,
-      );
-      final height = (6.0 + idSize.height + 2.0 + valSize.height + 6.0)
-          .ceilToDouble();
-      final fittedMinW = (math.max(idSize.width, valSize.width) + 8.0)
-          .ceilToDouble();
-      metrics = (
-        minWidth: math.max(
-          math.max(minWidth, minWidth * math.min(scale, 1.35)),
-          fittedMinW,
-        ),
-        height: height,
-      );
-    }
+    final idSize = _measureText(
+      'C999',
+      baseTextStyle.copyWith(
+        fontSize: 9.5,
+        height: 1.15,
+        fontFeatures: kTabularFigures,
+      ),
+      textScaler,
+      textDirection,
+    );
+    final valSize = _measureText(
+      '100%',
+      baseTextStyle.copyWith(
+        fontSize: 11,
+        height: 1.15,
+        fontWeight: FontWeight.w700,
+        fontFeatures: kTabularFigures,
+      ),
+      textScaler,
+      textDirection,
+    );
+    final height = (6.0 + idSize.height + 2.0 + valSize.height + 6.0)
+        .ceilToDouble();
+    final fittedMinW = (math.max(idSize.width, valSize.width) + 8.0)
+        .ceilToDouble();
+    final metrics = (
+      minWidth: math.max(
+        math.max(minWidth, minWidth * math.min(scale, 1.35)),
+        fittedMinW,
+      ),
+      height: height,
+    );
     _cachedMetricsKey = key;
     _cachedCellMetrics = metrics;
     return metrics;
@@ -720,7 +648,6 @@ class _ServerCpuCoreBarsState extends State<ServerCpuCoreBars> {
     final active = _activeIndex;
     final invalidated =
         widget.expanded != oldWidget.expanded ||
-        widget.style != oldWidget.style ||
         (active != null && active >= widget.cores.length);
     if (invalidated && (active != null || _overlayCtrl.isShowing)) {
       _activeIndex = null;
@@ -966,7 +893,6 @@ class _ServerCpuCoreBarsState extends State<ServerCpuCoreBars> {
         final layout = ServerCpuCoreBars.computeLayout(
           maxWidth: box.maxWidth,
           coreCount: widget.cores.length,
-          style: widget.style,
           expanded: expanded,
           textScaler: textScaler,
           textDirection: textDirection,
@@ -1007,9 +933,7 @@ class _ServerCpuCoreBarsState extends State<ServerCpuCoreBars> {
             startRow + ServerCpuCoreBars._rowsPerChunk,
           );
           final chunkRows = endRow - startRow;
-          final chunkTopOffset = startRow == 0 ? layout.topOffset : 0.0;
           final chunkHeight =
-              chunkTopOffset +
               chunkRows * layout.cellHeight +
               math.max(0, chunkRows - 1) * layout.gap;
           chunks.add(
@@ -1215,12 +1139,7 @@ final class _ServerCpuCoreBarsPainter extends CustomPainter {
       return;
     }
 
-    final track = scheme.onSurface.withValues(alpha: 0.08);
-    final hairline = scheme.outlineVariant.withValues(alpha: 0.45);
-    final isCrisp = layout.style == StatusLayoutStyle.crisp;
-
     textCache.syncSignature((
-      layout.style,
       textScaler,
       layout.textDirection,
       baseTextStyle,
@@ -1230,11 +1149,7 @@ final class _ServerCpuCoreBarsPainter extends CustomPainter {
       (layout.cellWidth * 2).round(),
     ), coreCount: layout.visibleCount);
 
-    if (isCrisp) {
-      _paintCrisp(canvas, track, hairline);
-    } else {
-      _paintBento(canvas);
-    }
+    _paintBento(canvas);
   }
 
   void _paintBento(Canvas canvas) {
@@ -1317,163 +1232,6 @@ final class _ServerCpuCoreBarsPainter extends CustomPainter {
             startY + idTp.height + 2.0,
           ),
         );
-      }
-    }
-  }
-
-  void _paintCrisp(Canvas canvas, Color track, Color hairline) {
-    final originY = _chunkOriginY;
-    const hw = ServerCpuCoreBars._hairlineWidth;
-    final linePaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = hw
-      ..color = hairline;
-    final trackPaint = Paint()
-      ..style = PaintingStyle.fill
-      ..color = track;
-    final fillPaint = Paint()..style = PaintingStyle.fill;
-    final activeBorderPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2
-      ..color = scheme.primary;
-
-    final idStyle = baseTextStyle.copyWith(
-      fontSize: 9,
-      height: 1.1,
-      color: scheme.outline,
-      fontFeatures: kTabularFigures,
-    );
-    final valBaseStyle = baseTextStyle.copyWith(
-      fontSize: 10,
-      height: 1.1,
-      fontWeight: FontWeight.w600,
-      fontFeatures: kTabularFigures,
-    );
-    final isRtl = layout.textDirection == TextDirection.rtl;
-    final innerW = math.max(0.0, layout.cellWidth - 10.0 - hw);
-
-    for (var row = startRow; row < endRow; row++) {
-      final rowStart = row * layout.cols;
-      final rowEnd = math.min(rowStart + layout.cols, layout.visibleCount);
-      for (var i = rowStart; i < rowEnd; i++) {
-        final core = cores[i];
-        final logicalCol = i % layout.cols;
-        final visualCol = isRtl ? layout.cols - 1 - logicalCol : logicalCol;
-        final rect = layout.cellRect(i).shift(Offset(0, -originY));
-        final valid = ServerCpuCoreBars._finitePct(core.used);
-        final v = valid ?? 0.0;
-
-        // Top hairline on the first row; left hairline on the leftmost cell of
-        // each row (including a partial last row in RTL).
-        if (row == 0) {
-          final topLeft = visualCol == 0 ? rect.left - hw : rect.left;
-          canvas.drawLine(
-            Offset(topLeft, hw / 2),
-            Offset(rect.right, hw / 2),
-            linePaint,
-          );
-        }
-        final isLeftmostCell =
-            visualCol == 0 || (isRtl && i == rowEnd - 1);
-        if (isLeftmostCell) {
-          final leftX = rect.left - hw / 2;
-          canvas.drawLine(
-            Offset(leftX, row == 0 ? 0.0 : rect.top),
-            Offset(leftX, rect.bottom),
-            linePaint,
-          );
-        }
-
-        // Right and bottom hairlines per cell.
-        final rightX = rect.right - hw / 2;
-        final bottomY = rect.bottom - hw / 2;
-        canvas.drawLine(
-          Offset(rightX, rect.top),
-          Offset(rightX, rect.bottom),
-          linePaint,
-        );
-        canvas.drawLine(
-          Offset(rect.left, bottomY),
-          Offset(rect.right, bottomY),
-          linePaint,
-        );
-
-        if (activeIndex == i) {
-          canvas.drawRect(rect.deflate(1.0), activeBorderPaint);
-        }
-
-        if (innerW <= 0) continue;
-
-        final valText = valid == null ? '--' : '${v.round()}%';
-        final valTp = textCache.obtainVal(
-          valText: valText,
-          color: ServerCpuCoreBars._toneOf(valid, scheme, accent),
-          style: valBaseStyle,
-          maxWidth: innerW,
-          textScaler: textScaler,
-          textDirection: layout.textDirection,
-        );
-        final idMaxW = math.max(0.0, innerW - valTp.width - 2.0);
-        final idTp = idMaxW > 0
-            ? textCache.obtainId(
-                shortId: ServerCpuCoreBars._shortCoreId(core.id),
-                style: idStyle,
-                maxWidth: idMaxW,
-                textScaler: textScaler,
-                textDirection: layout.textDirection,
-              )
-            : null;
-
-        final topRowH = math.max(idTp?.height ?? 0.0, valTp.height);
-        final textTop = rect.top + 5.0;
-        final innerLeft = rect.left + 5.0;
-        final innerRight = rect.right - 5.0 - hw;
-        if (isRtl) {
-          valTp.paint(
-            canvas,
-            Offset(innerLeft, textTop + (topRowH - valTp.height) / 2),
-          );
-          if (idTp != null) {
-            idTp.paint(
-              canvas,
-              Offset(
-                innerRight - idTp.width,
-                textTop + (topRowH - idTp.height) / 2,
-              ),
-            );
-          }
-        } else {
-          if (idTp != null) {
-            idTp.paint(
-              canvas,
-              Offset(innerLeft, textTop + (topRowH - idTp.height) / 2),
-            );
-          }
-          valTp.paint(
-            canvas,
-            Offset(
-              innerRight - valTp.width,
-              textTop + (topRowH - valTp.height) / 2,
-            ),
-          );
-        }
-
-        final barTop = textTop + topRowH + 4.0;
-        final barWidth = math.max(0.0, innerRight - innerLeft);
-        final trackRect = Rect.fromLTWH(innerLeft, barTop, barWidth, 2.0);
-        canvas.drawRect(trackRect, trackPaint);
-
-        final fillW = barWidth * (v / 100.0);
-        if (fillW > 0) {
-          fillPaint.color = v >= kServerAlertPercent
-              ? StatePalette.warn
-              : accent;
-          final fillLeft = isRtl ? innerRight - fillW : innerLeft;
-          canvas.drawRect(
-            Rect.fromLTWH(fillLeft, barTop, fillW, 2.0),
-            fillPaint,
-          );
-        }
       }
     }
   }

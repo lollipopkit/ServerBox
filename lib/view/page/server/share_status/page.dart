@@ -17,7 +17,6 @@ import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/data/res/chart_series.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/page/server/detail/detail_parts.dart';
 import 'package:server_box/view/page/server/detail/metric_model.dart';
 import 'package:server_box/view/page/server/share_status/data.dart';
@@ -60,7 +59,6 @@ const _imageWidth = 2160.0;
 final class _ShareStatusState {
   const _ShareStatusState({
     required this.shown,
-    required this.style,
     this.previewMode = _PreviewMode.poster,
     this.chartMode = DetailChartMode.matrix,
     this.posterTheme = ThemeMode.system,
@@ -75,7 +73,6 @@ final class _ShareStatusState {
 
   final Set<PosterSection> shown;
   final _PreviewMode previewMode;
-  final StatusLayoutStyle style;
   final DetailChartMode chartMode;
   final ThemeMode posterTheme;
   final HistoryRange range;
@@ -89,7 +86,6 @@ final class _ShareStatusState {
   _ShareStatusState copyWith({
     Set<PosterSection>? shown,
     _PreviewMode? previewMode,
-    StatusLayoutStyle? style,
     DetailChartMode? chartMode,
     ThemeMode? posterTheme,
     HistoryRange? range,
@@ -102,7 +98,6 @@ final class _ShareStatusState {
   }) => _ShareStatusState(
     shown: shown ?? this.shown,
     previewMode: previewMode ?? this.previewMode,
-    style: style ?? this.style,
     chartMode: chartMode ?? this.chartMode,
     posterTheme: posterTheme ?? this.posterTheme,
     range: range ?? this.range,
@@ -138,21 +133,10 @@ final class _ShareStatusNotifier extends Notifier<_ShareStatusState> {
   _ShareStatusState build() {
     final defaultShown = PosterSection.values.toSet()
       ..removeAll(PosterSection.offByDefault);
-    return _ShareStatusState(
-      shown: defaultShown,
-      style: ref.read(statusLayoutStyleProvider),
-    );
+    return _ShareStatusState(shown: defaultShown);
   }
 
   void setPreviewMode(_PreviewMode v) => state = state.copyWith(previewMode: v);
-
-  void setStyle(StatusLayoutStyle v) => state = state.copyWith(style: v);
-
-  void toggleStyle() => state = state.copyWith(
-    style: state.style == StatusLayoutStyle.bento
-        ? StatusLayoutStyle.crisp
-        : StatusLayoutStyle.bento,
-  );
 
   void setChartMode(DetailChartMode v) => state = state.copyWith(chartMode: v);
 
@@ -431,7 +415,6 @@ final class _State extends ConsumerState<ServerStatusSharePage> {
                     hideSystem: s.hideSystem,
                     hideHost: s.hideHost,
                     dot: serverStateDot(srv),
-                    style: s.style,
                     chartMode: s.chartMode,
                   ),
                 ),
@@ -503,7 +486,7 @@ final class _State extends ConsumerState<ServerStatusSharePage> {
       runSpacing: 5,
       alignment: WrapAlignment.center,
       children: [
-        pill('${s.style.label} · $modeLabel'),
+        pill(modeLabel),
         pill('PNG · ${_imageWidth.toInt()}px'),
       ],
     );
@@ -635,12 +618,6 @@ final class _State extends ConsumerState<ServerStatusSharePage> {
                 child: Row(
                   spacing: 7,
                   children: [
-                    quickPill(
-                      label: s.style.label,
-                      icon: s.style.icon,
-                      active: true,
-                      onTap: _notifier.toggleStyle,
-                    ),
                     quickPill(
                       label: s.chartMode == DetailChartMode.matrix
                           ? '2×2'
@@ -788,22 +765,6 @@ final class _State extends ConsumerState<ServerStatusSharePage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 7,
         children: [
-          SegmentedTabs<StatusLayoutStyle>(
-            expand: true,
-            trackColor: scheme.surfaceContainerHighest,
-            segments: [
-              SegmentedTab(
-                value: StatusLayoutStyle.bento,
-                label: StatusLayoutStyle.bento.label,
-              ),
-              SegmentedTab(
-                value: StatusLayoutStyle.crisp,
-                label: StatusLayoutStyle.crisp.label,
-              ),
-            ],
-            selected: s.style,
-            onSelected: _notifier.setStyle,
-          ),
           SegmentedTabs<DetailChartMode>(
             expand: true,
             trackColor: scheme.surfaceContainerHighest,

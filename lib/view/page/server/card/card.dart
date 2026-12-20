@@ -10,7 +10,6 @@ import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/src/rust/api/bmc.dart';
 import 'package:server_box/view/page/server/card/arrival.dart';
-import 'package:server_box/view/page/server/card/chart_hero.dart';
 import 'package:server_box/view/page/server/card/compact.dart';
 import 'package:server_box/view/page/server/card/focus.dart';
 import 'package:server_box/view/page/server/card/fold.dart';
@@ -18,19 +17,17 @@ import 'package:server_box/view/page/server/card/notices.dart';
 import 'package:server_box/view/page/server/card/shape_cross.dart';
 import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/page/server/card/title.dart';
-import 'package:server_box/view/page/server/chart.dart';
 import 'package:server_box/view/page/server/state_ui.dart';
 import 'package:server_box/view/widget/status/density.dart';
 import 'package:server_box/view/widget/status/element_flight.dart';
 import 'package:server_box/view/widget/status/metric_row.dart';
 import 'package:server_box/view/widget/status/sizes.dart';
 
-/// Over how much of the same movement a line, tile, or Crisp card becomes the
-/// detail layout.
+/// Over how much of the same movement a line or tile becomes the detail layout.
 const _kShapeCross = Interval(0, 0.3, curve: Curves.easeOutCubic);
 
 /// One server, as the Status home page draws it across Cards, Rows, and Grid
-/// densities in both [StatusLayoutStyle.bento] and [StatusLayoutStyle.crisp].
+/// densities.
 class ServerCard extends StatelessWidget {
   const ServerCard({
     super.key,
@@ -43,7 +40,6 @@ class ServerCard extends StatelessWidget {
     this.expanded = false,
     this.openness = 0,
     this.density = ServerListDensity.cards,
-    this.style,
     this.rowPosition = RowCardPosition.single,
     this.gridFocus,
     this.selected,
@@ -75,80 +71,52 @@ class ServerCard extends StatelessWidget {
   final double pageWidth;
   final bool opensInPlace;
   final ServerListDensity density;
-  final StatusLayoutStyle? style;
   final RowCardPosition rowPosition;
   final ServerGridFocusKind? gridFocus;
-
-  StatusLayoutStyle get _style => style ?? StatusLayoutPref.current;
 
   bool get _isBmcOff =>
       srv.conn == ServerConn.failed && bmcPower == PowerState.off;
 
   bool get _hasBody => serverCardHasBody(srv);
 
-  /// Crisp cards use a split-horizon layout at rest and cross cleanly into
-  /// [_full] via [ShapeCross] when opening in place, just like rows and tiles.
-  bool get _usesShapeCross =>
-      density != ServerListDensity.cards ||
-      (_style == StatusLayoutStyle.crisp && _hasBody);
+  bool get _usesShapeCross => density != ServerListDensity.cards;
 
   @override
   Widget build(BuildContext context) {
-    final layoutStyle = _style;
     final shaped = _usesShapeCross;
     final compact = shaped && openness <= 0;
     final cross = shaped ? _kShapeCross.transform(openness) : 1.0;
     final card = cardColorOf(context);
     final scheme = Theme.of(context).colorScheme;
-    final isCrispRow =
-        density == ServerListDensity.rows &&
-        layoutStyle == StatusLayoutStyle.crisp;
 
     final restRadius = switch (density) {
-      ServerListDensity.rows =>
-        isCrispRow
-            ? const BorderRadius.all(Radius.circular(7))
-            : rowPosition.bentoRadius,
+      ServerListDensity.rows => rowPosition.bentoRadius,
       ServerListDensity.grid => const BorderRadius.all(Radius.circular(11)),
       _ => CardX.borderRadius,
     };
 
     final restMargin = switch (density) {
-      ServerListDensity.rows =>
-        isCrispRow
-            ? EdgeInsets.zero
-            : EdgeInsets.fromLTRB(
-                4,
-                rowPosition.isFirst ? 4 : 0,
-                4,
-                rowPosition.isLast ? 4 : 0,
-              ),
+      ServerListDensity.rows => EdgeInsets.fromLTRB(
+        4,
+        rowPosition.isFirst ? 4 : 0,
+        4,
+        rowPosition.isLast ? 4 : 0,
+      ),
       ServerListDensity.grid => EdgeInsets.zero,
       _ => const EdgeInsets.all(4),
     };
 
-    final restColor = switch ((isCrispRow, highlighted)) {
-      (_, true) => scheme.secondaryContainer,
-      (true, false) => Colors.transparent,
-      (false, false) => null,
-    };
+    final restColor = highlighted ? scheme.secondaryContainer : null;
 
     final color = openness > 0
         ? Color.lerp(
             Colors.transparent,
-            isCrispRow
-                ? Color.lerp(Colors.transparent, card, cross)
-                : card,
+            card,
             cardSurfaceAt(openness),
           )
         : restColor;
 
-    final outline = switch ((openness > 0, isCrispRow)) {
-      (true, true) => cardSurfaceAt(openness) * cross,
-      (true, false) => cardSurfaceAt(openness),
-      (false, true) => 0.0,
-      (false, false) => 1.0,
-    };
+    final outline = openness > 0 ? cardSurfaceAt(openness) : 1.0;
 
     final readings = _hasBody ? serverCardReadings(srv) : null;
     final hasAlert = readings?.all.any((m) => m.over) ?? false;
@@ -158,7 +126,6 @@ class ServerCard extends StatelessWidget {
         !srv.needsInteractiveAuth;
     final accentStripe =
         density == ServerListDensity.cards &&
-            layoutStyle == StatusLayoutStyle.bento &&
             openness < 1 &&
             (hasAlert || isFail)
         ? (isFail ? StatePalette.failed : StatePalette.warn)
@@ -175,15 +142,15 @@ class ServerCard extends StatelessWidget {
         curve: Curves.fastEaseInToSlowEaseOut,
         alignment: Alignment.topCenter,
         child: switch (shaped) {
-          _ when compact => _restingAlternative(context, readings, fold),
+          _ when compact => _restingAlternative(readings),
           true => ShapeCross(
             t: cross,
-            fromHeight: _restingAltHeight(context, readings, fold.value),
-            from: cross < 1 ? _restingAlternative(context, readings, fold) : null,
-            to: _full(context, arrival, fold, layoutStyle),
+            fromHeight: _restingAltHeight(readings),
+            from: cross < 1 ? _restingAlternative(readings) : null,
+            to: _full(context, arrival, fold),
             minToWidth: UIs.columnWidth,
           ),
-          false => _full(context, arrival, fold, layoutStyle),
+          false => _full(context, arrival, fold),
         },
       ),
     );
@@ -223,55 +190,23 @@ class ServerCard extends StatelessWidget {
     );
   }
 
-  double _restingAltHeight(
-    BuildContext context,
-    ServerCardReadings? readings,
-    double foldValue,
-  ) {
-    final layoutStyle = _style;
-    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-    if (density == ServerListDensity.cards) {
-      var h = 148.0 * scale;
-      if (foldValue > 0 && readings != null) {
-        final extraCount = (readings.shown.length - 1).clamp(0, 6);
-        h += (18 + extraCount * (32.0 * scale)) * foldValue;
-      }
-      if (serverCardStaleSince(srv) != null) h += 34.0;
-      if (ServerNotice.onCard(srv, bmcPower: bmcPower) != null) h += 64.0;
-      return h;
-    }
+  double _restingAltHeight(ServerCardReadings? readings) {
     if (density == ServerListDensity.grid) {
       if (readings == null || readings.all.isEmpty) {
         return ServerCardSizes.tileCompact;
       }
-      return switch (layoutStyle) {
-        StatusLayoutStyle.bento =>
-          isMobile ? ServerCardSizes.tileTouch : ServerCardSizes.tile,
-        StatusLayoutStyle.crisp => ServerCardSizes.tileCrispFor(scale),
-      };
+      return isMobile ? ServerCardSizes.tileTouch : ServerCardSizes.tile;
     }
-    final innerWidth = pageWidth > 0
-        ? pageWidth - (layoutStyle == StatusLayoutStyle.bento ? 8.0 : 0.0)
-        : 0.0;
+    final innerWidth = pageWidth > 0 ? pageWidth - 8.0 : 0.0;
     final narrow =
         innerWidth > 0 && innerWidth < ServerCardSizes.rowNarrowBreakpoint;
     if (narrow) {
       return _hasBody ? ServerCardSizes.rowNarrow : ServerCardSizes.row;
     }
-    return layoutStyle == StatusLayoutStyle.crisp
-        ? ServerCardSizes.rowCrisp
-        : ServerCardSizes.row;
+    return ServerCardSizes.row;
   }
 
-  Widget _restingAlternative(
-    BuildContext context,
-    ServerCardReadings? readings,
-    Animation<double> fold,
-  ) {
-    final layoutStyle = _style;
-    if (density == ServerListDensity.cards) {
-      return _crispCard(context, readings, fold);
-    }
+  Widget _restingAlternative(ServerCardReadings? readings) {
     final focus = readings == null
         ? null
         : readings.all.firstWhereOrNull((m) => m.kind == promoted) ??
@@ -284,7 +219,6 @@ class ServerCard extends StatelessWidget {
         readings: readings,
         focus: focus,
         gridFocus: gridFocus ?? ServerGridFocusPref.current,
-        style: layoutStyle,
         stale: stale != null,
         selected: selected,
         heroName: !opensInPlace,
@@ -297,7 +231,6 @@ class ServerCard extends StatelessWidget {
       srv: srv,
       readings: readings,
       focus: focus,
-      style: layoutStyle,
       rowPosition: rowPosition,
       stale: stale,
       selected: selected,
@@ -308,337 +241,11 @@ class ServerCard extends StatelessWidget {
     );
   }
 
-  /// Swiss Crisp card layout (resting `openness == 0`): split-horizon hero
-  /// figure on the left, clean line sparkline on the right, hairline KV footer.
-  Widget _crispCard(
-    BuildContext context,
-    ServerCardReadings? readings,
-    Animation<double> fold,
-  ) {
-    final scheme = Theme.of(context).colorScheme;
-    final stale = serverCardStaleSince(srv);
-    final notice = ServerNotice.onCard(srv, bmcPower: bmcPower);
-    final hasContent = serverDetailHasContent(srv);
-    final focus = readings == null
-        ? null
-        : readings.all.firstWhereOrNull((m) => m.kind == promoted) ??
-              readings.all.firstOrNull;
-    final others = readings == null
-        ? const <ServerMetric>[]
-        : [
-            for (final m in readings.all)
-              if (m.kind != focus?.kind) m,
-          ];
-    final quick = _crispFooterMetrics(readings, focus?.kind);
-    final extraRows = readings == null
-        ? const <ServerMetric>[]
-        : [
-            for (final m in readings.shown)
-              if (m.kind != focus?.kind) m,
-          ];
-    final unseenUnfolded = readings == null
-        ? 0
-        : (readings.all.length - 1 - extraRows.length).clamp(0, 99);
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(15, 13, 15, 11),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (stale != null) ServerCardStale(at: stale, spi: srv.spi),
-          ServerCardTitle(
-            srv: srv,
-            openness: 0,
-            style: StatusLayoutStyle.crisp,
-            readings: readings,
-            stale: stale,
-            selected: selected,
-            highlighted: highlighted,
-            heroName: !opensInPlace,
-            bmcPower: bmcPower,
-            bmcPowering: bmcPowering,
-            onBmcPowerOn: onBmcPowerOn,
-          ),
-          if (notice != null)
-            ServerCardNotice(
-              notice: notice,
-              form: hasContent ? ServerNoticeForm.card : ServerNoticeForm.page,
-            ),
-          if (focus != null) ...[
-            const SizedBox(height: 11),
-            () {
-              final hasChart = focus.samples.any((v) => v != null && v.isFinite);
-              final heroColumn = Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    focus.value,
-                    style: TextStyle(
-                      fontSize: 25,
-                      height: 1,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.6,
-                      color: focus.over ? StatePalette.warn : null,
-                      fontFeatures: kTabularFigures,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 5),
-                  if (others.isNotEmpty)
-                    ServerCardSwitch(
-                      lead: Text(
-                        focus.bigNote.isEmpty
-                            ? focus.label
-                            : '${focus.label} · ${focus.bigNote}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: scheme.outline,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      others: others,
-                      title: srv.spi.name,
-                      selected: selected,
-                      onTap: onTap,
-                      onPromote: onPromote,
-                    )
-                  else
-                    Text(
-                      focus.label,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: scheme.outline,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                ],
-              );
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (hasChart) ...[
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        minWidth: 92,
-                        maxWidth: 156,
-                      ),
-                      child: heroColumn,
-                    ),
-                    const SizedBox(width: 13),
-                    Expanded(
-                      child: FlightAnchor(
-                        binding: chartAnchor,
-                        child: Visibility(
-                          maintainSize: true,
-                          maintainAnimation: true,
-                          maintainState: true,
-                          visible: !hideChart,
-                          child: ServerChartHero(
-                            id: srv.spi.id,
-                            enabled: !opensInPlace,
-                            child: SizedBox(
-                              height: ServerCardSizes.chart,
-                              child: RepaintBoundary(
-                                child: MetricChart(
-                                  ServerCardFocus.chartSpec(
-                                    focus,
-                                    stale: stale != null,
-                                    staleAt: stale,
-                                    height: ServerCardSizes.chart,
-                                    areaFill: false,
-                                    showEndDot: true,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ] else
-                    Expanded(child: heroColumn),
-                ],
-              );
-            }(),
-            const SizedBox(height: 10),
-            Divider(
-              height: Hairline.thickness,
-              thickness: Hairline.thickness,
-              color: Hairline.color(context),
-            ),
-            const SizedBox(height: 7),
-            if (extraRows.isNotEmpty)
-              AnimatedBuilder(
-                animation: fold,
-                builder: (_, child) {
-                  if (fold.value <= 0) return const SizedBox.shrink();
-                  final v = fold.value.clamp(0.0, 1.0);
-                  return ClipRect(
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      heightFactor: v,
-                      child: Opacity(opacity: v, child: child),
-                    ),
-                  );
-                },
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final (i, m) in extraRows.indexed) ...[
-                      if (i > 0) const SizedBox(height: ServerCardSizes.rowGap),
-                      _row(m),
-                    ],
-                    const SizedBox(height: 6),
-                  ],
-                ),
-              ),
-            Row(
-              children: [
-                Expanded(
-                  child: AnimatedBuilder(
-                    animation: fold,
-                    builder: (_, child) {
-                      if (fold.value >= 1 || quick.isEmpty) {
-                        return const SizedBox.shrink();
-                      }
-                      final shown = (1 - fold.value).clamp(0.0, 1.0);
-                      return IgnorePointer(
-                        ignoring: fold.value > 0.5,
-                        child: Opacity(opacity: shown, child: child),
-                      );
-                    },
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final (i, m) in quick.indexed) ...[
-                            if (i > 0) const SizedBox(width: 11),
-                            _CrispKvChip(
-                              metric: m,
-                              onTap: selected == null
-                                  ? () => onPromote(m.kind)
-                                  : onTap,
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                if (extraRows.isNotEmpty)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(7),
-                    onTap: selected == null ? onToggleExpanded : onTap,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 2,
-                      ),
-                      child: Semantics(
-                        button: true,
-                        label: expanded ? libL10n.fold : libL10n.more,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (unseenUnfolded > 0)
-                              AnimatedBuilder(
-                                animation: fold,
-                                builder: (_, child) {
-                                  if (fold.value <= 0) {
-                                    return const SizedBox.shrink();
-                                  }
-                                  return Opacity(
-                                    opacity: fold.value.clamp(0.0, 1.0),
-                                    child: child,
-                                  );
-                                },
-                                child: Padding(
-                                  padding: const EdgeInsets.only(right: 2),
-                                  child: Text(
-                                    '+$unseenUnfolded ${libL10n.more}',
-                                    style: const TextStyle(
-                                      fontSize: 10,
-                                      color: Colors.grey,
-                                      fontFeatures: kTabularFigures,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            RotationTransition(
-                              turns: fold.drive(Tween(begin: 0.0, end: 0.5)),
-                              child: const Icon(
-                                Icons.expand_more,
-                                size: 16,
-                                color: Colors.grey,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  List<ServerMetric> _crispFooterMetrics(
-    ServerCardReadings? readings,
-    ServerMetricKind? focusKind,
-  ) {
-    if (readings == null) return const [];
-    final preferred = [
-      ServerMetricKind.cpu,
-      ServerMetricKind.mem,
-      ServerMetricKind.disk,
-      ServerMetricKind.netSpeed,
-    ];
-    final picked = <ServerMetric>[];
-    for (final k in preferred) {
-      if (k == focusKind) continue;
-      final m = readings.all.firstWhereOrNull((e) => e.kind == k);
-      if (m != null) picked.add(m);
-      if (picked.length >= 3) break;
-    }
-    for (final m in readings.shown) {
-      if (picked.length >= 3) break;
-      if (m.kind == focusKind) continue;
-      if (picked.every((e) => e.kind != m.kind)) picked.add(m);
-    }
-    // The title's dot turns amber for any reading over its line: one neither
-    // the focus nor the footer shows takes the footer's last slot, so the
-    // resting card names what the dot is about.
-    if (focusKind == null ||
-        !readings.all.any((m) => m.kind == focusKind && m.over)) {
-      final hidden = readings.all.firstWhereOrNull(
-        (m) =>
-            m.over &&
-            m.kind != focusKind &&
-            picked.every((e) => e.kind != m.kind),
-      );
-      if (hidden != null && !picked.any((e) => e.over)) {
-        if (picked.length >= 3) picked.removeLast();
-        picked.add(hidden);
-      }
-    }
-    return picked;
-  }
-
   /// The Bento card, and the readings block of the detail page it morphs into.
   Widget _full(
     BuildContext context,
     Animation<double> arrival,
     Animation<double> fold,
-    StatusLayoutStyle layoutStyle,
   ) {
     final t = openness;
     final notice = ServerNotice.onCard(srv, bmcPower: bmcPower);
@@ -677,7 +284,6 @@ class ServerCard extends StatelessWidget {
         ServerCardTitle(
           srv: srv,
           openness: t,
-          style: layoutStyle,
           readings: readings,
           stale: stale,
           selected: selected,
@@ -701,7 +307,6 @@ class ServerCard extends StatelessWidget {
             stale: stale != null,
             staleAt: stale,
             twoColumns: twoColumns,
-            layoutStyle: layoutStyle,
             arrival: arrival,
             fold: fold,
           ),
@@ -732,20 +337,16 @@ class ServerCard extends StatelessWidget {
     required bool stale,
     DateTime? staleAt,
     required bool twoColumns,
-    required StatusLayoutStyle layoutStyle,
     required Animation<double> arrival,
     required Animation<double> fold,
   }) {
     final t = openness;
-    final isBento = layoutStyle == StatusLayoutStyle.bento;
     final duration = context.motion(kServerCardArrive);
     final others = [
       for (final m in readings.all)
         if (m.kind != focus?.kind) m,
     ];
-    final triMetrics = isBento
-        ? _bentoTriMetrics(readings, focus?.kind)
-        : const <ServerMetric>[];
+    final triMetrics = _bentoTriMetrics(readings, focus?.kind);
     final unfolded = expanded || fold.value > 0;
     final rows = _rows(context, readings, focus: focus, unfolded: unfolded);
     final over = readings.all.firstWhereOrNull((m) => m.over);
@@ -1104,53 +705,6 @@ class _BentoTriStrip extends StatelessWidget {
           ),
         ],
       ],
-    );
-  }
-}
-
-class _CrispKvChip extends StatelessWidget {
-  const _CrispKvChip({
-    required this.metric,
-    required this.onTap,
-  });
-
-  final ServerMetric metric;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      borderRadius: BorderRadius.circular(5),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              shortMetricName(metric.label),
-              style: TextStyle(
-                fontSize: 10,
-                height: 1,
-                fontWeight: FontWeight.w600,
-                color: scheme.outline,
-              ),
-            ),
-            const SizedBox(width: 4),
-            Text(
-              metric.value,
-              style: TextStyle(
-                fontSize: 11,
-                height: 1,
-                fontWeight: metric.over ? FontWeight.w600 : FontWeight.w400,
-                color: metric.over ? StatePalette.warn : null,
-                fontFeatures: kTabularFigures,
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

@@ -17,17 +17,14 @@ import 'package:server_box/view/widget/dist_icon.dart';
 import 'package:server_box/view/widget/status/sizes.dart';
 import 'package:server_box/view/widget/status/status_shell.dart';
 
-/// A compact row for one server in `rows` density, adapting between Bento
-/// (grouped CardX rows with 4px independent meters) and Crisp (borderless
-/// hairline rows with trend sparkline and 2px rules), and switching to a
-/// two-line phone layout below [ServerCardSizes.rowNarrowBreakpoint].
+/// A compact row for one server in `rows` density, switching to a two-line
+/// phone layout below [ServerCardSizes.rowNarrowBreakpoint].
 class ServerCardLine extends StatelessWidget {
   const ServerCardLine({
     super.key,
     required this.srv,
     required this.readings,
     required this.focus,
-    this.style = StatusLayoutStyle.bento,
     this.rowPosition = RowCardPosition.single,
     this.stale,
     this.selected,
@@ -41,7 +38,6 @@ class ServerCardLine extends StatelessWidget {
   final PowerState? bmcPower;
   final bool bmcPowering;
   final VoidCallback? onBmcPowerOn;
-  final StatusLayoutStyle style;
   final RowCardPosition rowPosition;
   final bool heroName;
   final ServerCardReadings? readings;
@@ -61,17 +57,9 @@ class ServerCardLine extends StatelessWidget {
     final readings = this.readings;
     final focus = this.focus;
     final (word, wordColor) = _lineState(stale);
-    final isCrisp = style == StatusLayoutStyle.crisp;
-
-    final border = switch ((isCrisp, rowPosition.isFirst, rowPosition.isLast)) {
-      (true, _, false) => Border(
-        bottom: BorderSide(color: Hairline.color(context)),
-      ),
-      (false, false, _) => Border(
-        top: BorderSide(color: Hairline.color(context)),
-      ),
-      _ => null,
-    };
+    final border = rowPosition.isFirst
+        ? null
+        : Border(top: BorderSide(color: Hairline.color(context)));
 
     return DecoratedBox(
       decoration: BoxDecoration(border: border),
@@ -86,7 +74,6 @@ class ServerCardLine extends StatelessWidget {
               focus: focus,
               word: word,
               wordColor: wordColor,
-              isCrisp: isCrisp,
             );
           }
           return _buildWide(
@@ -96,7 +83,6 @@ class ServerCardLine extends StatelessWidget {
             focus: focus,
             word: word,
             wordColor: wordColor,
-            isCrisp: isCrisp,
           );
         },
       ),
@@ -110,18 +96,16 @@ class ServerCardLine extends StatelessWidget {
     required ServerMetric? focus,
     required String word,
     required Color wordColor,
-    required bool isCrisp,
   }) {
     final scheme = Theme.of(context).colorScheme;
-    final cols = ServerCardSizes.rowLayout(wide, isCrisp: isCrisp);
-    final mark = isCrisp
-        ? null
-        : (distIcon(srv.spi.id, size: 15) ??
-              Icon(
-                BoxIcons.bx_server,
-                size: 15,
-                color: scheme.onSurfaceVariant,
-              ));
+    final cols = ServerCardSizes.rowLayout(wide);
+    final mark =
+        distIcon(srv.spi.id, size: 15) ??
+        Icon(
+          BoxIcons.bx_server,
+          size: 15,
+          color: scheme.onSurfaceVariant,
+        );
     final cpu = _metricOf(readings, ServerMetricKind.cpu);
     final mem = _metricOf(readings, ServerMetricKind.mem);
     final disk = _metricOf(readings, ServerMetricKind.disk);
@@ -130,17 +114,12 @@ class ServerCardLine extends StatelessWidget {
             .firstWhereOrNull((m) => m.kind == ServerMetricKind.netSpeed)
             ?.value ??
         '';
-    final subMeta = _rowSubtitle(readings, isCrisp: isCrisp);
+    final subMeta = _rowSubtitle(readings);
 
     return ConstrainedBox(
-      constraints: BoxConstraints(
-        minHeight: isCrisp ? ServerCardSizes.rowCrisp : ServerCardSizes.row,
-      ),
+      constraints: const BoxConstraints(minHeight: ServerCardSizes.row),
       child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: isCrisp ? 7 : 13,
-          vertical: 5,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
         child: Row(
           children: [
             if (selected case final sel?) ServerCardCheck(selected: sel),
@@ -157,7 +136,8 @@ class ServerCardLine extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 9),
-                  if (mark != null) ...[mark, const SizedBox(width: 7)],
+                  mark,
+                  const SizedBox(width: 7),
                   Expanded(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -168,12 +148,10 @@ class ServerCardLine extends StatelessWidget {
                           enabled: heroName,
                           child: Text(
                             srv.spi.name,
-                            style: TextStyle(
+                            style: const TextStyle(
                               fontSize: 13,
                               height: 1.2,
-                              fontWeight: isCrisp
-                                  ? FontWeight.w500
-                                  : FontWeight.w600,
+                              fontWeight: FontWeight.w600,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -198,27 +176,6 @@ class ServerCardLine extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 11),
-            if (cols.showSpark) ...[
-              SizedBox(
-                width: 52,
-                height: 18,
-                child:
-                    cpu != null &&
-                        MiniSparkline.hasDrawableSamples(cpu.samples, 12)
-                    ? MiniSparkline(
-                        samples: cpu.samples,
-                        color: stale != null
-                            ? StatePalette.idle
-                            : cpu.over
-                            ? StatePalette.warn
-                            : ChartPalette.accent,
-                        strokeWidth: 1.4,
-                        maxSamples: 12,
-                      )
-                    : null,
-              ),
-              const SizedBox(width: 11),
-            ],
             if (focus == null)
               Expanded(child: _lineMiddle())
             else
@@ -228,9 +185,7 @@ class ServerCardLine extends StatelessWidget {
                     Expanded(
                       child: _meterColumn(
                         context,
-                        label: 'CPU',
                         metric: cpu ?? focus,
-                        isCrisp: isCrisp,
                         stale: stale != null,
                       ),
                     ),
@@ -238,9 +193,7 @@ class ServerCardLine extends StatelessWidget {
                     Expanded(
                       child: _meterColumn(
                         context,
-                        label: shortMetricName(libL10n.memory),
                         metric: mem,
-                        isCrisp: isCrisp,
                         stale: stale != null,
                       ),
                     ),
@@ -248,9 +201,7 @@ class ServerCardLine extends StatelessWidget {
                     Expanded(
                       child: _meterColumn(
                         context,
-                        label: shortMetricName(libL10n.disk),
                         metric: disk,
-                        isCrisp: isCrisp,
                         stale: stale != null,
                       ),
                     ),
@@ -314,7 +265,6 @@ class ServerCardLine extends StatelessWidget {
     required ServerMetric? focus,
     required String word,
     required Color wordColor,
-    required bool isCrisp,
   }) {
     final cpu = _metricOf(readings, ServerMetricKind.cpu);
     final mem = _metricOf(readings, ServerMetricKind.mem);
@@ -336,7 +286,7 @@ class ServerCardLine extends StatelessWidget {
       ),
       child: Padding(
         padding: EdgeInsets.symmetric(
-          horizontal: isCrisp ? 7 : 11,
+          horizontal: 11,
           vertical: focus == null ? 4 : 7,
         ),
         child: Column(
@@ -361,10 +311,10 @@ class ServerCardLine extends StatelessWidget {
                     enabled: heroName,
                     child: Text(
                       srv.spi.name,
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 13,
                         height: 1.2,
-                        fontWeight: isCrisp ? FontWeight.w500 : FontWeight.w600,
+                        fontWeight: FontWeight.w600,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -448,9 +398,7 @@ class ServerCardLine extends StatelessWidget {
 
   Widget _meterColumn(
     BuildContext context, {
-    required String label,
     required ServerMetric? metric,
-    required bool isCrisp,
     required bool stale,
   }) {
     final scheme = Theme.of(context).colorScheme;
@@ -459,51 +407,6 @@ class ServerCardLine extends StatelessWidget {
         '—',
         textAlign: TextAlign.end,
         style: TextStyle(fontSize: 11, color: scheme.outline),
-      );
-    }
-
-    if (isCrisp) {
-      return Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 9.5,
-                  height: 1,
-                  color: scheme.outline,
-                ),
-                maxLines: 1,
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  metric.value,
-                  textAlign: TextAlign.end,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    height: 1,
-                    fontWeight: metric.over ? FontWeight.w600 : FontWeight.w500,
-                    color: metric.over ? StatePalette.warn : null,
-                    fontFeatures: kTabularFigures,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          MiniProgressBar(
-            value: metric.percent ?? 0,
-            height: 2,
-            over: metric.over,
-            stale: stale,
-          ),
-        ],
       );
     }
 
@@ -595,19 +498,17 @@ class ServerCardLine extends StatelessWidget {
     ServerMetricKind kind,
   ) => readings?.all.firstWhereOrNull((m) => m.kind == kind);
 
-  /// Under the name: the user's own `server_card_top_right` output first, in
-  /// both styles; Bento adds temperature and cores after it.
-  String? _rowSubtitle(ServerCardReadings? readings, {required bool isCrisp}) {
+  /// Under the name: the user's own `server_card_top_right` output first,
+  /// followed by temperature and cores.
+  String? _rowSubtitle(ServerCardReadings? readings) {
     // As the narrow row: a stale server's last output is not shown as now.
     final custom = srv.conn == ServerConn.finished && stale == null
         ? srv.cardTopRight
         : null;
-    final tempVal = isCrisp
-        ? null
-        : readings?.all
-              .firstWhereOrNull((m) => m.kind == ServerMetricKind.temp)
-              ?.value;
-    final cores = isCrisp ? 0 : srv.status.cpu.coresCount;
+    final tempVal = readings?.all
+        .firstWhereOrNull((m) => m.kind == ServerMetricKind.temp)
+        ?.value;
+    final cores = srv.status.cpu.coresCount;
     final parts = <String>[
       ?custom,
       ?tempVal,
@@ -691,9 +592,8 @@ class ServerCardLine extends StatelessWidget {
   }
 }
 
-/// Readable status tile for `grid` density in both Bento (92px: headline +
-/// sparkline + 3 independent bars) and Crisp (104px: large figure + sub-stats +
-/// flush bottom progress rule).
+/// Readable status tile for `grid` density (headline + sparkline + 3
+/// independent bars).
 class ServerCardTile extends StatelessWidget {
   const ServerCardTile({
     super.key,
@@ -701,7 +601,6 @@ class ServerCardTile extends StatelessWidget {
     required this.readings,
     required this.focus,
     this.gridFocus = ServerGridFocusKind.cpu,
-    this.style = StatusLayoutStyle.bento,
     this.stale = false,
     this.selected,
     this.heroName = false,
@@ -718,7 +617,6 @@ class ServerCardTile extends StatelessWidget {
   final ServerCardReadings? readings;
   final ServerMetric? focus;
   final ServerGridFocusKind gridFocus;
-  final StatusLayoutStyle style;
   final bool stale;
   final bool? selected;
 
@@ -763,25 +661,7 @@ class ServerCardTile extends StatelessWidget {
         : (active.over ? StatePalette.warn : null);
     final kindLabel = active != null ? shortMetricName(active.label) : '';
 
-    final subMetrics = [
-      for (final m in [cpu, mem, disk])
-        if (m != null && m.kind != active?.kind) m,
-    ];
-    final crispLeft = subMetrics.isNotEmpty
-        ? '${shortMetricName(subMetrics[0].label)} ${subMetrics[0].value}'
-        : '';
-    final crispRight = subMetrics.length > 1
-        ? '${shortMetricName(subMetrics[1].label)} ${subMetrics[1].value}'
-        : '';
-    final double edgeRatio = isFail
-        ? 1.0
-        : active?.percent ??
-              (active?.kind == ServerMetricKind.temp
-                  ? ((srv.status.temps.first ?? 0) / 100.0).clamp(0.0, 1.0)
-                  : 0.0);
-
     return StatusGridTileShell(
-      style: style,
       selected: selected,
       compact: collapsed,
       action: collapsed
@@ -822,7 +702,7 @@ class ServerCardTile extends StatelessWidget {
               ceiling: active.format == ReadingFmt.pct ? 100.0 : null,
             )
           : null,
-      bentoBottom: Row(
+      bottom: Row(
         children: [
           Expanded(
             child: MiniProgressBar(
@@ -855,16 +735,6 @@ class ServerCardTile extends StatelessWidget {
           ),
         ],
       ),
-      crispSubLeft: crispLeft,
-      crispSubRight: crispRight,
-      crispEdgeValue: edgeRatio,
-      crispEdgeColor: isFail
-          ? StatePalette.failed
-          : (active?.over ?? false)
-          ? StatePalette.warn
-          : stale
-          ? StatePalette.idle
-          : ChartPalette.accent,
     );
   }
 
