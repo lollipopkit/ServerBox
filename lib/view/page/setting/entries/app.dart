@@ -67,7 +67,16 @@ extension AppSettingEntries on AppSettingsHost {
     SettingsRow row(ThemeSettingRow r) =>
         SettingsRow(r.label, r.build, keywords: r.keywords);
     return [
-      SettingsGroup(libL10n.theme, appearance.themeRows().map(row).toList()),
+      SettingsGroup(libL10n.theme, [
+        ...appearance.themeRows().map(row),
+        if (isMobile)
+          SettingsRow(
+            l10n.appIcon,
+            () => const AppIconTile(),
+            keywords:
+                'icon launcher logo ${l10n.appIconClean} ${l10n.appIconBordered} ${l10n.appIconClay}',
+          ),
+      ]),
       SettingsGroup(libL10n.font, appearance.fontRows().map(row).toList()),
       buildFullScreenSettings(),
     ];

@@ -339,6 +339,40 @@ class MainActivity: FlutterFragmentActivity() {
                         runBackground { HomeWidget.publishPreviews(appContext) }
                         result.success(null)
                     }
+                    "getAppIcon" -> {
+                        val appContext = applicationContext
+                        runBackground {
+                            val current = try {
+                                AppIconManager.getCurrent(appContext)
+                            } catch (e: Exception) {
+                                runOnUiThreadIfAlive {
+                                    result.error("APP_ICON", e.message ?: e.toString(), null)
+                                }
+                                return@runBackground
+                            }
+                            runOnUiThreadIfAlive { result.success(current) }
+                        }
+                    }
+                    "setAppIcon" -> {
+                        val id = method.arguments as? String
+                        if (id == null || !AppIconManager.isValidId(id)) {
+                            result.error("INVALID_ARGS", "Unknown app icon id: $id", null)
+                            return@setMethodCallHandler
+                        }
+                        val appContext = applicationContext
+                        runBackground {
+                            val error = try {
+                                AppIconManager.apply(appContext, id)
+                                null
+                            } catch (e: Exception) {
+                                e.message ?: e.toString()
+                            }
+                            runOnUiThreadIfAlive {
+                                if (error == null) result.success(null)
+                                else result.error("APP_ICON", error, null)
+                            }
+                        }
+                    }
                     "updateTransfers" -> {
                         try {
                             TransferNotification.update(applicationContext, method.arguments as? String)

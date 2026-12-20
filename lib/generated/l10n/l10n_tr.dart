@@ -8665,4 +8665,16 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get dockIconTip =>
       'Dock simgesini gizlemek uygulamayı ⌘Tab değiştiricisinden de kaldırır ve üst menü çubuğunu gizler. Menü çubuğu simgesinden açabilirsiniz.';
+
+  @override
+  String get appIcon => 'Uygulama simgesi';
+
+  @override
+  String get appIconClean => 'Sade';
+
+  @override
+  String get appIconBordered => 'Çerçeveli';
+
+  @override
+  String get appIconClay => 'Kil';
 }

@@ -14824,6 +14824,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Hiding the Dock icon also removes the app from the ⌘Tab switcher and hides its top menu bar. Open it from the menu bar icon.'**
   String get dockIconTip;
+
+  /// Setting label for choosing the launcher app icon.
+  ///
+  /// In en, this message translates to:
+  /// **'App icon'**
+  String get appIcon;
+
+  /// Launcher icon style: borderless minimal subject.
+  ///
+  /// In en, this message translates to:
+  /// **'Clean'**
+  String get appIconClean;
+
+  /// Launcher icon style: flat rounded icon with gradient border.
+  ///
+  /// In en, this message translates to:
+  /// **'Bordered'**
+  String get appIconBordered;
+
+  /// Launcher icon style: soft 3D clay icon with gradient border.
+  ///
+  /// In en, this message translates to:
+  /// **'Clay'**
+  String get appIconClay;
 }
 
 class _AppLocalizationsDelegate

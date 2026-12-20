@@ -9,6 +9,25 @@ import 'package:server_box/data/res/misc.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:xterm_plus/xterm_plus.dart' show CustomTextEditState;
 
+/// Alternate launcher icon styles supported on iOS and Android.
+enum AppIconStyle {
+  clean,
+  bordered,
+  clay;
+
+  String get id => name;
+
+  static AppIconStyle fromId(String? id, {required AppIconStyle fallback}) {
+    for (final style in values) {
+      if (style.id == id) return style;
+    }
+    return fallback;
+  }
+
+  static AppIconStyle get platformDefault =>
+      isIOS ? AppIconStyle.bordered : AppIconStyle.clean;
+}
+
 abstract final class MethodChans {
   static const _channel = MethodChannel('${Miscs.pkgName}/main_chan');
 
@@ -547,6 +566,29 @@ abstract final class MethodChans {
     args: tag,
     label: 'Failed to set the app locale',
   );
+
+  /// Active launcher icon style on iOS and Android.
+  static Future<AppIconStyle> getAppIcon() async {
+    final fallback = AppIconStyle.platformDefault;
+    final raw = await _invoke<String>(
+      'getAppIcon',
+      supported: isIOS || isAndroid,
+      label: 'Failed to read app icon',
+    );
+    return AppIconStyle.fromId(raw, fallback: fallback);
+  }
+
+  /// Switches the launcher icon on iOS and Android. Returns true if applied.
+  static Future<bool> setAppIcon(AppIconStyle style) async {
+    if (!isIOS && !isAndroid) return false;
+    try {
+      await _channel.invokeMethod<void>('setAppIcon', style.id);
+      return true;
+    } catch (e, s) {
+      Loggers.app.warning('Failed to set app icon', e, s);
+      return false;
+    }
+  }
 
   /// Its own channel, deliberately.
   ///

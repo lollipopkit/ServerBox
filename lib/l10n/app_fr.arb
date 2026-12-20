@@ -2447,5 +2447,9 @@
   "dockIconShow": "Afficher",
   "dockIconHideWhenClosed": "Masquer fenêtre fermée",
   "dockIconHide": "Masquer",
-  "dockIconTip": "Masquer l'icône du Dock retire également l'app du sélecteur ⌘Tab et masque sa barre de menus supérieure. Ouvrez-la depuis l'icône de la barre des menus."
+  "dockIconTip": "Masquer l'icône du Dock retire également l'app du sélecteur ⌘Tab et masque sa barre de menus supérieure. Ouvrez-la depuis l'icône de la barre des menus.",
+  "appIcon": "Icône de l'app",
+  "appIconClean": "Épurée",
+  "appIconBordered": "Bordée",
+  "appIconClay": "Argile"
 }

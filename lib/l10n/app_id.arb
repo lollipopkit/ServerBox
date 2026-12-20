@@ -2447,5 +2447,9 @@
   "dockIconShow": "Tampilkan",
   "dockIconHideWhenClosed": "Sembunyikan saat ditutup",
   "dockIconHide": "Sembunyikan",
-  "dockIconTip": "Menyembunyikan ikon Dock juga menghapus aplikasi dari pengalih ⌘Tab dan menyembunyikan bilah menu atasnya. Buka melalui ikon bilah menu."
+  "dockIconTip": "Menyembunyikan ikon Dock juga menghapus aplikasi dari pengalih ⌘Tab dan menyembunyikan bilah menu atasnya. Buka melalui ikon bilah menu.",
+  "appIcon": "Ikon aplikasi",
+  "appIconClean": "Polos",
+  "appIconBordered": "Berbingkai",
+  "appIconClay": "Tanah liat"
 }

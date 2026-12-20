@@ -8352,4 +8352,16 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get dockIconTip =>
       'Dock アイコンを非表示にすると、⌘Tab スイッチャーからも除外され、画面上部のメニューバーも非表示になります。メニューバーのアイコンから開けます。';
+
+  @override
+  String get appIcon => 'アプリアイコン';
+
+  @override
+  String get appIconClean => 'シンプル';
+
+  @override
+  String get appIconBordered => '枠線';
+
+  @override
+  String get appIconClay => 'クレイ';
 }

@@ -2447,5 +2447,9 @@
   "dockIconShow": "Tonen",
   "dockIconHideWhenClosed": "Verbergen bij sluiten",
   "dockIconHide": "Verbergen",
-  "dockIconTip": "Het verbergen van het Dock-icoon verwijdert de app ook uit de ⌘Tab-wisselaar en verbergt de menubalk bovenaan. Open de app via het menubalkicoon."
+  "dockIconTip": "Het verbergen van het Dock-icoon verwijdert de app ook uit de ⌘Tab-wisselaar en verbergt de menubalk bovenaan. Open de app via het menubalkicoon.",
+  "appIcon": "App-icoon",
+  "appIconClean": "Eenvoudig",
+  "appIconBordered": "Omlijnd",
+  "appIconClay": "Klei"
 }

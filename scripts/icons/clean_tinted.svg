@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <mask id="rackHoles">
+      <rect x="-500" y="-500" width="1000" height="1000" fill="white"/>
+      <circle cx="-108" cy="-141" r="28" fill="black"/>
+      <circle cx="108" cy="-141" r="28" fill="black"/>
+      <circle cx="-108" cy="39" r="28" fill="black"/>
+      <circle cx="108" cy="39" r="28" fill="black"/>
+    </mask>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#lightCanvas)"/>
+  <g transform="translate(512.0,506.360) scale(1.410098)" fill="#FFFFFF">
+    <rect x="-18" y="-69" width="36" height="36"/>
+    <rect x="-18" y="111" width="36" height="69"/>
+    <rect x="-178" y="162" width="356" height="34" rx="17"/>
+    <circle cx="0" cy="179" r="44"/>
+    <g mask="url(#rackHoles)">
+      <rect x="-188" y="-215" width="376" height="148" rx="54"/>
+      <rect x="-188" y="-35" width="376" height="148" rx="54"/>
+    </g>
+    <rect x="-37" y="-16.5" width="74" height="33" rx="16.5" transform="translate(-250,-129) rotate(25)"/>
+    <rect x="-36" y="-16" width="72" height="32" rx="16" transform="translate(-268,-51)"/>
+    <rect x="-37" y="-16.5" width="74" height="33" rx="16.5" transform="translate(-250,27) rotate(-25)"/>
+    <rect x="-37" y="-16.5" width="74" height="33" rx="16.5" transform="translate(250,-129) rotate(-25)"/>
+    <rect x="-36" y="-16" width="72" height="32" rx="16" transform="translate(268,-51)"/>
+    <rect x="-37" y="-16.5" width="74" height="33" rx="16.5" transform="translate(250,27) rotate(25)"/>
+  </g>
+</svg>

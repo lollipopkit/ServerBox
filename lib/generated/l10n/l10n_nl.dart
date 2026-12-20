@@ -8749,4 +8749,16 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get dockIconTip =>
       'Het verbergen van het Dock-icoon verwijdert de app ook uit de ⌘Tab-wisselaar en verbergt de menubalk bovenaan. Open de app via het menubalkicoon.';
+
+  @override
+  String get appIcon => 'App-icoon';
+
+  @override
+  String get appIconClean => 'Eenvoudig';
+
+  @override
+  String get appIconBordered => 'Omlijnd';
+
+  @override
+  String get appIconClay => 'Klei';
 }

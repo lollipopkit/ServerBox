@@ -2447,5 +2447,9 @@
   "dockIconShow": "Göster",
   "dockIconHideWhenClosed": "Kapatınca gizle",
   "dockIconHide": "Gizle",
-  "dockIconTip": "Dock simgesini gizlemek uygulamayı ⌘Tab değiştiricisinden de kaldırır ve üst menü çubuğunu gizler. Menü çubuğu simgesinden açabilirsiniz."
+  "dockIconTip": "Dock simgesini gizlemek uygulamayı ⌘Tab değiştiricisinden de kaldırır ve üst menü çubuğunu gizler. Menü çubuğu simgesinden açabilirsiniz.",
+  "appIcon": "Uygulama simgesi",
+  "appIconClean": "Sade",
+  "appIconBordered": "Çerçeveli",
+  "appIconClay": "Kil"
 }

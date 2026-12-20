@@ -8790,4 +8790,16 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get dockIconTip =>
       'Ocultar el icono del Dock también quita la app del selector ⌘Tab y oculta su barra de menús superior. Ábrela desde el icono de la barra de menús.';
+
+  @override
+  String get appIcon => 'Icono de la app';
+
+  @override
+  String get appIconClean => 'Simple';
+
+  @override
+  String get appIconBordered => 'Con borde';
+
+  @override
+  String get appIconClay => 'Arcilla';
 }

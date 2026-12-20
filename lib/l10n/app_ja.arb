@@ -2447,5 +2447,9 @@
   "dockIconShow": "表示",
   "dockIconHideWhenClosed": "閉じた時は非表示",
   "dockIconHide": "非表示",
-  "dockIconTip": "Dock アイコンを非表示にすると、⌘Tab スイッチャーからも除外され、画面上部のメニューバーも非表示になります。メニューバーのアイコンから開けます。"
+  "dockIconTip": "Dock アイコンを非表示にすると、⌘Tab スイッチャーからも除外され、画面上部のメニューバーも非表示になります。メニューバーのアイコンから開けます。",
+  "appIcon": "アプリアイコン",
+  "appIconClean": "シンプル",
+  "appIconBordered": "枠線",
+  "appIconClay": "クレイ"
 }

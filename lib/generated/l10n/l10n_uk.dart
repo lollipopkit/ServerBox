@@ -8733,4 +8733,16 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get dockIconTip =>
       'Приховування значка у Dock також прибирає застосунок із перемикача ⌘Tab і ховає його верхнє меню. Відкривайте його через значок у рядку меню.';
+
+  @override
+  String get appIcon => 'Іконка застосунку';
+
+  @override
+  String get appIconClean => 'Мінімальна';
+
+  @override
+  String get appIconBordered => 'З рамкою';
+
+  @override
+  String get appIconClay => 'Глина';
 }

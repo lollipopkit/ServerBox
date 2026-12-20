@@ -8666,4 +8666,16 @@ class AppLocalizationsAz extends AppLocalizations {
   @override
   String get dockIconTip =>
       'Dock ikonunu gizlətmək tətbiqi ⌘Tab keçidindən də çıxarır və ekranın yuxarısındakı menyu panelini gizlədir. Menyu paneli ikonundan açın.';
+
+  @override
+  String get appIcon => 'Tətbiq ikonu';
+
+  @override
+  String get appIconClean => 'Sadə';
+
+  @override
+  String get appIconBordered => 'Çərçivəli';
+
+  @override
+  String get appIconClay => 'Gil';
 }

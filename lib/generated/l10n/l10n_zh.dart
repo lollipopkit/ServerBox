@@ -8224,6 +8224,18 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get dockIconTip =>
       '隐藏 Dock 图标会同时从 ⌘Tab 切换器中移除应用并隐藏屏幕顶部菜单栏。请通过菜单栏图标打开。';
+
+  @override
+  String get appIcon => '应用图标';
+
+  @override
+  String get appIconClean => '简约';
+
+  @override
+  String get appIconBordered => '描边';
+
+  @override
+  String get appIconClay => '粘土';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -16449,4 +16461,16 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   @override
   String get dockIconTip =>
       '隱藏 Dock 圖示會同時從 ⌘Tab 切換器中移除應用程式並隱藏螢幕頂端選單列。請透過選單列圖示開啟。';
+
+  @override
+  String get appIcon => '應用程式圖示';
+
+  @override
+  String get appIconClean => '簡約';
+
+  @override
+  String get appIconBordered => '描邊';
+
+  @override
+  String get appIconClay => '黏土';
 }

@@ -2447,5 +2447,9 @@
   "dockIconShow": "Mostra",
   "dockIconHideWhenClosed": "Nascondi alla chiusura",
   "dockIconHide": "Nascondi",
-  "dockIconTip": "Nascondere l'icona nel Dock rimuove anche l'app dal selettore ⌘Tab e nasconde la barra dei menu superiore. Aprila dall'icona nella barra dei menu."
+  "dockIconTip": "Nascondere l'icona nel Dock rimuove anche l'app dal selettore ⌘Tab e nasconde la barra dei menu superiore. Aprila dall'icona nella barra dei menu.",
+  "appIcon": "Icona dell'app",
+  "appIconClean": "Essenziale",
+  "appIconBordered": "Con bordo",
+  "appIconClay": "Argilla"
 }

@@ -8352,4 +8352,16 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String get dockIconTip =>
       'Dock 아이콘을 숨기면 ⌘Tab 전환기에서도 제거되며 화면 상단 메뉴 막대도 숨겨집니다. 메뉴 막대 아이콘에서 열 수 있습니다.';
+
+  @override
+  String get appIcon => '앱 아이콘';
+
+  @override
+  String get appIconClean => '심플';
+
+  @override
+  String get appIconBordered => '테두리';
+
+  @override
+  String get appIconClay => '클레이';
 }

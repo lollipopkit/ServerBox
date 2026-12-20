@@ -8669,4 +8669,16 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get dockIconTip =>
       'Hiding the Dock icon also removes the app from the ⌘Tab switcher and hides its top menu bar. Open it from the menu bar icon.';
+
+  @override
+  String get appIcon => 'App icon';
+
+  @override
+  String get appIconClean => 'Clean';
+
+  @override
+  String get appIconBordered => 'Bordered';
+
+  @override
+  String get appIconClay => 'Clay';
 }

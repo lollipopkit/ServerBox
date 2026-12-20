@@ -8781,4 +8781,16 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get dockIconTip =>
       'Beim Ausblenden des Dock-Symbols wird die App auch aus dem ⌘Tab-Umschalter entfernt und ihre Menüleiste oben ausgeblendet. Öffnen Sie sie über das Menüleisten-Symbol.';
+
+  @override
+  String get appIcon => 'App-Symbol';
+
+  @override
+  String get appIconClean => 'Schlicht';
+
+  @override
+  String get appIconBordered => 'Gerandet';
+
+  @override
+  String get appIconClay => 'Ton';
 }

@@ -25,6 +25,7 @@ import UserNotifications
             DynamicIslandBrand.shared.install(in: scene)
             WindowControls.shared.install(in: scene)
             PrivacyBlur.shared.hideIfUnlocked()
+            Self.migrateLegacyAlternateIconIfNeeded()
         }
 
         // `willDeactivate` and not `didEnterBackground`: the switcher snapshot
@@ -53,12 +54,45 @@ import UserNotifications
         // tap on one is not reported.
         UNUserNotificationCenter.current().delegate = self
 
-        // TODO(appearance): remove after installs using the old alternate icon have migrated.
-        if application.alternateIconName != nil {
-            application.setAlternateIconName(nil)
-        }
-
         return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    }
+
+    // Single source of truth mapping Dart icon ids to iOS asset catalog names.
+    private static let alternateIconMap: [(id: String, name: String)] = [
+        ("clean", "AppIconClean"),
+        ("clay", "AppIconClay"),
+    ]
+    private static let defaultIconId = "bordered"
+    private static var didAttemptLegacyIconMigration = false
+    private static var userTouchedAppIcon = false
+
+    private static func migrateLegacyAlternateIconIfNeeded() {
+        guard !didAttemptLegacyIconMigration, !userTouchedAppIcon else { return }
+        didAttemptLegacyIconMigration = true
+        let application = UIApplication.shared
+        guard application.supportsAlternateIcons else { return }
+        guard let current = application.alternateIconName,
+              !alternateIconMap.contains(where: { $0.name == current })
+        else { return }
+        // TODO(appearance): remove after installs using the old alternate icon have migrated.
+        application.setAlternateIconName(nil) { error in
+            if let error = error {
+                NSLog("AppDelegate: failed to reset legacy alternate icon %@: %@", current, error.localizedDescription)
+            }
+        }
+    }
+
+    private static func appIconId(for alternateName: String?) -> String {
+        guard let alternateName = alternateName else { return defaultIconId }
+        return alternateIconMap.first(where: { $0.name == alternateName })?.id ?? alternateName
+    }
+
+    private static func alternateIconName(for id: String) -> (valid: Bool, name: String?) {
+        if id == defaultIconId { return (true, nil) }
+        if let entry = alternateIconMap.first(where: { $0.id == id }) {
+            return (true, entry.name)
+        }
+        return (false, nil)
     }
 
     private static func localIpv4Cidrs() -> [String] {
@@ -321,6 +355,36 @@ import UserNotifications
             // A `serverbox://` link, held the same way.
             case "takeOpenedLink":
                 result(IncomingShare.takeLink())
+            case "getAppIcon":
+                result(Self.appIconId(for: UIApplication.shared.alternateIconName))
+            case "setAppIcon":
+                guard let id = call.arguments as? String else {
+                    result(FlutterError(code: "INVALID_ARGS", message: "Expected icon id String", details: nil))
+                    return
+                }
+                let mapped = Self.alternateIconName(for: id)
+                guard mapped.valid else {
+                    result(FlutterError(code: "INVALID_ARGS", message: "Unknown app icon id: \(id)", details: nil))
+                    return
+                }
+                guard UIApplication.shared.supportsAlternateIcons else {
+                    result(FlutterError(code: "UNSUPPORTED", message: "Alternate app icons are not supported", details: nil))
+                    return
+                }
+                Self.userTouchedAppIcon = true
+                if UIApplication.shared.alternateIconName == mapped.name {
+                    result(nil)
+                    return
+                }
+                UIApplication.shared.setAlternateIconName(mapped.name) { error in
+                    DispatchQueue.main.async {
+                        if let error = error {
+                            result(FlutterError(code: "APP_ICON", message: error.localizedDescription, details: nil))
+                        } else {
+                            result(nil)
+                        }
+                    }
+                }
             case "localIpv4Cidrs":
                 DispatchQueue.global(qos: .userInitiated).async {
                     let cidrs = Self.localIpv4Cidrs()

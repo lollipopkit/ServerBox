@@ -2447,5 +2447,9 @@
   "dockIconShow": "Göstər",
   "dockIconHideWhenClosed": "Bağlandıqda gizlət",
   "dockIconHide": "Gizlət",
-  "dockIconTip": "Dock ikonunu gizlətmək tətbiqi ⌘Tab keçidindən də çıxarır və ekranın yuxarısındakı menyu panelini gizlədir. Menyu paneli ikonundan açın."
+  "dockIconTip": "Dock ikonunu gizlətmək tətbiqi ⌘Tab keçidindən də çıxarır və ekranın yuxarısındakı menyu panelini gizlədir. Menyu paneli ikonundan açın.",
+  "appIcon": "Tətbiq ikonu",
+  "appIconClean": "Sadə",
+  "appIconBordered": "Çərçivəli",
+  "appIconClay": "Gil"
 }

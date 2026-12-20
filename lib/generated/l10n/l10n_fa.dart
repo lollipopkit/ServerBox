@@ -8721,4 +8721,16 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String get dockIconTip =>
       'پنهان کردن آیکون Dock برنامه را از سوئیچر ⌘Tab نیز حذف می‌کند و نوار منوی بالای صفحه را پنهان می‌سازد. آن را از آیکون نوار منو باز کنید.';
+
+  @override
+  String get appIcon => 'آیکون برنامه';
+
+  @override
+  String get appIconClean => 'ساده';
+
+  @override
+  String get appIconBordered => 'حاشیه‌دار';
+
+  @override
+  String get appIconClay => 'خمیری';
 }
