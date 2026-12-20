@@ -8673,5 +8673,8 @@ class AppLocalizationsTr extends AppLocalizations {
   String get appIconClean => 'Sade';
 
   @override
-  String get appIconBordered => 'Çerçeveli';
+  String get appIconPending => 'Uygulamadan çıkınca uygulanır';
+
+  @override
+  String get notificationPermission => 'Bildirim izni';
 }

@@ -8360,5 +8360,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get appIconClean => '심플';
 
   @override
-  String get appIconBordered => '테두리';
+  String get appIconPending => '앱을 나가면 적용됩니다';
+
+  @override
+  String get notificationPermission => '알림 권한';
 }

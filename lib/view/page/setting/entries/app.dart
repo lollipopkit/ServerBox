@@ -74,7 +74,7 @@ extension AppSettingEntries on AppSettingsHost {
             l10n.appIcon,
             () => const AppIconTile(),
             keywords:
-                'icon launcher logo ${l10n.appIconClean} ${l10n.appIconBordered} Berry Lollipop',
+                'icon launcher logo ${l10n.appIconClean} Pride Lollipop',
           ),
       ]),
       SettingsGroup(libL10n.font, appearance.fontRows().map(row).toList()),
@@ -106,40 +106,10 @@ extension AppSettingEntries on AppSettingsHost {
             title: TipText(label, l10n.bgRunTip),
             trailing: StoreSwitch(prop: Stores.setting.bgRun),
           ),
-          _buildBgRunPermission(),
+          const _BgRunPermissionTile(),
         ],
       ),
-      keywords: l10n.bgRunTip,
-    );
-  }
-
-  /// Says so when the switch above cannot do what it says.
-  ///
-  /// Running in the background means holding a foreground service, and a
-  /// foreground service means a notification — so an app whose notifications
-  /// are turned off is frozen the moment it leaves the screen, and every
-  /// connection dies with nothing on screen explaining it (#1287). Shown only
-  /// in that case: a row saying "this is fine" on every other device is noise.
-  Widget _buildBgRunPermission() {
-    return FutureWidget(
-      future: MethodChans.notificationsAllowed(),
-      loading: UIs.placeholder,
-      error: (_, _) => UIs.placeholder,
-      success: (allowed) {
-        if (allowed != false) return UIs.placeholder;
-        return ListTile(
-          leading: Icon(Icons.notifications_off, color: UIs.primaryColor),
-          title: TipText(libL10n.permission, l10n.bgRunNeedsNotification),
-          trailing: const Icon(Icons.keyboard_arrow_right),
-          onTap: () async {
-            await MethodChans.openNotificationSettings();
-            // Read again on the way back: the point of sending someone there
-            // is that they change it, and a row still saying it is off would
-            // make them wonder whether it took.
-            refresh();
-          },
-        );
-      },
+      keywords: '${l10n.bgRunTip} ${l10n.notificationPermission}',
     );
   }
 
@@ -458,6 +428,82 @@ extension AppSettingEntries on AppSettingsHost {
         ),
         fontFamily: editorFont.isEmpty ? null : editorFont,
       ),
+    );
+  }
+}
+
+/// Inline notification-permission prompt attached beneath the `bgRun` switch.
+///
+/// Re-checks system permission on `AppLifecycleState.resumed` because
+/// `openNotificationSettings()` returns as soon as the Settings activity starts.
+final class _BgRunPermissionTile extends StatefulWidget {
+  const _BgRunPermissionTile();
+
+  @override
+  State<_BgRunPermissionTile> createState() => _BgRunPermissionTileState();
+}
+
+final class _BgRunPermissionTileState extends State<_BgRunPermissionTile>
+    with WidgetsBindingObserver {
+  bool? _allowed;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_refresh());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_refresh());
+    }
+  }
+
+  Future<void> _refresh() async {
+    final allowed = await MethodChans.notificationsAllowed();
+    if (!mounted || allowed == _allowed) return;
+    setState(() => _allowed = allowed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: Stores.setting.bgRun.listenable(),
+      builder: (context, bgRun, _) {
+        if (!bgRun || _allowed != false) return UIs.placeholder;
+        final errorColor = Theme.of(context).colorScheme.error;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(left: 13),
+              child: Divider(
+                height: Hairline.thickness,
+                thickness: Hairline.thickness,
+                color: Hairline.color(context),
+              ),
+            ),
+            ListTile(
+              contentPadding: const EdgeInsets.only(left: 28, right: 13),
+              leading: Icon(Icons.notifications_off_outlined, color: errorColor),
+              title: Text(
+                l10n.notificationPermission,
+                style: TextStyle(color: errorColor),
+              ),
+              trailing: const Icon(Icons.keyboard_arrow_right),
+              onTap: () => unawaited(MethodChans.openNotificationSettings()),
+            ),
+          ],
+        );
+      },
     );
   }
 }

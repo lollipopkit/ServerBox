@@ -8232,7 +8232,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appIconClean => '简约';
 
   @override
-  String get appIconBordered => '描边';
+  String get appIconPending => '离开应用后生效';
+
+  @override
+  String get notificationPermission => '通知权限';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -16466,5 +16469,8 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get appIconClean => '簡約';
 
   @override
-  String get appIconBordered => '描邊';
+  String get appIconPending => '離開應用程式後生效';
+
+  @override
+  String get notificationPermission => '通知權限';
 }

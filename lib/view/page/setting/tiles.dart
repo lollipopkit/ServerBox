@@ -55,7 +55,7 @@ final class AppIconTile extends StatefulWidget {
   });
 
   final Future<AppIconStyle> Function()? loadIcon;
-  final Future<bool> Function(AppIconStyle style)? saveIcon;
+  final Future<AppIconSetResult> Function(AppIconStyle style)? saveIcon;
 
   @override
   State<AppIconTile> createState() => _AppIconTileState();
@@ -84,24 +84,25 @@ final class _AppIconTileState extends State<AppIconTile> {
   Future<void> _select(AppIconStyle style) async {
     if (_loading || _applying || style == _selected) return;
     setState(() => _applying = true);
-    final ok = await (widget.saveIcon?.call(style) ??
+    final outcome = await (widget.saveIcon?.call(style) ??
         MethodChans.setAppIcon(style));
     if (!mounted) return;
     setState(() {
       _applying = false;
-      if (ok) {
+      if (outcome != AppIconSetResult.failed) {
         _selected = style;
       }
     });
-    if (!ok) {
+    if (outcome == AppIconSetResult.failed) {
       Toast.error(libL10n.fail);
+    } else if (outcome == AppIconSetResult.pending) {
+      Toast.info(l10n.appIconPending);
     }
   }
 
   String _label(AppIconStyle style) => switch (style) {
     AppIconStyle.clean => l10n.appIconClean,
-    AppIconStyle.bordered => l10n.appIconBordered,
-    AppIconStyle.berry => 'Berry',
+    AppIconStyle.pride => 'Pride',
     AppIconStyle.lollipop => 'Lollipop',
   };
 
@@ -120,21 +121,12 @@ final class _AppIconTileState extends State<AppIconTile> {
           child: Image.asset('assets/app_icon.png', fit: BoxFit.contain),
         ),
       ),
-      AppIconStyle.bordered => ClipRRect(
+      AppIconStyle.pride => ClipRRect(
         borderRadius: radius,
         child: Image.asset(
           isDark
-              ? 'assets/app_icon_bordered_dark.png'
-              : 'assets/app_icon_bordered.png',
-          fit: BoxFit.cover,
-        ),
-      ),
-      AppIconStyle.berry => ClipRRect(
-        borderRadius: radius,
-        child: Image.asset(
-          isDark
-              ? 'assets/app_icon_berry_dark.png'
-              : 'assets/app_icon_berry.png',
+              ? 'assets/app_icon_pride_dark.png'
+              : 'assets/app_icon_pride.png',
           fit: BoxFit.cover,
         ),
       ),
@@ -156,8 +148,7 @@ final class _AppIconTileState extends State<AppIconTile> {
     final cs = Theme.of(context).colorScheme;
     final isDark = context.isDark;
     const order = [
-      AppIconStyle.bordered,
-      AppIconStyle.berry,
+      AppIconStyle.pride,
       AppIconStyle.clean,
       AppIconStyle.lollipop,
     ];
@@ -177,39 +168,13 @@ final class _AppIconTileState extends State<AppIconTile> {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              if (constraints.maxWidth >= 340) {
-                return Row(
-                  children: [
-                    for (var i = 0; i < order.length; i++) ...[
-                      if (i > 0) const SizedBox(width: 8),
-                      Expanded(child: _buildOption(order[i], cs, isDark)),
-                    ],
-                  ],
-                );
-              }
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(child: _buildOption(order[0], cs, isDark)),
-                      const SizedBox(width: 10),
-                      Expanded(child: _buildOption(order[1], cs, isDark)),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(child: _buildOption(order[2], cs, isDark)),
-                      const SizedBox(width: 10),
-                      Expanded(child: _buildOption(order[3], cs, isDark)),
-                    ],
-                  ),
-                ],
-              );
-            },
+          child: Row(
+            children: [
+              for (var i = 0; i < order.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(child: _buildOption(order[i], cs, isDark)),
+              ],
+            ],
           ),
         ),
       ],

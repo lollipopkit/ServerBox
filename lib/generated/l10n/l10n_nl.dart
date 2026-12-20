@@ -8757,5 +8757,8 @@ class AppLocalizationsNl extends AppLocalizations {
   String get appIconClean => 'Eenvoudig';
 
   @override
-  String get appIconBordered => 'Omlijnd';
+  String get appIconPending => 'Wordt toegepast bij het verlaten van de app';
+
+  @override
+  String get notificationPermission => 'Meldingsmachtiging';
 }

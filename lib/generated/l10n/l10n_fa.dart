@@ -8729,5 +8729,8 @@ class AppLocalizationsFa extends AppLocalizations {
   String get appIconClean => 'ساده';
 
   @override
-  String get appIconBordered => 'حاشیه‌دار';
+  String get appIconPending => 'هنگام خروج از برنامه اعمال می‌شود';
+
+  @override
+  String get notificationPermission => 'مجوز اعلان‌ها';
 }

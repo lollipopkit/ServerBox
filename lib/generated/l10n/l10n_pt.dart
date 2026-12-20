@@ -8766,5 +8766,8 @@ class AppLocalizationsPt extends AppLocalizations {
   String get appIconClean => 'Simples';
 
   @override
-  String get appIconBordered => 'Com borda';
+  String get appIconPending => 'Atualiza ao sair do app';
+
+  @override
+  String get notificationPermission => 'Permissão de notificação';
 }

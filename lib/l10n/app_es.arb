@@ -2450,5 +2450,6 @@
   "dockIconTip": "Ocultar el icono del Dock también quita la app del selector ⌘Tab y oculta su barra de menús superior. Ábrela desde el icono de la barra de menús.",
   "appIcon": "Icono de la app",
   "appIconClean": "Simple",
-  "appIconBordered": "Con borde"
+  "appIconPending": "Se aplica al salir de la app",
+  "notificationPermission": "Permiso de notificaciones"
 }

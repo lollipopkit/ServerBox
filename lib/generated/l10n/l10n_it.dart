@@ -8772,5 +8772,8 @@ class AppLocalizationsIt extends AppLocalizations {
   String get appIconClean => 'Essenziale';
 
   @override
-  String get appIconBordered => 'Con bordo';
+  String get appIconPending => 'Si applica uscendo dall\'app';
+
+  @override
+  String get notificationPermission => 'Autorizzazione notifiche';
 }

@@ -14837,11 +14837,17 @@ abstract class AppLocalizations {
   /// **'Clean'**
   String get appIconClean;
 
-  /// Launcher icon style: flat rounded icon with gradient border.
+  /// Toast on Android indicating the icon swap is deferred until leaving the app.
   ///
   /// In en, this message translates to:
-  /// **'Bordered'**
-  String get appIconBordered;
+  /// **'Updates when you leave the app'**
+  String get appIconPending;
+
+  /// Settings row title to grant Android notification permission for background running.
+  ///
+  /// In en, this message translates to:
+  /// **'Notification permission'**
+  String get notificationPermission;
 }
 
 class _AppLocalizationsDelegate

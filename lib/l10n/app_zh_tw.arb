@@ -2450,5 +2450,6 @@
   "dockIconTip": "隱藏 Dock 圖示會同時從 ⌘Tab 切換器中移除應用程式並隱藏螢幕頂端選單列。請透過選單列圖示開啟。",
   "appIcon": "應用程式圖示",
   "appIconClean": "簡約",
-  "appIconBordered": "描邊"
+  "appIconPending": "離開應用程式後生效",
+  "notificationPermission": "通知權限"
 }

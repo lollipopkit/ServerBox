@@ -8674,5 +8674,8 @@ class AppLocalizationsId extends AppLocalizations {
   String get appIconClean => 'Polos';
 
   @override
-  String get appIconBordered => 'Berbingkai';
+  String get appIconPending => 'Berlaku saat meninggalkan aplikasi';
+
+  @override
+  String get notificationPermission => 'Izin notifikasi';
 }

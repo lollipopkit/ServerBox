@@ -24,6 +24,7 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicInteger
 import tech.lolli.toolbox.incoming.DropListener
 import tech.lolli.toolbox.incoming.IncomingActivity
 import tech.lolli.toolbox.incoming.IncomingFiles
@@ -106,6 +107,10 @@ class MainActivity: FlutterFragmentActivity() {
          * recreation cannot let an older publish commit after a newer one.
          */
         private val widgetExecutor = Executors.newSingleThreadExecutor()
+
+        /** Process-wide FIFO queue for launcher alias reads, queues, repairs, and applies. */
+        private val appIconExecutor = Executors.newSingleThreadExecutor()
+        private val startedActivityCount = AtomicInteger(0)
     }
 
     /**
@@ -178,6 +183,14 @@ class MainActivity: FlutterFragmentActivity() {
         }
     }
 
+    private fun runAppIcon(task: () -> Unit) {
+        try {
+            appIconExecutor.execute(task)
+        } catch (_: RejectedExecutionException) {
+            // Process is shutting down.
+        }
+    }
+
     private fun runOnUiThreadIfAlive(action: () -> Unit) {
         runOnUiThread {
             if (!isDestroyed && !isFinishing) {
@@ -211,6 +224,28 @@ class MainActivity: FlutterFragmentActivity() {
         startKeepAlive()
         // Not Flutter's `inactive`, which a pulled-down shade also sends.
         if (::channel.isInitialized) channel.invokeMethod("activityPaused", null)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        startedActivityCount.incrementAndGet()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val remaining = startedActivityCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+        if (!isChangingConfigurations && remaining == 0) {
+            val appContext = applicationContext
+            runAppIcon {
+                try {
+                    AppIconManager.applyPending(appContext) {
+                        startedActivityCount.get() == 0
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("MainActivity", "Failed to apply pending app icon: ${e.message}")
+                }
+            }
+        }
     }
 
     /**
@@ -341,14 +376,14 @@ class MainActivity: FlutterFragmentActivity() {
                     }
                     "getAppIcon" -> {
                         val appContext = applicationContext
-                        runBackground {
+                        runAppIcon {
                             val current = try {
                                 AppIconManager.getCurrent(appContext)
                             } catch (e: Exception) {
                                 runOnUiThreadIfAlive {
                                     result.error("APP_ICON", e.message ?: e.toString(), null)
                                 }
-                                return@runBackground
+                                return@runAppIcon
                             }
                             runOnUiThreadIfAlive { result.success(current) }
                         }
@@ -360,16 +395,20 @@ class MainActivity: FlutterFragmentActivity() {
                             return@setMethodCallHandler
                         }
                         val appContext = applicationContext
-                        runBackground {
-                            val error = try {
-                                AppIconManager.apply(appContext, id)
-                                null
+                        runAppIcon {
+                            val outcome = try {
+                                AppIconManager.queue(appContext, id) to null
                             } catch (e: Exception) {
-                                e.message ?: e.toString()
+                                null to (e.message ?: e.toString())
                             }
                             runOnUiThreadIfAlive {
-                                if (error == null) result.success(null)
-                                else result.error("APP_ICON", error, null)
+                                val (status, error) = outcome
+                                when {
+                                    error != null -> result.error("APP_ICON", error, null)
+                                    status == AppIconManager.QueueResult.QUEUED -> result.success("queued")
+                                    status == AppIconManager.QueueResult.CLEARED -> result.success("applied")
+                                    else -> result.error("INVALID_ARGS", "Unknown app icon id: $id", null)
+                                }
                             }
                         }
                     }
@@ -647,6 +686,13 @@ class MainActivity: FlutterFragmentActivity() {
         runBackground {
             IncomingFiles.purgeStale(appContext)
             HomeWidget.publishPreviews(appContext)
+        }
+        runAppIcon {
+            try {
+                AppIconManager.ensureActiveAlias(appContext)
+            } catch (e: Exception) {
+                android.util.Log.w("MainActivity", "Failed to ensure active app icon: ${e.message}")
+            }
         }
 
         setupStopAllHandler()

@@ -8674,5 +8674,8 @@ class AppLocalizationsAz extends AppLocalizations {
   String get appIconClean => 'Sadə';
 
   @override
-  String get appIconBordered => 'Çərçivəli';
+  String get appIconPending => 'Tətbiqdən çıxdıqda tətbiq olunur';
+
+  @override
+  String get notificationPermission => 'Bildiriş icazəsi';
 }

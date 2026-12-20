@@ -9,11 +9,12 @@ import 'package:server_box/data/res/misc.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:xterm_plus/xterm_plus.dart' show CustomTextEditState;
 
+enum AppIconSetResult { failed, applied, pending }
+
 /// Alternate launcher icon styles supported on iOS and Android.
 enum AppIconStyle {
   clean,
-  bordered,
-  berry,
+  pride,
   lollipop;
 
   String get id => name;
@@ -25,8 +26,7 @@ enum AppIconStyle {
     return fallback;
   }
 
-  static AppIconStyle get platformDefault =>
-      isIOS ? AppIconStyle.bordered : AppIconStyle.clean;
+  static AppIconStyle get platformDefault => AppIconStyle.clean;
 }
 
 abstract final class MethodChans {
@@ -579,15 +579,21 @@ abstract final class MethodChans {
     return AppIconStyle.fromId(raw, fallback: fallback);
   }
 
-  /// Switches the launcher icon on iOS and Android. Returns true if applied.
-  static Future<bool> setAppIcon(AppIconStyle style) async {
-    if (!isIOS && !isAndroid) return false;
+  /// Switches the launcher icon on iOS and Android.
+  ///
+  /// Returns [AppIconSetResult.pending] when Android queues the switch for the
+  /// next `onStop`, [AppIconSetResult.applied] when it is already active or
+  /// applied immediately, and [AppIconSetResult.failed] on error.
+  static Future<AppIconSetResult> setAppIcon(AppIconStyle style) async {
+    if (!isIOS && !isAndroid) return AppIconSetResult.failed;
     try {
-      await _channel.invokeMethod<void>('setAppIcon', style.id);
-      return true;
+      final status = await _channel.invokeMethod<String>('setAppIcon', style.id);
+      return status == 'queued'
+          ? AppIconSetResult.pending
+          : AppIconSetResult.applied;
     } catch (e, s) {
       Loggers.app.warning('Failed to set app icon', e, s);
-      return false;
+      return AppIconSetResult.failed;
     }
   }
 

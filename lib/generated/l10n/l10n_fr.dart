@@ -8814,5 +8814,8 @@ class AppLocalizationsFr extends AppLocalizations {
   String get appIconClean => 'Épurée';
 
   @override
-  String get appIconBordered => 'Bordée';
+  String get appIconPending => 'S\'applique en quittant l\'app';
+
+  @override
+  String get notificationPermission => 'Autorisation de notification';
 }

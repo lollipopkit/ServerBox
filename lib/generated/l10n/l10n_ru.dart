@@ -8743,5 +8743,8 @@ class AppLocalizationsRu extends AppLocalizations {
   String get appIconClean => 'Минимальный';
 
   @override
-  String get appIconBordered => 'С рамкой';
+  String get appIconPending => 'Применится при выходе из приложения';
+
+  @override
+  String get notificationPermission => 'Разрешение на уведомления';
 }

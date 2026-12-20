@@ -8789,5 +8789,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get appIconClean => 'Schlicht';
 
   @override
-  String get appIconBordered => 'Gerandet';
+  String get appIconPending => 'Wird beim Verlassen der App angewendet';
+
+  @override
+  String get notificationPermission => 'Benachrichtigungsberechtigung';
 }

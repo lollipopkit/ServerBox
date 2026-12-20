@@ -31,24 +31,28 @@ Widget _wrap(Widget child, {Brightness brightness = Brightness.light}) {
 void main() {
   test('AppIconStyle parses known ids and falls back cleanly', () {
     expect(
-      AppIconStyle.fromId('clean', fallback: AppIconStyle.bordered),
+      AppIconStyle.fromId('clean', fallback: AppIconStyle.pride),
       AppIconStyle.clean,
     );
     expect(
-      AppIconStyle.fromId('bordered', fallback: AppIconStyle.clean),
-      AppIconStyle.bordered,
-    );
-    expect(
-      AppIconStyle.fromId('berry', fallback: AppIconStyle.clean),
-      AppIconStyle.berry,
+      AppIconStyle.fromId('pride', fallback: AppIconStyle.clean),
+      AppIconStyle.pride,
     );
     expect(
       AppIconStyle.fromId('lollipop', fallback: AppIconStyle.clean),
       AppIconStyle.lollipop,
     );
     expect(
-      AppIconStyle.fromId('legacy', fallback: AppIconStyle.bordered),
-      AppIconStyle.bordered,
+      AppIconStyle.fromId('bordered', fallback: AppIconStyle.clean),
+      AppIconStyle.clean,
+    );
+    expect(
+      AppIconStyle.fromId('berry', fallback: AppIconStyle.clean),
+      AppIconStyle.clean,
+    );
+    expect(
+      AppIconStyle.fromId('legacy', fallback: AppIconStyle.pride),
+      AppIconStyle.pride,
     );
     expect(
       AppIconStyle.fromId(null, fallback: AppIconStyle.clean),
@@ -59,7 +63,7 @@ void main() {
   testWidgets('AppIconTile loads active icon, ignores duplicate tap, and switches', (
     tester,
   ) async {
-    AppIconStyle saved = AppIconStyle.bordered;
+    AppIconStyle saved = AppIconStyle.pride;
     final calls = <AppIconStyle>[];
     await tester.pumpWidget(
       _wrap(
@@ -68,7 +72,7 @@ void main() {
           saveIcon: (style) async {
             calls.add(style);
             saved = style;
-            return true;
+            return AppIconSetResult.applied;
           },
         ),
       ),
@@ -76,12 +80,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text(_en.appIcon), findsOneWidget);
-    expect(find.text(_en.appIconBordered), findsOneWidget);
-    expect(find.text('Berry'), findsOneWidget);
+    expect(find.text('Pride'), findsOneWidget);
     expect(find.text(_en.appIconClean), findsOneWidget);
     expect(find.text('Lollipop'), findsOneWidget);
 
-    await tester.tap(find.text(_en.appIconBordered));
+    await tester.tap(find.text('Pride'));
     await tester.pumpAndSettle();
     expect(calls, isEmpty);
 
@@ -89,6 +92,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, [AppIconStyle.lollipop]);
     expect(saved, AppIconStyle.lollipop);
+  });
+
+  testWidgets('AppIconTile shows pending toast only when switch is queued', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrap(
+        AppIconTile(
+          loadIcon: () async => AppIconStyle.clean,
+          saveIcon: (style) async => style == AppIconStyle.pride
+              ? AppIconSetResult.pending
+              : AppIconSetResult.applied,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Pride'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text(_en.appIconPending), findsOneWidget);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(_en.appIconClean));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text(_en.appIconPending), findsNothing);
+    await tester.pumpAndSettle();
   });
 
   testWidgets('AppIconTile retains previous icon and shows error toast on failure', (
@@ -101,7 +132,7 @@ void main() {
           loadIcon: () async => AppIconStyle.clean,
           saveIcon: (style) async {
             attempts.add(style);
-            return false;
+            return AppIconSetResult.failed;
           },
         ),
       ),
@@ -122,12 +153,12 @@ void main() {
   });
 
   testWidgets('AppIconTile blocks re-entrant taps while applying', (tester) async {
-    final completer = Completer<bool>();
+    final completer = Completer<AppIconSetResult>();
     final calls = <AppIconStyle>[];
     await tester.pumpWidget(
       _wrap(
         AppIconTile(
-          loadIcon: () async => AppIconStyle.bordered,
+          loadIcon: () async => AppIconStyle.pride,
           saveIcon: (style) {
             calls.add(style);
             return completer.future;
@@ -143,7 +174,7 @@ void main() {
     await tester.pump();
     expect(calls, [AppIconStyle.lollipop]);
 
-    completer.complete(true);
+    completer.complete(AppIconSetResult.applied);
     await tester.pumpAndSettle();
   });
 
@@ -151,8 +182,8 @@ void main() {
     await tester.pumpWidget(
       _wrap(
         AppIconTile(
-          loadIcon: () async => AppIconStyle.bordered,
-          saveIcon: (_) async => true,
+          loadIcon: () async => AppIconStyle.pride,
+          saveIcon: (_) async => AppIconSetResult.applied,
         ),
         brightness: Brightness.dark,
       ),
@@ -163,12 +194,11 @@ void main() {
       final provider = w.image;
       return provider is AssetImage ? provider.assetName : '';
     }).toList();
-    expect(images, contains('assets/app_icon_bordered_dark.png'));
-    expect(images, contains('assets/app_icon_berry_dark.png'));
+    expect(images, contains('assets/app_icon_pride_dark.png'));
     expect(images, contains('assets/app_icon_lollipop_dark.png'));
   });
 
-  testWidgets('AppIconTile lays out 4 options cleanly on narrow screens', (
+  testWidgets('AppIconTile lays out 3 options cleanly on narrow screens', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(360, 800);
@@ -178,16 +208,16 @@ void main() {
     await tester.pumpWidget(
       _wrap(
         AppIconTile(
-          loadIcon: () async => AppIconStyle.berry,
-          saveIcon: (_) async => true,
+          loadIcon: () async => AppIconStyle.pride,
+          saveIcon: (_) async => AppIconSetResult.applied,
         ),
       ),
     );
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Berry'), findsOneWidget);
-    final berryText = tester.widget<Text>(find.text('Berry'));
-    expect(berryText.style?.fontWeight, FontWeight.w600);
+    expect(find.text('Pride'), findsOneWidget);
+    final prideText = tester.widget<Text>(find.text('Pride'));
+    expect(prideText.style?.fontWeight, FontWeight.w600);
   });
 }

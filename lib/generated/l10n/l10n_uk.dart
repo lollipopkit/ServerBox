@@ -8741,5 +8741,8 @@ class AppLocalizationsUk extends AppLocalizations {
   String get appIconClean => 'Мінімальна';
 
   @override
-  String get appIconBordered => 'З рамкою';
+  String get appIconPending => 'Застосується після виходу із застосунку';
+
+  @override
+  String get notificationPermission => 'Дозвіл на сповіщення';
 }

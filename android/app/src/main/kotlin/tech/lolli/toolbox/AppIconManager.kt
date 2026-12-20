@@ -6,18 +6,21 @@ import android.content.pm.PackageManager
 
 internal object AppIconManager {
     const val ICON_CLEAN = "clean"
-    const val ICON_BORDERED = "bordered"
-    const val ICON_BERRY = "berry"
+    const val ICON_PRIDE = "pride"
     const val ICON_LOLLIPOP = "lollipop"
+
+    private const val PREFS_NAME = "app_icon"
+    private const val KEY_PENDING = "pending"
 
     data class Alias(val id: String, val className: String, val enabledByDefault: Boolean)
 
     val aliases: List<Alias> = listOf(
         Alias(ICON_CLEAN, "tech.lolli.toolbox.MainActivityDefault", enabledByDefault = true),
-        Alias(ICON_BORDERED, "tech.lolli.toolbox.MainActivityBordered", enabledByDefault = false),
-        Alias(ICON_BERRY, "tech.lolli.toolbox.MainActivityBerry", enabledByDefault = false),
+        Alias(ICON_PRIDE, "tech.lolli.toolbox.MainActivityPride", enabledByDefault = false),
         Alias(ICON_LOLLIPOP, "tech.lolli.toolbox.MainActivityLollipop", enabledByDefault = false),
     )
+
+    private val lock = Any()
 
     fun isValidId(id: String): Boolean = aliases.any { it.id == id }
 
@@ -60,8 +63,6 @@ internal object AppIconManager {
         else -> alias.enabledByDefault
     }
 
-    private val lock = Any()
-
     /**
      * Applies [planTransition] under [lock] with best-effort rollback so
      * concurrent calls or partial failures never leave two aliases enabled.
@@ -97,12 +98,148 @@ internal object AppIconManager {
         true
     }
 
+    enum class QueueResult { INVALID, CLEARED, QUEUED }
+
+    internal fun queuePendingWith(
+        targetId: String,
+        getState: (Alias) -> Int,
+        writePending: (String?) -> Unit,
+    ): QueueResult = synchronized(lock) {
+        if (!isValidId(targetId)) return@synchronized QueueResult.INVALID
+        val active = currentIconId(getState)
+        if (targetId == active) {
+            writePending(null)
+            QueueResult.CLEARED
+        } else {
+            writePending(targetId)
+            QueueResult.QUEUED
+        }
+    }
+
+    internal fun applyPendingWith(
+        getState: (Alias) -> Int,
+        readPending: () -> String?,
+        setState: (Alias, Int) -> Unit,
+        writePending: (String?) -> Unit,
+        shouldApply: () -> Boolean = { true },
+    ): Boolean = synchronized(lock) {
+        val pending = readPending() ?: return@synchronized false
+        if (!isValidId(pending)) {
+            writePending(null)
+            return@synchronized false
+        }
+        if (!shouldApply()) return@synchronized false
+        val ok = applyWithRollback(pending, getState, setState)
+        if (ok) {
+            writePending(null)
+        }
+        ok
+    }
+
+    internal fun ensureActiveAliasWith(
+        getState: (Alias) -> Int,
+        readPending: () -> String?,
+        setState: (Alias, Int) -> Unit,
+        writePending: (String?) -> Unit,
+    ): Boolean = synchronized(lock) {
+        val anyEnabled = aliases.any { alias -> isAliasEnabled(alias, getState(alias)) }
+        if (anyEnabled) return@synchronized false
+        val pending = readPending()
+        if (pending != null && isValidId(pending)) {
+            val target = aliases.first { it.id == pending }
+            setState(target, PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
+            writePending(null)
+        } else {
+            if (pending != null) {
+                writePending(null)
+            }
+            val defaultAlias = aliases.first { it.enabledByDefault }
+            setState(defaultAlias, PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
+        }
+        true
+    }
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun writePending(sharedPrefs: android.content.SharedPreferences, pending: String?) {
+        val editor = sharedPrefs.edit()
+        if (pending == null) editor.remove(KEY_PENDING)
+        else editor.putString(KEY_PENDING, pending)
+        check(editor.commit()) { "Failed to persist pending app icon" }
+    }
+
     fun getCurrent(context: Context): String = synchronized(lock) {
+        val sharedPrefs = prefs(context)
+        val pending = sharedPrefs.getString(KEY_PENDING, null)
+        if (pending != null) {
+            if (isValidId(pending)) return@synchronized pending
+            writePending(sharedPrefs, null)
+        }
         val pm = context.packageManager
         val pkg = context.packageName
         currentIconId { alias ->
             pm.getComponentEnabledSetting(ComponentName(pkg, alias.className))
         }
+    }
+
+    /**
+     * Records [targetId] to be applied on background transition (`onStop`).
+     * Disabling the launching `activity-alias` while visible causes Android
+     * (especially Pixel Launcher on API 34+) to immediately close the task.
+     */
+    fun queue(context: Context, targetId: String): QueueResult {
+        val pm = context.packageManager
+        val pkg = context.packageName
+        val sharedPrefs = prefs(context)
+        return queuePendingWith(
+            targetId = targetId,
+            getState = { alias ->
+                pm.getComponentEnabledSetting(ComponentName(pkg, alias.className))
+            },
+            writePending = { pending -> writePending(sharedPrefs, pending) },
+        )
+    }
+
+    fun applyPending(context: Context, shouldApply: () -> Boolean = { true }): Boolean {
+        val pm = context.packageManager
+        val pkg = context.packageName
+        val sharedPrefs = prefs(context)
+        return applyPendingWith(
+            getState = { alias ->
+                pm.getComponentEnabledSetting(ComponentName(pkg, alias.className))
+            },
+            readPending = { sharedPrefs.getString(KEY_PENDING, null) },
+            setState = { alias, state ->
+                pm.setComponentEnabledSetting(
+                    ComponentName(pkg, alias.className),
+                    state,
+                    PackageManager.DONT_KILL_APP,
+                )
+            },
+            writePending = { pending -> writePending(sharedPrefs, pending) },
+            shouldApply = shouldApply,
+        )
+    }
+
+    fun ensureActiveAlias(context: Context): Boolean {
+        val pm = context.packageManager
+        val pkg = context.packageName
+        val sharedPrefs = prefs(context)
+        return ensureActiveAliasWith(
+            getState = { alias ->
+                pm.getComponentEnabledSetting(ComponentName(pkg, alias.className))
+            },
+            readPending = { sharedPrefs.getString(KEY_PENDING, null) },
+            setState = { alias, state ->
+                pm.setComponentEnabledSetting(
+                    ComponentName(pkg, alias.className),
+                    state,
+                    PackageManager.DONT_KILL_APP,
+                )
+            },
+            writePending = { pending -> writePending(sharedPrefs, pending) },
+        )
     }
 
     fun apply(context: Context, targetId: String): Boolean {

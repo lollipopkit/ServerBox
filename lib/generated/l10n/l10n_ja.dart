@@ -8360,5 +8360,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get appIconClean => 'シンプル';
 
   @override
-  String get appIconBordered => '枠線';
+  String get appIconPending => 'アプリを離れると適用されます';
+
+  @override
+  String get notificationPermission => '通知権限';
 }
