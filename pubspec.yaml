@@ -202,6 +202,8 @@ flutter:
     - assets/app_icon.png
     - assets/app_icon_pride.png
     - assets/app_icon_pride_dark.png
+    - assets/app_icon_berry.png
+    - assets/app_icon_berry_dark.png
     - assets/app_icon_lollipop.png
     - assets/app_icon_lollipop_dark.png
     # The theme catalog's floor: whose repositories the store offers when its

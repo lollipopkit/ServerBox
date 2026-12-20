@@ -103,6 +103,7 @@ final class _AppIconTileState extends State<AppIconTile> {
   String _label(AppIconStyle style) => switch (style) {
     AppIconStyle.clean => l10n.appIconClean,
     AppIconStyle.pride => 'Pride',
+    AppIconStyle.berry => 'Berry',
     AppIconStyle.lollipop => 'Lollipop',
   };
 
@@ -130,6 +131,15 @@ final class _AppIconTileState extends State<AppIconTile> {
           fit: BoxFit.cover,
         ),
       ),
+      AppIconStyle.berry => ClipRRect(
+        borderRadius: radius,
+        child: Image.asset(
+          isDark
+              ? 'assets/app_icon_berry_dark.png'
+              : 'assets/app_icon_berry.png',
+          fit: BoxFit.cover,
+        ),
+      ),
       AppIconStyle.lollipop => ClipRRect(
         borderRadius: radius,
         child: Image.asset(
@@ -149,6 +159,7 @@ final class _AppIconTileState extends State<AppIconTile> {
     final isDark = context.isDark;
     const order = [
       AppIconStyle.pride,
+      AppIconStyle.berry,
       AppIconStyle.clean,
       AppIconStyle.lollipop,
     ];
@@ -168,13 +179,39 @@ final class _AppIconTileState extends State<AppIconTile> {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: Row(
-            children: [
-              for (var i = 0; i < order.length; i++) ...[
-                if (i > 0) const SizedBox(width: 8),
-                Expanded(child: _buildOption(order[i], cs, isDark)),
-              ],
-            ],
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth >= 340) {
+                return Row(
+                  children: [
+                    for (var i = 0; i < order.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 8),
+                      Expanded(child: _buildOption(order[i], cs, isDark)),
+                    ],
+                  ],
+                );
+              }
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: _buildOption(order[0], cs, isDark)),
+                      const SizedBox(width: 10),
+                      Expanded(child: _buildOption(order[1], cs, isDark)),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(child: _buildOption(order[2], cs, isDark)),
+                      const SizedBox(width: 10),
+                      Expanded(child: _buildOption(order[3], cs, isDark)),
+                    ],
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ],

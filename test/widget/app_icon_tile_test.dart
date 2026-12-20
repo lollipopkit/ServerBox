@@ -48,7 +48,7 @@ void main() {
     );
     expect(
       AppIconStyle.fromId('berry', fallback: AppIconStyle.clean),
-      AppIconStyle.clean,
+      AppIconStyle.berry,
     );
     expect(
       AppIconStyle.fromId('legacy', fallback: AppIconStyle.pride),
@@ -81,6 +81,7 @@ void main() {
 
     expect(find.text(_en.appIcon), findsOneWidget);
     expect(find.text('Pride'), findsOneWidget);
+    expect(find.text('Berry'), findsOneWidget);
     expect(find.text(_en.appIconClean), findsOneWidget);
     expect(find.text('Lollipop'), findsOneWidget);
 
@@ -195,10 +196,11 @@ void main() {
       return provider is AssetImage ? provider.assetName : '';
     }).toList();
     expect(images, contains('assets/app_icon_pride_dark.png'));
+    expect(images, contains('assets/app_icon_berry_dark.png'));
     expect(images, contains('assets/app_icon_lollipop_dark.png'));
   });
 
-  testWidgets('AppIconTile lays out 3 options cleanly on narrow screens', (
+  testWidgets('AppIconTile lays out 4 options cleanly on narrow screens', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(360, 800);

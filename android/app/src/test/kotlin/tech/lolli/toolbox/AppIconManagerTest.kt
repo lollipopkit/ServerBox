@@ -16,9 +16,9 @@ class AppIconManagerTest {
     fun validIdsMatchKnownAliases() {
         assertTrue(AppIconManager.isValidId(AppIconManager.ICON_CLEAN))
         assertTrue(AppIconManager.isValidId(AppIconManager.ICON_PRIDE))
+        assertTrue(AppIconManager.isValidId(AppIconManager.ICON_BERRY))
         assertTrue(AppIconManager.isValidId(AppIconManager.ICON_LOLLIPOP))
         assertFalse(AppIconManager.isValidId("bordered"))
-        assertFalse(AppIconManager.isValidId("berry"))
         assertFalse(AppIconManager.isValidId("unknown"))
         assertFalse(AppIconManager.isValidId(""))
     }
@@ -114,6 +114,7 @@ class AppIconManagerTest {
         val states = mutableMapOf(
             AppIconManager.ICON_CLEAN to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_PRIDE to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+            AppIconManager.ICON_BERRY to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_LOLLIPOP to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
         )
         var calls = 0
@@ -152,6 +153,7 @@ class AppIconManagerTest {
         val states = mutableMapOf(
             AppIconManager.ICON_CLEAN to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_PRIDE to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+            AppIconManager.ICON_BERRY to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_LOLLIPOP to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
         )
         val firstEntered = CountDownLatch(1)
@@ -239,6 +241,7 @@ class AppIconManagerTest {
         val states = mutableMapOf(
             AppIconManager.ICON_CLEAN to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_PRIDE to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+            AppIconManager.ICON_BERRY to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_LOLLIPOP to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
         )
         var pending: String? = "invalid"
@@ -326,6 +329,7 @@ class AppIconManagerTest {
         val states = mutableMapOf(
             AppIconManager.ICON_CLEAN to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_PRIDE to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+            AppIconManager.ICON_BERRY to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             AppIconManager.ICON_LOLLIPOP to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
         )
         var pending: String? = null
