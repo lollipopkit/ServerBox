@@ -199,7 +199,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Future<void> _onSelect(SettingsNode node) async {
     if (!await _leavePushedPages() || !mounted) return;
     final searching = _ui.searching;
-    if (searching) _searchCtrl.clear();
+    if (searching) {
+      _searchCtrl.clear();
+      _searchFocus.unfocus();
+    }
     _notifier.select(node.id, clearSearch: searching);
   }
 
@@ -263,6 +266,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Future<void> _onHit(SettingsHit hit) async {
     if (!await _leavePushedPages() || !mounted) return;
     _searchCtrl.clear();
+    _searchFocus.unfocus();
     _notifier.openHit(hit);
   }
 

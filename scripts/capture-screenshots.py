@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Automated ServerBox screenshot capture, conversion, and upload tool.
 
-Drives the real app across macOS, iPhone simulator, and iPhone Duo simulator
-(or an optional physical iPhone) using `integration_test/screenshot_test.dart`
-paired with an authenticated local HTTP callback bridge.
+Drives the real app across macOS, iPhone simulator, iPhone Duo simulator, and
+iPad simulator (or an optional physical iPhone) using
+`integration_test/screenshot_test.dart` paired with an authenticated local HTTP
+callback bridge.
 
 Features:
 - Boots existing iOS simulators (never creates new simulators), sets a clean
@@ -808,6 +809,99 @@ def ensure_duo_inner_display_active(
             log("iPhone Duo inner screen is now active!")
             return True
     log("Timed out waiting for iPhone Duo inner screen to unfold.")
+    return False
+
+
+def _parse_primary_ui_orientation(text: str) -> str | None:
+    cur_type: str | None = None
+    cur_orientation: str | None = None
+    first_non_ambiguous: str | None = None
+
+    def flush() -> str | None:
+        nonlocal first_non_ambiguous
+        if cur_orientation is None:
+            return None
+        if cur_type == "Integrated":
+            return cur_orientation
+        if first_non_ambiguous is None:
+            first_non_ambiguous = cur_orientation
+        return None
+
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("Screen ID:"):
+            hit = flush()
+            if hit is not None:
+                return hit
+            cur_type = None
+            cur_orientation = None
+        elif s.startswith("Screen Type:"):
+            cur_type = s.split(":", 1)[1].strip()
+        elif s.startswith("UI Orientation:"):
+            value = s.split(":", 1)[1].strip()
+            if value and value.lower() != "ambiguous":
+                cur_orientation = value
+    hit = flush()
+    return hit if hit is not None else first_non_ambiguous
+
+
+def get_simulator_ui_orientation(udid: str) -> str | None:
+    """Return the primary display's `UI Orientation` from `simctl io enumerate`."""
+    proc = run(["xcrun", "simctl", "io", udid, "enumerate"], capture=True, check=False)
+    if proc.returncode != 0:
+        return None
+    return _parse_primary_ui_orientation(proc.stdout)
+
+
+def _find_device_hub() -> Path | None:
+    proc = run(["xcode-select", "-p"], capture=True, check=False)
+    if proc.returncode == 0:
+        dev_dir = Path(proc.stdout.strip())
+        candidate = dev_dir / "Applications" / "DeviceHub.app"
+        if candidate.exists():
+            return candidate
+    fallback = Path("/Applications/Xcode.app/Contents/Applications/DeviceHub.app")
+    return fallback if fallback.exists() else None
+
+
+def ensure_ipad_orientation(
+    udid: str,
+    *,
+    desired: str,
+    timeout_s: int = 120,
+) -> bool:
+    """Ensure the booted iPad simulator matches `desired` ('landscape' or 'portrait').
+
+    Multitasking iPadOS ignores programmatic `setPreferredOrientations`, so when
+    the hardware orientation does not match we surface DeviceHub and wait until
+    `simctl io enumerate` reports the requested orientation.
+    """
+    desired_lower = desired.lower()
+
+    def matches(orientation: str | None) -> bool:
+        return bool(orientation and orientation.lower().startswith(desired_lower))
+
+    current = get_simulator_ui_orientation(udid)
+    if matches(current):
+        return True
+
+    device_hub = _find_device_hub()
+    if device_hub is not None:
+        run(["open", "-a", str(device_hub)], check=False)
+
+    hint = "Rotate Left (⌘←)" if desired_lower == "landscape" else "Rotate to Portrait"
+    log(
+        f"iPad simulator ({udid}) is currently {current or 'unknown'}. "
+        f"Please {hint} in DeviceHub (waiting up to {timeout_s}s)..."
+    )
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
+        current = get_simulator_ui_orientation(udid)
+        if matches(current):
+            log(f"iPad simulator orientation is now {current}!")
+            return True
+    log(f"Timed out waiting for iPad simulator to switch to {desired_lower}.")
     return False
 
 
@@ -1672,12 +1766,12 @@ def main() -> int:
     _install_termination_handlers()
 
     parser = argparse.ArgumentParser(
-        description="Capture ServerBox screenshots across macOS, iPhone, and iPhone Duo."
+        description="Capture ServerBox screenshots across macOS, iPhone, iPhone Duo, and iPad."
     )
     parser.add_argument(
         "--targets",
         default=",".join(DEFAULT_TARGETS),
-        help="Comma-separated targets from: mac,iphone,iphone-duo (default: all 3)",
+        help="Comma-separated targets from: mac,iphone,iphone-duo,ipad (default: mac,iphone,iphone-duo)",
     )
     parser.add_argument(
         "--features",
@@ -1691,6 +1785,13 @@ def main() -> int:
     )
     parser.add_argument("--iphone-udid", default="", help="Override iPhone simulator UDID")
     parser.add_argument("--duo-udid", default="", help="Override iPhone Duo simulator UDID")
+    parser.add_argument("--ipad-udid", default="", help="Override iPad simulator UDID")
+    parser.add_argument(
+        "--ipad-orientation",
+        choices=("landscape", "portrait"),
+        default="landscape",
+        help="Target orientation for iPad screenshots (default: landscape)",
+    )
     parser.add_argument(
         "--duo-display",
         default="",
@@ -1758,7 +1859,7 @@ def main() -> int:
         return 2
 
     targets = [t.strip() for t in args.targets.split(",") if t.strip()]
-    valid_targets = {"mac", "iphone", "iphone-duo"}
+    valid_targets = {"mac", "iphone", "iphone-duo", "ipad"}
     unknown = [t for t in targets if t not in valid_targets]
     if unknown:
         log(f"Unknown targets: {unknown}. Valid: {sorted(valid_targets)}")
@@ -1856,7 +1957,7 @@ def main() -> int:
         and bool(pve_token_cfg.get("httpsAddr"))
         and has_pve_seed
         and any(
-            (t == "iphone" and not args.iphone_device) or t == "iphone-duo"
+            (t == "iphone" and not args.iphone_device) or t in ("iphone-duo", "ipad")
             for t in targets
         )
     )
@@ -1996,6 +2097,50 @@ def main() -> int:
                             seed_data=seed_data,
                             sim_udid=udid,
                             sim_display=duo_display,
+                        )
+                    elif target == "ipad":
+                        dev, reason = find_simulator(
+                            sim_devices,
+                            preferred_names=[
+                                r"^iPad Pro 13-inch",
+                                r"^iPad Pro \(12\.9-inch",
+                                r"^iPad Pro",
+                                r"^iPad ",
+                            ],
+                            explicit_udid=args.ipad_udid or None,
+                        )
+                        if dev is None:
+                            log(f"Skipping {target}: {reason}")
+                            skipped.append(f"{target} ({reason})")
+                            continue
+                        udid = dev["udid"]
+                        log(f"Selected simulator for {target}: {dev['name']} ({udid})")
+                        boot_simulator(
+                            udid,
+                            booted_sims=booted_sims,
+                            status_bar_sims=status_bar_sims,
+                        )
+                        if not ensure_ipad_orientation(
+                            udid,
+                            desired=args.ipad_orientation,
+                            timeout_s=args.unfold_timeout,
+                        ):
+                            log(
+                                f"Skipping {target}: simulator stayed in "
+                                f"{get_simulator_ui_orientation(udid) or 'unknown'} orientation"
+                            )
+                            skipped.append(f"{target} (not {args.ipad_orientation})")
+                            continue
+                        ok, captured_names, all_shots_ok, shot_failures = run_capture(
+                            target=target,
+                            device_id=udid,
+                            stage_dir=stage_dir,
+                            tmp_dir=tmp_path,
+                            features=args.features,
+                            seeds=sim_seeds,
+                            seed_data=seed_data,
+                            sim_udid=udid,
+                            sim_display=detect_simulator_display(udid),
                         )
                     else:
                         continue

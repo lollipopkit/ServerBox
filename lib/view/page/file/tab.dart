@@ -5,9 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/inset.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/extension/context/route.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/file/transfer.dart';
-import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/app/tag_entry.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -752,7 +752,7 @@ class _FileTabPageState extends ConsumerState<FileTabPage>
       appBar: _tabBar,
       body: SessionTabsView<FileSession>(
         controller: _sessions,
-        mayFocus: () => ref.read(currentHomeTabProvider) == AppTab.file,
+        mayFocus: () => mounted && context.isOnScreen,
         leading: _picker,
         builder: (_, tab) => _buildSessionPage(tab),
       ),

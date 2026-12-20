@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/extension/context/route.dart';
 import 'package:server_box/core/monitor/exec.dart';
 import 'package:server_box/core/monitor/terminal.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
@@ -1687,17 +1688,12 @@ class SSHPageState extends ConsumerState<SSHPage>
 
   /// Whether this is the terminal the user is looking at right now.
   ///
-  /// Two questions for a session in a tab, not one. `visibleListenable`
-  /// answers which of the terminal tabs is selected, and says nothing about
-  /// whether the terminal page is the one the home page is showing — so a
-  /// shell left open in it went on answering yes from the servers tab, and
-  /// coming back from the background raised the keyboard over whatever the
-  /// user was actually reading.
+  /// Checks the full enclosing navigator chain via [RouteVisibilityX.isOnScreen]
+  /// (so a pushed `SettingsPage`, dialog, or sibling tab/pane blocks focus)
+  /// alongside the tab's own selection state.
   bool get _isVisibleSessionPage {
-    if (widget.args.notFromTab) {
-      final route = ModalRoute.of(context);
-      return route?.isCurrent ?? true;
-    }
+    if (!context.isOnScreen) return false;
+    if (widget.args.notFromTab) return true;
     if (widget.args.visibleListenable?.value != true) return false;
     return ref.read(currentHomeTabProvider) == widget.args.homeTab;
   }

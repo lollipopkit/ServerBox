@@ -25,11 +25,7 @@ extension _GuideX on _RemoteDesktopViewerState {
   Future<void> _showGuide() async {
     // The overlay draws above every route, so it would cover a dialog rather
     // than wait for it. Skipping leaves the guide for the next session.
-    if (ModalRoute.of(context)?.isCurrent != true) return;
-    // Kept alive behind the other tabs; null is this viewer mounted outside
-    // the home page.
-    final tab = ref.read(currentHomeTabProvider);
-    if (tab != null && tab != AppTab.remoteDesktop) return;
+    if (!context.isOnScreen) return;
 
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return;

@@ -10,6 +10,7 @@ import 'package:icons_plus/icons_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/chan.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/extension/context/route.dart';
 import 'package:server_box/core/sync/sync.dart';
 import 'package:server_box/core/utils/desktop_shortcuts.dart';
 import 'package:server_box/core/wake_lock.dart';

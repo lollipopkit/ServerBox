@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/inset.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/extension/context/route.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/app/feature.dart';
 import 'package:server_box/data/model/app/tab.dart';
@@ -482,7 +483,7 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
 
         final tabsView = SessionTabsView<_SshSession>(
           controller: _sessions,
-          mayFocus: () => ref.read(currentHomeTabProvider) == AppTab.ssh,
+          mayFocus: () => mounted && context.isOnScreen,
           leading: launchpad,
           builder: (_, tab) => tab.data.page,
         );

@@ -575,11 +575,44 @@ void main() {
       await tester.tap(find.text('Tailscale'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
-      await tester.tap(find.widgetWithText(FilledButton, _l10n.tailscaleSignIn));
+      await tester.tap(find.widgetWithText(Btn, _l10n.tailscaleSignIn));
       await tester.pump();
       await tester.pump();
 
       expect(find.text(_l10n.tailscaleStateConnecting), findsOneWidget);
+      final segFinder = find.byType(SegmentedTabs<TailscaleAuthMode>);
+      expect(
+        tester
+            .widget<ExcludeFocus>(
+              find.ancestor(of: segFinder, matching: find.byType(ExcludeFocus)).first,
+            )
+            .excluding,
+        isTrue,
+      );
+      expect(
+        tester
+            .widget<IgnorePointer>(
+              find.ancestor(of: segFinder, matching: find.byType(IgnorePointer)).first,
+            )
+            .ignoring,
+        isTrue,
+      );
+      expect(
+        tester
+            .widget<Semantics>(
+              find
+                  .ancestor(
+                    of: segFinder,
+                    matching: find.byWidgetPredicate(
+                      (w) => w is Semantics && w.properties.enabled != null,
+                    ),
+                  )
+                  .first,
+            )
+            .properties
+            .enabled,
+        isFalse,
+      );
       final acct = Stores.tailscaleAccount.fetch().single;
       engine.state = const TailscaleNodeState(
         state: TailscaleBackendState.stopped,

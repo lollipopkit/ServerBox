@@ -82,53 +82,77 @@ extension _TailscaleOnboarding on _SshDiscoveryViewState {
       context,
       [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                ChoiceChip(
-                  label: Text(l10n.tailscaleAuthInteractive),
-                  selected: _tsMode == TailscaleAuthMode.interactive,
-                  onSelected: running
-                      ? null
-                      : (_) => _setTsState(() {
-                          _tsMode = TailscaleAuthMode.interactive;
+          padding: const EdgeInsets.fromLTRB(13, 12, 13, 0),
+          child: IgnorePointer(
+            ignoring: running,
+            child: ExcludeFocus(
+              excluding: running,
+              child: Semantics(
+                container: true,
+                enabled: !running,
+                label: running
+                    ? _tsMode == TailscaleAuthMode.interactive
+                          ? l10n.tailscaleAuthInteractive
+                          : l10n.tailscaleAuthKey
+                    : null,
+                child: ExcludeSemantics(
+                  excluding: running,
+                  child: Opacity(
+                    opacity: running ? 0.5 : 1,
+                    child: SegmentedTabs<TailscaleAuthMode>(
+                      expand: true,
+                      trackColor: Theme.of(
+                        context,
+                      ).colorScheme.surfaceContainerHigh,
+                      selected: _tsMode,
+                      onSelected: (mode) {
+                        if (running || mode == _tsMode) return;
+                        _setTsState(() {
+                          _tsMode = mode;
                           _tsInlineError = null;
-                        }),
+                        });
+                      },
+                      segments: [
+                        SegmentedTab(
+                          value: TailscaleAuthMode.interactive,
+                          label: l10n.tailscaleAuthInteractive,
+                        ),
+                        SegmentedTab(
+                          value: TailscaleAuthMode.authKey,
+                          label: l10n.tailscaleAuthKey,
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-                ChoiceChip(
-                  label: Text(l10n.tailscaleAuthKey),
-                  selected: _tsMode == TailscaleAuthMode.authKey,
-                  onSelected: running
-                      ? null
-                      : (_) => _setTsState(() {
-                          _tsMode = TailscaleAuthMode.authKey;
-                          _tsInlineError = null;
-                        }),
-                ),
-              ],
+              ),
             ),
           ),
         ),
         if (_tsMode == TailscaleAuthMode.interactive)
-          ListTile(
-            leading: const Icon(Icons.login_outlined),
-            title: Text(
-              running ? l10n.tailscaleStateConnecting : l10n.tailscaleSignIn,
-            ),
-            trailing: running
-                ? Btn.text(
-                    onTap: _cancelTailscaleOnboarding,
-                    text: libL10n.cancel,
-                  )
-                : FilledButton.tonal(
-                    onPressed: _connectTailscaleOnboarding,
-                    child: Text(l10n.tailscaleSignIn),
-                  ),
-          )
+          if (running)
+            ListTile(
+              leading: const Icon(Icons.login_outlined),
+              title: Text(l10n.tailscaleStateConnecting),
+              trailing: Btn.text(
+                onTap: _cancelTailscaleOnboarding,
+                text: libL10n.cancel,
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 13, 13),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Btn.elevated(
+                  onTap: _connectTailscaleOnboarding,
+                  icon: const Icon(Icons.login_outlined, size: 18),
+                  text: l10n.tailscaleSignIn,
+                  mainAxisSize: MainAxisSize.min,
+                  gap: 8,
+                ),
+              ),
+            )
         else
           Padding(
             padding: const EdgeInsets.fromLTRB(

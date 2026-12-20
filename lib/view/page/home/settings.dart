@@ -19,11 +19,19 @@ extension _HomePageSettings on _HomePageState {
       // Always a `Scaffold`, the bar or not: a different widget here would
       // mount the tabs again. Its own messenger, so a tab's snack bar stands
       // over the bar rather than on it.
-      rootBuilder: (_) => ScaffoldMessenger(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          body: _buildTabPages(),
-          bottomNavigationBar: bar,
+      rootBuilder: (_) => Consumer(
+        builder: (_, ref, child) {
+          final settingsOpen = ref.watch(
+            _homeUiProvider(_stateKey).select((s) => s.settingsRoute != null),
+          );
+          return ExcludeFocus(excluding: settingsOpen, child: child!);
+        },
+        child: ScaffoldMessenger(
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            body: _buildTabPages(),
+            bottomNavigationBar: bar,
+          ),
         ),
       ),
     );
@@ -41,12 +49,14 @@ extension _HomePageSettings on _HomePageState {
     if (_settingsOpen) return;
     final nav = _areaNavKey.currentState;
     if (nav == null) return;
+    _dropFocus();
     final route = AppPageRoute<void>(
       settings: const RouteSettings(name: AgentScreen.settingsRoute),
       builder: (_) => const SettingsPage(),
     );
+    final pushFuture = nav.push(route);
     _onSettingsRoute(route);
-    unawaited(nav.push(route));
+    unawaited(pushFuture);
   }
 
   /// [route] is the settings now, or none is when null.

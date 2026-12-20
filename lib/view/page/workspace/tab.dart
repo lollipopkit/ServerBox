@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/extension/context/route.dart';
 import 'package:server_box/data/model/app/keybinding.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -153,15 +154,13 @@ class _WorkspaceTabState extends ConsumerState<WorkspaceTabPage>
   /// Keys to the focused pane's tab — a terminal takes them — or to this
   /// page when the tab has no use for them.
   void _focusActive() {
-    // Null outside the home page — this tab on its own.
-    final home = ref.read(currentHomeTabProvider);
-    if (home != null && home != AppTab.workspace) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || !context.isOnScreen) return;
       final tab = _state.current.focused?.active;
       final rt = tab == null ? null : _runtimes[tab.id];
-      if (rt != null && rt.focus.context != null) {
-        rt.focus.requestFocus();
+      final focusContext = rt?.focus.context;
+      if (rt != null && focusContext != null) {
+        if (focusContext.isOnScreen) rt.focus.requestFocus();
       } else {
         _keys.requestFocus();
       }

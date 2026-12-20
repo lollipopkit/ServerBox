@@ -418,7 +418,7 @@ extension _HomePageNav on _HomePageState {
     // The overlay goes above every route, so it would cover the lock screen,
     // an update notice or the sandbox-import dialog rather than wait for it.
     // Skipping leaves the guide for the next launch.
-    if (ModalRoute.of(context)?.isCurrent != true) return;
+    if (!context.isOnScreen) return;
     // The bar is under them, not on screen.
     if (_settingsOpen) return;
 

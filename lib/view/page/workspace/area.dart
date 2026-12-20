@@ -42,8 +42,8 @@ class _WsArea extends ConsumerWidget {
           if (!tiled) laid = _layout(root, full);
           if (current) host._laidOut = laid.panes;
           final shown = {for (final p in laid.panes) p.id: p.rect};
-          final homeOn =
-              ref.watch(currentHomeTabProvider) == AppTab.workspace;
+          final home = ref.watch(currentHomeTabProvider);
+          final homeOn = home == null || home == AppTab.workspace;
           return ValueListenableBuilder(
             valueListenable: host._resizing,
             builder: (context, resizing, _) => Stack(

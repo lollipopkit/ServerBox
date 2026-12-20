@@ -54,8 +54,8 @@ import 'package:xterm_plus/ui.dart' hide TerminalThemes;
 /// Optional comma-separated subset of feature names to capture; empty = all.
 const _kFeaturesFilter = String.fromEnvironment('SB_SHOT_FEATURES');
 
-/// Target identifier (`mac`, `iphone`, `iphone-duo`), used for logging and
-/// macOS window sizing.
+/// Target identifier (`mac`, `iphone`, `iphone-duo`, `ipad`), used for logging
+/// and macOS window sizing.
 const _kTarget = String.fromEnvironment('SB_SHOT_TARGET', defaultValue: 'mac');
 
 /// Optional logical `WxH` window size override for macOS screenshots.

@@ -641,13 +641,7 @@ extension _Bar on _ServerPageState {
     // Nothing to place on a globe, and nothing worth interrupting a first run
     // with.
     if (ref.read(serversProvider).serverOrder.isEmpty) return;
-    if (ModalRoute.of(context)?.isCurrent != true) return;
-    // The tab is kept alive behind the others, so the wait above can finish
-    // after the user has moved on — and the overlay draws above every route,
-    // so it would point at a button on a page nobody is looking at. Null is
-    // "nobody said", which is this widget mounted outside the home page.
-    final tab = ref.read(currentHomeTabProvider);
-    if (tab != null && tab != AppTab.server) return;
+    if (!context.isOnScreen) return;
 
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return;
