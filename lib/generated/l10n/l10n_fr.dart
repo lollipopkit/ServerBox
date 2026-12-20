@@ -8815,7 +8815,4 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get appIconBordered => 'Bordée';
-
-  @override
-  String get appIconLollipop => 'Lollipop';
 }

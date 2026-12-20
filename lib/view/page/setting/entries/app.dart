@@ -74,7 +74,7 @@ extension AppSettingEntries on AppSettingsHost {
             l10n.appIcon,
             () => const AppIconTile(),
             keywords:
-                'icon launcher logo ${l10n.appIconClean} ${l10n.appIconBordered} ${l10n.appIconLollipop}',
+                'icon launcher logo ${l10n.appIconClean} ${l10n.appIconBordered} Lollipop',
           ),
       ]),
       SettingsGroup(libL10n.font, appearance.fontRows().map(row).toList()),

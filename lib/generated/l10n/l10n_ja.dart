@@ -8361,7 +8361,4 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get appIconBordered => '枠線';
-
-  @override
-  String get appIconLollipop => 'Lollipop';
 }

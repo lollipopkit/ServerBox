@@ -2450,6 +2450,5 @@
   "dockIconTip": "Dock アイコンを非表示にすると、⌘Tab スイッチャーからも除外され、画面上部のメニューバーも非表示になります。メニューバーのアイコンから開けます。",
   "appIcon": "アプリアイコン",
   "appIconClean": "シンプル",
-  "appIconBordered": "枠線",
-  "appIconLollipop": "Lollipop"
+  "appIconBordered": "枠線"
 }

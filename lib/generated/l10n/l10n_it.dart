@@ -8773,7 +8773,4 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get appIconBordered => 'Con bordo';
-
-  @override
-  String get appIconLollipop => 'Lollipop';
 }

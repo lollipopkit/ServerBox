@@ -8744,7 +8744,4 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get appIconBordered => 'С рамкой';
-
-  @override
-  String get appIconLollipop => 'Lollipop';
 }

@@ -2450,6 +2450,5 @@
   "dockIconTip": "Ocultar o ícone no Dock também remove o app do seletor ⌘Tab e oculta sua barra de menus superior. Abra-o pelo ícone da barra de menus.",
   "appIcon": "Ícone do app",
   "appIconClean": "Simples",
-  "appIconBordered": "Com borda",
-  "appIconLollipop": "Lollipop"
+  "appIconBordered": "Com borda"
 }

@@ -2461,6 +2461,5 @@
   "dockIconTip": "پنهان کردن آیکون Dock برنامه را از سوئیچر ⌘Tab نیز حذف می‌کند و نوار منوی بالای صفحه را پنهان می‌سازد. آن را از آیکون نوار منو باز کنید.",
   "appIcon": "آیکون برنامه",
   "appIconClean": "ساده",
-  "appIconBordered": "حاشیه‌دار",
-  "appIconLollipop": "Lollipop"
+  "appIconBordered": "حاشیه‌دار"
 }

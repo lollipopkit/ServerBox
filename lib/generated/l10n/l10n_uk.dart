@@ -8742,7 +8742,4 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get appIconBordered => 'З рамкою';
-
-  @override
-  String get appIconLollipop => 'Lollipop';
 }

@@ -8790,7 +8790,4 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get appIconBordered => 'Gerandet';
-
-  @override
-  String get appIconLollipop => 'Lollipop';
 }

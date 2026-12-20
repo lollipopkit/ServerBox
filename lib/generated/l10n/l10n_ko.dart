@@ -8361,7 +8361,4 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get appIconBordered => '테두리';
-
-  @override
-  String get appIconLollipop => 'Lollipop';
 }

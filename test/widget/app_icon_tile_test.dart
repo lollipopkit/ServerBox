@@ -74,13 +74,13 @@ void main() {
     expect(find.text(_en.appIcon), findsOneWidget);
     expect(find.text(_en.appIconBordered), findsOneWidget);
     expect(find.text(_en.appIconClean), findsOneWidget);
-    expect(find.text(_en.appIconLollipop), findsOneWidget);
+    expect(find.text('Lollipop'), findsOneWidget);
 
     await tester.tap(find.text(_en.appIconBordered));
     await tester.pumpAndSettle();
     expect(calls, isEmpty);
 
-    await tester.tap(find.text(_en.appIconLollipop));
+    await tester.tap(find.text('Lollipop'));
     await tester.pumpAndSettle();
     expect(calls, [AppIconStyle.lollipop]);
     expect(saved, AppIconStyle.lollipop);
@@ -103,14 +103,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text(_en.appIconLollipop));
+    await tester.tap(find.text('Lollipop'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     expect(attempts, [AppIconStyle.lollipop]);
     expect(find.text(libL10n.fail), findsOneWidget);
 
     final cleanText = tester.widget<Text>(find.text(_en.appIconClean));
-    final lollipopText = tester.widget<Text>(find.text(_en.appIconLollipop));
+    final lollipopText = tester.widget<Text>(find.text('Lollipop'));
     expect(cleanText.style?.fontWeight, FontWeight.w600);
     expect(lollipopText.style?.fontWeight, isNot(FontWeight.w600));
     await tester.pumpAndSettle();
@@ -132,7 +132,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text(_en.appIconLollipop));
+    await tester.tap(find.text('Lollipop'));
     await tester.pump();
     await tester.tap(find.text(_en.appIconClean));
     await tester.pump();

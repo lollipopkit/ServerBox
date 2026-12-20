@@ -2450,6 +2450,5 @@
   "dockIconTip": "Dock ikonunu gizlətmək tətbiqi ⌘Tab keçidindən də çıxarır və ekranın yuxarısındakı menyu panelini gizlədir. Menyu paneli ikonundan açın.",
   "appIcon": "Tətbiq ikonu",
   "appIconClean": "Sadə",
-  "appIconBordered": "Çərçivəli",
-  "appIconLollipop": "Lollipop"
+  "appIconBordered": "Çərçivəli"
 }

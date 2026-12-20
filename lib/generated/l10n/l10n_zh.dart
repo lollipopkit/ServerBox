@@ -8233,9 +8233,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get appIconBordered => '描边';
-
-  @override
-  String get appIconLollipop => 'Lollipop';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -16470,7 +16467,4 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get appIconBordered => '描邊';
-
-  @override
-  String get appIconLollipop => 'Lollipop';
 }

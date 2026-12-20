@@ -2450,6 +2450,5 @@
   "dockIconTip": "Beim Ausblenden des Dock-Symbols wird die App auch aus dem ⌘Tab-Umschalter entfernt und ihre Menüleiste oben ausgeblendet. Öffnen Sie sie über das Menüleisten-Symbol.",
   "appIcon": "App-Symbol",
   "appIconClean": "Schlicht",
-  "appIconBordered": "Gerandet",
-  "appIconLollipop": "Lollipop"
+  "appIconBordered": "Gerandet"
 }

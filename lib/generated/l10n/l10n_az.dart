@@ -8675,7 +8675,4 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get appIconBordered => 'Çərçivəli';
-
-  @override
-  String get appIconLollipop => 'Lollipop';
 }

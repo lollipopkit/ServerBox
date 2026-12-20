@@ -8758,7 +8758,4 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get appIconBordered => 'Omlijnd';
-
-  @override
-  String get appIconLollipop => 'Lollipop';
 }

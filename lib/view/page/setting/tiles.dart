@@ -101,7 +101,7 @@ final class _AppIconTileState extends State<AppIconTile> {
   String _label(AppIconStyle style) => switch (style) {
     AppIconStyle.clean => l10n.appIconClean,
     AppIconStyle.bordered => l10n.appIconBordered,
-    AppIconStyle.lollipop => l10n.appIconLollipop,
+    AppIconStyle.lollipop => 'Lollipop',
   };
 
   Widget _preview(AppIconStyle style, bool isDark) {

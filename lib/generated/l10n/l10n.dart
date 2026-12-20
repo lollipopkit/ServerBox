@@ -14842,12 +14842,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Bordered'**
   String get appIconBordered;
-
-  /// Launcher icon style: Lollipop soft 3D icon with gradient border.
-  ///
-  /// In en, this message translates to:
-  /// **'Lollipop'**
-  String get appIconLollipop;
 }
 
 class _AppLocalizationsDelegate

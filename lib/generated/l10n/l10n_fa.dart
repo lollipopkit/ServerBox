@@ -8730,7 +8730,4 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get appIconBordered => 'حاشیه‌دار';
-
-  @override
-  String get appIconLollipop => 'Lollipop';
 }
