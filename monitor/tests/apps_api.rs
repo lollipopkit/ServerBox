@@ -500,7 +500,7 @@ async fn a_job_runs_a_script_as_the_account_with_its_lines() {
     let done = ended(&srv).await;
     assert_eq!((done["state"].as_str(), done["value"].as_i64()), (Some("succeeded"), Some(3)), "{done}");
     let lines: Vec<&str> = done["lines"].as_array().unwrap().iter().map(|l| l["text"].as_str().unwrap()).collect();
-    assert_eq!(lines, ["# echo a; echo b; exit 3", "a", "b"]);
+    assert_eq!(lines, ["# [script]", "a", "b"]);
 }
 
 #[ntex::test]

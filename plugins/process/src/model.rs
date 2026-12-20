@@ -414,25 +414,39 @@ pub fn parse_probe(stdout: &str, prev_io: Option<&IoSnapshot>) -> ProcessTable {
 pub const MAX_IO_SNAPSHOT_ENTRIES: usize = 512;
 
 pub fn build_io_snapshot(table: &ProcessTable) -> IoSnapshot {
+    struct ActiveIo<'a> {
+        total: i64,
+        pid: i64,
+        start_id: &'a str,
+        read_bytes: Option<i64>,
+        write_bytes: Option<i64>,
+    }
+
     // Keep only processes with non-zero I/O and cap by total bytes so the KV
     // value stays well below the 256 KiB store limit on busy hosts.
-    let mut active: Vec<(i64, i64, &str, Option<i64>, Option<i64>)> = table
+    let mut active: Vec<ActiveIo<'_>> = table
         .procs
         .iter()
         .filter_map(|p| {
-            let sid = p.start_id.as_deref()?;
-            let r = p.read_bytes.filter(|&v| v >= 0);
-            let w = p.write_bytes.filter(|&v| v >= 0);
-            let total = r.unwrap_or(0).saturating_add(w.unwrap_or(0));
-            (total > 0).then_some((total, p.pid, sid, r, w))
+            let start_id = p.start_id.as_deref()?;
+            let read_bytes = p.read_bytes.filter(|&v| v >= 0);
+            let write_bytes = p.write_bytes.filter(|&v| v >= 0);
+            let total = read_bytes.unwrap_or(0).saturating_add(write_bytes.unwrap_or(0));
+            (total > 0).then_some(ActiveIo {
+                total,
+                pid: p.pid,
+                start_id,
+                read_bytes,
+                write_bytes,
+            })
         })
         .collect();
-    active.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    active.sort_by(|a, b| b.total.cmp(&a.total).then_with(|| a.pid.cmp(&b.pid)));
     active.truncate(MAX_IO_SNAPSHOT_ENTRIES);
 
     let mut entries = HashMap::with_capacity(active.len());
-    for (_, pid, sid, r, w) in active {
-        entries.insert(format!("{pid}:{sid}"), (r, w));
+    for item in active {
+        entries.insert(format!("{}:{}", item.pid, item.start_id), (item.read_bytes, item.write_bytes));
     }
     IoSnapshot {
         now_secs: table.now_secs,

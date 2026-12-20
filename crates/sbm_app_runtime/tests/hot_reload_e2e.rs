@@ -1631,7 +1631,7 @@ async fn bundled_lk_benchmark_plugin_runs_end_to_end_in_wasmtime() {
             if cmd.contains("SBM_BENCH_SCRIPT_OK") {
                 return Ok(ExecOutput {
                     status: 0,
-                    stdout: b"Linux\nSBM_BENCH_SCRIPT_MISSING\n".to_vec(),
+                    stdout: b"Linux\nSBM_BENCH_SCRIPT_MISSING\nSBM_BENCH_BASH_OK\n".to_vec(),
                     stderr: Vec::new(),
                 });
             }

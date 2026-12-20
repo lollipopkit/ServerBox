@@ -1137,6 +1137,12 @@ fn canonicalize_or_existing_ancestor(path: &Path) -> Option<PathBuf> {
         match std::fs::canonicalize(cursor) {
             Ok(canonical) => break canonical,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // Reject `.` / `..` anywhere in a missing path before stepping
+                // up so Windows `GetFullPathNameW` (inside `canonicalize`) cannot
+                // collapse `missing/..` back onto an existing parent.
+                if cursor.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) {
+                    return None;
+                }
                 // Dangling symlinks report NotFound on canonicalize; fail closed
                 // because their target cannot be verified.
                 if std::fs::symlink_metadata(cursor).is_ok() {

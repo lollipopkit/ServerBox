@@ -589,12 +589,12 @@ fn password_state(hash: &str) -> Option<PasswordState> {
 
 fn parse_positive_days(raw: &str) -> Option<i64> {
     let days: i64 = raw.trim().parse().ok()?;
-    (days > 0 && days < 10_000_000).then_some(days)
+    (1..10_000_000).contains(&days).then_some(days)
 }
 
 fn parse_non_negative_days(raw: &str) -> Option<i64> {
     let days: i64 = raw.trim().parse().ok()?;
-    (days >= 0 && days < 10_000_000).then_some(days)
+    (0..10_000_000).contains(&days).then_some(days)
 }
 
 /// Formats shadow days since 1970-01-01 as `YYYY-MM-DD` (Howard Hinnant algorithm).

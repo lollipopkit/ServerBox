@@ -382,6 +382,7 @@ pub fn build_probe_patch(probe: &IperfProbe) -> UiActionResult {
     }))
 }
 
+#[cfg(target_arch = "wasm32")]
 fn error_message(err: model::IperfError, lang: Lang) -> &'static str {
     match err {
         model::IperfError::EmptyHost => {

@@ -694,6 +694,7 @@ fn state_label(state: ServiceState, lang: Lang) -> &'static str {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 fn action_past_label(action: ServiceAction, lang: Lang) -> &'static str {
     match action {
         ServiceAction::Start => pick_zh_tw(lang, "Started", "已启动", "已啟動"),
@@ -720,7 +721,7 @@ fn unit_type_label(ty: ServiceUnitType, lang: Lang) -> &'static str {
     }
 }
 
-fn startup_label<'a>(startup: &'a str, lang: Lang) -> &'a str {
+fn startup_label(startup: &str, lang: Lang) -> &str {
     match startup {
         "enabled" => pick_zh_tw(lang, "enabled", "已启用", "已啟用"),
         "disabled" => pick_zh_tw(lang, "disabled", "已禁用", "已停用"),

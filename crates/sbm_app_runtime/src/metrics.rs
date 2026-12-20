@@ -83,7 +83,7 @@ struct StoredSeries {
 #[derive(Default)]
 struct TargetBucket {
     revision: u64,
-    last_updated_ms: u64,
+    last_publish_seq: u64,
     series: BTreeMap<SeriesId, StoredSeries>,
     owner_counts: HashMap<String, usize>,
     /// Per-owner monotonic revision of the latest publish or removal, so hosts
@@ -97,6 +97,9 @@ struct MetricState {
     /// Store-wide monotonic revision source so targets recreated after LRU
     /// eviction receive strictly higher revisions than previously observed.
     next_revision: u64,
+    /// Monotonic counter bumped only on publish so target LRU eviction ignores
+    /// wall-clock ties, NTP skew, and `remove_plugin` sweeps.
+    next_publish_seq: u64,
     /// Monotonic invalidation counters bumped on `remove_target` so in-flight
     /// plugin calls from a replaced/deleted host cannot resurrect stale samples.
     target_epochs: HashMap<String, u64>,
@@ -353,10 +356,11 @@ impl MetricStore {
         let state = &mut *guard;
         let targets = &mut state.targets;
         let next_revision = &mut state.next_revision;
+        let next_publish_seq = &mut state.next_publish_seq;
         if !targets.contains_key(target_id) && targets.len() >= MAX_TARGETS
             && let Some(oldest_key) = targets
                 .iter()
-                .min_by_key(|(_, b)| b.last_updated_ms)
+                .min_by_key(|(_, b)| b.last_publish_seq)
                 .map(|(k, _)| k.clone())
         {
             targets.remove(&oldest_key);
@@ -438,8 +442,12 @@ impl MetricStore {
         if *next_revision == 0 {
             *next_revision = 1;
         }
+        *next_publish_seq = next_publish_seq.wrapping_add(1);
+        if *next_publish_seq == 0 {
+            *next_publish_seq = 1;
+        }
         bucket.revision = *next_revision;
-        bucket.last_updated_ms = ts_now;
+        bucket.last_publish_seq = *next_publish_seq;
         bucket
             .owner_revisions
             .insert(owner.to_string(), bucket.revision);

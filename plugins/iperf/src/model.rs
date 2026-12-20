@@ -201,7 +201,7 @@ pub fn validate_client(
 }
 
 fn is_unlimited_bitrate(bitrate: &str) -> bool {
-    let num = bitrate.trim_end_matches(|c: char| matches!(c, 'k' | 'K' | 'm' | 'M' | 'g' | 'G'));
+    let num = bitrate.trim_end_matches(['k', 'K', 'm', 'M', 'g', 'G']);
     !num.is_empty() && num.bytes().all(|b| b == b'0')
 }
 
