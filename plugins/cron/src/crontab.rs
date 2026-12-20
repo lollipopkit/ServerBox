@@ -291,6 +291,22 @@ impl CrontabDoc {
                     .into(),
             );
         }
+        if command.starts_with('#') {
+            return Err("command cannot start with '#'".into());
+        }
+        let roundtrip = if comment.is_empty() {
+            command.clone()
+        } else {
+            format!("{command} # {comment}")
+        };
+        let (rt_cmd, rt_comment) = split_trailing_comment(&roundtrip);
+        if rt_cmd != command || rt_comment != comment {
+            return Err(if rt_comment.is_empty() && !comment.is_empty() {
+                "command has an unclosed quote or trailing escape; cannot attach a comment".into()
+            } else {
+                "command contains an inline '#' comment; move it to the comment field".into()
+            });
+        }
 
         let fp = task_fingerprint(&schedule, &command, &comment, enabled);
         let entry = CrontabLine::Task { schedule, command, comment, enabled };
@@ -1148,5 +1164,29 @@ MAILTO=ops@example.com
         assert_eq!(dow_step.weekday, 1); // 1/3 -> Mon(1), Thu(4); must NOT wrap 7 -> Sun(0)
         let mut doc = CrontabDoc::default();
         assert!(doc.upsert(None, "0 * * * *", "cat%stdin", "note", true).is_err());
+        assert!(doc.upsert(None, "0 * * * *", "# only comment", "", true).is_err());
+        assert!(doc.upsert(None, "0 * * * *", "/usr/bin/true # inline", "note", true).is_err());
+        assert!(doc.upsert(None, "0 * * * *", "/usr/bin/true # inline", "", true).is_err());
+        assert!(doc.upsert(None, "0 * * * *", "echo 'unclosed", "note", true).is_err());
+        let id = doc
+            .upsert(None, "0 * * * *", "echo \"# literal\"", "quoted", true)
+            .expect("quoted # should round-trip");
+        let reparsed = CrontabDoc::parse(&doc.serialize());
+        assert_eq!(reparsed.tasks()[0].id, id);
+        let before = doc.serialize();
+        assert!(doc.upsert(Some(&id), "0 * * * *", "/usr/bin/true # bad", "note", true).is_err());
+        assert_eq!(doc.serialize(), before);
+        let esc_id = doc
+            .upsert(None, "0 * * * *", r"echo \# literal", "escaped", true)
+            .expect("escaped # should round-trip");
+        assert_eq!(CrontabDoc::parse(&doc.serialize()).tasks()[1].id, esc_id);
+        let pct_id = doc
+            .upsert(None, "0 * * * *", "cat%stdin # body", "", true)
+            .expect("unescaped % without comment should round-trip");
+        assert_eq!(CrontabDoc::parse(&doc.serialize()).tasks()[2].id, pct_id);
+        let esc_pct_id = doc
+            .upsert(None, "0 * * * *", r"date +\%Y", "year", true)
+            .expect("escaped % with comment should round-trip");
+        assert_eq!(CrontabDoc::parse(&doc.serialize()).tasks()[3].id, esc_pct_id);
     }
 }

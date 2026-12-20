@@ -9,14 +9,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const LINUX_BATTERY_CMD: &str =
-    r#"for f in /sys/class/power_supply/*/uevent; do [ -r "$f" ] && { cat "$f" 2>/dev/null; echo; }; done"#;
+    r#"for f in /sys/class/power_supply/*/uevent; do if [ -r "$f" ]; then cat "$f" 2>/dev/null; echo; fi; done"#;
 
 pub const DARWIN_BATTERY_CMD: &str = "pmset -g batt 2>/dev/null";
 
 pub const WINDOWS_BATTERY_CMD: &str = r#"powershell -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object Name,EstimatedChargeRemaining,BatteryStatus | ConvertTo-Json -Compress""#;
 
 /// Single-RTT POSIX live command supporting Linux, macOS, and WSL/Windows.
-pub const LIVE_BATTERY_CMD: &str = r#"if [ -d /sys/class/power_supply ]; then for f in /sys/class/power_supply/*/uevent; do [ -r "$f" ] && { cat "$f" 2>/dev/null; echo; }; done; elif command -v pmset >/dev/null 2>&1; then pmset -g batt 2>/dev/null; elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object Name,EstimatedChargeRemaining,BatteryStatus | ConvertTo-Json -Compress" 2>/dev/null; fi"#;
+pub const LIVE_BATTERY_CMD: &str = r#"if [ -d /sys/class/power_supply ]; then for f in /sys/class/power_supply/*/uevent; do if [ -r "$f" ]; then cat "$f" 2>/dev/null; echo; fi; done; elif command -v pmset >/dev/null 2>&1; then pmset -g batt 2>/dev/null; elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object Name,EstimatedChargeRemaining,BatteryStatus | ConvertTo-Json -Compress" 2>/dev/null; fi"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -313,5 +313,53 @@ Now drawing from 'Battery Power'
         assert_eq!(parsed[1].status, BatteryStatus::Critical);
         assert_eq!(parsed[2].status, BatteryStatus::PartiallyCharged);
         assert_eq!(parsed[3].status, BatteryStatus::Discharging);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linux_battery_cmd_exits_zero_on_empty_and_populated_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = std::env::temp_dir().join(format!("sbm-bat-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("create temp dir");
+        let root = base.to_str().expect("utf8 temp path");
+
+        for cmd_tmpl in [LINUX_BATTERY_CMD, LIVE_BATTERY_CMD] {
+            let cmd = cmd_tmpl.replace("/sys/class/power_supply", root);
+            let out = std::process::Command::new("sh")
+                .args(["-c", &cmd])
+                .output()
+                .expect("run sh");
+            assert!(out.status.success(), "empty dir failed: {cmd} -> {out:?}");
+            assert!(out.stdout.is_empty(), "expected empty stdout on empty dir");
+        }
+
+        let bat_dir = base.join("BAT0");
+        std::fs::create_dir_all(&bat_dir).expect("create BAT0");
+        let uevent = bat_dir.join("uevent");
+        std::fs::write(&uevent, "POWER_SUPPLY_CAPACITY=80\n").expect("write uevent");
+        for cmd_tmpl in [LINUX_BATTERY_CMD, LIVE_BATTERY_CMD] {
+            let cmd = cmd_tmpl.replace("/sys/class/power_supply", root);
+            let out = std::process::Command::new("sh")
+                .args(["-c", &cmd])
+                .output()
+                .expect("run sh");
+            assert!(out.status.success(), "readable file failed: {cmd} -> {out:?}");
+            assert!(String::from_utf8_lossy(&out.stdout).contains("POWER_SUPPLY_CAPACITY=80"));
+        }
+
+        std::fs::set_permissions(&uevent, std::fs::Permissions::from_mode(0o000))
+            .expect("chmod 000");
+        for cmd_tmpl in [LINUX_BATTERY_CMD, LIVE_BATTERY_CMD] {
+            let cmd = cmd_tmpl.replace("/sys/class/power_supply", root);
+            let out = std::process::Command::new("sh")
+                .args(["-c", &cmd])
+                .output()
+                .expect("run sh");
+            assert!(out.status.success(), "unreadable file failed: {cmd} -> {out:?}");
+        }
+        let _ = std::fs::set_permissions(&uevent, std::fs::Permissions::from_mode(0o644));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
