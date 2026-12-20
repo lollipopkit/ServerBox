@@ -59,7 +59,7 @@ final class StatusDensityCard extends StatelessWidget {
 
     final (radius, margin) = switch (density) {
       ServerListDensity.rows => (
-        rowPosition.bentoRadius,
+        rowPosition.rowRadius,
         EdgeInsets.fromLTRB(
           4,
           rowPosition.isFirst ? 4 : 0,
@@ -100,12 +100,12 @@ final class StatusDensityCard extends StatelessWidget {
 
 /// 30x30 badge box whose surface tint and icon tone reflect status
 /// without overlapping a corner indicator dot.
-final class StatusBentoMark extends StatelessWidget {
+final class StatusMark extends StatelessWidget {
   final Widget icon;
   final Color dotColor;
   final bool highlighted;
 
-  const StatusBentoMark({
+  const StatusMark({
     super.key,
     required this.icon,
     required this.dotColor,

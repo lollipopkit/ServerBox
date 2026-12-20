@@ -98,11 +98,11 @@ class ServerCardTitle extends StatelessWidget {
         bmcPowering,
         onBmcPowerOn != null,
       ],
-      builder: (ctx) => _bentoTitle(ctx, line, dotColor),
+      builder: (ctx) => _buildTitle(ctx, line, dotColor),
     );
   }
 
-  Widget _bentoTitle(BuildContext context, String? line, Color dotColor) {
+  Widget _buildTitle(BuildContext context, String? line, Color dotColor) {
     final scheme = Theme.of(context).colorScheme;
     final mark =
         distIcon(srv.spi.id, size: 16) ?? const Icon(BoxIcons.bx_server, size: 16);
@@ -118,7 +118,7 @@ class ServerCardTitle extends StatelessWidget {
     return Row(
       children: [
         if (selected case final sel?) ServerCardCheck(selected: sel),
-        StatusBentoMark(
+        StatusMark(
           icon: mark,
           dotColor: dotColor,
           highlighted: highlighted,

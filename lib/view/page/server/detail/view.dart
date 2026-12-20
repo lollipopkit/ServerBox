@@ -550,7 +550,7 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
         : null;
     final inlinedWebApps = sensorsResult?.inlinedWebApps ?? false;
     final cards = <Widget>[
-      if (_buildBentoTopProcsCard(srv) case final card?)
+      if (_buildTopProcsCard(srv) case final card?)
         RepaintBoundary(child: card),
       if (!_cardsOff.contains(ServerDetailCards.gpu.name))
         if (_buildGpuView(srv) case final card?) RepaintBoundary(child: card),
@@ -697,7 +697,7 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
   /// Two columns only where both fit. Below that the facts go under the rows
   /// rather than beside them, because a 330pt column takes the chart down to
   /// something too narrow to read a shape in.
-  /// Full-width Bento detail workspace (`maxWidth: 1120`).
+  /// Full-width detail workspace (`maxWidth: 1120`).
   Widget _buildReadings(
     ServerState srv, {
     required Widget? logo,

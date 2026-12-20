@@ -217,10 +217,10 @@ class DetailHostStrip extends StatelessWidget {
   }
 }
 
-/// Bento 4-up live KPI strip (4 columns on desktop, 2×2 on tablet/phone).
+/// 4-up live KPI strip (4 columns on desktop, 2×2 on tablet/phone).
 /// Clicking any tile promotes that metric into the main focus chart.
-class BentoKpiStrip extends StatelessWidget {
-  const BentoKpiStrip({
+class DetailKpiStrip extends StatelessWidget {
+  const DetailKpiStrip({
     super.key,
     required this.metrics,
     required this.selected,
@@ -987,7 +987,7 @@ class DetailBreakdownSection extends StatelessWidget {
   final ServerStatus status;
 
   /// When true, omits the outer [CardX] wrapper so this section can live
-  /// cleanly inside a Bento focus or right-hand cores card.
+  /// cleanly inside a focus or right-hand cores card.
   final bool embedded;
 
   /// Optional filter to show only CPU, Memory, or Swap breakdown.
@@ -2187,7 +2187,7 @@ class DetailGpuRichRow extends StatelessWidget {
 }
 
 /// Inline multi-segment proportional bar + single-row legend rendered directly
-/// under the Focus chart, mirroring the Bento design mockup.
+/// under the Focus chart.
 class DetailFocusBreakdownBar extends StatelessWidget {
   const DetailFocusBreakdownBar({
     super.key,
@@ -2589,7 +2589,7 @@ class DetailTopProcsTable extends StatelessWidget {
 }
 
 /// Compact 3-column live resource summary table rendered under the CPU Cores
-/// heatmap inside the right-hand Bento hero card when no top-process telemetry
+/// heatmap inside the right-hand hero card when no top-process telemetry
 /// is available. Tapping any row switches the focused chart on the left.
 class DetailHeroResourceTable extends StatelessWidget {
   const DetailHeroResourceTable({

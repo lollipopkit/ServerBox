@@ -58,7 +58,7 @@ enum RowCardPosition {
   bool get isFirst => this == single || this == first;
   bool get isLast => this == single || this == last;
 
-  BorderRadius get bentoRadius => switch (this) {
+  BorderRadius get rowRadius => switch (this) {
     single => CardX.borderRadius,
     first => const BorderRadius.vertical(top: Radius.circular(13)),
     middle => BorderRadius.zero,

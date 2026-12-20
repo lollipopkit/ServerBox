@@ -470,7 +470,7 @@ void main() {
   ) async {
     await pump(tester, size: const Size(1200, 900));
 
-    final kpi = find.byType(BentoKpiStrip);
+    final kpi = find.byType(DetailKpiStrip);
     expect(kpi, findsOneWidget);
     expect(find.descendant(of: kpi, matching: find.text('Focus')), findsNothing);
     expect(

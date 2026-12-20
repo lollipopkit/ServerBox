@@ -66,7 +66,7 @@ class ServerCardFocus extends StatelessWidget {
       t,
     )!;
 
-    // At rest (`t == 0`) the Bento well leads with the big figure + compact
+    // At rest (`t == 0`) the focus well leads with the big figure + compact
     // metric pill on the left and the note on the right. As `t -> 1`, the row
     // morphs into the detail page's exact head row (`icon + label` at `openHead`
     // height) while `_headline` grows beneath it — so the handover to

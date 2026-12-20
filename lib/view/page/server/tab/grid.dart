@@ -305,7 +305,7 @@ extension _Grid on _ServerPageState {
     moveDuration: context.motion(_kOpenDuration),
     changeDuration: context.motion(Durations.medium2),
     columnWidth: switch (density) {
-      ServerListDensity.grid => ServerCardSizes.gridColumnBento,
+      ServerListDensity.grid => ServerCardSizes.gridColumn,
       ServerListDensity.rows => double.infinity,
       _ => UIs.columnWidth,
     },

@@ -232,7 +232,7 @@ final class BmcCardBody extends ConsumerWidget {
         children.add(const SizedBox(height: 9));
       }
       children.add(
-        _buildBentoActionBar(
+        _buildActionBar(
           context,
           ref,
           health: hasHealth ? health : null,
@@ -252,7 +252,7 @@ final class BmcCardBody extends ConsumerWidget {
     );
   }
 
-  Widget _buildBentoActionBar(
+  Widget _buildActionBar(
     BuildContext context,
     WidgetRef ref, {
     required String? health,
@@ -268,7 +268,7 @@ final class BmcCardBody extends ConsumerWidget {
 
     final actionButtons = <Widget>[
       for (final intent in quick)
-        _buildBentoPowerPill(
+        _buildPowerPill(
           context,
           ref,
           intent: intent,
@@ -276,7 +276,7 @@ final class BmcCardBody extends ConsumerWidget {
           canAct: canAct,
         ),
       if (hasOverflow)
-        _buildBentoMorePill(
+        _buildMorePill(
           context,
           ref,
           allIntents: allIntents,
@@ -339,7 +339,7 @@ final class BmcCardBody extends ConsumerWidget {
     );
   }
 
-  Widget _buildBentoPowerPill(
+  Widget _buildPowerPill(
     BuildContext context,
     WidgetRef ref, {
     required PowerIntent intent,
@@ -402,7 +402,7 @@ final class BmcCardBody extends ConsumerWidget {
     );
   }
 
-  Widget _buildBentoMorePill(
+  Widget _buildMorePill(
     BuildContext context,
     WidgetRef ref, {
     required List<PowerIntent> allIntents,

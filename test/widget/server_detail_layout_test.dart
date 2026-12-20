@@ -210,7 +210,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byType(DetailHostStrip), findsOneWidget);
-    expect(find.byType(BentoKpiStrip), findsOneWidget);
+    expect(find.byType(DetailKpiStrip), findsOneWidget);
     expect(find.byType(ServerCpuCoreBars), findsOneWidget);
     expect(find.byType(DetailFocusBreakdownBar), findsOneWidget);
     expect(find.byType(DetailTopProcsTable), findsOneWidget);

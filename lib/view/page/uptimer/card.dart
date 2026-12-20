@@ -106,7 +106,7 @@ final class UptimerCard extends ConsumerWidget {
     UptimerMonitorStatus.up => scheme.onSurfaceVariant,
   };
 
-  Widget _buildMark() => StatusBentoMark(
+  Widget _buildMark() => StatusMark(
     icon: Icon(uptimerTypeIcon(monitor.type), size: 16),
     dotColor: _dotColor,
     highlighted: highlighted,

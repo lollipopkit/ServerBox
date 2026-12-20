@@ -250,7 +250,7 @@ void main() {
         expanded: false,
       );
 
-      // Folded Bento card surfaces secondary readings in the tri-strip even
+      // Folded card surfaces secondary readings in the tri-strip even
       // without full MetricRows.
       expect(find.byType(MetricRow), findsNothing);
       final memShort = shortMetricName(libL10n.memory);
@@ -659,7 +659,7 @@ void main() {
 
     test('auto picks the richest density where at least 90% of items fit completely', () {
       const desk = Size(1200, 800);
-      // Three columns (height 792pt): 4 folded Bento cards per column = 12 fit
+      // Three columns (height 792pt): 4 folded cards per column = 12 fit
       // completely (748pt <= 792pt). 12/12 = 100% and 12/13 = 92.3% >= 90%,
       // while 12/14 = 85.7% < 90% switches to rows.
       expect(auto(0, desk), ServerListDensity.cards);
@@ -914,7 +914,7 @@ void main() {
     });
 
     test('one column follows the same 90% visibility rule dynamically', () {
-      // 390x700 (vh=692): 3 folded Bento cards (644pt) fit completely -> cards;
+      // 390x700 (vh=692): 3 folded cards (644pt) fit completely -> cards;
       // 4th card overflows (3/4 = 75% < 90%) -> switches to rows.
       // Unfolded (332pt): 2 cards (668pt) fit -> cards; 3rd overflows -> rows.
       const phone = Size(390, 700);

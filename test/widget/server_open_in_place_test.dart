@@ -438,7 +438,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('opening a card settles cleanly into the full-width Bento detail workspace', (
+  testWidgets('opening a card settles cleanly into the full-width detail workspace', (
     tester,
   ) async {
     addServers();
@@ -450,7 +450,7 @@ void main() {
 
     expect(find.byType(ServerDetailPage), findsOneWidget);
     expect(find.byType(AnimatedMasonry), findsNothing);
-    expect(find.byType(BentoKpiStrip), findsOneWidget);
+    expect(find.byType(DetailKpiStrip), findsOneWidget);
     expect(find.byType(DetailMetricPills), findsOneWidget);
     expect(find.byType(MetricChart), findsOneWidget);
     expect(find.text('CPU'), findsWidgets);
@@ -468,7 +468,7 @@ void main() {
     await tester.tap(find.text('web'));
     await settle(tester);
 
-    final kpiRect = tester.getRect(find.byType(BentoKpiStrip));
+    final kpiRect = tester.getRect(find.byType(DetailKpiStrip));
     expect(kpiRect.width, lessThanOrEqualTo(1120.5));
     expect(find.byType(MetricChart), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -537,7 +537,7 @@ void main() {
       expect(find.text('CPU'), findsWidgets);
       expect(
         tester.getRect(find.text(message)).bottom,
-        lessThanOrEqualTo(tester.getRect(find.byType(BentoKpiStrip)).top + 2),
+        lessThanOrEqualTo(tester.getRect(find.byType(DetailKpiStrip)).top + 2),
       );
       expect(tester.takeException(), isNull);
     },

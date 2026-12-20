@@ -125,14 +125,14 @@ final class BmcCard extends ConsumerWidget {
   }
 
   /// The power state when the model took the subtitle and no wattage says it.
-  String? _bentoRightText(BmcSummaryState s) {
+  String? _rightText(BmcSummaryState s) {
     if (s.failure != null || !s.hasData || s.watts != null) return null;
     final model = s.topology?.system?.model?.trim();
     if (model == null || model.isEmpty) return null;
     return bmcPowerText(s.powerState);
   }
 
-  String? _bentoSubtitle(BmcSummaryState s) {
+  String? _subtitle(BmcSummaryState s) {
     if (s.failure != null) return null;
     if (!s.hasData && s.isBusy) return libL10n.loadingEllipsis;
     final model = s.topology?.system?.model?.trim();
@@ -190,7 +190,7 @@ final class BmcCard extends ConsumerWidget {
   static Widget buildMark({
     required Color dotColor,
     bool highlighted = false,
-  }) => StatusBentoMark(
+  }) => StatusMark(
     icon: const Icon(Icons.developer_board, size: 16),
     dotColor: dotColor,
     highlighted: highlighted,
@@ -226,11 +226,11 @@ final class BmcCard extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     return StatusCardShell(
       name: target.name,
-      subtitle: _bentoSubtitle(s),
+      subtitle: _subtitle(s),
       mark: _buildMark(s),
       dotColor: statusDotColor(s),
       selected: selected,
-      rightText: _bentoRightText(s),
+      rightText: _rightText(s),
       rightStyle: TextStyle(
         fontSize: 11,
         height: 1.2,

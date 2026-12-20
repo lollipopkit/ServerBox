@@ -435,7 +435,7 @@ class ServerCpuCoreBars extends StatefulWidget {
 
   /// Keeps the fold button visible while [expanded] is true even if a wider
   /// container currently fits all cores within [collapsedRows] (e.g. a
-  /// promoted full-width Bento panel whose fold action returns it to the side
+  /// promoted full-width panel whose fold action returns it to the side
   /// Hero column).
   final bool alwaysShowFoldWhenExpanded;
 
@@ -1149,10 +1149,10 @@ final class _ServerCpuCoreBarsPainter extends CustomPainter {
       (layout.cellWidth * 2).round(),
     ), coreCount: layout.visibleCount);
 
-    _paintBento(canvas);
+    _paintCells(canvas);
   }
 
-  void _paintBento(Canvas canvas) {
+  void _paintCells(Canvas canvas) {
     final originY = _chunkOriginY;
     final bgPaint = Paint()..style = PaintingStyle.fill;
     final activeBorderPaint = Paint()

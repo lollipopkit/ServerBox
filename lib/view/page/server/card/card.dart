@@ -90,7 +90,7 @@ class ServerCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
 
     final restRadius = switch (density) {
-      ServerListDensity.rows => rowPosition.bentoRadius,
+      ServerListDensity.rows => rowPosition.rowRadius,
       ServerListDensity.grid => const BorderRadius.all(Radius.circular(11)),
       _ => CardX.borderRadius,
     };
@@ -241,7 +241,7 @@ class ServerCard extends StatelessWidget {
     );
   }
 
-  /// The Bento card, and the readings block of the detail page it morphs into.
+  /// The server card, and the readings block of the detail page it morphs into.
   Widget _full(
     BuildContext context,
     Animation<double> arrival,
@@ -346,7 +346,7 @@ class ServerCard extends StatelessWidget {
       for (final m in readings.all)
         if (m.kind != focus?.kind) m,
     ];
-    final triMetrics = _bentoTriMetrics(readings, focus?.kind);
+    final triMetrics = _triMetrics(readings, focus?.kind);
     final unfolded = expanded || fold.value > 0;
     final rows = _rows(context, readings, focus: focus, unfolded: unfolded);
     final over = readings.all.firstWhereOrNull((m) => m.over);
@@ -429,7 +429,7 @@ class ServerCard extends StatelessWidget {
                                 ),
                               );
                             },
-                            child: _BentoTriStrip(
+                            child: _TriStrip(
                               metrics: triMetrics,
                               stale: stale,
                               highlighted: highlighted,
@@ -497,7 +497,7 @@ class ServerCard extends StatelessWidget {
     );
   }
 
-  List<ServerMetric> _bentoTriMetrics(
+  List<ServerMetric> _triMetrics(
     ServerCardReadings readings,
     ServerMetricKind? focusKind,
   ) {
@@ -608,8 +608,8 @@ class ServerCard extends StatelessWidget {
   }
 }
 
-class _BentoTriStrip extends StatelessWidget {
-  const _BentoTriStrip({
+class _TriStrip extends StatelessWidget {
+  const _TriStrip({
     required this.metrics,
     required this.stale,
     required this.highlighted,

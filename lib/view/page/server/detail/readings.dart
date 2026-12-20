@@ -57,7 +57,7 @@ extension on _ServerDetailPageState {
   }
 }
 
-// --- The full-width Bento telemetry sections ---
+// --- Full-width telemetry sections ---
 
 extension on _ServerDetailPageState {
   Widget _buildMetrics(
@@ -82,7 +82,7 @@ extension on _ServerDetailPageState {
         final focus =
             views.firstWhereOrNull((e) => e.kind == chosen) ?? views.first;
 
-        return _buildBentoTelemetry(
+        return _buildTelemetry(
           srv,
           views,
           window,
@@ -111,14 +111,14 @@ extension on _ServerDetailPageState {
     }
   }
 
-  /// Complete Bento telemetry cockpit:
-  /// - Focus mode: 4-up KPI Bento strip + 2-column Hero (Focus chart card on
+  /// Telemetry cockpit:
+  /// - Focus mode: 4-up KPI strip + 2-column Hero (Focus chart card on
   ///   left, persistent CPU Cores heatmap or Resource Breakdown card on right).
   ///   When high-core threads are expanded on wide viewports, the CPU Cores card
   ///   promotes to a full-width strip below the Hero with animated sizing so the
   ///   focus chart never leaves dead space beside a tall grid.
   /// - 2×2 mode: 2×2 synchronized chart grid + full-width Cores/Breakdown card.
-  Widget _buildBentoTelemetry(
+  Widget _buildTelemetry(
     ServerState srv,
     List<DetailMetric> views,
     MetricWindow window, {
@@ -270,7 +270,7 @@ extension on _ServerDetailPageState {
       );
     }
 
-    final focusCard = _buildBentoFocusCard(
+    final focusCard = _buildFocusCard(
       srv,
       focus,
       views,
@@ -284,7 +284,7 @@ extension on _ServerDetailPageState {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        BentoKpiStrip(
+        DetailKpiStrip(
           metrics: views,
           selected: focus.kind,
           status: srv.status,
@@ -409,7 +409,7 @@ extension on _ServerDetailPageState {
             : null,
       );
 
-  Widget? _buildBentoTopProcsCard(ServerState srv) {
+  Widget? _buildTopProcsCard(ServerState srv) {
     if (srv.status.topProcs.isEmpty) return null;
     final scheme = Theme.of(context).colorScheme;
     return CardX(
@@ -484,7 +484,7 @@ extension on _ServerDetailPageState {
     );
   }
 
-  Widget _buildBentoFocusCard(
+  Widget _buildFocusCard(
     ServerState srv,
     DetailMetric m,
     List<DetailMetric> allMetrics,
@@ -545,7 +545,7 @@ extension on _ServerDetailPageState {
                 final showNote = wide && note != null && box.maxWidth >= 560;
                 final rangeTag = _rangeLabel(wide: false).toUpperCase();
                 final controlsInTopBar = widget.barHostsControls;
-                final inTop4Kpi = BentoKpiStrip.pickTop4(
+                final inTop4Kpi = DetailKpiStrip.pickTop4(
                   allMetrics,
                 ).any((e) => e.kind == m.kind);
                 return Column(

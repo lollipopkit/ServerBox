@@ -158,7 +158,7 @@ abstract final class ServerCardSizes {
   static const tile = 92.0;
   static const tileTouch = 94.0;
   static const tileCompact = 56.0;
-  static const gridColumnBento = 172.0;
+  static const gridColumn = 172.0;
   static const rowNarrowBreakpoint = 480.0;
   static const rowNetBreakpoint = 960.0;
 

@@ -40,14 +40,14 @@ void main() {
           onLongPress: () => longPressed++,
           child: const Padding(
             padding: EdgeInsets.all(12),
-            child: Text('Bento card'),
+            child: Text('Sample card'),
           ),
         ),
       ),
     );
 
-    await tester.tap(find.text('Bento card'));
-    await tester.longPress(find.text('Bento card'));
+    await tester.tap(find.text('Sample card'));
+    await tester.longPress(find.text('Sample card'));
     expect(tapped, 1);
     expect(longPressed, 1);
 
@@ -65,7 +65,7 @@ void main() {
     expect(find.text('Highlighted row'), findsOneWidget);
   });
 
-  testWidgets('StatusBentoMark renders status tones', (
+  testWidgets('StatusMark renders status tones', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -73,9 +73,9 @@ void main() {
         const Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            StatusBentoMark(icon: Icon(Icons.memory), dotColor: StatePalette.failed),
-            StatusBentoMark(icon: Icon(Icons.warning), dotColor: StatePalette.warn),
-            StatusBentoMark(icon: Icon(Icons.pause), dotColor: StatePalette.idle),
+            StatusMark(icon: Icon(Icons.memory), dotColor: StatePalette.failed),
+            StatusMark(icon: Icon(Icons.warning), dotColor: StatePalette.warn),
+            StatusMark(icon: Icon(Icons.pause), dotColor: StatePalette.idle),
           ],
         ),
       ),
@@ -211,7 +211,7 @@ void main() {
       wrap(
         StatusGridTileShell(
           dotColor: StatePalette.running,
-          title: StatusGridTileShell.defaultTitle('bento-host'),
+          title: StatusGridTileShell.defaultTitle('sample-host'),
           tagText: 'PROD',
           valueText: '64%',
           rightNote: '4C',
@@ -220,7 +220,7 @@ void main() {
         width: 220,
       ),
     );
-    expect(find.text('bento-host'), findsOneWidget);
+    expect(find.text('sample-host'), findsOneWidget);
     expect(find.text('PROD'), findsOneWidget);
     expect(find.text('64%'), findsOneWidget);
     expect(find.text('4C'), findsOneWidget);

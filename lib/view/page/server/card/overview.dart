@@ -158,11 +158,11 @@ class _ServerOverviewState extends ConsumerState<ServerOverview> {
     ];
 
     return RepaintBoundary(
-      child: _buildBento(context, totals, eventRows),
+      child: _buildContent(context, totals, eventRows),
     );
   }
 
-  Widget _buildBento(
+  Widget _buildContent(
     BuildContext context,
     _Totals totals,
     List<_Said> eventRows,
@@ -185,15 +185,15 @@ class _ServerOverviewState extends ConsumerState<ServerOverview> {
             // is always in the drawer too, with room of its own.
             final overInDrawer = totals.over != null;
             final canExpand = eventRows.isNotEmpty || overInDrawer;
-            final onlinePill = _bentoOnlinePill(
+            final onlinePill = _onlinePill(
               scheme,
               totals,
               compact: narrow,
             );
-            final metricsRow = _bentoMetricsRow(totals, narrow: narrow);
+            final metricsRow = _metricsRow(totals, narrow: narrow);
             final eventPill = said == null
                 ? null
-                : _bentoEventPill(
+                : _eventPill(
                     context,
                     scheme: scheme,
                     said: said,
@@ -272,7 +272,7 @@ class _ServerOverviewState extends ConsumerState<ServerOverview> {
     );
   }
 
-  Widget _bentoOnlinePill(
+  Widget _onlinePill(
     ColorScheme scheme,
     _Totals totals, {
     required bool compact,
@@ -316,21 +316,21 @@ class _ServerOverviewState extends ConsumerState<ServerOverview> {
     );
   }
 
-  Widget _bentoMetricsRow(_Totals totals, {required bool narrow}) {
+  Widget _metricsRow(_Totals totals, {required bool narrow}) {
     final shares = totals.shares;
     return Row(
       children: [
         for (final (i, one) in shares.indexed) ...[
           if (i > 0) SizedBox(width: narrow ? 9 : 13),
           Expanded(
-            child: _BentoMeterItem(share: one, compact: narrow),
+            child: _MeterItem(share: one, compact: narrow),
           ),
         ],
       ],
     );
   }
 
-  Widget _bentoEventPill(
+  Widget _eventPill(
     BuildContext context, {
     required ColorScheme scheme,
     required _Said said,
@@ -582,8 +582,8 @@ class _ServerOverviewState extends ConsumerState<ServerOverview> {
   }
 }
 
-class _BentoMeterItem extends StatelessWidget {
-  const _BentoMeterItem({required this.share, required this.compact});
+class _MeterItem extends StatelessWidget {
+  const _MeterItem({required this.share, required this.compact});
 
   final _Share share;
   final bool compact;
