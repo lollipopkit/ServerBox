@@ -320,4 +320,39 @@ class AppIconManagerTest {
             updates,
         )
     }
+
+    @Test
+    fun queueAndApplyIfBackgroundAppliesOnlyWhenStopped() {
+        val states = mutableMapOf(
+            AppIconManager.ICON_CLEAN to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+            AppIconManager.ICON_PRIDE to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+            AppIconManager.ICON_LOLLIPOP to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+        )
+        var pending: String? = null
+
+        val fgStatus = AppIconManager.queueAndApplyIfBackgroundWith(
+            targetId = AppIconManager.ICON_PRIDE,
+            getState = { states.getValue(it.id) },
+            readPending = { pending },
+            setState = { alias, state -> states[alias.id] = state },
+            writePending = { pending = it },
+            isBackgrounded = { false },
+        )
+        assertEquals(AppIconManager.QueueResult.QUEUED, fgStatus)
+        assertEquals(AppIconManager.ICON_PRIDE, pending)
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, states[AppIconManager.ICON_CLEAN])
+
+        val bgStatus = AppIconManager.queueAndApplyIfBackgroundWith(
+            targetId = AppIconManager.ICON_LOLLIPOP,
+            getState = { states.getValue(it.id) },
+            readPending = { pending },
+            setState = { alias, state -> states[alias.id] = state },
+            writePending = { pending = it },
+            isBackgrounded = { true },
+        )
+        assertEquals(AppIconManager.QueueResult.QUEUED, bgStatus)
+        assertNull(pending)
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, states[AppIconManager.ICON_LOLLIPOP])
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, states[AppIconManager.ICON_CLEAN])
+    }
 }

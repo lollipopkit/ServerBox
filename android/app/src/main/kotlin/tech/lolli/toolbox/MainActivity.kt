@@ -24,7 +24,6 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.atomic.AtomicInteger
 import tech.lolli.toolbox.incoming.DropListener
 import tech.lolli.toolbox.incoming.IncomingActivity
 import tech.lolli.toolbox.incoming.IncomingFiles
@@ -107,10 +106,6 @@ class MainActivity: FlutterFragmentActivity() {
          * recreation cannot let an older publish commit after a newer one.
          */
         private val widgetExecutor = Executors.newSingleThreadExecutor()
-
-        /** Process-wide FIFO queue for launcher alias reads, queues, repairs, and applies. */
-        private val appIconExecutor = Executors.newSingleThreadExecutor()
-        private val startedActivityCount = AtomicInteger(0)
     }
 
     /**
@@ -184,11 +179,7 @@ class MainActivity: FlutterFragmentActivity() {
     }
 
     private fun runAppIcon(task: () -> Unit) {
-        try {
-            appIconExecutor.execute(task)
-        } catch (_: RejectedExecutionException) {
-            // Process is shutting down.
-        }
+        AppIconManager.runSerialized(task)
     }
 
     private fun runOnUiThreadIfAlive(action: () -> Unit) {
@@ -228,24 +219,12 @@ class MainActivity: FlutterFragmentActivity() {
 
     override fun onStart() {
         super.onStart()
-        startedActivityCount.incrementAndGet()
+        AppIconManager.onActivityStarted()
     }
 
     override fun onStop() {
         super.onStop()
-        val remaining = startedActivityCount.updateAndGet { (it - 1).coerceAtLeast(0) }
-        if (!isChangingConfigurations && remaining == 0) {
-            val appContext = applicationContext
-            runAppIcon {
-                try {
-                    AppIconManager.applyPending(appContext) {
-                        startedActivityCount.get() == 0
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.w("MainActivity", "Failed to apply pending app icon: ${e.message}")
-                }
-            }
-        }
+        AppIconManager.onActivityStopped(this, isChangingConfigurations)
     }
 
     /**

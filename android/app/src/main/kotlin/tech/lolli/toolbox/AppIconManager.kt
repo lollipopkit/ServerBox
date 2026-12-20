@@ -3,6 +3,8 @@ package tech.lolli.toolbox
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 internal object AppIconManager {
     const val ICON_CLEAN = "clean"
@@ -21,6 +23,43 @@ internal object AppIconManager {
     )
 
     private val lock = Any()
+    private val executor = Executors.newSingleThreadExecutor()
+    private var startedActivityCount = 0
+
+    fun runSerialized(task: () -> Unit) {
+        try {
+            executor.execute(task)
+        } catch (_: RejectedExecutionException) {
+            // Process is shutting down.
+        }
+    }
+
+    /**
+     * Synchronizes foreground visibility under [lock] so [applyPending] cannot
+     * observe a stale zero count and disable an alias after `onStart` returns.
+     */
+    fun onActivityStarted() {
+        synchronized(lock) {
+            startedActivityCount += 1
+        }
+    }
+
+    fun onActivityStopped(context: Context, isChangingConfigurations: Boolean) {
+        val shouldApply = synchronized(lock) {
+            if (startedActivityCount > 0) startedActivityCount -= 1
+            !isChangingConfigurations && startedActivityCount == 0
+        }
+        if (shouldApply) {
+            val appContext = context.applicationContext
+            runSerialized {
+                try {
+                    applyPending(appContext)
+                } catch (e: Exception) {
+                    android.util.Log.w("AppIconManager", "Failed to apply pending app icon: ${e.message}")
+                }
+            }
+        }
+    }
 
     fun isValidId(id: String): Boolean = aliases.any { it.id == id }
 
@@ -192,16 +231,46 @@ internal object AppIconManager {
         val pm = context.packageManager
         val pkg = context.packageName
         val sharedPrefs = prefs(context)
-        return queuePendingWith(
+        return queueAndApplyIfBackgroundWith(
             targetId = targetId,
             getState = { alias ->
                 pm.getComponentEnabledSetting(ComponentName(pkg, alias.className))
             },
+            readPending = { sharedPrefs.getString(KEY_PENDING, null) },
+            setState = { alias, state ->
+                pm.setComponentEnabledSetting(
+                    ComponentName(pkg, alias.className),
+                    state,
+                    PackageManager.DONT_KILL_APP,
+                )
+            },
             writePending = { pending -> writePending(sharedPrefs, pending) },
+            isBackgrounded = { startedActivityCount == 0 },
         )
     }
 
-    fun applyPending(context: Context, shouldApply: () -> Boolean = { true }): Boolean {
+    internal fun queueAndApplyIfBackgroundWith(
+        targetId: String,
+        getState: (Alias) -> Int,
+        readPending: () -> String?,
+        setState: (Alias, Int) -> Unit,
+        writePending: (String?) -> Unit,
+        isBackgrounded: () -> Boolean,
+    ): QueueResult = synchronized(lock) {
+        val status = queuePendingWith(targetId, getState, writePending)
+        if (status == QueueResult.QUEUED && isBackgrounded()) {
+            applyPendingWith(
+                getState = getState,
+                readPending = readPending,
+                setState = setState,
+                writePending = writePending,
+                shouldApply = isBackgrounded,
+            )
+        }
+        status
+    }
+
+    fun applyPending(context: Context): Boolean {
         val pm = context.packageManager
         val pkg = context.packageName
         val sharedPrefs = prefs(context)
@@ -218,7 +287,7 @@ internal object AppIconManager {
                 )
             },
             writePending = { pending -> writePending(sharedPrefs, pending) },
-            shouldApply = shouldApply,
+            shouldApply = { startedActivityCount == 0 },
         )
     }
 
