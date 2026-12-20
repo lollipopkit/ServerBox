@@ -20,7 +20,7 @@ A third-party app never runs in the panel's own page: code there could read the
 session token and act as the signed-in account. The frame is
 `sandbox="allow-scripts"` without `allow-same-origin`, so it runs in an opaque
 origin. The Monitor serves an installed bundle with
-`Content-Security-Policy: sandbox allow-scripts allow-forms; default-src 'self'; connect-src 'none'`,
+`Content-Security-Policy: sandbox allow-scripts allow-forms; default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'`,
 so the bundle stays sandboxed even when it is opened directly.
 
 The sandbox does not stop an app from sending out what it has read:
@@ -183,9 +183,11 @@ paths (no `..`, no links), and refuses a backend it cannot compile
 ## The backend (`wasm`)
 
 - `backend.wasm` is a WebAssembly **component** (WASI 0.2, `wasm32-wasip2`)
-  of a world that includes `sbm:app/imports` (`crates/sbm_app_runtime/wit/app.wit`
-  and `monitor/wit/app.wit`) and optionally `sbm:monitor/imports`
-  (`monitor/wit-monitor/monitor.wit`), exporting the app's service: `api`
+  of a world that includes `sbm:app/imports` (canonical
+  `crates/sbm_app_runtime/wit/app.wit`, mirrored to `monitor/wit/app.wit`) and
+  optionally `sbm:monitor/imports` (canonical
+  `crates/sbm_app_runtime/wit-monitor/monitor.wit`, mirrored to
+  `monitor/wit-monitor/monitor.wit`), exporting the app's service: `api`
   (unary calls) and, when needed, `jobs`, `sbm:app/ui`, `sbm:app/hooks`,
   `sbm:app/probes`, or `sbm:monitor/background`. Every function returns
   `result<T, error>`, `error` being gRPC's canonical codes (`invalid-argument`,
@@ -195,14 +197,20 @@ paths (no `..`, no links), and refuses a backend it cannot compile
 - The app's own WIT is its typed contract. The frame names a function and
   passes its parameters as one JSON object: camelCase names, a `variant` as
   `{ tag, val }`, an `option` as `null`, a `result` as `{ ok }` or `{ err }`.
-  Resources, streams and nested options are refused at install. Imported
-  host interfaces are also checked at install against `manifest.permissions`
-  (`sbm:app/shell` → `process`, `sbm:app/root` → `root`, `sbm:app/http` and
-  `sbm:monitor/http` → `network`, `sbm:monitor/notify` → `notifications`,
-  `sbm:monitor/schedule` → `background`).
-- The Monitor runs it with wasmtime: compiled once per package, a fresh
-  instance per call or job (what lasts goes through `sbm:app/store`), with no
-  preopened directories, environment, arguments or network.
+  For exported functions (such as `api` and `jobs`), resources, streams and
+  nested options (`option<option<…>>`) are refused at install. Imported host
+  interfaces and background exports are also checked at install against
+  `manifest.permissions` (`sbm:app/shell` → `process`, `sbm:app/root` → `root`,
+  `sbm:app/http` and `sbm:monitor/http` → `network`, `sbm:monitor/notify` →
+  `notifications`, `sbm:monitor/schedule` and exporting `sbm:monitor/background`
+  → `background`).
+- The Monitor runs it with wasmtime: compiled once per package, with no
+  preopened directories, environment, arguments or network. Non-job, non-sudo
+  calls (when transport reach succeeds) reuse a pooled resident instance keyed
+  by app and user (with matching permissions), and `probes.parse` reuses a
+  `probe:local` instance. Jobs, sudo calls, background runs, insecure-transport
+  calls, and calls after a trap, error, timeout, or cancellation (which evict
+  the slot) use fresh instances; persistent state goes through `sbm:app/store`.
 - **Host functions (`sbm:app`)**: `host.log`, `host.locale`; `shell.exec` (`process`, within
   the Monitor's command limits); `root.exec` (`root`, with the request's sudo
   password, else `permission-denied("sudo")`); `store.get`, `store.set`,
@@ -225,12 +233,13 @@ paths (no `..`, no links), and refuses a backend it cannot compile
 - **Limits**: 64 MiB of memory; a trap after 10 seconds of the guest's own CPU
   time (time in host calls is not counted); a call ends after 60 seconds; at
   most 8 calls at once (`429`). A trap answers `422 { error: "trap" }`.
-- **Calls and jobs**: `POST /apps/{id}/call` and `POST /apps/{id}/jobs` take
-  `{ function, args, sudo? }` (`sudo`: `{ password, remember }`, tried first:
-  `403 sudo_rejected`; `remember` keeps it in memory for 15 minutes). A job runs
-  alone per app (`409`) until it returns or `POST /apps/{id}/jobs/cancel`;
-  `GET /apps/{id}/jobs?since=` reads it. Root work and every job are audited
-  with the app.
+- **Calls and jobs**: `POST /api/v1/apps/{id}/call` and
+  `POST /api/v1/apps/{id}/jobs` take `{ function, args, sudo? }` (`sudo`:
+  `{ password, remember }`, tried first: `403 sudo_rejected`; `remember` keeps
+  it in memory for 15 minutes). A job runs alone per app (`409`) until it
+  returns or `POST /api/v1/apps/{id}/jobs/cancel`;
+  `GET /api/v1/apps/{id}/jobs?since=` reads it. Root work and every job are
+  audited with the app.
 
 The examples in the repository are `monitor/examples/desk-app-hello` (`web`),
 `monitor/examples/desk-app-uptime` (`wasm`, a Rust component with a web UI),

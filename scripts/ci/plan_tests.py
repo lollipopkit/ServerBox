@@ -66,6 +66,12 @@ RUST_IGNORED = re.compile(r"^pubspec\.(yaml|lock)$")
 # workspace only the tests reading the bundled `.fsba`/manifests see them.
 PLUGIN_SOURCES = re.compile(r"^(plugins/|scripts/plugin-dev\.py$)")
 PLUGIN_READERS = {"sbm_app_runtime", "server_box_monitor"}
+PLUGIN_TEST_PATHS = (
+    "test/unit/app/bundled_assets_test.dart",
+    "test/unit/app/prune_android_dev_plugins_test.dart",
+    "test/widget/plugin_ui_test.dart",
+)
+PLUGIN_TEST_PREFIX = "test/unit/plugin/"
 # What has doctests: every library kind but the C ones.
 DOC_KINDS = {"lib", "rlib", "dylib", "proc-macro"}
 
@@ -97,10 +103,13 @@ def changed_paths(changed: str | None) -> list[str] | None:
 def names(text: str, path: str) -> bool:
     """Whether [text] names [path] or a directory of it in a literal (`'a/b`,
     `"../a/b/c"`); a top-level directory only as the whole literal (`'store'`),
-    since `'lib/` or `'ios/` begins any number of unrelated ones."""
+    since `'lib/` or `'ios/` begins any number of unrelated ones. `'plugins'`
+    is skipped because it collides with JSON keys and localization identifiers."""
     patterns = []
     if "/" in path:
-        patterns.append(r"""['"]""" + re.escape(path.split("/", 1)[0]) + r"""['"]""")
+        top = path.split("/", 1)[0]
+        if top != "plugins":
+            patterns.append(r"""['"]""" + re.escape(top) + r"""['"]""")
     while True:
         patterns.append(r"""['"/]""" + re.escape(path) + r"""['"/]""")
         if path.count("/") < 2:
@@ -198,6 +207,14 @@ def select_dart(tests: list[str], changed: list[str] | None) -> tuple[list[str],
                 touched |= {
                     t for t in tests if t.startswith(ARCH_GUARD_PREFIX)
                 }
+        elif PLUGIN_SOURCES.search(path):
+            plugin_tests = {
+                t for t in tests
+                if t in PLUGIN_TEST_PATHS or t.startswith(PLUGIN_TEST_PREFIX)
+            }
+            if not plugin_tests:
+                return tests, f"no plugin tests match {path}"
+            touched |= plugin_tests
         elif NATIVE.search(path):
             touched |= native
         elif m := SUBMODULE.search(path):

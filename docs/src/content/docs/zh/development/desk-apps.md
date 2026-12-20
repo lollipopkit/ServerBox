@@ -94,7 +94,7 @@ await desk.storage.set('count', count + 1)
   "publisher": "acme",
   "name": "notes",
   "version": "1.0.0",
-  "api": 1,
+  "api": 2,
   "kind": "web",
   "title": { "en": "Notes", "zh-CN": "笔记" },
   "glyph": "sticky_note_2",
@@ -133,7 +133,7 @@ await desk.storage.set('count', count + 1)
 ## 后端（`wasm`）
 
 `backend.wasm` 是一个 WebAssembly component（`wasm32-wasip2`）。它的 world 包含
-`sbm:app/imports`（[`monitor/wit/app.wit`](https://github.com/lollipopkit/ServerBox/blob/main/monitor/wit/app.wit)），
+`sbm:app/imports`（规范源文件为 [`crates/sbm_app_runtime/wit/app.wit`](https://github.com/lollipopkit/ServerBox/blob/main/crates/sbm_app_runtime/wit/app.wit)，镜像至 [`monitor/wit/app.wit`](https://github.com/lollipopkit/ServerBox/blob/main/monitor/wit/app.wit)），
 并导出应用自己的服务。服务用 WIT 描述，类似 gRPC 用 protobuf 描述服务：`api` 是 frame 调用并等待结果的函数，
 `jobs` 是较长的任务，由 Monitor 作为该应用的 job 运行（同一时间只有一个），日志逐行推送给 frame。
 每个函数都返回 `result<T, error>`；`error` 是 gRPC 的标准状态码，frame 收到的是 `DeskError`，
@@ -162,8 +162,7 @@ const notes = await desk.call<Note[]>('list', { folder: 'work' })
 `option` 为 `null` 或其值，`result` 为 `{ ok }` 或 `{ err }`。Monitor 在安装时检查 component，
 函数的参数或返回值含有 resource 或 stream 时拒绝安装。
 
-Monitor 使用 wasmtime 运行它，每次调用或 job 使用新的实例；应用需要保留的数据通过 `sbm:app/store` 保存。
-它没有自己的文件、网络和环境变量。宿主函数：
+Monitor 使用 wasmtime 运行它：在传输校验通过的情况下，非 job、非 sudo 调用会按应用和用户（及匹配的权限集合）复用驻留池（`ResidentPool`）中的实例，`probes.parse` 会复用 `probe:local` 实例；job、sudo 调用、后台任务、不安全传输调用以及发生 trap、错误、超时或取消（会驱逐驻留实例）后的调用则使用新实例。应用需要保留的数据仍通过 `sbm:app/store` 保存。它没有自己的文件、网络和环境变量。宿主函数：
 
 | 函数 | 需要 |
 |---|---|

@@ -37,6 +37,10 @@ Open **Plugins** in the app to install from:
 - **Install `.fsba`**: pick a local package file from your device.
 - **Mount Dev Folder**: mount an unpacked plugin folder directly for local development with live hot reload (desktop) or push updates over LAN via the built-in Dev Server (mobile and desktop).
 
+### Dev Server security
+
+When started from the Plugins page, the built-in Dev Server binds to a Tailscale IPv4 (`100.64.0.0/10`) address when available and otherwise falls back to `127.0.0.1` loopback; explicit LAN mode binds plaintext HTTP on `0.0.0.0`. Each session generates an ephemeral 256-bit Bearer token, rejects requests containing a browser `Origin` header, and shuts down automatically after 30 minutes of inactivity. Pushed updates are installed with `approvePermissions: false`, so hot reload cannot silently escalate permissions.
+
 ## Permissions and security
 
 Every plugin declares the capabilities it needs in `manifest.json`. The runtime verifies imported WIT interfaces against declared permissions at install time and requires your explicit approval before granting new or escalated permissions.
@@ -58,7 +62,7 @@ Every plugin declares the capabilities it needs in `manifest.json`. The runtime 
 
 ## Server detail card blending and quick picker
 
-Plugins that export `ui.card` surface live summaries directly on each server's detail page. On the **Plugins** page, you can customize each plugin's placement:
+Plugins that export `ui.card` surface live summaries directly on each server's detail page. Under **Settings → Server → Sequence → Detail page cards**, you can customize each plugin's placement:
 
 - **Inline**: blends the summary directly inside the matching native host card (`compute`, `storage`, `network`, `hardware`, or `system`).
 - **Card**: renders as its own standalone card on the server detail page.

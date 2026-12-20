@@ -43,6 +43,52 @@ fn api_id(api: Api) -> String {
     serde_json::to_value(api).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
+const MAX_ERROR_OUTPUT_BYTES: usize = 1024;
+
+fn format_command_error(stdout: &[u8], stderr: &[u8], secret: &str) -> String {
+    let out = text(stdout);
+    let err = text(stderr);
+    let sep = if !out.is_empty() && !err.is_empty() && !out.ends_with('\n') { "\n" } else { "" };
+    let mut combined = format!("commandFailed\n{out}{sep}{err}");
+    if !secret.is_empty() {
+        combined = combined.replace(secret, "[REDACTED]");
+        if let Ok(json_escaped) = serde_json::to_string(secret)
+            && json_escaped.len() >= 2
+        {
+            let inner = &json_escaped[1..json_escaped.len() - 1];
+            if inner != secret {
+                combined = combined.replace(inner, "[REDACTED]");
+            }
+        }
+        let pct_encoded = url_percent_encode(secret);
+        if pct_encoded != secret {
+            combined = combined.replace(&pct_encoded, "[REDACTED]");
+        }
+    }
+    let trimmed = combined.trim();
+    if trimmed.len() <= MAX_ERROR_OUTPUT_BYTES {
+        trimmed.to_string()
+    } else {
+        let mut end = MAX_ERROR_OUTPUT_BYTES;
+        while !trimmed.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}…", &trimmed[..end])
+    }
+}
+
+fn url_percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
@@ -120,7 +166,7 @@ impl api::Guest for App {
                 Ok(o) if o.status == 0 => {}
                 Ok(o) => {
                     restart();
-                    return Err(Error::Unavailable(format!("commandFailed\n{}{}", text(&o.stdout), text(&o.stderr)).trim().to_string()));
+                    return Err(Error::Unavailable(format_command_error(&o.stdout, &o.stderr, &target.key)));
                 }
                 Err(e) => {
                     restart();

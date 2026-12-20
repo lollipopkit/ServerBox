@@ -43,9 +43,9 @@ my-plugin/
 | Field | Rules |
 |---|---|
 | `publisher`, `name` | Lowercase `[a-z][a-z0-9_]*` (publisher 2–24 chars, name 1–24 chars). ID is `<publisher>.<name>`. `"serverbox"` is reserved for signed first-party packages. |
-| `version` | Semver string (1–64 chars). |
+| `version` | 1–64 bytes in the App (trimmed non-empty; no semver regex enforced) and 1–32 chars (no control chars) in Monitor. |
 | `api`, `kind` | Must be `2` and `"wasm"`. |
-| `title`, `description` | Plain string or locale map (`{"en": "...", "zh": "..."}`). |
+| `title`, `description` | Plain string or locale map (`{"en": "...", "zh": "..."}`; Monitor requires the `"en"` key). |
 | `glyph`, `tone` | Material icon key and Monitor-allowlisted tone (`berry`, `soft`, `ink`, `sky`, `teal`, `violet`, `amber`, `leaf`, `pale`, `bright`, `mist`). |
 | `permissions` | Allowlisted capabilities: `status`, `metrics`, `process`, `root`, `network`, `notifications`, `background`, `providers`. |
 | `os` | Optional target OS filter (`linux`, `macos`, `darwin`, `windows`, `freebsd`, `bsd`, `other`); empty = all OSes. |
@@ -54,15 +54,13 @@ my-plugin/
 
 ## WIT contracts (`sbm:app@0.1.0` & `sbm:monitor@0.1.0`)
 
-The shared contracts live in `crates/sbm_app_runtime/wit/app.wit` and `crates/sbm_app_runtime/wit-monitor/monitor.wit`:
+The canonical contracts live in `crates/sbm_app_runtime/wit/app.wit` and `crates/sbm_app_runtime/wit-monitor/monitor.wit` (mirrored to `monitor/wit/app.wit` and `monitor/wit-monitor/monitor.wit` and drift-checked by tests):
 
 - **Cross-client (`sbm:app@0.1.0`)** — supported in both App (including SSH-only servers) and Monitor:
   - Shared types (`use sbm:app/types@0.1.0.{...}`): `error`, `os`, `output`.
   - Imports (import only what you need from `sbm:app/*@0.1.0`): `host` (`log`, `locale`), `shell` (`exec`), `root` (`exec`), `http` (`fetch`), `job` (`line`, `run`, `run-root`), `metrics` (`publish`, `query-latest`, `query-series`), and `store` (isolated bucketed persistent KV with TTL and quotas — SQLite on Monitor, per-plugin/server files on App).
   - Exports: `sbm:app/ui@0.1.0` (`spec`, `action`, `card`), `sbm:app/probes@0.1.0` (`spec`, `parse`), `sbm:app/hooks@0.1.0` (`subscribed`, `on-event`), plus optional plugin-named `api` / `jobs`.
 - **Monitor-only (`sbm:monitor@0.1.0`)**: `agent`, streaming/download `http`, persistent `series`, `notify`, `schedule`, and `background` export.
-
-> **Compatibility note**: Packages containing `hosts` or `cardSlot` require **Monitor >= 0.6.0** (older releases reject unknown manifest fields). The App's database schema is upgraded to **v56** (non-downgradeable), legacy native pages (processes, services, users, firewall, storage/S.M.A.R.T., sensors, GPU, battery, file shares, cron tasks, `iperf`, benchmarks) are served by `serverbox.*` plugins, and the Crisp status layout style has been removed.
 
 Install-time import checking enforces that components importing `sbm:app/shell`, `sbm:app/root`, `sbm:app/http`, `sbm:monitor/http`, `sbm:monitor/notify`, `sbm:monitor/schedule`, or exporting `sbm:monitor/background` declare the matching permission in `manifest.json`.
 
@@ -78,6 +76,10 @@ world sensors {
   export sbm:app/probes@0.1.0;
 }
 ```
+
+## Compatibility
+
+Packages containing `hosts` or `cardSlot` require **Monitor >= 0.6.0** (older releases reject unknown manifest fields). The App's database schema is upgraded to **v56** (non-downgradeable), legacy native pages (processes, services, users, firewall, storage/S.M.A.R.T., sensors, GPU, battery, file shares, cron tasks, `iperf`, benchmarks) are served by `serverbox.*` plugins, and the Crisp status layout style has been removed.
 
 ## Declarative native UI (`sbm_plugin_sdk`)
 
@@ -106,7 +108,7 @@ python3 scripts/plugin-dev.py pack --build ./my-plugin -o my-plugin.fsba
 python3 scripts/plugin-dev.py watch --url http://<host>:<port> --token <hex> --build ./my-plugin
 ```
 
-To rebuild and verify first-party plugins (`assets/plugins/`) and Monitor desk apps (`store/desk/`) inside the pinned containers against their committed `SIGNATURE` files:
+To rebuild and verify first-party plugins (`assets/plugins/`) and Monitor desk apps (`store/desk/`) inside the pinned containers — `.fsba` artifacts are gitignored build outputs while `SIGNATURE` files are committed under `plugins/*/SIGNATURE` and `monitor/apps/*/SIGNATURE`:
 
 ```sh
 python3 scripts/plugin-dev.py build-bundled --docker

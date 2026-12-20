@@ -231,9 +231,13 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
       widget.controller?._setBusy(false, defer: true);
       _mountSpec(preserve: false, runInit: true);
     } else if (!identical(oldWidget.spec, widget.spec)) {
+      final prevInit = oldWidget.spec.initAction;
+      final nextInit = widget.spec.initAction;
+      final initChanged =
+          prevInit != nextInit && nextInit != null && nextInit.isNotEmpty;
       _mountSpec(
         preserve: widget.preserveStateOnSpecUpdate,
-        runInit: false,
+        runInit: initChanged,
       );
     }
   }

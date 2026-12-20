@@ -28,6 +28,8 @@ final class ServerConnections {
   ServerConnections(this._ref);
 
   static const _maxConcurrentRefreshes = 4;
+  static const _maxFastConcurrentRefreshes = 3;
+  static const _maxDialConcurrentRefreshes = 3;
 
   /// What [checkNetworkChange] reads the device's interfaces with.
   @visibleForTesting
@@ -53,6 +55,9 @@ final class ServerConnections {
   ServerRefreshScheduler get _refreshes =>
       _refreshScheduler ??= ServerRefreshScheduler(
         maxConcurrent: _maxConcurrentRefreshes,
+        maxFastConcurrent: _maxFastConcurrentRefreshes,
+        maxDialConcurrent: _maxDialConcurrentRefreshes,
+        maxTotalConcurrent: _maxConcurrentRefreshes,
         refresh: (serverId) =>
             _ref.read(serverProvider(serverId).notifier).refresh(),
       );
@@ -61,9 +66,12 @@ final class ServerConnections {
   /// If [onlyFailed] is true, refreshes only failed servers.
   /// If [shouldContinue] is supplied and returns false after the network probe,
   /// the sweep is skipped.
+  /// If [skipInFlight] is true, servers that already have a queued or active
+  /// refresh job are skipped without stacking extra waiters on their futures.
   Future<void> refresh({
     Spi? spi,
     bool onlyFailed = false,
+    bool skipInFlight = false,
     bool Function()? shouldContinue,
   }) async {
     if (spi != null) {
@@ -113,6 +121,10 @@ final class ServerConnections {
       }
 
       if (serverState.conn == ServerConn.disconnected && !item.autoConnect) {
+        continue;
+      }
+
+      if (skipInFlight && _refreshes.isInFlight(serverId)) {
         continue;
       }
 
@@ -184,17 +196,19 @@ final class ServerConnections {
     }
     final generation = ++_autoRefreshGeneration;
     void schedule() {
-      if (generation != _autoRefreshGeneration) return;
+      if (_disposed || generation != _autoRefreshGeneration) return;
       _autoRefreshTimer = Timer(Duration(seconds: duration), () {
-        if (generation != _autoRefreshGeneration) return;
+        if (_disposed || generation != _autoRefreshGeneration) return;
         // Schedule the next tick immediately instead of awaiting the slowest
-        // server in this sweep: `ServerRefreshScheduler` coalesces in-flight
-        // offline dials per server while letting healthy connected servers keep
+        // server in this sweep: `skipInFlight` avoids stacking waiters on an
+        // already-running slow dial while healthy connected servers keep
         // polling on cadence without going stale.
         schedule();
         unawaited(
           refresh(
-            shouldContinue: () => generation == _autoRefreshGeneration,
+            skipInFlight: true,
+            shouldContinue: () =>
+                !_disposed && generation == _autoRefreshGeneration,
           ).catchError((Object e, StackTrace s) {
             Loggers.app.warning('Auto refresh failed', e, s);
           }),

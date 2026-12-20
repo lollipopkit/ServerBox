@@ -3,10 +3,8 @@ part of 'single.dart';
 /// How often [ShellFunc.statusExt] runs, independent of the status poll.
 ///
 /// It carries the commands kept out of the poll (`sbm_parser::commands::
-/// EXTENDED`), chiefly smartctl: reading SMART reaches the disk itself, so at
-/// the status interval a disk with spin-down configured would never stay spun
-/// down. The values it collects (SMART, AMD GPU) don't change meaningfully
-/// faster than this anyway.
+/// EXTENDED`) so slower, infrequently changing readings (such as hardware
+/// telemetry) do not run at the status interval.
 const _extendedStatusInterval = Duration(minutes: 5);
 
 /// What the SSH and local paths share: the script installed on the machine,

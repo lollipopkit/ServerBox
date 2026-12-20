@@ -81,19 +81,13 @@ const kAllScreenshotFeatures = <String>[
   'terminal',
   'files',
   'container',
-  'process',
-  'users',
   'agent',
-  'bench',
   'virt',
   'settings',
   'themes',
   'monitor',
   'workspace',
   'remote-desktop',
-  'storage',
-  'shares',
-  'scheduled-tasks',
   'snippets',
   'port-forward',
   'globe',
@@ -1514,7 +1508,7 @@ void main() {
         await snap('remote-desktop');
       }
 
-      // 17. storage & 19. shares migrated to plugins (serverbox.storage, serverbox.shares)
+      // 17. storage, 18. firewall, 19. shares & 20. scheduled-tasks migrated to plugins (serverbox.storage, serverbox.firewall, serverbox.shares, serverbox.cron)
       // 21. snippets
       if (wanted.contains('snippets')) {
         await goTab(AppTab.snippet);

@@ -41,8 +41,6 @@ COPY packages/fl_pi_llm/fl_pi_llm/rust/ ./fl_pi_llm/
 COPY packages/cmd_rules/ ./cmd_rules/
 COPY monitor/migrations/ ./migrations/
 COPY monitor/.sqlx/ ./.sqlx/
-# Desk apps' interface (`apps::runtime`'s `bindgen!`), read at compile time.
-COPY monitor/wit/ ./wit/
 
 # Copy source code
 COPY monitor/src/ ./src/
@@ -55,6 +53,10 @@ COPY store/apps/ /store/apps/
 # `python3 scripts/plugin-dev.py build-desk --docker`), embedded from
 # `src/apps/`: also `/store/desk`.
 COPY store/desk/ /store/desk/
+RUN for id in agent_tools cleanup inference kernel proxy tailscale ubuntu_pro; do \
+      test -f "/store/desk/serverbox.${id}.fsba" \
+        || { echo "Missing /store/desk/serverbox.${id}.fsba; run 'python3 scripts/plugin-dev.py build-desk --docker' first" >&2; exit 1; }; \
+    done
 # Local inference's engines (`stacks::builtin::parts`): from `src/stacks/`,
 # `../../inference` is `/app/inference`.
 COPY monitor/inference/ ./inference/
@@ -111,7 +113,7 @@ COPY monitor/.env.example .env
 COPY monitor/migrations/ ./migrations/
 COPY assets/plugins/*.fsba ./plugins/
 
-RUN chown -R app:app /app
+RUN chmod 600 .env && chown -R app:app /app
 
 USER app
 

@@ -103,7 +103,7 @@ fields.
   "publisher": "acme",
   "name": "notes",
   "version": "1.0.0",
-  "api": 1,
+  "api": 2,
   "kind": "web",
   "title": { "en": "Notes", "zh-CN": "笔记" },
   "glyph": "sticky_note_2",
@@ -144,7 +144,7 @@ the template's `npm run pack` does this.
 
 `backend.wasm` is a WebAssembly component (`wasm32-wasip2`). Its world
 includes `sbm:app/imports`
-([`monitor/wit/app.wit`](https://github.com/lollipopkit/ServerBox/blob/main/monitor/wit/app.wit))
+([`crates/sbm_app_runtime/wit/app.wit`](https://github.com/lollipopkit/ServerBox/blob/main/crates/sbm_app_runtime/wit/app.wit), mirrored to [`monitor/wit/app.wit`](https://github.com/lollipopkit/ServerBox/blob/main/monitor/wit/app.wit))
 and exports the app's own service, written in WIT as a gRPC service is in
 protobuf: `api`, functions the frame calls and waits for, and `jobs`, longer
 work the Monitor runs as the app's job (one at a time), its lines streamed to
@@ -177,9 +177,13 @@ camelCase, a `variant` as `{ tag, val }`, an `option` as `null` or its value, a
 installed and refuses one whose functions take or answer resources or
 streams.
 
-The Monitor runs it with wasmtime, in a fresh instance for each call or job;
-what an app keeps goes through `sbm:app/store`. It has no files, network or
-environment of its own. Host functions:
+The Monitor runs it with wasmtime. Non-job, non-sudo calls (when transport
+reach succeeds) reuse a pooled resident instance keyed by app and user (with
+matching permissions), and `probes.parse` reuses a `probe:local` instance.
+Jobs, sudo calls, background runs, insecure-transport calls, and calls after a
+trap, error, timeout, or cancellation (which evict the pooled instance) use
+fresh instances; persistent state goes through `sbm:app/store`. It has no
+files, network or environment of its own. Host functions:
 
 | Function | Needs |
 |---|---|

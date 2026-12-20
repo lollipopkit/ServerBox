@@ -3,7 +3,7 @@ title: App MCP
 description: Reach every server ServerBox knows from an MCP client, with the same tools and token model as the Monitor
 ---
 
-The app serves the same MCP server as the [Monitor](/docs/advanced/monitor-agent/#api-tokens-and-mcp), for every server it reaches: the tools, their answers, the token format and the scopes are shared. Each tool that is about a server takes a `host` argument, an id from `list`.
+The app serves the same MCP server as the [Monitor](/docs/development/monitor-agent/#api-tokens-and-mcp), for every server it reaches: the tools, their answers, the token format and the scopes are shared. Each tool that is about a server takes a `host` argument, an id from `list`.
 
 ## Setup
 
@@ -22,7 +22,7 @@ A token is `sbt_` and 64 hex digits, stored as its BLAKE3 digest in the registry
 ```json
 {
   "policy": {
-    "scopes": ["read", "exec", "service"],
+    "scopes": ["read", "exec", "container"],
     "commands": { "mode": "allow_all", "deny": ["rm -rf *"] }
   },
   "tokens": [
@@ -41,9 +41,8 @@ A missing `scopes` grants every scope, including any a newer version adds. A tok
 
 | Scope | Tools |
 | --- | --- |
-| `read` | `list`, `machine_capabilities`, `processes`, `containers`, `tmux`, `app_settings` |
+| `read` | `list`, `machine_capabilities`, `containers`, `tmux`, `app_settings` |
 | `exec` | `run_command` |
-| `process` | `kill_process` |
 | `container` | `container_action` |
 | `settings` | `app_setting_set` |
 
@@ -53,7 +52,7 @@ A missing `scopes` grants every scope, including any a newer version adds. A tok
 
 A call reaches its server the way the app does: over SSH (reusing an open connection or connecting with the saved configuration, jump servers and `ProxyCommand` included), through the Monitor, or on this device. A host key to approve, a key passphrase or a keyboard-interactive question is answered by the person: the call fails, nothing is counted against the server's reconnect limit, and the next call works once the server is connected in the app.
 
-`processes`, `containers`, `tmux`, `kill_process` and `container_action` take the Monitor's arguments and return its answers. `container_action` covers lifecycle and image actions only; use `run_command` (with the `exec` scope) to create or run containers. Where the account can reach a container runtime socket, starting existing privileged containers can still grant host-level privileges. `machine_capabilities` returns the server's platform and transports. When the app has not read the server yet, its platform is probed first.
+`containers`, `tmux`, and `container_action` take the Monitor's arguments and return its answers. `container_action` covers lifecycle and image actions only; use `run_command` (with the `exec` scope) to create or run containers. Where the account can reach a container runtime socket, starting existing privileged containers can still grant host-level privileges. `machine_capabilities` returns the server's platform and transports. When the app has not read the server yet, its platform is probed first.
 
 `run_command` takes `host` and `command` and returns `exit_code`, `stdout`, `stderr`, `truncated` and `timed_out`. The command runs in the account's own shell. Output is kept up to 256 KiB. The app answers after 30 seconds at most, with `timed_out` set, and stops the command where the connection allows: a command reached through a Monitor may keep running until the Monitor's own timeout.
 

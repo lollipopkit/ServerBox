@@ -200,7 +200,7 @@ TLS or a loopback caller as acting does; a password change deletes every token,
 and the list records each token's last use (at most once a minute).
 
 The protocol, the token format, the scopes, the tool catalog and the tools any
-machine reached through a shell answers (processes, containers,
+machine reached through a shell answers (containers,
 tmux, `run_command` and the actions) are `crates/sbm_mcp`, shared with the
 app's own MCP server.
 
@@ -221,11 +221,10 @@ argument or value), and `fs_*` tools record `fs` audit rows.
 
 | Scope | Tools |
 |---|---|
-| `read` | `machine_status`, `machine_metrics`, `machine_capabilities`, `processes`, `containers`, `tmux`, `firewall`, `storage`, `virt`, `stacks` |
+| `read` | `machine_status`, `machine_metrics`, `machine_capabilities`, `containers`, `tmux`, `virt`, `stacks` |
 | `fs_read` | `fs_roots`, `fs_list`, `fs_stat`, `fs_read` |
 | `fs_write` | `fs_write`, `fs_mkdir`, `fs_rename`, `fs_chmod`, `fs_remove` |
 | `exec` | `run_command` |
-| `process` | `kill_process` |
 | `container` | `container_action` (lifecycle and image actions only; creating/running containers requires `run_command` with `exec`) |
 | `virt` | `virt_power` |
 | `stacks` | `stack_action` |
@@ -237,7 +236,7 @@ Where the Monitor account can reach a container runtime socket, starting existin
 
 Both the global policy (`/api/v1/api-tokens/policy`) and individual tokens
 carry `commands: { mode: "allow_all" | "allowlist", allow: [...], deny: [...] }`
-using the same pattern matcher as Agent mode (`fl_pi_llm::permissions::rules`).
+using the same pattern matcher as Agent mode (`cmd_rules::{CommandRules, RuleVerdict}` in `packages/cmd_rules`).
 By default (`allow_all`), any command runs unless a `deny` rule matches any
 part of it; in `allowlist` mode, `allow` must cover every part of the command.
 An optional `[mcp]` section in `config.toml` sets a hard operator ceiling on

@@ -215,8 +215,8 @@ final class PluginMetricsRevisionsNotifier
     // Avoid inserting an all-zero placeholder for unknown/evicted targets.
     if (cur == null && snap.revision == 0 && snap.byPlugin.isEmpty) return null;
     final prevBackend = cur?.backend ?? 0;
-    // Ignore backend regressions (e.g. LRU eviction or uninitialized bridge)
-    // so monotonic counters stay consistent across all fields.
+    // Ignore backend regressions (e.g. uninitialized bridge or reset) so
+    // monotonic counters stay consistent across all fields.
     if (cur != null && snap.revision < prevBackend) return null;
     final nextBackend = math.max(prevBackend, snap.revision);
     var nextPlugin = cur?.plugin ?? 0;
@@ -616,6 +616,32 @@ List<ffi.PluginMetricSample> buildCoreServerMetricSamples(
   return samples;
 }
 
+/// Publishes `core.host.online = "offline"` for [serverId] without recording
+/// stale numeric samples.
+void publishCoreServerOffline(Ref ref, String serverId) {
+  if (serverId.isEmpty) return;
+  final samples = [
+    ffi.PluginMetricSample(
+      key: 'core.host.online',
+      labels: const [],
+      value: const ffi.PluginMetricValue.state(value: 'offline'),
+      tsMs: BigInt.from(DateTime.now().millisecondsSinceEpoch),
+    ),
+  ];
+  try {
+    final rev = ref
+        .read(pluginMetricsBackendProvider)
+        .publishCore(serverId, samples);
+    if (rev > 0) {
+      ref
+          .read(pluginMetricsRevisionsProvider.notifier)
+          .recordCoreRevision(serverId, rev);
+    }
+  } catch (e, s) {
+    _log.warning('Failed to publish offline metric for $serverId: $e', e, s);
+  }
+}
+
 /// Bridges a [ServerStatus] reading into the shared Rust `MetricStore` and
 /// bumps [pluginMetricsRevisionProvider] for [serverId].
 ///
@@ -629,23 +655,15 @@ void publishCoreServerMetrics(
   bool isLocal = false,
 }) {
   if (serverId.isEmpty) return;
-  final List<ffi.PluginMetricSample> samples;
   if (status.err != null) {
-    samples = [
-      ffi.PluginMetricSample(
-        key: 'core.host.online',
-        labels: const [],
-        value: const ffi.PluginMetricValue.state(value: 'offline'),
-        tsMs: BigInt.from(DateTime.now().millisecondsSinceEpoch),
-      ),
-    ];
-  } else {
-    samples = buildCoreServerMetricSamples(
-      status,
-      serverName: serverName,
-      isLocal: isLocal,
-    );
+    publishCoreServerOffline(ref, serverId);
+    return;
   }
+  final samples = buildCoreServerMetricSamples(
+    status,
+    serverName: serverName,
+    isLocal: isLocal,
+  );
   if (samples.isEmpty) return;
   try {
     final rev = ref

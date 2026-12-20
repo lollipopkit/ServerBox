@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
+import 'package:logging/logging.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
+
+final _log = Logger('PluginStore');
 
 /// Maximum distinct store keys retained per plugin session (mirrors Rust
 /// `sbm_app_runtime::ui::MAX_STORE_KEYS`).
@@ -79,26 +82,52 @@ Map<String, PluginUiDerived> _acyclicDerivedMap(
     }
   }
 
-  bool isSafe(String id) {
-    final c = color[id] ?? 0;
-    if (c == 2) return true;
-    if (c == 1 || c == 3) return false;
-    final d = raw[id];
-    if (d == null) return true;
-    color[id] = 1;
-    for (final dep in depsOf(d)) {
-      if (raw.containsKey(dep) && !isSafe(dep)) {
-        color[id] = 3;
-        return false;
+  // Iterative post-order DFS avoids stack overflow on deep derived chains.
+  final stack = <(String id, bool expanded)>[];
+  for (final startId in raw.keys) {
+    if ((color[startId] ?? 0) != 0) continue;
+    stack.add((startId, false));
+    while (stack.isNotEmpty) {
+      final (id, expanded) = stack.removeLast();
+      final c = color[id] ?? 0;
+      if (!expanded) {
+        if (c != 0) continue;
+        final d = raw[id];
+        if (d == null) {
+          color[id] = 2;
+          continue;
+        }
+        color[id] = 1;
+        stack.add((id, true));
+        for (final dep in depsOf(d)) {
+          if (!raw.containsKey(dep)) continue;
+          final dc = color[dep] ?? 0;
+          if (dc == 1 || dc == 3) {
+            color[id] = 3;
+          } else if (dc == 0) {
+            stack.add((dep, false));
+          }
+        }
+      } else {
+        if (color[id] == 3) continue;
+        final d = raw[id];
+        var safe = true;
+        if (d != null) {
+          for (final dep in depsOf(d)) {
+            if (raw.containsKey(dep) && color[dep] != 2) {
+              safe = false;
+              break;
+            }
+          }
+        }
+        color[id] = safe ? 2 : 3;
       }
     }
-    color[id] = 2;
-    return true;
   }
 
   final safe = <String, PluginUiDerived>{};
   for (final e in raw.entries) {
-    if (isSafe(e.key)) safe[e.key] = e.value;
+    if (color[e.key] == 2) safe[e.key] = e.value;
   }
   return Map.unmodifiable(safe);
 }
@@ -126,19 +155,52 @@ class PluginStoreNotifier extends Notifier<PluginStoreState> {
     final prev = state.slots;
     final next = <String, PluginKeySlot>{};
     if (preserveState) {
+      // Prioritize keys declared in the new spec so stale keys from an older
+      // spec are evicted first when the session hits kPluginMaxStoreKeys.
       for (final e in prev.entries) {
-        if (!spec.derivedById.containsKey(e.key) &&
-            next.length < kPluginMaxStoreKeys) {
+        if (spec.initialState.containsKey(e.key) &&
+            !spec.derivedById.containsKey(e.key)) {
+          if (next.length >= kPluginMaxStoreKeys) {
+            _log.warning(
+              'Dropping store key "${e.key}" in $sessionId: limit $kPluginMaxStoreKeys reached',
+            );
+            continue;
+          }
           next[e.key] = e.value;
         }
       }
       for (final e in spec.initialState.entries) {
-        if (next.length >= kPluginMaxStoreKeys) break;
-        next.putIfAbsent(e.key, () => PluginKeySlot(e.value, 1));
+        if (next.containsKey(e.key) || spec.derivedById.containsKey(e.key)) {
+          continue;
+        }
+        if (next.length >= kPluginMaxStoreKeys) {
+          _log.warning(
+            'Dropping initialState key "${e.key}" in $sessionId: limit $kPluginMaxStoreKeys reached',
+          );
+          continue;
+        }
+        next[e.key] = PluginKeySlot(e.value, 1);
+      }
+      for (final e in prev.entries) {
+        if (next.containsKey(e.key) || spec.derivedById.containsKey(e.key)) {
+          continue;
+        }
+        if (next.length >= kPluginMaxStoreKeys) {
+          _log.warning(
+            'Pruning stale store key "${e.key}" in $sessionId: limit $kPluginMaxStoreKeys reached',
+          );
+          continue;
+        }
+        next[e.key] = e.value;
       }
     } else {
       for (final e in spec.initialState.entries) {
-        if (next.length >= kPluginMaxStoreKeys) break;
+        if (next.length >= kPluginMaxStoreKeys) {
+          _log.warning(
+            'Dropping initialState key "${e.key}" in $sessionId: limit $kPluginMaxStoreKeys reached',
+          );
+          continue;
+        }
         next[e.key] = PluginKeySlot(e.value, 1);
       }
     }
@@ -154,7 +216,12 @@ class PluginStoreNotifier extends Notifier<PluginStoreState> {
   /// 0ms local store mutation. Skips scalar no-ops and enforces [kPluginMaxStoreKeys].
   void setLocal(String key, Object? value) {
     final prev = state.slots[key];
-    if (prev == null && state.slots.length >= kPluginMaxStoreKeys) return;
+    if (prev == null && state.slots.length >= kPluginMaxStoreKeys) {
+      _log.warning(
+        'Dropping local store key "$key" in $sessionId: limit $kPluginMaxStoreKeys reached',
+      );
+      return;
+    }
     if (prev != null && _scalarEqual(prev.value, value)) return;
     final nextRev = (prev?.rev ?? 0) + 1;
     final next = Map<String, PluginKeySlot>.of(state.slots);
@@ -181,7 +248,12 @@ class PluginStoreNotifier extends Notifier<PluginStoreState> {
     var changed = false;
     for (final e in patch.entries) {
       final prev = next[e.key];
-      if (prev == null && next.length >= kPluginMaxStoreKeys) continue;
+      if (prev == null && next.length >= kPluginMaxStoreKeys) {
+        _log.warning(
+          'Dropping patch store key "${e.key}" in $sessionId: limit $kPluginMaxStoreKeys reached',
+        );
+        continue;
+      }
       if (prev != null && _scalarEqual(prev.value, e.value)) continue;
       next[e.key] = PluginKeySlot(e.value, (prev?.rev ?? 0) + 1);
       changed = true;
@@ -475,6 +547,10 @@ List<Object?> _sortRows(
       cmp = 1;
     } else if (a.numVal != null && b.numVal != null) {
       cmp = a.numVal!.compareTo(b.numVal!);
+    } else if (a.numVal != null) {
+      cmp = -1;
+    } else if (b.numVal != null) {
+      cmp = 1;
     } else {
       cmp = a.lower.compareTo(b.lower);
     }

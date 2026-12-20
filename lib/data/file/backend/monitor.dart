@@ -140,9 +140,26 @@ class MonitorFileBackend implements FileBackend {
   /// closing the lease alone leaves another holder's client carrying them.
   final _cancel = CancelToken();
 
-  /// Active child cancel tokens created by [runPinned], removed on completion
-  /// so repeated `runPinned` calls never retain closed closures on `_cancel`.
+  /// Active child cancel tokens created by [runPinned] and per-call writes,
+  /// removed on completion so `_cancel` never retains completed closures.
   final _pinnedCancels = <CancelToken>{};
+
+  Future<T> _withChildCancel<T>(
+    Future<T> Function(CancelToken cancel) action,
+  ) async {
+    final child = CancelToken();
+    if (_cancel.isCancelled) {
+      child.cancel(_cancel.cancelError?.error);
+    } else {
+      _pinnedCancels.add(child);
+    }
+    try {
+      return await action(child);
+    } finally {
+      _pinnedCancels.remove(child);
+      if (!child.isCancelled) child.cancel();
+    }
+  }
 
   Future<T> _run<T>(Future<T> Function(MonitorHttpClient client) action) async {
     if (_holder case final holder?) return holder.run(action);
@@ -370,12 +387,14 @@ class MonitorFileBackend implements FileBackend {
     // renames, which is the same contract the other two backends keep and the
     // reason this one does not have to stage anything itself.
     Future<void> commit(MonitorHttpClient client, bool noReplace) =>
-        client.fsWrite(
-          path,
-          open,
-          size: size,
-          noReplace: noReplace,
-          cancel: _cancel,
+        _withChildCancel(
+          (cancel) => client.fsWrite(
+            path,
+            open,
+            size: size,
+            noReplace: noReplace,
+            cancel: cancel,
+          ),
         );
     return replace
         ? _run((c) => commit(c, false))
@@ -399,12 +418,14 @@ class MonitorFileBackend implements FileBackend {
     String? version,
   ) async {
     final left = await _run(
-      (c) => c.fsWrite(
-        path,
-        () => Stream.value(bytes),
-        size: bytes.length,
-        ifVersion: version,
-        cancel: _cancel,
+      (c) => _withChildCancel(
+        (cancel) => c.fsWrite(
+          path,
+          () => Stream.value(bytes),
+          size: bytes.length,
+          ifVersion: version,
+          cancel: cancel,
+        ),
       ),
     );
     return left ?? await versionOf(path);

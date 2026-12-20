@@ -117,19 +117,30 @@ if [ "$DRY_RUN" -eq 0 ] && [ "$SKIP_R2" -eq 0 ]; then
 fi
 
 # Run preflight Git / GitHub checks BEFORE invoking 1Password or compiling.
-if [ "${SBM_RELEASE_IN_OP:-0}" != "1" ] && [ "$DRY_RUN" -eq 0 ] && [ "$SKIP_GH" -eq 0 ]; then
-  if [ -n "$(git status --porcelain -- plugins crates/sbm_plugin_sdk crates/sbm_app_runtime/wit)" ]; then
-    echo "Uncommitted changes under plugins/, crates/sbm_plugin_sdk/, or crates/sbm_app_runtime/wit/; commit before publishing." >&2
+if [ "${SBM_RELEASE_IN_OP:-0}" != "1" ] && [ "$DRY_RUN" -eq 0 ]; then
+  dirty_paths=(
+    plugins
+    crates/sbm_plugin_sdk
+    crates/sbm_app_runtime/wit
+    crates/sbm_app_runtime/wit-monitor
+    crates/sbm_app_runtime/src/sign.rs
+    crates/sbm_ffi/rust-toolchain.toml
+    scripts/plugin-dev.py
+  )
+  if [ -n "$(git status --porcelain -- "${dirty_paths[@]}")" ]; then
+    echo "Uncommitted changes under ${dirty_paths[*]}; commit before publishing." >&2
     exit 1
   fi
   if [ -z "$(git branch -r --contains HEAD)" ]; then
     echo "Current HEAD ($(git rev-parse --short HEAD)) is not pushed to any remote branch." >&2
     exit 1
   fi
-  gh auth status >/dev/null 2>&1 || { echo "gh CLI is not authenticated (run: gh auth login)." >&2; exit 1; }
-  if [ "$OVERWRITE" -eq 0 ] && gh release view "$TAG" >/dev/null 2>&1; then
-    echo "GitHub Release $TAG already exists. Re-run with --overwrite or pick another --tag." >&2
-    exit 1
+  if [ "$SKIP_GH" -eq 0 ]; then
+    gh auth status >/dev/null 2>&1 || { echo "gh CLI is not authenticated (run: gh auth login)." >&2; exit 1; }
+    if [ "$OVERWRITE" -eq 0 ] && gh release view "$TAG" >/dev/null 2>&1; then
+      echo "GitHub Release $TAG already exists. Re-run with --overwrite or pick another --tag." >&2
+      exit 1
+    fi
   fi
 fi
 
@@ -169,6 +180,13 @@ if [ "$NEED_OP" -eq 1 ]; then
     exit 1
   fi
   require_cmd op
+  # Re-export already-populated credentials via env (never argv) so the
+  # re-execed process keeps them alongside values resolved by `op run`.
+  for cred_var in SBM_APP_SIGNING_KEY R2_ACCOUNT_ID R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
+    if [ -n "${!cred_var:-}" ]; then
+      export "$cred_var"
+    fi
+  done
   # Re-exec this script once under `op run` from the caller's original directory
   # so relative --out-dir resolves identically and secrets never touch disk/argv.
   cd "$CALLER_PWD"
@@ -228,7 +246,39 @@ fi
 
 commit_sha="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 
+# Upload beside the old asset and rename over it instead of using `--clobber`,
+# which deletes first and would leave the release without metadata on failure.
+replace_release_asset_atomic() {
+  local repo_slug="$1"
+  local tag="$2"
+  local file_path="$3"
+  local asset_name tmp_dir stage_path release_api old_id new_id
+  asset_name="$(basename "$file_path")"
+  (
+    tmp_dir="$(mktemp -d)"
+    trap 'rm -rf "$tmp_dir"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    stage_path="${tmp_dir}/${asset_name}.new"
+    cp "$file_path" "$stage_path"
+    gh release upload "$tag" "$stage_path" --repo "$repo_slug" --clobber
+  )
+
+  release_api="repos/${repo_slug}/releases/tags/${tag}"
+  old_id="$(gh api "$release_api" --jq ".assets[] | select(.name == \"${asset_name}\") | .id")"
+  new_id="$(gh api "$release_api" --jq ".assets[] | select(.name == \"${asset_name}.new\") | .id")"
+  if [ -z "$new_id" ]; then
+    echo "${asset_name}.new is not on ${tag} after its upload; kept ${asset_name}" >&2
+    return 1
+  fi
+  if [ -n "$old_id" ]; then
+    gh api -X DELETE "repos/${repo_slug}/releases/assets/${old_id}" >/dev/null
+  fi
+  gh api -X PATCH "repos/${repo_slug}/releases/assets/${new_id}" -f name="$asset_name" >/dev/null
+}
+
 if [ "$SKIP_GH" -eq 0 ]; then
+  repo_slug="$(gh repo view --json nameWithOwner -q .nameWithOwner)"
   archive_notes="$(cat <<NOTES
 Official first-party ServerBox Wasm plugins (\`.fsba\`).
 
@@ -243,6 +293,30 @@ NOTES
   if gh release view "$TAG" >/dev/null 2>&1; then
     gh release upload "$TAG" --clobber "${pkgs[@]}" "$OUT_DIR/SHA256SUMS" "$OUT_DIR/index.json"
     gh release edit "$TAG" --title "Plugins $TAG" --notes "$archive_notes" --latest=false
+    if [ "$OVERWRITE" -eq 1 ]; then
+      expected_names=()
+      for pkg in "${pkgs[@]}"; do
+        expected_names+=("$(basename "$pkg")")
+      done
+      existing_tag_assets="$(gh release view "$TAG" --json assets -q '.assets[].name')"
+      while IFS= read -r asset; do
+        case "$asset" in
+          *.fsba)
+            keep=0
+            for name in "${expected_names[@]}"; do
+              if [ "$asset" = "$name" ]; then
+                keep=1
+                break
+              fi
+            done
+            if [ "$keep" -eq 0 ]; then
+              echo "[gh] Pruning obsolete asset $asset from $TAG"
+              gh release delete-asset "$TAG" "$asset" --yes
+            fi
+            ;;
+        esac
+      done <<< "$existing_tag_assets"
+    fi
   else
     gh release create "$TAG" "${pkgs[@]}" "$OUT_DIR/SHA256SUMS" "$OUT_DIR/index.json" \
       --target "$commit_sha" \
@@ -280,7 +354,8 @@ NOTES
       gh release upload plugins-latest --clobber "${to_upload[@]}"
     fi
   fi
-  gh release upload plugins-latest --clobber "$OUT_DIR/SHA256SUMS" "$OUT_DIR/index.json"
+  replace_release_asset_atomic "$repo_slug" plugins-latest "$OUT_DIR/SHA256SUMS"
+  replace_release_asset_atomic "$repo_slug" plugins-latest "$OUT_DIR/index.json"
   gh release edit plugins-latest --title "Plugins (Latest)" --notes "$latest_notes" --latest=false
   echo "[gh] Published archive $TAG and updated rolling plugins-latest"
 fi

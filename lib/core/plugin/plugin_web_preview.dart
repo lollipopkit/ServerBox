@@ -58,6 +58,8 @@ final class PluginWebPreviewServer {
   StreamSubscription<HttpRequest>? _sub;
   Timer? _idleTimer;
   Map<String, Uint8List> _assets = const {};
+  Object? _owner;
+  Object? _pendingOwner;
   int _lifecycleSeq = 0;
 
   bool get isRunning => _server != null;
@@ -209,22 +211,40 @@ final class PluginWebPreviewServer {
 
   /// Starts serving the `ui/` assets of [sourcePath] on loopback and returns
   /// the tokenized `index.html` URL.
-  Future<Uri> serve(String sourcePath) async {
+  Future<Uri> serve(String sourcePath, {Object? owner}) async {
     final seq = ++_lifecycleSeq;
-    final assets = await loadUiAssets(sourcePath);
-    if (seq != _lifecycleSeq) {
-      throw StateError('Preview server superseded');
+    _pendingOwner = owner;
+    try {
+      final assets = await loadUiAssets(sourcePath);
+      if (seq != _lifecycleSeq) {
+        throw StateError('Preview server superseded');
+      }
+      return await _serveAssets(assets, seq, owner: owner);
+    } finally {
+      if (seq == _lifecycleSeq && identical(_pendingOwner, owner)) {
+        _pendingOwner = null;
+      }
     }
-    return _serveAssets(assets, seq);
   }
 
   /// Starts serving preloaded [assets] on loopback (also used by unit tests).
-  Future<Uri> serveAssets(Map<String, Uint8List> assets) {
+  Future<Uri> serveAssets(Map<String, Uint8List> assets, {Object? owner}) async {
     final seq = ++_lifecycleSeq;
-    return _serveAssets(assets, seq);
+    _pendingOwner = owner;
+    try {
+      return await _serveAssets(assets, seq, owner: owner);
+    } finally {
+      if (seq == _lifecycleSeq && identical(_pendingOwner, owner)) {
+        _pendingOwner = null;
+      }
+    }
   }
 
-  Future<Uri> _serveAssets(Map<String, Uint8List> assets, int seq) async {
+  Future<Uri> _serveAssets(
+    Map<String, Uint8List> assets,
+    int seq, {
+    Object? owner,
+  }) async {
     if (!assets.containsKey('index.html')) {
       throw const FormatException('Assets missing index.html');
     }
@@ -241,6 +261,8 @@ final class PluginWebPreviewServer {
     }
 
     _server = server;
+    _owner = owner;
+    _pendingOwner = null;
     _assets = Map.unmodifiable(assets);
     _armIdle(seq);
 
@@ -258,8 +280,14 @@ final class PluginWebPreviewServer {
     return Uri.parse('http://127.0.0.1:${server.port}/$token/index.html');
   }
 
-  Future<void> stop() async {
+  Future<void> stop({Object? owner}) async {
+    if (owner != null &&
+        !identical(_owner, owner) &&
+        !identical(_pendingOwner, owner)) {
+      return;
+    }
     _lifecycleSeq++;
+    _pendingOwner = null;
     await _closeActive();
   }
 
@@ -270,6 +298,7 @@ final class PluginWebPreviewServer {
     final s = _server;
     _sub = null;
     _server = null;
+    _owner = null;
     _assets = const {};
     await sub?.cancel();
     if (s != null) {

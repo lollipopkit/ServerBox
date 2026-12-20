@@ -23,7 +23,7 @@ COPY monitor/migrations/ ./migrations/
 COPY dist/plugins/ ./plugins/
 
 # upload-artifact 不保留可执行位
-RUN chmod +x server_box_monitor && chown -R app:app /app
+RUN chmod +x server_box_monitor && chmod 600 .env && chown -R app:app /app
 
 USER app
 

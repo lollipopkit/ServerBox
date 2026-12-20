@@ -313,7 +313,7 @@ pub enum Action {
 }
 
 fn plain(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 128 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-~".contains(&b))
+    !s.is_empty() && !s.starts_with('-') && s.len() <= 128 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-~".contains(&b))
 }
 
 /// Whether [a] may run on the machine [v] describes; the refusal's code.
@@ -371,17 +371,25 @@ fn quote(s: &str) -> String {
 pub fn script(a: &Action) -> String {
     let apt = "export DEBIAN_FRONTEND=noninteractive";
     match a {
-        Action::Install { package } => format!("set -e\n{apt}\napt-get update -q\napt-get install -y {}", quote(package)),
+        Action::Install { package } => format!("set -e\n{apt}\napt-get update -q\napt-get install -y -- {}", quote(package)),
         Action::Remove { release } => format!(
             r#"set -e
 {apt}
 rel={rel}
-pkgs=$(dpkg-query -W -f='${{Package}} ${{db:Status-Abbrev}}\n' "linux-*-$rel" 2>/dev/null | awk '$2 ~ /^i/ {{print $1}}' | tr '\n' ' ')
-[ -n "$pkgs" ] || {{ echo "no package holds $rel" >&2; exit 1; }}
-more=$(apt-get -s purge $pkgs | sed -n 's/^\(Purg\|Remv\) \([^ ]*\).*/\2/p' | while read -r p; do case " $pkgs " in *" $p "*) ;; *) echo "$p" ;; esac; done)
+case "$rel" in ''|-*|*[!A-Za-z0-9._+~-]*) echo "invalid release: $rel" >&2; exit 1 ;; esac
+pkgs=$(dpkg-query -W -f='${{Package}} ${{db:Status-Abbrev}}\n' -- "linux-*-$rel" 2>/dev/null | awk '$2 ~ /^i/ && $1 ~ /^linux-[a-z0-9][a-z0-9.+-]*$/ {{print $1}}' | tr '\n' ' ')
+set -f
+set -- $pkgs
+set +f
+[ "$#" -gt 0 ] || {{ echo "no package holds $rel" >&2; exit 1; }}
+more=$(apt-get -s purge -- "$@" | sed -n 's/^\(Purg\|Remv\) \([^ ]*\).*/\2/p' | while read -r p; do
+  found=0
+  for pkg in "$@"; do [ "$pkg" = "$p" ] && {{ found=1; break; }}; done
+  [ "$found" -eq 1 ] || printf '%s\n' "$p"
+done)
 if [ -n "$more" ]; then echo "removing $rel would also remove: $more" >&2; exit {EXIT_WOULD_REMOVE_MORE}; fi
-echo "purging $pkgs"
-apt-get purge -y $pkgs"#,
+echo "purging $*"
+apt-get purge -y -- "$@""#,
             rel = quote(release)
         ),
         Action::Boot { release, once } => {
@@ -389,15 +397,19 @@ apt-get purge -y $pkgs"#,
             format!(
                 r#"set -e
 rel={rel}
+case "$rel" in ''|-*|*[!A-Za-z0-9._+~-]*) echo "invalid release: $rel" >&2; exit 1 ;; esac
 mkdir -p /etc/default/grub.d
 printf '# Written by ServerBox: GRUB boots the kernel it was told to.\nGRUB_DEFAULT=saved\n' > {GRUB_DROP_IN}
 update-grub
 cfg=/boot/grub/grub.cfg
 sub=$(sed -n "s/^submenu .* \$menuentry_id_option '\([^']*\)'.*/\1/p" "$cfg" | head -n 1)
-entry=
-for id in $(grep -o "'gnulinux-[^']*-advanced-[^']*'" "$cfg" | tr -d "'"); do
-  case $id in "gnulinux-$rel-advanced-"*) entry=$id; break ;; esac
-done
+prefix="gnulinux-$rel-advanced-"
+entry=$(grep -o "'gnulinux-[^']*-advanced-[^']*'" "$cfg" | tr -d "'" | while IFS= read -r id; do
+  if [ "${{id#"$prefix"}}" != "$id" ]; then
+    printf '%s\n' "$id"
+    break
+  fi
+done)
 [ -n "$entry" ] || {{ echo "GRUB has no entry for $rel" >&2; exit {EXIT_NO_ENTRY}; }}
 {target}
 echo "GRUB boots $rel{when}""#,

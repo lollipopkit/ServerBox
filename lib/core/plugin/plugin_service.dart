@@ -1136,6 +1136,54 @@ final class PluginService {
     prop.put(next);
   }
 
+  /// Rewrites [oldId] to [newId] across every plugin's local server allowlist.
+  void renameAllowedServer(String oldId, String newId) {
+    if (oldId.isEmpty ||
+        newId.isEmpty ||
+        oldId == newId ||
+        !getIt.isRegistered<SettingStore>()) {
+      return;
+    }
+    final prop = Stores.setting.pluginAllowedServers;
+    final current = prop.fetch();
+    Map<String, List<String>>? next;
+    for (final entry in current.entries) {
+      if (!entry.value.contains(oldId)) continue;
+      final updated = {
+        for (final id in entry.value)
+          if (id.isNotEmpty) (id == oldId ? newId : id),
+      }.toList()
+        ..sort();
+      next ??= Map<String, List<String>>.from(current);
+      next[entry.key] = updated;
+    }
+    if (next != null) {
+      prop.put(next);
+    }
+  }
+
+  /// Removes [serverId] from every plugin's local server allowlist while
+  /// preserving explicit empty lists (deny-all) rather than deleting the key.
+  void removeAllowedServer(String serverId) {
+    if (serverId.isEmpty || !getIt.isRegistered<SettingStore>()) return;
+    final prop = Stores.setting.pluginAllowedServers;
+    final current = prop.fetch();
+    Map<String, List<String>>? next;
+    for (final entry in current.entries) {
+      if (!entry.value.contains(serverId)) continue;
+      final updated = {
+        for (final id in entry.value)
+          if (id.isNotEmpty && id != serverId) id,
+      }.toList()
+        ..sort();
+      next ??= Map<String, List<String>>.from(current);
+      next[entry.key] = updated;
+    }
+    if (next != null) {
+      prop.put(next);
+    }
+  }
+
   /// Invokes an exported `api`, `job`, or `ui` function of [pluginId] bound to
   /// [serverId] (or this device when `serverId == LocalDevice.id`).
   Future<String> invoke({
@@ -2256,6 +2304,9 @@ final class PluginService {
     final detail = (resp.message != null && resp.message!.isNotEmpty)
         ? resp.message!
         : (resp.error ?? 'http_${resp.statusCode}');
+    if (resp.statusCode >= 300 && resp.statusCode < 400) {
+      return ffi.PluginHostReply.unavailable(detail: detail);
+    }
     switch (resp.statusCode) {
       case 400:
         return ffi.PluginHostReply.invalidArgument(detail: detail);

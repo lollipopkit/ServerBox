@@ -1,6 +1,5 @@
-//! What any machine reached through a shell answers: its processes, service
-//! units, containers and tmux sessions, and the changes to them — for the
-//! monitor on the machine it runs on (its routes and its MCP tools alike) and
+//! What any machine reached through a shell answers: its containers and tmux
+//! sessions, and the changes to them — for the monitor on the machine it runs on (its routes and its MCP tools alike) and
 //! for the app on each of its servers.
 //!
 //! Every command and parser is [`sbm_parser`]'s; this is the order they run

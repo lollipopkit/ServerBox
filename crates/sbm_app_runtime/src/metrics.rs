@@ -94,6 +94,9 @@ struct TargetBucket {
 #[derive(Default)]
 struct MetricState {
     targets: HashMap<String, TargetBucket>,
+    /// Store-wide monotonic revision source so targets recreated after LRU
+    /// eviction receive strictly higher revisions than previously observed.
+    next_revision: u64,
     /// Monotonic invalidation counters bumped on `remove_target` so in-flight
     /// plugin calls from a replaced/deleted host cannot resurrect stale samples.
     target_epochs: HashMap<String, u64>,
@@ -347,7 +350,9 @@ impl MetricStore {
                 return Err(AppError::Cancelled);
             }
         }
-        let targets = &mut guard.targets;
+        let state = &mut *guard;
+        let targets = &mut state.targets;
+        let next_revision = &mut state.next_revision;
         if !targets.contains_key(target_id) && targets.len() >= MAX_TARGETS
             && let Some(oldest_key) = targets
                 .iter()
@@ -429,7 +434,11 @@ impl MetricStore {
             out.push(sample);
         }
 
-        bucket.revision = bucket.revision.wrapping_add(1);
+        *next_revision = next_revision.wrapping_add(1);
+        if *next_revision == 0 {
+            *next_revision = 1;
+        }
+        bucket.revision = *next_revision;
         bucket.last_updated_ms = ts_now;
         bucket
             .owner_revisions
@@ -651,12 +660,18 @@ impl MetricStore {
         let mut guard = self.state.write().unwrap_or_else(|e| e.into_inner());
         let ep = guard.plugin_epochs.entry(plugin_id.to_string()).or_insert(0);
         *ep = ep.wrapping_add(1);
-        for bucket in guard.targets.values_mut() {
+        let state = &mut *guard;
+        let next_revision = &mut state.next_revision;
+        for bucket in state.targets.values_mut() {
             let before = bucket.series.len();
             bucket.series.retain(|_, s| s.owner != plugin_id);
             bucket.owner_counts.remove(plugin_id);
             if bucket.series.len() != before {
-                bucket.revision = bucket.revision.wrapping_add(1);
+                *next_revision = next_revision.wrapping_add(1);
+                if *next_revision == 0 {
+                    *next_revision = 1;
+                }
+                bucket.revision = *next_revision;
                 bucket
                     .owner_revisions
                     .insert(plugin_id.to_string(), bucket.revision);
@@ -888,5 +903,26 @@ mod tests {
                 ("serverbox.gpu".into(), 4),
             ]
         );
+    }
+
+    #[test]
+    fn evicted_target_receives_strictly_higher_revision_on_recreation() {
+        let store = MetricStore::default();
+        let initial_rev = store
+            .publish_core("srv-old", vec![gauge("core.cpu.total", 10.0, 1)])
+            .unwrap();
+        for i in 0..MAX_TARGETS {
+            store
+                .publish_core(
+                    &format!("srv-{i}"),
+                    vec![gauge("core.cpu.total", i as f64, (i as u64) + 2)],
+                )
+                .unwrap();
+        }
+        assert_eq!(store.revision("srv-old"), 0);
+        let recreated_rev = store
+            .publish_core("srv-old", vec![gauge("core.cpu.total", 20.0, 1000)])
+            .unwrap();
+        assert!(recreated_rev > initial_rev);
     }
 }

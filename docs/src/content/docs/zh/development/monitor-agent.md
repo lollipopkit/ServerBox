@@ -42,6 +42,18 @@ GET /api/v1/metrics/history?from=<epoch-seconds>&to=<epoch-seconds>
 
 如果 `from` 早于最早保留样本，Monitor 会返回现存记录，不会平移请求的开始时间，也不会报错。图表会将缺少数据的时间显示为空档。没有 `from` 时，`?minutes=` 指定窗口长度（默认 60 分钟，最少 5 分钟，最多 7 天），结束时间为 `to` 或当前时间。App 每次请求都会携带 `minutes`，因此不支持 `from` 和 `to` 的旧版 Monitor 仍能处理请求。
 
+### 分设备明细
+
+自 migration 044 起，每个时间点除了聚合值之外，还包含对应的设备明细：`mounts`（已用与总字节数）、`ifaces`（速率，见下文）、`gpus`（使用率与显存 MiB）和 `temps`（全部温度传感器）。如果该分桶没有明细（包括 migration 044 之前的历史窗口以及不支持它的旧版 Monitor），相应字段会**缺失**，不会返回空数组，以免客户端将其误判为“没有挂载点”。绘制这些数据时，客户端应将缺失字段视为空档，而不是零值。
+
+明细按**持续区间（stretch）而非逐条样本**存储。`metrics_disk_usage`、`metrics_iface`、`metrics_gpu` 和 `metrics_temp` 每行记录一台设备维持相近读数的一段时间：`start`、`end` 与值。读数不变时（例如磁盘全天停留在 10%），每小时只写一行（`MAX_SEGMENT`），而不是每个采样周期写一行；只有读数变化超过该表阈值时才开启新行。持续时间不足 30 秒的区间会按经过时间融合延长而非频繁切分，且单个区间最长不超过一小时，因此持续负载不会撑爆数据表，缓慢变化的值也能保留足够的绘图点。
+
+阈值：磁盘使用率 1 个百分点（挂载点总量的 1%，按字节计算）、网卡速率双向变化 50%、GPU 使用率 5 个百分点与显存总量的 5%、温度 1 °C。网卡仅在任一方向速率至少达到 10 KB/s 时记录；空闲链路不产生明细。
+
+只有上一轮采样延续了该区间时，区间才保持打开：设备消失（挂载点卸载、网卡移除）会关闭区间，设备重新出现时则开启新区间，即使读数与离开时相同。网卡区间结束于最后一次有流量的采样，中间的空闲周期不属于任何区间。
+
+查询返回时，一条区间会出现在它**覆盖的每个分桶**中，并携带该区间的值：例如持续六小时的区间在 1 小时分桶查询中会出现在六个点上，而不会只在起点出现一个尖峰。同一设备的多个区间覆盖同一分桶时，会按时长加权合并为一条记录，确保每个时间点里每台设备最多出现一次。网卡数据已经是速率（`rx_bytes_per_sec`、`tx_bytes_per_sec`），客户端无需根据可能不完整的计数器重新计算。
+
 ## 访问模型
 
 Monitor 只有一个账号，只用密码登录；它可以做 Monitor 运行所用的系统账户能做的一切。没有角色、权限或文件 roots。Monitor、Web 面板和 App 共用下面的约定。
@@ -73,6 +85,57 @@ Monitor 只有一个账号，只用密码登录；它可以做 Monitor 运行所
 | `reauth` | 403 | `current_password` 缺失或错误 |
 | `throttled` | 429 | 失败次数过多 |
 | `not_found` | 404 | 未知的 `/api/v1/*` 路径 |
+
+### API tokens and MCP
+
+MCP 客户端（Claude Code、Claude Desktop 或任何 Streamable HTTP 客户端）可通过 `POST /api/v1/mcp` 配合 **API token**（`sbt_` 加 64 位十六进制字符）控制当前主机。token 仅在创建时显示一次，服务端只保存其 BLAKE3 摘要。
+
+| Endpoint | 请求体 |
+|---|---|
+| `GET /api/v1/api-tokens` | 列出全部 token：`id`、`name`、`scopes`、`commands`、`created_at`、`expires_at`、`expired`、`last_used_at`、`last_used_ip` |
+| `POST /api/v1/api-tokens` | `name`、`password`（需再次验证）、可选 `scopes`（默认全部）、可选 `commands`（默认 `allow_all`）、可选 `days`（默认 90，最大 3650）。返回记录与一次性 `token_value` |
+| `PUT /api/v1/api-tokens/{id}` | 更新 `name`、`scopes` 与 `commands`。会写入 audit |
+| `DELETE /api/v1/api-tokens/{id}` | 返回 `204`；不存在时返回 `404`。会写入 audit |
+| `GET /api/v1/api-tokens/policy` | 全局 MCP 权限上限（`scopes`、`commands`、`config_scopes`） |
+| `PUT /api/v1/api-tokens/policy` | 更新全局 `scopes` 与 `commands`，无需重启立即生效。会写入 audit |
+
+权限默认开放（全部 scope 与 `allow_all` 命令策略），并可在三层交集中收紧：`config.toml`（`[mcp]`）、界面管理的全局策略（`mcp_policy`）以及单个 token 自身的权限。不存在用于管理 token 或账号本身的 scope。与写操作一致，使用 API token 需要 TLS 或 loopback 调用方；修改密码会删除全部 token，列表会记录每个 token 的最近使用时间（最多每分钟更新一次）。
+
+协议、token 格式、scope、工具目录以及经由 shell 访问的通用工具（`containers`、`tmux`、`run_command` 及相关操作）均由 `crates/sbm_mcp` 实现，与 App 内置 MCP server 共享。
+
+`POST /api/v1/mcp` 使用无状态 JSON 形式的 Streamable HTTP：每次 POST 携带一条 JSON-RPC 消息并返回一个 `application/json` 响应体，通知返回 `202`，`GET` 或 `DELETE` 返回 `405`（`Allow: POST`）。客户端必须发送 `Accept: application/json` 与 `Content-Type: application/json`；超过 4 MiB 的请求体在读取前直接返回 `413`；不在 `cors_allowed_origins`（且非同源）的 `Origin` 返回 `403`。不强制要求协议头，MCP 协议版本在 `initialize` 阶段协商。
+
+`tools/list` 仅返回有效 scope 允许的工具。每次 `tools/call` 都会写入 audit 记录（`mcp`），记录工具名和 token，不记录参数；例外是 `run_command` 会在执行前记录调用的程序名、命令长度和 BLAKE3 摘要前缀（与 `POST /exec` 和 Agent 模式 bypass 一致，例如 `set, mysql (412 bytes, blake3 1a2b…)`，不含参数或值），`fs_*` 工具则写入 `fs` audit 记录。
+
+| Scope | 工具 |
+|---|---|
+| `read` | `machine_status`、`machine_metrics`、`machine_capabilities`、`containers`、`tmux`、`virt`、`stacks` |
+| `fs_read` | `fs_roots`、`fs_list`、`fs_stat`、`fs_read` |
+| `fs_write` | `fs_write`、`fs_mkdir`、`fs_rename`、`fs_chmod`、`fs_remove` |
+| `exec` | `run_command` |
+| `container` | `container_action`（仅生命周期与镜像操作；创建或运行容器需要带 `exec` scope 的 `run_command`） |
+| `virt` | `virt_power` |
+| `stacks` | `stack_action` |
+| `power` | `power` |
+
+在 Monitor 账户可访问容器运行时 socket 的主机上，通过 `container_action` 启动已有的特权容器仍可能获得宿主机级权限。
+
+#### 命令规则与 `config.toml` 上限
+
+全局策略（`/api/v1/api-tokens/policy`）和单个 token 都包含 `commands: { mode: "allow_all" | "allowlist", allow: [...], deny: [...] }`，使用与 Agent 模式相同的模式匹配器（`packages/cmd_rules` 中的 `cmd_rules::{CommandRules, RuleVerdict}`）。默认 `allow_all` 模式下，只要命令任意部分未命中 `deny` 规则即可执行；`allowlist` 模式下，`allow` 规则必须覆盖命令的每一部分。`config.toml` 中可选的 `[mcp]` 配置段会在最顶层施加硬性上限：
+
+```toml
+[mcp]
+disabled_scopes = []
+allow_power = true
+
+[mcp.commands]
+mode = "allow_all"
+allow = []
+deny = ["rm -rf /"]
+```
+
+MCP 通道不接收 `sudo` 密码：需要 root 的操作会返回 `sudo_rejected`，由操作员在面板中执行或配置免密 `sudo`。
 
 ### 修改密码
 

@@ -100,13 +100,15 @@ impl jobs::Guest for App {
 
     fn clean(ids: Vec<String>) -> Result<Report, Error> {
         let home = home()?;
+        let mut unique = std::collections::HashSet::new();
+        let ids: Vec<String> = ids.into_iter().filter(|id| unique.insert(id.clone())).collect();
         // Refused on what the page saw; checked again on a fresh scan.
         let seen = last().ok_or_else(|| Error::FailedPrecondition("notScanned".into()))?;
         cl::check(&seen.items, &ids).map_err(|e| Error::InvalidArgument(e.into()))?;
         let left = agent::stack_leftovers();
         let now = scan(&home, &left)?;
         cl::check(&now, &ids).map_err(|e| Error::FailedPrecondition(format!("{e}: the machine changed since its scan")))?;
-        let freed: u64 = now.iter().filter(|i| ids.contains(&i.id)).map(|i| i.bytes).sum();
+        let freed: u64 = ids.iter().filter_map(|id| now.iter().find(|i| &i.id == id)).map(|i| i.bytes).sum();
         let status = job::run_root(&cl::clean_script(&home, &ids, &left))?;
         if status != 0 {
             return Err(Error::Internal(format!("the removal exited with {status}")));

@@ -311,6 +311,8 @@ jobs:
       || needs.changes.outputs.frontend == 'true'
       || needs.changes.outputs.docker == 'true'
       || needs.changes.outputs.dual_transport_e2e == 'true'
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -345,8 +347,10 @@ jobs:
             os: ubuntu-latest
             # The probe `tests/apps_api.rs` builds, a workspace of its own:
             # unlisted, its dependencies were cleaned out of the cache and
-            # built again each run (2m 40s on Windows). The standalone
-            # plugins share one target dir (`STANDALONE_TARGET`).
+            # built again each run (2m 40s on Windows). The standalone plugins
+            # and desk apps share one target dir (`STANDALONE_TARGET`);
+            # `plugins/cron` registers it for caching while `key` hashes every
+            # `plugins/*/Cargo.lock` and `monitor/apps/*/Cargo.lock`.
             workspaces: |
               .
               monitor/tests/apps/probe -> ../../../../target/app-guests
@@ -452,7 +456,7 @@ jobs:
       - if: steps.plan.outputs.skip != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.part }}
+          key: ${{ matrix.part }}${{ (matrix.part == 'tests' || matrix.part == 'clippy') && format('-standalone-{0}', hashFiles('plugins/*/Cargo.lock', 'monitor/apps/*/Cargo.lock')) || '' }}
           workspaces: ${{ matrix.workspaces }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
@@ -1196,7 +1200,7 @@ jobs:
         if: contains(matrix.files, 'plugin_real_ffi_e2e_test.dart')
         shell: bash
         run: |
-          v="$(tr -d '\r' < crates/sbm_ffi/rust-toolchain.toml | sed -n 's/^channel = "\(.*\)"$/\1/p')"
+          v="$(tr -d '\r' < crates/sbm_ffi/rust-toolchain.toml | sed -n -E 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p')"
           test -n "$v" || { echo "no channel in crates/sbm_ffi/rust-toolchain.toml" >&2; exit 1; }
           rustup toolchain install "$v" --profile minimal --target wasm32-wasip2 --no-self-update
           echo "version=$v" >> "$GITHUB_OUTPUT"

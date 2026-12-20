@@ -3,7 +3,7 @@ title: App MCP
 description: 通过 MCP client 访问 ServerBox 管理的所有服务器，工具和 token 模型与 Monitor 一致
 ---
 
-App 提供的 MCP server 与 [Monitor](/docs/zh/advanced/monitor-agent/#api-tokens-and-mcp) 是同一套实现，覆盖 App 能连接的每台服务器：工具、返回结构、token 格式和 scope 都相同。针对某台服务器的工具都带 `host` 参数，取值为 `list` 返回的 id。
+App 提供的 MCP server 与 [Monitor](/docs/zh/development/monitor-agent/#api-tokens-and-mcp) 是同一套实现，覆盖 App 能连接的每台服务器：工具、返回结构、token 格式和 scope 都相同。针对某台服务器的工具都带 `host` 参数，取值为 `list` 返回的 id。
 
 ## 设置
 
@@ -22,7 +22,7 @@ token 为 `sbt_` 加 64 位十六进制字符，注册表文件中只保存它�
 ```json
 {
   "policy": {
-    "scopes": ["read", "exec", "service"],
+    "scopes": ["read", "exec", "container"],
     "commands": { "mode": "allow_all", "deny": ["rm -rf *"] }
   },
   "tokens": [
@@ -41,9 +41,8 @@ token 为 `sbt_` 加 64 位十六进制字符，注册表文件中只保存它�
 
 | Scope | 工具 |
 | --- | --- |
-| `read` | `list`、`machine_capabilities`、`processes`、`containers`、`tmux`、`app_settings` |
+| `read` | `list`、`machine_capabilities`、`containers`、`tmux`、`app_settings` |
 | `exec` | `run_command` |
-| `process` | `kill_process` |
 | `container` | `container_action` |
 | `settings` | `app_setting_set` |
 
@@ -53,7 +52,7 @@ token 为 `sbt_` 加 64 位十六进制字符，注册表文件中只保存它�
 
 调用经由 App 自己的连接方式到达服务器：SSH（复用已打开的连接，或按保存的配置连接，包括跳板机和 `ProxyCommand`）、Monitor 或本机。需要确认主机密钥、输入私钥 passphrase 或回答 keyboard-interactive 问题时，调用会失败，且不计入该服务器的重连次数限制；在 App 中连接这台服务器后再调用即可。
 
-`processes`、`containers`、`tmux`、`kill_process` 和 `container_action` 的参数和返回结构与 Monitor 相同。`container_action` 仅提供容器生命周期与镜像操作；创建或运行容器请使用 `run_command`（需要 `exec` scope）。在账户可访问容器运行时 socket 的主机上，启动已有的特权容器仍可能获得宿主机级权限。`machine_capabilities` 返回服务器的平台和连接方式；App 尚未读取过该服务器时，会先探测平台。
+`containers`、`tmux` 和 `container_action` 的参数和返回结构与 Monitor 相同。`container_action` 仅提供容器生命周期与镜像操作；创建或运行容器请使用 `run_command`（需要 `exec` scope）。在账户可访问容器运行时 socket 的主机上，启动已有的特权容器仍可能获得宿主机级权限。`machine_capabilities` 返回服务器的平台和连接方式；App 尚未读取过该服务器时，会先探测平台。
 
 `run_command` 接受 `host` 和 `command`，返回 `exit_code`、`stdout`、`stderr`、`truncated` 和 `timed_out`。命令在该账户自己的 shell 中执行。输出最多保留 256 KiB。App 最多等待 30 秒即返回结果并设置 `timed_out`，在连接支持时会终止命令；通过 Monitor 执行的命令可能继续运行，直到 Monitor 自己的超时。
 

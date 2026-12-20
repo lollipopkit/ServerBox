@@ -40,6 +40,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
   bool _installing = false;
   bool _loadingCatalog = false;
   bool _openingPermissionSheet = false;
+  final Set<String> _togglingIds = <String>{};
   int _catalogRequestSeq = 0;
   String? _customCatalogUrl;
   String _activeCatalogUrl = Urls.pluginCatalog;
@@ -177,7 +178,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       dialogTitle: l10n.pluginInstallPackage,
     );
     final path = picked?.path;
-    if (path == null || !context.mounted) return;
+    if (path == null || !context.mounted || _installing) return;
     setState(() => _installing = true);
     try {
       final file = File(path);
@@ -202,7 +203,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       title: l10n.pluginInstallPackage,
       hint: 'https://example.com/plugin.fsba',
     );
-    if (url == null || url.trim().isEmpty || !context.mounted) return;
+    if (url == null || url.trim().isEmpty || !context.mounted || _installing) {
+      return;
+    }
     setState(() => _installing = true);
     try {
       final svc = ref.read(pluginServiceProvider);
@@ -223,7 +226,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     final dirUri = await FilePicker.pickDirectory(
       dialogTitle: l10n.pluginMountDevDir,
     );
-    if (dirUri == null || !context.mounted) return;
+    if (dirUri == null || !context.mounted || _installing) return;
     final dir = dirUri.scheme == 'file' ? dirUri.toFilePath() : dirUri.path;
     if (dir.isEmpty) return;
     setState(() => _installing = true);
@@ -388,6 +391,8 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
             );
       } on ffi.PluginBridgeError catch (e) {
         Toast.error(formatPluginBridgeError(e));
+      } catch (e) {
+        Toast.error(e.toString());
       }
     } finally {
       _openingPermissionSheet = false;
@@ -523,6 +528,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                       onChanged: toggling
                           ? null
                           : (next) async {
+                              final prevAllowLan = allowLan;
                               allowLan = next;
                               if (!running) {
                                 if (ctx.mounted) setSheetState(() {});
@@ -533,6 +539,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                               try {
                                 await startServer(allowLan);
                               } catch (e) {
+                                allowLan = prevAllowLan;
                                 Toast.error(e.toString());
                               } finally {
                                 toggling = false;
@@ -1020,17 +1027,24 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
             ),
             trailing: SwitchX(
               value: plugin.enabled,
-              onChanged: (v) async {
-                try {
-                  await ref
-                      .read(pluginsProvider.notifier)
-                      .setEnabled(plugin.id, enabled: v);
-                } on ffi.PluginBridgeError catch (e) {
-                  Toast.error(formatPluginBridgeError(e));
-                } catch (e) {
-                  Toast.error(e.toString());
-                }
-              },
+              onChanged: _togglingIds.contains(plugin.id)
+                  ? null
+                  : (v) async {
+                      if (!_togglingIds.add(plugin.id)) return;
+                      setState(() {});
+                      try {
+                        await ref
+                            .read(pluginsProvider.notifier)
+                            .setEnabled(plugin.id, enabled: v);
+                      } on ffi.PluginBridgeError catch (e) {
+                        Toast.error(formatPluginBridgeError(e));
+                      } catch (e) {
+                        Toast.error(e.toString());
+                      } finally {
+                        _togglingIds.remove(plugin.id);
+                        if (mounted) setState(() {});
+                      }
+                    },
             ),
             onTap: () => PluginRunPage.route.go(
               context,

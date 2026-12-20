@@ -64,6 +64,9 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
   int _uiRequestSeq = 0;
   PluginUiSpec? _uiSpec;
   String? _uiTreeServerId;
+  String? _uiTreePluginId;
+  String? _uiTreeWasmDigest;
+  BigInt? _uiTreeGeneration;
   String? _uiError;
   bool _loadingUi = false;
 
@@ -105,6 +108,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
   // Latest embedded-bar action inputs so busyListenable updates republish to actionsSink.
   List<PluginUiHeaderAction> _sinkHeaderActions = const [];
   bool _sinkHasRefresh = false;
+  bool _sinkHasPlugin = false;
   PluginUiFabSpec? _sinkPrimaryAction;
   Object? _lastSinkSignature;
   /// Actions last written into the sink, cleared on dispose if still shown.
@@ -112,6 +116,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
 
   // API console state notified directly to an open developer sheet.
   final ValueNotifier<int> _apiRevision = ValueNotifier<int>(0);
+  int _apiRequestSeq = 0;
+  int? _callingApiSeq;
   String? _lastCallOutput;
   String? _lastCallError;
   bool _calling = false;
@@ -134,13 +140,28 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     final nextPluginId = widget.args?.pluginId ?? '';
     final nextServerId = widget.args?.initialServerId;
     if (oldWidget.actionsSink != widget.actionsSink) {
-      oldWidget.actionsSink?.publish(this, const []);
+      final oldSink = oldWidget.actionsSink;
+      final last = _appliedActions;
+      _appliedActions = null;
       _lastSinkSignature = null;
+      if (oldSink != null && last != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          try {
+            if (identical(oldSink.value, last)) {
+              oldSink.value = const [];
+            }
+          } catch (_) {
+            // Ignore if the host already disposed the old sink.
+          }
+        });
+      }
     }
     if (nextPluginId != _pluginId ||
-        (widget.actionsSink != null && nextServerId != _serverId) ||
         (oldWidget.args?.initialServerId != nextServerId &&
-            nextServerId != null)) {
+            (nextServerId != null || widget.actionsSink != null)) ||
+        (widget.actionsSink != null &&
+            nextServerId != null &&
+            nextServerId != _serverId)) {
       _pluginId = nextPluginId;
       _serverId = nextServerId;
       _reactiveSessionBase = 'plugin_run_${++_sessionSeq}_$_pluginId';
@@ -148,11 +169,21 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
       _attemptedRenderKey = null;
       _uiSpec = null;
       _uiTreeServerId = null;
+      _uiTreePluginId = null;
+      _uiTreeWasmDigest = null;
+      _uiTreeGeneration = null;
       _uiError = null;
       _loadingUi = false;
       _sinkHeaderActions = const [];
       _sinkHasRefresh = false;
+      _sinkHasPlugin = false;
       _sinkPrimaryAction = null;
+      _apiRequestSeq++;
+      _callingApiSeq = null;
+      _calling = false;
+      _lastCallOutput = null;
+      _lastCallError = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _notifyApiSheet());
     }
   }
 
@@ -165,15 +196,21 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     final sink = widget.actionsSink;
     if (sink == null) return;
     final busy = _reactiveController.busyListenable.value;
+    final menuTooltip = _sinkHasPlugin
+        ? MaterialLocalizations.of(context).showMenuTooltip
+        : null;
     final sig = (
       identityHashCode(_uiSpec),
       busy,
+      _sinkHasPlugin,
+      menuTooltip,
       _sinkHasRefresh,
       _sinkHasRefresh ? libL10n.refresh : null,
       _sinkPrimaryAction?.icon,
       _sinkPrimaryAction?.label,
+      _sinkPrimaryAction?.action,
       Object.hashAll([
-        for (final ha in _sinkHeaderActions) (ha.icon, ha.label),
+        for (final ha in _sinkHeaderActions) (ha.icon, ha.label, ha.action),
       ]),
     );
     if (_lastSinkSignature == sig) return;
@@ -198,6 +235,22 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
           loading: busy,
           onTap: busy ? null : _reactiveController.refresh,
         ),
+      if (_sinkHasPlugin)
+        BarAction(
+          icon: Icons.more_vert,
+          label: menuTooltip ?? '',
+          onTap: () {
+            if (!mounted) return;
+            final latest = ref
+                .read(pluginsProvider)
+                .asData
+                ?.value
+                .byId(_pluginId);
+            if (latest != null) {
+              _showPluginActionsSheet(latest);
+            }
+          },
+        ),
     ];
     // Deferred like `ActionsSinkX.publish`, but records what actually landed
     // so [dispose] can retract it even if a later publish never applied.
@@ -217,6 +270,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
   void dispose() {
     final sink = widget.actionsSink;
     final last = _appliedActions;
+    _appliedActions = null;
     if (sink != null && last != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         try {
@@ -324,16 +378,26 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         _attemptedRenderKey = _renderKeyFor(plugin, targetServerId, locale);
         _uiSpec = cached;
         _uiTreeServerId = targetServerId;
+        _uiTreePluginId = plugin.id;
+        _uiTreeWasmDigest = plugin.wasmDigest;
+        _uiTreeGeneration = plugin.generation;
         _loadingUi = false;
         _uiError = null;
       });
       return;
     }
+    final codeChanged =
+        _uiTreePluginId != plugin.id ||
+        _uiTreeWasmDigest != plugin.wasmDigest ||
+        _uiTreeGeneration != plugin.generation;
     setState(() {
       _attemptedRenderKey = _renderKeyFor(plugin, targetServerId, locale);
-      if (_uiTreeServerId != targetServerId) {
+      if (_uiTreeServerId != targetServerId || codeChanged) {
         _uiSpec = null;
         _uiTreeServerId = null;
+        _uiTreePluginId = null;
+        _uiTreeWasmDigest = null;
+        _uiTreeGeneration = null;
       }
       _loadingUi = true;
       _uiError = null;
@@ -359,17 +423,34 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
       setState(() {
         _uiSpec = spec;
         _uiTreeServerId = targetServerId;
+        _uiTreePluginId = plugin.id;
+        _uiTreeWasmDigest = plugin.wasmDigest;
+        _uiTreeGeneration = plugin.generation;
         _loadingUi = false;
       });
     } on ffi.PluginBridgeError catch (e) {
       if (!mounted || reqSeq != _uiRequestSeq) return;
       setState(() {
+        if (codeChanged) {
+          _uiSpec = null;
+          _uiTreeServerId = null;
+          _uiTreePluginId = null;
+          _uiTreeWasmDigest = null;
+          _uiTreeGeneration = null;
+        }
         _uiError = formatPluginBridgeError(e);
         _loadingUi = false;
       });
     } catch (e) {
       if (!mounted || reqSeq != _uiRequestSeq) return;
       setState(() {
+        if (codeChanged) {
+          _uiSpec = null;
+          _uiTreeServerId = null;
+          _uiTreePluginId = null;
+          _uiTreeWasmDigest = null;
+          _uiTreeGeneration = null;
+        }
         _uiError = e.toString();
         _loadingUi = false;
       });
@@ -382,6 +463,9 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     Map<String, Object?> payload, {
     required bool isPoll,
   }) {
+    if (!mounted) {
+      return Future.error(const ffi.PluginBridgeError.cancelled());
+    }
     final targetServerId = _serverId;
     final actionMethod = _findUiMethod(plugin, 'action');
     final svc = ref.read(pluginServiceProvider);
@@ -452,15 +536,33 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     ffi.PluginMethodInfo method,
   ) async {
     if (_calling || !plugin.enabled) return;
+    final targetPluginId = plugin.id;
+    final targetServerId = _serverId;
+    final apiSeq = ++_apiRequestSeq;
+    final locale = Localizations.localeOf(context).toLanguageTag();
     final args = <String, Object?>{};
     for (final param in method.params) {
       final value = await context.showInputSheet(
         title: '${method.name} · $param',
         hint: param,
       );
-      if (value == null || !mounted) return;
+      if (value == null ||
+          !mounted ||
+          apiSeq != _apiRequestSeq ||
+          _pluginId != targetPluginId ||
+          _serverId != targetServerId) {
+        return;
+      }
       args[param] = value;
     }
+    if (!mounted ||
+        _calling ||
+        apiSeq != _apiRequestSeq ||
+        _pluginId != targetPluginId ||
+        _serverId != targetServerId) {
+      return;
+    }
+    _callingApiSeq = apiSeq;
     setState(() {
       _calling = true;
       _lastCallError = null;
@@ -471,22 +573,40 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
       final svc = ref.read(pluginServiceProvider);
       final raw = await svc.invoke(
         container: ProviderScope.containerOf(context, listen: false),
-        pluginId: plugin.id,
+        pluginId: targetPluginId,
         kind: method.kind,
         method: method.name,
         args: args,
-        serverId: _serverId,
+        serverId: targetServerId,
+        locale: locale,
+        sudoPrompt: _sudoPrompt,
       );
-      if (!mounted) return;
+      if (!mounted ||
+          apiSeq != _apiRequestSeq ||
+          _pluginId != targetPluginId ||
+          _serverId != targetServerId) {
+        return;
+      }
       setState(() => _lastCallOutput = _prettyJson(raw));
     } on ffi.PluginBridgeError catch (e) {
-      if (!mounted) return;
+      if (!mounted ||
+          apiSeq != _apiRequestSeq ||
+          _pluginId != targetPluginId ||
+          _serverId != targetServerId) {
+        return;
+      }
       setState(() => _lastCallError = formatPluginBridgeError(e));
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted ||
+          apiSeq != _apiRequestSeq ||
+          _pluginId != targetPluginId ||
+          _serverId != targetServerId) {
+        return;
+      }
       setState(() => _lastCallError = e.toString());
     } finally {
-      if (mounted) {
+      if (mounted && apiSeq == _callingApiSeq) {
+        _callingApiSeq = null;
         setState(() => _calling = false);
         _notifyApiSheet();
       }
@@ -506,18 +626,18 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     _openingWebUi = true;
     final preview = ref.read(pluginWebPreviewProvider);
     try {
-      final uri = await preview.serve(plugin.sourcePath);
+      final uri = await preview.serve(plugin.sourcePath, owner: this);
       final launched = await launchUrl(
         uri,
         mode: LaunchMode.externalApplication,
       );
       if (!launched) {
-        unawaited(preview.stop());
+        unawaited(preview.stop(owner: this));
         if (mounted) Toast.error(l10n.cloudflareBrowserNotOpened);
       }
     } catch (e) {
-      unawaited(preview.stop());
-      Toast.error(e.toString());
+      unawaited(preview.stop(owner: this));
+      if (mounted) Toast.error(e.toString());
     } finally {
       _openingWebUi = false;
     }
@@ -555,71 +675,90 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
       _attemptedRenderKey = null;
       _uiSpec = null;
       _uiTreeServerId = null;
+      _uiTreePluginId = null;
+      _uiTreeWasmDigest = null;
+      _uiTreeGeneration = null;
       _uiError = null;
       _loadingUi = false;
+      _apiRequestSeq++;
+      _callingApiSeq = null;
+      _calling = false;
+      _lastCallOutput = null;
+      _lastCallError = null;
     });
+    _notifyApiSheet();
     if (latest.hasNativeUi && latest.enabled) await _renderUi(latest);
   }
 
-  Future<void> _showApiConsoleSheet(ffi.PluginInfo plugin) async {
-    final apiMethods = plugin.methods
-        .where((m) => m.kind == ffi.PluginExportKind.api)
-        .toList(growable: false);
+  Future<void> _showApiConsoleSheet(ffi.PluginInfo initialPlugin) async {
+    final targetPluginId = initialPlugin.id;
     await context.showSheet<void>(
-      title: '${plugin.title} · API',
+      title: '${initialPlugin.title} · API',
       child: _apiRevision.listenVal(
-        (_) => Builder(
-          builder: (ctx) => SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 10,
-              children: [
-                if (apiMethods.isEmpty)
-                  Text(libL10n.empty, style: UIs.text13Grey)
-                else
-                  for (final m in apiMethods)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.play_arrow_rounded),
-                      title: Text(
-                        m.name,
-                        style: const TextStyle(fontFamily: 'monospace'),
+        (_) => Consumer(
+          builder: (ctx, sheetRef, _) {
+            final plugin = sheetRef.watch(
+              pluginsProvider.select(
+                (async) => async.asData?.value.byId(targetPluginId),
+              ),
+            );
+            final apiMethods =
+                plugin?.methods
+                    .where((m) => m.kind == ffi.PluginExportKind.api)
+                    .toList(growable: false) ??
+                const <ffi.PluginMethodInfo>[];
+            return SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 10,
+                children: [
+                  if (plugin == null || apiMethods.isEmpty)
+                    Text(libL10n.empty, style: UIs.text13Grey)
+                  else
+                    for (final m in apiMethods)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.play_arrow_rounded),
+                        title: Text(
+                          m.name,
+                          style: const TextStyle(fontFamily: 'monospace'),
+                        ),
+                        subtitle: m.params.isEmpty
+                            ? null
+                            : Text(m.params.join(', '), style: UIs.text12Grey),
+                        enabled: plugin.enabled && !_calling,
+                        onTap: () => _callApiMethod(plugin, m),
                       ),
-                      subtitle: m.params.isEmpty
-                          ? null
-                          : Text(m.params.join(', '), style: UIs.text12Grey),
-                      enabled: plugin.enabled && !_calling,
-                      onTap: () => _callApiMethod(plugin, m),
+                  if (_calling)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Center(child: LoadingRing.small),
                     ),
-                if (_calling)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 8),
-                    child: Center(child: LoadingRing.small),
-                  ),
-                if (_lastCallError case final err?)
-                  Text(
-                    err,
-                    style: TextStyle(color: Theme.of(ctx).colorScheme.error),
-                  ),
-                if (_lastCallOutput case final out?)
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Theme.of(ctx).colorScheme.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(10),
+                  if (_lastCallError case final err?)
+                    Text(
+                      err,
+                      style: TextStyle(color: Theme.of(ctx).colorScheme.error),
                     ),
-                    child: SelectableText(
-                      out,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
+                  if (_lastCallOutput case final out?)
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Theme.of(ctx).colorScheme.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: SelectableText(
+                        out,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                        ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-          ),
+                ],
+              ),
+            );
+          },
         ),
       ),
       actions: Btnx.oks,
@@ -636,6 +775,16 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     final jobMethods = plugin.methods
         .where((m) => m.kind == ffi.PluginExportKind.job)
         .toList();
+    final choices = _targetChoices(ref.read(serversProvider));
+    final canSwitchServer =
+        widget.actionsSink != null &&
+        widget.args?.initialServerId == null &&
+        choices.length > 1;
+    final selectedLabel = canSwitchServer
+        ? choices
+              .firstWhere((e) => e.$1 == _serverId, orElse: () => choices.first)
+              .$2
+        : null;
     final action = await showRowsSheet<String>(
       context,
       title: plugin.title,
@@ -645,6 +794,13 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
             leading: Icon(resolvePluginUiIcon(overflowHeaderActions[i].icon)),
             title: Text(overflowHeaderActions[i].label),
             onTap: () => sheetCtx.popSheet('hdr:$i'),
+          ),
+        if (canSwitchServer)
+          ListTile(
+            leading: const Icon(Icons.swap_horiz),
+            title: Text(libL10n.server),
+            trailing: Text(selectedLabel ?? '', style: UIs.text12Grey),
+            onTap: () => sheetCtx.popSheet('server'),
           ),
         ListTile(
           leading: const Icon(Icons.shield_outlined),
@@ -732,6 +888,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
       return;
     }
     switch (action) {
+      case 'server':
+        await _pickServer(plugin);
       case 'perms':
         await _approvePendingPermissions(plugin);
       case 'scope':
@@ -758,6 +916,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
           }
         } on ffi.PluginBridgeError catch (e) {
           Toast.error(formatPluginBridgeError(e));
+        } catch (e) {
+          Toast.error(e.toString());
         }
       case 'api':
         await _showApiConsoleSheet(plugin);
@@ -774,9 +934,13 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         if (ok == true && mounted) {
           try {
             await ref.read(pluginsProvider.notifier).remove(plugin.id);
-            if (mounted) Navigator.of(context).maybePop();
+            if (mounted && widget.actionsSink == null) {
+              Navigator.of(context).maybePop();
+            }
           } on ffi.PluginBridgeError catch (e) {
             Toast.error(formatPluginBridgeError(e));
+          } catch (e) {
+            Toast.error(e.toString());
           }
         }
     }
@@ -970,10 +1134,13 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
               .$2;
     final warnColor = PluginGlyphBadge.resolveTone(context, 'warn');
 
-    final hasCurrentUi = _uiTreeServerId == _serverId;
-    final currentSpec = hasCurrentUi && (plugin?.enabled ?? false)
-        ? _uiSpec
-        : null;
+    final hasCurrentUi =
+        plugin != null &&
+        _uiTreeServerId == _serverId &&
+        _uiTreePluginId == plugin.id &&
+        _uiTreeWasmDigest == plugin.wasmDigest &&
+        _uiTreeGeneration == plugin.generation;
+    final currentSpec = hasCurrentUi && plugin.enabled ? _uiSpec : null;
 
     return LayoutBuilder(
       builder: (context, cons) {
@@ -995,6 +1162,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         if (sink != null) {
           _sinkHeaderActions = allHeaderActions;
           _sinkHasRefresh = currentSpec?.refreshAction != null;
+          _sinkHasPlugin = plugin != null;
           _sinkPrimaryAction = fabSpec;
           _publishActionsSink();
         }
@@ -1094,7 +1262,11 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     Color warnColor, {
     required bool wide,
   }) {
-    final hasCurrentUi = _uiTreeServerId == _serverId;
+    final hasCurrentUi =
+        _uiTreeServerId == _serverId &&
+        _uiTreePluginId == plugin.id &&
+        _uiTreeWasmDigest == plugin.wasmDigest &&
+        _uiTreeGeneration == plugin.generation;
     final currentSpec = hasCurrentUi ? _uiSpec : null;
     final hPad = wide ? 20.0 : 13.0;
     final pagePadding = EdgeInsets.fromLTRB(hPad, 12, hPad, 24);
@@ -1235,6 +1407,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
                         .setEnabled(plugin.id, enabled: true);
                   } on ffi.PluginBridgeError catch (e) {
                     Toast.error(formatPluginBridgeError(e));
+                  } catch (e) {
+                    Toast.error(e.toString());
                   }
                 },
                 child: Text(l10n.enable),

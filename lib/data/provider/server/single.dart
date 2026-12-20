@@ -226,6 +226,7 @@ mixin _ServerCore on _$ServerNotifier {
   void updateStatus(
     ServerStatus status, {
     StatusLatency? latency,
+    ServerTransport? transport,
     bool publishMetrics = false,
   });
   ServerStatus _copyStatus(
@@ -569,20 +570,22 @@ class ServerNotifier extends _$ServerNotifier
   void updateStatus(
     ServerStatus status, {
     StatusLatency? latency,
+    ServerTransport? transport,
     bool publishMetrics = false,
   }) {
     final sample = status.err != null ? null : latency;
-    final transport = sample?.transport ?? state.activeTransport;
-    final same = transport == state.activeTransport;
+    final effectiveTransport =
+        transport ?? sample?.transport ?? state.activeTransport;
+    final same = effectiveTransport == state.activeTransport;
     state = state.copyWith(
       status: status,
       latencyMs: status.err != null ? null : (sample?.ms ?? state.latencyMs),
-      activeTransport: transport,
+      activeTransport: effectiveTransport,
       // A route recorded for the other transport describes none of this one.
       activeRouteNodeId: same ? state.activeRouteNodeId : null,
       activeRouteHasVia:
           sample != null &&
-              transport == ServerTransport.ssh &&
+              effectiveTransport == ServerTransport.ssh &&
               state.client != null
           ? state.clientViaHop
           : (same && state.activeRouteHasVia),
@@ -594,7 +597,7 @@ class ServerNotifier extends _$ServerNotifier
         state.spi.id,
         status,
         serverName: state.spi.name,
-        isLocal: transport == ServerTransport.local,
+        isLocal: effectiveTransport == ServerTransport.local,
       );
     }
   }
@@ -941,6 +944,9 @@ class ServerNotifier extends _$ServerNotifier
       activeRouteNodeId: null,
       activeRouteHasVia: false,
     );
+    if (!_deleted && ref.mounted) {
+      publishCoreServerOffline(ref, state.spi.id);
+    }
   }
 
   void closeConnection() {
@@ -961,6 +967,9 @@ class ServerNotifier extends _$ServerNotifier
       activeRouteNodeId: null,
       activeRouteHasVia: false,
     );
+    if (!_deleted && ref.mounted) {
+      publishCoreServerOffline(ref, state.spi.id);
+    }
   }
 
   /// The generation of the refresh in flight, or null when there is none.

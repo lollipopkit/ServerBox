@@ -431,6 +431,8 @@ require_cmd hdiutil
 require_cmd lipo
 require_cmd spctl
 require_cmd realpath
+require_cmd python3
+require_cmd docker
 require_file /usr/libexec/PlistBuddy
 
 WORKSPACE_PATH="${WORKSPACE_PATH:-$REPO_ROOT/macos/Runner.xcworkspace}"

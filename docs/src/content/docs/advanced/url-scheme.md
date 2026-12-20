@@ -27,11 +27,15 @@ and change.
 | `serverbox://snippet/<id>?server=<id>` | A snippet, on that server |
 | `serverbox://add-server?host=…&port=…&user=…&name=…` | The add-server form, filled in |
 
-`<function>` is one of `terminal`, `files`, `container`, `process`, `snippet`,
-`iperf`, `systemd`, `portForward`, `power`, `remoteDesktop`, `firewall`.
+`<function>` is one of `terminal`, `files`, `container`, `snippet`,
+`portForward`, `power`, `remoteDesktop`.
 
-`<tab>` is one of `server`, `ssh`, `file`, `snippet`, `agent`, `benchmark`,
+`<tab>` is one of `server`, `ssh`, `file`, `snippet`, `agent`,
 `remoteDesktop`, `virt`, `workspace`, `monitor`.
+
+Deep links target only the remaining `ServerFuncBtn` and `AppTab` values;
+processes, `iperf`, systemd services, firewall, and benchmarks are now provided
+by built-in plugins (`serverbox.*`).
 
 For `add-server`, only `host` is required.
 

@@ -133,8 +133,12 @@ bool _pluginInfoListEquals(List<ffi.PluginInfo> a, List<ffi.PluginInfo> b) {
         x.hasHooks != y.hasHooks ||
         x.hasWebUi != y.hasWebUi ||
         x.cardSlot != y.cardSlot ||
+        x.signer != y.signer ||
+        x.wasmDigest != y.wasmDigest ||
+        x.sourcePath != y.sourcePath ||
         !listEquals(x.os, y.os) ||
         !listEquals(x.subscribedHooks, y.subscribedHooks) ||
+        !listEquals(x.permissions, y.permissions) ||
         !listEquals(x.approvedPermissions, y.approvedPermissions) ||
         !listEquals(x.pendingPermissions, y.pendingPermissions) ||
         !_pluginMethodsEquals(x.methods, y.methods)) {
@@ -162,7 +166,7 @@ bool _pluginMethodsEquals(
 
 int _pluginInfoListHash(List<ffi.PluginInfo> list) => Object.hashAll(
   list.map(
-    (p) => Object.hash(
+    (p) => Object.hashAll([
       p.id,
       p.version,
       p.title,
@@ -177,14 +181,18 @@ int _pluginInfoListHash(List<ffi.PluginInfo> list) => Object.hashAll(
       p.hasHooks,
       p.hasWebUi,
       p.cardSlot,
+      p.signer,
+      p.wasmDigest,
+      p.sourcePath,
       Object.hashAll(p.os),
       Object.hashAll(p.subscribedHooks),
+      Object.hashAll(p.permissions),
       Object.hashAll(p.approvedPermissions),
       Object.hashAll(p.pendingPermissions),
       Object.hashAll(
         p.methods.map((m) => Object.hash(m.kind, m.name, Object.hashAll(m.params))),
       ),
-    ),
+    ]),
   ),
 );
 
@@ -446,12 +454,16 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
   bool _disposed = false;
   ffi.PluginEventCursor? _cursor;
   int _refreshSeq = 0;
+  String? _pendingReloadError;
+  String? _pendingReloadPluginId;
 
   String get _locale => l10n.localeName;
 
   @override
   Future<PluginsState> build() async {
     _disposed = false;
+    _pendingReloadError = null;
+    _pendingReloadPluginId = null;
     ref.onDispose(() {
       _disposed = true;
       final cursor = _cursor;
@@ -491,7 +503,17 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       return const PluginsState();
     }
     _cursor = cursor;
-    final initial = await svc.list(locale: _locale);
+    final List<ffi.PluginInfo> initial;
+    try {
+      initial = await svc.list(locale: _locale);
+    } catch (_) {
+      if (identical(_cursor, cursor)) {
+        _cursor = null;
+        cursor.close();
+        cursor.dispose();
+      }
+      rethrow;
+    }
     if (!_disposed) {
       _syncCanonicalInstallOrder(initial);
       ref.read(pluginMetricsRevisionsProvider.notifier).syncAllFromBackend();
@@ -509,7 +531,15 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
         );
       });
     }
-    return PluginsState(plugins: initial);
+    final reloadError = _pendingReloadError;
+    final reloadPluginId = _pendingReloadPluginId;
+    _pendingReloadError = null;
+    _pendingReloadPluginId = null;
+    return PluginsState(
+      plugins: initial,
+      lastReloadError: reloadError,
+      lastReloadPluginId: reloadPluginId,
+    );
   }
 
   void _syncCanonicalInstallOrder(List<ffi.PluginInfo> plugins) {
@@ -529,31 +559,39 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       while (!_disposed) {
         final ev = await cursor.nextEvent();
         if (ev == null || _disposed) break;
-        switch (ev) {
-          case ffi.PluginWatchEvent_ReloadFailed(:final id, :final reason):
-            if (_disposed) break;
-            final cur = state.asData?.value ?? const PluginsState();
-            state = AsyncData(
-              cur.copyWith(lastReloadPluginId: id, lastReloadError: reason),
-            );
-          case ffi.PluginWatchEvent_Removed(:final id):
-            clearPluginTracking(id);
-            ref
-                .read(pluginMetricsRevisionsProvider.notifier)
-                .syncAllFromBackend();
-            await _reloadList(svc, clearReloadError: true);
-          case ffi.PluginWatchEvent_Installed():
-            ref
-                .read(pluginMetricsRevisionsProvider.notifier)
-                .syncAllFromBackend();
-            await _reloadList(svc, clearReloadError: true);
-          case ffi.PluginWatchEvent_Reloaded() ||
-              ffi.PluginWatchEvent_PermissionsChanged() ||
-              ffi.PluginWatchEvent_Toggled():
-            ref
-                .read(pluginMetricsRevisionsProvider.notifier)
-                .syncAllFromBackend();
-            await _reloadList(svc, clearReloadError: true);
+        try {
+          switch (ev) {
+            case ffi.PluginWatchEvent_ReloadFailed(:final id, :final reason):
+              if (_disposed) break;
+              final cur = state.asData?.value;
+              if (cur == null) {
+                _pendingReloadPluginId = id;
+                _pendingReloadError = reason;
+              } else {
+                state = AsyncData(
+                  cur.copyWith(lastReloadPluginId: id, lastReloadError: reason),
+                );
+              }
+            case ffi.PluginWatchEvent_Removed(:final id):
+              clearPluginTracking(id);
+              if (_disposed) break;
+              ref
+                  .read(pluginMetricsRevisionsProvider.notifier)
+                  .syncAllFromBackend();
+              await _reloadList(svc, clearReloadError: true);
+            case ffi.PluginWatchEvent_Installed() ||
+                ffi.PluginWatchEvent_Reloaded() ||
+                ffi.PluginWatchEvent_PermissionsChanged() ||
+                ffi.PluginWatchEvent_Toggled():
+              if (_disposed) break;
+              ref
+                  .read(pluginMetricsRevisionsProvider.notifier)
+                  .syncAllFromBackend();
+              await _reloadList(svc, clearReloadError: true);
+          }
+        } catch (e, s) {
+          if (_disposed) break;
+          Loggers.app.warning('Handle plugin watch event $ev', e, s);
         }
       }
     } catch (_) {
@@ -570,8 +608,22 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     if (_disposed || seq != _refreshSeq) return;
     _syncCanonicalInstallOrder(list);
     final cur = state.asData?.value ?? const PluginsState();
+    final reloadError = clearReloadError
+        ? null
+        : (cur.lastReloadError ?? _pendingReloadError);
+    final reloadPluginId = clearReloadError
+        ? null
+        : (cur.lastReloadPluginId ?? _pendingReloadPluginId);
+    if (clearReloadError || _pendingReloadError != null) {
+      _pendingReloadError = null;
+      _pendingReloadPluginId = null;
+    }
     state = AsyncData(
-      cur.copyWith(plugins: list, clearReloadError: clearReloadError),
+      PluginsState(
+        plugins: list,
+        lastReloadError: reloadError,
+        lastReloadPluginId: reloadPluginId,
+      ),
     );
   }
 
@@ -654,17 +706,19 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
   Future<void> setEnabled(String id, {required bool enabled}) async {
     final svc = ref.read(pluginServiceProvider);
     await svc.setEnabled(id, enabled: enabled);
+    if (_disposed) return;
     if (!enabled) {
       ref.read(pluginMetricsRevisionsProvider.notifier).syncAllFromBackend();
     }
-    if (!_disposed) await _reloadList(svc);
+    await _reloadList(svc);
   }
 
   Future<void> remove(String id) async {
     final svc = ref.read(pluginServiceProvider);
     await svc.remove(id);
     clearPluginTracking(id);
+    if (_disposed) return;
     ref.read(pluginMetricsRevisionsProvider.notifier).syncAllFromBackend();
-    if (!_disposed) await _reloadList(svc);
+    await _reloadList(svc);
   }
 }

@@ -2,7 +2,7 @@
 # (Un)Install script for ServerBox Monitor
 # Release source: this monorepo's GitHub Releases (tag `monitor-v*`), asset
 # server-box-monitor_v<ver>_linux_<arch>.tar.gz, containing the server_box_monitor
-# binary + frontend/dist + migrations + example config.
+# binary + frontend/dist + migrations + plugins + example config.
 #
 # The agent runs as an ordinary account by default. That matters beyond
 # tidiness: whoever signs in to the agent may do what the account it runs as
@@ -19,7 +19,8 @@ set -u
 REPO="lollipopkit/ServerBox"
 SERVICE="server_box_monitor.service"
 RC_SERVICE="server-box-monitor"
-TMP_DIR="${TMPDIR:-/tmp}/server-box-monitor-install"
+TMP_DIR=""
+TEMP_SCRIPT=""
 # TODO(migration residue; remove once no legacy users remain): bare binary location of legacy installs
 LEGACY_BIN="/usr/local/bin/server_box_monitor"
 INSTALL_URL="https://raw.githubusercontent.com/$REPO/main/monitor/install.sh"
@@ -267,8 +268,8 @@ download() {
     # a server that cannot reach GitHub, and for exercising everything below
     # this line without a release to point at.
     if [ -n "${SBM_INSTALL_PKG:-}" ]; then
-        rm -rf "$TMP_DIR"
-        mkdir -p "$TMP_DIR"
+        cleanup
+        ensure_tmp_dir
         if [ -d "$SBM_INSTALL_PKG" ]; then
             cp -r "$SBM_INSTALL_PKG" "$TMP_DIR/server-box-monitor"
         elif [ -f "$SBM_INSTALL_PKG" ]; then
@@ -292,8 +293,8 @@ download() {
         exit 1
     fi
 
-    rm -rf "$TMP_DIR"
-    mkdir -p "$TMP_DIR"
+    cleanup
+    ensure_tmp_dir
     resolve_tag
     if [ -z "$tag" ]; then
         echo "Failed to find a monitor-v* release of ${REPO}."
@@ -336,9 +337,28 @@ download() {
     fi
 }
 
-cleanup() {
-    rm -rf "$TMP_DIR"
+ensure_tmp_dir() {
+    if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
+        return
+    fi
+    TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/server-box-monitor-install.XXXXXX") || exit 1
 }
+
+cleanup() {
+    if [ -n "$TMP_DIR" ]; then
+        rm -rf "$TMP_DIR"
+        TMP_DIR=""
+    fi
+    if [ -n "$TEMP_SCRIPT" ]; then
+        rm -f "$TEMP_SCRIPT"
+        TEMP_SCRIPT=""
+    fi
+}
+
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Overwrite program files, keep .env and the database.
 #
@@ -634,9 +654,10 @@ upgrade_as_root_if_needed() {
         exec sudo sh "$0" upgrade "--$MODE"
     fi
     # Piped into sh: there is no file to hand sudo, so fetch one.
-    script=$(mktemp) || exit 1
-    curl -fsSL "$INSTALL_URL" -o "$script" || { echo "Download of $INSTALL_URL failed"; exit 1; }
-    exec sudo sh "$script" upgrade "--$MODE"
+    TEMP_SCRIPT=$(mktemp) || exit 1
+    curl -fsSL "$INSTALL_URL" -o "$TEMP_SCRIPT" || { echo "Download of $INSTALL_URL failed"; exit 1; }
+    sudo sh "$TEMP_SCRIPT" upgrade "--$MODE"
+    exit $?
 }
 
 uninstall() {

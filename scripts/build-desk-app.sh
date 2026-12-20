@@ -9,6 +9,7 @@
 #   scripts/build-desk-app.sh <name> --store  # -> store/desk/<publisher>.<name>.fsba
 set -eu
 
+[ "$#" -le 2 ] || { echo "usage: scripts/build-desk-app.sh <name> [--store]" >&2; exit 2; }
 name=${1:?usage: scripts/build-desk-app.sh <name> [--store]}
 mode=${2:-}
 root=$(cd "$(dirname "$0")/.." && pwd)

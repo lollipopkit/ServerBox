@@ -54,7 +54,7 @@ it with what the publisher lists.
 | `network` | `wasm` only: making outbound HTTP requests and verified downloads from the host |
 
 What a backend may do is bounded by the permissions the app was approved with
-and by the Monitor's transport rule: `process` and `root` need HTTPS or a
+and by the Monitor's transport rule: `process`, `root`, `providers`, and `network` need HTTPS or a
 caller on the same host, as the rest of the Monitor does. They reach what the
 system account the Monitor runs as can reach; see
 [Access](/docs/advanced/monitor-agent/#access).

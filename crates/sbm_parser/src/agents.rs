@@ -308,9 +308,14 @@ f="$HOME/{rel}"
 d=$(dirname "$f")
 mkdir -p "$d"
 chmod 700 "$d"
-cat > "$f.sbm-part"
-chmod 600 "$f.sbm-part"
-mv -f "$f.sbm-part" "$f""#
+tmp=$(mktemp "$d/.sbm-part.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+cat > "$tmp"
+chmod 600 "$tmp"
+mv -f "$tmp" "$f""#
     )
 }
 
@@ -333,7 +338,7 @@ pub fn configure(tool: Tool, target: &Target, existing: &[Option<String>]) -> Re
     if !tool.apis().contains(&target.api) {
         return Err(ConfigureError::WrongApi);
     }
-    let plain = |s: &str| !s.is_empty() && s.len() <= 2048 && !s.chars().any(|c| c.is_control() || c == '"' || c == '\'' || c == '\\');
+    let plain = |s: &str| !s.is_empty() && s.len() <= 2048 && !s.starts_with('-') && !s.chars().any(|c| c.is_control() || c == '"' || c == '\'' || c == '\\');
     if !plain(&target.base_url) || !(target.base_url.starts_with("http://") || target.base_url.starts_with("https://")) || !plain(&target.model) {
         return Err(ConfigureError::Invalid);
     }
@@ -455,10 +460,11 @@ pub fn configure(tool: Tool, target: &Target, existing: &[Option<String>]) -> Re
             // it runs; the caller stops and starts it around this).
             let apply = format!(
                 r#"{PATH_PRELUDE}
-openclaw config patch --file "$HOME/{OPENCLAW_PATCH}" </dev/null
-status=$?
-rm -f "$HOME/{OPENCLAW_PATCH}"
-exit $status"#
+trap 'rm -f "$HOME/{OPENCLAW_PATCH}"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+openclaw config patch --file "$HOME/{OPENCLAW_PATCH}" </dev/null"#
             );
             Ok((vec![Write { path: OPENCLAW_PATCH, content: serde_json::to_string_pretty(&patch).unwrap_or_default() }], vec![apply]))
         }
@@ -516,7 +522,8 @@ mod tests {
         let out = sh(&read_file_command(".codex/config.toml"), b"");
         assert!(out.status.success());
         assert_eq!(out.stdout, b"key = 'sk'\n");
-        assert!(!home.path().join(".codex/config.toml.sbm-part").exists());
+        let entries: Vec<_> = std::fs::read_dir(file.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(entries, vec![std::ffi::OsStr::new("config.toml")]);
     }
 
     fn target(api: Api) -> Target {
@@ -628,6 +635,12 @@ mod tests {
         assert_eq!(configure(Tool::Pi, &t, &[None]), Err(ConfigureError::Invalid));
         let mut t = target(Api::OpenaiCompletions);
         t.base_url = "file:///etc".into();
+        assert_eq!(configure(Tool::Pi, &t, &[None]), Err(ConfigureError::Invalid));
+        let mut t = target(Api::OpenaiCompletions);
+        t.model = "--exec".into();
+        assert_eq!(configure(Tool::Hermes, &t, &[None]), Err(ConfigureError::Invalid));
+        let mut t = target(Api::OpenaiCompletions);
+        t.model = "-m".into();
         assert_eq!(configure(Tool::Pi, &t, &[None]), Err(ConfigureError::Invalid));
     }
 }

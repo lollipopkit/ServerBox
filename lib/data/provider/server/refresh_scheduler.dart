@@ -23,10 +23,30 @@ enum ServerRefreshLane { fast, dial }
 class ServerRefreshScheduler {
   ServerRefreshScheduler({
     required this.maxConcurrent,
+    int? maxFastConcurrent,
+    int? maxDialConcurrent,
+    int? maxTotalConcurrent,
     required this._refresh,
-  }) : assert(maxConcurrent > 0);
+  }) : assert(maxConcurrent > 0),
+       maxFastConcurrent = maxFastConcurrent ?? maxConcurrent,
+       maxDialConcurrent = maxDialConcurrent ?? maxConcurrent,
+       maxTotalConcurrent =
+           maxTotalConcurrent ??
+           ((maxFastConcurrent ?? maxConcurrent) +
+               (maxDialConcurrent ?? maxConcurrent)),
+       assert((maxFastConcurrent ?? maxConcurrent) > 0),
+       assert((maxDialConcurrent ?? maxConcurrent) > 0),
+       assert(
+         (maxTotalConcurrent ??
+                 ((maxFastConcurrent ?? maxConcurrent) +
+                     (maxDialConcurrent ?? maxConcurrent))) >
+             0,
+       );
 
   final int maxConcurrent;
+  final int maxFastConcurrent;
+  final int maxDialConcurrent;
+  final int maxTotalConcurrent;
   final ServerRefreshTask _refresh;
 
   final Queue<_ServerRefreshJob> _pendingFast = Queue<_ServerRefreshJob>();
@@ -34,6 +54,9 @@ class ServerRefreshScheduler {
   final Map<String, _ServerRefreshJob> _jobs = <String, _ServerRefreshJob>{};
   int _activeFast = 0;
   int _activeDial = 0;
+
+  /// Whether [serverId] already has a queued or running refresh job.
+  bool isInFlight(String serverId) => _jobs.containsKey(serverId);
 
   /// Refreshes [serverIds], sharing work already queued by another request.
   ///
@@ -66,12 +89,16 @@ class ServerRefreshScheduler {
   }
 
   void _drain() {
-    while (_activeFast < maxConcurrent && _pendingFast.isNotEmpty) {
+    while (_activeFast < maxFastConcurrent &&
+        _activeFast + _activeDial < maxTotalConcurrent &&
+        _pendingFast.isNotEmpty) {
       final job = _pendingFast.removeFirst();
       _activeFast++;
       unawaited(_run(job));
     }
-    while (_activeDial < maxConcurrent && _pendingDial.isNotEmpty) {
+    while (_activeDial < maxDialConcurrent &&
+        _activeFast + _activeDial < maxTotalConcurrent &&
+        _pendingDial.isNotEmpty) {
       final job = _pendingDial.removeFirst();
       _activeDial++;
       unawaited(_run(job));

@@ -52,6 +52,13 @@ case "$variant" in
   *) echo "usage: $0 [all|arm64|arm|amd64]" >&2; exit 2 ;;
 esac
 
+for cmd in python3 openssl; do
+  command -v "$cmd" >/dev/null 2>&1 || {
+    echo "Missing required command: $cmd" >&2
+    exit 1
+  }
+done
+
 if [ "${FDROID_OFFLINE:-false}" = true ]; then
   # The hook runs cargo with hooks_runner's environment allowlist, so
   # CARGO_NET_OFFLINE would never reach it. Cargo does read config from its

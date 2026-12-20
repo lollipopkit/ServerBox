@@ -769,9 +769,18 @@ class ServersNotifier extends _$ServersNotifier {
       }
       TermSessionManager.remove(TermSessionManager.statusSessionId(old.id));
       _clearSudoPasswordOverrideBestEffort(old.id);
+      final pluginSvc = ref.read(pluginServiceProvider);
+      try {
+        pluginSvc.renameAllowedServer(old.id, newSpi.id);
+      } catch (e, s) {
+        Loggers.app.warning(
+          'Rename allowed server ${old.id} -> ${newSpi.id}',
+          e,
+          s,
+        );
+      }
       unawaited(
-        ref
-            .read(pluginServiceProvider)
+        pluginSvc
             .renameServerStore(old.id, newSpi.id)
             .catchError(
               (Object e, StackTrace s) => Loggers.app.warning(
@@ -798,7 +807,14 @@ class ServersNotifier extends _$ServersNotifier {
         unawaited(
           ref
               .read(pluginServiceProvider)
-              .removeProbeTarget(old.id, clearFocus: old.id != newSpi.id),
+              .removeProbeTarget(old.id, clearFocus: old.id != newSpi.id)
+              .catchError(
+                (Object e, StackTrace s) => Loggers.app.warning(
+                  'Remove probe target for server ${old.id}',
+                  e,
+                  s,
+                ),
+              ),
         );
       } catch (e, s) {
         Loggers.app.warning('Clear plugin metrics for server ${old.id}', e, s);
@@ -994,6 +1010,15 @@ class ServersNotifier extends _$ServersNotifier {
       try {
         ref.read(pluginMetricsRevisionsProvider.notifier).removeTarget(id);
         final pluginSvc = ref.read(pluginServiceProvider);
+        try {
+          pluginSvc.removeAllowedServer(id);
+        } catch (e, s) {
+          Loggers.app.warning(
+            'Remove allowed server for server $id',
+            e,
+            s,
+          );
+        }
         unawaited(
           pluginSvc
               .removeProbeTarget(id, clearFocus: true)

@@ -23,13 +23,19 @@ if [ -z "$commit" ]; then
   # shared per address and is routinely already spent.
   commit="$(gh api "repos/$repo/commits?path=yabs.sh&per_page=1" --jq '.[0].sha')"
 fi
+if [[ ! "$commit" =~ ^[0123456789abcdef]{40}$ ]]; then
+  echo "Invalid commit SHA (expected 40 lowercase hex characters): $commit" >&2
+  exit 1
+fi
 
 # Downloaded beside the destination and moved into place only once it has been
 # identified. Fetching straight over the asset means a truncated transfer, an
 # HTML error page from a proxy, or a file whose version cannot be read leaves
 # the vendored script destroyed and the checked-in one gone.
 tmp="$(mktemp "${dest}.XXXXXX")"
-trap 'rm -f "$tmp" "$tmp.enc"' EXIT
+tmp_enc=""
+trap 'rm -f "$tmp" ${tmp_enc:+"$tmp_enc"}' EXIT
+tmp_enc="$(mktemp "${dest}.enc.XXXXXX")"
 
 echo "Fetching $repo@$commit"
 curl -fsSL "https://raw.githubusercontent.com/$repo/$commit/yabs.sh" -o "$tmp"
@@ -44,8 +50,8 @@ fi
 # nested code object and refuses the upload for it being unsigned — see
 # `plugins/benchmark/assets/yabs.b64`. `openssl` rather than `base64`, whose
 # wrapping flag is `-w` on GNU and `-b` on BSD.
-openssl base64 -in "$tmp" -out "$tmp.enc"
-mv "$tmp.enc" "$dest"
+openssl base64 -in "$tmp" -out "$tmp_enc"
+mv "$tmp_enc" "$dest"
 rm -f "$tmp"
 trap - EXIT
 

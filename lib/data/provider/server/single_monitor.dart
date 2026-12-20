@@ -162,6 +162,7 @@ mixin _MonitorStatus on _ScriptStatus {
           final ms? => (ms: ms, transport: ServerTransport.monitorHttp),
           null => null,
         },
+        transport: ServerTransport.monitorHttp,
         publishMetrics: true,
       );
       // Alongside the status rather than once at connect: what the agent

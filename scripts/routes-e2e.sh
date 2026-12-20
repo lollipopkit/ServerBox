@@ -106,11 +106,33 @@ if [ "$MODE" = "down" ]; then
     exit 0
 fi
 
+ensure_desk_apps() {
+    missing=$(python3 - "$ROOT" <<'PY'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+src = (root / "monitor/src/apps/catalog.rs").read_text(encoding="utf-8")
+m = re.search(r"const\s+BUNDLED:.*?=\s*desk!\[(.*?)\];", src, re.S)
+if not m:
+    sys.exit("could not parse BUNDLED desk![] list in monitor/src/apps/catalog.rs")
+ids = re.findall(r'"([^"]+)"', m.group(1))
+if not ids:
+    sys.exit("parsed empty BUNDLED desk![] list in monitor/src/apps/catalog.rs")
+missing = [i for i in ids if not (root / "store/desk" / f"{i}.fsba").is_file()]
+print(" ".join(missing))
+PY
+)
+    if [ "${SBM_E2E_REBUILD:-0}" = "1" ] || [ -n "$missing" ]; then
+        echo "== building desk apps (store/desk/*.fsba)"
+        python3 "$ROOT/scripts/plugin-dev.py" build-desk --docker
+    fi
+}
+
 build_images() {
     no_cache=""
     if [ "${SBM_E2E_REBUILD:-0}" = "1" ]; then
         no_cache="--no-cache"
     fi
+    ensure_desk_apps
     echo "== building $HELPER_IMAGE"
     DOCKER_BUILDKIT=1 docker build $no_cache -f "$ROOT/scripts/routes-e2e/Dockerfile.helper" -t "$HELPER_IMAGE" "$ROOT"
     echo "== building $MONITOR_BUILDER_IMAGE (monitor/Dockerfile --target backend-debug)"

@@ -280,7 +280,7 @@ fn handle_reactive_action(action_id: &str, payload: &str) -> Result<String, Erro
             res = res.set("note", text).toast(UiTone::Success, "Note saved");
         }
         "bump" => {
-            let next = read_count() + 1;
+            let next = read_count().saturating_add(1);
             kv::set_json(KEY_COUNT, &next)?;
             let (host_name, uptime, cpu, cpu_num) = read_status();
             let last_server = read_string(KEY_LAST_SERVER, "-");

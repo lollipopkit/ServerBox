@@ -66,12 +66,49 @@ fn app_ok(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) && !id.starts_with('.')
 }
 
+/// Fixed system item IDs emitted by [`scan_script`].
+const SYSTEM_IDS: &[&str] = &[
+    "apt-cache",
+    "autoremove",
+    "journal",
+    "rotated-logs",
+    "crash-reports",
+    "core-dumps",
+    "snap-revisions",
+];
+
+/// Verifies every directory component under `$home` in `$1` exists and is not a symlink.
+const REAL_REL_FN: &str = r#"real_rel() {
+  p="$home"
+  rest="$1"
+  while [ -n "$rest" ]; do
+    seg=${rest%%/*}
+    p="$p/$seg"
+    [ -d "$p" ] && [ ! -L "$p" ] || return 1
+    case "$rest" in */*) rest=${rest#*/} ;; *) break ;; esac
+  done
+}
+"#;
+
+/// The [`Group`] of an `ITEM` id emitted by [`scan_script`], or `None` if unrecognized.
+fn item_group(id: &str) -> Option<Group> {
+    if SYSTEM_IDS.contains(&id) {
+        Some(Group::System)
+    } else if id == "trash" || id.strip_prefix("dev:").is_some_and(|t| DEV_CACHES.iter().any(|(d, _)| *d == t)) {
+        Some(Group::Account)
+    } else if leftover_app(id).is_some() {
+        Some(Group::Apps)
+    } else {
+        None
+    }
+}
+
 /// Root's scan. [home] is the agent's account's home folder; [leftovers]
 /// are removed web apps' folders (`app id`, path) to measure.
 pub fn scan_script(home: &str, leftovers: &[(String, String)]) -> String {
     let mut s = format!(
         r#"home={home}
-item() {{ printf 'ITEM\t%s\t%s\t%s\t%s\n' "$1" "${{2:-0}}" "${{3:-}}" "${{4:-}}"; }}
+{REAL_REL_FN}item() {{ printf 'ITEM\t%s\t%s\t%s\t%s\n' "$1" "${{2:-0}}" "${{3:-}}" "${{4:-}}"; }}
 size() {{ du -sb -- "$@" 2>/dev/null | awk '{{s+=$1}} END {{printf "%.0f", s}}'; }}
 files() {{ find "$@" -printf '%s\n' 2>/dev/null | awk '{{s+=$1; n++}} END {{printf "%.0f\t%d", s, n}}'; }}
 if [ -d /var/cache/apt/archives ]; then
@@ -91,21 +128,29 @@ if command -v snap >/dev/null; then
   b=0; for x in $r; do b=$((b + $(stat -c %s "/var/lib/snapd/snaps/$x.snap" 2>/dev/null || echo 0))); done
   item snap-revisions "$b" "$(printf '%s\n' $r | grep -c .)" "$r"
 fi
-[ -d "$home/.local/share/Trash" ] && item trash "$(size "$home/.local/share/Trash")" "$(find "$home/.local/share/Trash/files" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)"
-if [ -d "$home/.cache" ]; then
+if real_rel .local/share/Trash; then
+  tc=0; real_rel .local/share/Trash/files && tc=$(find "$home/.local/share/Trash/files" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)
+  item trash "$(size "$home/.local/share/Trash")" "$tc"
+fi
+if real_rel .cache; then
+  nl='
+'
+  tab=$(printf '\t')
   for d in "$home"/.cache/* "$home"/.cache/.[!.]*; do
     [ -e "$d" ] && [ ! -L "$d" ] || continue
-    printf 'CACHE\t%s\t%s\n' "${{d##*/}}" "$(size "$d")"
+    base=${{d##*/}}
+    case "$base" in *"$nl"*|*"$tab"*) continue ;; esac
+    printf 'CACHE\t%s\t%s\n' "$base" "$(size "$d")"
   done
 fi
 "#,
         home = q(home)
     );
     for (id, path) in DEV_CACHES {
-        s.push_str(&format!("[ -d \"$home/{path}\" ] && item dev:{id} \"$(size \"$home/{path}\")\" '' \"$home/{path}\"\n"));
+        s.push_str(&format!("real_rel {path} && item dev:{id} \"$(size \"$home/{path}\")\" '' \"$home/{path}\"\n"));
     }
     for (id, path) in leftovers.iter().filter(|(id, _)| app_ok(id)) {
-        s.push_str(&format!("[ -d {p} ] && item leftover:{id} \"$(size {p})\" '' {p}\n", p = q(path)));
+        s.push_str(&format!("[ -d {p} ] && [ ! -L {p} ] && item leftover:{id} \"$(size {p})\" '' {p}\n", p = q(path)));
     }
     s.push_str("command -v docker >/dev/null && docker system df --format '{{.Type}}\t{{.Reclaimable}}' 2>/dev/null | sed 's/^/DOCKER\t/'\ntrue\n");
     s
@@ -136,14 +181,11 @@ pub fn parse_scan(out: &str) -> Vec<Item> {
         let text = |i: usize| f.get(i).map(|v| v.trim()).filter(|v| !v.is_empty()).map(str::to_string);
         match f.first().copied() {
             Some("ITEM") if f.len() >= 3 => {
+                let Some(group) = item_group(f[1]) else { continue };
                 let id = f[1].to_string();
-                let group = if id.starts_with("dev:") || id == "trash" {
-                    Group::Account
-                } else if id.starts_with("leftover:") {
-                    Group::Apps
-                } else {
-                    Group::System
-                };
+                if items.iter().any(|i: &Item| i.id == id) {
+                    continue;
+                }
                 let mut bytes = num(2).unwrap_or(0);
                 if id == "journal" {
                     bytes = bytes.saturating_sub(JOURNAL_KEEP);
@@ -152,12 +194,16 @@ pub fn parse_scan(out: &str) -> Vec<Item> {
             }
             Some("CACHE") if f.len() >= 3 && folder_ok(f[1]) => {
                 let bytes = num(2).unwrap_or(0);
-                if bytes >= CACHE_MIN {
-                    items.push(Item { id: format!("cache:{}", f[1]), group: Group::Account, bytes, count: None, detail: None, cleanable: true });
+                let id = format!("cache:{}", f[1]);
+                if bytes >= CACHE_MIN && !items.iter().any(|i: &Item| i.id == id) {
+                    items.push(Item { id, group: Group::Account, bytes, count: None, detail: None, cleanable: true });
                 }
             }
             Some("DOCKER") if f.len() >= 3 => {
-                items.push(Item { id: format!("docker:{}", f[1].trim()), group: Group::Containers, bytes: docker_bytes(f[2]), count: None, detail: None, cleanable: false });
+                let id = format!("docker:{}", f[1].trim());
+                if !items.iter().any(|i: &Item| i.id == id) {
+                    items.push(Item { id, group: Group::Containers, bytes: docker_bytes(f[2]), count: None, detail: None, cleanable: false });
+                }
             }
             _ => {}
         }
@@ -179,12 +225,36 @@ pub fn check(scan: &[Item], ids: &[String]) -> Result<(), &'static str> {
     Ok(())
 }
 
+const AS_ACCT_FN: &str = r#"as_acct() {
+  _cmd="$1"; _arg="${2:-}"
+  _uid=$(stat -c '%u' -- "$home" 2>/dev/null || stat -f '%u' -- "$home" 2>/dev/null || echo '')
+  [ -n "$_uid" ] || return 1
+  if [ "$_uid" = 0 ] || [ "$(id -u)" = "$_uid" ]; then
+    sh -c "$_cmd" _ "$home" "$_arg"
+    return
+  fi
+  _u=$(stat -c '%U' -- "$home" 2>/dev/null || stat -f '%Su' -- "$home" 2>/dev/null || echo '')
+  [ -n "$_u" ] && [ "$_u" != UNKNOWN ] || return 1
+  if command -v runuser >/dev/null 2>&1; then
+    runuser -u "$_u" -- sh -c "$_cmd" _ "$home" "$_arg"
+  elif command -v su >/dev/null 2>&1; then
+    su -s /bin/sh "$_u" -c 'exec sh -c "$1" _ "$2" "$3"' _ "$_cmd" "$home" "$_arg"
+  else
+    return 1
+  fi
+}
+"#;
+
 /// Root's script that removes [ids] (after [`check`]) for the account whose
 /// home is [home]; a removed web app's folder is the one [leftovers] names
 /// for it (as root: its containers' users own some of its files).
 pub fn clean_script(home: &str, ids: &[String], leftovers: &[(String, String)]) -> String {
-    let mut s = format!("home={}\n", q(home));
+    let mut s = format!("home={}\n{REAL_REL_FN}{AS_ACCT_FN}", q(home));
+    let mut seen = std::collections::HashSet::new();
     for id in ids {
+        if !seen.insert(id.as_str()) {
+            continue;
+        }
         let step = match id.as_str() {
             "apt-cache" => "apt-get clean".to_string(),
             "autoremove" => "DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y".to_string(),
@@ -193,20 +263,29 @@ pub fn clean_script(home: &str, ids: &[String], leftovers: &[(String, String)]) 
             "crash-reports" => "find /var/crash -mindepth 1 -maxdepth 1 -type f -delete".to_string(),
             "core-dumps" => "find /var/lib/systemd/coredump -mindepth 1 -maxdepth 1 -type f -delete".to_string(),
             "snap-revisions" => "snap list --all | awk 'NR > 1 && $NF ~ /disabled/ {print $1, $3}' | while read -r n r; do snap remove \"$n\" --revision=\"$r\"; done".to_string(),
-            "trash" => "find \"$home/.local/share/Trash\" -mindepth 2 -maxdepth 2 -exec rm -rf -- {} +".to_string(),
+            "trash" => format!("as_acct {}", q(&format!("{REAL_REL_FN}home=\"$1\"; real_rel .local/share/Trash && find \"$home/.local/share/Trash\" -mindepth 2 -maxdepth 2 -exec rm -rf -- {{}} +"))),
             other => {
                 if let Some(name) = other.strip_prefix("cache:").filter(|n| folder_ok(n)) {
-                    format!("rm -rf -- \"$home/.cache/\"{}", q(name))
+                    format!(
+                        "as_acct {} {}",
+                        q(&format!("{REAL_REL_FN}home=\"$1\"; real_rel .cache && [ ! -L \"$home/.cache/$2\" ] && rm -rf -- \"$home/.cache/$2\"")),
+                        q(name)
+                    )
                 } else if let Some((_, path)) = other.strip_prefix("dev:").and_then(|t| DEV_CACHES.iter().find(|(id, _)| *id == t)) {
-                    format!("rm -rf -- \"$home/{path}\"")
+                    format!(
+                        "as_acct {}",
+                        q(&format!("{REAL_REL_FN}home=\"$1\"; real_rel {path} && rm -rf -- \"$home/{path}\""))
+                    )
                 } else if let Some((_, path)) = leftover_app(other).and_then(|app| leftovers.iter().find(|(id, _)| id == app)) {
-                    format!("rm -rf -- {}", q(path))
+                    format!("[ -d {p} ] && [ ! -L {p} ] && rm -rf -- {p}", p = q(path))
                 } else {
                     continue;
                 }
             }
         };
-        s.push_str(&format!("echo '== {id}'\n{step} || echo '{id}: did not finish' >&2\n"));
+        let label = q(&format!("== {id}"));
+        let fail_msg = q(&format!("{id}: did not finish"));
+        s.push_str(&format!("echo {label}\n{step} || echo {fail_msg} >&2\n"));
     }
     s
 }
@@ -265,7 +344,7 @@ mod tests {
         let left = [("futo.immich".to_string(), "/srv/stacks/futo.immich".to_string())];
         let s = clean_script("/home/sbm", &ids(&["apt-cache", "journal", "cache:pip", "dev:npm", "cache:../etc", "leftover:futo.immich", "leftover:other.app"]), &left);
         assert!(s.starts_with("home='/home/sbm'\n") && s.contains("apt-get clean") && s.contains("--vacuum-size=64M"));
-        assert!(s.contains("rm -rf -- \"$home/.cache/\"'pip'") && s.contains("rm -rf -- \"$home/.npm/_cacache\""));
+        assert!(s.contains("as_acct '") && s.contains("rm -rf -- \"$home/.cache/$2\"") && s.contains("' 'pip'") && s.contains("rm -rf -- \"$home/.npm/_cacache\""));
         assert!(s.contains("rm -rf -- '/srv/stacks/futo.immich'") && !s.contains("../etc") && !s.contains("other.app"));
         assert_eq!(leftover_app("leftover:futo.immich"), Some("futo.immich"));
         assert_eq!(account_path("/home/sbm/", "cache:pip").as_deref(), Some("/home/sbm/.cache/pip"));
@@ -274,5 +353,93 @@ mod tests {
         assert_eq!(leftover_app("leftover:../x"), None);
         let scan = scan_script("/home/sbm", &[("futo.immich".into(), "/srv/stacks/futo.immich".into()), ("../x".into(), "/etc".into())]);
         assert!(scan.contains("item leftover:futo.immich") && !scan.contains("'/etc'") && scan.contains("dev:cargo"));
+        assert!(scan.contains("real_rel .cache") && scan.contains("real_rel .local/share/Trash") && scan.contains("real_rel .npm/_cacache"));
+    }
+
+    #[test]
+    fn rejects_unknown_item_ids_and_deduplicates_clean_ids() {
+        let raw = "ITEM\tapt-cache\t10\t1\t\nITEM\tapt-cache\t20\t2\t\nITEM\tbogus\t99\t\t\n\
+            ITEM\tdev:unknown\t99\t\t\nITEM\tleftover:../etc\t99\t\t/etc\nITEM\tevil';id\t99\t\t\n\
+            ITEM\tdev:npm\t3145728\t\t/home/sbm/.npm/_cacache\n";
+        let items = parse_scan(raw);
+        let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec!["apt-cache", "dev:npm"]);
+        assert_eq!(items[0].bytes, 10);
+
+        let req = vec!["apt-cache".to_string(), "apt-cache".to_string(), "dev:npm".to_string(), "dev:npm".to_string()];
+        let script = clean_script("/home/sbm", &req, &[]);
+        assert_eq!(script.matches("apt-get clean").count(), 1);
+        assert_eq!(script.matches("rm -rf -- \"$home/.npm/_cacache\"").count(), 1);
+        assert!(script.contains("real_rel .npm/_cacache"));
+    }
+
+    #[test]
+    fn quotes_special_cache_names_and_checks_symlinks() {
+        let tricky = "a'; touch pwned; '";
+        let raw = format!("CACHE\t{tricky}\t20971520\n");
+        let items = parse_scan(&raw);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, format!("cache:{tricky}"));
+
+        let s = clean_script("/home/sbm", &[items[0].id.clone()], &[]);
+        assert!(s.contains(&format!("echo {}", q(&format!("== cache:{tricky}")))));
+        assert!(s.contains(&format!("echo {}", q(&format!("cache:{tricky}: did not finish")))));
+        assert!(s.contains("real_rel .cache && [ ! -L "));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            use std::process::Command;
+
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path().join("home");
+            let outside = dir.path().join("outside");
+            std::fs::create_dir_all(home.join(".cache").join(tricky)).unwrap();
+            std::fs::create_dir_all(&outside).unwrap();
+            let sentinel = outside.join("keep");
+            std::fs::write(&sentinel, b"ok").unwrap();
+
+            let script = clean_script(home.to_str().unwrap(), &[format!("cache:{tricky}")], &[]);
+            let out = Command::new("sh").args(["-c", &script]).current_dir(dir.path()).output().unwrap();
+            assert!(out.status.success());
+            assert!(!home.join(".cache").join(tricky).exists());
+            assert!(!dir.path().join("pwned").exists());
+
+            // Symlinked .cache must not be traversed.
+            std::fs::remove_dir_all(home.join(".cache")).unwrap();
+            symlink(&outside, home.join(".cache")).unwrap();
+            let sym_script = clean_script(home.to_str().unwrap(), &["cache:keep".into()], &[]);
+            let out = Command::new("sh").args(["-c", &sym_script]).output().unwrap();
+            assert!(out.status.success());
+            assert!(sentinel.exists());
+            assert!(String::from_utf8_lossy(&out.stderr).contains("did not finish"));
+            let scan_out = Command::new("sh").args(["-c", &scan_script(home.to_str().unwrap(), &[])]).output().unwrap();
+            assert!(!String::from_utf8_lossy(&scan_out.stdout).contains("CACHE\tkeep"));
+
+            // Symlinked Trash parent (.local) must not be traversed.
+            let trash_target = outside.join("Trash/files/sub");
+            std::fs::create_dir_all(&trash_target).unwrap();
+            let trash_sentinel = trash_target.join("keep");
+            std::fs::write(&trash_sentinel, b"ok").unwrap();
+            let local_link = outside.join("local_root");
+            std::fs::create_dir_all(local_link.join("share")).unwrap();
+            symlink(outside.join("Trash"), local_link.join("share/Trash")).unwrap();
+            symlink(&local_link, home.join(".local")).unwrap();
+            let trash_script = clean_script(home.to_str().unwrap(), &["trash".into()], &[]);
+            let out = Command::new("sh").args(["-c", &trash_script]).output().unwrap();
+            assert!(out.status.success());
+            assert!(trash_sentinel.exists());
+
+            // Symlinked dev cache parent (.npm) must not be traversed.
+            let npm_target = outside.join("npm_cache");
+            std::fs::create_dir_all(npm_target.join("_cacache")).unwrap();
+            let npm_sentinel = npm_target.join("_cacache/keep");
+            std::fs::write(&npm_sentinel, b"ok").unwrap();
+            symlink(&npm_target, home.join(".npm")).unwrap();
+            let dev_script = clean_script(home.to_str().unwrap(), &["dev:npm".into()], &[]);
+            let out = Command::new("sh").args(["-c", &dev_script]).output().unwrap();
+            assert!(out.status.success());
+            assert!(npm_sentinel.exists());
+        }
     }
 }

@@ -14,10 +14,15 @@ ServerBox/
 ├── plugins/           # First-party Wasm plugins (process, services, storage, firewall, etc.)
 ├── crates/
 │   ├── sbm_app_runtime/ # Shared Wasmtime Component Model runtime & WIT contracts
+│   ├── sbm_cloudflare/  # Native Cloudflare Access tunnel client
+│   ├── sbm_ffi/         # flutter_rust_bridge binding crate
+│   ├── sbm_fs/          # Shared filesystem helpers for App and Monitor
+│   ├── sbm_mcp/         # Shared MCP server core for App and Monitor
+│   ├── sbm_native/      # Native sampler used by the Monitor
+│   ├── sbm_parser/      # Shared status parser for App and Monitor
 │   ├── sbm_plugin_sdk/  # Standalone Rust SDK for Wasm plugins (UiSpec, store, helpers)
-│   ├── sbm_parser/    # Shared status parser for App and Monitor
-│   ├── sbm_ffi/       # flutter_rust_bridge binding crate
-│   └── sbm_native/    # Native sampler used by the Monitor
+│   ├── sbm_redfish/     # Shared Redfish BMC client for App and Monitor
+│   └── sbm_virt/        # Shared virtualization (libvirt/Proxmox VE) logic
 ├── monitor/           # Monitor (Rust service + Svelte panel)
 ├── packages/          # Path-dependent Dart forks and shared webui package
 ├── docs/              # Astro Starlight documentation site
@@ -30,14 +35,12 @@ ServerBox/
 ```text
 lib/
 ├── core/              # Core utilities, extensions, and routing
+│   └── plugin/        # Plugin service, store, catalog, dev server, and hooks
 ├── data/              # Models, providers, stores, and SSH sessions
 │   ├── model/
 │   ├── provider/
 │   ├── store/         # SQLite storage
-│   ├── helper/
-│   ├── res/
-│   ├── service/       # systemd/procd/OpenRC and cron/user managers
-│   └── ssh/
+│   └── res/
 ├── view/              # Pages and reusable Widgets
 ├── generated/         # Generated localization code
 ├── l10n/              # Localization source ARB files
@@ -53,9 +56,11 @@ source definitions and regenerate them; do not edit the outputs by hand.
 
 ### `lib/core/`
 
-Contains extensions, routing, the route dialing layer (`route/`: `RoutePlanner`,
-`RouteDialService`, `NodeDialer`s, hop pools), and utilities shared across
-features. Keep page-specific business state in its provider or service.
+Contains extensions, routing, the plugin subsystem (`plugin/`: service,
+store, catalog, bundled sync, hooks, metrics, diagnostics, and Dev Server), the
+route dialing layer (`route/`: `RoutePlanner`, `RouteDialService`,
+`NodeDialer`s, hop pools), and utilities shared across features. Keep
+page-specific business state in its provider or service.
 
 ### `lib/data/model/`
 
@@ -104,7 +109,12 @@ Svelte package provides UI primitives and design tokens.
 ## Rust workspace
 
 - `crates/sbm_app_runtime/` hosts the shared Wasmtime Component Model plugin runtime (`sbm:app/*` and `sbm:monitor/*` WIT contracts, `.fsba` validation/signing, resident pool, probe scheduler, and `MetricStore`) used by both the App and Monitor.
+- `crates/sbm_cloudflare/` implements the native Cloudflare Access client for reaching services behind a Cloudflare Tunnel without `cloudflared`.
+- `crates/sbm_fs/` holds filesystem helpers shared by the App and Monitor.
+- `crates/sbm_mcp/` implements the shared MCP server core (protocol, HTTP checks, tokens, scopes, and tool catalog) used by both the App and Monitor.
 - `crates/sbm_plugin_sdk/` provides the standalone Rust SDK for Wasm plugins (`UiSpec`/`UiNode` schema, `define_store!`, shell/text/payload helpers).
+- `crates/sbm_redfish/` implements the shared Redfish client for BMC discovery, power, sensors, and certificate pinning.
+- `crates/sbm_virt/` holds shared virtualization models, rate calculations, error types, and snapshot rules for libvirt and Proxmox VE.
 - `plugins/` contains the bundled first-party Wasm plugins (`battery`, `benchmark`, `cron`, `firewall`, `gpu`, `iperf`, `process`, `sensors`, `services`, `shares`, `storage`, `users`).
 - `crates/sbm_parser/` parses command output into structured server status. The App calls it through FFI; Monitor uses it in its script collection path.
 - `crates/sbm_native/` samples metrics on the host running Monitor, using syscalls, procfs, or sysfs. The App collects remote data over SSH and does not call this crate on a remote host.

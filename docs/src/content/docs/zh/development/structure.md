@@ -13,10 +13,15 @@ ServerBox/
 ├── plugins/           # 第一方 Wasm 插件（process、services、storage、firewall 等）
 ├── crates/
 │   ├── sbm_app_runtime/ # 客户端与 Monitor 共用的 Wasmtime Component Model 运行时与 WIT 合约
+│   ├── sbm_cloudflare/  # 原生 Cloudflare Access 隧道客户端
+│   ├── sbm_ffi/         # flutter_rust_bridge 绑定 crate
+│   ├── sbm_fs/          # 客户端与 Monitor 共用的文件系统辅助函数
+│   ├── sbm_mcp/         # 客户端与 Monitor 共用的 MCP 服务端核心
+│   ├── sbm_native/      # Monitor 使用的原生系统指标采样器
+│   ├── sbm_parser/      # 客户端与 Monitor 共用的状态解析库
 │   ├── sbm_plugin_sdk/  # Wasm 插件独立 Rust SDK（UiSpec、store、辅助工具）
-│   ├── sbm_parser/    # 客户端与 Monitor 共用的状态解析库
-│   ├── sbm_ffi/       # flutter_rust_bridge 绑定 crate
-│   └── sbm_native/    # Monitor 使用的原生系统指标采样器
+│   ├── sbm_redfish/     # 客户端与 Monitor 共用的 Redfish BMC 客户端
+│   └── sbm_virt/        # 共用的虚拟化（libvirt / Proxmox VE）逻辑
 ├── monitor/           # Monitor（Rust 服务端 + Svelte 前端面板）
 ├── packages/          # 本地路径依赖的 Dart 分支包与共享 webui 组件库
 ├── docs/              # Astro Starlight 文档站
@@ -29,14 +34,12 @@ ServerBox/
 ```text
 lib/
 ├── core/              # 核心工具、扩展方法与路由
+│   └── plugin/        # 插件服务、存储、商店目录、Dev Server 与钩子
 ├── data/              # 数据模型、状态管理、存储与 SSH 会话
 │   ├── model/
 │   ├── provider/
 │   ├── store/         # SQLite 本地存储
-│   ├── helper/
-│   ├── res/
-│   ├── service/       # systemd/procd/OpenRC 及 cron/用户管理服务
-│   └── ssh/
+│   └── res/
 ├── view/              # 页面与可复用 UI 组件
 ├── generated/         # 自动生成的本地化代码
 ├── l10n/              # ARB 多语言源文件
@@ -50,7 +53,7 @@ lib/
 
 ### `lib/core/`
 
-存放跨模块复用的扩展方法、页面路由、连接路由拨号层（`route/`：`RoutePlanner`、`RouteDialService`、`NodeDialer` 与跳板连接池）及通用工具函数。特定页面的业务状态应放在对应的 Provider 或 Service 中。
+存放跨模块复用的扩展方法、页面路由、插件子系统（`plugin/`：服务、存储、商店目录、内置包同步、钩子、指标、诊断与 Dev Server）、连接路由拨号层（`route/`：`RoutePlanner`、`RouteDialService`、`NodeDialer` 与跳板连接池）及通用工具函数。特定页面的业务状态应放在对应的 Provider 或 Service 中。
 
 ### `lib/data/model/`
 
@@ -82,7 +85,7 @@ lib/
 
 ## 内部包（`packages/`）
 
-`packages/` 下的大多数学科目录是通过本地路径依赖引入的定制分支包：
+`packages/` 下的大多数目录是通过本地路径依赖引入的定制分支包：
 
 - `dartssh2/`：SSH 客户端实现
 - `fl_lib/`：共享 UI 组件与通用基础库
@@ -94,7 +97,12 @@ lib/
 ## Rust 工作区
 
 - `crates/sbm_app_runtime/`：客户端与 Monitor 共用的 Wasmtime Component Model 插件运行时（`sbm:app/*` 与 `sbm:monitor/*` WIT 合约、`.fsba` 校验与签名、驻留池、探针调度器与 `MetricStore`）。
+- `crates/sbm_cloudflare/`：原生 Cloudflare Access 客户端，无需安装 `cloudflared` 即可连接隧道后的服务。
+- `crates/sbm_fs/`：客户端与 Monitor 共用的文件系统辅助函数。
+- `crates/sbm_mcp/`：客户端与 Monitor 共用的 MCP 服务端核心（协议、HTTP 校验、token、scope 与工具目录）。
 - `crates/sbm_plugin_sdk/`：供 Wasm 插件使用的独立 Rust SDK（`UiSpec`/`UiNode` 声明式 UI 结构、`define_store!` 与 shell/文本/payload 辅助函数）。
+- `crates/sbm_redfish/`：共用的 Redfish 客户端，支持 BMC 发现、电源控制、传感器读取与证书固定。
+- `crates/sbm_virt/`：供 libvirt 与 Proxmox VE 共用的虚拟化模型、速率计算、错误类型与快照规则。
 - `plugins/`：内置的第一方 Wasm 插件源码（`battery`、`benchmark`、`cron`、`firewall`、`gpu`、`iperf`、`process`、`sensors`、`services`、`shares`、`storage`、`users`）。
 - `crates/sbm_parser/`：将命令行输出解析为结构化的服务器状态数据。Flutter 客户端通过 FFI 调用该库，Monitor 也在脚本采集模式中复用该库。
 - `crates/sbm_native/`：通过系统调用、`procfs` 或 `sysfs` 在 Monitor 所在宿主机上直接采样硬件与系统指标。Flutter 客户端通过 SSH 采集远程数据，不在远程主机上调用此 crate。

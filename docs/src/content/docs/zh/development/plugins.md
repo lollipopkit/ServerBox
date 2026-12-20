@@ -43,9 +43,9 @@ my-plugin/
 | 字段 | 约束说明 |
 |---|---|
 | `publisher`、`name` | 小写 `[a-z][a-z0-9_]*`（publisher 2–24 字符，name 1–24 字符）；插件 ID 为 `<publisher>.<name>`；`"serverbox"` 保留给官方签名包。 |
-| `version` | Semver 版本号（1–64 字符）。 |
+| `version` | App 端要求 1–64 字节（trim 后非空，不做 semver 正则校验）；Monitor 端要求 1–32 个无控制字符的字符。 |
 | `api`、`kind` | 固定为 `2` 与 `"wasm"`。 |
-| `title`、`description` | 字符串或按语言索引的映射表（`{"en": "...", "zh": "..."}`）。 |
+| `title`、`description` | 字符串或按语言索引的映射表（`{"en": "...", "zh": "..."}`；Monitor 端要求必须包含 `"en"` 键）。 |
 | `glyph`、`tone` | Material 图标名与 Monitor 白名单色调（`berry`、`soft`、`ink`、`sky`、`teal`、`violet`、`amber`、`leaf`、`pale`、`bright`、`mist`）。 |
 | `permissions` | 权限白名单：`status`、`metrics`、`process`、`root`、`network`、`notifications`、`background`、`providers`。 |
 | `os` | 可选目标系统过滤（`linux`、`macos`、`darwin`、`windows`、`freebsd`、`bsd`、`other`）；留空表示全平台。 |
@@ -54,15 +54,13 @@ my-plugin/
 
 ## WIT 契约（`sbm:app@0.1.0` 与 `sbm:monitor@0.1.0`）
 
-共享契约定义位于 `crates/sbm_app_runtime/wit/app.wit` 与 `crates/sbm_app_runtime/wit-monitor/monitor.wit`：
+规范契约定义位于 `crates/sbm_app_runtime/wit/app.wit` 与 `crates/sbm_app_runtime/wit-monitor/monitor.wit`（镜像同步到 `monitor/wit/app.wit` 与 `monitor/wit-monitor/monitor.wit`，并由测试校验一致性）：
 
 - **跨端能力（`sbm:app@0.1.0`）** — App（含纯 SSH 服务器）与 Monitor 均完整实现：
   - 共享类型（`use sbm:app/types@0.1.0.{...}`）：`error`、`os`、`output`。
   - 导入（按需导入 `sbm:app/*@0.1.0`）：`host`（`log`、`locale`）、`shell`（`exec`）、`root`（`exec`）、`http`（`fetch`）、`job`（`line`、`run`、`run-root`）、`metrics`（`publish`、`query-latest`、`query-series`）以及 `store`（按插件隔离、带 TTL 与容量配额的分桶持久化 KV，Monitor 端为 SQLite，App 端为按插件/服务器隔离的文件存储）。
   - 导出：`sbm:app/ui@0.1.0`（`spec`、`action`、`card`）、`sbm:app/probes@0.1.0`（`spec`、`parse`）、`sbm:app/hooks@0.1.0`（`subscribed`、`on-event`），以及可选的自定义 `api` / `jobs`。
 - **Monitor 专属能力（`sbm:monitor@0.1.0`）**：`agent`、流式下载 `http`、持久化 `series`、`notify`、`schedule` 及 `background` 导出。
-
-> **兼容性说明**：包含 `hosts` 或 `cardSlot` 的包需要 **Monitor >= 0.6.0**（旧版本会拒绝未知 manifest 字段）。App 数据库 schema 已升至 **v56**（不支持降级打开），原原生页面（进程、服务、用户、防火墙、存储/S.M.A.R.T.、传感器、GPU、电池、共享、计划任务、`iperf`、跑分）均已迁为 `serverbox.*` 插件，并移除了 Crisp 状态布局样式。
 
 安装期会自动检查组件的 WIT 导入与导出：导入 `sbm:app/shell`、`sbm:app/root`、`sbm:app/http`、`sbm:monitor/http`、`sbm:monitor/notify`、`sbm:monitor/schedule` 或导出 `sbm:monitor/background` 时，必须在 `manifest.json` 中声明对应权限，否则安装会被直接拒绝。
 
@@ -78,6 +76,10 @@ world sensors {
   export sbm:app/probes@0.1.0;
 }
 ```
+
+## 兼容性
+
+包含 `hosts` 或 `cardSlot` 的包需要 **Monitor >= 0.6.0**（旧版本会拒绝未知 manifest 字段）。App 数据库 schema 已升至 **v56**（不支持降级打开），原原生页面（进程、服务、用户、防火墙、存储/S.M.A.R.T.、传感器、GPU、电池、共享、计划任务、`iperf`、跑分）均已迁为 `serverbox.*` 插件，并移除了 Crisp 状态布局样式。
 
 ## 声明式原生 UI（`sbm_plugin_sdk`）
 
@@ -106,7 +108,7 @@ python3 scripts/plugin-dev.py pack --build ./my-plugin -o my-plugin.fsba
 python3 scripts/plugin-dev.py watch --url http://<host>:<port> --token <hex> --build ./my-plugin
 ```
 
-在固定容器内重新构建并验签内置插件（`assets/plugins/`）与 Monitor desk apps（`store/desk/`），均校验仓库提交的 `SIGNATURE` 文件：
+在固定容器内重新构建并验签内置插件（`assets/plugins/`）与 Monitor desk apps（`store/desk/`）；`.fsba` 产物已被 `.gitignore` 忽略，`SIGNATURE` 文件提交在 `plugins/*/SIGNATURE` 与 `monitor/apps/*/SIGNATURE` 下：
 
 ```sh
 python3 scripts/plugin-dev.py build-bundled --docker

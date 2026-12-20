@@ -25,9 +25,11 @@ Windows 与 Linux 端暂不支持 `serverbox://` 链接。
 | `serverbox://snippet/<id>?server=<id>` | 代码片段，在指定服务器上 |
 | `serverbox://add-server?host=…&port=…&user=…&name=…` | 预填好的新增服务器表单 |
 
-`<function>` 可选：`terminal`、`files`、`container`、`process`、`snippet`、`iperf`、`systemd`、`portForward`、`power`、`remoteDesktop`、`firewall`。
+`<function>` 可选：`terminal`、`files`、`container`、`snippet`、`portForward`、`power`、`remoteDesktop`。
 
-`<tab>` 可选：`server`、`ssh`、`file`、`snippet`、`agent`、`benchmark`、`remoteDesktop`、`virt`、`workspace`、`monitor`。
+`<tab>` 可选：`server`、`ssh`、`file`、`snippet`、`agent`、`remoteDesktop`、`virt`、`workspace`、`monitor`。
+
+深链仅支持上述仍在 `ServerFuncBtn` 与 `AppTab` 中的枚举值；进程、`iperf`、systemd 服务、防火墙与性能基准已迁移为内置插件（`serverbox.*`）。
 
 `add-server` 只有 `host` 是必填的。
 

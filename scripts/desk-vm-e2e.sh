@@ -18,9 +18,8 @@
 # starts a VM; runs the agent there as an ordinary account with a sudo
 # password, a systemd user service started at boot, over TLS with a
 # self-signed certificate; then runs frontend/e2e/<spec>.e2e.ts against it.
-# A `<name>_app` spec gets the package of `monitor/apps/<name>` built here
-# into store/desk/ (`scripts/build-desk-app.sh <name> --store`, wrapping
-# `scripts/plugin-dev.py build-desk --docker`), so the agent offers it in the App Store.
+# All bundled desk apps are built into store/desk/ via
+# `scripts/plugin-dev.py build-desk --docker` before compiling the agent.
 # For `kernel_app` it picks a version of the running kernel's flavour older than
 # it (SBM_E2E_KERNEL_VERSION). SBM_E2E_VM_PROXY (an HTTP proxy) reaches the
 # agent's environment. The passwords are made for the run and never
@@ -29,19 +28,32 @@ set -eu
 
 node=${1:-}
 spec=${2:-}
-[ -n "$node" ] && [ -f "$(dirname "$0")/../monitor/frontend/e2e/$spec.e2e.ts" ] || { sed -n '2,19p' "$0" >&2; exit 2; }
+[ -n "$node" ] && [ -f "$(dirname "$0")/../monitor/frontend/e2e/$spec.e2e.ts" ] || { sed -n '2,26p' "$0" >&2; exit 2; }
 build=${SBM_E2E_BUILD_HOST:-lkd-wsl}
 root=$(cd "$(dirname "$0")/.." && pwd)
 src='src/flutter_server_box'
 lab="$root/scripts/e2e-vm.sh"
+id=""
+addr=""
 work=$(mktemp -d)
+cleanup() {
+  case "$id" in
+    ''|*[!0-9]*) ;;
+    *)
+      if [ "${SBM_E2E_KEEP:-}" = 1 ]; then echo "==> vm $id kept at $addr"; else "$lab" down "$node" "$id" >/dev/null && echo "==> vm $id destroyed"; fi
+      ;;
+  esac
+  rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 remote() { printf '%s\n' "$1" | ssh "$build" sh -s; }
 
-# The package goes into store/desk/ first: the agent ships what is there.
-case $spec in *_app)
-  echo "==> build: package ${spec%_app}"
-  "$root/scripts/build-desk-app.sh" "${spec%_app}" --store | tail -n 1 ;;
-esac
+# Build all bundled desk apps into store/desk/ first: the agent embeds every
+# package listed in `monitor/src/apps/catalog.rs` via `include_bytes!`.
+echo "==> build: desk apps"
+python3 "$root/scripts/plugin-dev.py" build-desk --docker
 
 echo "==> build: agent on $build"
 rsync -az --delete \
@@ -64,11 +76,6 @@ read -r id addr <<EOF
 $(printf '%s\n' "$vm_out" | tail -n 1)
 EOF
 case $id in '' | *[!0-9]*) echo "the VM did not come up" >&2; exit 1 ;; esac
-cleanup() {
-  if [ "${SBM_E2E_KEEP:-}" = 1 ]; then echo "==> vm $id kept at $addr"; else "$lab" down "$node" "$id" >/dev/null && echo "==> vm $id destroyed"; fi
-  rm -rf "$work"
-}
-trap cleanup EXIT INT TERM
 vm() { ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "root@$addr" "$@"; }
 
 echo "==> vm $id: agent as an ordinary account"

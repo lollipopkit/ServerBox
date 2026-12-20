@@ -178,6 +178,8 @@ style = "mingcute"
 # "tab.virt.selected" = "icons/tab_virt_selected.png"
 # "tab.workspace" = "icons/tab_workspace.png"
 # "tab.workspace.selected" = "icons/tab_workspace_selected.png"
+# "tab.monitor" = "icons/tab_monitor.png"
+# "tab.monitor.selected" = "icons/tab_monitor_selected.png"
 # Navigation and settings icons.
 # "nav.more" = "icons/nav_more.png"
 # "nav.settings" = "icons/nav_settings.png"
