@@ -653,27 +653,36 @@ final class _SnippetFlowSheetState extends ConsumerState<_SnippetFlowSheet> {
                                               ],
                                               if (firstTag != null) ...[
                                                 const SizedBox(width: 5),
-                                                Container(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 5,
-                                                        vertical: 2,
+                                                ConstrainedBox(
+                                                  constraints:
+                                                      const BoxConstraints(
+                                                        maxWidth: 108,
                                                       ),
-                                                  decoration: BoxDecoration(
-                                                    color: scheme
-                                                        .surfaceContainerHighest,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          5,
+                                                  child: Container(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 5,
+                                                          vertical: 2,
                                                         ),
-                                                  ),
-                                                  child: Text(
-                                                    firstTag,
-                                                    style: TextStyle(
-                                                      fontFamily: 'monospace',
-                                                      fontSize: 10,
+                                                    decoration: BoxDecoration(
                                                       color: scheme
-                                                          .onSurfaceVariant,
+                                                          .surfaceContainerHighest,
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            5,
+                                                          ),
+                                                    ),
+                                                    child: Text(
+                                                      firstTag,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontFamily: 'monospace',
+                                                        fontSize: 10,
+                                                        color: scheme
+                                                            .onSurfaceVariant,
+                                                      ),
                                                     ),
                                                   ),
                                                 ),
@@ -991,7 +1000,7 @@ final class _SnippetFlowSheetState extends ConsumerState<_SnippetFlowSheet> {
             children: [
               Btn.text(
                 text: l10n.snippetRunAgain,
-                onTap: isRunning ? null : _startRun,
+                onTap: _startRun,
               ),
               _FooterPrimaryBtn(
                 onTap: isRunning ? _continueInTerminal : null,

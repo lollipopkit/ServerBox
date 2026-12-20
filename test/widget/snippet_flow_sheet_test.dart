@@ -358,4 +358,39 @@ void main() {
     );
     expect(res.substitutions.last.value, '••••');
   });
+
+  testWidgets('long first tag truncates cleanly without overflowing picker row', (
+    tester,
+  ) async {
+    final spi = seedSshServer(id: 'sn-9', name: 'kiri', host: '10.0.0.8');
+    final longTag = 'very-long-tag-name-${'segment-' * 6}end';
+    final snippets = [
+      Snippet(
+        id: 's9',
+        name: 'Check service status',
+        script: 'systemctl status nginx',
+        tags: [longTag],
+      ),
+    ];
+
+    await pumpHost(
+      tester,
+      size: const Size(390, 844),
+      onOpen: (ctx, _) => showSnippetFlowSheet(
+        ctx,
+        spi: spi,
+        snippets: snippets,
+        tags: {longTag},
+      ),
+    );
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Check service status'), findsOneWidget);
+    final tagText = tester.widget<Text>(find.text(longTag).last);
+    expect(tagText.maxLines, 1);
+    expect(tagText.overflow, TextOverflow.ellipsis);
+    expect(tester.takeException(), isNull);
+  });
 }

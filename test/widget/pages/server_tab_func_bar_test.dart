@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/data/model/app/menu/server_func.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
@@ -178,7 +179,7 @@ void main() {
 
     final termTextFinder = find.descendant(
       of: find.byType(ServerFuncBar),
-      matching: find.text('Terminal'),
+      matching: find.text(ServerFuncBtn.terminal.toStr),
     );
     expect(termTextFinder, findsOneWidget);
     final termText = tester.widget<Text>(termTextFinder);
