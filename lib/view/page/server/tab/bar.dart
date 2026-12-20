@@ -642,6 +642,10 @@ extension _Bar on _ServerPageState {
     // with.
     if (ref.read(serversProvider).serverOrder.isEmpty) return;
     if (!context.isOnScreen) return;
+    // Also honor currentHomeTabProvider when mounted outside HomePage's
+    // per-tab BackScope (e.g. standalone widget tests).
+    final tab = ref.read(currentHomeTabProvider);
+    if (tab != null && tab != AppTab.server) return;
 
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return;

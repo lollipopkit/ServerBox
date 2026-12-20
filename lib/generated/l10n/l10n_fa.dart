@@ -8733,4 +8733,17 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get notificationPermission => 'مجوز اعلان‌ها';
+
+  @override
+  String get snippetSearchHint => 'جستجوی نام یا دستور';
+
+  @override
+  String get snippetUntrustedWarn =>
+      'از طریق پیوند serverbox:// باز شده — پیش از اجرا بررسی کنید';
+
+  @override
+  String get snippetRunAgain => 'اجرای دوباره';
+
+  @override
+  String get snippetExited => 'خارج شد';
 }

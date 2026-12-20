@@ -1,21 +1,20 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:icons_plus/icons_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/data/res/github_id.dart';
 import 'package:server_box/data/res/url.dart';
+import 'package:server_box/data/store/history.dart';
+import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/setting/group.dart';
 
 const _sponsorUrl = 'https://lollipopkit.com/donate';
-const _ackBoxBaseHeight = 112.0;
+const _kAckSampleCount = 12;
 
 final class _CommunityLink {
   final String name;
@@ -128,6 +127,28 @@ final class _AppAboutPageState extends State<AppAboutPage>
       GithubIds.contributors.toList(growable: false);
   late final List<GhId> _participants =
       GithubIds.participants.toList(growable: false);
+  late final List<GhId> _sampledContributors = _sampleIds(_contributors);
+  late final List<GhId> _sampledParticipants = _sampleIds(_participants);
+  late bool _xClicked = getIt.isRegistered<HistoryStore>()
+      ? Stores.history.aboutXClicked.fetch()
+      : false;
+
+  static List<GhId> _sampleIds(List<GhId> source) {
+    if (source.length <= _kAckSampleCount) return source;
+    final copy = source.toList();
+    copy.shuffle(math.Random());
+    return List.unmodifiable(copy.take(_kAckSampleCount));
+  }
+
+  void _openCommunityLink(_CommunityLink link) {
+    if (link.url == Urls.myX && !_xClicked) {
+      setState(() => _xClicked = true);
+      if (getIt.isRegistered<HistoryStore>()) {
+        Stores.history.aboutXClicked.put(true);
+      }
+    }
+    _launch(link.url);
+  }
 
   @override
   void dispose() {
@@ -232,185 +253,120 @@ final class _AppAboutPageState extends State<AppAboutPage>
     final textScale = (MediaQuery.textScalerOf(context).scale(14.0) / 14.0)
         .clamp(1.0, 2.5);
 
+    const actionPadding = EdgeInsets.symmetric(horizontal: 10, vertical: 8);
+    const actionRadius = BorderRadius.all(Radius.circular(9));
+    final primaryStyle = TextStyle(
+      fontSize: 13,
+      fontWeight: FontWeight.w500,
+      color: scheme.primary,
+    );
+    final secondaryStyle = TextStyle(
+      fontSize: 13,
+      fontWeight: FontWeight.w500,
+      color: scheme.onSurfaceVariant,
+    );
+
+    final icon = ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: SizedBox(width: 54, height: 54, child: UIs.appIcon),
+    );
+
+    final nameAndVer = Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      alignment: WrapAlignment.center,
+      spacing: 8,
+      runSpacing: 6,
+      children: [
+        const Text(
+          BuildData.name,
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.2,
+          ),
+        ),
+        _buildVersionPill(scheme),
+      ],
+    );
+
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        nameAndVer,
+        const SizedBox(height: 5),
+        _buildMadeByLine(scheme),
+      ],
+    );
+
+    final actions = Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      alignment: WrapAlignment.center,
+      children: [
+        Material(
+          color: scheme.primary.withValues(alpha: isDark ? 0.14 : 0.10),
+          borderRadius: actionRadius,
+          clipBehavior: Clip.antiAlias,
+          child: Btn.row(
+            onTap: () => _launch(_sponsorUrl),
+            icon: Icon(MingCute.heart_fill, size: 15, color: scheme.primary),
+            text: l10n.sponsor,
+            textStyle: primaryStyle,
+            gap: 5,
+            padding: actionPadding,
+            mainAxisSize: MainAxisSize.min,
+            borderRadius: actionRadius,
+          ),
+        ),
+        Btn.row(
+          onTap: () => _launch(Urls.appHelp),
+          icon: Icon(
+            Icons.chat_bubble_outline_rounded,
+            size: 15,
+            color: scheme.onSurfaceVariant,
+          ),
+          text: libL10n.feedback,
+          textStyle: secondaryStyle,
+          gap: 5,
+          padding: actionPadding,
+          mainAxisSize: MainAxisSize.min,
+          borderRadius: actionRadius,
+        ),
+        Btn.row(
+          onTap: _openLicenses,
+          icon: Icon(
+            Icons.description_outlined,
+            size: 15,
+            color: scheme.onSurfaceVariant,
+          ),
+          text: libL10n.license,
+          textStyle: secondaryStyle,
+          gap: 5,
+          padding: actionPadding,
+          mainAxisSize: MainAxisSize.min,
+          borderRadius: actionRadius,
+        ),
+      ],
+    );
+
     return CardX(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
-            child: LayoutBuilder(
-              builder: (context, cons) {
-                final innerWidth = cons.maxWidth;
-                final effectiveWidth = innerWidth / textScale;
-                final centered = effectiveWidth < 400;
-
-                // Reserve enough room for icon + title/version/byline before allowing
-                // actions to sit inline on the right; bound the Wrap so long locales
-                // wrap neatly instead of crushing `info` or overflowing the Row.
-                final minInfoWidth = 210.0 * textScale.clamp(1.0, 1.8);
-                final maxActionsWidth = innerWidth - 54.0 - 32.0 - minInfoWidth;
-                final inline = effectiveWidth >= 660 && maxActionsWidth >= 220.0;
-
-                final icon = ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: SizedBox(width: 54, height: 54, child: UIs.appIcon),
-                );
-
-                final nameAndVer = Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  alignment: centered
-                      ? WrapAlignment.center
-                      : WrapAlignment.start,
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    const Text(
-                      BuildData.name,
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.2,
-                      ),
-                    ),
-                    _buildVersionPill(scheme),
-                  ],
-                );
-
-                final info = Column(
-                  crossAxisAlignment: centered
-                      ? CrossAxisAlignment.center
-                      : CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    nameAndVer,
-                    const SizedBox(height: 5),
-                    _buildMadeByLine(scheme, centered: centered),
-                  ],
-                );
-
-                const actionPadding = EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                );
-                const actionRadius = BorderRadius.all(Radius.circular(9));
-                final primaryStyle = TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  color: scheme.primary,
-                );
-                final secondaryStyle = TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  color: scheme.onSurfaceVariant,
-                );
-
-                final actions = Wrap(
-                  spacing: 4,
-                  runSpacing: 4,
-                  alignment: centered
-                      ? WrapAlignment.center
-                      : inline
-                          ? WrapAlignment.end
-                          : WrapAlignment.start,
-                  children: [
-                    Material(
-                      color: scheme.primary.withValues(
-                        alpha: isDark ? 0.14 : 0.10,
-                      ),
-                      borderRadius: actionRadius,
-                      clipBehavior: Clip.antiAlias,
-                      child: Btn.row(
-                        onTap: () => _launch(_sponsorUrl),
-                        icon: Icon(
-                          MingCute.heart_fill,
-                          size: 15,
-                          color: scheme.primary,
-                        ),
-                        text: l10n.sponsor,
-                        textStyle: primaryStyle,
-                        gap: 5,
-                        padding: actionPadding,
-                        mainAxisSize: MainAxisSize.min,
-                        borderRadius: actionRadius,
-                      ),
-                    ),
-                    Btn.row(
-                      onTap: () => _launch(Urls.appHelp),
-                      icon: Icon(
-                        Icons.chat_bubble_outline_rounded,
-                        size: 15,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      text: libL10n.feedback,
-                      textStyle: secondaryStyle,
-                      gap: 5,
-                      padding: actionPadding,
-                      mainAxisSize: MainAxisSize.min,
-                      borderRadius: actionRadius,
-                    ),
-                    Btn.row(
-                      onTap: _openLicenses,
-                      icon: Icon(
-                        Icons.description_outlined,
-                        size: 15,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      text: libL10n.license,
-                      textStyle: secondaryStyle,
-                      gap: 5,
-                      padding: actionPadding,
-                      mainAxisSize: MainAxisSize.min,
-                      borderRadius: actionRadius,
-                    ),
-                  ],
-                );
-
-                if (inline) {
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    spacing: 16,
-                    children: [
-                      icon,
-                      Expanded(child: info),
-                      ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: maxActionsWidth),
-                        child: actions,
-                      ),
-                    ],
-                  );
-                }
-
-                if (centered) {
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      icon,
-                      const SizedBox(height: 12),
-                      info,
-                      const SizedBox(height: 12),
-                      actions,
-                    ],
-                  );
-                }
-
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      spacing: 14,
-                      children: [
-                        icon,
-                        Expanded(child: info),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    actions,
-                  ],
-                );
-              },
+            padding: const EdgeInsets.fromLTRB(18, 20, 18, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                icon,
+                const SizedBox(height: 12),
+                info,
+                const SizedBox(height: 12),
+                actions,
+              ],
             ),
           ),
           Divider(
@@ -443,9 +399,16 @@ final class _AppAboutPageState extends State<AppAboutPage>
 
     Widget buildButton(_CommunityLink link) {
       final fg = (isDark ? link.darkFg : link.lightFg) ?? scheme.onSurface;
-      return Btn.row(
-        onTap: () => _launch(link.url),
-        icon: Icon(link.icon, size: 15, color: fg),
+      final icon = Icon(link.icon, size: 15, color: fg);
+      Widget button(bool showBadge) => Btn.row(
+        onTap: () => _openCommunityLink(link),
+        icon: showBadge
+            ? Badge(
+                key: const ValueKey('about_x_badge'),
+                smallSize: 7,
+                child: icon,
+              )
+            : icon,
         text: link.name,
         textStyle: labelStyle,
         gap: 6,
@@ -454,6 +417,13 @@ final class _AppAboutPageState extends State<AppAboutPage>
         mainAxisSize: MainAxisSize.max,
         borderRadius: BorderRadius.zero,
       );
+      if (link.url == Urls.myX && getIt.isRegistered<HistoryStore>()) {
+        return ValueListenableBuilder<bool>(
+          valueListenable: Stores.history.aboutXClicked.listenable(),
+          builder: (_, clicked, _) => button(!clicked),
+        );
+      }
+      return button(link.url == Urls.myX && !_xClicked);
     }
 
     return Material(
@@ -545,7 +515,7 @@ final class _AppAboutPageState extends State<AppAboutPage>
     );
   }
 
-  Widget _buildMadeByLine(ColorScheme scheme, {required bool centered}) {
+  Widget _buildMadeByLine(ColorScheme scheme) {
     const token = '\u0000';
     final parts = l10n.madeWithLove(token).split(token);
     final baseStyle = TextStyle(
@@ -573,7 +543,7 @@ final class _AppAboutPageState extends State<AppAboutPage>
           ],
         ],
       ),
-      textAlign: centered ? TextAlign.center : TextAlign.start,
+      textAlign: TextAlign.center,
     );
   }
 
@@ -616,7 +586,7 @@ final class _AppAboutPageState extends State<AppAboutPage>
                 size: 16,
                 color: UIs.textGrey.color,
               ),
-              onTap: app.url.launchUrl,
+              onTap: () => _launch(app.url),
             ),
           ),
       ]),
@@ -631,24 +601,24 @@ final class _AppAboutPageState extends State<AppAboutPage>
         [
           SettingsRow(
             l10n.aboutContributors,
-            () => _RotatingChipSection(
-              key: const ValueKey('about_contributors_rotator'),
+            () => _AcknowledgementChipSection(
+              key: const ValueKey('about_contributors_section'),
               title: l10n.aboutContributors,
               ids: _contributors,
+              sampledIds: _sampledContributors,
               urlFor: (id) => id.prsUrl,
-              initialDelay: const Duration(seconds: 3),
-              interval: const Duration(seconds: 4),
+              onLaunch: _launch,
             ),
           ),
           SettingsRow(
             l10n.aboutParticipants,
-            () => _RotatingChipSection(
-              key: const ValueKey('about_participants_rotator'),
+            () => _AcknowledgementChipSection(
+              key: const ValueKey('about_participants_section'),
               title: l10n.aboutParticipants,
               ids: _participants,
+              sampledIds: _sampledParticipants,
               urlFor: (id) => id.issuesUrl,
-              initialDelay: const Duration(milliseconds: 4800),
-              interval: const Duration(milliseconds: 4200),
+              onLaunch: _launch,
             ),
           ),
         ],
@@ -710,227 +680,52 @@ final class _AppAboutPageState extends State<AppAboutPage>
   bool get wantKeepAlive => true;
 }
 
-final class _EdgeFadeState {
-  const _EdgeFadeState({this.fadeTop = false, this.fadeBottom = false});
-
-  final bool fadeTop;
-  final bool fadeBottom;
-
-  @override
-  bool operator ==(Object other) =>
-      other is _EdgeFadeState &&
-      other.fadeTop == fadeTop &&
-      other.fadeBottom == fadeBottom;
-
-  @override
-  int get hashCode => Object.hash(fadeTop, fadeBottom);
-}
-
-final _edgeFadeProvider = NotifierProvider.autoDispose
-    .family<_EdgeFadeNotifier, _EdgeFadeState, Object>(_EdgeFadeNotifier.new);
-
-final class _EdgeFadeNotifier extends Notifier<_EdgeFadeState> {
-  _EdgeFadeNotifier(this.key);
-
-  final Object key;
-
-  @override
-  _EdgeFadeState build() => const _EdgeFadeState();
-
-  void update({required bool fadeTop, required bool fadeBottom}) {
-    if (state.fadeTop == fadeTop && state.fadeBottom == fadeBottom) return;
-    state = _EdgeFadeState(fadeTop: fadeTop, fadeBottom: fadeBottom);
-  }
-}
-
-final class _RotatingChipSection extends ConsumerStatefulWidget {
-  const _RotatingChipSection({
+final class _AcknowledgementChipSection extends StatelessWidget {
+  const _AcknowledgementChipSection({
     super.key,
     required this.title,
     required this.ids,
+    required this.sampledIds,
     required this.urlFor,
-    required this.initialDelay,
-    required this.interval,
+    required this.onLaunch,
   });
 
   final String title;
   final List<GhId> ids;
+  final List<GhId> sampledIds;
   final String Function(GhId) urlFor;
-  final Duration initialDelay;
-  final Duration interval;
+  final void Function(String url) onLaunch;
 
-  @override
-  ConsumerState<_RotatingChipSection> createState() =>
-      _RotatingChipSectionState();
-}
-
-final class _RotatingChipSectionState
-    extends ConsumerState<_RotatingChipSection> {
-  final _stateKey = Object();
-  final _scrollCtrl = ScrollController();
-  Timer? _timer;
-  bool _hovered = false;
-  bool _pointerDown = false;
-  bool _userScrolling = false;
-  bool _focused = false;
-  bool _animating = false;
-  bool _hasRunOnce = false;
-  bool _reduceMotion = false;
-  bool _tickerEnabled = true;
-
-  bool get _canAutoScroll =>
-      mounted &&
-      !_hovered &&
-      !_pointerDown &&
-      !_userScrolling &&
-      !_focused &&
-      !_reduceMotion &&
-      _tickerEnabled;
-
-  bool _metricsReady(ScrollPosition pos) =>
-      pos.hasPixels && pos.hasContentDimensions && pos.hasViewportDimension;
-
-  @override
-  void initState() {
-    super.initState();
-    _scrollCtrl.addListener(_updateFade);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _updateFade();
-    });
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _reduceMotion = context.reduceMotion;
-    _tickerEnabled = TickerMode.valuesOf(context).enabled;
-    if (!_canAutoScroll) {
-      _cancelTimer();
-      if ((_reduceMotion || !_tickerEnabled) &&
-          _animating &&
-          _scrollCtrl.hasClients) {
-        final pos = _scrollCtrl.position;
-        if (pos.hasPixels) {
-          _scrollCtrl.jumpTo(pos.pixels);
-        }
-      }
-    } else if (_timer == null && !_animating) {
-      _schedule(_hasRunOnce ? widget.interval : widget.initialDelay);
-    }
-  }
-
-  @override
-  void dispose() {
-    _cancelTimer();
-    _scrollCtrl.removeListener(_updateFade);
-    _scrollCtrl.dispose();
-    super.dispose();
-  }
-
-  void _cancelTimer() {
-    _timer?.cancel();
-    _timer = null;
-  }
-
-  void _schedule(Duration delay) {
-    _cancelTimer();
-    if (!_canAutoScroll) return;
-    _timer = Timer(delay, _tick);
-  }
-
-  void _updateFade() {
-    if (!mounted || !_scrollCtrl.hasClients) return;
-    final pos = _scrollCtrl.position;
-    if (!_metricsReady(pos)) return;
-    final top = pos.pixels > 2.0;
-    final bottom =
-        pos.maxScrollExtent > 2.0 && pos.pixels < pos.maxScrollExtent - 2.0;
-    ref
-        .read(_edgeFadeProvider(_stateKey).notifier)
-        .update(fadeTop: top, fadeBottom: bottom);
-  }
-
-  Future<void> _tick() async {
-    _timer = null;
-    if (!_canAutoScroll) return;
-    if (!_scrollCtrl.hasClients) {
-      _schedule(widget.interval);
-      return;
-    }
-    final pos = _scrollCtrl.position;
-    if (!_metricsReady(pos) || pos.viewportDimension <= 0) {
-      _schedule(widget.interval);
-      return;
-    }
-    if (pos.maxScrollExtent <= 1.0) return;
-
-    final atEnd = pos.pixels >= pos.maxScrollExtent - 2.0;
-    final double target;
-    final Duration duration;
-    if (atEnd) {
-      target = 0.0;
-      duration = const Duration(milliseconds: 520);
-    } else {
-      final step = math.min(
-        pos.viewportDimension,
-        math.max(48.0, pos.viewportDimension * 0.85),
-      );
-      final raw = (pos.pixels + step).clamp(0.0, pos.maxScrollExtent);
-      target = (pos.maxScrollExtent - raw) < 24.0 ? pos.maxScrollExtent : raw;
-      duration = const Duration(milliseconds: 650);
-    }
-
-    _animating = true;
-    _hasRunOnce = true;
-    try {
-      await _scrollCtrl.animateTo(
-        target,
-        duration: duration,
-        curve: Curves.easeInOutCubic,
-      );
-    } finally {
-      _animating = false;
-      if (_canAutoScroll) {
-        _schedule(widget.interval);
-      }
-    }
-  }
-
-  bool _onScrollMetrics(ScrollMetricsNotification notification) {
-    if (notification.depth != 0) return false;
-    _updateFade();
-    if (_canAutoScroll &&
-        _timer == null &&
-        !_animating &&
-        notification.metrics.maxScrollExtent > 1.0) {
-      _schedule(_hasRunOnce ? widget.interval : widget.initialDelay);
-    }
-    return false;
-  }
-
-  bool _onScrollNotification(ScrollNotification notification) {
-    if (notification.depth != 0) return false;
-    if (notification is ScrollStartNotification) {
-      if (notification.dragDetails != null || !_animating) {
-        _userScrolling = true;
-        _cancelTimer();
-      }
-    } else if (notification is ScrollEndNotification && _userScrolling) {
-      _userScrolling = false;
-      if (_canAutoScroll && !_animating) {
-        _schedule(widget.interval);
-      }
-    }
-    return false;
+  void _showAll(BuildContext context) {
+    final maxHeight = context.mediaQuery.size.height * 0.65;
+    context.showSheet<void>(
+      title: '$title (${ids.length})',
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: SingleChildScrollView(
+          child: SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final id in ids)
+                  _GhChip(
+                    label: '@$id',
+                    onTap: () => onLaunch(urlFor(id)),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final textScale = (MediaQuery.textScalerOf(context).scale(14.0) / 14.0)
-        .clamp(1.0, 1.5);
-    final boxHeight = _ackBoxBaseHeight * textScale;
+    final hasMore = ids.length > sampledIds.length;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
@@ -942,7 +737,7 @@ final class _RotatingChipSectionState
             children: [
               Expanded(
                 child: Text(
-                  widget.title,
+                  title,
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
@@ -953,7 +748,7 @@ final class _RotatingChipSectionState
                 ),
               ),
               Text(
-                '${widget.ids.length}',
+                '${ids.length}',
                 style: TextStyle(
                   fontSize: 11.5,
                   color: UIs.textGrey.color,
@@ -963,173 +758,44 @@ final class _RotatingChipSectionState
             ],
           ),
           const SizedBox(height: 8),
-          Focus(
-            canRequestFocus: false,
-            skipTraversal: true,
-            onFocusChange: (hasFocus) {
-              _focused = hasFocus;
-              if (hasFocus) {
-                _cancelTimer();
-              } else if (_canAutoScroll && !_animating) {
-                _schedule(widget.interval);
-              }
-            },
-            child: Listener(
-              onPointerDown: (_) {
-                _pointerDown = true;
-                _cancelTimer();
-              },
-              onPointerUp: (_) {
-                _pointerDown = false;
-                if (_canAutoScroll && !_animating) {
-                  _schedule(widget.interval);
-                }
-              },
-              onPointerCancel: (_) {
-                _pointerDown = false;
-                if (_canAutoScroll && !_animating) {
-                  _schedule(widget.interval);
-                }
-              },
-              child: MouseRegion(
-                onEnter: (_) {
-                  _hovered = true;
-                  _cancelTimer();
-                },
-                onExit: (_) {
-                  _hovered = false;
-                  if (_canAutoScroll && !_animating) {
-                    _schedule(const Duration(milliseconds: 1200));
-                  }
-                },
-                child: SizedBox(
-                  height: boxHeight,
-                  child: Consumer(
-                    builder: (_, ref, child) {
-                      final fade = ref.watch(_edgeFadeProvider(_stateKey));
-                      return _EdgeFade(
-                        fadeTop: fade.fadeTop,
-                        fadeBottom: fade.fadeBottom,
-                        child: child!,
-                      );
-                    },
-                    child: ScrollConfiguration(
-                      behavior: ScrollConfiguration.of(context)
-                          .copyWith(scrollbars: false),
-                      child: NotificationListener<ScrollMetricsNotification>(
-                        onNotification: _onScrollMetrics,
-                        child: NotificationListener<ScrollNotification>(
-                          onNotification: _onScrollNotification,
-                          child: SingleChildScrollView(
-                            controller: _scrollCtrl,
-                            padding: const EdgeInsets.symmetric(vertical: 2),
-                            child: SizedBox(
-                              width: double.infinity,
-                              child: Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: [
-                                  for (final id in widget.ids)
-                                    _GhChip(
-                                      label: '@$id',
-                                      onTap: () => widget.urlFor(id).launchUrl(),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final id in sampledIds)
+                _GhChip(
+                  label: '@$id',
+                  onTap: () => onLaunch(urlFor(id)),
                 ),
+            ],
+          ),
+          if (hasMore) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Btn.row(
+                onTap: () => _showAll(context),
+                text: l10n.showAllFmt(ids.length),
+                textStyle: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: scheme.primary,
+                ),
+                icon: Icon(
+                  Icons.chevron_right_rounded,
+                  size: 16,
+                  color: scheme.primary,
+                ),
+                gap: 2,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                mainAxisSize: MainAxisSize.min,
+                borderRadius: BorderRadius.circular(8),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );
-  }
-}
-
-/// Applies top/bottom alpha edge fades without rebuilding or reparenting its
-/// child when fade visibility toggles, and skips compositing when unfaded.
-final class _EdgeFade extends SingleChildRenderObjectWidget {
-  const _EdgeFade({
-    required this.fadeTop,
-    required this.fadeBottom,
-    required super.child,
-  });
-
-  final bool fadeTop;
-  final bool fadeBottom;
-
-  @override
-  _RenderEdgeFade createRenderObject(BuildContext context) =>
-      _RenderEdgeFade(fadeTop, fadeBottom);
-
-  @override
-  void updateRenderObject(BuildContext context, _RenderEdgeFade renderObject) {
-    renderObject
-      ..fadeTop = fadeTop
-      ..fadeBottom = fadeBottom;
-  }
-}
-
-final class _RenderEdgeFade extends RenderProxyBox {
-  _RenderEdgeFade(this._fadeTop, this._fadeBottom);
-
-  bool _fadeTop;
-  set fadeTop(bool value) {
-    if (_fadeTop == value) return;
-    _fadeTop = value;
-    markNeedsCompositingBitsUpdate();
-    markNeedsPaint();
-  }
-
-  bool _fadeBottom;
-  set fadeBottom(bool value) {
-    if (_fadeBottom == value) return;
-    _fadeBottom = value;
-    markNeedsCompositingBitsUpdate();
-    markNeedsPaint();
-  }
-
-  @override
-  ShaderMaskLayer? get layer => super.layer as ShaderMaskLayer?;
-
-  @override
-  bool get alwaysNeedsCompositing => child != null && (_fadeTop || _fadeBottom);
-
-  @override
-  void paint(PaintingContext context, Offset offset) {
-    if (child == null) {
-      layer = null;
-      return;
-    }
-    if (!_fadeTop && !_fadeBottom) {
-      layer = null;
-      super.paint(context, offset);
-      return;
-    }
-    assert(needsCompositing);
-    final shader = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: [
-        _fadeTop ? Colors.transparent : Colors.black,
-        Colors.black,
-        Colors.black,
-        _fadeBottom ? Colors.transparent : Colors.black,
-      ],
-      stops: const [0.0, 0.14, 0.86, 1.0],
-    ).createShader(Offset.zero & size);
-    layer ??= ShaderMaskLayer();
-    layer!
-      ..shader = shader
-      ..maskRect = offset & size
-      ..blendMode = BlendMode.dstIn;
-    context.pushLayer(layer!, super.paint, offset);
   }
 }
 

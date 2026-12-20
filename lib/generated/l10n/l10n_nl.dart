@@ -8761,4 +8761,17 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get notificationPermission => 'Meldingsmachtiging';
+
+  @override
+  String get snippetSearchHint => 'Zoek naam of opdracht';
+
+  @override
+  String get snippetUntrustedWarn =>
+      'Geopend via serverbox://-link — controleer vóór uitvoeren';
+
+  @override
+  String get snippetRunAgain => 'Opnieuw uitvoeren';
+
+  @override
+  String get snippetExited => 'Afgesloten';
 }

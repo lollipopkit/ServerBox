@@ -108,10 +108,12 @@ class ContainerResourceList extends StatelessWidget {
 class ContainerResourceBuilderList extends StatelessWidget {
   final int itemCount;
   final NullableIndexedWidgetBuilder itemBuilder;
+  final ChildIndexGetter? findChildIndexCallback;
 
   const ContainerResourceBuilderList({
     required this.itemCount,
     required this.itemBuilder,
+    this.findChildIndexCallback,
     super.key,
   });
 
@@ -124,6 +126,7 @@ class ContainerResourceBuilderList extends StatelessWidget {
           padding: EdgeInsets.fromLTRB(horizontal, 13, horizontal, 96),
           itemCount: itemCount,
           itemBuilder: itemBuilder,
+          findChildIndexCallback: findChildIndexCallback,
         );
       },
     );

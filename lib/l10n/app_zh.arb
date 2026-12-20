@@ -2451,5 +2451,9 @@
   "appIcon": "应用图标",
   "appIconClean": "简约",
   "appIconPending": "离开应用后生效",
-  "notificationPermission": "通知权限"
+  "notificationPermission": "通知权限",
+  "snippetSearchHint": "搜索名称或命令",
+  "snippetUntrustedWarn": "来自外部链接 serverbox://，请核对命令内容后运行",
+  "snippetRunAgain": "重跑",
+  "snippetExited": "已退出"
 }

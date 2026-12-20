@@ -337,6 +337,27 @@ abstract final class SpiRouteQuery {
     credentialsById: credentialsById,
   )?.user;
 
+  /// Trimmed host of [spi]'s leading SSH node, or `null` when absent, empty,
+  /// or routed via a [TailcatNode] whose peer address is secret.
+  static String? primarySshHostOf(
+    Spi spi, {
+    Map<String, Node>? nodesById,
+  }) {
+    final node = primarySshNodeOf(spi, nodesById: nodesById);
+    if (node == null) return null;
+    final hasNodeStore = nodesById == null && getIt.isRegistered<NodeStore>();
+    final viaNode = node.via == null
+        ? null
+        : _lookupNode(
+            node.via!,
+            nodesById: nodesById,
+            hasNodeStore: hasNodeStore,
+          );
+    if (viaNode is TailcatNode) return null;
+    final host = node.host.trim();
+    return host.isEmpty ? null : host;
+  }
+
   /// Whether [spi]'s leading SSH user is `root`.
   static bool isRootUserOf(
     Spi spi, {

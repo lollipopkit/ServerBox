@@ -8776,4 +8776,17 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get notificationPermission => 'Autorizzazione notifiche';
+
+  @override
+  String get snippetSearchHint => 'Cerca nome o comando';
+
+  @override
+  String get snippetUntrustedWarn =>
+      'Aperto tramite link serverbox:// — verifica prima di eseguire';
+
+  @override
+  String get snippetRunAgain => 'Esegui di nuovo';
+
+  @override
+  String get snippetExited => 'Terminato';
 }

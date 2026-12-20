@@ -8747,4 +8747,17 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get notificationPermission => 'Разрешение на уведомления';
+
+  @override
+  String get snippetSearchHint => 'Поиск по имени или команде';
+
+  @override
+  String get snippetUntrustedWarn =>
+      'Открыто по ссылке serverbox:// — проверьте перед запуском';
+
+  @override
+  String get snippetRunAgain => 'Запустить снова';
+
+  @override
+  String get snippetExited => 'Завершено';
 }

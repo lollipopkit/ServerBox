@@ -8364,4 +8364,16 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get notificationPermission => '알림 권한';
+
+  @override
+  String get snippetSearchHint => '이름 또는 명령 검색';
+
+  @override
+  String get snippetUntrustedWarn => 'serverbox:// 링크로 열렸습니다 — 실행 전에 내용을 확인하세요';
+
+  @override
+  String get snippetRunAgain => '다시 실행';
+
+  @override
+  String get snippetExited => '종료됨';
 }

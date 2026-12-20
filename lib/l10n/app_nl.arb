@@ -2451,5 +2451,9 @@
   "appIcon": "App-icoon",
   "appIconClean": "Eenvoudig",
   "appIconPending": "Wordt toegepast bij het verlaten van de app",
-  "notificationPermission": "Meldingsmachtiging"
+  "notificationPermission": "Meldingsmachtiging",
+  "snippetSearchHint": "Zoek naam of opdracht",
+  "snippetUntrustedWarn": "Geopend via serverbox://-link — controleer vóór uitvoeren",
+  "snippetRunAgain": "Opnieuw uitvoeren",
+  "snippetExited": "Afgesloten"
 }

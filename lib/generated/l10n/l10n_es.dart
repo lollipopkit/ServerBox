@@ -8802,4 +8802,17 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get notificationPermission => 'Permiso de notificaciones';
+
+  @override
+  String get snippetSearchHint => 'Buscar nombre o comando';
+
+  @override
+  String get snippetUntrustedWarn =>
+      'Abierto mediante enlace serverbox:// — verifica antes de ejecutar';
+
+  @override
+  String get snippetRunAgain => 'Ejecutar de nuevo';
+
+  @override
+  String get snippetExited => 'Finalizado';
 }

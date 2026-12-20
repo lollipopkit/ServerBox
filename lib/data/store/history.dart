@@ -87,4 +87,11 @@ class HistoryStore extends SqliteStore {
   ///
   /// TODO: delete once no install can still be carrying one.
   late final homeTabIndex = propertyDefault('homeTabIndex', 0);
+
+  /// Whether the X button on the About page has been tapped on this device.
+  late final aboutXClicked = propertyDefault(
+    'aboutXClicked',
+    false,
+    updateLastModified: false,
+  );
 }

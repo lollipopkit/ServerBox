@@ -8236,6 +8236,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get notificationPermission => '通知权限';
+
+  @override
+  String get snippetSearchHint => '搜索名称或命令';
+
+  @override
+  String get snippetUntrustedWarn => '来自外部链接 serverbox://，请核对命令内容后运行';
+
+  @override
+  String get snippetRunAgain => '重跑';
+
+  @override
+  String get snippetExited => '已退出';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -16473,4 +16485,16 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get notificationPermission => '通知權限';
+
+  @override
+  String get snippetSearchHint => '搜尋名稱或指令';
+
+  @override
+  String get snippetUntrustedWarn => '來自外部連結 serverbox://，請核對指令內容後執行';
+
+  @override
+  String get snippetRunAgain => '重跑';
+
+  @override
+  String get snippetExited => '已退出';
 }

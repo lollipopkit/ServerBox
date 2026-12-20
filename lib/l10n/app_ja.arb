@@ -2451,5 +2451,9 @@
   "appIcon": "アプリアイコン",
   "appIconClean": "シンプル",
   "appIconPending": "アプリを離れると適用されます",
-  "notificationPermission": "通知権限"
+  "notificationPermission": "通知権限",
+  "snippetSearchHint": "名前またはコマンドを検索",
+  "snippetUntrustedWarn": "serverbox:// リンクから開かれました — 実行前に内容を確認してください",
+  "snippetRunAgain": "再実行",
+  "snippetExited": "終了"
 }

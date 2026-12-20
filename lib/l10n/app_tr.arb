@@ -2451,5 +2451,9 @@
   "appIcon": "Uygulama simgesi",
   "appIconClean": "Sade",
   "appIconPending": "Uygulamadan çıkınca uygulanır",
-  "notificationPermission": "Bildirim izni"
+  "notificationPermission": "Bildirim izni",
+  "snippetSearchHint": "Ad veya komut ara",
+  "snippetUntrustedWarn": "serverbox:// bağlantısıyla açıldı — çalıştırmadan önce doğrulayın",
+  "snippetRunAgain": "Tekrar çalıştır",
+  "snippetExited": "Çıkıldı"
 }

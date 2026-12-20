@@ -10432,5 +10432,21 @@
   "notificationPermission": "Notification permission",
   "@notificationPermission": {
     "description": "Settings row title to grant Android notification permission for background running."
+  },
+  "snippetSearchHint": "Search name or command",
+  "@snippetSearchHint": {
+    "description": "Placeholder for filtering snippets by name or script."
+  },
+  "snippetUntrustedWarn": "Triggered via serverbox:// link — verify before running",
+  "@snippetUntrustedWarn": {
+    "description": "Warning shown before running a snippet opened from an external link."
+  },
+  "snippetRunAgain": "Run again",
+  "@snippetRunAgain": {
+    "description": "Button to re-execute a snippet inside the runner sheet."
+  },
+  "snippetExited": "Exited",
+  "@snippetExited": {
+    "description": "Status label after a snippet shell finishes running."
   }
 }

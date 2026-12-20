@@ -36,7 +36,7 @@ abstract final class AppLinkRouter {
           ref.read(serverDetailRequestProvider.notifier).go(id);
           ref.read(homeTabRequestProvider.notifier).go(AppTab.server);
         } else {
-          runServerFunc(func, spi, context, ref);
+          runServerFunc(func, spi, context, ref, untrusted: true);
         }
       case AddServerLink(:final name, :final host, :final port, :final user):
         await ServerEditPage.route.go(
@@ -63,7 +63,7 @@ abstract final class AppLinkRouter {
             ? await _pickServer(context, ref)
             : _server(ref, serverId);
         if (spi == null || !context.mounted) return;
-        await confirmAndRunSnippet(context, ref, spi, snippet);
+        await confirmAndRunSnippet(context, ref, spi, snippet, untrusted: true);
     }
   }
 

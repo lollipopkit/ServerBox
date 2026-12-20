@@ -2451,5 +2451,9 @@
   "appIcon": "Іконка застосунку",
   "appIconClean": "Мінімальна",
   "appIconPending": "Застосується після виходу із застосунку",
-  "notificationPermission": "Дозвіл на сповіщення"
+  "notificationPermission": "Дозвіл на сповіщення",
+  "snippetSearchHint": "Пошук за назвою або командою",
+  "snippetUntrustedWarn": "Відкрито за посиланням serverbox:// — перевірте перед запуском",
+  "snippetRunAgain": "Запустити знову",
+  "snippetExited": "Завершено"
 }

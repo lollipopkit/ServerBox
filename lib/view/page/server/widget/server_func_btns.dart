@@ -20,6 +20,7 @@ import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/provider/snippet.dart';
 import 'package:server_box/data/provider/tag_registry.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/view/page/container/container.dart';
 import 'package:server_box/view/page/firewall/firewall.dart';
 import 'package:server_box/view/page/iperf.dart';
@@ -351,11 +352,6 @@ class _ServerFuncBtnsState extends State<ServerFuncBtns>
     // Faded at whichever end it is scrolling past, the way the settings tabs
     // are: a button cut in half by the bar's edge reads as the last one, and
     // this row is the only way to reach half of what a server can do.
-    final primaryBtn = widget.topStrip
-        ? _slots
-              .firstWhereOrNull((s) => !s.leaving && s.entry.available)
-              ?.btn
-        : null;
     final gap = widget.topStrip ? 7.0 : _kGap;
 
     return EdgeFadeScroll(
@@ -392,7 +388,6 @@ class _ServerFuncBtnsState extends State<ServerFuncBtns>
                       context,
                       slot.entry,
                       ref,
-                      emphasized: slot.btn == primaryBtn,
                     ),
                   ),
                 ),
@@ -426,9 +421,8 @@ extension ServerFuncBtnsBuild on ServerFuncBtns {
   Widget _buildItem(
     BuildContext context,
     ServerFuncEntry entry,
-    WidgetRef ref, {
-    bool emphasized = false,
-  }) {
+    WidgetRef ref,
+  ) {
     final e = entry.btn;
     // An entry this connection cannot serve stays on the row, dimmed and at
     // the end of it, and says so when tapped. Dropped, it left a row whose
@@ -444,15 +438,11 @@ extension ServerFuncBtnsBuild on ServerFuncBtns {
     if (topStrip) {
       final scheme = Theme.of(context).colorScheme;
       final radius = BorderRadius.circular(8);
-      final bg = emphasized
-          ? scheme.primary.withValues(alpha: context.isDark ? 0.18 : 0.10)
-          : (context.isDark
-                ? scheme.onSurface.withValues(alpha: 0.04)
-                : scheme.surface);
-      final border = emphasized
-          ? scheme.primary.withValues(alpha: 0.28)
-          : scheme.outlineVariant.withValues(alpha: 0.45);
-      final fg = emphasized ? scheme.primary : scheme.onSurface;
+      final bg = context.isDark
+          ? scheme.onSurface.withValues(alpha: 0.04)
+          : scheme.surface;
+      final border = scheme.outlineVariant.withValues(alpha: 0.45);
+      final fg = scheme.onSurface;
 
       final pill = Center(
         child: AnimatedOpacity(
@@ -485,9 +475,7 @@ extension ServerFuncBtnsBuild on ServerFuncBtns {
                       e.toStr,
                       style: TextStyle(
                         fontSize: 11.5,
-                        fontWeight: emphasized
-                            ? FontWeight.w600
-                            : FontWeight.w500,
+                        fontWeight: FontWeight.w500,
                         color: fg,
                       ),
                       maxLines: 1,
@@ -601,8 +589,9 @@ void runServerFunc(
   ServerFuncBtn value,
   Spi spi,
   BuildContext context,
-  WidgetRef ref,
-) async {
+  WidgetRef ref, {
+  bool untrusted = false,
+}) async {
     switch (value) {
       case ServerFuncBtn.files:
         // Only a pure-SSH server connects up front. A server carrying Monitor
@@ -636,24 +625,14 @@ void runServerFunc(
           for (final t in snippetState.tags)
             if (snippetRegistry.isEnabled(t)) t,
         };
-        final snippets = await context.showPickWithTagSheet<Snippet>(
-          title: libL10n.snippet,
-          tags: visibleTags.vn,
-          itemsBuilder: (e) {
-            if (e == TagSwitcher.kDefaultTag) {
-              return snippetState.snippets;
-            }
-            return snippetState.snippets
-                .where((element) => element.tags?.contains(e) ?? false)
-                .toList();
-          },
-          display: (e) => e.name,
+        final session = await showSnippetFlowSheet(
+          context,
+          spi: spi,
+          snippets: snippetState.snippets,
+          tags: visibleTags,
+          untrusted: untrusted,
         );
-        if (snippets == null || snippets.isEmpty) return;
-        final snippet = snippets.firstOrNull;
-        if (snippet == null) return;
-        if (!context.mounted) return;
-        await confirmAndRunSnippet(context, ref, spi, snippet);
+        _handOverSnippetSession(context, ref, spi, session);
         break;
       case ServerFuncBtn.container:
         if (!await _ensureExec(context, spi.id, ref)) return;
@@ -816,54 +795,33 @@ Future<bool> _ensure(
 }
 
 /// Shows [snippet] as it will run on [spi], and runs it only once the user
-/// confirms — behind a countdown, since this is what a `serverbox://` link
-/// reaches too, and a link can come from anywhere.
-///
-/// The function row picks the snippet first; a link names it.
+/// confirms — behind a countdown when [untrusted] is true (e.g. a
+/// `serverbox://` link that can come from anywhere).
 Future<void> confirmAndRunSnippet(
   BuildContext context,
   WidgetRef ref,
   Spi spi,
-  Snippet snippet,
-) async {
-  final String fmted;
-  try {
-    fmted = snippet.fmtWithSpi(spi);
-  } on SnippetException catch (e) {
-    Toast.error(e.message);
-    return;
-  }
-  final sure = await context.showSheet<bool>(
-    title: libL10n.attention,
-    child: SingleChildScrollView(
-      child: SimpleMarkdown(data: '```shell\n$fmted\n```'),
-    ),
-    actions: [
-      CountDownBtn(
-        onTap: () => context.popSheet(true),
-        text: libL10n.run,
-        afterColor: Colors.red,
-      ),
-    ],
-  );
-  if (sure != true) return;
-  if (!context.mounted) return;
-  // Run here rather than on a page pushed over this one: a snippet is
-  // usually one command, and watching it finish should not mean leaving
-  // the server you are looking at. No pre-check — the dialog connects
-  // and reports its own failures, the same as tapping
-  // [ServerFuncBtn.terminal].
-  final session = await showSnippetRun(
+  Snippet snippet, {
+  bool untrusted = false,
+}) async {
+  final session = await showSnippetFlowSheet(
     context,
-    ref,
     spi: spi,
-    snippet: snippet,
+    snippets: [snippet],
+    tags: const {},
+    initialSnippet: snippet,
+    untrusted: untrusted,
   );
-  // Answered "carry on with it": the shell and everything it printed
-  // move to a tab, still connected.
+  _handOverSnippetSession(context, ref, spi, session);
+}
+
+void _handOverSnippetSession(
+  BuildContext context,
+  WidgetRef ref,
+  Spi spi,
+  TerminalSession? session,
+) {
   if (session == null) return;
-  // Nowhere left to send it. Hanging up beats leaving a shell running
-  // with nothing that can ever show it again.
   if (!context.mounted) {
     session.close();
     return;

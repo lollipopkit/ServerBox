@@ -8364,4 +8364,17 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get notificationPermission => '通知権限';
+
+  @override
+  String get snippetSearchHint => '名前またはコマンドを検索';
+
+  @override
+  String get snippetUntrustedWarn =>
+      'serverbox:// リンクから開かれました — 実行前に内容を確認してください';
+
+  @override
+  String get snippetRunAgain => '再実行';
+
+  @override
+  String get snippetExited => '終了';
 }

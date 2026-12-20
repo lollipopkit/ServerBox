@@ -2451,5 +2451,9 @@
   "appIcon": "Icona dell'app",
   "appIconClean": "Essenziale",
   "appIconPending": "Si applica uscendo dall'app",
-  "notificationPermission": "Autorizzazione notifiche"
+  "notificationPermission": "Autorizzazione notifiche",
+  "snippetSearchHint": "Cerca nome o comando",
+  "snippetUntrustedWarn": "Aperto tramite link serverbox:// — verifica prima di eseguire",
+  "snippetRunAgain": "Esegui di nuovo",
+  "snippetExited": "Terminato"
 }

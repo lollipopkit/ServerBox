@@ -14848,6 +14848,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Notification permission'**
   String get notificationPermission;
+
+  /// Placeholder for filtering snippets by name or script.
+  ///
+  /// In en, this message translates to:
+  /// **'Search name or command'**
+  String get snippetSearchHint;
+
+  /// Warning shown before running a snippet opened from an external link.
+  ///
+  /// In en, this message translates to:
+  /// **'Triggered via serverbox:// link — verify before running'**
+  String get snippetUntrustedWarn;
+
+  /// Button to re-execute a snippet inside the runner sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Run again'**
+  String get snippetRunAgain;
+
+  /// Status label after a snippet shell finishes running.
+  ///
+  /// In en, this message translates to:
+  /// **'Exited'**
+  String get snippetExited;
 }
 
 class _AppLocalizationsDelegate

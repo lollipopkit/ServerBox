@@ -92,7 +92,10 @@ void main() {
 
     expect(find.byKey(const ValueKey('container-table-row-c1')), findsOneWidget);
     expect(find.text('nginx'), findsOneWidget);
-    expect(find.text('nginx:alpine · 8080→80'), findsOneWidget);
+    expect(find.byKey(const ValueKey('container-identity-c1')), findsOneWidget);
+    expect(find.text('nginx:alpine'), findsOneWidget);
+    expect(find.byKey(const ValueKey('container-port-c1-0')), findsOneWidget);
+    expect(find.text('8080→80'), findsOneWidget);
     expect(find.byKey(const ValueKey('container-state-badge-c1')), findsNothing);
     expect(find.text('12.5%'), findsOneWidget);
     expect(find.text('34.0%'), findsOneWidget);

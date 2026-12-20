@@ -197,8 +197,27 @@ class _ContainerTableState extends ConsumerState<_ContainerTable> {
           ],
         ];
 
+        final entryKeys = <Key>[
+          for (final entry in entries)
+            switch (entry) {
+              _ColumnHeaderEntry() => const ValueKey('container-segment-header'),
+              _GroupHeaderEntry(:final group) => ValueKey(
+                'container-segment-group-${group.project ?? '__other__'}',
+              ),
+              _ItemRowEntry(:final item) => ValueKey(
+                'container-segment-item-${item.id ?? item.name ?? 'unknown'}',
+              ),
+            },
+        ];
+        final indexByKey = <Key, int>{};
+        for (var i = 0; i < entryKeys.length; i++) {
+          indexByKey.putIfAbsent(entryKeys[i], () => i);
+        }
+        final hasUniqueKeys = indexByKey.length == entryKeys.length;
+
         return ContainerResourceBuilderList(
           itemCount: entries.length,
+          findChildIndexCallback: hasUniqueKeys ? (key) => indexByKey[key] : null,
           itemBuilder: (context, index) {
             final child = switch (entries[index]) {
               _ColumnHeaderEntry() => _buildColumnHeader(context),
@@ -221,16 +240,19 @@ class _ContainerTableState extends ConsumerState<_ContainerTable> {
               _ItemRowEntry(:final item) =>
                 wide
                     ? ContainerTableRow(
+                        key: ValueKey('container-item-${item.id ?? item.name ?? 'unknown'}'),
                         item: item,
                         trailing: widget.trailingBuilder(item),
                       )
                     : ContainerCompactRow(
+                        key: ValueKey('container-item-${item.id ?? item.name ?? 'unknown'}'),
                         item: item,
                         trailing: widget.trailingBuilder(item),
                         onQuickAction: widget.onQuickAction,
                       ),
             };
             return ContainerRowCardSegment(
+              key: hasUniqueKeys ? entryKeys[index] : null,
               index: index,
               itemCount: entries.length,
               child: child,

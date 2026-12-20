@@ -8678,4 +8678,17 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get notificationPermission => 'Bildiriş icazəsi';
+
+  @override
+  String get snippetSearchHint => 'Ad və ya əmr üzrə axtar';
+
+  @override
+  String get snippetUntrustedWarn =>
+      'serverbox:// keçidi ilə açılıb — işlətməzdən əvvəl yoxlayın';
+
+  @override
+  String get snippetRunAgain => 'Yenidən işlət';
+
+  @override
+  String get snippetExited => 'Çıxıldı';
 }

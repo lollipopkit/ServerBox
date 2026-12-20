@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/model/app/menu/container.dart';
@@ -72,43 +74,59 @@ class ContainerTableRow extends StatelessWidget {
       key: ValueKey('container-table-row-$id'),
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
       child: containerTableLine(
-        name: Row(
-          children: [
-            StatusDot(running: running),
-            const SizedBox(width: 9),
-            Flexible(
-              flex: 2,
-              child: Text(
-                item.name ?? libL10n.unknown,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontWeight: FontWeight.w500,
-                  color: running ? null : scheme.onSurfaceVariant,
+        name: LayoutBuilder(
+          builder: (_, constraints) {
+            final maxBadgeWidth = constraints.maxWidth.isFinite
+                ? math.max(0.0, constraints.maxWidth * 0.42)
+                : double.infinity;
+            return Row(
+              children: [
+                StatusDot(running: running),
+                const SizedBox(width: 9),
+                Flexible(
+                  flex: 2,
+                  child: Text(
+                    item.name ?? libL10n.unknown,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w500,
+                      color: running ? null : scheme.onSurfaceVariant,
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            const SizedBox(width: 9),
-            Flexible(
-              flex: 3,
-              child: Text(
-                item.ports == null
-                    ? (item.image ?? libL10n.unknown)
-                    : '${item.image ?? libL10n.unknown} · ${item.ports}',
-                key: ValueKey('container-identity-$id'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: containerMonoGrey(11),
-              ),
-            ),
-            if (badge != null) ...[
-              const SizedBox(width: 9),
-              StateBadge(
-                key: ValueKey('container-state-badge-$id'),
-                label: badge,
-              ),
-            ],
-          ],
+                const SizedBox(width: 9),
+                if (item.portList.isEmpty)
+                  Flexible(
+                    flex: 3,
+                    child: _ContainerIdentity(
+                      key: ValueKey('container-identity-state-$id'),
+                      item: item,
+                      compact: false,
+                    ),
+                  )
+                else
+                  Expanded(
+                    flex: 3,
+                    child: _ContainerIdentity(
+                      key: ValueKey('container-identity-state-$id'),
+                      item: item,
+                      compact: false,
+                    ),
+                  ),
+                if (badge != null) ...[
+                  const SizedBox(width: 9),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: maxBadgeWidth),
+                    child: StateBadge(
+                      key: ValueKey('container-state-badge-$id'),
+                      label: badge,
+                    ),
+                  ),
+                ],
+              ],
+            );
+          },
         ),
         cpu: PercentCell(
           key: ValueKey('container-metric-$id-cpu'),
@@ -201,14 +219,10 @@ class ContainerCompactRow extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 3),
-                Text(
-                  item.ports == null
-                      ? (item.image ?? libL10n.unknown)
-                      : '${item.image ?? libL10n.unknown} · ${item.ports}',
-                  key: ValueKey('container-identity-$id'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: containerMonoGrey(11),
+                _ContainerIdentity(
+                  key: ValueKey('container-identity-state-$id'),
+                  item: item,
+                  compact: true,
                 ),
                 if (metrics != null) ...[
                   const SizedBox(height: 3),
@@ -255,6 +269,259 @@ class ContainerCompactRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Image text that yields width so published ports stay visible on the right.
+class _ContainerIdentity extends StatefulWidget {
+  const _ContainerIdentity({
+    super.key,
+    required this.item,
+    required this.compact,
+  });
+
+  final ContainerPs item;
+  final bool compact;
+
+  @override
+  State<_ContainerIdentity> createState() => _ContainerIdentityState();
+}
+
+class _ContainerIdentityState extends State<_ContainerIdentity> {
+  bool _expanded = false;
+
+  @override
+  void didUpdateWidget(covariant _ContainerIdentity oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_expanded && widget.item.portList.length <= 1) {
+      _expanded = false;
+    }
+  }
+
+  double _measureTextWidth(
+    BuildContext context,
+    String text,
+    TextStyle style,
+  ) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      maxLines: 1,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
+  double _measurePillWidth(BuildContext context, String label) {
+    // Matches horizontal padding (6 * 2) + rounding slack (4).
+    return _measureTextWidth(context, label, _portPillTextStyle) + 16.0;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    final id = item.id ?? item.name ?? 'unknown';
+    final image = item.image ?? libL10n.unknown;
+    final ports = item.portList;
+    final expanded = _expanded && ports.length > 1;
+    final imageStyle = containerMonoGrey(11);
+
+    final imageText = Text(
+      image,
+      key: ValueKey('container-identity-$id'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: imageStyle,
+    );
+
+    if (ports.isEmpty) return imageText;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final hasToggle = ports.length > 1;
+        final toggleLabel = '+${ports.length - 1}';
+        final toggleWidth = hasToggle
+            ? _measurePillWidth(context, toggleLabel) + 4.0
+            : 0.0;
+        final firstPortWidth = _measurePillWidth(context, ports.first);
+        final desiredPortsWidth = firstPortWidth + toggleWidth;
+        const minImageInline = 48.0;
+        const inlineGap = 6.0;
+        const minFirstPortInline = 36.0;
+
+        var stackCollapsed = false;
+        var maxPortsWidth = double.infinity;
+        if (constraints.maxWidth.isFinite) {
+          final imageWidth = _measureTextWidth(context, image, imageStyle);
+          final minImageShare = math.max(
+            minImageInline,
+            constraints.maxWidth * (widget.compact ? 0.36 : 0.42),
+          );
+          final imageReserve = math.min(imageWidth, minImageShare);
+          final availableForPorts = math.max(
+            0.0,
+            constraints.maxWidth - imageReserve - inlineGap,
+          );
+          final minNeededForPorts =
+              math.min(firstPortWidth, minFirstPortInline) + toggleWidth;
+          if (!expanded && availableForPorts < minNeededForPorts) {
+            stackCollapsed = true;
+          } else {
+            maxPortsWidth = math.min(desiredPortsWidth, availableForPorts);
+          }
+        }
+
+        Widget collapsedPills() => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: _ContainerPortPill(
+                key: ValueKey('container-port-$id-0'),
+                label: ports.first,
+                onTap: () => _copyPort(ports.first),
+              ),
+            ),
+            if (hasToggle) ...[
+              const SizedBox(width: 4),
+              _ContainerPortPill(
+                key: ValueKey('container-ports-toggle-$id'),
+                label: toggleLabel,
+                accent: true,
+                onTap: () => setState(() => _expanded = true),
+              ),
+            ],
+          ],
+        );
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (stackCollapsed) ...[
+              imageText,
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  _ContainerPortPill(
+                    key: ValueKey('container-port-$id-0'),
+                    label: ports.first,
+                    onTap: () => _copyPort(ports.first),
+                  ),
+                  if (hasToggle)
+                    _ContainerPortPill(
+                      key: ValueKey('container-ports-toggle-$id'),
+                      label: toggleLabel,
+                      accent: true,
+                      onTap: () => setState(() => _expanded = true),
+                    ),
+                ],
+              ),
+            ] else
+              Row(
+                children: [
+                  Expanded(child: imageText),
+                  if (!expanded) ...[
+                    const SizedBox(width: inlineGap),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxPortsWidth),
+                      child: collapsedPills(),
+                    ),
+                  ],
+                ],
+              ),
+            if (expanded) ...[
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 5,
+                runSpacing: 4,
+                children: [
+                  for (var i = 0; i < ports.length; i++)
+                    _ContainerPortPill(
+                      key: ValueKey('container-port-$id-$i'),
+                      label: ports[i],
+                      onTap: () => _copyPort(ports[i]),
+                    ),
+                  _ContainerPortPill(
+                    key: ValueKey('container-ports-toggle-$id'),
+                    label: '−',
+                    accent: true,
+                    onTap: () => setState(() => _expanded = false),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  void _copyPort(String port) {
+    Pfs.copy(port);
+    Toast.success(libL10n.success);
+  }
+}
+
+const _portPillTextStyle = TextStyle(
+  fontFamily: 'monospace',
+  fontSize: 10.5,
+  fontWeight: FontWeight.w500,
+  fontFeatures: [FontFeature.tabularFigures()],
+);
+
+class _ContainerPortPill extends StatelessWidget {
+  const _ContainerPortPill({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.accent = false,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.theme.colorScheme;
+    final radius = BorderRadius.circular(6);
+    final bg = accent
+        ? scheme.primary.withValues(alpha: context.isDark ? 0.16 : 0.10)
+        : scheme.surfaceContainer;
+    final border = accent
+        ? BorderSide.none
+        : BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.6));
+    final fg = accent ? scheme.primary : scheme.onSurface;
+
+    return Material(
+      color: bg,
+      shape: RoundedRectangleBorder(borderRadius: radius, side: border),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 24),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            child: Align(
+              widthFactor: 1,
+              alignment: Alignment.center,
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _portPillTextStyle.copyWith(color: fg),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -8678,4 +8678,17 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get notificationPermission => 'Izin notifikasi';
+
+  @override
+  String get snippetSearchHint => 'Cari nama atau perintah';
+
+  @override
+  String get snippetUntrustedWarn =>
+      'Dibuka dari tautan serverbox:// — periksa sebelum menjalankan';
+
+  @override
+  String get snippetRunAgain => 'Jalankan lagi';
+
+  @override
+  String get snippetExited => 'Selesai';
 }

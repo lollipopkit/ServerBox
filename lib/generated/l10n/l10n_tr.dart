@@ -8677,4 +8677,17 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get notificationPermission => 'Bildirim izni';
+
+  @override
+  String get snippetSearchHint => 'Ad veya komut ara';
+
+  @override
+  String get snippetUntrustedWarn =>
+      'serverbox:// bağlantısıyla açıldı — çalıştırmadan önce doğrulayın';
+
+  @override
+  String get snippetRunAgain => 'Tekrar çalıştır';
+
+  @override
+  String get snippetExited => 'Çıkıldı';
 }

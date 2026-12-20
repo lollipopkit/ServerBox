@@ -1,4 +1,5 @@
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,7 @@ import 'package:server_box/data/model/container/status.dart';
 import 'package:server_box/data/model/container/type.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/src/rust/api/container.dart' as ffi;
+import 'package:server_box/view/page/container/resource_item_rows.dart';
 import 'package:server_box/view/page/container/resource_views.dart';
 
 import '../helpers/rust_lib_helper.dart';
@@ -910,12 +912,206 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('390px pins container port pill beside long image and expands extra ports', (
+    tester,
+  ) async {
+    const longImage =
+        'ghcr.io/example-org/very-long-service-image-name:2.0.1-dev-latest';
+    final item = ContainerPs(
+      id: 'multi-port',
+      name: 'sun-panel',
+      image: longImage,
+      ports: '80→80, 443→443, 3002→3002',
+      rawStatus: 'Up 20 hours',
+      status: ContainerStatus.running,
+    );
+
+    String? copied;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await _pumpAt(tester, width: 390, child: containerView([item]));
+
+    final imageFinder = find.byKey(const ValueKey('container-identity-multi-port'));
+    final firstPort = find.byKey(const ValueKey('container-port-multi-port-0'));
+    final toggle = find.byKey(const ValueKey('container-ports-toggle-multi-port'));
+
+    expect(imageFinder, findsOneWidget);
+    expect(firstPort, findsOneWidget);
+    expect(toggle, findsOneWidget);
+    expect(find.text('80→80'), findsOneWidget);
+    expect(find.text('+2'), findsOneWidget);
+    expect(find.text('443→443'), findsNothing);
+    expect(
+      tester.getTopRight(imageFinder).dx,
+      lessThanOrEqualTo(tester.getTopLeft(firstPort).dx),
+    );
+
+    // Tap first port copies it.
+    await tester.tap(firstPort);
+    await tester.pump();
+    expect(copied, '80→80');
+
+    // Expand shows all ports and collapses back.
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(find.text('443→443'), findsOneWidget);
+    expect(find.text('3002→3002'), findsOneWidget);
+    expect(find.text('−'), findsOneWidget);
+
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(find.text('443→443'), findsNothing);
+    expect(find.text('+2'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('1280px wide container row keeps port visible beside long image', (
+    tester,
+  ) async {
+    const longImage =
+        'ghcr.io/example-org/another-extremely-long-image-name:latest';
+    final item = ContainerPs(
+      id: 'wide-port',
+      name: 'it-tools',
+      image: longImage,
+      ports: '48124→80',
+      rawStatus: 'Up 20 hours',
+      status: ContainerStatus.running,
+    );
+
+    await _pumpAt(tester, width: 1280, child: containerView([item]));
+
+    final imageFinder = find.byKey(const ValueKey('container-identity-wide-port'));
+    final portFinder = find.byKey(const ValueKey('container-port-wide-port-0'));
+    expect(imageFinder, findsOneWidget);
+    expect(portFinder, findsOneWidget);
+    expect(find.text('48124→80'), findsOneWidget);
+    expect(
+      tester.getTopRight(imageFinder).dx,
+      lessThanOrEqualTo(tester.getTopLeft(portFinder).dx),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('806px boundary table row and 780px compact row render multi-port safely', (
+    tester,
+  ) async {
+    const longImage =
+        'ghcr.io/example-org/another-extremely-long-image-name:latest';
+    final item = ContainerPs(
+      id: 'narrow-wide-port',
+      name: 'very-long-service-name',
+      image: longImage,
+      ports: '8080→80, 8443→443, 9090→9090',
+      rawStatus: 'Exited (0) 2 hours ago',
+      status: ContainerStatus.exited,
+    );
+
+    // 780px outer width minus 26px gutter = 754px (< 780 table threshold).
+    await _pumpAt(tester, width: 780, textScale: 1.6, child: containerView([item]));
+    expect(find.byType(ContainerCompactRow), findsOneWidget);
+    expect(find.byKey(const ValueKey('container-port-narrow-wide-port-0')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('container-ports-toggle-narrow-wide-port')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+
+    // 806px outer width minus 26px gutter = 780px (narrowest ContainerTableRow).
+    await _pumpAt(tester, width: 806, textScale: 1.6, child: containerView([item]));
+    expect(find.byType(ContainerTableRow), findsOneWidget);
+    expect(find.byKey(const ValueKey('container-state-badge-narrow-wide-port')), findsOneWidget);
+    expect(find.byKey(const ValueKey('container-port-narrow-wide-port-0')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('container-ports-toggle-narrow-wide-port')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('shrinking ports from multiple to single while expanded keeps port visible', (
+    tester,
+  ) async {
+    const multi = ContainerPs(
+      id: 'shrink-port',
+      name: 'app',
+      image: 'example/app:1',
+      ports: '80→80, 443→443',
+      rawStatus: 'Up 1 hour',
+      status: ContainerStatus.running,
+    );
+    const single = ContainerPs(
+      id: 'shrink-port',
+      name: 'app',
+      image: 'example/app:1',
+      ports: '80→80',
+      rawStatus: 'Up 1 hour',
+      status: ContainerStatus.running,
+    );
+
+    await _pumpAt(tester, width: 390, child: containerView([multi]));
+    await tester.tap(
+      find.byKey(const ValueKey('container-ports-toggle-shrink-port')),
+    );
+    await tester.pump();
+    expect(find.text('443→443'), findsOneWidget);
+
+    await _pumpAt(tester, width: 390, child: containerView([single]));
+    expect(find.byKey(const ValueKey('container-port-shrink-port-0')), findsOneWidget);
+    expect(find.text('80→80'), findsOneWidget);
+    expect(find.text('−'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('reordering container list isolates expanded port state by id', (
+    tester,
+  ) async {
+    const first = ContainerPs(
+      id: 'cid-a',
+      name: 'alpha',
+      image: 'example/alpha:1',
+      ports: '80→80, 443→443',
+      rawStatus: 'Up 1 hour',
+      status: ContainerStatus.running,
+    );
+    const second = ContainerPs(
+      id: 'cid-b',
+      name: 'beta',
+      image: 'example/beta:1',
+      ports: '3000→3000, 3001→3001',
+      rawStatus: 'Up 1 hour',
+      status: ContainerStatus.running,
+    );
+
+    await _pumpAt(tester, width: 390, child: containerView([first, second]));
+    await tester.tap(find.byKey(const ValueKey('container-ports-toggle-cid-a')));
+    await tester.pump();
+    expect(find.text('443→443'), findsOneWidget);
+    expect(find.text('3001→3001'), findsNothing);
+
+    await _pumpAt(tester, width: 390, child: containerView([second, first]));
+    expect(find.text('443→443'), findsOneWidget);
+    expect(find.text('3001→3001'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 Future<void> _pumpAt(
   WidgetTester tester, {
   required double width,
   required Widget child,
+  double textScale = 1.0,
   bool settle = true,
 }) async {
   await tester.binding.setSurfaceSize(Size(width, 1000));
@@ -924,7 +1120,12 @@ Future<void> _pumpAt(
   await tester.pumpWidget(
     ProviderScope(
       child: MaterialApp(
-        builder: ResponsivePoints.builder,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(textScale),
+          ),
+          child: ResponsivePoints.builder(context, child),
+        ),
         locale: const Locale('en'),
         localizationsDelegates: const [
           ...app_locale.appLocalizationsDelegates,

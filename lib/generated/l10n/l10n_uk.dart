@@ -8745,4 +8745,17 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get notificationPermission => 'Дозвіл на сповіщення';
+
+  @override
+  String get snippetSearchHint => 'Пошук за назвою або командою';
+
+  @override
+  String get snippetUntrustedWarn =>
+      'Відкрито за посиланням serverbox:// — перевірте перед запуском';
+
+  @override
+  String get snippetRunAgain => 'Запустити знову';
+
+  @override
+  String get snippetExited => 'Завершено';
 }

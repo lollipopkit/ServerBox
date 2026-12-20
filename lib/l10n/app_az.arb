@@ -2451,5 +2451,9 @@
   "appIcon": "Tətbiq ikonu",
   "appIconClean": "Sadə",
   "appIconPending": "Tətbiqdən çıxdıqda tətbiq olunur",
-  "notificationPermission": "Bildiriş icazəsi"
+  "notificationPermission": "Bildiriş icazəsi",
+  "snippetSearchHint": "Ad və ya əmr üzrə axtar",
+  "snippetUntrustedWarn": "serverbox:// keçidi ilə açılıb — işlətməzdən əvvəl yoxlayın",
+  "snippetRunAgain": "Yenidən işlət",
+  "snippetExited": "Çıxıldı"
 }

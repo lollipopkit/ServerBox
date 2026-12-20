@@ -8818,4 +8818,17 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get notificationPermission => 'Autorisation de notification';
+
+  @override
+  String get snippetSearchHint => 'Rechercher un nom ou une commande';
+
+  @override
+  String get snippetUntrustedWarn =>
+      'Ouvert via un lien serverbox:// — vérifiez avant d\'exécuter';
+
+  @override
+  String get snippetRunAgain => 'Relancer';
+
+  @override
+  String get snippetExited => 'Terminé';
 }

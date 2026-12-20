@@ -2451,5 +2451,9 @@
   "appIcon": "Значок приложения",
   "appIconClean": "Минимальный",
   "appIconPending": "Применится при выходе из приложения",
-  "notificationPermission": "Разрешение на уведомления"
+  "notificationPermission": "Разрешение на уведомления",
+  "snippetSearchHint": "Поиск по имени или команде",
+  "snippetUntrustedWarn": "Открыто по ссылке serverbox:// — проверьте перед запуском",
+  "snippetRunAgain": "Запустить снова",
+  "snippetExited": "Завершено"
 }

@@ -4,10 +4,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
-import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/store/node.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/snippet.dart' as ffi;
 import 'package:xterm_plus/core.dart';
 
@@ -74,6 +71,50 @@ extension SnippetX on Snippet {
   String fmtWithSpi(Spi? spi) =>
       _call(() => ffi.snippetExpand(script: script, context: _context(spi)));
 
+  /// Expands [script] for display preview on [spi] and returns its referenced
+  /// substitutions in script appearance order, masking non-empty `${pwd}` once.
+  ({String preview, List<({String key, String value})> substitutions})
+  previewWithSpi(Spi? spi) {
+    final ctx = _context(spi);
+    final rawPwd = ctx.pwd;
+    final maskedPwd = (rawPwd == null || rawPwd.isEmpty) ? rawPwd : '••••';
+    final maskedCtx = maskedPwd == rawPwd
+        ? ctx
+        : ffi.SnippetContext(
+            host: ctx.host,
+            port: ctx.port,
+            user: ctx.user,
+            pwd: maskedPwd,
+            id: ctx.id,
+            name: ctx.name,
+          );
+    final preview = _call(
+      () => ffi.snippetExpand(script: script, context: maskedCtx),
+    );
+    final entries = <String, String?>{
+      'host': ctx.host,
+      'port': ctx.port,
+      'user': ctx.user,
+      'pwd': maskedPwd,
+      'id': ctx.id,
+      'name': ctx.name,
+    };
+    final matches = <({int index, String key, String value})>[];
+    for (final e in entries.entries) {
+      if (e.value == null) continue;
+      final token = '\${${e.key}}';
+      final idx = script.indexOf(token);
+      if (idx != -1) {
+        matches.add((index: idx, key: token, value: e.value!));
+      }
+    }
+    matches.sort((a, b) => a.index.compareTo(b.index));
+    return (
+      preview: preview,
+      substitutions: [for (final m in matches) (key: m.key, value: m.value)],
+    );
+  }
+
   /// Types this snippet into [terminal]. A placeholder can wait (`${sleep N}`);
   /// after each wait the rest is typed only while [alive] says the shell it
   /// began in is still the one [terminal] writes to — a reconnect or a switch
@@ -136,14 +177,8 @@ extension SnippetX on Snippet {
       return ffi.SnippetContext(id: spi.id, name: spi.name);
     }
     final cred = SpiRouteQuery.primarySshCredentialOf(spi);
-    final viaNode = node.via != null && getIt.isRegistered<NodeStore>()
-        ? Stores.node.fetchOne(node.via!)
-        : null;
-    final trimmedHost = node.host.trim();
     return ffi.SnippetContext(
-      host: (viaNode is TailcatNode || trimmedHost.isEmpty)
-          ? null
-          : trimmedHost,
+      host: SpiRouteQuery.primarySshHostOf(spi),
       port: node.port.toString(),
       user: cred?.user,
       pwd: cred?.pwd,

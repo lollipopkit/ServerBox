@@ -1,5 +1,4 @@
 import 'package:fl_lib/fl_lib.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,21 +7,24 @@ import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/data/res/github_id.dart';
 import 'package:server_box/data/res/url.dart';
+import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
 import 'package:server_box/view/page/setting/about.dart';
 import 'package:server_box/view/widget/group_title.dart';
 
+import '../helpers/test_db.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(openTestDb);
+  tearDown(closeTestDb);
 
   Future<void> pumpAbout(
     WidgetTester tester, {
     Size size = const Size(1120, 900),
     Brightness brightness = Brightness.dark,
     double textScale = 1.0,
-    bool disableAnimations = false,
-    bool tickerEnabled = true,
     Locale locale = const Locale('en'),
     void Function(String url)? onLaunchUrl,
   }) async {
@@ -46,20 +48,16 @@ void main() {
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(
               textScaler: TextScaler.linear(textScale),
-              disableAnimations: disableAnimations,
             ),
             child: ResponsivePoints.builder(context, child),
           ),
-          home: TickerMode(
-            enabled: tickerEnabled,
-            child: Scaffold(
-              body: Builder(
-                builder: (context) {
-                  app_locale.l10n = AppLocalizations.of(context)!;
-                  context.setLibL10n();
-                  return AppAboutPage(onLaunchUrl: onLaunchUrl);
-                },
-              ),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                app_locale.l10n = AppLocalizations.of(context)!;
+                context.setLibL10n();
+                return AppAboutPage(onLaunchUrl: onLaunchUrl);
+              },
             ),
           ),
         ),
@@ -67,14 +65,6 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-  }
-
-  ScrollableState rotatorScrollable(WidgetTester tester, String key) {
-    final scrollableFinder = find.descendant(
-      of: find.byKey(ValueKey(key)),
-      matching: find.byType(Scrollable),
-    );
-    return tester.state<ScrollableState>(scrollableFinder);
   }
 
   testWidgets(
@@ -162,7 +152,8 @@ void main() {
       }
 
       // On wide desktop (last iteration: 1120x900 en), Feedback and License
-      // sit to the right of Sponsor on the same row.
+      // sit to the right of Sponsor on the same row and the hero header above
+      // the media bar is horizontally centered.
       final sponsorRect = tester.getRect(find.text(l.sponsor));
       final feedbackRect = tester.getRect(find.text(libL10n.feedback));
       final licenseRect = tester.getRect(find.text(libL10n.license));
@@ -171,15 +162,28 @@ void main() {
       expect((feedbackRect.center.dy - sponsorRect.center.dy).abs(), lessThan(4));
       expect((licenseRect.center.dy - sponsorRect.center.dy).abs(), lessThan(4));
 
-      // Both acknowledgement boxes keep a bounded height.
-      final contribBox = tester.getSize(
-        find.byKey(const ValueKey('about_contributors_rotator')),
+      final heroCenterDx = tester.getCenter(find.byType(CardX).first).dx;
+      final actionsCenterDx = (sponsorRect.left + licenseRect.right) / 2;
+      expect((actionsCenterDx - heroCenterDx).abs(), lessThan(16));
+      final titleRect = tester.getRect(find.text(BuildData.name));
+      final versionRect = tester.getRect(find.text('v${BuildData.build}'));
+      expect(((titleRect.left + versionRect.right) / 2 - heroCenterDx).abs(), lessThan(20));
+
+      // Both acknowledgement sections remain bounded without nested scrolling.
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('about_contributors_section')),
+          matching: find.byType(Scrollable),
+        ),
+        findsNothing,
       );
-      final partBox = tester.getSize(
-        find.byKey(const ValueKey('about_participants_rotator')),
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('about_participants_section')),
+          matching: find.byType(Scrollable),
+        ),
+        findsNothing,
       );
-      expect(contribBox.height, lessThan(200));
-      expect(partBox.height, lessThan(200));
     },
   );
 
@@ -242,116 +246,78 @@ void main() {
     expect(discordRect.left, greaterThan(telegramRect.right));
   });
 
+  testWidgets('X badge shows until tapped and persists locally', (tester) async {
+    final launched = <String>[];
+    await pumpAbout(
+      tester,
+      size: const Size(390, 844),
+      onLaunchUrl: launched.add,
+    );
+
+    expect(find.byKey(const ValueKey('about_x_badge')), findsOneWidget);
+    expect(Stores.history.aboutXClicked.fetch(), isFalse);
+
+    final xBtn = find.ancestor(of: find.text('X'), matching: find.byType(Btn));
+    await tester.tap(xBtn);
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('about_x_badge')), findsNothing);
+    expect(Stores.history.aboutXClicked.fetch(), isTrue);
+    expect(launched, [Urls.myX]);
+
+    // Remounting keeps the badge dismissed.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await pumpAbout(tester, size: const Size(390, 844));
+    expect(find.byKey(const ValueKey('about_x_badge')), findsNothing);
+  });
+
   testWidgets(
-    'acknowledgement sections auto-rotate, wrap, pause on hover/drag/ticker/reduceMotion, and dispose safely',
+    'acknowledgement sections show fixed random samples and open full sheets',
     (tester) async {
-      await pumpAbout(tester, size: const Size(1120, 900));
-
-      final contribScroll = rotatorScrollable(
-        tester,
-        'about_contributors_rotator',
-      );
-      final partScroll = rotatorScrollable(
-        tester,
-        'about_participants_rotator',
-      );
-      expect(contribScroll.position.pixels, 0);
-      expect(partScroll.position.pixels, 0);
-      expect(find.text('@${GithubIds.contributors.first}'), findsOneWidget);
-      expect(find.text('@${GithubIds.participants.first}'), findsOneWidget);
-
-      // Contributors starts rotating after 3s; participants after 4.8s.
-      await tester.pump(const Duration(seconds: 3));
-      await tester.pump(const Duration(milliseconds: 700));
-      expect(contribScroll.position.pixels, greaterThan(0));
-      expect(partScroll.position.pixels, 0);
-
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pump(const Duration(milliseconds: 700));
-      expect(partScroll.position.pixels, greaterThan(0));
-
-      // Hovering pauses further rotation of contributors.
-      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await gesture.addPointer(location: Offset.zero);
-      addTearDown(gesture.removePointer);
-      await gesture.moveTo(
-        tester.getCenter(find.byKey(const ValueKey('about_contributors_rotator'))),
-      );
-      await tester.pump();
-      final pausedOffset = contribScroll.position.pixels;
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pump(const Duration(milliseconds: 700));
-      expect(contribScroll.position.pixels, pausedOffset);
-
-      // Leaving hover resumes auto-rotation and eventually wraps back to 0.
-      await gesture.moveTo(Offset.zero);
-      await tester.pump(const Duration(milliseconds: 1300));
-      await tester.pump(const Duration(milliseconds: 700));
-      expect(contribScroll.position.pixels, isNot(pausedOffset));
-
-      // Jump contributors to the end and verify next tick wraps back to 0.
-      contribScroll.position.jumpTo(contribScroll.position.maxScrollExtent);
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 4));
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(contribScroll.position.pixels, 0);
-
-      // Manual drag pauses auto-rotation while held, then resumes after release.
-      final dragStart = tester.getCenter(
-        find.byKey(const ValueKey('about_participants_rotator')),
-      );
-      final drag = await tester.startGesture(dragStart);
-      await drag.moveBy(const Offset(0, -40));
-      await tester.pump();
-      final draggedOffset = partScroll.position.pixels;
-      await tester.pump(const Duration(seconds: 5));
-      expect(partScroll.position.pixels, draggedOffset);
-      await drag.up();
-      await tester.pump();
-
-      // Dynamic TickerMode(enabled: false) pauses rotation in-place.
-      await pumpAbout(tester, size: const Size(1120, 900), tickerEnabled: false);
-      final frozenOffset = contribScroll.position.pixels;
-      await tester.pump(const Duration(seconds: 6));
-      expect(contribScroll.position.pixels, frozenOffset);
-
-      // Dynamic disableAnimations=true pauses rotation in-place.
+      final launched = <String>[];
       await pumpAbout(
         tester,
         size: const Size(1120, 900),
-        disableAnimations: true,
+        onLaunchUrl: launched.add,
       );
-      final reducedOffset = contribScroll.position.pixels;
-      await tester.pump(const Duration(seconds: 6));
-      expect(contribScroll.position.pixels, reducedOffset);
 
-      // Fresh mount with disableAnimations=true stays at 0.
-      await tester.pumpWidget(const SizedBox.shrink());
-      await pumpAbout(
-        tester,
-        size: const Size(1120, 900),
-        disableAnimations: true,
+      final contribSection = find.byKey(
+        const ValueKey('about_contributors_section'),
       );
-      final staticContrib = rotatorScrollable(
-        tester,
-        'about_contributors_rotator',
+      final partSection = find.byKey(
+        const ValueKey('about_participants_section'),
       );
-      final staticPart = rotatorScrollable(
-        tester,
-        'about_participants_rotator',
+      final contribChips = find.descendant(
+        of: contribSection,
+        matching: find.textContaining('@'),
       );
-      await tester.pump(const Duration(seconds: 6));
-      await tester.pump(const Duration(milliseconds: 700));
-      expect(staticContrib.position.pixels, 0);
-      expect(staticPart.position.pixels, 0);
+      final partChips = find.descendant(
+        of: partSection,
+        matching: find.textContaining('@'),
+      );
+      expect(contribChips, findsNWidgets(12));
+      expect(partChips, findsNWidgets(12));
 
-      // Mid-animation dispose leaves no pending timers or exceptions.
-      await tester.pumpWidget(const SizedBox.shrink());
-      await pumpAbout(tester, size: const Size(1120, 900));
-      await tester.pump(const Duration(seconds: 3));
-      await tester.pump(const Duration(milliseconds: 200));
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(seconds: 5));
+      final l = AppLocalizationsEn();
+      final showAllContrib = find.descendant(
+        of: contribSection,
+        matching: find.text(l.showAllFmt(GithubIds.contributors.length)),
+      );
+      expect(showAllContrib, findsOneWidget);
+      await tester.ensureVisible(showAllContrib);
+      await tester.tap(showAllContrib);
+      await tester.pumpAndSettle();
+
+      final firstContributor = GithubIds.contributors.first;
+      expect(
+        find.text(
+          '${l.aboutContributors} (${GithubIds.contributors.length})',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('@$firstContributor').last);
+      await tester.pump();
+      expect(launched, contains(firstContributor.prsUrl));
       expect(tester.takeException(), isNull);
     },
   );

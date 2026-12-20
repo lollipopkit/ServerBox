@@ -2451,5 +2451,9 @@
   "appIcon": "Ikon aplikasi",
   "appIconClean": "Polos",
   "appIconPending": "Berlaku saat meninggalkan aplikasi",
-  "notificationPermission": "Izin notifikasi"
+  "notificationPermission": "Izin notifikasi",
+  "snippetSearchHint": "Cari nama atau perintah",
+  "snippetUntrustedWarn": "Dibuka dari tautan serverbox:// — periksa sebelum menjalankan",
+  "snippetRunAgain": "Jalankan lagi",
+  "snippetExited": "Selesai"
 }

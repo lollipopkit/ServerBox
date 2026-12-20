@@ -91,6 +91,16 @@ final class ContainerPs {
   /// Published ports condensed to `host→container`.
   final String? ports;
 
+  /// Individual published port entries split from [ports].
+  List<String> get portList {
+    final raw = ports?.trim();
+    if (raw == null || raw.isEmpty) return const [];
+    return [
+      for (final part in raw.split(','))
+        if (part.trim().isNotEmpty) part.trim(),
+    ];
+  }
+
   /// The runtime's own lifecycle text, verbatim.
   final String? rawStatus;
   final ContainerStatus status;

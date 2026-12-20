@@ -2462,5 +2462,9 @@
   "appIcon": "آیکون برنامه",
   "appIconClean": "ساده",
   "appIconPending": "هنگام خروج از برنامه اعمال می‌شود",
-  "notificationPermission": "مجوز اعلان‌ها"
+  "notificationPermission": "مجوز اعلان‌ها",
+  "snippetSearchHint": "جستجوی نام یا دستور",
+  "snippetUntrustedWarn": "از طریق پیوند serverbox:// باز شده — پیش از اجرا بررسی کنید",
+  "snippetRunAgain": "اجرای دوباره",
+  "snippetExited": "خارج شد"
 }
