@@ -1,5 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
+    <linearGradient id="darkCanvas" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#202020"/>
+      <stop offset="100%" stop-color="#101010"/>
+    </linearGradient>
     <filter id="drop" x="-30%" y="-30%" width="160%" height="180%">
       <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="rgba(0,0,0,0.34)"/>
       <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="rgba(0,0,0,0.18)"/>
@@ -87,7 +91,7 @@
     </linearGradient>
   </defs>
 
-  <rect x="0" y="0" width="1024" height="1024" fill="#000000"/>
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#darkCanvas)"/>
 
   <g transform="translate(512.0,506.360) scale(1.410098)">
     <g filter="url(#drop)">
