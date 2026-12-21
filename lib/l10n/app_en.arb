@@ -8890,5 +8890,17 @@
   "termCtrlACTip": "Ctrl+C copies when text is selected (otherwise sends ^C); Ctrl+A selects all.",
   "@termCtrlACTip": {
     "description": "Tooltip describing the terminal Ctrl+A/C shortcut option (smart Ctrl+C copy when selected, Ctrl+A select all)."
+  },
+  "autoCheckUpdate": "Auto check for updates",
+  "@autoCheckUpdate": {
+    "description": "Toggle label for automatically checking app updates on launch."
+  },
+  "checkNow": "Check",
+  "@checkNow": {
+    "description": "Short action button label to trigger a manual update check."
+  },
+  "checkingUpdate": "Checking…",
+  "@checkingUpdate": {
+    "description": "Status text shown while checking for app updates."
   }
 }

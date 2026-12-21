@@ -7522,4 +7522,13 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get termCtrlACTip =>
       'Ctrl+C копіює за наявності виділення (інакше надсилає ^C); Ctrl+A виділяє все.';
+
+  @override
+  String get autoCheckUpdate => 'Автоматично перевіряти оновлення';
+
+  @override
+  String get checkNow => 'Перевірити';
+
+  @override
+  String get checkingUpdate => 'Перевірка…';
 }

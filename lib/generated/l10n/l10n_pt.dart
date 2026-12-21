@@ -7551,4 +7551,13 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get termCtrlACTip =>
       'Ctrl+C copia quando há texto selecionado (caso contrário envia ^C); Ctrl+A seleciona tudo.';
+
+  @override
+  String get autoCheckUpdate => 'Verificar atualizações automaticamente';
+
+  @override
+  String get checkNow => 'Verificar';
+
+  @override
+  String get checkingUpdate => 'Verificando…';
 }

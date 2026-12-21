@@ -16,11 +16,11 @@ void main() {
 
   setUp(() async {
     await openTestDb();
-    AppUpdateIface.newestBuild.value = null;
+    AppUpdateIface.resetForTest();
   });
 
   tearDown(() async {
-    AppUpdateIface.newestBuild.value = null;
+    AppUpdateIface.resetForTest();
     await closeTestDb();
   });
 
@@ -72,31 +72,113 @@ void main() {
     expect(Stores.setting.locale.fetch(), target.code);
   });
 
-  testWidgets('CheckUpdateTile displays version states and toggles auto check', (
-    tester,
-  ) async {
-    await pumpTile(tester, const CheckUpdateTile());
+  testWidgets(
+    'CheckUpdateTile displays version/checking states and triggers manual check',
+    (tester) async {
+      var checks = 0;
+      await pumpTile(
+        tester,
+        CheckUpdateTile(onCheck: () => checks++),
+      );
 
-    expect(find.text(libL10n.checkUpdate), findsOneWidget);
-    expect(
-      find.text(libL10n.versionUnknownUpdate(BuildData.build)),
-      findsOneWidget,
-    );
+      expect(find.text(libL10n.checkUpdate), findsOneWidget);
+      expect(
+        find.text(libL10n.versionUnknownUpdate(BuildData.build)),
+        findsOneWidget,
+      );
+      expect(find.text(app_locale.l10n.checkNow), findsOneWidget);
+      expect(find.byType(Switch), findsNothing);
 
-    AppUpdateIface.newestBuild.value = BuildData.build + 5;
-    await tester.pump();
-    expect(
-      find.text(libL10n.versionHasUpdate(BuildData.build + 5)),
-      findsOneWidget,
-    );
+      await tester.tap(find.text(app_locale.l10n.checkNow));
+      await tester.pump();
+      expect(checks, 1);
 
-    AppUpdateIface.newestBuild.value = BuildData.build;
-    await tester.pump();
-    expect(
-      find.text(libL10n.versionUpdated(BuildData.build)),
-      findsOneWidget,
-    );
+      // Tapping the ListTile body also triggers manual check.
+      await tester.tap(find.text(libL10n.checkUpdate));
+      await tester.pump();
+      expect(checks, 2);
 
+      AppUpdateIface.setCheckingForTest(true);
+      await tester.pump();
+      expect(find.text(app_locale.l10n.checkingUpdate), findsOneWidget);
+      expect(find.byType(SizedLoading), findsOneWidget);
+
+      // Tapping while checking is a no-op.
+      await tester.tap(find.byType(ListTile));
+      await tester.pump();
+      expect(checks, 2);
+
+      AppUpdateIface.setCheckingForTest(false);
+      AppUpdateIface.newestBuild.value = BuildData.build + 5;
+      await tester.pump();
+      expect(
+        find.text(libL10n.versionHasUpdate(BuildData.build + 5)),
+        findsOneWidget,
+      );
+      expect(find.text(libL10n.update), findsOneWidget);
+
+      await tester.tap(find.text(libL10n.update));
+      await tester.pump();
+      expect(checks, 3);
+
+      AppUpdateIface.newestBuild.value = BuildData.build;
+      await tester.pump();
+      expect(
+        find.text(libL10n.versionUpdated(BuildData.build)),
+        findsOneWidget,
+      );
+      expect(find.text(app_locale.l10n.checkNow), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'CheckUpdateTile stacks status pill below subtitle on narrow large-text viewport',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      AppUpdateIface.newestBuild.value = BuildData.build + 5;
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            locale: const Locale('de'),
+            localizationsDelegates: app_locale.appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: const TextScaler.linear(2.0),
+              ),
+              child: child!,
+            ),
+            home: Builder(
+              builder: (context) {
+                app_locale.l10n = AppLocalizations.of(context)!;
+                context.setLibL10n();
+                return const Scaffold(
+                  body: SingleChildScrollView(child: CheckUpdateTile()),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final subtitleRect = tester.getRect(
+        find.text(libL10n.versionHasUpdate(BuildData.build + 5)),
+      );
+      final pillRect = tester.getRect(find.text(libL10n.update));
+      expect(pillRect.top, greaterThanOrEqualTo(subtitleRect.bottom));
+      expect(subtitleRect.width, greaterThan(150));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('AutoCheckUpdateTile toggles autoCheckAppUpdate', (tester) async {
+    await pumpTile(tester, const AutoCheckUpdateTile());
+
+    expect(find.text(app_locale.l10n.autoCheckUpdate), findsOneWidget);
     final before = Stores.setting.autoCheckAppUpdate.fetch();
     await tester.tap(find.byType(Switch));
     await tester.pump();
