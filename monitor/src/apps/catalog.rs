@@ -303,6 +303,9 @@ pub struct DeskCatalog {
     cache: PathBuf,
     bundled: BTreeMap<String, Arc<Offered>>,
     store: RwLock<BTreeMap<String, Arc<Offered>>>,
+    /// Serializes read-modify-write + cache persistence across incremental
+    /// official, repository, and extra-source catalog updates.
+    write_lock: std::sync::Mutex<()>,
 }
 
 impl DeskCatalog {
@@ -316,7 +319,12 @@ impl DeskCatalog {
         for dir in local_bundled_dirs().into_iter().rev() {
             read_local_bundled_dir(&dir, &mut bundled);
         }
-        Self { cache, bundled, store: RwLock::new(store) }
+        Self {
+            cache,
+            bundled,
+            store: RwLock::new(store),
+            write_lock: std::sync::Mutex::new(()),
+        }
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<Offered>> {
@@ -371,6 +379,7 @@ impl DeskCatalog {
     /// address and its files, or `Err` for one that could not be read, whose
     /// packages stay as they were.
     pub fn replace(&self, read: &[RepoFiles]) {
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let previous = self.store.read_locked().clone();
         let mut next: BTreeMap<String, Arc<Offered>> = BTreeMap::new();
         for (address, files) in read {
@@ -409,6 +418,85 @@ impl DeskCatalog {
             tracing::warn!("desk app catalog: keeping it in {}: {e}", self.cache.display());
         }
         *self.store.write_locked() = next;
+    }
+
+    /// Incrementally applies a single repository's packages according to
+    /// [priority] (earlier addresses take precedence, and signed packages
+    /// always beat unsigned ones). When [still_allowed] returns false, the
+    /// update is skipped without mutating store or cache.
+    pub fn apply_repo_if(
+        &self,
+        address: &str,
+        files: &Result<Vec<(String, Vec<u8>)>, ()>,
+        priority: &[String],
+        still_allowed: impl FnOnce() -> bool,
+    ) {
+        let Ok(files) = files else { return };
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !still_allowed() {
+            return;
+        }
+        let rank_of = |repo: Option<&str>| {
+            repo.and_then(|r| priority.iter().position(|p| p == r)).unwrap_or(priority.len())
+        };
+        let incoming = packages_in(address, files);
+        let incoming_ids: BTreeSet<&str> = incoming.keys().map(String::as_str).collect();
+        let mut next = self.store.read_locked().clone();
+        let mut removed = Vec::new();
+        next.retain(|id, o| {
+            let keep = o.repo.as_deref() != Some(address) || incoming_ids.contains(id.as_str());
+            if !keep {
+                removed.push(id.clone());
+            }
+            keep
+        });
+        let mut updated = Vec::new();
+        let new_rank = rank_of(Some(address));
+        for (id, offered) in incoming {
+            let replace = match next.get(&id) {
+                None => true,
+                Some(cur) if cur.repo.as_deref() == Some(address) => {
+                    cur.package.sha256 != offered.package.sha256
+                        || cur.package.signed_by != offered.package.signed_by
+                }
+                Some(cur) => {
+                    let cur_signed = cur.package.signed_by.is_some();
+                    let new_signed = offered.package.signed_by.is_some();
+                    (!cur_signed && new_signed)
+                        || (cur_signed == new_signed && new_rank < rank_of(cur.repo.as_deref()))
+                }
+            };
+            if replace {
+                updated.push(id.clone());
+                next.insert(id, offered);
+            }
+        }
+        if !removed.is_empty() || !updated.is_empty() {
+            if let Err(e) = write_cache_delta(&self.cache, &next, &updated, &removed) {
+                tracing::warn!("desk app catalog: keeping it in {}: {e}", self.cache.display());
+            }
+            *self.store.write_locked() = next;
+        }
+    }
+
+    /// Removes cached packages whose source repository is not in [allowed].
+    pub fn prune_repos(&self, allowed: &BTreeSet<String>) {
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = self.store.read_locked().clone();
+        let mut removed = Vec::new();
+        next.retain(|id, o| {
+            let keep = o.repo.as_deref().is_some_and(|r| allowed.contains(r));
+            if !keep {
+                removed.push(id.clone());
+            }
+            keep
+        });
+        if !removed.is_empty() {
+            if let Err(e) = write_cache_delta(&self.cache, &next, &[], &removed) {
+                tracing::warn!("desk app catalog: keeping it in {}: {e}", self.cache.display());
+            }
+            *self.store.write_locked() = next;
+        }
     }
 }
 
@@ -486,17 +574,41 @@ fn read_cache(cache: &Path) -> BTreeMap<String, Arc<Offered>> {
     out
 }
 
+fn write_cache_entry(cache: &Path, id: &str, o: &Offered) -> std::io::Result<()> {
+    let staged = cache.join(format!(".{id}.part"));
+    std::fs::write(&staged, &o.bytes)?;
+    std::fs::rename(&staged, cache.join(format!("{id}.fsba")))?;
+    let staged_source = cache.join(format!(".{id}{SOURCE_SUFFIX}.part"));
+    std::fs::write(&staged_source, o.repo.as_deref().unwrap_or_default())?;
+    std::fs::rename(&staged_source, cache.join(format!("{id}{SOURCE_SUFFIX}")))?;
+    Ok(())
+}
+
+fn write_cache_delta(
+    cache: &Path,
+    entries: &BTreeMap<String, Arc<Offered>>,
+    updated: &[String],
+    removed: &[String],
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(cache)?;
+    for id in updated {
+        if let Some(o) = entries.get(id) {
+            write_cache_entry(cache, id, o)?;
+        }
+    }
+    for id in removed {
+        let _ = std::fs::remove_file(cache.join(format!("{id}.fsba")));
+        let _ = std::fs::remove_file(cache.join(format!("{id}{SOURCE_SUFFIX}")));
+    }
+    Ok(())
+}
+
 /// [entries] into [cache], each written aside and renamed; the packages no
 /// longer offered removed.
 fn write_cache(cache: &Path, entries: &BTreeMap<String, Arc<Offered>>) -> std::io::Result<()> {
     std::fs::create_dir_all(cache)?;
     for (id, o) in entries {
-        let staged = cache.join(format!(".{id}.part"));
-        std::fs::write(&staged, &o.bytes)?;
-        std::fs::rename(&staged, cache.join(format!("{id}.fsba")))?;
-        let staged_source = cache.join(format!(".{id}{SOURCE_SUFFIX}.part"));
-        std::fs::write(&staged_source, o.repo.as_deref().unwrap_or_default())?;
-        std::fs::rename(&staged_source, cache.join(format!("{id}{SOURCE_SUFFIX}")))?;
+        write_cache_entry(cache, id, o)?;
     }
     for entry in std::fs::read_dir(cache)?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -558,6 +670,7 @@ mod tests {
             cache: PathBuf::new(),
             bundled: BTreeMap::from([("serverbox.cleanup".to_string(), bundled)]),
             store: RwLock::new(BTreeMap::from([("serverbox.cleanup".to_string(), store)])),
+            write_lock: std::sync::Mutex::new(()),
         };
         let pick = |c: &DeskCatalog, signer: Option<&str>| {
             let o = c.resolve("serverbox.cleanup", signer).unwrap();
@@ -676,6 +789,55 @@ mod tests {
         assert_eq!(prefer_override(Some(&existing), same).source, Source::Store);
         assert_eq!(prefer_override(Some(&existing), newer_v).source, Source::Store);
         assert_eq!(prefer_override(Some(&existing), older).source, Source::Bundled);
+    }
+
+    #[test]
+    fn apply_repo_if_respects_priority_signing_and_incremental_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join(".desk-catalog");
+        let desk = DeskCatalog::new(cache.clone());
+        let cleanup_bytes = BUNDLED.iter().find(|(id, _)| *id == "serverbox.cleanup").unwrap().1.to_vec();
+        let kernel_bytes = BUNDLED.iter().find(|(id, _)| *id == "serverbox.kernel").unwrap().1.to_vec();
+        let r1 = "https://r1.example/index.json".to_string();
+        let r2 = "https://r2.example/index.json".to_string();
+        let priority = vec![r1.clone(), r2.clone()];
+
+        // `still_allowed == false` skips store and cache mutation completely.
+        desk.apply_repo_if(&r1, &Ok(vec![("desk/serverbox.cleanup.fsba".into(), cleanup_bytes.clone())]), &priority, || false);
+        assert!(desk.store.read_locked().is_empty());
+        assert!(!cache.join("serverbox.cleanup.fsba").exists());
+
+        // Seed `r2` first, then `r1` (higher priority) takes ownership.
+        desk.apply_repo_if(&r2, &Ok(vec![("desk/serverbox.cleanup.fsba".into(), cleanup_bytes.clone())]), &priority, || true);
+        assert_eq!(desk.store.read_locked().get("serverbox.cleanup").unwrap().repo.as_deref(), Some(r2.as_str()));
+        desk.apply_repo_if(&r1, &Ok(vec![("desk/serverbox.cleanup.fsba".into(), cleanup_bytes.clone())]), &priority, || true);
+        assert_eq!(desk.store.read_locked().get("serverbox.cleanup").unwrap().repo.as_deref(), Some(r1.as_str()));
+
+        // Lower-priority `r2` cannot override `r1` with same signing state.
+        desk.apply_repo_if(
+            &r2,
+            &Ok(vec![
+                ("desk/serverbox.cleanup.fsba".into(), cleanup_bytes),
+                ("desk/serverbox.kernel.fsba".into(), kernel_bytes.clone()),
+            ]),
+            &priority,
+            || true,
+        );
+        assert_eq!(desk.store.read_locked().get("serverbox.cleanup").unwrap().repo.as_deref(), Some(r1.as_str()));
+        assert!(cache.join("serverbox.cleanup.fsba").exists());
+        assert!(cache.join("serverbox.kernel.fsba").exists());
+
+        // Same-repo removal drops only that package from store and disk cache.
+        desk.apply_repo_if(&r1, &Ok(vec![]), &priority, || true);
+        assert!(!desk.store.read_locked().contains_key("serverbox.cleanup"));
+        assert!(!cache.join("serverbox.cleanup.fsba").exists());
+        assert!(cache.join("serverbox.kernel.fsba").exists());
+
+        // `prune_repos` removes entries whose repo is no longer allowed.
+        let allowed = BTreeSet::new();
+        desk.prune_repos(&allowed);
+        assert!(desk.store.read_locked().is_empty());
+        assert!(!cache.join("serverbox.kernel.fsba").exists());
     }
 
     #[test]

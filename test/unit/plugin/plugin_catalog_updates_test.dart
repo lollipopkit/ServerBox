@@ -84,17 +84,23 @@ final class _MapHttpAdapter implements HttpClientAdapter {
 final class _StubFfiAdapter implements PluginFfiAdapter {
   final Map<String, ffi.PluginPreview> previews;
   final List<String> installedIds = [];
+  final List<bool> approvePermissionsArgs = [];
   List<ffi.PluginInfo> livePlugins;
   void Function()? onAfterInspect;
+  void Function()? onAfterList;
 
   _StubFfiAdapter(
     this.previews, {
     this.livePlugins = const [],
     this.onAfterInspect,
+    this.onAfterList,
   });
 
   @override
-  Future<List<ffi.PluginInfo>> list(String locale) async => livePlugins;
+  Future<List<ffi.PluginInfo>> list(String locale) async {
+    onAfterList?.call();
+    return livePlugins;
+  }
 
   @override
   Future<ffi.PluginPreview> inspectFsba(List<int> bytes, String locale) async {
@@ -118,6 +124,7 @@ final class _StubFfiAdapter implements PluginFfiAdapter {
     final key = utf8.decode(bytes);
     final p = previews[key]!;
     installedIds.add(p.id);
+    approvePermissionsArgs.add(approvePermissions);
     final next = _info(
       id: p.id,
       version: p.version,
@@ -387,8 +394,14 @@ void main() {
     await container.read(pluginsProvider.future);
 
     Stores.setting.pluginAutoUpdate.put(true);
+    // Recent timestamp must NOT skip fetching while in-memory entries are empty
+    // (e.g. immediately after app restart).
+    Stores.setting.pluginCatalogLastCheckedAtMs.put(
+      DateTime.now().millisecondsSinceEpoch,
+    );
     await container.read(pluginCatalogProvider.notifier).checkIfDue();
     expect(ffiAdapter.installedIds, ['serverbox.gpu']);
+    expect(ffiAdapter.approvePermissionsArgs, [false]);
     expect(refreshed, isTrue);
     expect(container.read(pluginCatalogProvider).updateCount, 1);
     expect(
@@ -396,7 +409,7 @@ void main() {
       ['serverbox.cron'],
     );
 
-    // Second checkIfDue inside throttle window must not hit the network.
+    // Second checkIfDue inside throttle window with populated entries must not hit the network.
     final hitsBefore = http.fetchCalls;
     await container.read(pluginCatalogProvider.notifier).checkIfDue();
     expect(http.fetchCalls, hitsBefore);
@@ -480,7 +493,7 @@ void main() {
         _info(id: 'serverbox.gpu', version: '0.2.0'),
         _info(id: 'serverbox.cron', version: '0.2.0'),
       ],
-      onAfterInspect: () => Stores.setting.pluginAutoUpdate.put(false),
+      onAfterList: () => Stores.setting.pluginAutoUpdate.put(false),
     );
     final svc = PluginService(
       dio: Dio()..httpClientAdapter = http,
@@ -500,6 +513,115 @@ void main() {
     Stores.setting.pluginAutoUpdate.put(true);
     await container.read(pluginCatalogProvider.notifier).refresh(force: true);
     expect(ffiAdapter.installedIds, isEmpty);
+  });
+
+  test('PluginCatalogNotifier serializes overlapping custom source removals', () async {
+    await openTestDb();
+    addTearDown(closeTestDb);
+
+    const urlA = 'https://a.example/index.json';
+    const urlB = 'https://b.example/index.json';
+    Stores.setting.pluginCustomCatalogUrls.put(const [urlA, urlB]);
+
+    final svc = PluginService(
+      dio: Dio()
+        ..httpClientAdapter = _MapHttpAdapter({
+          Urls.pluginCatalog: _jsonBytes({'plugins': const []}),
+        }),
+      ffiAdapter: _StubFfiAdapter(const {}),
+    );
+    addTearDown(svc.dispose);
+    final container = ProviderContainer(
+      overrides: [
+        pluginServiceProvider.overrideWithValue(svc),
+        pluginsProvider.overrideWith(() => _FakePluginsNotifier(() => const [])),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(pluginsProvider.future);
+
+    final notifier = container.read(pluginCatalogProvider.notifier);
+    final loadingSnapshots = <bool>[];
+    final sub = container.listen(
+      pluginCatalogProvider.select((s) => s.loading),
+      (_, next) => loadingSnapshots.add(next),
+    );
+    addTearDown(sub.close);
+    await Future.wait([
+      notifier.removeCustomSource(urlA, locale: 'en'),
+      notifier.removeCustomSource('HTTPS://B.EXAMPLE:443/index.json', locale: 'en'),
+    ]);
+    expect(loadingSnapshots, contains(true));
+    expect(container.read(pluginCatalogProvider).loading, isFalse);
+    expect(container.read(pluginCatalogProvider).customUrls, isEmpty);
+    expect(Stores.setting.pluginCustomCatalogUrls.fetch(), isEmpty);
+
+    // Adding beyond PluginCatalog.maxCustomSources rejects cleanly without truncating.
+    final full = [
+      for (var i = 0; i < PluginCatalog.maxCustomSources; i++)
+        'https://s$i.example/index.json',
+    ];
+    Stores.setting.pluginCustomCatalogUrls.put(full);
+    final addedOverLimit = await notifier.addCustomSource(
+      'https://overflow.example/index.json',
+      locale: 'en',
+    );
+    expect(addedOverLimit, isFalse);
+    expect(Stores.setting.pluginCustomCatalogUrls.fetch(), full);
+
+    // Also verify disabling auto-update during inspectFsba aborts installation.
+    final pkgBytes = Uint8List.fromList(utf8.encode('pkg-inspect'));
+    final pkgSha = crypto.sha256.convert(pkgBytes).toString();
+    final inspectAdapter = _StubFfiAdapter(
+      const {
+        'pkg-inspect': ffi.PluginPreview(
+          id: 'serverbox.gpu',
+          version: '0.3.0',
+          title: 'GPU',
+          glyph: 'memory',
+          tone: 'teal',
+          permissions: ['status'],
+          execAllow: [],
+          os: ['linux'],
+          signer: 'serverbox-2026',
+          hasWebUi: false,
+        ),
+      },
+      livePlugins: [_info(id: 'serverbox.gpu', version: '0.2.0')],
+      onAfterInspect: () => Stores.setting.pluginAutoUpdate.put(false),
+    );
+    final inspectSvc = PluginService(
+      dio: Dio()
+        ..httpClientAdapter = _MapHttpAdapter({
+          Urls.pluginCatalog: _jsonBytes({
+            'plugins': [
+              {
+                'id': 'serverbox.gpu',
+                'version': '0.3.0',
+                'url': 'https://cdn.example/inspect.fsba',
+                'sha256': pkgSha,
+                'signedBy': 'serverbox-2026',
+              },
+            ],
+          }),
+          'https://cdn.example/inspect.fsba': pkgBytes,
+        }),
+      ffiAdapter: inspectAdapter,
+    );
+    addTearDown(inspectSvc.dispose);
+    final inspectContainer = ProviderContainer(
+      overrides: [
+        pluginServiceProvider.overrideWithValue(inspectSvc),
+        pluginsProvider.overrideWith(
+          () => _FakePluginsNotifier(() => inspectAdapter.livePlugins),
+        ),
+      ],
+    );
+    addTearDown(inspectContainer.dispose);
+    await inspectContainer.read(pluginsProvider.future);
+    Stores.setting.pluginAutoUpdate.put(true);
+    await inspectContainer.read(pluginCatalogProvider.notifier).refresh(force: true);
+    expect(inspectAdapter.installedIds, isEmpty);
   });
 
   test('PluginCatalog.computeAvailableUpdates uses first-write-wins precedence', () {

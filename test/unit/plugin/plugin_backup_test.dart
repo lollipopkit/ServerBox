@@ -190,6 +190,7 @@ void main() {
     setting.pluginAutoUpdate.put(true);
     await PluginBackup.restoreSnapshot(
       {'customCatalogUrls': 12345, 'autoUpdate': 'yes'},
+      force: true,
       rootDir: dir,
     );
     expect(setting.pluginCustomCatalogUrls.fetch(), [

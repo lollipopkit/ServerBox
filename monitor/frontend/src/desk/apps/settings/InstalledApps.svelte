@@ -12,6 +12,8 @@
   import { api, ApiError } from '../../../lib/api'
   import type { InstalledApp } from '../../../types'
   import type { IconTone } from '../../lk/AppIcon.svelte'
+  import { capabilitiesStore } from '../../../lib/capabilities.svelte'
+  import { servers } from '../../../lib/servers.svelte'
   import ReauthDialog from '../../../components/ReauthDialog.svelte'
 
   interface Props {
@@ -21,6 +23,10 @@
 
   const { onchange }: Props = $props()
 
+  const canCatalogSources = $derived(
+    capabilitiesStore.byServer[servers.currentId]?.features?.includes('catalog_sources') === true,
+  )
+
   let apps = $state<InstalledApp[]>([])
   let officialSources = $state<string[]>([])
   let extraSources = $state<{ url: string; createdAt: string }[]>([])
@@ -28,29 +34,45 @@
   let sourceError = $state('')
   let error = $state('')
   let busy = $state(false)
+  let sourcesReqSeq = 0
   let fileInput = $state<HTMLInputElement | null>(null)
   let asking = $state<
-    | { kind: 'approve' | 'remove'; app: InstalledApp }
-    | { kind: 'addSource' | 'removeSource'; url: string }
+    | { kind: 'approve'; app: InstalledApp }
+    | { kind: 'remove'; app: InstalledApp }
+    | { kind: 'addSource'; url: string }
+    | { kind: 'removeSource'; url: string }
     | null
   >(null)
 
-  async function load() {
+  async function loadApps() {
     error = ''
+    try {
+      apps = (await api.listApps()).apps
+    } catch (e) {
+      error = errorText(e)
+    }
+  }
+
+  async function loadSources() {
+    const seq = ++sourcesReqSeq
     sourceError = ''
-    const [appsResult, srcResult] = await Promise.allSettled([api.listApps(), api.listCatalogSources()])
-    if (appsResult.status === 'fulfilled') apps = appsResult.value.apps
-    else error = errorText(appsResult.reason)
-    if (srcResult.status === 'fulfilled') {
-      officialSources = srcResult.value.official
-      extraSources = srcResult.value.sources
-    } else {
-      sourceError = errorText(srcResult.reason)
+    try {
+      const res = await api.listCatalogSources()
+      if (seq !== sourcesReqSeq) return
+      officialSources = res.official
+      extraSources = res.sources
+    } catch (e) {
+      if (seq !== sourcesReqSeq) return
+      sourceError = errorText(e)
     }
   }
 
   $effect(() => {
-    void load()
+    void loadApps()
+  })
+
+  $effect(() => {
+    if (canCatalogSources) void loadSources()
   })
 
   function titleOf(app: InstalledApp): string {
@@ -83,7 +105,7 @@
     error = ''
     try {
       await api.installApp(file)
-      await load()
+      await loadApps()
     } catch (e) {
       error = refusal(e)
     } finally {
@@ -92,40 +114,39 @@
   }
 
   async function confirm(password: string) {
-    if (!asking) return
-    if (asking.kind === 'addSource') {
+    const current = asking
+    if (!current) return
+    if (current.kind === 'addSource') {
       sourceError = ''
       try {
-        const res = await api.addCatalogSource(asking.url, password)
+        const res = await api.addCatalogSource(current.url, password)
+        sourcesReqSeq++
         officialSources = res.official
         extraSources = res.sources
         newSourceUrl = ''
       } catch (e) {
         if (accessProblem(e) !== null) throw e
-        const msg = refusal(e)
-        sourceError = msg
-        throw new Error(msg, { cause: e })
+        sourceError = refusal(e)
       }
       return
     }
-    if (asking.kind === 'removeSource') {
+    if (current.kind === 'removeSource') {
       sourceError = ''
       try {
-        const res = await api.removeCatalogSource(asking.url, password)
+        const res = await api.removeCatalogSource(current.url, password)
+        sourcesReqSeq++
         officialSources = res.official
         extraSources = res.sources
       } catch (e) {
         if (accessProblem(e) !== null) throw e
-        const msg = refusal(e)
-        sourceError = msg
-        throw new Error(msg, { cause: e })
+        sourceError = refusal(e)
       }
       return
     }
-    const { kind, app } = asking
+    const { kind, app } = current
     if (kind === 'approve') await api.approveApp(app.id, app.sha256, app.manifest.permissions, password)
     else await api.removeApp(app.id, password)
-    await load()
+    await loadApps()
     await onchange()
   }
 
@@ -136,12 +157,14 @@
   }
 
   const message = $derived.by(() => {
-    if (!asking) return ''
-    if (asking.kind === 'addSource') return asking.url
-    if (asking.kind === 'removeSource') return $LL.settingsCatalogRemoveMessage({ url: asking.url })
-    const name = titleOf(asking.app)
-    if (asking.kind === 'remove') return $LL.settingsAppRemoveMessage({ name })
-    const asks = asking.app.manifest.permissions.map((p) => permissionText(asking!.app, p))
+    const current = asking
+    if (!current) return ''
+    if (current.kind === 'addSource') return current.url
+    if (current.kind === 'removeSource') return $LL.settingsCatalogRemoveMessage({ url: current.url })
+    const { app } = current
+    const name = titleOf(app)
+    if (current.kind === 'remove') return $LL.settingsAppRemoveMessage({ name })
+    const asks = app.manifest.permissions.map((p) => permissionText(app, p))
     const what = asks.length ? $LL.settingsAppApproveMessage({ name, permissions: asks.join(', ') }) : $LL.settingsAppApproveBare({ name })
     return `${what} ${$LL.settingsAppApproveRisk()}`
   })
@@ -165,21 +188,23 @@
   </Row>
 </Group>
 
-<Group title={$LL.settingsCatalogSources()}>
-  {#if officialSources[0]}
-    <Row label={$LL.settingsCatalogOfficial()} sub={officialSources[0]} />
-  {/if}
-  {#each extraSources as src (src.url)}
-    <Row label={src.url}>
-      <Button size="sm" variant="ghost" onclick={() => (asking = { kind: 'removeSource', url: src.url })}>{$LL.settingsAppRemove()}</Button>
+{#if canCatalogSources}
+  <Group title={$LL.settingsCatalogSources()}>
+    {#if officialSources[0]}
+      <Row label={$LL.settingsCatalogOfficial()} sub={officialSources[0]} />
+    {/if}
+    {#each extraSources as src (src.url)}
+      <Row label={src.url}>
+        <Button size="sm" variant="ghost" onclick={() => (asking = { kind: 'removeSource', url: src.url })}>{$LL.settingsAppRemove()}</Button>
+      </Row>
+    {/each}
+    <Row label={$LL.settingsCatalogAdd()} sub={sourceError || undefined}>
+      <div class="flex flex-wrap items-center justify-end gap-2">
+        <Input type="url" bind:value={newSourceUrl} placeholder={$LL.settingsCatalogAddPlaceholder()} />
+        <Button size="sm" variant="tinted" disabled={!newSourceUrl.trim()} onclick={requestAddSource}>{$LL.settingsCatalogAdd()}</Button>
+      </div>
     </Row>
-  {/each}
-  <Row label={$LL.settingsCatalogAdd()} sub={sourceError || undefined}>
-    <div class="flex flex-wrap items-center justify-end gap-2">
-      <Input type="url" bind:value={newSourceUrl} placeholder={$LL.settingsCatalogAddPlaceholder()} />
-      <Button size="sm" variant="tinted" disabled={!newSourceUrl.trim()} onclick={requestAddSource}>{$LL.settingsCatalogAdd()}</Button>
-    </div>
-  </Row>
-</Group>
+  </Group>
+{/if}
 
 <ReauthDialog open={asking !== null} {message} onconfirm={confirm} onclose={() => (asking = null)} />

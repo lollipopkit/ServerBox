@@ -217,6 +217,8 @@ export type MachineFeature =
   | 'update'
   /// The LK Cloud account the agent is signed in to (`/lkc*`).
   | 'lkc'
+  /// Admin-managed third-party plugin catalog sources (`/apps/catalog/sources`).
+  | 'catalog_sources'
 
 export type PowerAction = 'shutdown' | 'reboot' | 'suspend'
 

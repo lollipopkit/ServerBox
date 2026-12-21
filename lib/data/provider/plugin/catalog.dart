@@ -64,6 +64,25 @@ final class PluginCatalogState {
 final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
   static const checkInterval = Duration(hours: 6);
   int _reqSeq = 0;
+  int _pendingMutations = 0;
+  bool _refreshInFlight = false;
+  bool _hasOfficialFetch = false;
+  Future<void> _mutationQueue = Future<void>.value();
+
+  Future<T> _serializeMutation<T>(Future<T> Function() action) {
+    _pendingMutations++;
+    state = state.copyWith(loading: true);
+    final result = _mutationQueue.then((_) => action());
+    _mutationQueue = result.then<void>((_) {}, onError: (_, _) {});
+    return result.whenComplete(() {
+      _pendingMutations--;
+      if (ref.mounted) {
+        state = state.copyWith(
+          loading: _pendingMutations > 0 || _refreshInFlight,
+        );
+      }
+    });
+  }
 
   @override
   PluginCatalogState build() {
@@ -116,59 +135,88 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
         ?PluginBackup.normalizeCatalogUrl(u),
     };
     if (officialNorms.contains(normalized)) return false;
-    if (state.customUrls.contains(normalized)) return true;
-    final next = PluginBackup.normalizeCatalogUrls([
-      ...state.customUrls,
-      normalized,
-    ]);
-    if (getIt.isRegistered<SettingStore>()) {
-      await Stores.setting.pluginCustomCatalogUrls.set(next);
-      PluginBackup.touchUpdatedAt();
+    final result = await _serializeMutation(() async {
+      if (!ref.mounted) return (ok: false, changed: false);
+      final hasStore = getIt.isRegistered<SettingStore>();
+      final current = hasStore
+          ? PluginBackup.normalizeCatalogUrls(
+              Stores.setting.pluginCustomCatalogUrls.fetch(),
+            )
+          : state.customUrls;
+      if (current.contains(normalized)) return (ok: true, changed: false);
+      if (current.length >= PluginCatalog.maxCustomSources) {
+        return (ok: false, changed: false);
+      }
+      final next = PluginBackup.normalizeCatalogUrls([...current, normalized]);
+      if (hasStore) {
+        await Stores.setting.pluginCustomCatalogUrls.set(next);
+        PluginBackup.touchUpdatedAt();
+      }
+      if (!ref.mounted) return (ok: true, changed: false);
+      state = state.copyWith(customUrls: next);
+      return (ok: true, changed: true);
+    });
+    if (result.changed && ref.mounted) {
+      await refresh(force: true, locale: locale);
     }
-    if (!ref.mounted) return true;
-    state = state.copyWith(customUrls: next);
-    await refresh(force: true, locale: locale);
-    return true;
+    return result.ok;
   }
 
-  Future<void> removeCustomSource(
-    String url, {
-    required String locale,
-  }) async {
-    final next = [
-      for (final u in state.customUrls)
-        if (u != url) u,
-    ];
-    if (getIt.isRegistered<SettingStore>()) {
-      await Stores.setting.pluginCustomCatalogUrls.set(next);
-      PluginBackup.touchUpdatedAt();
+  Future<void> removeCustomSource(String url, {required String locale}) async {
+    final target = PluginBackup.normalizeCatalogUrl(url) ?? url;
+    final changed = await _serializeMutation(() async {
+      if (!ref.mounted) return false;
+      final hasStore = getIt.isRegistered<SettingStore>();
+      final current = hasStore
+          ? PluginBackup.normalizeCatalogUrls(
+              Stores.setting.pluginCustomCatalogUrls.fetch(),
+            )
+          : state.customUrls;
+      final next = [
+        for (final u in current)
+          if (u != target) u,
+      ];
+      if (next.length == current.length) return false;
+      if (hasStore) {
+        await Stores.setting.pluginCustomCatalogUrls.set(next);
+        PluginBackup.touchUpdatedAt();
+      }
+      if (!ref.mounted) return false;
+      state = state.copyWith(customUrls: next);
+      return true;
+    });
+    if (changed && ref.mounted) {
+      await refresh(force: true, locale: locale);
     }
-    if (!ref.mounted) return;
-    state = state.copyWith(customUrls: next);
-    await refresh(force: true, locale: locale);
   }
 
   Future<void> setAutoUpdate(bool enabled, {required String locale}) async {
-    if (getIt.isRegistered<SettingStore>()) {
-      await Stores.setting.pluginAutoUpdate.set(enabled);
-      PluginBackup.touchUpdatedAt();
-    }
-    if (!ref.mounted) return;
-    state = state.copyWith(autoUpdate: enabled);
-    if (enabled) {
+    await _serializeMutation(() async {
+      if (!ref.mounted) return;
+      if (getIt.isRegistered<SettingStore>()) {
+        await Stores.setting.pluginAutoUpdate.set(enabled);
+        PluginBackup.touchUpdatedAt();
+      }
+      if (!ref.mounted) return;
+      state = state.copyWith(autoUpdate: enabled);
+    });
+    if (enabled && ref.mounted) {
       await refresh(force: true, locale: locale);
     }
   }
 
   /// Triggers a catalog check only when [checkInterval] has elapsed since the
-  /// last successful official check and no request is currently in flight.
+  /// last successful official check (or before the first official fetch in this
+  /// session) and no request is currently in flight.
   Future<void> checkIfDue({String locale = 'en'}) async {
     if (state.loading) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final lastMs = getIt.isRegistered<SettingStore>()
         ? Stores.setting.pluginCatalogLastCheckedAtMs.fetch()
         : state.lastCheckedAtMs;
-    if (lastMs > 0 && nowMs - lastMs < checkInterval.inMilliseconds) {
+    if (lastMs > 0 &&
+        _hasOfficialFetch &&
+        nowMs - lastMs < checkInterval.inMilliseconds) {
       return;
     }
     await refresh(locale: locale);
@@ -180,22 +228,23 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
   Future<void> refresh({bool force = false, String locale = 'en'}) async {
     if (state.loading && !force) return;
     final seq = ++_reqSeq;
-    final hasStore = getIt.isRegistered<SettingStore>();
-    final customUrls = hasStore
-        ? PluginBackup.normalizeCatalogUrls(
-            Stores.setting.pluginCustomCatalogUrls.fetch(),
-          )
-        : state.customUrls;
-    final autoUpdateEnabled = hasStore
-        ? Stores.setting.pluginAutoUpdate.fetch()
-        : state.autoUpdate;
-
-    state = state.copyWith(
-      loading: true,
-      customUrls: customUrls,
-      autoUpdate: autoUpdateEnabled,
-    );
+    _refreshInFlight = true;
     try {
+      final hasStore = getIt.isRegistered<SettingStore>();
+      final customUrls = hasStore
+          ? PluginBackup.normalizeCatalogUrls(
+              Stores.setting.pluginCustomCatalogUrls.fetch(),
+            )
+          : state.customUrls;
+      final autoUpdateEnabled = hasStore
+          ? Stores.setting.pluginAutoUpdate.fetch()
+          : state.autoUpdate;
+
+      state = state.copyWith(
+        loading: true,
+        customUrls: customUrls,
+        autoUpdate: autoUpdateEnabled,
+      );
       final svc = ref.read(pluginServiceProvider);
       List<ffi.PluginInfo> installed;
       try {
@@ -217,8 +266,11 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
       final officialFailed =
           Urls.officialPluginCatalogUrls.isEmpty ||
           res.sourceErrors.containsKey(Urls.officialPluginCatalogUrls.first);
-      if (!officialFailed && hasStore) {
-        Stores.setting.pluginCatalogLastCheckedAtMs.put(checkedAtMs);
+      if (!officialFailed) {
+        _hasOfficialFetch = true;
+        if (hasStore) {
+          Stores.setting.pluginCatalogLastCheckedAtMs.put(checkedAtMs);
+        }
       }
       final latestInstalled =
           ref.read(pluginsProvider).asData?.value.plugins ?? installed;
@@ -246,8 +298,11 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
     } catch (e, s) {
       Loggers.app.warning('Refresh plugin catalog failed', e, s);
     } finally {
-      if (ref.mounted && seq == _reqSeq) {
-        state = state.copyWith(loading: false);
+      if (seq == _reqSeq) {
+        _refreshInFlight = false;
+        if (ref.mounted) {
+          state = state.copyWith(loading: _pendingMutations > 0);
+        }
       }
     }
   }
@@ -277,14 +332,17 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
         final preview = await svc.inspectFsba(bytes, locale: locale);
         if (!ref.mounted || seq != _reqSeq) return;
 
-        // Re-check both the toggle and live installed plugin right before
-        // installing so a concurrent disable, uninstall, or revocation wins.
+        // Re-check the live installed plugin and toggle right before
+        // installing so a concurrent disable, uninstall, or permission change
+        // wins. Passing `approvePermissions: false` lets Rust retain only
+        // permissions still approved under `commit_lock`, preventing a
+        // concurrent revocation from being re-granted.
+        final liveList = await svc.list(locale: locale);
+        if (!ref.mounted || seq != _reqSeq) return;
         final enabledNow = getIt.isRegistered<SettingStore>()
             ? Stores.setting.pluginAutoUpdate.fetch()
             : state.autoUpdate;
         if (!enabledNow) return;
-        final liveList = await svc.list(locale: locale);
-        if (!ref.mounted || seq != _reqSeq) return;
         final latest = liveList.where((p) => p.id == entry.id).firstOrNull;
         if (latest == null ||
             !PluginCatalog.canAutoUpdatePreview(latest, preview)) {
@@ -293,9 +351,7 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
         await svc.installFsba(
           bytes,
           locale: locale,
-          approvePermissions: true,
-          reviewedPermissions: preview.permissions,
-          reviewedExecAllow: preview.execAllow,
+          approvePermissions: false,
         );
         updatedAny = true;
       } catch (e, s) {

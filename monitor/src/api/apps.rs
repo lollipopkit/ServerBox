@@ -967,6 +967,9 @@ fn validate_catalog_source_url(raw: &str) -> Option<String> {
         return None;
     }
     let url = fl_theme::repo::https_url(trimmed).ok()?;
+    if url.query().is_some() {
+        return None;
+    }
     let normalized = url.to_string();
     (normalized.len() <= MAX_CATALOG_SOURCE_URL_BYTES).then_some(normalized)
 }
@@ -1603,6 +1606,8 @@ mod tests {
         assert_eq!(validate_catalog_source_url(""), None);
         assert_eq!(validate_catalog_source_url("http://192.168.1.10:8080/index.json"), None);
         assert_eq!(validate_catalog_source_url("https://example.com/index.json#frag"), None);
+        assert_eq!(validate_catalog_source_url("https://example.com/index.json?token=secret"), None);
+        assert_eq!(validate_catalog_source_url("https://example.com/index.json?"), None);
         assert_eq!(validate_catalog_source_url("ftp://example.com/index.json"), None);
         assert_eq!(validate_catalog_source_url("https://user:pass@example.com/index.json"), None);
         assert_eq!(validate_catalog_source_url(&format!("https://example.com/{}", "a".repeat(2050))), None);

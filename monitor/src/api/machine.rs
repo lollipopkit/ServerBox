@@ -80,6 +80,9 @@ pub const FEATURES: &[&str] = &[
     // `halfClose` on the stream relay's `open` / `accept` (`api::ws::stream`):
     // an older agent ignores the field and ends the relay at the first EOF.
     "stream_half_close",
+    // Admin-managed third-party plugin catalog sources (`/apps/catalog/sources`,
+    // `api::apps`).
+    "catalog_sources",
 ];
 
 /// [`FEATURES`], as `/capabilities` lists them: `lkc` only while it is on
