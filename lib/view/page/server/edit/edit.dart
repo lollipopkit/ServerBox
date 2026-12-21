@@ -130,6 +130,7 @@ final class _SwitchSimpleUndo {
     required this.previousNeedsDirectHost,
     required this.previousHadSshSecret,
     required this.previousHadMonSecret,
+    this.addedPersistedCredId,
   });
 
   final String title;
@@ -139,6 +140,7 @@ final class _SwitchSimpleUndo {
   final bool previousNeedsDirectHost;
   final bool previousHadSshSecret;
   final bool previousHadMonSecret;
+  final String? addedPersistedCredId;
 }
 
 class ServerEditPage extends ConsumerStatefulWidget {

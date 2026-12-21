@@ -1091,6 +1091,19 @@ void main() {
       expect(await monPwdInput.onReveal!(), isFalse);
       expect(authCalls, 1);
 
+      // Protection must survive a Simple -> Advanced -> Simple round trip.
+      await tester.tap(find.text(app_locale.l10n.routeEditorAdvanced));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(app_locale.l10n.routeEditorSimple));
+      await tester.pumpAndSettle();
+      final monPwdInputAfterRoundTrip = tester.widget<Input>(
+        find.byWidgetPredicate(
+          (w) => w is Input && w.label == 'Monitor ${libL10n.pwd}',
+        ),
+      );
+      expect(await monPwdInputAfterRoundTrip.onReveal!(), isFalse);
+      expect(authCalls, 2);
+
       await tester.tap(find.widgetWithText(FilledButton, libL10n.save));
       await tester.pumpAndSettle();
       // Drain WatchSync revoke retry timers (max 2 retries at 3s each) triggered

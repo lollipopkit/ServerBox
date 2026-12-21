@@ -714,28 +714,28 @@ extension _Actions on _ServerEditPageState {
       storeNodes: storeNodes,
       storeCreds: storeCreds,
     );
+    String? addedPersistedCredId;
+    if (result.clonedFromCredId case final origId?) {
+      final origCred = storeCreds[origId];
+      if (origCred != null && _credHasStoredPwd(origCred)) {
+        final clonedCred = result.draft.ownedCredentials.values
+            .firstWhereOrNull(
+              (c) =>
+                  (c is rc.SshCredential || c is rc.MonitorCredential) &&
+                  _credHasStoredPwd(c),
+            );
+        // Track cloned saved-password IDs before hydrating so protection
+        // survives subsequent Simple <-> Advanced round trips on the draft.
+        if (clonedCred != null && _persistedCredIdsWithPwd.add(clonedCred.id)) {
+          addedPersistedCredId = clonedCred.id;
+        }
+      }
+    }
     _hydrateSimpleFromDraft(
       result.draft,
       allNodes: nextMerged.nodesById,
       allCreds: nextMerged.credsById,
     );
-    if (result.clonedFromCredId case final origId?) {
-      final origCred = storeCreds[origId];
-      if (origCred != null && _credHasStoredPwd(origCred)) {
-        if (_simpleSshCredId != null &&
-            result.draft.ownedCredentials[_simpleSshCredId]
-                is rc.SshCredential &&
-            _passwordController.text.isNotEmpty) {
-          _storedSecrets.add(_passwordController);
-        }
-        if (_simpleMonitorCredId != null &&
-            result.draft.ownedCredentials[_simpleMonitorCredId]
-                is rc.MonitorCredential &&
-            _monitor.pwdCtrl.text.isNotEmpty) {
-          _storedSecrets.add(_monitor.pwdCtrl);
-        }
-      }
-    }
     _simpleNeedsDirectHost.value = result.needsDirectHost;
     _advancedMode.value = false;
 
@@ -759,6 +759,7 @@ extension _Actions on _ServerEditPageState {
         previousNeedsDirectHost: prevNeedsDirectHost,
         previousHadSshSecret: prevHadSshSecret,
         previousHadMonSecret: prevHadMonSecret,
+        addedPersistedCredId: addedPersistedCredId,
       );
     } else {
       _switchUndo.value = null;
@@ -783,6 +784,9 @@ extension _Actions on _ServerEditPageState {
       _storedSecrets.add(_monitor.pwdCtrl);
     } else {
       _storedSecrets.remove(_monitor.pwdCtrl);
+    }
+    if (snap.addedPersistedCredId case final id?) {
+      _persistedCredIdsWithPwd.remove(id);
     }
     _advancedMode.value = true;
   }
