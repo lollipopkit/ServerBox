@@ -7405,4 +7405,86 @@ class AppLocalizationsUk extends AppLocalizations {
     );
     return '$shown із $total $_temp0';
   }
+
+  @override
+  String get routeSwitchSimpleTitle => 'Залишити один маршрут';
+
+  @override
+  String get routeSwitchSimpleConfirm => 'Перейти до простого';
+
+  @override
+  String routeSwitchSimpleDropOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ще $count маршруту буде видалено.',
+      many: 'Ще $count маршрутів буде видалено.',
+      few: 'Ще $count маршрути буде видалено.',
+      one: 'Ще $count маршрут буде видалено.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get routeSwitchSimpleDone => 'Перемкнено в простий режим';
+
+  @override
+  String routeSwitchSimpleDoneMulti(String route, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Залишено $route, видалено ще $count маршруту',
+      many: 'Залишено $route, видалено ще $count маршрутів',
+      few: 'Залишено $route, видалено ще $count маршрути',
+      one: 'Залишено $route, видалено ще $count маршрут',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get routeSwitchSimpleUndo => 'Скасувати';
+
+  @override
+  String routeFlattenRemoveVia(String via) {
+    return 'Прибрати → $via';
+  }
+
+  @override
+  String routeFlattenClearDialMode(String mode) {
+    return 'Скинути режим: $mode';
+  }
+
+  @override
+  String get routeFlattenCloneShared => 'Спільний → приватна копія';
+
+  @override
+  String get routeFlattenRemoveLegacy => 'Прибрати застарілі алгоритми SSH';
+
+  @override
+  String get routeFlattenRemoveControlPath => 'Прибрати ControlPath';
+
+  @override
+  String get routeFlattenTrimIdentityFiles => 'Залишити 1 конфігурацію ключа';
+
+  @override
+  String get routeFlattenClearForwardAgent => 'Вимкнути переадресацію агента';
+
+  @override
+  String get routeFlattenTailcatHint =>
+      'Tailcat прибрано. Вкажіть прямий хост.';
+
+  @override
+  String get routeFlattenTailcatBadge => 'Потрібен прямий хост';
+
+  @override
+  String get routeFlattenUnavailable => 'Непідтримуваний маршрут скинуто';
+
+  @override
+  String get routeFlattenEnableRoute => 'Увімкнути маршрут';
+
+  @override
+  String get routeFlattenClearedCertPin => 'Скинути закріплений сертифікат';
+
+  @override
+  String get routeFlattenResetCredential => 'Скинути відсутні облікові дані';
 }

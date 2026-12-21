@@ -7075,4 +7075,69 @@ class AppLocalizationsJa extends AppLocalizations {
   String shownGuestsOfFmt(int shown, int total) {
     return '$total 台中 $shown 台のゲスト';
   }
+
+  @override
+  String get routeSwitchSimpleTitle => '残すルートを選択';
+
+  @override
+  String get routeSwitchSimpleConfirm => 'シンプルに切り替え';
+
+  @override
+  String routeSwitchSimpleDropOthers(int count) {
+    return '他の $count 件のルートは削除されます。';
+  }
+
+  @override
+  String get routeSwitchSimpleDone => 'シンプルモードに切り替えました';
+
+  @override
+  String routeSwitchSimpleDoneMulti(String route, int count) {
+    return '$route を残し、他 $count 件を削除しました';
+  }
+
+  @override
+  String get routeSwitchSimpleUndo => '元に戻す';
+
+  @override
+  String routeFlattenRemoveVia(String via) {
+    return '経由を削除 → $via';
+  }
+
+  @override
+  String routeFlattenClearDialMode(String mode) {
+    return '接続ポリシーを解除: $mode';
+  }
+
+  @override
+  String get routeFlattenCloneShared => '共有 → プライベート複製';
+
+  @override
+  String get routeFlattenRemoveLegacy => '旧 SSH アルゴリズムを解除';
+
+  @override
+  String get routeFlattenRemoveControlPath => '接続多重化パスを解除';
+
+  @override
+  String get routeFlattenTrimIdentityFiles => '鍵設定を1つに整理';
+
+  @override
+  String get routeFlattenClearForwardAgent => 'エージェント転送を無効化';
+
+  @override
+  String get routeFlattenTailcatHint => 'Tailcat を解除しました。直接接続先のホストを入力してください。';
+
+  @override
+  String get routeFlattenTailcatBadge => '直接ホストが必要';
+
+  @override
+  String get routeFlattenUnavailable => '非対応のルートを解除しました';
+
+  @override
+  String get routeFlattenEnableRoute => 'ルートを有効化';
+
+  @override
+  String get routeFlattenClearedCertPin => '固定証明書をクリア';
+
+  @override
+  String get routeFlattenResetCredential => '不足している資格情報をリセット';
 }

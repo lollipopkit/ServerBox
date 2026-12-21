@@ -140,6 +140,11 @@ extension _Widgets on _ServerEditPageState {
                 },
               )
             else ...[
+              _switchUndo.listenVal(
+                (undo) => undo == null
+                    ? UIs.placeholder
+                    : _buildSwitchUndoBanner(undo),
+              ),
               _buildConnectionGroup(otherIsLocal: otherIsLocal),
               ListenableBuilder(
                 listenable: Listenable.merge([_preferMonitorHttp, _local]),
@@ -164,6 +169,70 @@ extension _Widgets on _ServerEditPageState {
           ],
         );
       },
+    );
+  }
+
+  Widget _buildSwitchUndoBanner(_SwitchSimpleUndo undo) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: CardX(
+        color: scheme.secondaryContainer.withValues(alpha: 0.65),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+          child: Row(
+            children: [
+              Icon(
+                Icons.info_outline,
+                size: 18,
+                color: scheme.onSecondaryContainer,
+              ),
+              UIs.width7,
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      undo.title,
+                      style: UIs.text13Bold.copyWith(
+                        color: scheme.onSecondaryContainer,
+                      ),
+                    ),
+                    if (undo.detail case final detail?) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        detail,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: UIs.text12Grey.copyWith(
+                          color: scheme.onSecondaryContainer.withValues(
+                            alpha: 0.85,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              TextButton(
+                onPressed: _undoSwitchToSimple,
+                child: Text(l10n.routeSwitchSimpleUndo),
+              ),
+              IconButton(
+                tooltip: libL10n.close,
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  Icons.close,
+                  size: 18,
+                  color: scheme.onSecondaryContainer,
+                ),
+                onPressed: () => _switchUndo.value = null,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -1244,8 +1313,11 @@ extension _Widgets on _ServerEditPageState {
         _cfProbing,
         _cfVerifiedApp,
         _dismissedSshHintKey,
+        _simpleNeedsDirectHost,
       ]),
       builder: (context, _) {
+        final needsDirectHost =
+            _simpleNeedsDirectHost.value && _ipController.text.trim().isEmpty;
         final verified = _cfVerifiedApp.value;
         final probing = _cfProbing.value;
         final hint = detectSshHostHint(
@@ -1268,6 +1340,9 @@ extension _Widgets on _ServerEditPageState {
         // height or unmounting `Input` / dropping focus & IME state.
         final hostField = Theme(
           data: theme.copyWith(
+            cardTheme: needsDirectHost
+                ? cardThemeWithBorder(context, color: theme.colorScheme.error)
+                : CardTheme.of(context),
             inputDecorationTheme: theme.inputDecorationTheme.copyWith(
               suffixIconConstraints: const BoxConstraints(
                 minWidth: 0,
@@ -1318,6 +1393,8 @@ extension _Widgets on _ServerEditPageState {
               firstFlex: 5,
               secondFlex: 3,
             ),
+            if (needsDirectHost)
+              _buildKeyWarning(l10n.routeFlattenTailcatHint),
             _HostHintReveal(
               hint: showHint ? hint : null,
               builder: (context, activeHint) => _buildSimpleHostHintCallout(

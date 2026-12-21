@@ -297,6 +297,15 @@ final class MonitorSectionState {
     _certRouteNotifier.value++;
   }
 
+  void clear() {
+    addrCtrl.clear();
+    pwdCtrl.clear();
+    cert.value = null;
+    _certAddr = null;
+    allowInsecure.value = false;
+    _certRouteNotifier.value++;
+  }
+
   void dispose() {
     addrCtrl.dispose();
     pwdCtrl.dispose();

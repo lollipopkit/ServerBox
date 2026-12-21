@@ -7432,4 +7432,83 @@ class AppLocalizationsNl extends AppLocalizations {
   String shownGuestsOfFmt(int shown, int total) {
     return '$shown van $total gasten';
   }
+
+  @override
+  String get routeSwitchSimpleTitle => 'Eén route behouden';
+
+  @override
+  String get routeSwitchSimpleConfirm => 'Naar Eenvoudig';
+
+  @override
+  String routeSwitchSimpleDropOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count andere routes worden verwijderd.',
+      one: '1 andere route wordt verwijderd.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get routeSwitchSimpleDone => 'Overgeschakeld naar Eenvoudig';
+
+  @override
+  String routeSwitchSimpleDoneMulti(String route, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$route behouden, $count andere routes verwijderd',
+      one: '$route behouden, 1 andere route verwijderd',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get routeSwitchSimpleUndo => 'Ongedaan maken';
+
+  @override
+  String routeFlattenRemoveVia(String via) {
+    return 'Verwijder → $via';
+  }
+
+  @override
+  String routeFlattenClearDialMode(String mode) {
+    return 'Wis kiesmodus: $mode';
+  }
+
+  @override
+  String get routeFlattenCloneShared => 'Gedeeld → privékopie';
+
+  @override
+  String get routeFlattenRemoveLegacy => 'Oude SSH-algoritmen verwijderen';
+
+  @override
+  String get routeFlattenRemoveControlPath => 'ControlPath verwijderen';
+
+  @override
+  String get routeFlattenTrimIdentityFiles => '1 sleutelconfiguratie behouden';
+
+  @override
+  String get routeFlattenClearForwardAgent => 'Agent-doorsturen uitschakelen';
+
+  @override
+  String get routeFlattenTailcatHint =>
+      'Tailcat verwijderd. Vul een directe host in.';
+
+  @override
+  String get routeFlattenTailcatBadge => 'Directe host vereist';
+
+  @override
+  String get routeFlattenUnavailable => 'Niet-ondersteunde route gewist';
+
+  @override
+  String get routeFlattenEnableRoute => 'Route inschakelen';
+
+  @override
+  String get routeFlattenClearedCertPin => 'Vastgezet certificaat wissen';
+
+  @override
+  String get routeFlattenResetCredential =>
+      'Ontbrekende inloggegevens resetten';
 }

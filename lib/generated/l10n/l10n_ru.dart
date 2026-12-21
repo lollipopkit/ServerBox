@@ -7408,4 +7408,86 @@ class AppLocalizationsRu extends AppLocalizations {
     );
     return '$shown из $total $_temp0';
   }
+
+  @override
+  String get routeSwitchSimpleTitle => 'Оставить один маршрут';
+
+  @override
+  String get routeSwitchSimpleConfirm => 'Перейти в простой';
+
+  @override
+  String routeSwitchSimpleDropOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ещё $count маршрута будут удалены.',
+      many: 'Ещё $count маршрутов будут удалены.',
+      few: 'Ещё $count маршрута будут удалены.',
+      one: 'Ещё $count маршрут будет удалён.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get routeSwitchSimpleDone => 'Переключено в простой режим';
+
+  @override
+  String routeSwitchSimpleDoneMulti(String route, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Оставлен $route, удалено ещё $count маршрута',
+      many: 'Оставлен $route, удалено ещё $count маршрутов',
+      few: 'Оставлен $route, удалено ещё $count маршрута',
+      one: 'Оставлен $route, удалён ещё $count маршрут',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get routeSwitchSimpleUndo => 'Отменить';
+
+  @override
+  String routeFlattenRemoveVia(String via) {
+    return 'Убрать → $via';
+  }
+
+  @override
+  String routeFlattenClearDialMode(String mode) {
+    return 'Сбросить режим: $mode';
+  }
+
+  @override
+  String get routeFlattenCloneShared => 'Общий → личная копия';
+
+  @override
+  String get routeFlattenRemoveLegacy => 'Убрать устаревшие алгоритмы SSH';
+
+  @override
+  String get routeFlattenRemoveControlPath => 'Убрать ControlPath';
+
+  @override
+  String get routeFlattenTrimIdentityFiles => 'Оставить 1 настройку ключа';
+
+  @override
+  String get routeFlattenClearForwardAgent => 'Отключить переадресацию агента';
+
+  @override
+  String get routeFlattenTailcatHint => 'Tailcat удалён. Укажите прямой хост.';
+
+  @override
+  String get routeFlattenTailcatBadge => 'Нужен прямой хост';
+
+  @override
+  String get routeFlattenUnavailable => 'Неподдерживаемый маршрут сброшен';
+
+  @override
+  String get routeFlattenEnableRoute => 'Включить маршрут';
+
+  @override
+  String get routeFlattenClearedCertPin => 'Сбросить закреплённый сертификат';
+
+  @override
+  String get routeFlattenResetCredential =>
+      'Сбросить отсутствующие данные входа';
 }

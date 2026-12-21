@@ -8746,5 +8746,104 @@
         "type": "int"
       }
     }
+  },
+  "routeSwitchSimpleTitle": "Keep one route",
+  "@routeSwitchSimpleTitle": {
+    "description": "Sheet title when switching a multi-route server from Advanced back to Simple mode."
+  },
+  "routeSwitchSimpleConfirm": "Switch to Simple",
+  "@routeSwitchSimpleConfirm": {
+    "description": "Confirm button label in the keep-one-route sheet."
+  },
+  "routeSwitchSimpleDropOthers": "{count, plural, =1{1 other route will be removed.} other{{count} other routes will be removed.}}",
+  "@routeSwitchSimpleDropOthers": {
+    "description": "Notice showing how many other routes will be removed.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "routeSwitchSimpleDone": "Switched to Simple",
+  "@routeSwitchSimpleDone": {
+    "description": "Toast shown after switching from Advanced back to Simple mode."
+  },
+  "routeSwitchSimpleDoneMulti": "{count, plural, =1{Kept {route}, removed 1 other route} other{Kept {route}, removed {count} other routes}}",
+  "@routeSwitchSimpleDoneMulti": {
+    "description": "Toast shown after keeping one route and switching back to Simple mode.",
+    "placeholders": {
+      "route": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "routeSwitchSimpleUndo": "Undo",
+  "@routeSwitchSimpleUndo": {
+    "description": "Toast action label to undo switching back to Simple mode."
+  },
+  "routeFlattenRemoveVia": "Drop → {via}",
+  "@routeFlattenRemoveVia": {
+    "description": "Adjustment label when stripping intermediate hops.",
+    "placeholders": {
+      "via": {
+        "type": "String"
+      }
+    }
+  },
+  "routeFlattenClearDialMode": "Clear dial mode: {mode}",
+  "@routeFlattenClearDialMode": {
+    "description": "Adjustment label when clearing a custom dial mode.",
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "routeFlattenCloneShared": "Shared → private copy",
+  "@routeFlattenCloneShared": {
+    "description": "Adjustment label when cloning a shared node or credential into a private copy."
+  },
+  "routeFlattenRemoveLegacy": "Drop legacy SSH algorithms",
+  "@routeFlattenRemoveLegacy": {
+    "description": "Adjustment label when clearing legacy SSH algorithms."
+  },
+  "routeFlattenRemoveControlPath": "Drop ControlPath",
+  "@routeFlattenRemoveControlPath": {
+    "description": "Adjustment label when clearing SSH ControlPath."
+  },
+  "routeFlattenTrimIdentityFiles": "Keep 1 key configuration",
+  "@routeFlattenTrimIdentityFiles": {
+    "description": "Adjustment label when simplifying multiple key configurations."
+  },
+  "routeFlattenClearForwardAgent": "Disable agent forwarding",
+  "@routeFlattenClearForwardAgent": {
+    "description": "Adjustment label when disabling forwardAgent without identityAgent."
+  },
+  "routeFlattenTailcatHint": "Tailcat removed. Enter a direct host.",
+  "@routeFlattenTailcatHint": {
+    "description": "Inline warning after flattening a Tailcat route into Simple mode."
+  },
+  "routeFlattenTailcatBadge": "Direct host required",
+  "@routeFlattenTailcatBadge": {
+    "description": "Badge label indicating a direct host is required after removing Tailcat."
+  },
+  "routeFlattenUnavailable": "Unsupported route cleared",
+  "@routeFlattenUnavailable": {
+    "description": "Adjustment label when an unsupported or incomplete route is reset."
+  },
+  "routeFlattenEnableRoute": "Enable route",
+  "@routeFlattenEnableRoute": {
+    "description": "Adjustment label when enabling a disabled route."
+  },
+  "routeFlattenClearedCertPin": "Clear pinned certificate",
+  "@routeFlattenClearedCertPin": {
+    "description": "Adjustment label when clearing a pinned Monitor TLS certificate after removing hops."
+  },
+  "routeFlattenResetCredential": "Reset missing credential",
+  "@routeFlattenResetCredential": {
+    "description": "Adjustment label when resetting a missing or mismatched credential."
   }
 }

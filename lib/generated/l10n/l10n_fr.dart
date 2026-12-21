@@ -7475,4 +7475,84 @@ class AppLocalizationsFr extends AppLocalizations {
   String shownGuestsOfFmt(int shown, int total) {
     return '$shown sur $total invités';
   }
+
+  @override
+  String get routeSwitchSimpleTitle => 'Conserver un itinéraire';
+
+  @override
+  String get routeSwitchSimpleConfirm => 'Passer en mode Simple';
+
+  @override
+  String routeSwitchSimpleDropOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count autres itinéraires seront supprimés.',
+      one: '1 autre itinéraire sera supprimé.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get routeSwitchSimpleDone => 'Passé en mode Simple';
+
+  @override
+  String routeSwitchSimpleDoneMulti(String route, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$route conservé, $count autres supprimés',
+      one: '$route conservé, 1 autre supprimé',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get routeSwitchSimpleUndo => 'Annuler';
+
+  @override
+  String routeFlattenRemoveVia(String via) {
+    return 'Retirer → $via';
+  }
+
+  @override
+  String routeFlattenClearDialMode(String mode) {
+    return 'Effacer le mode : $mode';
+  }
+
+  @override
+  String get routeFlattenCloneShared => 'Partagé → copie privée';
+
+  @override
+  String get routeFlattenRemoveLegacy => 'Retirer les anciens algos SSH';
+
+  @override
+  String get routeFlattenRemoveControlPath => 'Retirer ControlPath';
+
+  @override
+  String get routeFlattenTrimIdentityFiles => 'Garder 1 config. de clé';
+
+  @override
+  String get routeFlattenClearForwardAgent =>
+      'Désactiver le transfert d\'agent';
+
+  @override
+  String get routeFlattenTailcatHint =>
+      'Tailcat retiré. Saisissez un hôte direct.';
+
+  @override
+  String get routeFlattenTailcatBadge => 'Hôte direct requis';
+
+  @override
+  String get routeFlattenUnavailable => 'Itinéraire non pris en charge effacé';
+
+  @override
+  String get routeFlattenEnableRoute => 'Activer l\'itinéraire';
+
+  @override
+  String get routeFlattenClearedCertPin => 'Effacer le certificat épinglé';
+
+  @override
+  String get routeFlattenResetCredential =>
+      'Réinitialiser l\'identifiant manquant';
 }

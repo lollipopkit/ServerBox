@@ -7076,4 +7076,69 @@ class AppLocalizationsKo extends AppLocalizations {
   String shownGuestsOfFmt(int shown, int total) {
     return '게스트 $total개 중 $shown개';
   }
+
+  @override
+  String get routeSwitchSimpleTitle => '유지할 경로 선택';
+
+  @override
+  String get routeSwitchSimpleConfirm => '간편 모드로 전환';
+
+  @override
+  String routeSwitchSimpleDropOthers(int count) {
+    return '나머지 경로 $count개가 제거됩니다.';
+  }
+
+  @override
+  String get routeSwitchSimpleDone => '간편 모드로 전환했습니다';
+
+  @override
+  String routeSwitchSimpleDoneMulti(String route, int count) {
+    return '$route 유지, 나머지 $count개 제거됨';
+  }
+
+  @override
+  String get routeSwitchSimpleUndo => '실행 취소';
+
+  @override
+  String routeFlattenRemoveVia(String via) {
+    return '경유 제거 → $via';
+  }
+
+  @override
+  String routeFlattenClearDialMode(String mode) {
+    return '연결 정책 해제: $mode';
+  }
+
+  @override
+  String get routeFlattenCloneShared => '공유 → 개인 사본';
+
+  @override
+  String get routeFlattenRemoveLegacy => '레거시 SSH 알고리즘 제거';
+
+  @override
+  String get routeFlattenRemoveControlPath => 'ControlPath 제거';
+
+  @override
+  String get routeFlattenTrimIdentityFiles => '키 설정 1개만 유지';
+
+  @override
+  String get routeFlattenClearForwardAgent => '에이전트 포워딩 끄기';
+
+  @override
+  String get routeFlattenTailcatHint => 'Tailcat이 제거되었습니다. 직접 연결 호스트를 입력하세요.';
+
+  @override
+  String get routeFlattenTailcatBadge => '직접 호스트 필요';
+
+  @override
+  String get routeFlattenUnavailable => '지원되지 않는 경로가 초기화됨';
+
+  @override
+  String get routeFlattenEnableRoute => '경로 활성화';
+
+  @override
+  String get routeFlattenClearedCertPin => '고정 인증서 해제';
+
+  @override
+  String get routeFlattenResetCredential => '누락된 자격 증명 초기화';
 }
