@@ -26,6 +26,9 @@ final class _FakeSyncKeyHandle implements SyncKeyHandle {
   String id() => 'fake-key';
 
   @override
+  bool? isPostQuantum() => null;
+
+  @override
   String nameOf({required List<int> data}) => 'hash-${utf8.decode(data)}';
 
   @override

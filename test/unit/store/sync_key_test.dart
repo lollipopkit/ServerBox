@@ -71,7 +71,7 @@ void main() {
     final key = await SyncKeyring.ofFiles(file);
     final opened = await _opened(file, 'a');
     expect(opened.epoch, 0);
-    expect(opened.keys.single, startsWith('AGE-SECRET-KEY-1'));
+    expect(opened.keys.single, startsWith('AGE-SECRET-KEY-PQ-1'));
     expect(await key.open(sealed: await key.seal(plain: Uint8List.fromList([1]))), [1]);
   });
 
