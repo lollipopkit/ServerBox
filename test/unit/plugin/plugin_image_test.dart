@@ -62,6 +62,28 @@ void main() {
         isA<ParsedPluginBytesSrc>().having((s) => s.mime, 'mime', 'image/png'),
       );
 
+      // Decompression bomb (12000x12000 PNG) must be rejected before decode.
+      final bombPng = Uint8List.fromList(_tinyPng);
+      bombPng[16] = 0x00;
+      bombPng[17] = 0x00;
+      bombPng[18] = 0x2E;
+      bombPng[19] = 0xE0;
+      bombPng[20] = 0x00;
+      bombPng[21] = 0x00;
+      bombPng[22] = 0x2E;
+      bombPng[23] = 0xE0;
+      expect(
+        validatePluginImageBytes('image/png', bombPng, kMaxPluginIconBytes),
+        isFalse,
+      );
+      expect(
+        parsePluginUiImageSrc(
+          'data:image/png;base64,${base64Encode(bombPng)}',
+          allowNetwork: false,
+        ),
+        isNull,
+      );
+
       final svgUri = 'data:image/svg+xml;base64,${base64Encode(utf8.encode(_safeSvg))}';
       expect(
         parsePluginUiImageSrc(svgUri, allowNetwork: false),

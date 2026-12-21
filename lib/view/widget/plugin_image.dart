@@ -26,6 +26,13 @@ const kMaxUiImageDataUriBytes = 192 * 1024;
 /// Maximum remote `https://` image URL length.
 const kMaxUiImageUrlBytes = 2048;
 
+/// Maximum intrinsic width or height (pixels) for decoded raster plugin images.
+const kMaxPluginRasterDimension = 4096;
+
+/// Maximum decoded pixel count (`width * height`) for raster plugin images
+/// (4 MP = 16 MiB RGBA max), defending against compressed decompression bombs.
+const kMaxPluginRasterPixels = 4 * 1024 * 1024;
+
 final _allowedAssetPathRe = RegExp(r'^[A-Za-z0-9._/-]{1,200}$');
 final _allowedImageExtRe = RegExp(r'\.(png|webp|jpe?g|gif|svg)$', caseSensitive: false);
 final _allowedDataUriRe = RegExp(
@@ -133,46 +140,146 @@ bool isSafePluginSvg(Uint8List bytes) {
   return true;
 }
 
-/// Validates image bytes against magic headers (or static SVG safety) for [mime].
+/// Parses intrinsic `(width, height)` pixel dimensions directly from PNG, GIF,
+/// WebP, or JPEG headers before decoding.
+(int, int)? parsePluginRasterDimensions(String mime, Uint8List bytes) {
+  switch (mime) {
+    case 'image/png':
+      if (bytes.length < 24 ||
+          bytes[0] != 0x89 ||
+          bytes[1] != 0x50 ||
+          bytes[2] != 0x4E ||
+          bytes[3] != 0x47 ||
+          bytes[4] != 0x0D ||
+          bytes[5] != 0x0A ||
+          bytes[6] != 0x1A ||
+          bytes[7] != 0x0A ||
+          bytes[12] != 0x49 ||
+          bytes[13] != 0x48 ||
+          bytes[14] != 0x44 ||
+          bytes[15] != 0x52) {
+        return null;
+      }
+      final w =
+          (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
+      final h =
+          (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
+      return (w, h);
+    case 'image/gif':
+      if (bytes.length < 10 ||
+          bytes[0] != 0x47 ||
+          bytes[1] != 0x49 ||
+          bytes[2] != 0x46 ||
+          bytes[3] != 0x38 ||
+          (bytes[4] != 0x37 && bytes[4] != 0x39) ||
+          bytes[5] != 0x61) {
+        return null;
+      }
+      final w = bytes[6] | (bytes[7] << 8);
+      final h = bytes[8] | (bytes[9] << 8);
+      return (w, h);
+    case 'image/webp':
+      if (bytes.length < 16 ||
+          bytes[0] != 0x52 ||
+          bytes[1] != 0x49 ||
+          bytes[2] != 0x46 ||
+          bytes[3] != 0x46 ||
+          bytes[8] != 0x57 ||
+          bytes[9] != 0x45 ||
+          bytes[10] != 0x42 ||
+          bytes[11] != 0x50) {
+        return null;
+      }
+      final c0 = bytes[12];
+      final c1 = bytes[13];
+      final c2 = bytes[14];
+      final c3 = bytes[15];
+      if (c0 == 0x56 && c1 == 0x50 && c2 == 0x38 && c3 == 0x20) {
+        if (bytes.length < 30 ||
+            bytes[23] != 0x9D ||
+            bytes[24] != 0x01 ||
+            bytes[25] != 0x2A) {
+          return null;
+        }
+        return (
+          (bytes[26] | (bytes[27] << 8)) & 0x3FFF,
+          (bytes[28] | (bytes[29] << 8)) & 0x3FFF,
+        );
+      }
+      if (c0 == 0x56 && c1 == 0x50 && c2 == 0x38 && c3 == 0x4C) {
+        if (bytes.length < 25 || bytes[20] != 0x2F) return null;
+        final bits =
+            bytes[21] | (bytes[22] << 8) | (bytes[23] << 16) | (bytes[24] << 24);
+        return ((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1);
+      }
+      if (c0 == 0x56 && c1 == 0x50 && c2 == 0x38 && c3 == 0x58) {
+        if (bytes.length < 30) return null;
+        return (
+          1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16)),
+          1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16)),
+        );
+      }
+      return null;
+    case 'image/jpeg':
+      if (bytes.length < 4 ||
+          bytes[0] != 0xFF ||
+          bytes[1] != 0xD8 ||
+          bytes[2] != 0xFF) {
+        return null;
+      }
+      var pos = 2;
+      while (pos < bytes.length) {
+        if (bytes[pos] != 0xFF) return null;
+        while (pos < bytes.length && bytes[pos] == 0xFF) {
+          pos++;
+        }
+        if (pos >= bytes.length) break;
+        final marker = bytes[pos++];
+        if (marker == 0x00) return null;
+        if (marker == 0xD9 || marker == 0xDA) break;
+        if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+        if (pos + 2 > bytes.length) return null;
+        final segLen = (bytes[pos] << 8) | bytes[pos + 1];
+        if (segLen < 2 || pos + segLen > bytes.length) return null;
+        if ((marker >= 0xC0 && marker <= 0xC3) ||
+            (marker >= 0xC5 && marker <= 0xC7) ||
+            (marker >= 0xC9 && marker <= 0xCB) ||
+            (marker >= 0xCD && marker <= 0xCF)) {
+          if (segLen < 7) return null;
+          final h = (bytes[pos + 3] << 8) | bytes[pos + 4];
+          final w = (bytes[pos + 5] << 8) | bytes[pos + 6];
+          return (w, h);
+        }
+        pos += segLen;
+      }
+      return null;
+    default:
+      return null;
+  }
+}
+
+/// Validates image bytes against magic headers, intrinsic raster pixel bounds,
+/// and static SVG safety for [mime].
 bool validatePluginImageBytes(String mime, Uint8List bytes, int maxBytes) {
   if (bytes.isEmpty || bytes.length > maxBytes) return false;
-  return switch (mime) {
-    'image/png' =>
-      bytes.length >= 8 &&
-          bytes[0] == 0x89 &&
-          bytes[1] == 0x50 &&
-          bytes[2] == 0x4E &&
-          bytes[3] == 0x47 &&
-          bytes[4] == 0x0D &&
-          bytes[5] == 0x0A &&
-          bytes[6] == 0x1A &&
-          bytes[7] == 0x0A,
-    'image/webp' =>
-      bytes.length >= 12 &&
-          bytes[0] == 0x52 &&
-          bytes[1] == 0x49 &&
-          bytes[2] == 0x46 &&
-          bytes[3] == 0x46 &&
-          bytes[8] == 0x57 &&
-          bytes[9] == 0x45 &&
-          bytes[10] == 0x42 &&
-          bytes[11] == 0x50,
-    'image/jpeg' =>
-      bytes.length >= 3 &&
-          bytes[0] == 0xFF &&
-          bytes[1] == 0xD8 &&
-          bytes[2] == 0xFF,
-    'image/gif' =>
-      bytes.length >= 6 &&
-          bytes[0] == 0x47 &&
-          bytes[1] == 0x49 &&
-          bytes[2] == 0x46 &&
-          bytes[3] == 0x38 &&
-          (bytes[4] == 0x37 || bytes[4] == 0x39) &&
-          bytes[5] == 0x61,
-    'image/svg+xml' => isSafePluginSvg(bytes),
-    _ => false,
-  };
+  switch (mime) {
+    case 'image/png':
+    case 'image/webp':
+    case 'image/jpeg':
+    case 'image/gif':
+      final dims = parsePluginRasterDimensions(mime, bytes);
+      if (dims == null) return false;
+      final (w, h) = dims;
+      return w > 0 &&
+          h > 0 &&
+          w <= kMaxPluginRasterDimension &&
+          h <= kMaxPluginRasterDimension &&
+          w * h <= kMaxPluginRasterPixels;
+    case 'image/svg+xml':
+      return isSafePluginSvg(bytes);
+    default:
+      return false;
+  }
 }
 
 /// Sniffs image MIME type from bytes (raster magic bytes or safe static SVG).
@@ -711,10 +818,48 @@ class _PluginImageWidgetState extends ConsumerState<PluginImageWidget> {
           errorBuilder: (_, _, _) => _fallback(),
         );
       } else {
+        final dpr = (MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0)
+            .clamp(1.0, 4.0);
+        int? cacheW;
+        int? cacheH;
+        final intrinsic = parsePluginRasterDimensions(
+          loaded.mime,
+          loaded.bytes,
+        );
+        if (intrinsic != null && (w != null || h != null)) {
+          final (iw, ih) = intrinsic;
+          if (w != null && h != null) {
+            final tw = (w * dpr).round().clamp(1, kMaxPluginRasterDimension);
+            final th = (h * dpr).round().clamp(1, kMaxPluginRasterDimension);
+            if (widget.fit == BoxFit.fill) {
+              if (tw < iw || th < ih) {
+                cacheW = tw < iw ? tw : iw;
+                cacheH = th < ih ? th : ih;
+              }
+            } else {
+              final scaleW = tw / iw;
+              final scaleH = th / ih;
+              final scale = widget.fit == BoxFit.cover
+                  ? (scaleW > scaleH ? scaleW : scaleH)
+                  : (scaleW < scaleH ? scaleW : scaleH);
+              if (scale < 1.0) {
+                cacheW = (iw * scale).round().clamp(1, iw);
+              }
+            }
+          } else if (w != null) {
+            final tw = (w * dpr).round().clamp(1, kMaxPluginRasterDimension);
+            if (tw < iw) cacheW = tw;
+          } else if (h != null) {
+            final th = (h * dpr).round().clamp(1, kMaxPluginRasterDimension);
+            if (th < ih) cacheH = th;
+          }
+        }
         img = ExtendedImage.memory(
           loaded.bytes,
           width: w,
           height: h,
+          cacheWidth: cacheW,
+          cacheHeight: cacheH,
           fit: widget.fit,
           gaplessPlayback: true,
           loadStateChanged: (state) {

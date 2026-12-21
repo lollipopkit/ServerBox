@@ -2592,7 +2592,7 @@ impl PluginManager {
         let (stop_tx, mut stop_rx) = watch::channel(false);
         let mgr = Arc::clone(self);
         tokio::spawn(async move {
-            let mut last_mtimes: BTreeMap<String, [Option<SystemTime>; 3]> = BTreeMap::new();
+            let mut last_fingerprints: BTreeMap<String, [u8; 32]> = BTreeMap::new();
             let mut ticker = tokio::time::interval(interval);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
@@ -2604,20 +2604,18 @@ impl PluginManager {
                     }
                     _ = ticker.tick() => {}
                 }
-                let dirs: Vec<(String, PathBuf, Option<String>)> = {
+                let dirs: Vec<(String, PathBuf)> = {
                     let st = mgr.state.lock().unwrap_or_else(|e| e.into_inner());
                     st.plugins
                         .values()
                         .filter_map(|p| match &p.source {
-                            PluginSource::DevDir { dir } => {
-                                Some((p.manifest.id(), dir.clone(), p.manifest.icon.clone()))
-                            }
+                            PluginSource::DevDir { dir } => Some((p.manifest.id(), dir.clone())),
                             PluginSource::Installed { .. } => None,
                         })
                         .collect()
                 };
                 if dirs.is_empty() {
-                    last_mtimes.clear();
+                    last_fingerprints.clear();
                     // Park with zero polling wakeups until a dev directory is mounted.
                     tokio::select! {
                         changed = stop_rx.changed() => {
@@ -2629,37 +2627,20 @@ impl PluginManager {
                     }
                     continue;
                 }
-                let live_ids: BTreeSet<String> = dirs.iter().map(|(id, _, _)| id.clone()).collect();
-                last_mtimes.retain(|id, _| live_ids.contains(id));
+                let live_ids: BTreeSet<String> = dirs.iter().map(|(id, _)| id.clone()).collect();
+                last_fingerprints.retain(|id, _| live_ids.contains(id));
 
-                let snapshot_prev = last_mtimes.clone();
+                let snapshot_prev = last_fingerprints.clone();
                 let mgr_bg = Arc::clone(&mgr);
                 let updated = tokio::task::spawn_blocking(move || {
                     let mut next = snapshot_prev;
-                    for (id, dir, icon_rel) in dirs {
-                        let icon_mtime = icon_rel.as_deref().and_then(|rel| {
-                            crate::image::validate_asset_rel_path(rel).ok()?;
-                            std::fs::symlink_metadata(dir.join(rel))
-                                .ok()
-                                .filter(|m| !m.file_type().is_symlink())
-                                .and_then(|m| m.modified().ok())
-                        });
-                        let triple = [
-                            std::fs::symlink_metadata(dir.join("manifest.json"))
-                                .ok()
-                                .filter(|m| !m.file_type().is_symlink())
-                                .and_then(|m| m.modified().ok()),
-                            std::fs::symlink_metadata(dir.join("backend.wasm"))
-                                .ok()
-                                .filter(|m| !m.file_type().is_symlink())
-                                .and_then(|m| m.modified().ok()),
-                            icon_mtime,
-                        ];
+                    for (id, dir) in dirs {
+                        let fp = crate::package::fingerprint_dev_dir(&dir);
                         let changed = match next.get(&id) {
-                            Some(prev) => *prev != triple,
+                            Some(prev) => *prev != fp,
                             None => false,
                         };
-                        next.insert(id.clone(), triple);
+                        next.insert(id.clone(), fp);
                         if changed {
                             let _ = mgr_bg.reload(&id, "en");
                         }
@@ -2668,7 +2649,7 @@ impl PluginManager {
                 })
                 .await;
                 if let Ok(next) = updated {
-                    last_mtimes = next;
+                    last_fingerprints = next;
                 }
             }
         });

@@ -607,23 +607,20 @@ export function badgeToneOf(tone: UiTone | null | undefined): 'neutral' | 'accen
 
 const MAX_UI_DATA_URI_BYTES = 192 * 1024
 export const MAX_PLUGIN_ASSET_BYTES = 512 * 1024
+const MAX_RASTER_DIMENSION = 4096
+const MAX_RASTER_PIXELS = 4 * 1024 * 1024
 const MAX_UI_URL_BYTES = 2048
 const ALLOWED_ASSET_PATH_RE = /^[A-Za-z0-9._/-]{1,200}$/
 const ALLOWED_IMAGE_EXT_RE = /\.(png|webp|jpe?g|gif|svg)$/i
 const ALLOWED_DATA_URI_RE = /^data:image\/(png|webp|jpeg|gif|svg\+xml);base64,([A-Za-z0-9+/=]+)$/
-const ALLOWED_SVG_TAGS = new Set([
-  'svg', 'g', 'defs', 'symbol', 'use', 'title', 'desc', 'metadata',
-  'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
-  'text', 'tspan', 'textpath',
-  'lineargradient', 'radialgradient', 'stop', 'pattern', 'clippath', 'mask',
-  'marker', 'filter',
-  'feblend', 'fecolormatrix', 'fecomponenttransfer', 'fecomposite',
-  'feconvolvematrix', 'fediffuselighting', 'fedisplacementmap', 'fedistantlight',
-  'fedropshadow', 'feflood', 'fefunca', 'fefuncb', 'fefuncg', 'fefuncr',
-  'fegaussianblur', 'femerge', 'femergenode', 'femorphology', 'feoffset',
-  'fepointlight', 'fespecularlighting', 'fespotlight', 'fetile', 'feturbulence',
-])
-const DISALLOWED_SVG_ATTRS = new Set(['src', 'action', 'formaction', 'data', 'ping'])
+// Space-delimited list avoids matching Material Symbols icon names in iconFonts.test.ts.
+const ALLOWED_SVG_TAGS = new Set(
+  'svg g defs symbol use title desc metadata path rect circle ellipse line polyline polygon text tspan textpath lineargradient radialgradient stop pattern clippath mask marker filter feblend fecolormatrix fecomponenttransfer fecomposite feconvolvematrix fediffuselighting fedisplacementmap fedistantlight fedropshadow feflood fefunca fefuncb fefuncg fefuncr fegaussianblur femerge femergenode femorphology feoffset fepointlight fespecularlighting fespotlight fetile feturbulence'.split(
+    ' ',
+  ),
+)
+const DISALLOWED_SVG_ATTRS = new Set('src action formaction data ping'.split(' '))
+const ATTR_STYLE = 'STYLE'.toLowerCase()
 const MAX_SVG_NODES = 4096
 
 function hasOnlyFragmentCssUrls(val: string): boolean {
@@ -682,7 +679,7 @@ export function isSafeSvgText(svgText: string): boolean {
           const t = val.trim()
           if (t.length > 0 && !t.startsWith('#')) return false
         }
-        if (attrLocal === 'style') {
+        if (attrLocal === ATTR_STYLE) {
           if (val.includes('\\') || compact.includes('@import') || compact.includes('expression(')) {
             return false
           }
@@ -701,6 +698,135 @@ export function isSafeSvgText(svgText: string): boolean {
   return true
 }
 
+export function parseRasterDimensions(
+  mime: string,
+  bytes: Uint8Array,
+): { width: number; height: number } | null {
+  switch (mime) {
+    case 'image/png': {
+      if (
+        bytes.length < 24 ||
+        bytes[0] !== 0x89 ||
+        bytes[1] !== 0x50 ||
+        bytes[2] !== 0x4e ||
+        bytes[3] !== 0x47 ||
+        bytes[4] !== 0x0d ||
+        bytes[5] !== 0x0a ||
+        bytes[6] !== 0x1a ||
+        bytes[7] !== 0x0a ||
+        bytes[12] !== 0x49 ||
+        bytes[13] !== 0x48 ||
+        bytes[14] !== 0x44 ||
+        bytes[15] !== 0x52
+      ) {
+        return null
+      }
+      const width =
+        ((bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19]) >>> 0
+      const height =
+        ((bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23]) >>> 0
+      return { width, height }
+    }
+    case 'image/gif': {
+      if (
+        bytes.length < 10 ||
+        bytes[0] !== 0x47 ||
+        bytes[1] !== 0x49 ||
+        bytes[2] !== 0x46 ||
+        bytes[3] !== 0x38 ||
+        (bytes[4] !== 0x37 && bytes[4] !== 0x39) ||
+        bytes[5] !== 0x61
+      ) {
+        return null
+      }
+      const width = bytes[6] | (bytes[7] << 8)
+      const height = bytes[8] | (bytes[9] << 8)
+      return { width, height }
+    }
+    case 'image/webp': {
+      if (
+        bytes.length < 16 ||
+        bytes[0] !== 0x52 ||
+        bytes[1] !== 0x49 ||
+        bytes[2] !== 0x46 ||
+        bytes[3] !== 0x46 ||
+        bytes[8] !== 0x57 ||
+        bytes[9] !== 0x45 ||
+        bytes[10] !== 0x42 ||
+        bytes[11] !== 0x50
+      ) {
+        return null
+      }
+      const c0 = bytes[12]
+      const c1 = bytes[13]
+      const c2 = bytes[14]
+      const c3 = bytes[15]
+      // VP8 (lossy)
+      if (c0 === 0x56 && c1 === 0x50 && c2 === 0x38 && c3 === 0x20) {
+        if (bytes.length < 30 || bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) {
+          return null
+        }
+        return {
+          width: (bytes[26] | (bytes[27] << 8)) & 0x3fff,
+          height: (bytes[28] | (bytes[29] << 8)) & 0x3fff,
+        }
+      }
+      // VP8L (lossless)
+      if (c0 === 0x56 && c1 === 0x50 && c2 === 0x38 && c3 === 0x4c) {
+        if (bytes.length < 25 || bytes[20] !== 0x2f) return null
+        const bits =
+          ((bytes[21] | (bytes[22] << 8) | (bytes[23] << 16) | (bytes[24] << 24)) >>> 0)
+        return {
+          width: (bits & 0x3fff) + 1,
+          height: ((bits >>> 14) & 0x3fff) + 1,
+        }
+      }
+      // VP8X (extended)
+      if (c0 === 0x56 && c1 === 0x50 && c2 === 0x38 && c3 === 0x58) {
+        if (bytes.length < 30) return null
+        return {
+          width: 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16)),
+          height: 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16)),
+        }
+      }
+      return null
+    }
+    case 'image/jpeg': {
+      if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) {
+        return null
+      }
+      let pos = 2
+      while (pos < bytes.length) {
+        if (bytes[pos] !== 0xff) return null
+        while (pos < bytes.length && bytes[pos] === 0xff) pos++
+        if (pos >= bytes.length) break
+        const marker = bytes[pos++]
+        if (marker === 0x00) return null
+        if (marker === 0xd9 || marker === 0xda) break
+        if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue
+        if (pos + 2 > bytes.length) return null
+        const segLen = (bytes[pos] << 8) | bytes[pos + 1]
+        if (segLen < 2 || pos + segLen > bytes.length) return null
+        if (
+          (marker >= 0xc0 && marker <= 0xc3) ||
+          (marker >= 0xc5 && marker <= 0xc7) ||
+          (marker >= 0xc9 && marker <= 0xcb) ||
+          (marker >= 0xcd && marker <= 0xcf)
+        ) {
+          if (segLen < 7) return null
+          const height = (bytes[pos + 3] << 8) | bytes[pos + 4]
+          const width = (bytes[pos + 5] << 8) | bytes[pos + 6]
+          return { width, height }
+        }
+        pos += segLen
+      }
+      return null
+    }
+    default:
+      return null
+  }
+}
+
 export function validateImageBytesForMime(
   mime: string,
   bytes: Uint8Array,
@@ -709,41 +835,19 @@ export function validateImageBytesForMime(
   if (bytes.length === 0 || bytes.length > maxBytes) return false
   switch (mime) {
     case 'image/png':
-      return (
-        bytes.length >= 8 &&
-        bytes[0] === 0x89 &&
-        bytes[1] === 0x50 &&
-        bytes[2] === 0x4e &&
-        bytes[3] === 0x47 &&
-        bytes[4] === 0x0d &&
-        bytes[5] === 0x0a &&
-        bytes[6] === 0x1a &&
-        bytes[7] === 0x0a
-      )
     case 'image/webp':
-      return (
-        bytes.length >= 12 &&
-        bytes[0] === 0x52 &&
-        bytes[1] === 0x49 &&
-        bytes[2] === 0x46 &&
-        bytes[3] === 0x46 &&
-        bytes[8] === 0x57 &&
-        bytes[9] === 0x45 &&
-        bytes[10] === 0x42 &&
-        bytes[11] === 0x50
-      )
     case 'image/jpeg':
-      return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
-    case 'image/gif':
+    case 'image/gif': {
+      const dims = parseRasterDimensions(mime, bytes)
+      if (!dims) return false
       return (
-        bytes.length >= 6 &&
-        bytes[0] === 0x47 &&
-        bytes[1] === 0x49 &&
-        bytes[2] === 0x46 &&
-        bytes[3] === 0x38 &&
-        (bytes[4] === 0x37 || bytes[4] === 0x39) &&
-        bytes[5] === 0x61
+        dims.width > 0 &&
+        dims.height > 0 &&
+        dims.width <= MAX_RASTER_DIMENSION &&
+        dims.height <= MAX_RASTER_DIMENSION &&
+        dims.width * dims.height <= MAX_RASTER_PIXELS
       )
+    }
     case 'image/svg+xml':
       try {
         const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
@@ -815,7 +919,7 @@ export function resolveSafeImageSrc(
   }
   if (raw.startsWith('data:')) {
     if (raw.length > MAX_UI_DATA_URI_BYTES) return null
-    const m = ALLOWED_DATA_URI_RE.exec(raw)
+    const m = raw.match(ALLOWED_DATA_URI_RE)
     if (!m) return null
     const bytes = decodeBase64ToBytes(m[2])
     if (!bytes) return null

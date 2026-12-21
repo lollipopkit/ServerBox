@@ -1091,19 +1091,85 @@ def _has_only_fragment_css_urls(val: str) -> bool:
         idx = end + 1
 
 
-def _validate_icon_bytes(plugin_id: str, norm_icon: str, ext: str, data: bytes) -> None:
+_MAX_RASTER_DIMENSION = 4096
+_MAX_RASTER_PIXELS = 4 * 1024 * 1024
+
+
+def _parse_raster_dimensions(ext: str, data: bytes) -> tuple[int, int] | None:
     if ext == ".png":
-        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise RuntimeError(f"{plugin_id}: `{norm_icon}` has invalid PNG header")
-    elif ext == ".webp":
-        if len(data) < 12 or not data.startswith(b"RIFF") or data[8:12] != b"WEBP":
-            raise RuntimeError(f"{plugin_id}: `{norm_icon}` has invalid WebP header")
-    elif ext in (".jpg", ".jpeg"):
-        if len(data) < 3 or not data.startswith(b"\xff\xd8\xff"):
-            raise RuntimeError(f"{plugin_id}: `{norm_icon}` has invalid JPEG header")
-    elif ext == ".gif":
-        if not (data.startswith(b"GIF87a") or data.startswith(b"GIF89a")):
-            raise RuntimeError(f"{plugin_id}: `{norm_icon}` has invalid GIF header")
+        if len(data) < 24 or not data.startswith(b"\x89PNG\r\n\x1a\n") or data[12:16] != b"IHDR":
+            return None
+        w, h = struct.unpack(">II", data[16:24])
+        return (w, h)
+    if ext == ".gif":
+        if len(data) < 10 or not (data.startswith(b"GIF87a") or data.startswith(b"GIF89a")):
+            return None
+        w, h = struct.unpack("<HH", data[6:10])
+        return (w, h)
+    if ext == ".webp":
+        if len(data) < 16 or not data.startswith(b"RIFF") or data[8:12] != b"WEBP":
+            return None
+        chunk = data[12:16]
+        if chunk == b"VP8 ":
+            if len(data) < 30 or data[23:26] != b"\x9d\x01\x2a":
+                return None
+            raw_w, raw_h = struct.unpack("<HH", data[26:30])
+            return (raw_w & 0x3FFF, raw_h & 0x3FFF)
+        if chunk == b"VP8L":
+            if len(data) < 25 or data[20] != 0x2F:
+                return None
+            bits = struct.unpack("<I", data[21:25])[0]
+            return ((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1)
+        if chunk == b"VP8X":
+            if len(data) < 30:
+                return None
+            w = 1 + (data[24] | (data[25] << 8) | (data[26] << 16))
+            h = 1 + (data[27] | (data[28] << 8) | (data[29] << 16))
+            return (w, h)
+        return None
+    if ext in (".jpg", ".jpeg"):
+        if len(data) < 4 or data[0:2] != b"\xff\xd8" or data[2] != 0xFF:
+            return None
+        pos = 2
+        n = len(data)
+        while pos < n:
+            if data[pos] != 0xFF:
+                return None
+            while pos < n and data[pos] == 0xFF:
+                pos += 1
+            if pos >= n:
+                return None
+            marker = data[pos]
+            pos += 1
+            if marker == 0x00:
+                return None
+            if marker in (0xD9, 0xDA):
+                return None
+            if marker == 0x01 or 0xD0 <= marker <= 0xD7:
+                continue
+            if pos + 2 > n:
+                return None
+            seg_len = struct.unpack(">H", data[pos : pos + 2])[0]
+            if seg_len < 2 or pos + seg_len > n:
+                return None
+            if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                if seg_len < 7:
+                    return None
+                h, w = struct.unpack(">HH", data[pos + 3 : pos + 7])
+                return (w, h)
+            pos += seg_len
+        return None
+    return None
+
+
+def _validate_icon_bytes(plugin_id: str, norm_icon: str, ext: str, data: bytes) -> None:
+    if ext in (".png", ".webp", ".jpg", ".jpeg", ".gif"):
+        dims = _parse_raster_dimensions(ext, data)
+        if dims is None:
+            raise RuntimeError(f"{plugin_id}: `{norm_icon}` has invalid or truncated {ext} header")
+        w, h = dims
+        if w <= 0 or h <= 0 or w > _MAX_RASTER_DIMENSION or h > _MAX_RASTER_DIMENSION or w * h > _MAX_RASTER_PIXELS:
+            raise RuntimeError(f"{plugin_id}: `{norm_icon}` dimensions {w}x{h} exceed allowed bounds")
     elif ext == ".svg":
         if b"\x00" in data:
             raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains NUL byte")
@@ -1117,7 +1183,8 @@ def _validate_icon_bytes(plugin_id: str, norm_icon: str, ext: str, data: bytes) 
         if re.search(r"<\?(?!xml[\s?])", lower_raw):
             raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains disallowed processing instruction")
         try:
-            root = ET.fromstring(text)
+            # DTD, entities, and processing instructions are rejected above.
+            root = ET.fromstring(text)  # noqa: S314
         except ET.ParseError as e:
             raise RuntimeError(f"{plugin_id}: `{norm_icon}` invalid SVG XML: {e}") from e
         if _svg_local_name(root.tag) != "svg":
@@ -1448,7 +1515,7 @@ def snapshot_mtimes(plugin_dir: Path, watch_src: bool) -> dict[str, int]:
     out: dict[str, int] = {}
     # In --build mode, `backend.wasm` is generated by `build_wasm`; watching it
     # would re-trigger an infinite rebuild/push loop after every build.
-    roots = [plugin_dir / "manifest.json", plugin_dir / "ui"]
+    roots = [plugin_dir / "manifest.json", plugin_dir / "ui", plugin_dir / "assets"]
     if watch_src:
         roots.extend([plugin_dir / "src", plugin_dir / "wit", plugin_dir / "Cargo.toml"])
     else:

@@ -196,6 +196,15 @@ describe('shared UiNode golden JSON contract', () => {
     ).toBe(false)
     // Invalid raster magic bytes in data:image/png must be rejected.
     expect(resolveSafeImageSrc(`data:image/png;base64,${btoa('not-a-png')}`, true)).toBeNull()
+    // Raster pixel-bomb header (12000x12000 PNG) must be rejected before decode.
+    const bombPng = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x2e, 0xe0, 0x00, 0x00, 0x2e, 0xe0,
+      0x08, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ])
+    const bombPngUri = `data:image/png;base64,${btoa(String.fromCharCode(...bombPng))}`
+    expect(resolveSafeImageSrc(bombPngUri, true)).toBeNull()
     expect(isSafeSvgText('<svg><defs><g id="a"/></defs><use href="#a"/></svg>')).toBe(true)
   })
 })

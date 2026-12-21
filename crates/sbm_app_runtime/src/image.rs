@@ -16,6 +16,11 @@ pub const MAX_UI_URL_BYTES: usize = 2048;
 pub const MAX_IMAGE_DIM: f32 = 2048.0;
 /// Maximum border radius (logical pixels) for `UiNode::Image`.
 pub const MAX_IMAGE_RADIUS: f32 = 256.0;
+/// Maximum intrinsic width or height (pixels) for decoded raster plugin images.
+pub const MAX_RASTER_DIMENSION: u32 = 4096;
+/// Maximum total decoded pixel count (`width * height`) for raster plugin images
+/// (4 MP = 16 MiB RGBA max), defending against compressed decompression bombs.
+pub const MAX_RASTER_PIXELS: u64 = 4 * 1024 * 1024;
 const MAX_ASSET_PATH_BYTES: usize = 200;
 
 /// Parsed and validated source of a declarative `UiNode::Image` or
@@ -73,7 +78,114 @@ pub fn validate_asset_rel_path(raw: &str) -> Result<String, String> {
     Ok(stripped.to_string())
 }
 
-/// Validates image bytes against expected MIME magic headers and SVG safety rules.
+/// Parses intrinsic `(width, height)` pixel dimensions directly from PNG, GIF,
+/// WebP, or JPEG headers without allocating a full decoded framebuffer.
+pub fn parse_raster_dimensions(mime: &str, bytes: &[u8]) -> Result<(u32, u32), String> {
+    match mime {
+        "image/png" => {
+            const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
+            if bytes.len() < 24 || !bytes.starts_with(PNG_MAGIC) || &bytes[12..16] != b"IHDR" {
+                return Err("invalid or truncated PNG header".into());
+            }
+            let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+            let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+            Ok((w, h))
+        }
+        "image/gif" => {
+            if bytes.len() < 10 || !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+                return Err("invalid or truncated GIF header".into());
+            }
+            let w = u16::from_le_bytes([bytes[6], bytes[7]]) as u32;
+            let h = u16::from_le_bytes([bytes[8], bytes[9]]) as u32;
+            Ok((w, h))
+        }
+        "image/webp" => {
+            if bytes.len() < 16 || !bytes.starts_with(b"RIFF") || &bytes[8..12] != b"WEBP" {
+                return Err("invalid WebP header".into());
+            }
+            match &bytes[12..16] {
+                b"VP8 " => {
+                    if bytes.len() < 30 || bytes[23..26] != [0x9D, 0x01, 0x2A] {
+                        return Err("invalid VP8 WebP frame header".into());
+                    }
+                    let w = (u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3FFF) as u32;
+                    let h = (u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3FFF) as u32;
+                    Ok((w, h))
+                }
+                b"VP8L" => {
+                    if bytes.len() < 25 || bytes[20] != 0x2F {
+                        return Err("invalid VP8L WebP header".into());
+                    }
+                    let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
+                    let w = (bits & 0x3FFF) + 1;
+                    let h = ((bits >> 14) & 0x3FFF) + 1;
+                    Ok((w, h))
+                }
+                b"VP8X" => {
+                    if bytes.len() < 30 {
+                        return Err("truncated VP8X WebP header".into());
+                    }
+                    let w = 1 + (bytes[24] as u32 | ((bytes[25] as u32) << 8) | ((bytes[26] as u32) << 16));
+                    let h = 1 + (bytes[27] as u32 | ((bytes[28] as u32) << 8) | ((bytes[29] as u32) << 16));
+                    Ok((w, h))
+                }
+                _ => Err("unsupported WebP chunk type".into()),
+            }
+        }
+        "image/jpeg" => {
+            if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 || bytes[2] != 0xFF {
+                return Err("invalid JPEG header".into());
+            }
+            let mut pos = 2usize;
+            while pos < bytes.len() {
+                if bytes[pos] != 0xFF {
+                    return Err("invalid JPEG marker prefix".into());
+                }
+                while pos < bytes.len() && bytes[pos] == 0xFF {
+                    pos += 1;
+                }
+                if pos >= bytes.len() {
+                    break;
+                }
+                let marker = bytes[pos];
+                pos += 1;
+                if marker == 0x00 {
+                    return Err("unexpected stuffed byte in JPEG header".into());
+                }
+                if marker == 0xD9 || marker == 0xDA {
+                    break;
+                }
+                if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+                    continue;
+                }
+                if pos + 2 > bytes.len() {
+                    return Err("truncated JPEG marker".into());
+                }
+                let seg_len = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]) as usize;
+                if seg_len < 2 || pos + seg_len > bytes.len() {
+                    return Err("invalid JPEG segment length".into());
+                }
+                if matches!(
+                    marker,
+                    0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
+                ) {
+                    if seg_len < 7 {
+                        return Err("truncated JPEG SOF segment".into());
+                    }
+                    let h = u16::from_be_bytes([bytes[pos + 3], bytes[pos + 4]]) as u32;
+                    let w = u16::from_be_bytes([bytes[pos + 5], bytes[pos + 6]]) as u32;
+                    return Ok((w, h));
+                }
+                pos += seg_len;
+            }
+            Err("JPEG missing SOF dimensions".into())
+        }
+        other => Err(format!("unsupported raster MIME `{other}`")),
+    }
+}
+
+/// Validates image bytes against expected MIME magic headers, intrinsic raster
+/// pixel bounds (defending against decompression bombs), and SVG safety rules.
 pub fn validate_image_bytes_for_mime(
     mime: &'static str,
     bytes: &[u8],
@@ -86,25 +198,18 @@ pub fn validate_image_bytes_for_mime(
         return Err(format!("image exceeds max size {max_bytes} bytes"));
     }
     match mime {
-        "image/png" => {
-            const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
-            if !bytes.starts_with(PNG_MAGIC) {
-                return Err("invalid PNG header".into());
+        "image/png" | "image/webp" | "image/jpeg" | "image/gif" => {
+            let (w, h) = parse_raster_dimensions(mime, bytes)?;
+            if w == 0 || h == 0 {
+                return Err("raster image has zero dimension".into());
             }
-        }
-        "image/webp" => {
-            if bytes.len() < 12 || !bytes.starts_with(b"RIFF") || &bytes[8..12] != b"WEBP" {
-                return Err("invalid WebP header".into());
-            }
-        }
-        "image/jpeg" => {
-            if bytes.len() < 3 || !bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-                return Err("invalid JPEG header".into());
-            }
-        }
-        "image/gif" => {
-            if !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
-                return Err("invalid GIF header".into());
+            if w > MAX_RASTER_DIMENSION
+                || h > MAX_RASTER_DIMENSION
+                || (w as u64).saturating_mul(h as u64) > MAX_RASTER_PIXELS
+            {
+                return Err(format!(
+                    "raster image dimensions {w}x{h} exceed max bounds ({MAX_RASTER_DIMENSION}px / {MAX_RASTER_PIXELS} pixels)"
+                ));
             }
         }
         "image/svg+xml" => {
@@ -344,7 +449,14 @@ pub fn parse_ui_image_src(src: &str) -> Result<UiImageSourceKind, String> {
 mod tests {
     use super::*;
 
-    const TINY_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+    // Valid 1x1 PNG header + IHDR chunk.
+    const TINY_PNG: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+        0x89,
+    ];
 
     #[test]
     fn validates_asset_paths_and_magic_bytes() {
@@ -359,6 +471,46 @@ mod tests {
         );
         assert!(validate_packaged_image("assets/icon.png", b"not a png", MAX_PLUGIN_ICON_BYTES).is_err());
         assert!(validate_packaged_image("assets/icon.png", TINY_PNG, 4).is_err());
+
+        // Decompression bombs (tiny encoded bytes declaring huge pixel dimensions) must be rejected.
+        let mut bomb_png = TINY_PNG.to_vec();
+        bomb_png[16..20].copy_from_slice(&12000u32.to_be_bytes());
+        bomb_png[20..24].copy_from_slice(&12000u32.to_be_bytes());
+        assert!(validate_packaged_image("assets/bomb.png", &bomb_png, MAX_PLUGIN_ICON_BYTES).is_err());
+
+        // 3000x3000 = 9 MP exceeds MAX_RASTER_PIXELS (4 MP) even though each side <= 4096.
+        let mut bomb_gif = b"GIF89a\x00\x00\x00\x00".to_vec();
+        bomb_gif[6..8].copy_from_slice(&3000u16.to_le_bytes());
+        bomb_gif[8..10].copy_from_slice(&3000u16.to_le_bytes());
+        assert!(validate_packaged_image("assets/bomb.gif", &bomb_gif, MAX_PLUGIN_ICON_BYTES).is_err());
+
+        // Valid 64x64 GIF passes.
+        let mut ok_gif = b"GIF89a\x00\x00\x00\x00".to_vec();
+        ok_gif[6..8].copy_from_slice(&64u16.to_le_bytes());
+        ok_gif[8..10].copy_from_slice(&64u16.to_le_bytes());
+        assert_eq!(
+            validate_packaged_image("assets/ok.gif", &ok_gif, MAX_PLUGIN_ICON_BYTES).unwrap(),
+            "image/gif"
+        );
+
+        // Smuggled JPEG markers without 0xFF prefix or with FF 00 byte-stuffing must be rejected.
+        let smuggled_no_ff: &[u8] = &[
+            0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x02,
+            0xC0, 0x00, 0x07, 0x08, 0x00, 0x01, 0x00, 0x01,
+        ];
+        assert!(validate_packaged_image("assets/bad.jpg", smuggled_no_ff, MAX_PLUGIN_ICON_BYTES).is_err());
+        let smuggled_ff00: &[u8] = &[
+            0xFF, 0xD8, 0xFF, 0x00, 0x00, 0x02,
+            0xFF, 0xC0, 0x00, 0x07, 0x08, 0x00, 0x01, 0x00, 0x01,
+        ];
+        assert!(validate_packaged_image("assets/bad2.jpg", smuggled_ff00, MAX_PLUGIN_ICON_BYTES).is_err());
+        let ok_jpg: &[u8] = &[
+            0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x20, 0x00, 0x20, 0x01, 0x01, 0x11, 0x00, 0xFF, 0xD9,
+        ];
+        assert_eq!(
+            validate_packaged_image("assets/ok.jpg", ok_jpg, MAX_PLUGIN_ICON_BYTES).unwrap(),
+            "image/jpeg"
+        );
     }
 
     #[test]

@@ -843,9 +843,10 @@ class _PluginServerCardState extends ConsumerState<PluginServerCard> {
     PluginUiSearchBar() ||
     PluginUiLogView() ||
     PluginUiMarkdown() ||
+    PluginUiImage() ||
     PluginUiCond() => true,
-    PluginUiListTile(:final action, :final actionId) =>
-      action != null || actionId != null,
+    PluginUiListTile(:final action, :final actionId, :final leadingImage) =>
+      action != null || actionId != null || leadingImage != null,
     PluginUiColumn(:final children) ||
     PluginUiRow(:final children) ||
     PluginUiGrid(:final children) ||
