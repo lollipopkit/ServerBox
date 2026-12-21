@@ -195,6 +195,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     final locale = Localizations.localeOf(context).toLanguageTag();
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (sheetCtx) => Consumer(
