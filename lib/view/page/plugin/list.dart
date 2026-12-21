@@ -668,179 +668,146 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
 
   Future<void> _manageCatalogSources(BuildContext context) async {
     final locale = Localizations.localeOf(context).toLanguageTag();
-    await showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheetCtx) => Consumer(
+    await context.showSheet<void>(
+      title: l10n.pluginSources,
+      child: Consumer(
         builder: (ctx, sheetRef, _) {
           final catalog = sheetRef.watch(pluginCatalogProvider);
           final notifier = sheetRef.read(pluginCatalogProvider.notifier);
           final officialErr =
               catalog.sourceErrors[Urls.officialPluginCatalogUrls.first];
           final scheme = Theme.of(ctx).colorScheme;
-          final maxHeight = MediaQuery.sizeOf(ctx).height * 0.72;
-          return SafeArea(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: maxHeight),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            l10n.pluginSources,
-                            style: Theme.of(ctx).textTheme.titleMedium,
-                          ),
-                        ),
-                        Btn.text(
-                          text: l10n.pluginAddSource,
-                          onTap:
-                              catalog.loading ||
-                                  catalog.customUrls.length >=
-                                      PluginCatalog.maxCustomSources
-                              ? null
-                              : () async {
-                                  final raw = await ctx.showInputSheet(
-                                    title: l10n.pluginAddSource,
-                                    hint:
-                                        'https://example.com/plugins/index.json',
-                                  );
-                                  if (raw == null || !ctx.mounted) return;
-                                  final normalized =
-                                      PluginBackup.normalizeCatalogUrl(raw);
-                                  if (normalized == null) {
-                                    Toast.error(
-                                      '${libL10n.fail}: ${raw.trim()}',
-                                    );
-                                    return;
-                                  }
-                                  final result = await notifier.addCustomSource(
-                                    normalized,
-                                    locale: locale,
-                                  );
-                                  if (!ctx.mounted) return;
-                                  switch (result) {
-                                    case PluginSourceAddResult.official:
-                                      Toast.info(
-                                        l10n.pluginSourceAlreadyOfficial,
-                                      );
-                                    case PluginSourceAddResult.limitReached:
-                                      Toast.info(
-                                        l10n.pluginSourceLimitReached(
-                                          PluginCatalog.maxCustomSources,
-                                        ),
-                                      );
-                                    case PluginSourceAddResult.invalid:
-                                      Toast.error(
-                                        '${libL10n.fail}: ${raw.trim()}',
-                                      );
-                                    case PluginSourceAddResult.added:
-                                    case PluginSourceAddResult.duplicate:
-                                    case PluginSourceAddResult.cancelled:
-                                      break;
-                                  }
-                                },
-                        ),
-                      ],
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                CardX(
+                  child: ListTile(
+                    title: Text(l10n.pluginAutoUpdate),
+                    trailing: SwitchX(
+                      value: catalog.autoUpdate,
+                      onChanged: catalog.loading
+                          ? null
+                          : (next) =>
+                                notifier.setAutoUpdate(next, locale: locale),
                     ),
-                    const SizedBox(height: 8),
-                    Flexible(
-                      child: SingleChildScrollView(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            CardX(
-                              child: SwitchListTile(
-                                value: catalog.autoUpdate,
-                                title: Text(l10n.pluginAutoUpdate),
-                                onChanged: catalog.loading
-                                    ? null
-                                    : (next) => notifier.setAutoUpdate(
-                                        next,
-                                        locale: locale,
-                                      ),
-                              ),
-                            ),
-                            CardX(
-                              child: ListTile(
-                                leading: Icon(
-                                  Icons.verified,
-                                  size: 20,
-                                  color: PluginGlyphBadge.resolveTone(
-                                    ctx,
-                                    'ok',
-                                  ),
-                                ),
-                                title: Text(l10n.pluginOfficial),
-                                subtitle: Text(
-                                  officialErr ?? catalog.activeOfficialUrl,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontFamily: 'monospace',
-                                    color: officialErr != null
-                                        ? scheme.error
-                                        : null,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            for (final url in catalog.customUrls)
-                              CardX(
-                                child: ListTile(
-                                  leading: const Icon(Icons.link, size: 20),
-                                  title: Text(
-                                    Uri.tryParse(url)?.host ?? url,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  subtitle: Text(
-                                    catalog.sourceErrors[url] ?? url,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontFamily: 'monospace',
-                                      color:
-                                          catalog.sourceErrors.containsKey(url)
-                                          ? scheme.error
-                                          : null,
-                                    ),
-                                  ),
-                                  trailing: IconButton(
-                                    tooltip: libL10n.delete,
-                                    icon: const Icon(
-                                      Icons.delete_outline,
-                                      size: 20,
-                                    ),
-                                    onPressed: catalog.loading
-                                        ? null
-                                        : () => notifier.removeCustomSource(
-                                            url,
-                                            locale: locale,
-                                          ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
+                    onTap: catalog.loading
+                        ? null
+                        : () => notifier.setAutoUpdate(
+                            !catalog.autoUpdate,
+                            locale: locale,
+                          ),
+                  ),
+                ),
+                CardX(
+                  child: ListTile(
+                    leading: Icon(
+                      Icons.verified,
+                      size: 20,
+                      color: PluginGlyphBadge.resolveTone(ctx, 'ok'),
+                    ),
+                    title: Text(l10n.pluginOfficial),
+                    subtitle: Text(
+                      officialErr ?? catalog.activeOfficialUrl,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontFamily: 'monospace',
+                        color: officialErr != null ? scheme.error : null,
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
+                for (final url in catalog.customUrls)
+                  CardX(
+                    child: ListTile(
+                      leading: const Icon(Icons.link, size: 20),
+                      title: Text(
+                        Uri.tryParse(url)?.host ?? url,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        catalog.sourceErrors[url] ?? url,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontFamily: 'monospace',
+                          color: catalog.sourceErrors.containsKey(url)
+                              ? scheme.error
+                              : null,
+                        ),
+                      ),
+                      trailing: Btn.icon(
+                        text: libL10n.delete,
+                        icon: const Icon(Icons.delete_outline, size: 19),
+                        onTap: catalog.loading
+                            ? null
+                            : () => notifier.removeCustomSource(
+                                url,
+                                locale: locale,
+                              ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           );
         },
       ),
+      actions: [
+        Consumer(
+          builder: (ctx, sheetRef, _) {
+            final catalog = sheetRef.watch(pluginCatalogProvider);
+            final notifier = sheetRef.read(pluginCatalogProvider.notifier);
+            return Btn.text(
+              text: l10n.pluginAddSource,
+              onTap:
+                  catalog.loading ||
+                      catalog.customUrls.length >=
+                          PluginCatalog.maxCustomSources
+                  ? null
+                  : () async {
+                      final raw = await ctx.showInputSheet(
+                        title: l10n.pluginAddSource,
+                        hint: 'https://example.com/plugins/index.json',
+                      );
+                      if (raw == null || !ctx.mounted) return;
+                      final normalized = PluginBackup.normalizeCatalogUrl(raw);
+                      if (normalized == null) {
+                        Toast.error('${libL10n.fail}: ${raw.trim()}');
+                        return;
+                      }
+                      final result = await notifier.addCustomSource(
+                        normalized,
+                        locale: locale,
+                      );
+                      if (!ctx.mounted) return;
+                      switch (result) {
+                        case PluginSourceAddResult.official:
+                          Toast.info(l10n.pluginSourceAlreadyOfficial);
+                        case PluginSourceAddResult.limitReached:
+                          Toast.info(
+                            l10n.pluginSourceLimitReached(
+                              PluginCatalog.maxCustomSources,
+                            ),
+                          );
+                        case PluginSourceAddResult.invalid:
+                          Toast.error('${libL10n.fail}: ${raw.trim()}');
+                        case PluginSourceAddResult.added:
+                        case PluginSourceAddResult.duplicate:
+                        case PluginSourceAddResult.cancelled:
+                          break;
+                      }
+                    },
+            );
+          },
+        ),
+        Btnx.ok,
+      ],
     );
   }
 
@@ -1700,15 +1667,16 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
         child: SizedBox(
           width: double.infinity,
-          child: FilledButton(
-            onPressed: _busy || selectedEntries.isEmpty
+          child: Btn.elevated(
+            text: label,
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
+            onTap: _busy || selectedEntries.isEmpty
                 ? null
                 : () => _batchInstallEntries(
                     context,
                     selectedEntries,
                     installedById,
                   ),
-            child: Text(label),
           ),
         ),
       );
@@ -1751,17 +1719,23 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       runSpacing: 8,
       alignment: WrapAlignment.center,
       children: [
-        FilledButton.icon(
-          onPressed: _batchBusy
+        Btn.elevated(
+          onTap: _batchBusy
               ? null
               : () => _switchTab(context, _PluginsTab.catalog, catalog),
           icon: const Icon(Icons.storefront_outlined, size: 18),
-          label: Text(l10n.pluginCatalog),
+          gap: 7,
+          mainAxisSize: MainAxisSize.min,
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
+          text: l10n.pluginCatalog,
         ),
-        OutlinedButton.icon(
-          onPressed: _busy ? null : () => _installFsba(context),
+        Btn.row(
+          onTap: _busy ? null : () => _installFsba(context),
           icon: const Icon(Icons.file_upload_outlined, size: 18),
-          label: Text(l10n.pluginInstallPackage),
+          gap: 7,
+          mainAxisSize: MainAxisSize.min,
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+          text: l10n.pluginInstallPackage,
         ),
       ],
     ),
@@ -1778,19 +1752,25 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       runSpacing: 8,
       alignment: WrapAlignment.center,
       children: [
-        FilledButton.icon(
-          onPressed: catalog.loading || _busy
+        Btn.elevated(
+          onTap: catalog.loading || _busy
               ? null
               : () => _refreshCatalog(context),
           icon: const Icon(Icons.refresh, size: 18),
-          label: Text(libL10n.refresh),
+          gap: 7,
+          mainAxisSize: MainAxisSize.min,
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
+          text: libL10n.refresh,
         ),
-        OutlinedButton.icon(
-          onPressed: catalog.loading || _busy
+        Btn.row(
+          onTap: catalog.loading || _busy
               ? null
               : () => _manageCatalogSources(context),
           icon: const Icon(Icons.link, size: 18),
-          label: Text(l10n.pluginSources),
+          gap: 7,
+          mainAxisSize: MainAxisSize.min,
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+          text: l10n.pluginSources,
         ),
       ],
     ),
@@ -1921,30 +1901,21 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ))
-                      : ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 96),
-                          child: upToDate
-                              ? Text(
-                                  'v${cur.version}',
-                                  style: UIs.text12Grey,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                )
-                              : FilledButton.tonal(
-                                  onPressed: _busy
-                                      ? null
-                                      : () => _installCatalogEntry(
-                                          context,
-                                          entry,
-                                        ),
-                                  child: Text(
-                                    hasUpdate
-                                        ? libL10n.update
-                                        : libL10n.install,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
+                      : upToDate
+                      ? Text(
+                          'v${cur.version}',
+                          style: UIs.text12Grey,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        )
+                      : Btn.text(
+                          text: hasUpdate ? libL10n.update : libL10n.install,
+                          textStyle: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                          ),
+                          onTap: _busy
+                              ? null
+                              : () => _installCatalogEntry(context, entry),
                         ),
                   onTap: _selectMode && actionable
                       ? () => _toggleSelected(entry.id)
@@ -2179,14 +2150,15 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                           ),
                         ),
                       ),
-                      FilledButton.tonal(
-                        onPressed: _busy
+                      Btn.text(
+                        text: libL10n.update,
+                        textStyle: TextStyle(
+                          color: scheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        onTap: _busy
                             ? null
                             : () => _installCatalogEntry(context, catalogEntry),
-                        style: FilledButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        child: Text(libL10n.update),
                       ),
                     ],
                   ),

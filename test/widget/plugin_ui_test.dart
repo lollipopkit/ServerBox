@@ -751,7 +751,7 @@ void main() {
       expect(find.text('broken.example'), findsWidgets);
       expect(find.textContaining('HTTP 404'), findsOneWidget);
 
-      await tester.tap(find.byType(SwitchListTile));
+      await tester.tap(find.byType(SwitchX));
       await settleCatalog(
         until: () => container.read(pluginCatalogProvider).autoUpdate,
       );
