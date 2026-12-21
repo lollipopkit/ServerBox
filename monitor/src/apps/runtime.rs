@@ -1373,12 +1373,13 @@ impl AppHost for Ctx {
         )
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?;
+        let sudo_command_started = raw.sudo_command_started;
         let out = raw_output_to_exec(raw)?;
         #[cfg(unix)]
         let is_root = unsafe { libc::geteuid() == 0 };
         #[cfg(not(unix))]
         let is_root = false;
-        if !is_root && out.status != 0 && is_sudo_auth_rejection(&out.stderr) {
+        if !is_root && out.status != 0 && !sudo_command_started && is_sudo_auth_rejection(&out.stderr) {
             return Err(AppError::PermissionDenied("sudo".into()));
         }
         Ok(out)

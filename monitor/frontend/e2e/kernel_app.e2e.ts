@@ -66,6 +66,14 @@ test('Kernels as a package installs, boots and removes a kernel', async ({ page 
   await open(page)
   const app = frameOf(page, APP)
   const first = (await row(app, 'Running').innerText()).replace('Running', '').trim()
+  const initialDefaultRow = await row(app, 'Boots by default').innerText()
+  const initialNewest = initialDefaultRow.includes('The newest installed')
+    ? initialDefaultRow
+        .replace('Boots by default', '')
+        .replace('The newest installed', '')
+        .trim()
+    : null
+  if (initialNewest !== null) expect(initialNewest).not.toBe('—')
   expect(first).not.toBe(version)
 
   await test.step(`${version} is installed`, async () => {
@@ -100,7 +108,11 @@ test('Kernels as a package installs, boots and removes a kernel', async ({ page 
     const app = frameOf(page, APP)
     await app.getByRole('button', { name: 'Boot newest' }).click()
     await confirm(page, 'Boot the newest kernel')
-    await expect(row(app, 'Boots by default')).toContainText(first, { timeout: 60_000 })
+    // This step assumes SBM_E2E_KERNEL_VERSION is older than the newest pre-installed
+    // kernel (as `scripts/desk-vm-e2e.sh` selects), so Boot newest selects the prior one.
+    await expect(row(app, 'Boots by default')).toContainText('The newest installed', { timeout: 60_000 })
+    await expect(row(app, 'Boots by default')).not.toContainText(version)
+    if (initialNewest) await expect(row(app, 'Boots by default')).toContainText(initialNewest)
     await expect(row(app, first).getByRole('button', { name: 'Remove' })).toHaveCount(0)
     await row(app, version).getByRole('button', { name: 'Remove' }).click()
     await confirm(page, `Remove ${version}`, version)

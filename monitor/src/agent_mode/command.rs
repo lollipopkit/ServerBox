@@ -55,13 +55,20 @@ pub(crate) struct RawOutput {
     pub stderr: Vec<u8>,
     pub timed_out: bool,
     pub cancelled: bool,
+    /// True when the `sudo -A` wrapper executed the inner command (distinguishes
+    /// nested `sudo` errors printed by the command from host `sudo -A` auth failure).
+    pub sudo_command_started: bool,
 }
+
+#[cfg(not(windows))]
+const SUDO_MARKER_WRAPPER: &str = "(umask 077; : > \"$1\") && exec /bin/sh -c \"$2\"";
 
 #[cfg(not(windows))]
 struct AskpassSession {
     dir: std::path::PathBuf,
     fifo_path: std::path::PathBuf,
     script_path: std::path::PathBuf,
+    marker_path: std::path::PathBuf,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     writer: Option<tokio::task::JoinHandle<()>>,
 }
@@ -129,6 +136,7 @@ impl AskpassSession {
         let session = Self {
             fifo_path: dir.join("p"),
             script_path: dir.join("a"),
+            marker_path: dir.join("ok"),
             dir,
             cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             writer: None,
@@ -250,12 +258,26 @@ fn spawn_spec(spec: &Spec<'_>) -> std::io::Result<Spawned> {
         (Some(_), Some(_)) if !is_root => {
             let session = AskpassSession::create()?;
             let mut c = Command::new("sudo");
-            c.args(["-A", "-k", "-p", "", "--", "/bin/sh", "-c"])
-                .arg(spec.command)
-                .env("SUDO_ASKPASS", &session.script_path)
-                .env("LC_ALL", "")
-                .env("LC_MESSAGES", "C")
-                .env("LANGUAGE", "");
+            // Create the marker inside a subshell before `exec`ing the command so
+            // umask/stdin stay untouched and Monitor knows whether sudo accepted
+            // the password even if the command itself emits a `sudo:` message.
+            c.args([
+                "-A",
+                "-k",
+                "-p",
+                "",
+                "--",
+                "/bin/sh",
+                "-c",
+                SUDO_MARKER_WRAPPER,
+                "_",
+            ])
+            .arg(&session.marker_path)
+            .arg(spec.command)
+            .env("SUDO_ASKPASS", &session.script_path)
+            .env("LC_ALL", "")
+            .env("LC_MESSAGES", "C")
+            .env("LANGUAGE", "");
             askpass_session = Some(session);
             c
         }
@@ -390,6 +412,7 @@ async fn wait_raw(
                 stderr,
                 timed_out: false,
                 cancelled: false,
+                sudo_command_started: false,
             });
         }
         End::TimedOut => (true, false),
@@ -402,6 +425,7 @@ async fn wait_raw(
         stderr: Vec::new(),
         timed_out,
         cancelled,
+        sudo_command_started: false,
     })
 }
 
@@ -413,7 +437,12 @@ pub(crate) async fn run_raw(
     cancel: &Cancel,
 ) -> std::io::Result<RawOutput> {
     let spawned = spawn_spec(&spec)?;
-    wait_raw(spawned.group, spawned.stdin_bytes, max_output, spec.timeout, Some(cancel)).await
+    let mut out = wait_raw(spawned.group, spawned.stdin_bytes, max_output, spec.timeout, Some(cancel)).await?;
+    #[cfg(not(windows))]
+    if let Some(ref session) = spawned._askpass {
+        out.sudo_command_started = session.marker_path.exists();
+    }
+    Ok(out)
 }
 
 /// Runs a pre-built [command] directly with optional raw [stdin], capping each
@@ -795,5 +824,40 @@ mod stdin_tests {
         drop(session);
         tokio::time::timeout(Duration::from_secs(2), writer).await.unwrap().unwrap();
         assert!(!dir.exists());
+    }
+
+    #[tokio::test]
+    async fn askpass_marker_created_before_exec_and_preserves_umask_and_stdin() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+
+        let session = AskpassSession::create().unwrap();
+        let marker = session.marker_path.clone();
+        assert!(!marker.exists());
+        let mut child = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                &format!("umask 0022; exec /bin/sh -c '{SUDO_MARKER_WRAPPER}' _ \"$1\" \"$2\""),
+                "_",
+            ])
+            .arg(&marker)
+            .arg("umask; echo 'sudo: a password is required' >&2; cat; exit 1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"payload-ok").unwrap();
+        let res = child.wait_with_output().unwrap();
+        assert_eq!(res.status.code(), Some(1));
+        assert!(marker.exists(), "marker must exist once inner command starts");
+        let mode = std::fs::metadata(&marker).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "marker file must be created 0600, got {mode:o}");
+        let stdout = String::from_utf8_lossy(&res.stdout);
+        let mut lines = stdout.lines();
+        assert_eq!(lines.next(), Some("0022"), "umask leaked: {stdout:?}");
+        assert_eq!(lines.next(), Some("payload-ok"), "stdin corrupted: {stdout:?}");
+        assert!(String::from_utf8_lossy(&res.stderr).contains("sudo: a password is required"));
+        drop(session);
     }
 }

@@ -583,7 +583,7 @@ def _sign_package_files(
     )
 
 
-def _verify_fsba_bytes_signature(data: bytes, plugin_id: str) -> None:
+def _verify_fsba_bytes_signature(data: bytes, plugin_id: str, *, is_desk: bool = False) -> None:
     files: dict[str, bytes] = {}
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
         for member in tf.getmembers():
@@ -606,7 +606,15 @@ def _verify_fsba_bytes_signature(data: bytes, plugin_id: str) -> None:
     pub_spki = _first_party_public_key_der(key_id)
     if pub_spki is None:
         raise RuntimeError(f"{plugin_id}: unknown signing key id {key_id!r}")
-    _verify_signature_with_pubkey(_canonical_listing_digest(files), sig, pub_spki)
+    try:
+        _verify_signature_with_pubkey(_canonical_listing_digest(files), sig, pub_spki)
+    except RuntimeError as exc:
+        lockfiles = "monitor/frontend/package-lock.json or Cargo.lock" if is_desk else "Cargo.lock"
+        cmd = "build-desk" if is_desk else "build-bundled"
+        raise RuntimeError(
+            f"{plugin_id}: {exc}. If source, WIT, or {lockfiles} changed, rebuild "
+            f"with `{cmd} --docker --emit-listings` and re-sign with `sign-listings`."
+        ) from exc
 
 
 def _validate_manifest_hosts(manifest: dict, required_host: str, manifest_path: Path) -> None:
@@ -1758,7 +1766,7 @@ jobs:
                             f"{plugin_id}: missing committed {rel_parent}/{child.name}/SIGNATURE"
                         )
                     if "SIGNATURE" in pkg_files:
-                        _verify_fsba_bytes_signature(data, plugin_id)
+                        _verify_fsba_bytes_signature(data, plugin_id, is_desk=is_desk)
             finally:
                 wasm_tmp.unlink(missing_ok=True)
             if len(data) > MAX_STORE_PACKAGE_BYTES:
