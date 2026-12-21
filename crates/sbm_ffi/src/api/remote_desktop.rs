@@ -841,6 +841,8 @@ async fn run_rdp(
         })))
     });
 
+    // Guard `ironrdp-tls`, which reads the process-default provider before its own feature default.
+    ensure_pq_tls_provider();
     let config = match builder.build() {
         Ok(config) => config,
         Err(error) => {
@@ -1277,6 +1279,20 @@ fn classify_rdp_failure(message: &str) -> RemoteDesktopEndReason {
     } else {
         RemoteDesktopEndReason::TransportError
     }
+}
+
+/// Installs the `aws-lc-rs` provider as the process default once and warns
+/// once if another provider without `X25519MLKEM768` was already installed.
+fn ensure_pq_tls_provider() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        if let Some(provider) = rustls::crypto::CryptoProvider::get_default() {
+            if !provider.kx_groups.iter().any(|g| g.name() == rustls::NamedGroup::X25519MLKEM768) {
+                log::warn!("RDP TLS default CryptoProvider does not offer X25519MLKEM768");
+            }
+        }
+    });
 }
 
 /// Decides on a certificate the platform does not trust, which IronRDP asks

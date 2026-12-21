@@ -2,8 +2,10 @@
 //!
 //! What a backup holds is `snapshot`: the settings tables, the files they
 //! name and `config.toml`, never history. Each one is a `tar.gz` encrypted
-//! with age to an X25519 key whose secret half lives only in the folder,
-//! encrypted with the operator's passphrase (`serverbox-monitor-key-<id>.age`).
+//! with age to a hybrid post-quantum (`mlkem768x25519`) key whose secret half
+//! lives only in the folder, encrypted with the operator's passphrase
+//! (`serverbox-monitor-key-<id>.age`). Existing legacy X25519 keys and backups
+//! remain readable during migration.
 //! The monitor keeps the public half, so it backs up unattended and cannot read
 //! its own backups; restoring takes the passphrase. Both files are plain age:
 //! `age -d` reads them without ServerBox.
@@ -54,6 +56,9 @@ const KEY_SUFFIX: &str = ".age";
 const NAME_TIME: &str = "%Y%m%dT%H%M%S%.3fZ";
 /// The largest key file read.
 const MAX_KEY_FILE: usize = 64 << 10;
+/// Fixed scrypt work factor (`N = 2^17`, 128 MiB), matching `fl_lib` / `sync_engine`
+/// so keys created on a fast host stay decryptable on constrained devices.
+const SCRYPT_WORK_FACTOR: u8 = 17;
 
 fn refusal(status: u16, error: &'static str) -> Refusal {
     Refusal { status, error, field: None }
@@ -394,30 +399,74 @@ fn check_passphrase(passphrase: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A new key pair: `(recipient, the identity encrypted with [passphrase],
-/// armored)`. scrypt at age's own work factor for this machine.
-// TODO: migrate monitor backup keys from classic x25519 to age::pq once older clients are retired.
-#[allow(deprecated)]
+/// Either a hybrid post-quantum (`mlkem768x25519`) backup identity or a legacy
+/// X25519 identity kept readable during migration.
+// TODO: remove `X25519` once legacy monitor backups have aged out.
+enum BackupIdentity {
+    Pq(age::pq::Identity),
+    #[allow(deprecated)]
+    X25519(age::x25519::Identity),
+}
+
+impl BackupIdentity {
+    fn parse(line: &str) -> Option<Self> {
+        if line.starts_with("AGE-SECRET-KEY-PQ-") {
+            line.parse::<age::pq::Identity>().ok().map(Self::Pq)
+        } else if line.starts_with("AGE-SECRET-KEY-") {
+            #[allow(deprecated)]
+            line.parse::<age::x25519::Identity>().ok().map(Self::X25519)
+        } else {
+            None
+        }
+    }
+
+    fn to_public(&self) -> String {
+        match self {
+            Self::Pq(id) => id.to_public().to_string(),
+            Self::X25519(id) => id.to_public().to_string(),
+        }
+    }
+
+    fn as_age(&self) -> &dyn age::Identity {
+        match self {
+            Self::Pq(id) => id,
+            Self::X25519(id) => id,
+        }
+    }
+}
+
+/// A new hybrid post-quantum key pair: `(recipient, the identity encrypted
+/// with [passphrase], armored)` using fixed [`SCRYPT_WORK_FACTOR`].
 fn new_key(passphrase: &str) -> anyhow::Result<(String, Vec<u8>)> {
-    let identity = age::x25519::Identity::generate();
+    let identity = age::pq::Identity::generate();
     let recipient = identity.to_public().to_string();
+    let secret = identity.to_string();
+    seal_identity(&recipient, secret.expose_secret(), passphrase)
+}
+
+fn seal_identity(recipient: &str, secret: &str, passphrase: &str) -> anyhow::Result<(String, Vec<u8>)> {
     let text = Zeroizing::new(format!(
-        "# ServerBox Monitor backup key, for {recipient}\n# Decrypt backups with: age -d -i <this file, decrypted> <backup>\n{}\n",
-        identity.to_string().expose_secret()
+        "# ServerBox Monitor backup key, for {recipient}\n# Decrypt backups with: age -d -i <this file, decrypted> <backup>\n{secret}\n",
     ));
-    let scrypt = age::scrypt::Recipient::new(SecretString::from(passphrase.to_string()));
+    let mut scrypt = age::scrypt::Recipient::new(SecretString::from(passphrase.to_string()));
+    scrypt.set_work_factor(SCRYPT_WORK_FACTOR);
     let mut out = Vec::new();
     let armored = age::armor::ArmoredWriter::wrap_output(&mut out, age::armor::Format::AsciiArmor)?;
     let mut writer = age::Encryptor::with_recipients(std::iter::once(&scrypt as &dyn age::Recipient))?.wrap_output(armored)?;
     std::io::Write::write_all(&mut writer, text.as_bytes())?;
     writer.finish()?.finish()?;
-    Ok((recipient, out))
+    Ok((recipient.to_string(), out))
 }
 
 /// The identity in a key file, opened with [passphrase].
-fn open_key(file: &[u8], passphrase: &str) -> Result<age::x25519::Identity, Refusal> {
+fn open_key(file: &[u8], passphrase: &str) -> Result<BackupIdentity, Refusal> {
+    // Keep age's calibrated default cap (`target + 4`) so legacy keys made
+    // before `SCRYPT_WORK_FACTOR` was fixed stay readable on fast hosts.
     let identity = age::scrypt::Identity::new(SecretString::from(passphrase.to_string()));
     let decryptor = age::Decryptor::new(age::armor::ArmoredReader::new(file)).map_err(|_| refusal(422, "invalidKeyFile"))?;
+    if !decryptor.is_scrypt() {
+        return Err(refusal(422, "invalidKeyFile"));
+    }
     let mut reader = decryptor.decrypt(std::iter::once(&identity as &dyn age::Identity)).map_err(|e| match e {
         age::DecryptError::DecryptionFailed | age::DecryptError::KeyDecryptionFailed | age::DecryptError::NoMatchingKeys => {
             refusal(400, "wrongPassphrase")
@@ -427,11 +476,12 @@ fn open_key(file: &[u8], passphrase: &str) -> Result<age::x25519::Identity, Refu
     })?;
     let mut text = Zeroizing::new(String::new());
     std::io::Read::read_to_string(&mut reader, &mut text).map_err(|_| refusal(422, "invalidKeyFile"))?;
-    text.lines()
-        .map(str::trim)
-        .find(|l| l.starts_with("AGE-SECRET-KEY-"))
-        .and_then(|l| l.parse::<age::x25519::Identity>().ok())
-        .ok_or_else(|| refusal(422, "invalidKeyFile"))
+    let mut matches = text.lines().map(str::trim).filter(|l| l.starts_with("AGE-SECRET-KEY-"));
+    let line = matches.next().ok_or_else(|| refusal(422, "invalidKeyFile"))?;
+    if matches.next().is_some() {
+        return Err(refusal(422, "invalidKeyFile"));
+    }
+    BackupIdentity::parse(line).ok_or_else(|| refusal(422, "invalidKeyFile"))
 }
 
 /// Sets the passphrase: a new key, its file put in the folder, backups from
@@ -820,13 +870,24 @@ async fn make(host: &Host<'_>, stored: &Row, recipient: &str, force: bool) -> Re
     Ok((Outcome::Made(name, pruned), digest))
 }
 
-// TODO: migrate monitor backup recipients from classic x25519 to age::pq once older clients are retired.
-#[allow(deprecated)]
 fn encrypt_file(input: &Path, output: &Path, recipient: &str) -> anyhow::Result<()> {
-    let recipient: age::x25519::Recipient = recipient.parse().map_err(|e: &str| anyhow::anyhow!(e))?;
+    if recipient.starts_with("age1pq1") {
+        let recipient: age::pq::Recipient = recipient.parse().map_err(|e: &str| anyhow::anyhow!(e))?;
+        encrypt_with_recipient(input, output, &recipient)
+    } else if recipient.starts_with("age1") {
+        // TODO: remove legacy x25519 recipient fallback once stored backup keys are rotated.
+        #[allow(deprecated)]
+        let recipient: age::x25519::Recipient = recipient.parse().map_err(|e: &str| anyhow::anyhow!(e))?;
+        encrypt_with_recipient(input, output, &recipient)
+    } else {
+        anyhow::bail!("unsupported age recipient");
+    }
+}
+
+fn encrypt_with_recipient(input: &Path, output: &Path, recipient: &dyn age::Recipient) -> anyhow::Result<()> {
     let mut input = std::fs::File::open(input)?;
     let out = std::fs::File::create(output)?;
-    let mut writer = age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))?.wrap_output(out)?;
+    let mut writer = age::Encryptor::with_recipients(std::iter::once(recipient))?.wrap_output(out)?;
     std::io::copy(&mut input, &mut writer)?;
     writer.finish()?.sync_all()?;
     Ok(())
@@ -937,6 +998,9 @@ pub async fn fetch(dav: &Dav, work: &MonitorBackup, name: &str, passphrase: &str
     let passphrase = Zeroizing::new(passphrase.to_string());
     let identity = tokio::task::spawn_blocking(move || open_key(&key, &passphrase)).await.map_err(|_| refusal(500, "internal"))??;
     let recipient = identity.to_public().to_string();
+    if key_id(&recipient) != parsed.key {
+        return Err(refusal(422, "wrongKey"));
+    }
     let scratch = work.scratch().await.map_err(|_| refusal(500, "internal"))?;
     let encrypted = scratch.path().join("backup.age");
     match dav.get_file(name, &encrypted, MAX_BYTES + (1 << 20)).await {
@@ -961,10 +1025,10 @@ pub async fn fetch(dav: &Dav, work: &MonitorBackup, name: &str, passphrase: &str
     Ok(Fetched { unpacked, name: parsed, recipient, _scratch: scratch })
 }
 
-fn decrypt_file(input: &Path, output: &Path, identity: &age::x25519::Identity) -> Result<(), Refusal> {
+fn decrypt_file(input: &Path, output: &Path, identity: &BackupIdentity) -> Result<(), Refusal> {
     let input = std::fs::File::open(input).map_err(|_| refusal(500, "internal"))?;
     let decryptor = age::Decryptor::new(std::io::BufReader::new(input)).map_err(|_| refusal(422, "invalidBackup"))?;
-    let mut reader = decryptor.decrypt(std::iter::once(identity as &dyn age::Identity)).map_err(|e| match e {
+    let mut reader = decryptor.decrypt(std::iter::once(identity.as_age())).map_err(|e| match e {
         age::DecryptError::NoMatchingKeys => refusal(422, "wrongKey"),
         _ => refusal(422, "invalidBackup"),
     })?;
@@ -1209,11 +1273,98 @@ mod tests {
     #[test]
     fn a_key_opens_with_its_passphrase_only() {
         let (recipient, file) = new_key("correct horse battery").unwrap();
+        assert!(recipient.starts_with("age1pq1"), "{recipient}");
         assert!(String::from_utf8_lossy(&file).starts_with("-----BEGIN AGE ENCRYPTED FILE-----"));
+        let decoded = age::armor::ArmoredReader::new(file.as_slice());
+        let mut raw = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::BufReader::new(decoded), &mut raw).unwrap();
+        let header = String::from_utf8_lossy(&raw);
+        let scrypt_line = header.lines().find(|l| l.starts_with("-> scrypt ")).unwrap();
+        assert!(scrypt_line.ends_with(&format!(" {SCRYPT_WORK_FACTOR}")), "{scrypt_line}");
+
         let identity = open_key(&file, "correct horse battery").unwrap();
-        assert_eq!(identity.to_public().to_string(), recipient);
+        assert_eq!(identity.to_public(), recipient);
         assert_eq!(open_key(&file, "wrong horse battery").err().map(|r| r.error), Some("wrongPassphrase"));
         assert_eq!(open_key(b"not age", "x").err().map(|r| r.error), Some("invalidKeyFile"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("plain.bin");
+        let enc = dir.path().join("backup.age");
+        let dec = dir.path().join("dec.bin");
+        std::fs::write(&plain, b"pq backup payload").unwrap();
+        encrypt_file(&plain, &enc, &recipient).unwrap();
+        decrypt_file(&enc, &dec, &identity).unwrap();
+        assert_eq!(std::fs::read(&dec).unwrap(), b"pq backup payload");
+
+        let other = BackupIdentity::Pq(age::pq::Identity::generate());
+        assert_eq!(decrypt_file(&enc, &dec, &other).err().map(|r| r.error), Some("wrongKey"));
+
+        // Recipient-encrypted key files must report invalidKeyFile rather than wrongPassphrase.
+        let mut recipient_encrypted = Vec::new();
+        let recipient_key: age::pq::Recipient = recipient.parse().unwrap();
+        let armored = age::armor::ArmoredWriter::wrap_output(&mut recipient_encrypted, age::armor::Format::AsciiArmor).unwrap();
+        let mut writer = age::Encryptor::with_recipients(std::iter::once(&recipient_key as &dyn age::Recipient)).unwrap().wrap_output(armored).unwrap();
+        std::io::Write::write_all(&mut writer, b"not scrypt").unwrap();
+        writer.finish().unwrap().finish().unwrap();
+        assert_eq!(open_key(&recipient_encrypted, "correct horse battery").err().map(|r| r.error), Some("invalidKeyFile"));
+
+        // Malformed PQ identity lines must not fall back to X25519, and multiple keys are rejected.
+        assert!(BackupIdentity::parse("AGE-SECRET-KEY-PQ-bad").is_none());
+        let mut two_keys = Vec::new();
+        let mut scrypt = age::scrypt::Recipient::new(SecretString::from("pw".to_string()));
+        scrypt.set_work_factor(SCRYPT_WORK_FACTOR);
+        let armored = age::armor::ArmoredWriter::wrap_output(&mut two_keys, age::armor::Format::AsciiArmor).unwrap();
+        let mut writer = age::Encryptor::with_recipients(std::iter::once(&scrypt as &dyn age::Recipient)).unwrap().wrap_output(armored).unwrap();
+        let k1 = age::pq::Identity::generate().to_string();
+        let k2 = age::pq::Identity::generate().to_string();
+        std::io::Write::write_all(&mut writer, format!("{}\n{}\n", k1.expose_secret(), k2.expose_secret()).as_bytes()).unwrap();
+        writer.finish().unwrap().finish().unwrap();
+        assert_eq!(open_key(&two_keys, "pw").err().map(|r| r.error), Some("invalidKeyFile"));
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn legacy_x25519_key_and_backup_remain_readable() {
+        let legacy = age::x25519::Identity::generate();
+        let recipient = legacy.to_public().to_string();
+        assert!(recipient.starts_with("age1") && !recipient.starts_with("age1pq1"), "{recipient}");
+        let (_, file) = seal_identity(&recipient, legacy.to_string().expose_secret(), "legacy passphrase").unwrap();
+
+        let opened = open_key(&file, "legacy passphrase").unwrap();
+        assert_eq!(opened.to_public(), recipient);
+
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("plain.bin");
+        let enc = dir.path().join("backup.age");
+        let dec = dir.path().join("dec.bin");
+        std::fs::write(&plain, b"legacy backup payload").unwrap();
+        encrypt_file(&plain, &enc, &recipient).unwrap();
+        decrypt_file(&enc, &dec, &opened).unwrap();
+        assert_eq!(std::fs::read(&dec).unwrap(), b"legacy backup payload");
+
+        let other = BackupIdentity::X25519(age::x25519::Identity::generate());
+        assert_eq!(decrypt_file(&enc, &dec, &other).err().map(|r| r.error), Some("wrongKey"));
+        assert!(encrypt_file(&plain, &enc, "not-a-recipient").is_err());
+    }
+
+    #[test]
+    fn open_key_rejects_excessive_scrypt_work_factor() {
+        // Construct only the header plus a 16-byte stream nonce so the test checks
+        // age's calibrated work-factor cap without allocating 2^30 scrypt blocks.
+        let raw = format!(
+            "age-encryption.org/v1\n-> scrypt {} {}\n{}\n--- {}\n",
+            "AAAAAAAAAAAAAAAAAAAAAA",
+            30,
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        );
+        let mut out = Vec::new();
+        let mut armored = age::armor::ArmoredWriter::wrap_output(&mut out, age::armor::Format::AsciiArmor).unwrap();
+        std::io::Write::write_all(&mut armored, raw.as_bytes()).unwrap();
+        std::io::Write::write_all(&mut armored, &[0u8; 16]).unwrap();
+        armored.finish().unwrap();
+
+        assert_eq!(open_key(&out, "pw").err().map(|r| r.error), Some("excessiveWork"));
     }
 
     #[test]

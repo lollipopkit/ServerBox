@@ -1,17 +1,15 @@
 // Opens a monitor settings backup with filippo.io/age, the reference Go
 // implementation, and nothing of ServerBox's: the key file with the
-// passphrase (scrypt), then the backup with the key (X25519). Writes the
-// backup's tar.gz.
+// passphrase (scrypt), then the backup with the key (hybrid PQ or legacy
+// X25519). Writes the backup's tar.gz.
 //
 //	SBM_BACKUP_PASSPHRASE=… go run . <key file> <backup> <out.tar.gz>
 package main
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"filippo.io/age"
 	"filippo.io/age/armor"
@@ -28,7 +26,7 @@ func main() {
 	}
 }
 
-func run(keyPath, backupPath, outPath string) error {
+func run(keyPath, backupPath, outPath string) (err error) {
 	scrypt, err := age.NewScryptIdentity(os.Getenv("SBM_BACKUP_PASSPHRASE"))
 	if err != nil {
 		return err
@@ -42,25 +40,19 @@ func run(keyPath, backupPath, outPath string) error {
 	if err != nil {
 		return fmt.Errorf("key file: %w", err)
 	}
-	var identity age.Identity
-	scanner := bufio.NewScanner(keyText)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if strings.HasPrefix(line, "AGE-SECRET-KEY-") {
-			if identity, err = age.ParseX25519Identity(line); err != nil {
-				return err
-			}
-		}
+	identities, err := age.ParseIdentities(keyText)
+	if err != nil {
+		return fmt.Errorf("key file identities: %w", err)
 	}
-	if identity == nil {
-		return fmt.Errorf("no key in the key file")
+	if len(identities) != 1 {
+		return fmt.Errorf("expected exactly 1 key in the key file, got %d", len(identities))
 	}
 	backup, err := os.Open(backupPath)
 	if err != nil {
 		return err
 	}
 	defer backup.Close()
-	plain, err := age.Decrypt(backup, identity)
+	plain, err := age.Decrypt(backup, identities...)
 	if err != nil {
 		return fmt.Errorf("backup: %w", err)
 	}
@@ -68,7 +60,11 @@ func run(keyPath, backupPath, outPath string) error {
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	defer func() {
+		if cerr := out.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
 	_, err = io.Copy(out, plain)
 	return err
 }

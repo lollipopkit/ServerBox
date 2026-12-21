@@ -54,7 +54,6 @@ toml = "1.1"
 # Database
 sqlx = { version = "0.9", features = [
     "runtime-tokio",
-    "tls-rustls-aws-lc-rs",
     "sqlite",
     "chrono",
     "migrate",

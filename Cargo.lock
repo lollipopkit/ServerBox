@@ -5994,6 +5994,7 @@ dependencies = [
  "p256",
  "p384",
  "p521",
+ "rustls",
  "sbm_app_runtime",
  "sbm_cloudflare",
  "sbm_fs",
@@ -6749,7 +6750,6 @@ dependencies = [
  "log",
  "memchr",
  "percent-encoding",
- "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -6759,7 +6759,6 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "url",
- "webpki-roots",
 ]
 
 [[package]]

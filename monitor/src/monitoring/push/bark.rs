@@ -140,10 +140,7 @@ fn payload(push: &PushConfig, title: String, body: String, fill: &dyn Fn(&str) -
 /// Sixteen printable characters: the app reads the IV as the bytes of the
 /// string it is sent.
 fn random_iv() -> String {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes).expect("the system random source is available");
-    bytes.iter().map(|byte| ALPHABET[*byte as usize % ALPHABET.len()] as char).collect()
+    crate::utils::secrets::random_alphanumeric(16).expect("the system random source is available")
 }
 
 fn encrypt(key: &[u8], iv: &[u8], plaintext: &str) -> Result<String> {
@@ -236,6 +233,15 @@ mod tests {
         send(&config("host-a"), &push, "b b").await.unwrap();
         let request = String::from_utf8(request.await.unwrap()).unwrap();
         assert!(request.starts_with("GET /device/T+t/b+b HTTP/1.1"), "{request}");
+    }
+
+    #[test]
+    fn random_iv_is_16_alphanumeric_chars() {
+        let a = random_iv();
+        let b = random_iv();
+        assert_eq!(a.len(), 16);
+        assert!(a.bytes().all(|c| c.is_ascii_alphanumeric()), "{a}");
+        assert_ne!(a, b);
     }
 
     #[test]

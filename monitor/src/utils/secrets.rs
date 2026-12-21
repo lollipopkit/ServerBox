@@ -42,7 +42,8 @@ pub fn random_password(n: usize) -> Result<String> {
     }
 }
 
-fn random_alphanumeric(n: usize) -> Result<String> {
+/// n-character uniform alphanumeric string (rejection sampling, no modulo bias).
+pub fn random_alphanumeric(n: usize) -> Result<String> {
     const CHARSET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     const LIMIT: u8 = (u8::MAX / CHARSET.len() as u8) * CHARSET.len() as u8; // 248
     let mut out = String::with_capacity(n);
