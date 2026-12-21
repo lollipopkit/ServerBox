@@ -7438,4 +7438,13 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get termCtrlACTip =>
       'Metin seçiliyse Ctrl+C kopyalar (değilse ^C gönderir); Ctrl+A tümünü seçer.';
+
+  @override
+  String get autoCheckUpdate => 'Güncellemeleri otomatik denetle';
+
+  @override
+  String get checkNow => 'Denetle';
+
+  @override
+  String get checkingUpdate => 'Denetleniyor…';
 }

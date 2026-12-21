@@ -12,6 +12,7 @@ import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/history.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/setting/group.dart';
+import 'package:server_box/view/page/setting/tiles.dart';
 
 const _sponsorUrl = 'https://lollipopkit.com/donate';
 const _kAckSampleCount = 12;
@@ -100,11 +101,19 @@ final _otherApps = <_OtherApp>[
 ];
 
 final class AppAboutPage extends StatefulWidget {
-  const AppAboutPage({super.key, @visibleForTesting this.onLaunchUrl});
+  const AppAboutPage({
+    super.key,
+    @visibleForTesting this.onLaunchUrl,
+    @visibleForTesting this.onCheckUpdate,
+  });
 
   /// Test hook overriding external URL launches; defaults to `String.launchUrl`.
   @visibleForTesting
   final void Function(String url)? onLaunchUrl;
+
+  /// Test hook overriding manual update checks; defaults to `AppUpdateIface.doUpdate`.
+  @visibleForTesting
+  final VoidCallback? onCheckUpdate;
 
   @override
   State<AppAboutPage> createState() => _AppAboutPageState();
@@ -215,7 +224,9 @@ final class _AppAboutPageState extends State<AppAboutPage>
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     spacing: kSettingsGridSpacing,
                     children: [
-                      _buildHeroCard(context),
+                      _buildIdentityHeader(context),
+                      _buildActionsCard(context),
+                      _buildCommunityCard(context),
                       if (twoCols)
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -247,140 +258,109 @@ final class _AppAboutPageState extends State<AppAboutPage>
     );
   }
 
-  Widget _buildHeroCard(BuildContext context) {
+  Widget _buildIdentityHeader(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(15),
+            child: SizedBox(width: 56, height: 56, child: UIs.appIcon),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              const Text(
+                BuildData.name,
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.25,
+                ),
+              ),
+              _buildVersionPill(scheme),
+            ],
+          ),
+          const SizedBox(height: 5),
+          _buildMadeByLine(scheme),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActionsCard(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final divider = Divider(
+      height: Hairline.thickness,
+      thickness: Hairline.thickness,
+      color: Hairline.color(context),
+    );
+    return SettingsGroupView.applyRowTheme(
+      child: CardX(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CheckUpdateTile(onCheck: widget.onCheckUpdate),
+            divider,
+            ListTile(
+              leading: Icon(MingCute.heart_fill, color: scheme.primary),
+              title: Text(l10n.sponsor),
+              trailing: Icon(
+                Icons.open_in_new_rounded,
+                size: 16,
+                color: UIs.textGrey.color,
+              ),
+              onTap: () => _launch(_sponsorUrl),
+            ),
+            divider,
+            ListTile(
+              leading: const Icon(Icons.chat_bubble_outline_rounded),
+              title: Text(libL10n.feedback),
+              trailing: Icon(
+                Icons.open_in_new_rounded,
+                size: 16,
+                color: UIs.textGrey.color,
+              ),
+              onTap: () => _launch(Urls.appHelp),
+            ),
+            divider,
+            ListTile(
+              leading: const Icon(Icons.description_outlined),
+              title: Text(libL10n.license),
+              trailing: Icon(
+                isRtl
+                    ? Icons.chevron_left_rounded
+                    : Icons.chevron_right_rounded,
+                size: 18,
+                color: UIs.textGrey.color,
+              ),
+              onTap: _openLicenses,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCommunityCard(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final textScale = (MediaQuery.textScalerOf(context).scale(14.0) / 14.0)
         .clamp(1.0, 2.5);
-
-    const actionPadding = EdgeInsets.symmetric(horizontal: 10, vertical: 8);
-    const actionRadius = BorderRadius.all(Radius.circular(9));
-    final primaryStyle = TextStyle(
-      fontSize: 13,
-      fontWeight: FontWeight.w500,
-      color: scheme.primary,
-    );
-    final secondaryStyle = TextStyle(
-      fontSize: 13,
-      fontWeight: FontWeight.w500,
-      color: scheme.onSurfaceVariant,
-    );
-
-    final icon = ClipRRect(
-      borderRadius: BorderRadius.circular(14),
-      child: SizedBox(width: 54, height: 54, child: UIs.appIcon),
-    );
-
-    final nameAndVer = Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      alignment: WrapAlignment.center,
-      spacing: 8,
-      runSpacing: 6,
-      children: [
-        const Text(
-          BuildData.name,
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.2,
-          ),
-        ),
-        _buildVersionPill(scheme),
-      ],
-    );
-
-    final info = Column(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        nameAndVer,
-        const SizedBox(height: 5),
-        _buildMadeByLine(scheme),
-      ],
-    );
-
-    final actions = Wrap(
-      spacing: 4,
-      runSpacing: 4,
-      alignment: WrapAlignment.center,
-      children: [
-        Material(
-          color: scheme.primary.withValues(alpha: isDark ? 0.14 : 0.10),
-          borderRadius: actionRadius,
-          clipBehavior: Clip.antiAlias,
-          child: Btn.row(
-            onTap: () => _launch(_sponsorUrl),
-            icon: Icon(MingCute.heart_fill, size: 15, color: scheme.primary),
-            text: l10n.sponsor,
-            textStyle: primaryStyle,
-            gap: 5,
-            padding: actionPadding,
-            mainAxisSize: MainAxisSize.min,
-            borderRadius: actionRadius,
-          ),
-        ),
-        Btn.row(
-          onTap: () => _launch(Urls.appHelp),
-          icon: Icon(
-            Icons.chat_bubble_outline_rounded,
-            size: 15,
-            color: scheme.onSurfaceVariant,
-          ),
-          text: libL10n.feedback,
-          textStyle: secondaryStyle,
-          gap: 5,
-          padding: actionPadding,
-          mainAxisSize: MainAxisSize.min,
-          borderRadius: actionRadius,
-        ),
-        Btn.row(
-          onTap: _openLicenses,
-          icon: Icon(
-            Icons.description_outlined,
-            size: 15,
-            color: scheme.onSurfaceVariant,
-          ),
-          text: libL10n.license,
-          textStyle: secondaryStyle,
-          gap: 5,
-          padding: actionPadding,
-          mainAxisSize: MainAxisSize.min,
-          borderRadius: actionRadius,
-        ),
-      ],
-    );
-
     return CardX(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 20, 18, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                icon,
-                const SizedBox(height: 12),
-                info,
-                const SizedBox(height: 12),
-                actions,
-              ],
-            ),
-          ),
-          Divider(
-            height: Hairline.thickness,
-            thickness: Hairline.thickness,
-            color: Hairline.color(context),
-          ),
-          _buildCommunityBar(
-            context,
-            scheme,
-            isDark: isDark,
-            textScale: textScale,
-          ),
-        ],
+      child: _buildCommunityBar(
+        context,
+        scheme,
+        isDark: isDark,
+        textScale: textScale,
       ),
     );
   }
@@ -426,51 +406,46 @@ final class _AppAboutPageState extends State<AppAboutPage>
       return button(link.url == Urls.myX && !_xClicked);
     }
 
-    return Material(
-      color: scheme.surfaceContainerHigh.withValues(
-        alpha: isDark ? 0.35 : 0.45,
-      ),
-      child: LayoutBuilder(
-        builder: (context, cons) {
-          final stacked = cons.maxWidth / textScale < 300;
-          if (stacked) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < _communityLinks.length; i++) ...[
-                  if (i > 0)
-                    Divider(
-                      height: Hairline.thickness,
-                      thickness: Hairline.thickness,
-                      color: Hairline.color(context),
-                    ),
-                  buildButton(_communityLinks[i]),
-                ],
+    return LayoutBuilder(
+      builder: (context, cons) {
+        final stacked = cons.maxWidth / textScale < 300;
+        if (stacked) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < _communityLinks.length; i++) ...[
+                if (i > 0)
+                  Divider(
+                    height: Hairline.thickness,
+                    thickness: Hairline.thickness,
+                    color: Hairline.color(context),
+                  ),
+                buildButton(_communityLinks[i]),
               ],
-            );
-          }
-
-          return IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < _communityLinks.length; i++) ...[
-                  if (i > 0)
-                    VerticalDivider(
-                      width: Hairline.thickness,
-                      thickness: Hairline.thickness,
-                      indent: 10,
-                      endIndent: 10,
-                      color: Hairline.color(context),
-                    ),
-                  Expanded(child: buildButton(_communityLinks[i])),
-                ],
-              ],
-            ),
+            ],
           );
-        },
-      ),
+        }
+
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < _communityLinks.length; i++) ...[
+                if (i > 0)
+                  VerticalDivider(
+                    width: Hairline.thickness,
+                    thickness: Hairline.thickness,
+                    indent: 10,
+                    endIndent: 10,
+                    color: Hairline.color(context),
+                  ),
+                Expanded(child: buildButton(_communityLinks[i])),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 

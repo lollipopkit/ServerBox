@@ -7526,4 +7526,13 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get termCtrlACTip =>
       'Ctrl+C копирует при наличии выделения (иначе отправляет ^C); Ctrl+A выделяет всё.';
+
+  @override
+  String get autoCheckUpdate => 'Автоматически проверять обновления';
+
+  @override
+  String get checkNow => 'Проверить';
+
+  @override
+  String get checkingUpdate => 'Проверка…';
 }

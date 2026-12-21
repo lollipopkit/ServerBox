@@ -138,6 +138,16 @@ final class SettingsGroupView extends StatelessWidget {
     minTileHeight: 40,
   );
 
+  /// Applies the shared settings row metrics to a card of `ListTile` rows.
+  static Widget applyRowTheme({required Widget child}) => ListTileTheme.merge(
+    contentPadding: _rowTheme.contentPadding,
+    horizontalTitleGap: _rowTheme.horizontalTitleGap,
+    minLeadingWidth: _rowTheme.minLeadingWidth,
+    minVerticalPadding: _rowTheme.minVerticalPadding,
+    minTileHeight: _rowTheme.minTileHeight,
+    child: child,
+  );
+
   @override
   Widget build(BuildContext context) {
     final rows = [for (final row in group.rows) row.build()];
@@ -153,12 +163,7 @@ final class SettingsGroupView extends StatelessWidget {
           onTap: group.onTitleTap,
           padding: const EdgeInsets.fromLTRB(3, 4, 3, 7),
         ),
-        ListTileTheme.merge(
-          contentPadding: _rowTheme.contentPadding,
-          horizontalTitleGap: _rowTheme.horizontalTitleGap,
-          minLeadingWidth: _rowTheme.minLeadingWidth,
-          minVerticalPadding: _rowTheme.minVerticalPadding,
-          minTileHeight: _rowTheme.minTileHeight,
+        applyRowTheme(
           child: group.carded
               // Clipped, so a row growing into the card does not paint past
               // its rounded corners on the way in.

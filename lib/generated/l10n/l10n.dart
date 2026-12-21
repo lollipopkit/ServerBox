@@ -12700,6 +12700,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Ctrl+C copies when text is selected (otherwise sends ^C); Ctrl+A selects all.'**
   String get termCtrlACTip;
+
+  /// Toggle label for automatically checking app updates on launch.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto check for updates'**
+  String get autoCheckUpdate;
+
+  /// Short action button label to trigger a manual update check.
+  ///
+  /// In en, this message translates to:
+  /// **'Check'**
+  String get checkNow;
+
+  /// Status text shown while checking for app updates.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking…'**
+  String get checkingUpdate;
 }
 
 class _AppLocalizationsDelegate

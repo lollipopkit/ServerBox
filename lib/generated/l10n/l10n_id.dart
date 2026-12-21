@@ -7432,4 +7432,13 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get termCtrlACTip =>
       'Ctrl+C menyalin saat teks dipilih (jika tidak, mengirim ^C); Ctrl+A memilih semua.';
+
+  @override
+  String get autoCheckUpdate => 'Periksa pembaruan otomatis';
+
+  @override
+  String get checkNow => 'Periksa';
+
+  @override
+  String get checkingUpdate => 'Memeriksa…';
 }

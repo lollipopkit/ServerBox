@@ -17,8 +17,14 @@ import '../helpers/test_db.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUp(openTestDb);
-  tearDown(closeTestDb);
+  setUp(() async {
+    await openTestDb();
+    AppUpdateIface.resetForTest();
+  });
+  tearDown(() async {
+    AppUpdateIface.resetForTest();
+    await closeTestDb();
+  });
 
   Future<void> pumpAbout(
     WidgetTester tester, {
@@ -27,6 +33,7 @@ void main() {
     double textScale = 1.0,
     Locale locale = const Locale('en'),
     void Function(String url)? onLaunchUrl,
+    VoidCallback? onCheckUpdate,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -56,7 +63,10 @@ void main() {
               builder: (context) {
                 app_locale.l10n = AppLocalizations.of(context)!;
                 context.setLibL10n();
-                return AppAboutPage(onLaunchUrl: onLaunchUrl);
+                return AppAboutPage(
+                  onLaunchUrl: onLaunchUrl,
+                  onCheckUpdate: onCheckUpdate,
+                );
               },
             ),
           ),
@@ -88,6 +98,7 @@ void main() {
         );
         expect(find.text(BuildData.name), findsOneWidget);
         expect(find.text('v${BuildData.build}'), findsOneWidget);
+        expect(find.text(libL10n.checkUpdate), findsOneWidget);
         expect(find.text(app_locale.l10n.sponsor), findsOneWidget);
         expect(find.text(libL10n.feedback), findsOneWidget);
         expect(find.text(libL10n.license), findsOneWidget);
@@ -105,15 +116,6 @@ void main() {
         } else {
           expect(discordRect.left, greaterThan(xRect.right));
           expect(telegramRect.left, greaterThan(discordRect.right));
-        }
-
-        if (size.width == 390 && textScale == 1.0) {
-          // Compact fl_lib Btn.row actions stay well below chunky M3 height.
-          final sponsorBtn = find.ancestor(
-            of: find.text(app_locale.l10n.sponsor),
-            matching: find.byType(Btn),
-          );
-          expect(tester.getSize(sponsorBtn).height, lessThanOrEqualTo(36));
         }
 
         // Other apps show descriptions only, without raw host links.
@@ -151,23 +153,21 @@ void main() {
         expect(tester.takeException(), isNull);
       }
 
-      // On wide desktop (last iteration: 1120x900 en), Feedback and License
-      // sit to the right of Sponsor on the same row and the hero header above
-      // the media bar is horizontally centered.
+      // On wide desktop (last iteration: 1120x900 en), the frameless identity
+      // header is centered above the stacked action list (Check update ->
+      // Sponsor -> Feedback -> License).
+      final checkRect = tester.getRect(find.text(libL10n.checkUpdate));
       final sponsorRect = tester.getRect(find.text(l.sponsor));
       final feedbackRect = tester.getRect(find.text(libL10n.feedback));
       final licenseRect = tester.getRect(find.text(libL10n.license));
-      expect(feedbackRect.left, greaterThan(sponsorRect.right));
-      expect(licenseRect.left, greaterThan(feedbackRect.right));
-      expect((feedbackRect.center.dy - sponsorRect.center.dy).abs(), lessThan(4));
-      expect((licenseRect.center.dy - sponsorRect.center.dy).abs(), lessThan(4));
+      expect(sponsorRect.top, greaterThan(checkRect.bottom));
+      expect(feedbackRect.top, greaterThan(sponsorRect.bottom));
+      expect(licenseRect.top, greaterThan(feedbackRect.bottom));
 
-      final heroCenterDx = tester.getCenter(find.byType(CardX).first).dx;
-      final actionsCenterDx = (sponsorRect.left + licenseRect.right) / 2;
-      expect((actionsCenterDx - heroCenterDx).abs(), lessThan(16));
+      final cardCenterDx = tester.getCenter(find.byType(CardX).first).dx;
       final titleRect = tester.getRect(find.text(BuildData.name));
       final versionRect = tester.getRect(find.text('v${BuildData.build}'));
-      expect(((titleRect.left + versionRect.right) / 2 - heroCenterDx).abs(), lessThan(20));
+      expect(((titleRect.left + versionRect.right) / 2 - cardCenterDx).abs(), lessThan(20));
 
       // Both acknowledgement sections remain bounded without nested scrolling.
       expect(
@@ -207,6 +207,49 @@ void main() {
     await tester.tap(find.text('v${BuildData.build}'));
     await tester.pump();
     expect(copiedText, '${BuildData.name} v${BuildData.build}');
+  });
+
+  testWidgets('about page check update row triggers manual check and reflects checking state', (
+    tester,
+  ) async {
+    var checks = 0;
+    await pumpAbout(
+      tester,
+      size: const Size(390, 844),
+      onCheckUpdate: () => checks++,
+    );
+
+    expect(find.text(libL10n.checkUpdate), findsOneWidget);
+    await tester.tap(find.text(app_locale.l10n.checkNow));
+    await tester.pump();
+    expect(checks, 1);
+
+    AppUpdateIface.setCheckingForTest(true);
+    await tester.pump();
+    expect(find.text(app_locale.l10n.checkingUpdate), findsOneWidget);
+    expect(find.byType(SizedLoading), findsOneWidget);
+  });
+
+  testWidgets('about page action rows open sponsor, feedback, and license page', (
+    tester,
+  ) async {
+    final launched = <String>[];
+    await pumpAbout(
+      tester,
+      size: const Size(390, 844),
+      onLaunchUrl: launched.add,
+    );
+
+    await tester.tap(find.text(app_locale.l10n.sponsor));
+    await tester.pump();
+    await tester.tap(find.text(libL10n.feedback));
+    await tester.pump();
+    expect(launched, ['https://lollipopkit.com/donate', Urls.appHelp]);
+
+    await tester.tap(find.text(libL10n.license));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(LicensePage), findsOneWidget);
   });
 
   testWidgets('community bar buttons open X, Discord, and Telegram URLs', (

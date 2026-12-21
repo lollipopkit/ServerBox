@@ -7504,4 +7504,13 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String get termCtrlACTip =>
       'در صورت انتخاب متن، Ctrl+C کپی می‌کند (در غیر این صورت ^C می‌فرستد)؛ Ctrl+A همه را انتخاب می‌کند.';
+
+  @override
+  String get autoCheckUpdate => 'بررسی خودکار به‌روزرسانی‌ها';
+
+  @override
+  String get checkNow => 'بررسی';
+
+  @override
+  String get checkingUpdate => 'در حال بررسی…';
 }

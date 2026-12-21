@@ -31,7 +31,11 @@ extension AppSettingEntries on AppSettingsHost {
         SettingsRow(libL10n.language, () => const LocaleTile()),
         _buildCollapseUI(),
       ]),
-      SettingsGroup(libL10n.update, [_buildCheckUpdate(), _buildBeta()]),
+      SettingsGroup(libL10n.update, [
+        _buildCheckUpdate(),
+        _buildAutoCheckUpdate(),
+        _buildBeta(),
+      ]),
       // Everything about the machine the app happens to be on, which is why
       // every row in it is behind a platform test. It is also where the rows
       // that used to be behind a tile called "More" ended up: a group with a
@@ -119,6 +123,12 @@ extension AppSettingEntries on AppSettingsHost {
     // The version is on this row, so it is what somebody typing one is
     // looking for.
     keywords: 'v${BuildData.build}',
+  );
+
+  SettingsRow _buildAutoCheckUpdate() => SettingsRow(
+    l10n.autoCheckUpdate,
+    () => const AutoCheckUpdateTile(),
+    keywords: libL10n.checkUpdate,
   );
 
   SettingsRow _buildMotion() => SettingsRow(

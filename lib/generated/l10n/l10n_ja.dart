@@ -7173,4 +7173,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get termCtrlACTip => '選択中は Ctrl+C でコピー（未選択時は ^C を送信）、Ctrl+A で全選択します。';
+
+  @override
+  String get autoCheckUpdate => '自動アップデート確認';
+
+  @override
+  String get checkNow => '確認';
+
+  @override
+  String get checkingUpdate => '確認中…';
 }

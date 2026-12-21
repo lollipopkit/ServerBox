@@ -1986,6 +1986,40 @@ void main() {
     await settle(tester, 5);
     expect(Stores.setting.termCtrlAC.fetch(), isTrue);
   });
+
+  testWidgets('Application Update splits manual check and auto-check switch', (
+    tester,
+  ) async {
+    await pump(tester, width: 1200, height: 900);
+    await tester.tap(menuRow(libL10n.app));
+    await settle(tester, 15);
+
+    final checkTile = find.ancestor(
+      of: find.text(libL10n.checkUpdate),
+      matching: find.byType(ListTile),
+    );
+    expect(checkTile, findsOneWidget);
+    expect(
+      find.descendant(of: checkTile, matching: find.text(l10n.checkNow)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: checkTile, matching: find.byType(SwitchX)),
+      findsNothing,
+    );
+
+    final autoTile = find.ancestor(
+      of: find.text(l10n.autoCheckUpdate),
+      matching: find.byType(ListTile),
+    );
+    expect(autoTile, findsOneWidget);
+    final before = Stores.setting.autoCheckAppUpdate.fetch();
+    await tester.tap(
+      find.descendant(of: autoTile, matching: find.byType(SwitchX)),
+    );
+    await settle(tester, 5);
+    expect(Stores.setting.autoCheckAppUpdate.fetch(), !before);
+  });
 }
 
 final class _StaticPluginsNotifier extends PluginsNotifier {

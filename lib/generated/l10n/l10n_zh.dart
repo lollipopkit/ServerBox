@@ -7067,6 +7067,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get termCtrlACTip => '选中文本时 Ctrl+C 复制（无选区则发送 ^C），Ctrl+A 全选。';
+
+  @override
+  String get autoCheckUpdate => '自动检查更新';
+
+  @override
+  String get checkNow => '检查';
+
+  @override
+  String get checkingUpdate => '检查中…';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14137,4 +14146,13 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get termCtrlACTip => '選取文字時 Ctrl+C 複製（無選取則傳送 ^C），Ctrl+A 全選。';
+
+  @override
+  String get autoCheckUpdate => '自動檢查更新';
+
+  @override
+  String get checkNow => '檢查';
+
+  @override
+  String get checkingUpdate => '檢查中…';
 }

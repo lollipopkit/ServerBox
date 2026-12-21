@@ -7439,4 +7439,13 @@ class AppLocalizationsAz extends AppLocalizations {
   @override
   String get termCtrlACTip =>
       'Mətn seçildikdə Ctrl+C kopyalayır (əks halda ^C göndərir); Ctrl+A hamısını seçir.';
+
+  @override
+  String get autoCheckUpdate => 'Yeniləmələri avtomatik yoxla';
+
+  @override
+  String get checkNow => 'Yoxla';
+
+  @override
+  String get checkingUpdate => 'Yoxlanılır…';
 }

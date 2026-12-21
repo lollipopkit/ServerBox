@@ -255,36 +255,147 @@ final class _AppIconTileState extends State<AppIconTile> {
   }
 }
 
-/// The installed version against the newest, a tap to check now, and the
-/// switch for checking at launch.
+/// Shows the installed version against the newest release and triggers a
+/// manual update check.
 final class CheckUpdateTile extends StatelessWidget {
-  const CheckUpdateTile({super.key});
+  const CheckUpdateTile({super.key, this.onCheck});
 
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      leading: const Icon(Icons.update),
-      title: Text(libL10n.checkUpdate),
-      subtitle: ValBuilder(
-        listenable: AppUpdateIface.newestBuild,
-        builder: (val) {
-          final display = switch (val) {
-            null => libL10n.versionUnknownUpdate(BuildData.build),
-            _ when val > BuildData.build => libL10n.versionHasUpdate(val),
-            _ => libL10n.versionUpdated(BuildData.build),
-          };
-          return Text(display, style: UIs.textGrey);
-        },
-      ),
-      onTap: () => Fns.throttle(
-        () => AppUpdateIface.doUpdate(
+  static final _listenable = Listenable.merge([
+    AppUpdateIface.newestBuild,
+    AppUpdateIface.checking,
+  ]);
+
+  /// Optional override for the update check callback (defaults to
+  /// [AppUpdateIface.doUpdate] with `manual: true`).
+  final VoidCallback? onCheck;
+
+  void _trigger(BuildContext context) {
+    if (AppUpdateIface.checking.value) return;
+    if (onCheck case final fn?) {
+      fn();
+      return;
+    }
+    Fns.throttle(
+      () => unawaited(
+        AppUpdateIface.doUpdate(
           context: context,
           build: BuildData.build,
           githubReleasesUrl: Urls.githubReleasesApi,
           storeUrl: Urls.appStore,
           force: BuildMode.isDebug,
+          manual: true,
         ),
       ),
+      id: 'check_update',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final textScale = (MediaQuery.textScalerOf(context).scale(14.0) / 14.0)
+        .clamp(1.0, 2.5);
+    return ListenableBuilder(
+      listenable: _listenable,
+      builder: (context, _) {
+        final checking = AppUpdateIface.checking.value;
+        final newest = AppUpdateIface.newestBuild.value;
+        final hasUpdate = !checking && newest != null && newest > BuildData.build;
+
+        final String subtitleText;
+        if (checking) {
+          subtitleText = l10n.checkingUpdate;
+        } else if (newest == null) {
+          subtitleText = libL10n.versionUnknownUpdate(BuildData.build);
+        } else if (newest > BuildData.build) {
+          subtitleText = libL10n.versionHasUpdate(newest);
+        } else {
+          subtitleText = libL10n.versionUpdated(BuildData.build);
+        }
+
+        final subtitleStyle = hasUpdate
+            ? TextStyle(color: scheme.primary, fontWeight: FontWeight.w500)
+            : UIs.textGrey;
+
+        Widget buildStatusControl({double? maxWidth}) {
+          if (checking) {
+            return SizedLoading(
+              18,
+              padding: 0,
+              builder: SizedLoading.circularBuilder,
+            );
+          }
+          final pill = DecoratedBox(
+            decoration: BoxDecoration(
+              color: hasUpdate
+                  ? scheme.primary
+                  : scheme.primary.withValues(alpha: isDark ? 0.14 : 0.10),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+              child: Text(
+                hasUpdate ? libL10n.update : l10n.checkNow,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: hasUpdate ? FontWeight.w600 : FontWeight.w500,
+                  color: hasUpdate ? scheme.onPrimary : scheme.primary,
+                ),
+              ),
+            ),
+          );
+          if (maxWidth == null) return pill;
+          return ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            child: pill,
+          );
+        }
+
+        return LayoutBuilder(
+          builder: (context, cons) {
+            final compact = cons.maxWidth / textScale < 280;
+            return ListTile(
+              leading: Icon(
+                Icons.update,
+                color: hasUpdate ? scheme.primary : null,
+              ),
+              title: Text(libL10n.checkUpdate),
+              subtitle: compact
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(subtitleText, style: subtitleStyle),
+                        const SizedBox(height: 6),
+                        buildStatusControl(),
+                      ],
+                    )
+                  : Text(subtitleText, style: subtitleStyle),
+              trailing: compact
+                  ? null
+                  : buildStatusControl(maxWidth: cons.maxWidth * 0.4),
+              onTap: checking ? null : () => _trigger(context),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+/// Toggle for automatic update checks on app launch.
+final class AutoCheckUpdateTile extends StatelessWidget {
+  const AutoCheckUpdateTile({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: const Icon(Icons.schedule_outlined),
+      title: Text(l10n.autoCheckUpdate),
       trailing: StoreSwitch(prop: Stores.setting.autoCheckAppUpdate),
     );
   }

@@ -7175,4 +7175,13 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String get termCtrlACTip =>
       '텍스트 선택 시 Ctrl+C로 복사(미선택 시 ^C 전송), Ctrl+A로 모두 선택합니다.';
+
+  @override
+  String get autoCheckUpdate => '자동 업데이트 확인';
+
+  @override
+  String get checkNow => '확인';
+
+  @override
+  String get checkingUpdate => '확인 중…';
 }
