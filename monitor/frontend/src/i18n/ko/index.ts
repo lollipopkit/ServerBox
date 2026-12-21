@@ -1928,6 +1928,8 @@ const ko = {
 	monitorBackupKeyPqHint: '키 {id} · ML-KEM-768 + X25519',
 	monitorBackupKeyUpgrade: '키 업그레이드',
 	monitorBackupKeyPqCompat: '오프라인 복호화에는 age ≥ 1.3.0이 필요하며 구버전 Monitor는 새 백업을 읽을 수 없습니다.',
+	monitorBackupKeyBadgeLegacy: 'X25519',
+	monitorBackupKeyBadgePq: 'PQ',
 	monitorBackupKeyMissing: '암호 문구 없음',
 	monitorBackupKeyMissingHint: '설정하면 백업을 시작합니다.',
 	monitorBackupKeyChange: '암호 문구 변경',

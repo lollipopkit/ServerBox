@@ -295,9 +295,9 @@
         >
           <div class="flex shrink-0 flex-wrap items-center justify-end gap-[7px]">
             {#if keyLegacy}
-              <Badge tone="warning">X25519</Badge>
+              <Badge tone="warning">{$LL.monitorBackupKeyBadgeLegacy()}</Badge>
             {:else if keyPq}
-              <Badge tone="success">PQ</Badge>
+              <Badge tone="success">{$LL.monitorBackupKeyBadgePq()}</Badge>
             {/if}
             <Button size="sm" variant={keyPq ? 'secondary' : 'primary'} onclick={() => (keyOpen = true)}>
               {!view.key_id ? $LL.monitorBackupKeySetAction() : keyLegacy ? $LL.monitorBackupKeyUpgrade() : $LL.monitorBackupKeyChange()}

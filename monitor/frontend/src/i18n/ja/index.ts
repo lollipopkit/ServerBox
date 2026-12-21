@@ -1928,6 +1928,8 @@ const ja = {
 	monitorBackupKeyPqHint: '鍵 {id} · ML-KEM-768 + X25519',
 	monitorBackupKeyUpgrade: '鍵をアップグレード',
 	monitorBackupKeyPqCompat: 'オフライン復号には age ≥ 1.3.0 が必要です。旧版の Monitor は新しいバックアップを読めません。',
+	monitorBackupKeyBadgeLegacy: 'X25519',
+	monitorBackupKeyBadgePq: 'PQ',
 	monitorBackupKeyMissing: 'パスフレーズなし',
 	monitorBackupKeyMissingHint: '設定するとバックアップを始めます。',
 	monitorBackupKeyChange: 'パスフレーズを変更',

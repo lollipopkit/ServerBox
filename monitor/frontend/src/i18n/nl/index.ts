@@ -1928,6 +1928,8 @@ const nl = {
 	monitorBackupKeyPqHint: 'Sleutel {id} · ML-KEM-768 + X25519',
 	monitorBackupKeyUpgrade: 'Sleutel upgraden',
 	monitorBackupKeyPqCompat: 'Offline ontsleutelen vereist age ≥ 1.3.0; oudere monitors kunnen nieuwe back-ups niet lezen.',
+	monitorBackupKeyBadgeLegacy: 'X25519',
+	monitorBackupKeyBadgePq: 'PQ',
 	monitorBackupKeyMissing: 'Geen wachtwoordzin',
 	monitorBackupKeyMissingHint: 'Stel er een in om te beginnen met back-uppen.',
 	monitorBackupKeyChange: 'Wachtwoordzin wijzigen',

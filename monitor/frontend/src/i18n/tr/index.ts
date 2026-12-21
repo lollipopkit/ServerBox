@@ -1928,6 +1928,8 @@ const tr = {
 	monitorBackupKeyPqHint: 'Anahtar {id} · ML-KEM-768 + X25519',
 	monitorBackupKeyUpgrade: 'Anahtarı yükselt',
 	monitorBackupKeyPqCompat: 'Çevrimdışı şifre çözme için age ≥ 1.3.0 gerekir; eski Monitor sürümleri yeni yedekleri okuyamaz.',
+	monitorBackupKeyBadgeLegacy: 'X25519',
+	monitorBackupKeyBadgePq: 'PQ',
 	monitorBackupKeyMissing: 'Parola cümlesi yok',
 	monitorBackupKeyMissingHint: 'Yedeklemeye başlamak için bir tane ayarlayın.',
 	monitorBackupKeyChange: 'Parola cümlesini değiştir',

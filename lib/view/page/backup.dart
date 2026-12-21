@@ -263,11 +263,8 @@ final class _BackupPageState extends ConsumerState<BackupPage>
   }
 
   /// A new key and a new backup password together: a device that still knows
-  /// the password reads the new key from LK Cloud.
-  Future<void> _onTapRotateSyncKey(
-    BuildContext context,
-    SyncDestination dest,
-  ) async {
+  /// the password reads the new key from the sync remote.
+  Future<void> _onTapRotateSyncKey(SyncDestination dest) async {
     if (lkcLoading.value || remoteLoading.value || _syncing.value) return;
     final isLegacy =
         dest.remoteId != null &&
@@ -278,7 +275,7 @@ final class _BackupPageState extends ConsumerState<BackupPage>
       child: Text(l10n.syncKeyPqCompatTip, style: UIs.textGrey),
       actions: Btnx.cancelRedOk,
     );
-    if (ok != true || !context.mounted) return;
+    if (ok != true || !mounted) return;
     Future<void> recoverIfPasswordChanged(String? beforePwd) async {
       final afterPwd = await SecureStoreProps.bakPwd.read();
       if (afterPwd != beforePwd) {
@@ -306,8 +303,7 @@ final class _BackupPageState extends ConsumerState<BackupPage>
           return;
         }
         final beforePwd = await SecureStoreProps.bakPwd.read();
-        if (!context.mounted ||
-            !await _onTapSetBakPwd(context, resync: false)) {
+        if (!mounted || !await _onTapSetBakPwd(context, resync: false)) {
           return;
         }
         try {
@@ -345,7 +341,7 @@ final class _BackupPageState extends ConsumerState<BackupPage>
       return;
     }
     final beforePwd = await SecureStoreProps.bakPwd.read();
-    if (!context.mounted || !await _onTapSetBakPwd(context, resync: false)) {
+    if (!mounted || !await _onTapSetBakPwd(context, resync: false)) {
       return;
     }
     if (mounted) remoteLoading.value = true;

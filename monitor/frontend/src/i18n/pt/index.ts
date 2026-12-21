@@ -1928,6 +1928,8 @@ const pt = {
 	monitorBackupKeyPqHint: 'Chave {id} · ML-KEM-768 + X25519',
 	monitorBackupKeyUpgrade: 'Atualizar chave',
 	monitorBackupKeyPqCompat: 'A decifragem offline requer age ≥ 1.3.0; monitores antigos não leem novas cópias.',
+	monitorBackupKeyBadgeLegacy: 'X25519',
+	monitorBackupKeyBadgePq: 'PQ',
 	monitorBackupKeyMissing: 'Sem frase secreta',
 	monitorBackupKeyMissingHint: 'Defina uma para começar a copiar.',
 	monitorBackupKeyChange: 'Alterar frase secreta',

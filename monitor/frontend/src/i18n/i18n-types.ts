@@ -7993,6 +7993,14 @@ type RootTranslation = {
 	 */
 	monitorBackupKeyPqCompat: string
 	/**
+	 * X​2​5​5​1​9
+	 */
+	monitorBackupKeyBadgeLegacy: string
+	/**
+	 * P​Q
+	 */
+	monitorBackupKeyBadgePq: string
+	/**
 	 * N​o​ ​p​a​s​s​p​h​r​a​s​e
 	 */
 	monitorBackupKeyMissing: string
@@ -16097,6 +16105,14 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Offline decrypt requires age ≥ 1.3.0; older monitors cannot read new backups.
 	 */
 	monitorBackupKeyPqCompat: () => LocalizedString
+	/**
+	 * X25519
+	 */
+	monitorBackupKeyBadgeLegacy: () => LocalizedString
+	/**
+	 * PQ
+	 */
+	monitorBackupKeyBadgePq: () => LocalizedString
 	/**
 	 * No passphrase
 	 */

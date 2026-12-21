@@ -73,7 +73,7 @@ describe('monitor backup', () => {
     render(MonitorBackupSection)
     expect(await screen.findByDisplayValue('https://dav.example.com/box/')).toBeInTheDocument()
     expect(screen.getByText(ll.monitorBackupKeyPqHint({ id: '0a1b2c3d' }))).toBeInTheDocument()
-    expect(screen.getByText('PQ')).toBeInTheDocument()
+    expect(screen.getByText(ll.monitorBackupKeyBadgePq())).toBeInTheDocument()
     expect(screen.getByText(ll.monitorBackupErrUnauthorized())).toBeInTheDocument()
     expect((await screen.findAllByText(/ · 0a1b2c3d$/)).length).toBe(1)
     expect(screen.getByText(ll.monitorBackupOtherServer())).toBeInTheDocument()
@@ -83,7 +83,7 @@ describe('monitor backup', () => {
     mocked.getMonitorBackup.mockResolvedValue({ ...view, key_post_quantum: false })
     render(MonitorBackupSection)
     expect(await screen.findByText(ll.monitorBackupKeyLegacyHint({ id: '0a1b2c3d' }))).toBeInTheDocument()
-    expect(screen.getByText('X25519')).toBeInTheDocument()
+    expect(screen.getByText(ll.monitorBackupKeyBadgeLegacy())).toBeInTheDocument()
     await fireEvent.click(screen.getByRole('button', { name: ll.monitorBackupKeyUpgrade() }))
     expect(screen.getByText(ll.monitorBackupKeyPqCompat())).toBeInTheDocument()
   })
@@ -92,8 +92,8 @@ describe('monitor backup', () => {
     mocked.getMonitorBackup.mockResolvedValue({ ...view, key_post_quantum: null })
     render(MonitorBackupSection)
     expect(await screen.findByText(ll.monitorBackupKeySetHint({ id: '0a1b2c3d' }))).toBeInTheDocument()
-    expect(screen.queryByText('X25519')).not.toBeInTheDocument()
-    expect(screen.queryByText('PQ')).not.toBeInTheDocument()
+    expect(screen.queryByText(ll.monitorBackupKeyBadgeLegacy())).not.toBeInTheDocument()
+    expect(screen.queryByText(ll.monitorBackupKeyBadgePq())).not.toBeInTheDocument()
   })
 
   it('saves with the password and keeps the saved WebDAV password unsent', async () => {

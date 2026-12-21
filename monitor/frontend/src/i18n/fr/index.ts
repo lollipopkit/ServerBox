@@ -1928,6 +1928,8 @@ const fr = {
 	monitorBackupKeyPqHint: 'Clé {id} · ML-KEM-768 + X25519',
 	monitorBackupKeyUpgrade: 'Mettre à niveau la clé',
 	monitorBackupKeyPqCompat: 'Le déchiffrement hors ligne nécessite age ≥ 1.3.0 ; les anciens moniteurs ne lisent pas les nouvelles sauvegardes.',
+	monitorBackupKeyBadgeLegacy: 'X25519',
+	monitorBackupKeyBadgePq: 'PQ',
 	monitorBackupKeyMissing: 'Aucune phrase secrète',
 	monitorBackupKeyMissingHint: 'Définissez-en une pour commencer à sauvegarder.',
 	monitorBackupKeyChange: 'Changer la phrase secrète',

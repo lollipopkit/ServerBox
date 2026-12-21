@@ -325,7 +325,7 @@ extension _SyncWidgets on _BackupPageState {
               ? Text('ML-KEM-768 + X25519', style: UIs.textGrey)
               : null,
           trailing: const Icon(Icons.keyboard_arrow_right),
-          onTap: busy ? null : () => _onTapRotateSyncKey(context, dest),
+          onTap: busy ? null : () => _onTapRotateSyncKey(dest),
         );
       },
     );

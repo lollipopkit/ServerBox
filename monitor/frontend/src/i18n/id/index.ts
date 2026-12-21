@@ -1928,6 +1928,8 @@ const id = {
 	monitorBackupKeyPqHint: 'Kunci {id} · ML-KEM-768 + X25519',
 	monitorBackupKeyUpgrade: 'Tingkatkan kunci',
 	monitorBackupKeyPqCompat: 'Dekripsi luring memerlukan age ≥ 1.3.0; monitor lama tidak dapat membaca cadangan baru.',
+	monitorBackupKeyBadgeLegacy: 'X25519',
+	monitorBackupKeyBadgePq: 'PQ',
 	monitorBackupKeyMissing: 'Belum ada frasa sandi',
 	monitorBackupKeyMissingHint: 'Atur satu untuk mulai mencadangkan.',
 	monitorBackupKeyChange: 'Ubah frasa sandi',

@@ -1928,6 +1928,8 @@ const zh_TW = {
 	monitorBackupKeyPqHint: '金鑰 {id} · ML-KEM-768 + X25519',
 	monitorBackupKeyUpgrade: '升級金鑰',
 	monitorBackupKeyPqCompat: '離線解密需 age ≥ 1.3.0，舊版 Monitor 無法讀取新備份。',
+	monitorBackupKeyBadgeLegacy: 'X25519',
+	monitorBackupKeyBadgePq: 'PQ',
 	monitorBackupKeyMissing: '未設定密語',
 	monitorBackupKeyMissingHint: '設定後開始備份。',
 	monitorBackupKeyChange: '變更密語',

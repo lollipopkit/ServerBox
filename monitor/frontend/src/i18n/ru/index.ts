@@ -1928,6 +1928,8 @@ const ru = {
 	monitorBackupKeyPqHint: 'Ключ {id} · ML-KEM-768 + X25519',
 	monitorBackupKeyUpgrade: 'Обновить ключ',
 	monitorBackupKeyPqCompat: 'Для офлайн-расшифровки нужен age ≥ 1.3.0; старые Monitor не читают новые копии.',
+	monitorBackupKeyBadgeLegacy: 'X25519',
+	monitorBackupKeyBadgePq: 'PQ',
 	monitorBackupKeyMissing: 'Парольная фраза не задана',
 	monitorBackupKeyMissingHint: 'Задайте её, чтобы начать копирование.',
 	monitorBackupKeyChange: 'Изменить парольную фразу',

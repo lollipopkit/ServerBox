@@ -1927,6 +1927,8 @@ const zh_CN = {
 	monitorBackupKeyPqHint: '密钥 {id} · ML-KEM-768 + X25519',
 	monitorBackupKeyUpgrade: '升级密钥',
 	monitorBackupKeyPqCompat: '离线解密需 age ≥ 1.3.0，旧版 Monitor 无法读取新备份。',
+	monitorBackupKeyBadgeLegacy: 'X25519',
+	monitorBackupKeyBadgePq: 'PQ',
 	monitorBackupKeyMissing: '未设置口令',
 	monitorBackupKeyMissingHint: '设置后开始备份。',
 	monitorBackupKeyChange: '更改口令',

@@ -1927,6 +1927,8 @@ const en = {
 	monitorBackupKeyPqHint: 'Key {id} · ML-KEM-768 + X25519',
 	monitorBackupKeyUpgrade: 'Upgrade key',
 	monitorBackupKeyPqCompat: 'Offline decrypt requires age ≥ 1.3.0; older monitors cannot read new backups.',
+	monitorBackupKeyBadgeLegacy: 'X25519',
+	monitorBackupKeyBadgePq: 'PQ',
 	monitorBackupKeyMissing: 'No passphrase',
 	monitorBackupKeyMissingHint: 'Set one to start backing up.',
 	monitorBackupKeyChange: 'Change passphrase',
