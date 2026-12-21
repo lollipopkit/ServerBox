@@ -1901,6 +1901,7 @@
   "pluginPermNotifications": "通知を送信",
   "pluginPermBackground": "バックグラウンドタスクとスケジュールを実行",
   "pluginPermProviders": "AI モデルプロバイダーとそのキーにアクセス",
+  "pluginPermExecArgv": "シェルを介さずに許可リストのコマンドを直接実行",
   "resolved": "解決済み",
   "termTitleFormat": "ターミナルタイトル形式",
   "termTitleFormatVars": "変数",

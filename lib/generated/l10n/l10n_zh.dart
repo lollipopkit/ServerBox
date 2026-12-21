@@ -6443,6 +6443,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pluginPermProviders => '访问 AI 模型提供商及其密钥';
 
   @override
+  String get pluginPermExecArgv => '在不经 shell 的情况下直接运行白名单命令';
+
+  @override
   String get resolved => '已解决';
 
   @override
@@ -13410,6 +13413,9 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get pluginPermProviders => '存取 AI 模型供應商及其金鑰';
+
+  @override
+  String get pluginPermExecArgv => '在不經 shell 的情況下直接執行白名單命令';
 
   @override
   String get resolved => '已解決';

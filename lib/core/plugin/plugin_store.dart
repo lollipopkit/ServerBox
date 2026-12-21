@@ -49,27 +49,56 @@ final class _StoredValue {
   final Uint8List value;
   final int updatedAtMs;
   final int? expiresAtMs;
+  final int? deletedAtMs;
 
   const _StoredValue({
     required this.value,
     required this.updatedAtMs,
     this.expiresAtMs,
-  });
+  }) : deletedAtMs = null;
 
-  bool isExpired(int nowMs) => expiresAtMs != null && expiresAtMs! <= nowMs;
+  _StoredValue.tombstone(int atMs)
+    : value = Uint8List(0),
+      updatedAtMs = atMs,
+      expiresAtMs = null,
+      deletedAtMs = atMs;
 
-  Map<String, Object?> toJson() => {
-    'v': base64Encode(value),
-    'u': updatedAtMs,
-    if (expiresAtMs != null) 'e': expiresAtMs,
-  };
+  bool get isTombstone => deletedAtMs != null;
+
+  bool isExpired(int nowMs) =>
+      !isTombstone && expiresAtMs != null && expiresAtMs! <= nowMs;
+
+  bool isExpiredTombstone(int nowMs, int maxAgeMs) =>
+      isTombstone && nowMs - deletedAtMs! > maxAgeMs;
+
+  Map<String, Object?> toJson() => isTombstone
+      ? {'t': deletedAtMs}
+      : {
+          'v': base64Encode(value),
+          'u': updatedAtMs,
+          if (expiresAtMs != null) 'e': expiresAtMs,
+        };
 
   static _StoredValue? fromJson(Object? raw) {
     if (raw is! Map<String, Object?>) return null;
+    if (raw.containsKey('t') && !raw.containsKey('v')) {
+      final deleted = raw['t'];
+      if (deleted is! int ||
+          deleted < 0 ||
+          deleted >= PluginStore._maxInt64) {
+        return null;
+      }
+      return _StoredValue.tombstone(deleted);
+    }
     final encoded = raw['v'];
     final updated = raw['u'];
     final expires = raw['e'];
-    if (encoded is! String || updated is! int || updated < 0) return null;
+    if (encoded is! String ||
+        updated is! int ||
+        updated < 0 ||
+        updated >= PluginStore._maxInt64) {
+      return null;
+    }
     if (expires != null && (expires is! int || expires < 0)) return null;
     try {
       return _StoredValue(
@@ -140,6 +169,9 @@ final class PluginStore {
   static const defaultReadTimeout = Duration(seconds: 2);
   static const defaultWriteTimeout = Duration(seconds: 2);
   static const defaultMaxCachedSlots = 32;
+  static const maxTombstoneAgeMs = 90 * 24 * 60 * 60 * 1000;
+  static const maxTombstonesPerSlot = 1024;
+  static const maxFutureClockSkewMs = 24 * 60 * 60 * 1000;
   static const _isolateEncodeThresholdBytes = 32 * 1024;
 
   final Directory root;
@@ -403,18 +435,72 @@ final class PluginStore {
     return buckets;
   }
 
+  static Map<String, Map<String, _StoredValue>> _cloneBuckets(
+    Map<String, Map<String, _StoredValue>> buckets,
+  ) => {
+    for (final e in buckets.entries)
+      e.key: Map<String, _StoredValue>.from(e.value),
+  };
+
+  static int _nextTimestamp(int? prevUpdatedAtMs, int nowMs) {
+    final safeNow = nowMs < 0 ? 0 : nowMs;
+    final clampedNow = safeNow >= _maxInt64 ? _maxInt64 - 1 : safeNow;
+    if (prevUpdatedAtMs != null && prevUpdatedAtMs >= clampedNow) {
+      return prevUpdatedAtMs >= _maxInt64 - 1
+          ? _maxInt64 - 1
+          : prevUpdatedAtMs + 1;
+    }
+    return clampedNow;
+  }
+
+  static int _dropOldestTombstones(
+    Map<String, Map<String, _StoredValue>> buckets, {
+    int? maxKeep,
+    int dropCount = 0,
+  }) {
+    final tombstones = <(String, String, int)>[];
+    for (final entry in buckets.entries) {
+      for (final kv in entry.value.entries) {
+        if (kv.value.isTombstone) {
+          tombstones.add((entry.key, kv.key, kv.value.deletedAtMs!));
+        }
+      }
+    }
+    final targetDrop = maxKeep != null
+        ? tombstones.length - maxKeep
+        : dropCount;
+    if (targetDrop <= 0 || tombstones.isEmpty) return 0;
+    tombstones.sort((a, b) => a.$3.compareTo(b.$3));
+    final actualDrop = targetDrop < tombstones.length
+        ? targetDrop
+        : tombstones.length;
+    for (var i = 0; i < actualDrop; i++) {
+      final (b, k, _) = tombstones[i];
+      final bm = buckets[b];
+      if (bm == null) continue;
+      bm.remove(k);
+      if (bm.isEmpty) buckets.remove(b);
+    }
+    return actualDrop;
+  }
+
   static void _purgeExpired(
     Map<String, Map<String, _StoredValue>> buckets,
     int nowMs,
   ) {
     final emptyBuckets = <String>[];
     for (final entry in buckets.entries) {
-      entry.value.removeWhere((_, v) => v.isExpired(nowMs));
+      entry.value.removeWhere(
+        (_, v) =>
+            v.isExpired(nowMs) ||
+            v.isExpiredTombstone(nowMs, maxTombstoneAgeMs),
+      );
       if (entry.value.isEmpty) emptyBuckets.add(entry.key);
     }
     for (final b in emptyBuckets) {
       buckets.remove(b);
     }
+    _dropOldestTombstones(buckets, maxKeep: maxTombstonesPerSlot);
   }
 
   static Uint8List _encodeBuckets(
@@ -449,7 +535,7 @@ final class PluginStore {
     for (final bEntry in buckets.entries) {
       final bLen = utf8.encode(bEntry.key).length;
       for (final kEntry in bEntry.value.entries) {
-        if (kEntry.value.isExpired(nowMs)) continue;
+        if (kEntry.value.isTombstone || kEntry.value.isExpired(nowMs)) continue;
         total += bLen + utf8.encode(kEntry.key).length + kEntry.value.value.length;
       }
     }
@@ -497,6 +583,34 @@ final class PluginStore {
     }
   }
 
+  Future<void> _saveCompactingTombstones(
+    String pluginId,
+    String? scopeHash,
+    Map<String, Map<String, _StoredValue>> buckets, {
+    int? logicalBytes,
+    DateTime? deadline,
+    Duration? timeout,
+  }) async {
+    var batch = 16;
+    while (true) {
+      try {
+        await _save(
+          pluginId,
+          scopeHash,
+          buckets,
+          logicalBytes: logicalBytes,
+          deadline: deadline,
+          timeout: timeout,
+        );
+        return;
+      } on PluginStorageFullException {
+        final dropped = _dropOldestTombstones(buckets, dropCount: batch);
+        if (dropped == 0) rethrow;
+        if (batch < maxTombstonesPerSlot) batch *= 2;
+      }
+    }
+  }
+
   Future<Uint8List?> get(
     String pluginId,
     String bucket,
@@ -522,7 +636,9 @@ final class PluginStore {
       (_) async {
         final buckets = await _load(pluginId, scopeHash);
         final entry = buckets[bucket]?[key];
-        if (entry == null || entry.isExpired(_nowMs())) return null;
+        if (entry == null || entry.isTombstone || entry.isExpired(_nowMs())) {
+          return null;
+        }
         return Uint8List.fromList(entry.value);
       },
       timeout: readTimeout,
@@ -563,13 +679,18 @@ final class PluginStore {
       (deadline) async {
         final nowMs = _nowMs();
         final buckets = await _load(pluginId, scopeHash);
-        _purgeExpired(buckets, nowMs);
+        final nextBuckets = _cloneBuckets(buckets);
+        final prevUpdatedAtMs = nextBuckets[bucket]?[key]?.updatedAtMs;
+        _purgeExpired(nextBuckets, nowMs);
 
-        final currentUsed = _logicalUsedBytes(buckets, nowMs);
-        final existing = buckets[bucket]?[key];
-        final existingBytes = existing == null
+        final currentUsed = _logicalUsedBytes(nextBuckets, nowMs);
+        final existing = nextBuckets[bucket]?[key];
+        final liveExisting = existing != null && !existing.isTombstone
+            ? existing
+            : null;
+        final existingBytes = liveExisting == null
             ? 0
-            : _entryBytes(bucket, key, existing.value);
+            : _entryBytes(bucket, key, liveExisting.value);
         final incomingBytes = _entryBytes(bucket, key, copy);
         final projected = currentUsed - existingBytes + incomingBytes;
         if (projected > maxStoreBytes) {
@@ -581,35 +702,28 @@ final class PluginStore {
           final ttlMs = ttlSecs * 1000;
           expiresAtMs = ttlMs > _maxInt64 - nowMs ? _maxInt64 : nowMs + ttlMs;
         }
-        final bucketMap = buckets.putIfAbsent(bucket, () => {});
+        final updatedAtMs = _nextTimestamp(prevUpdatedAtMs, nowMs);
+        final bucketMap = nextBuckets.putIfAbsent(bucket, () => {});
         bucketMap[key] = _StoredValue(
           value: copy,
-          updatedAtMs: nowMs,
+          updatedAtMs: updatedAtMs,
           expiresAtMs: expiresAtMs,
         );
         final valueChanged =
-            existing == null ||
-            existing.expiresAtMs != expiresAtMs ||
-            !_bytesEqual(existing.value, copy);
-        try {
-          await _save(
-            pluginId,
-            scopeHash,
-            buckets,
-            logicalBytes: projected,
-            deadline: deadline,
-            timeout: writeTimeout,
-          );
-        } catch (_) {
-          if (existing != null) {
-            bucketMap[key] = existing;
-          } else {
-            bucketMap.remove(key);
-            if (bucketMap.isEmpty) buckets.remove(bucket);
-          }
-          rethrow;
-        }
-        final clearedNonTtl = existing != null && existing.expiresAtMs == null;
+            liveExisting == null ||
+            liveExisting.expiresAtMs != expiresAtMs ||
+            !_bytesEqual(liveExisting.value, copy);
+        await _saveCompactingTombstones(
+          pluginId,
+          scopeHash,
+          nextBuckets,
+          logicalBytes: projected,
+          deadline: deadline,
+          timeout: writeTimeout,
+        );
+        _putCache(slot, nextBuckets);
+        final clearedNonTtl =
+            liveExisting != null && liveExisting.expiresAtMs == null;
         if (valueChanged &&
             (ttlSecs == null || clearedNonTtl) &&
             !isSensitiveKey(bucket, key)) {
@@ -643,24 +757,32 @@ final class PluginStore {
       pluginId,
       slot,
       (deadline) async {
+        final nowMs = _nowMs();
         final buckets = await _load(pluginId, scopeHash);
-        final bucketMap = buckets[bucket];
-        if (bucketMap == null || !bucketMap.containsKey(key)) return;
-        final prev = bucketMap.remove(key)!;
-        if (bucketMap.isEmpty) buckets.remove(bucket);
-        try {
-          await _save(
-            pluginId,
-            scopeHash,
-            buckets,
-            deadline: deadline,
-            timeout: writeTimeout,
-          );
-        } catch (_) {
-          buckets.putIfAbsent(bucket, () => {})[key] = prev;
-          rethrow;
+        final prev = buckets[bucket]?[key];
+        if (prev == null || prev.isTombstone) return;
+        final nextBuckets = _cloneBuckets(buckets);
+        final bucketMap = nextBuckets[bucket]!;
+        final sensitive = isSensitiveKey(bucket, key);
+        final shouldTombstone =
+            !sensitive && !prev.isExpired(nowMs) && prev.expiresAtMs == null;
+        if (!shouldTombstone) {
+          bucketMap.remove(key);
+          if (bucketMap.isEmpty) nextBuckets.remove(bucket);
+        } else {
+          final deletedAtMs = _nextTimestamp(prev.updatedAtMs, nowMs);
+          bucketMap[key] = _StoredValue.tombstone(deletedAtMs);
         }
-        if (!isSensitiveKey(bucket, key)) {
+        _purgeExpired(nextBuckets, nowMs);
+        await _saveCompactingTombstones(
+          pluginId,
+          scopeHash,
+          nextBuckets,
+          deadline: deadline,
+          timeout: writeTimeout,
+        );
+        _putCache(slot, nextBuckets);
+        if (shouldTombstone) {
           onNonSensitiveChanged?.call();
         }
       },
@@ -689,25 +811,49 @@ final class PluginStore {
       pluginId,
       slot,
       (deadline) async {
+        final nowMs = _nowMs();
         final buckets = await _load(pluginId, scopeHash);
-        final prev = buckets.remove(bucket);
-        if (prev == null || prev.isEmpty) return 0;
-        try {
-          await _save(
-            pluginId,
-            scopeHash,
-            buckets,
-            deadline: deadline,
-            timeout: writeTimeout,
-          );
-        } catch (_) {
-          buckets[bucket] = prev;
-          rethrow;
+        final prev = buckets[bucket];
+        if (prev == null) return 0;
+        final liveCount = prev.values
+            .where((v) => !v.isTombstone && !v.isExpired(nowMs))
+            .length;
+        if (liveCount == 0) return 0;
+        final nextBuckets = _cloneBuckets(buckets);
+        var hadNonSensitive = false;
+        final nextBucket = <String, _StoredValue>{};
+        for (final entry in prev.entries) {
+          if (entry.value.isTombstone) {
+            nextBucket[entry.key] = entry.value;
+            continue;
+          }
+          if (isSensitiveKey(bucket, entry.key) ||
+              entry.value.isExpired(nowMs) ||
+              entry.value.expiresAtMs != null) {
+            continue;
+          }
+          hadNonSensitive = true;
+          final deletedAtMs = _nextTimestamp(entry.value.updatedAtMs, nowMs);
+          nextBucket[entry.key] = _StoredValue.tombstone(deletedAtMs);
         }
-        if (prev.keys.any((k) => !isSensitiveKey(bucket, k))) {
+        if (nextBucket.isEmpty) {
+          nextBuckets.remove(bucket);
+        } else {
+          nextBuckets[bucket] = nextBucket;
+        }
+        _purgeExpired(nextBuckets, nowMs);
+        await _saveCompactingTombstones(
+          pluginId,
+          scopeHash,
+          nextBuckets,
+          deadline: deadline,
+          timeout: writeTimeout,
+        );
+        _putCache(slot, nextBuckets);
+        if (hadNonSensitive) {
           onNonSensitiveChanged?.call();
         }
-        return prev.length;
+        return liveCount;
       },
       timeout: writeTimeout,
     );
@@ -747,7 +893,7 @@ final class PluginStore {
         final keys = bucketMap.keys.where((k) {
           if (prefix != null && !k.startsWith(prefix)) return false;
           final v = bucketMap[k];
-          return v != null && !v.isExpired(nowMs);
+          return v != null && !v.isTombstone && !v.isExpired(nowMs);
         }).toList()..sort();
 
         final result = <PluginStoreEntryData>[];
@@ -869,13 +1015,19 @@ final class PluginStore {
           for (final bEntry in buckets.entries) {
             final bucketOut = <String, Object?>{};
             for (final kEntry in bEntry.value.entries) {
-              if (kEntry.value.isExpired(nowMs)) continue;
+              if (kEntry.value.isExpired(nowMs) ||
+                  kEntry.value.isExpiredTombstone(nowMs, maxTombstoneAgeMs)) {
+                continue;
+              }
               if (isSensitiveKey(bEntry.key, kEntry.key)) continue;
               final encoded = kEntry.value.toJson();
+              final valLen = encoded['v'] is String
+                  ? (encoded['v']! as String).length
+                  : 16;
               final approx =
                   utf8.encode(bEntry.key).length +
                   utf8.encode(kEntry.key).length +
-                  (encoded['v'] as String).length +
+                  valLen +
                   64;
               if (used + approx > budget || totalBytes + used + approx > maxTotalBytes) {
                 continue;
@@ -979,6 +1131,9 @@ final class PluginStore {
           final buckets = await _load(pluginId, scopeHash);
           final updates = <(String, String, _StoredValue)>[];
           final maxExpiresAt = nowMs + maxTtlSecs * 1000;
+          final maxTimestampAt = nowMs > _maxInt64 - maxFutureClockSkewMs
+              ? _maxInt64 - 1
+              : nowMs + maxFutureClockSkewMs;
           for (final bEntry in incoming.entries) {
             final bucket = bEntry.key;
             if (bucket.isEmpty ||
@@ -1006,10 +1161,13 @@ final class PluginStore {
               };
               final parsed = _StoredValue.fromJson(valMap);
               if (parsed == null ||
+                  parsed.updatedAtMs > maxTimestampAt ||
                   parsed.isExpired(nowMs) ||
-                  (parsed.expiresAtMs != null &&
-                      parsed.expiresAtMs! > maxExpiresAt) ||
-                  parsed.value.length > maxValueBytes) {
+                  parsed.isExpiredTombstone(nowMs, maxTombstoneAgeMs) ||
+                  (!parsed.isTombstone &&
+                      ((parsed.expiresAtMs != null &&
+                              parsed.expiresAtMs! > maxExpiresAt) ||
+                          parsed.value.length > maxValueBytes))) {
                 continue;
               }
               final existing = existingBucket?[key];
@@ -1022,10 +1180,7 @@ final class PluginStore {
             }
           }
           if (updates.isEmpty) return;
-          final nextBuckets = <String, Map<String, _StoredValue>>{
-            for (final e in buckets.entries)
-              e.key: Map<String, _StoredValue>.from(e.value),
-          };
+          final nextBuckets = _cloneBuckets(buckets);
           _purgeExpired(nextBuckets, nowMs);
           var applied = false;
           for (final (bucket, key, value) in updates) {
@@ -1044,12 +1199,11 @@ final class PluginStore {
             applied = true;
           }
           if (!applied) return;
-          final nextUsed = _logicalUsedBytes(nextBuckets, nowMs);
-          await _save(
+          _purgeExpired(nextBuckets, nowMs);
+          await _saveCompactingTombstones(
             pluginId,
             scopeHash,
             nextBuckets,
-            logicalBytes: nextUsed,
             deadline: deadline,
             timeout: writeTimeout,
           );

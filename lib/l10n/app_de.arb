@@ -1901,6 +1901,7 @@
   "pluginPermNotifications": "Benachrichtigungen senden",
   "pluginPermBackground": "Hintergrundaufgaben und Zeitpläne ausführen",
   "pluginPermProviders": "Auf KI-Modellanbieter und deren Schlüssel zugreifen",
+  "pluginPermExecArgv": "Freigegebene Befehle direkt ohne Shell ausführen",
   "resolved": "Behoben",
   "termTitleFormat": "Terminaltitel-Format",
   "termTitleFormatVars": "Variablen",

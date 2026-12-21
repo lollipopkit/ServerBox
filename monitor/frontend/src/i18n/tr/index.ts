@@ -1172,6 +1172,7 @@ const tr = {
 	settingsPermProcess: 'bu sunucuda Monitor hesabıyla rastgele kabuk komutları çalıştırmasına',
 	settingsPermRoot: 'her seferinde sudo parolasıyla onayınızdan sonra root olarak betik çalıştırmasına',
 	settingsPermProviders: 'Agent modunun model sağlayıcılarını ve anahtarlarını kullanmasına',
+	settingsPermExecArgv: 'izin verilen komutları shell olmadan doğrudan çalıştırmasına',
 	settingsPermNetwork: 'bu sunucudan web isteği göndermesine ve dosyaları kendi klasörüne indirmesine',
 	settingsAppNoPermissions: 'İzin yok',
 	settingsAppRefused: 'Paket reddedildi: {reason}',

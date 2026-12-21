@@ -50,15 +50,25 @@ impl Tool {
         self.id()
     }
 
-    /// The release installed, when its installer takes one: at least two
-    /// weeks old when chosen. pi's and Hermes' installers take none.
+    /// The release installed (or commit SHA for Hermes `v0.23.6`), chosen at
+    /// least two weeks old. pi's official installer accepts no version flag or
+    /// env var.
     pub fn pinned(self) -> Option<&'static str> {
         match self {
             Tool::Codex => Some("0.159.3"),
             Tool::ClaudeCode => Some("2.1.288"),
-            Tool::Pi | Tool::Hermes => None,
+            Tool::Pi => None,
             Tool::Opencode => Some("1.18.34"),
+            Tool::Hermes => Some("a6d60eda2aa6d0bf59189a79647ca8e35600a141"),
             Tool::Openclaw => Some("2026.9.8"),
+        }
+    }
+
+    /// Human-readable release label shown in UI surfaces.
+    pub fn pinned_label(self) -> Option<&'static str> {
+        match self {
+            Tool::Hermes => Some("v0.23.6"),
+            other => other.pinned(),
         }
     }
 
@@ -173,7 +183,10 @@ pub fn install_script(tool: Tool) -> String {
         Tool::ClaudeCode => format!("curl -fsSL https://claude.ai/install.sh | bash -s {}", tool.pinned().unwrap_or_default()),
         Tool::Pi => "curl -fsSL https://pi.dev/install.sh | sh".to_string(),
         Tool::Opencode => format!("curl -fsSL https://opencode.ai/install | bash -s -- --version {}", tool.pinned().unwrap_or_default()),
-        Tool::Hermes => "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash -s -- --non-interactive --skip-browser --skip-computer-use".to_string(),
+        Tool::Hermes => format!(
+            "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash -s -- --commit {} --non-interactive --skip-browser --skip-computer-use",
+            tool.pinned().unwrap_or_default()
+        ),
         Tool::Openclaw => format!("curl -fsSL https://openclaw.ai/install-cli.sh | bash -s -- --version {} --no-onboard", tool.pinned().unwrap_or_default()),
     };
     format!("set -e\n{PATH_PRELUDE}\n{body}\n{} --version </dev/null", tool.binary())
@@ -557,7 +570,7 @@ mod tests {
         assert!(install_script(Tool::Codex).contains("--release 0.159.3"));
         assert!(install_script(Tool::ClaudeCode).contains("bash -s 2.1.288"));
         assert!(install_script(Tool::Openclaw).contains("--version 2026.9.8 --no-onboard"));
-        assert!(install_script(Tool::Hermes).contains("--non-interactive"));
+        assert!(install_script(Tool::Hermes).contains("--commit a6d60eda2aa6d0bf59189a79647ca8e35600a141 --non-interactive"));
         assert!(Tool::ALL.iter().all(|t| !install_script(*t).contains("sudo")));
         // Removal ends by checking it is gone; data stays unless asked.
         assert!(uninstall_script(Tool::Codex, false).ends_with(r#"[ -z "$was" ] || [ ! -e "$was" ]"#));

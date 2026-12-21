@@ -1172,6 +1172,7 @@ const pt = {
 	settingsPermProcess: 'execute comandos de shell arbitrários neste servidor com a conta do Monitor',
 	settingsPermRoot: 'execute scripts como root, após cada confirmação com a palavra-passe do sudo',
 	settingsPermProviders: 'use os provedores de modelos do modo Agent, incluindo suas chaves',
+	settingsPermExecArgv: 'executar comandos permitidos diretamente sem shell',
 	settingsPermNetwork: 'faça solicitações web a partir deste servidor e baixe arquivos para a própria pasta',
 	settingsAppNoPermissions: 'Sem permissões',
 	settingsAppRefused: 'O pacote foi recusado: {reason}',

@@ -1804,6 +1804,7 @@ export interface PackageManifest {
   glyph: string
   tone: string
   permissions: string[]
+  execAllow?: string[]
   instances?: number
   size?: { width: number; height: number }
   min_size?: { width: number; height: number }

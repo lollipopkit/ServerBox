@@ -1172,6 +1172,7 @@ const ru = {
 	settingsPermProcess: 'выполнять произвольные команды оболочки на этом сервере от имени учётной записи Monitor',
 	settingsPermRoot: 'запускать скрипты от имени root после каждого подтверждения паролем sudo',
 	settingsPermProviders: 'использовать провайдеры моделей режима Agent, включая их ключи',
+	settingsPermExecArgv: 'запускать разрешённые команды напрямую без shell',
 	settingsPermNetwork: 'отправлять веб-запросы с этого сервера и скачивать файлы в собственную папку',
 	settingsAppNoPermissions: 'Нет разрешений',
 	settingsAppRefused: 'Пакет отклонён: {reason}',

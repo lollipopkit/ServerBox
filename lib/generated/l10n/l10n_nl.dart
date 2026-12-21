@@ -6846,6 +6846,10 @@ class AppLocalizationsNl extends AppLocalizations {
       'Toegang tot AI-modelproviders en hun sleutels';
 
   @override
+  String get pluginPermExecArgv =>
+      'Toegestane opdrachten direct uitvoeren zonder shell';
+
+  @override
   String get resolved => 'Opgelost';
 
   @override

@@ -117,7 +117,7 @@ impl api::Guest for App {
                 tool: back(f.tool),
                 path: f.path,
                 version: f.version,
-                pinned: f.tool.pinned().map(str::to_string),
+                pinned: f.tool.pinned_label().map(str::to_string),
                 homepage: f.tool.homepage().into(),
                 gateway: f.tool.has_gateway(),
                 apis: f.tool.apis().iter().copied().map(api_id).collect(),

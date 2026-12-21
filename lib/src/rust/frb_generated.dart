@@ -1322,6 +1322,7 @@ abstract class RustLibApi extends BaseApi {
     required String id,
     required String locale,
     List<String>? expectedPermissions,
+    List<String>? expectedExecAllow,
   });
 
   PluginCancelToken crateApiPluginPluginCancelToken();
@@ -1339,6 +1340,7 @@ abstract class RustLibApi extends BaseApi {
     required PluginHookEvent event,
     String? targetId,
     List<String>? excludedPlugins,
+    String? locale,
     required FutureOr<PluginHostReply> Function(String, PluginHostCall)
     hostCall,
   });
@@ -1366,6 +1368,7 @@ abstract class RustLibApi extends BaseApi {
     required String locale,
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
   });
@@ -1413,6 +1416,7 @@ abstract class RustLibApi extends BaseApi {
     required String locale,
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
   });
 
   Future<PluginProbeBatch?> crateApiPluginPluginPlanSshProbes({
@@ -11766,6 +11770,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String id,
     required String locale,
     List<String>? expectedPermissions,
+    List<String>? expectedExecAllow,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -11774,6 +11779,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(id, serializer);
           sse_encode_String(locale, serializer);
           sse_encode_opt_list_String(expectedPermissions, serializer);
+          sse_encode_opt_list_String(expectedExecAllow, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -11786,7 +11792,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_plugin_bridge_error,
         ),
         constMeta: kCrateApiPluginPluginApprovePermissionsConstMeta,
-        argValues: [id, locale, expectedPermissions],
+        argValues: [id, locale, expectedPermissions, expectedExecAllow],
         apiImpl: this,
       ),
     );
@@ -11795,7 +11801,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiPluginPluginApprovePermissionsConstMeta =>
       const TaskConstMeta(
         debugName: "plugin_approve_permissions",
-        argNames: ["id", "locale", "expectedPermissions"],
+        argNames: ["id", "locale", "expectedPermissions", "expectedExecAllow"],
       );
 
   @override
@@ -11884,6 +11890,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required PluginHookEvent event,
     String? targetId,
     List<String>? excludedPlugins,
+    String? locale,
     required FutureOr<PluginHostReply> Function(String, PluginHostCall)
     hostCall,
   }) {
@@ -11894,6 +11901,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_box_autoadd_plugin_hook_event(event, serializer);
           sse_encode_opt_String(targetId, serializer);
           sse_encode_opt_list_String(excludedPlugins, serializer);
+          sse_encode_opt_String(locale, serializer);
           sse_encode_DartFn_Inputs_String_plugin_host_call_Output_plugin_host_reply_AnyhowException(
             hostCall,
             serializer,
@@ -11910,7 +11918,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_plugin_bridge_error,
         ),
         constMeta: kCrateApiPluginPluginDispatchHookConstMeta,
-        argValues: [event, targetId, excludedPlugins, hostCall],
+        argValues: [event, targetId, excludedPlugins, locale, hostCall],
         apiImpl: this,
       ),
     );
@@ -11919,7 +11927,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiPluginPluginDispatchHookConstMeta =>
       const TaskConstMeta(
         debugName: "plugin_dispatch_hook",
-        argNames: ["event", "targetId", "excludedPlugins", "hostCall"],
+        argNames: [
+          "event",
+          "targetId",
+          "excludedPlugins",
+          "locale",
+          "hostCall",
+        ],
       );
 
   @override
@@ -12114,6 +12128,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String locale,
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
   }) {
@@ -12125,6 +12140,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(locale, serializer);
           sse_encode_bool(approvePermissions, serializer);
           sse_encode_opt_list_String(reviewedPermissions, serializer);
+          sse_encode_opt_list_String(reviewedExecAllow, serializer);
           sse_encode_opt_list_String(preApprovedPermissions, serializer);
           sse_encode_opt_box_autoadd_bool(initialEnabled, serializer);
           pdeCallFfi(
@@ -12144,6 +12160,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           locale,
           approvePermissions,
           reviewedPermissions,
+          reviewedExecAllow,
           preApprovedPermissions,
           initialEnabled,
         ],
@@ -12160,6 +12177,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "locale",
           "approvePermissions",
           "reviewedPermissions",
+          "reviewedExecAllow",
           "preApprovedPermissions",
           "initialEnabled",
         ],
@@ -12477,6 +12495,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String locale,
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -12486,6 +12505,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(locale, serializer);
           sse_encode_bool(approvePermissions, serializer);
           sse_encode_opt_list_String(reviewedPermissions, serializer);
+          sse_encode_opt_list_String(reviewedExecAllow, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -12498,7 +12518,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_plugin_bridge_error,
         ),
         constMeta: kCrateApiPluginPluginMountDevDirConstMeta,
-        argValues: [dir, locale, approvePermissions, reviewedPermissions],
+        argValues: [
+          dir,
+          locale,
+          approvePermissions,
+          reviewedPermissions,
+          reviewedExecAllow,
+        ],
         apiImpl: this,
       ),
     );
@@ -12512,6 +12538,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "locale",
           "approvePermissions",
           "reviewedPermissions",
+          "reviewedExecAllow",
         ],
       );
 
@@ -22139,43 +22166,53 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           stdin: dco_decode_opt_list_prim_u_8_strict(raw[2]),
         );
       case 2:
-        return PluginHostCall_ExecRoot(script: dco_decode_String(raw[1]));
+        return PluginHostCall_ExecArgv(
+          argv: dco_decode_list_String(raw[1]),
+          stdin: dco_decode_opt_list_prim_u_8_strict(raw[2]),
+        );
       case 3:
-        return PluginHostCall_JobLine(text: dco_decode_String(raw[1]));
+        return PluginHostCall_ExecRoot(script: dco_decode_String(raw[1]));
       case 4:
-        return PluginHostCall_JobRun(script: dco_decode_String(raw[1]));
+        return PluginHostCall_ExecRootStdin(
+          script: dco_decode_String(raw[1]),
+          stdin: dco_decode_list_prim_u_8_strict(raw[2]),
+        );
       case 5:
-        return PluginHostCall_JobRunRoot(script: dco_decode_String(raw[1]));
+        return PluginHostCall_JobLine(text: dco_decode_String(raw[1]));
       case 6:
+        return PluginHostCall_JobRun(script: dco_decode_String(raw[1]));
+      case 7:
+        return PluginHostCall_JobRunRoot(script: dco_decode_String(raw[1]));
+      case 8:
         return PluginHostCall_StoreGet(
           bucket: dco_decode_String(raw[1]),
           key: dco_decode_String(raw[2]),
         );
-      case 7:
+      case 9:
         return PluginHostCall_StoreSet(
           bucket: dco_decode_String(raw[1]),
           key: dco_decode_String(raw[2]),
           value: dco_decode_list_prim_u_8_strict(raw[3]),
           ttlSecs: dco_decode_opt_box_autoadd_u_32(raw[4]),
         );
-      case 8:
+      case 10:
         return PluginHostCall_StoreDelete(
           bucket: dco_decode_String(raw[1]),
           key: dco_decode_String(raw[2]),
         );
-      case 9:
+      case 11:
         return PluginHostCall_StoreClearBucket(
           bucket: dco_decode_String(raw[1]),
         );
-      case 10:
+      case 12:
         return PluginHostCall_StoreList(
           bucket: dco_decode_String(raw[1]),
           prefix: dco_decode_opt_String(raw[2]),
           limit: dco_decode_u_32(raw[3]),
         );
-      case 11:
+      case 13:
         return PluginHostCall_StoreUsage();
-      case 12:
+      case 14:
         return PluginHostCall_HttpFetch(
           method: dco_decode_String(raw[1]),
           url: dco_decode_String(raw[2]),
@@ -22183,14 +22220,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           body: dco_decode_opt_list_prim_u_8_strict(raw[4]),
           timeoutSecs: dco_decode_u_32(raw[5]),
         );
-      case 13:
+      case 15:
         return PluginHostCall_ScheduleList();
-      case 14:
+      case 16:
         return PluginHostCall_ScheduleSet(
           taskId: dco_decode_String(raw[1]),
           cadence: dco_decode_opt_box_autoadd_plugin_schedule_cadence(raw[2]),
         );
-      case 15:
+      case 17:
         return PluginHostCall_ScheduleRunNow(taskId: dco_decode_String(raw[1]));
       default:
         throw Exception("unreachable");
@@ -22268,8 +22305,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PluginInfo dco_decode_plugin_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 24)
-      throw Exception('unexpected arr length: expect 24 but see ${arr.length}');
+    if (arr.length != 25)
+      throw Exception('unexpected arr length: expect 25 but see ${arr.length}');
     return PluginInfo(
       id: dco_decode_String(arr[0]),
       version: dco_decode_String(arr[1]),
@@ -22278,23 +22315,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       glyph: dco_decode_String(arr[4]),
       tone: dco_decode_String(arr[5]),
       permissions: dco_decode_list_String(arr[6]),
-      os: dco_decode_list_String(arr[7]),
-      cardSlot: dco_decode_opt_String(arr[8]),
-      approvedPermissions: dco_decode_list_String(arr[9]),
-      pendingPermissions: dco_decode_list_String(arr[10]),
-      signer: dco_decode_opt_String(arr[11]),
-      wasmDigest: dco_decode_String(arr[12]),
-      generation: dco_decode_u_64(arr[13]),
-      enabled: dco_decode_bool(arr[14]),
-      isDev: dco_decode_bool(arr[15]),
-      hasNativeUi: dco_decode_bool(arr[16]),
-      hasServerCard: dco_decode_bool(arr[17]),
-      hasProbes: dco_decode_bool(arr[18]),
-      hasHooks: dco_decode_bool(arr[19]),
-      subscribedHooks: dco_decode_list_plugin_hook_kind(arr[20]),
-      hasWebUi: dco_decode_bool(arr[21]),
-      methods: dco_decode_list_plugin_method_info(arr[22]),
-      sourcePath: dco_decode_String(arr[23]),
+      execAllow: dco_decode_list_String(arr[7]),
+      os: dco_decode_list_String(arr[8]),
+      cardSlot: dco_decode_opt_String(arr[9]),
+      approvedPermissions: dco_decode_list_String(arr[10]),
+      pendingPermissions: dco_decode_list_String(arr[11]),
+      signer: dco_decode_opt_String(arr[12]),
+      wasmDigest: dco_decode_String(arr[13]),
+      generation: dco_decode_u_64(arr[14]),
+      enabled: dco_decode_bool(arr[15]),
+      isDev: dco_decode_bool(arr[16]),
+      hasNativeUi: dco_decode_bool(arr[17]),
+      hasServerCard: dco_decode_bool(arr[18]),
+      hasProbes: dco_decode_bool(arr[19]),
+      hasHooks: dco_decode_bool(arr[20]),
+      subscribedHooks: dco_decode_list_plugin_hook_kind(arr[21]),
+      hasWebUi: dco_decode_bool(arr[22]),
+      methods: dco_decode_list_plugin_method_info(arr[23]),
+      sourcePath: dco_decode_String(arr[24]),
     );
   }
 
@@ -22372,8 +22410,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PluginPreview dco_decode_plugin_preview(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
     return PluginPreview(
       id: dco_decode_String(arr[0]),
       version: dco_decode_String(arr[1]),
@@ -22382,10 +22420,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       glyph: dco_decode_String(arr[4]),
       tone: dco_decode_String(arr[5]),
       permissions: dco_decode_list_String(arr[6]),
-      os: dco_decode_list_String(arr[7]),
-      cardSlot: dco_decode_opt_String(arr[8]),
-      signer: dco_decode_opt_String(arr[9]),
-      hasWebUi: dco_decode_bool(arr[10]),
+      execAllow: dco_decode_list_String(arr[7]),
+      os: dco_decode_list_String(arr[8]),
+      cardSlot: dco_decode_opt_String(arr[9]),
+      signer: dco_decode_opt_String(arr[10]),
+      hasWebUi: dco_decode_bool(arr[11]),
     );
   }
 
@@ -30527,22 +30566,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_stdin = sse_decode_opt_list_prim_u_8_strict(deserializer);
         return PluginHostCall_Exec(script: var_script, stdin: var_stdin);
       case 2:
+        var var_argv = sse_decode_list_String(deserializer);
+        var var_stdin = sse_decode_opt_list_prim_u_8_strict(deserializer);
+        return PluginHostCall_ExecArgv(argv: var_argv, stdin: var_stdin);
+      case 3:
         var var_script = sse_decode_String(deserializer);
         return PluginHostCall_ExecRoot(script: var_script);
-      case 3:
-        var var_text = sse_decode_String(deserializer);
-        return PluginHostCall_JobLine(text: var_text);
       case 4:
         var var_script = sse_decode_String(deserializer);
-        return PluginHostCall_JobRun(script: var_script);
+        var var_stdin = sse_decode_list_prim_u_8_strict(deserializer);
+        return PluginHostCall_ExecRootStdin(
+          script: var_script,
+          stdin: var_stdin,
+        );
       case 5:
+        var var_text = sse_decode_String(deserializer);
+        return PluginHostCall_JobLine(text: var_text);
+      case 6:
+        var var_script = sse_decode_String(deserializer);
+        return PluginHostCall_JobRun(script: var_script);
+      case 7:
         var var_script = sse_decode_String(deserializer);
         return PluginHostCall_JobRunRoot(script: var_script);
-      case 6:
+      case 8:
         var var_bucket = sse_decode_String(deserializer);
         var var_key = sse_decode_String(deserializer);
         return PluginHostCall_StoreGet(bucket: var_bucket, key: var_key);
-      case 7:
+      case 9:
         var var_bucket = sse_decode_String(deserializer);
         var var_key = sse_decode_String(deserializer);
         var var_value = sse_decode_list_prim_u_8_strict(deserializer);
@@ -30553,14 +30603,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           value: var_value,
           ttlSecs: var_ttlSecs,
         );
-      case 8:
+      case 10:
         var var_bucket = sse_decode_String(deserializer);
         var var_key = sse_decode_String(deserializer);
         return PluginHostCall_StoreDelete(bucket: var_bucket, key: var_key);
-      case 9:
+      case 11:
         var var_bucket = sse_decode_String(deserializer);
         return PluginHostCall_StoreClearBucket(bucket: var_bucket);
-      case 10:
+      case 12:
         var var_bucket = sse_decode_String(deserializer);
         var var_prefix = sse_decode_opt_String(deserializer);
         var var_limit = sse_decode_u_32(deserializer);
@@ -30569,9 +30619,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           prefix: var_prefix,
           limit: var_limit,
         );
-      case 11:
+      case 13:
         return PluginHostCall_StoreUsage();
-      case 12:
+      case 14:
         var var_method = sse_decode_String(deserializer);
         var var_url = sse_decode_String(deserializer);
         var var_headers = sse_decode_list_record_string_string(deserializer);
@@ -30584,9 +30634,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           body: var_body,
           timeoutSecs: var_timeoutSecs,
         );
-      case 13:
+      case 15:
         return PluginHostCall_ScheduleList();
-      case 14:
+      case 16:
         var var_taskId = sse_decode_String(deserializer);
         var var_cadence = sse_decode_opt_box_autoadd_plugin_schedule_cadence(
           deserializer,
@@ -30595,7 +30645,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           taskId: var_taskId,
           cadence: var_cadence,
         );
-      case 15:
+      case 17:
         var var_taskId = sse_decode_String(deserializer);
         return PluginHostCall_ScheduleRunNow(taskId: var_taskId);
       default:
@@ -30686,6 +30736,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_glyph = sse_decode_String(deserializer);
     var var_tone = sse_decode_String(deserializer);
     var var_permissions = sse_decode_list_String(deserializer);
+    var var_execAllow = sse_decode_list_String(deserializer);
     var var_os = sse_decode_list_String(deserializer);
     var var_cardSlot = sse_decode_opt_String(deserializer);
     var var_approvedPermissions = sse_decode_list_String(deserializer);
@@ -30711,6 +30762,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       glyph: var_glyph,
       tone: var_tone,
       permissions: var_permissions,
+      execAllow: var_execAllow,
       os: var_os,
       cardSlot: var_cardSlot,
       approvedPermissions: var_approvedPermissions,
@@ -30827,6 +30879,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_glyph = sse_decode_String(deserializer);
     var var_tone = sse_decode_String(deserializer);
     var var_permissions = sse_decode_list_String(deserializer);
+    var var_execAllow = sse_decode_list_String(deserializer);
     var var_os = sse_decode_list_String(deserializer);
     var var_cardSlot = sse_decode_opt_String(deserializer);
     var var_signer = sse_decode_opt_String(deserializer);
@@ -30839,6 +30892,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       glyph: var_glyph,
       tone: var_tone,
       permissions: var_permissions,
+      execAllow: var_execAllow,
       os: var_os,
       cardSlot: var_cardSlot,
       signer: var_signer,
@@ -38978,20 +39032,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(1, serializer);
         sse_encode_String(script, serializer);
         sse_encode_opt_list_prim_u_8_strict(stdin, serializer);
-      case PluginHostCall_ExecRoot(script: final script):
+      case PluginHostCall_ExecArgv(argv: final argv, stdin: final stdin):
         sse_encode_i_32(2, serializer);
-        sse_encode_String(script, serializer);
-      case PluginHostCall_JobLine(text: final text):
+        sse_encode_list_String(argv, serializer);
+        sse_encode_opt_list_prim_u_8_strict(stdin, serializer);
+      case PluginHostCall_ExecRoot(script: final script):
         sse_encode_i_32(3, serializer);
-        sse_encode_String(text, serializer);
-      case PluginHostCall_JobRun(script: final script):
+        sse_encode_String(script, serializer);
+      case PluginHostCall_ExecRootStdin(
+        script: final script,
+        stdin: final stdin,
+      ):
         sse_encode_i_32(4, serializer);
         sse_encode_String(script, serializer);
-      case PluginHostCall_JobRunRoot(script: final script):
+        sse_encode_list_prim_u_8_strict(stdin, serializer);
+      case PluginHostCall_JobLine(text: final text):
         sse_encode_i_32(5, serializer);
+        sse_encode_String(text, serializer);
+      case PluginHostCall_JobRun(script: final script):
+        sse_encode_i_32(6, serializer);
+        sse_encode_String(script, serializer);
+      case PluginHostCall_JobRunRoot(script: final script):
+        sse_encode_i_32(7, serializer);
         sse_encode_String(script, serializer);
       case PluginHostCall_StoreGet(bucket: final bucket, key: final key):
-        sse_encode_i_32(6, serializer);
+        sse_encode_i_32(8, serializer);
         sse_encode_String(bucket, serializer);
         sse_encode_String(key, serializer);
       case PluginHostCall_StoreSet(
@@ -39000,29 +39065,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         value: final value,
         ttlSecs: final ttlSecs,
       ):
-        sse_encode_i_32(7, serializer);
+        sse_encode_i_32(9, serializer);
         sse_encode_String(bucket, serializer);
         sse_encode_String(key, serializer);
         sse_encode_list_prim_u_8_strict(value, serializer);
         sse_encode_opt_box_autoadd_u_32(ttlSecs, serializer);
       case PluginHostCall_StoreDelete(bucket: final bucket, key: final key):
-        sse_encode_i_32(8, serializer);
+        sse_encode_i_32(10, serializer);
         sse_encode_String(bucket, serializer);
         sse_encode_String(key, serializer);
       case PluginHostCall_StoreClearBucket(bucket: final bucket):
-        sse_encode_i_32(9, serializer);
+        sse_encode_i_32(11, serializer);
         sse_encode_String(bucket, serializer);
       case PluginHostCall_StoreList(
         bucket: final bucket,
         prefix: final prefix,
         limit: final limit,
       ):
-        sse_encode_i_32(10, serializer);
+        sse_encode_i_32(12, serializer);
         sse_encode_String(bucket, serializer);
         sse_encode_opt_String(prefix, serializer);
         sse_encode_u_32(limit, serializer);
       case PluginHostCall_StoreUsage():
-        sse_encode_i_32(11, serializer);
+        sse_encode_i_32(13, serializer);
       case PluginHostCall_HttpFetch(
         method: final method,
         url: final url,
@@ -39030,23 +39095,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         body: final body,
         timeoutSecs: final timeoutSecs,
       ):
-        sse_encode_i_32(12, serializer);
+        sse_encode_i_32(14, serializer);
         sse_encode_String(method, serializer);
         sse_encode_String(url, serializer);
         sse_encode_list_record_string_string(headers, serializer);
         sse_encode_opt_list_prim_u_8_strict(body, serializer);
         sse_encode_u_32(timeoutSecs, serializer);
       case PluginHostCall_ScheduleList():
-        sse_encode_i_32(13, serializer);
+        sse_encode_i_32(15, serializer);
       case PluginHostCall_ScheduleSet(
         taskId: final taskId,
         cadence: final cadence,
       ):
-        sse_encode_i_32(14, serializer);
+        sse_encode_i_32(16, serializer);
         sse_encode_String(taskId, serializer);
         sse_encode_opt_box_autoadd_plugin_schedule_cadence(cadence, serializer);
       case PluginHostCall_ScheduleRunNow(taskId: final taskId):
-        sse_encode_i_32(15, serializer);
+        sse_encode_i_32(17, serializer);
         sse_encode_String(taskId, serializer);
     }
   }
@@ -39133,6 +39198,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.glyph, serializer);
     sse_encode_String(self.tone, serializer);
     sse_encode_list_String(self.permissions, serializer);
+    sse_encode_list_String(self.execAllow, serializer);
     sse_encode_list_String(self.os, serializer);
     sse_encode_opt_String(self.cardSlot, serializer);
     sse_encode_list_String(self.approvedPermissions, serializer);
@@ -39235,6 +39301,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.glyph, serializer);
     sse_encode_String(self.tone, serializer);
     sse_encode_list_String(self.permissions, serializer);
+    sse_encode_list_String(self.execAllow, serializer);
     sse_encode_list_String(self.os, serializer);
     sse_encode_opt_String(self.cardSlot, serializer);
     sse_encode_opt_String(self.signer, serializer);

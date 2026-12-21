@@ -6,8 +6,10 @@
   "kind": "wasm",
   "title": {
     "en": "Ubuntu Pro",
+    "az": "Ubuntu Pro",
     "de": "Ubuntu Pro",
     "es": "Ubuntu Pro",
+    "fa": "Ubuntu Pro",
     "fr": "Ubuntu Pro",
     "id": "Ubuntu Pro",
     "it": "Ubuntu Pro",
@@ -18,13 +20,15 @@
     "ru": "Ubuntu Pro",
     "tr": "Ubuntu Pro",
     "uk": "Ubuntu Pro",
-    "zh-CN": "Ubuntu Pro",
+    "zh": "Ubuntu Pro",
     "zh-TW": "Ubuntu Pro"
   },
   "description": {
     "en": "Attach this Ubuntu machine to Ubuntu Pro and turn its services on and off: ESM, Livepatch, FIPS, USG and more.",
+    "az": "Bu Ubuntu maşınını Ubuntu Pro-ya qoşun və xidmətlərini açıb-bağlayın: ESM, Livepatch, FIPS, USG və digərləri.",
     "de": "Diesen Ubuntu-Rechner mit Ubuntu Pro verbinden und seine Dienste ein- und ausschalten: ESM, Livepatch, FIPS, USG und mehr.",
     "es": "Vincula esta máquina Ubuntu a Ubuntu Pro y activa o desactiva sus servicios: ESM, Livepatch, FIPS, USG y más.",
+    "fa": "این دستگاه Ubuntu را به Ubuntu Pro متصل کنید و سرویس‌های آن را فعال یا غیرفعال کنید: ESM، Livepatch، FIPS، USG و موارد دیگر.",
     "fr": "Rattachez cette machine Ubuntu à Ubuntu Pro et activez ou désactivez ses services : ESM, Livepatch, FIPS, USG et d’autres.",
     "id": "Hubungkan mesin Ubuntu ini ke Ubuntu Pro dan nyalakan atau matikan layanannya: ESM, Livepatch, FIPS, USG, dan lainnya.",
     "it": "Collega questa macchina Ubuntu a Ubuntu Pro e attiva o disattiva i suoi servizi: ESM, Livepatch, FIPS, USG e altri.",
@@ -35,7 +39,7 @@
     "ru": "Подключите эту машину Ubuntu к Ubuntu Pro и включайте или отключайте её службы: ESM, Livepatch, FIPS, USG и другие.",
     "tr": "Bu Ubuntu makinesini Ubuntu Pro'ya bağlayın ve hizmetlerini açıp kapatın: ESM, Livepatch, FIPS, USG ve dahası.",
     "uk": "Під’єднайте цю машину Ubuntu до Ubuntu Pro та вмикайте чи вимикайте її служби: ESM, Livepatch, FIPS, USG та інші.",
-    "zh-CN": "将这台 Ubuntu 机器接入 Ubuntu Pro，并开关其服务：ESM、Livepatch、FIPS、USG 等。",
+    "zh": "将这台 Ubuntu 机器接入 Ubuntu Pro，并开关其服务：ESM、Livepatch、FIPS、USG 等。",
     "zh-TW": "將這台 Ubuntu 機器接入 Ubuntu Pro，並開關其服務：ESM、Livepatch、FIPS、USG 等。"
   },
   "keywords": [

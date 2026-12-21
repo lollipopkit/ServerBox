@@ -6789,6 +6789,10 @@ class AppLocalizationsId extends AppLocalizations {
       'Mengakses penyedia model AI beserta kuncinya';
 
   @override
+  String get pluginPermExecArgv =>
+      'Menjalankan perintah dalam daftar izin secara langsung tanpa shell';
+
+  @override
   String get resolved => 'Terselesaikan';
 
   @override

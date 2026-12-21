@@ -8164,6 +8164,10 @@
   "pluginPermNotifications": "Send notifications",
   "pluginPermBackground": "Run background tasks and schedules",
   "pluginPermProviders": "Access AI model providers and their keys",
+  "pluginPermExecArgv": "Run allowlisted commands directly without a shell",
+  "@pluginPermExecArgv": {
+    "description": "Permission description for exec-argv."
+  },
   "resolved": "Resolved",
   "@resolved": {
     "description": "Status badge indicating a past connection error has been resolved."

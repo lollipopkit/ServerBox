@@ -12,6 +12,7 @@
 /// title.
 
 import { expect, test, type FrameLocator, type Locator, type Page } from '@playwright/test'
+import { protocolHeaders } from '../src/lib/protocol'
 import { fillSecret, submitForm } from './secret'
 import { signIn } from './signin'
 
@@ -360,9 +361,12 @@ async function passwordForm(frame: FrameLocator, login: Login, button?: Locator)
 /// The text of [name] in app [id]'s data folder, read through the agent's
 /// files API as the Files app does.
 async function dataFile(page: Page, id: string, name: string): Promise<string> {
-  const login = await page.request.post('/api/v1/login', { data: { password: env.SBM_E2E_PANEL_PASSWORD } })
+  const login = await page.request.post('/api/v1/login', {
+    headers: protocolHeaders,
+    data: { password: env.SBM_E2E_PANEL_PASSWORD },
+  })
   expect(login.ok(), await login.text()).toBeTruthy()
-  const headers = { Authorization: `Bearer ${(await login.json()).token}` }
+  const headers = { ...protocolHeaders, Authorization: `Bearer ${(await login.json()).token}` }
   const stacks = await (await page.request.get('/api/v1/stacks', { headers })).json()
   const app = stacks.apps.find((a: { manifest: { id: string } }) => a.manifest.id === id)
   const folder = app?.stack?.settings?.data as string

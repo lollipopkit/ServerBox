@@ -5291,6 +5291,10 @@ type RootTranslation = {
 	 */
 	settingsPermProviders: string
 	/**
+	 * r​u​n​ ​a​l​l​o​w​l​i​s​t​e​d​ ​c​o​m​m​a​n​d​s​ ​d​i​r​e​c​t​l​y​ ​w​i​t​h​o​u​t​ ​a​ ​s​h​e​l​l
+	 */
+	settingsPermExecArgv: string
+	/**
 	 * m​a​k​e​ ​w​e​b​ ​r​e​q​u​e​s​t​s​ ​f​r​o​m​ ​t​h​i​s​ ​s​e​r​v​e​r​ ​a​n​d​ ​d​o​w​n​l​o​a​d​ ​f​i​l​e​s​ ​i​n​t​o​ ​i​t​s​ ​o​w​n​ ​f​o​l​d​e​r
 	 */
 	settingsPermNetwork: string
@@ -13503,6 +13507,10 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * use Agent mode's model providers, their keys included
 	 */
 	settingsPermProviders: () => LocalizedString
+	/**
+	 * run allowlisted commands directly without a shell
+	 */
+	settingsPermExecArgv: () => LocalizedString
 	/**
 	 * make web requests from this server and download files into its own folder
 	 */

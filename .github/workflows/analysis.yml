@@ -329,8 +329,36 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+      - name: Restore desk app Docker build caches
+        id: desk_docker_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/sb-docker-cargo-registry
+            ${{ runner.temp }}/sb-docker-cargo-git
+            ${{ runner.temp }}/sb-docker-desk-target
+            ${{ runner.temp }}/sb-docker-npm
+          key: desk-docker-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'Cargo.toml', 'scripts/plugin-dev.py', 'monitor/apps/*/Cargo.lock', 'monitor/frontend/package-lock.json') }}
+          restore-keys: |
+            desk-docker-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml') }}-
+            desk-docker-
       - name: Build desk apps (pinned containers)
+        env:
+          SBM_DOCKER_CARGO_CACHE_DIR: ${{ runner.temp }}/sb-docker-cargo-registry
+          SBM_DOCKER_CARGO_GIT_CACHE_DIR: ${{ runner.temp }}/sb-docker-cargo-git
+          SBM_DOCKER_TARGET_CACHE_DIR: ${{ runner.temp }}/sb-docker-desk-target
+          SBM_DOCKER_NPM_CACHE_DIR: ${{ runner.temp }}/sb-docker-npm
         run: python3 scripts/plugin-dev.py build-desk --docker
+      - name: Save desk app Docker build caches
+        if: github.ref == 'refs/heads/main' && steps.desk_docker_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/sb-docker-cargo-registry
+            ${{ runner.temp }}/sb-docker-cargo-git
+            ${{ runner.temp }}/sb-docker-desk-target
+            ${{ runner.temp }}/sb-docker-npm
+          key: desk-docker-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'Cargo.toml', 'scripts/plugin-dev.py', 'monitor/apps/*/Cargo.lock', 'monitor/frontend/package-lock.json') }}
       - name: Upload desk apps
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -479,10 +507,36 @@ jobs:
       # Bundled `.fsba` packages are not committed; build and verify their
       # committed `plugins/*/SIGNATURE` files in the pinned Linux container
       # before Rust tests (`hot_reload_e2e`, `background_api`) read them.
+      - name: Restore bundled plugin Docker build caches
+        id: bundled_docker_cache
+        if: matrix.part == 'tests' && steps.plan.outputs.skip != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/sb-docker-cargo-registry
+            ${{ runner.temp }}/sb-docker-cargo-git
+            ${{ runner.temp }}/sb-docker-plugins-target
+          key: bundled-docker-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'Cargo.toml', 'scripts/plugin-dev.py', 'plugins/*/Cargo.lock') }}
+          restore-keys: |
+            bundled-docker-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml') }}-
+            bundled-docker-
       - name: Build bundled plugins (pinned container)
         if: matrix.part == 'tests' && steps.plan.outputs.skip != 'true'
         shell: bash
+        env:
+          SBM_DOCKER_CARGO_CACHE_DIR: ${{ runner.temp }}/sb-docker-cargo-registry
+          SBM_DOCKER_CARGO_GIT_CACHE_DIR: ${{ runner.temp }}/sb-docker-cargo-git
+          SBM_DOCKER_TARGET_CACHE_DIR: ${{ runner.temp }}/sb-docker-plugins-target
         run: python3 scripts/plugin-dev.py build-bundled --docker
+      - name: Save bundled plugin Docker build caches
+        if: github.ref == 'refs/heads/main' && matrix.part == 'tests' && steps.plan.outputs.skip != 'true' && steps.bundled_docker_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/sb-docker-cargo-registry
+            ${{ runner.temp }}/sb-docker-cargo-git
+            ${{ runner.temp }}/sb-docker-plugins-target
+          key: bundled-docker-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'Cargo.toml', 'scripts/plugin-dev.py', 'plugins/*/Cargo.lock') }}
 
       # cargo test runs the test binaries one after another; nextest runs
       # them side by side (`.config/nextest.toml` for what must not be). It

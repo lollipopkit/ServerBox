@@ -70,7 +70,7 @@ const WASM_API: u32 = 2;
 /// password the desk asks for each time), Agent mode's providers and keys,
 /// HTTP from the agent.
 const WEB_PERMISSIONS: &[&str] = &["notifications", "background"];
-const WASM_PERMISSIONS: &[&str] = &["notifications", "background", "status", "process", "root", "providers", "network", "metrics"];
+const WASM_PERMISSIONS: &[&str] = sbm_app_runtime::package::KNOWN_PERMISSIONS;
 const TONES: &[&str] = &["berry", "soft", "ink", "sky", "teal", "violet", "amber", "leaf", "pale", "bright", "mist"];
 
 // -----------------------------------------------------------------------------
@@ -122,6 +122,9 @@ pub struct Manifest {
     /// `network`, `hardware`, `system`) used by the App to blend `ui.card`.
     #[serde(default, rename = "cardSlot", skip_serializing_if = "Option::is_none")]
     pub card_slot: Option<String>,
+    /// Allowlisted executables for `sbm:app/argv::exec` (`exec-argv` permission).
+    #[serde(default, rename = "execAllow", skip_serializing_if = "Vec::is_empty")]
+    pub exec_allow: Vec<String>,
 }
 
 impl Manifest {
@@ -237,6 +240,9 @@ pub fn check_manifest(m: &Manifest, first_party: bool) -> Result<(), Refusal> {
         if !seen.insert(p) {
             return Err(refused("invalidPermission"));
         }
+    }
+    if sbm_app_runtime::package::validate_exec_allow(&m.exec_allow).is_err() {
+        return Err(refused("invalidExecAllow"));
     }
     if m.instances.is_some_and(|n| !(1..=8).contains(&n)) {
         return Err(refused("invalidInstances"));
@@ -1236,6 +1242,7 @@ mod tests {
             os: Vec::new(),
             hosts: Vec::new(),
             card_slot: None,
+            exec_allow: Vec::new(),
         }
     }
 

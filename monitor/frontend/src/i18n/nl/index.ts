@@ -1172,6 +1172,7 @@ const nl = {
 	settingsPermProcess: 'willekeurige shell-opdrachten op deze server uit te voeren met het account van de Monitor',
 	settingsPermRoot: 'scripts als root uit te voeren, telkens na bevestiging met het sudo-wachtwoord',
 	settingsPermProviders: 'de modelproviders van de Agent-modus te gebruiken, inclusief hun sleutels',
+	settingsPermExecArgv: 'toegestane opdrachten direct uit te voeren zonder shell',
 	settingsPermNetwork: 'webverzoeken vanaf deze server te doen en bestanden naar de eigen map te downloaden',
 	settingsAppNoPermissions: 'Geen machtigingen',
 	settingsAppRefused: 'Het pakket is geweigerd: {reason}',

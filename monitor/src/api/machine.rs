@@ -295,6 +295,10 @@ impl PrivateScript {
     }
 
     pub(crate) fn write(text: &str) -> std::io::Result<Self> {
+        Self::write_with_mode(text, 0o600)
+    }
+
+    pub(crate) fn write_with_mode(text: &str, mode: u32) -> std::io::Result<Self> {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
 
@@ -306,7 +310,7 @@ impl PrivateScript {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(0o600)
+            .mode(mode)
             .open(&path)?;
         let script = Self { path };
         file.write_all(text.as_bytes())?;

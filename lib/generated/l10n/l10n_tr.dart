@@ -6788,6 +6788,10 @@ class AppLocalizationsTr extends AppLocalizations {
       'Yapay zeka model sağlayıcılarına ve anahtarlarına eriş';
 
   @override
+  String get pluginPermExecArgv =>
+      'İzin verilen komutları shell olmadan doğrudan çalıştır';
+
+  @override
   String get resolved => 'Çözüldü';
 
   @override

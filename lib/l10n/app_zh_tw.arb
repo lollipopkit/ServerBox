@@ -1901,6 +1901,7 @@
   "pluginPermNotifications": "發送通知",
   "pluginPermBackground": "執行背景工作與排程",
   "pluginPermProviders": "存取 AI 模型供應商及其金鑰",
+  "pluginPermExecArgv": "在不經 shell 的情況下直接執行白名單命令",
   "resolved": "已解決",
   "termTitleFormat": "終端標題格式",
   "termTitleFormatVars": "變數",

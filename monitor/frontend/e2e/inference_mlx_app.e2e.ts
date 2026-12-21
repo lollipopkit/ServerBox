@@ -11,6 +11,7 @@
 /// the end, whatever the agent served before.
 
 import { expect, test } from '@playwright/test'
+import { protocolHeaders } from '../src/lib/protocol'
 import { signIn } from './signin'
 import { frameOf, installFromStore, openApp } from './desk_app'
 
@@ -57,11 +58,14 @@ test('Local inference as a package serves an MLX model from a recommendation', a
     .toBe(200)
 
   // Agent mode offers it.
-  const login = await request.post('/api/v1/login', { data: { password: env.SBM_E2E_PANEL_PASSWORD } })
+  const login = await request.post('/api/v1/login', {
+    headers: protocolHeaders,
+    data: { password: env.SBM_E2E_PANEL_PASSWORD },
+  })
   const { token } = await login.json()
   await expect
     .poll(async () => {
-      const r = await request.get('/api/v1/agent/settings', { headers: { Authorization: `Bearer ${token}` } })
+      const r = await request.get('/api/v1/agent/settings', { headers: { ...protocolHeaders, Authorization: `Bearer ${token}` } })
       return JSON.stringify((await r.json()).appProviders ?? [])
     }, { timeout: 60_000 })
     .toContain('app.mlx')

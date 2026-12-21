@@ -1901,6 +1901,7 @@
   "pluginPermNotifications": "Bildirişlər göndər",
   "pluginPermBackground": "Arxa plan tapşırıqlarını və cədvəllərini icra et",
   "pluginPermProviders": "AI model provayderlərinə və açarlarına daxil ol",
+  "pluginPermExecArgv": "İcazə siyahısındakı əmrləri shell olmadan birbaşa icra et",
   "resolved": "Həll edildi",
   "termTitleFormat": "Terminal başlığı formatı",
   "termTitleFormatVars": "Dəyişənlər",

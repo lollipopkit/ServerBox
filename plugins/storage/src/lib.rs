@@ -3882,19 +3882,24 @@ mod wasm_entry {
         })
     }
 
-    fn is_monitor_sudo_error(err: &Error) -> bool {
-        matches!(err, Error::PermissionDenied(m) if sbm_plugin_sdk::is_monitor_sudo_denied(m))
-    }
-
-    fn wipe_string(s: &mut String) {
-        // SAFETY: overwriting initialized UTF-8 bytes with valid NUL bytes before clear.
-        unsafe {
-            for b in s.as_bytes_mut() {
-                std::ptr::write_volatile(b, 0);
-            }
+    fn exec_root_shell_stdin(cmd: &str, stdin: &[u8]) -> Result<CmdOut, Error> {
+        let mut buf = stdin.to_vec();
+        let res = root::exec_stdin(cmd, &buf);
+        // SAFETY: overwrite initialized bytes before releasing the buffer.
+        for b in &mut buf {
+            unsafe { std::ptr::write_volatile(b, 0) };
         }
         std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
-        s.clear();
+        let out = res?;
+        Ok(CmdOut {
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            code: out.status,
+        })
+    }
+
+    fn is_monitor_sudo_error(err: &Error) -> bool {
+        matches!(err, Error::PermissionDenied(m) if sbm_plugin_sdk::is_monitor_sudo_denied(m))
     }
 
     fn probe_live() -> Result<ProbeOutcome, Error> {
@@ -4146,7 +4151,7 @@ mod wasm_entry {
             .toast(UiTone::Danger, truncate_utf8(&err.message(), 512)));
         }
 
-        let mut script = if action.needs_key() {
+        let (script, stdin_secret) = if action.needs_key() {
             let Some(pw) = passphrase else {
                 return Ok(patch_from(json!({
                     "secretPass": "",
@@ -4154,8 +4159,15 @@ mod wasm_entry {
                 }))
                 .toast(UiTone::Danger, model::StorageError::KeyRequired.message()));
             };
-            match action.script_with_passphrase(pw) {
-                Ok(s) => s,
+            if !model::passphrase_ok(pw) {
+                return Ok(patch_from(json!({
+                    "secretPass": "",
+                    "secretPassConfirm": "",
+                }))
+                .toast(UiTone::Danger, model::StorageError::InvalidPassphrase.message()));
+            }
+            match action.script_for_stdin() {
+                Ok(s) => (s, Some(pw.as_bytes())),
                 Err(e) => {
                     return Ok(patch_from(json!({
                         "secretPass": "",
@@ -4166,7 +4178,7 @@ mod wasm_entry {
             }
         } else {
             match action.script() {
-                Ok(s) => s,
+                Ok(s) => (s, None),
                 Err(e) => {
                     return Ok(patch_from(json!({
                         "secretPass": "",
@@ -4177,13 +4189,14 @@ mod wasm_entry {
             }
         };
 
-        let exec_res = exec_root_shell(&script);
-        wipe_string(&mut script);
+        let exec_res = match stdin_secret {
+            Some(bytes) => exec_root_shell_stdin(&script, bytes),
+            None => exec_root_shell(&script),
+        };
         let out = match exec_res {
             Ok(out) => out,
-            // TODO: WIT `ui::action` returns `Result<String, Error>` with no patch channel
-            // on `Err`, so host-side `secretPass`/`secretPassConfirm` cannot be cleared here
-            // without breaking Monitor's `AppSudoDialog` retry flow.
+            // Preserve the current state across Monitor's `AppSudoDialog` retry;
+            // the host clears secret fields when the retry finishes or is cancelled.
             Err(err) if is_monitor_sudo_error(&err) => return Err(err),
             Err(err) => {
                 return Ok(patch_from(json!({

@@ -441,7 +441,7 @@ impl RunCommand {
                 (head, tail, omitted)
             })
         };
-        let finished = command::run(command::Spec { command, sudo_password: password, timeout }, tx, &stop).await;
+        let finished = command::run(command::Spec { command, sudo_password: password, stdin: None, timeout }, tx, &stop).await;
         watcher.abort();
         let (head, tail, omitted) = collect.await.map_err(|e| e.to_string())?;
         hub.output_ended(flow);

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:dio/dio.dart';
 import 'package:fl_lib/fl_lib.dart';
@@ -191,6 +192,7 @@ abstract interface class PluginFfiAdapter {
     String locale, {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
   });
@@ -199,12 +201,14 @@ abstract interface class PluginFfiAdapter {
     String locale, {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
   });
   Future<ffi.PluginInfo> reload(String id, String locale);
   Future<ffi.PluginInfo> approvePermissions(
     String id,
     String locale, {
     List<String>? expectedPermissions,
+    List<String>? expectedExecAllow,
   });
   Future<void> setEnabled(String id, bool enabled);
   Future<void> remove(String id);
@@ -227,6 +231,7 @@ abstract interface class PluginFfiAdapter {
     hostCall, {
     String? targetId,
     List<String>? excludedPlugins,
+    String? locale,
   });
   Future<int> trimIdleInstances(Duration maxAge);
   Future<bool> hasProbePlugins();
@@ -285,6 +290,7 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     String locale, {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
   }) => ffi.pluginInstallFsba(
@@ -292,6 +298,7 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     locale: locale,
     approvePermissions: approvePermissions,
     reviewedPermissions: reviewedPermissions,
+    reviewedExecAllow: reviewedExecAllow,
     preApprovedPermissions: preApprovedPermissions,
     initialEnabled: initialEnabled,
   );
@@ -302,11 +309,13 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     String locale, {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
   }) => ffi.pluginMountDevDir(
     dir: dir,
     locale: locale,
     approvePermissions: approvePermissions,
     reviewedPermissions: reviewedPermissions,
+    reviewedExecAllow: reviewedExecAllow,
   );
 
   @override
@@ -318,10 +327,12 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     String id,
     String locale, {
     List<String>? expectedPermissions,
+    List<String>? expectedExecAllow,
   }) => ffi.pluginApprovePermissions(
     id: id,
     locale: locale,
     expectedPermissions: expectedPermissions,
+    expectedExecAllow: expectedExecAllow,
   );
 
   @override
@@ -380,10 +391,12 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     hostCall, {
     String? targetId,
     List<String>? excludedPlugins,
+    String? locale,
   }) => ffi.pluginDispatchHook(
     event: event,
     targetId: targetId,
     excludedPlugins: excludedPlugins,
+    locale: locale,
     hostCall: hostCall,
   );
 
@@ -621,6 +634,7 @@ final class PluginService {
     String locale = 'en',
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
   }) async {
@@ -629,6 +643,7 @@ final class PluginService {
       locale,
       approvePermissions: approvePermissions,
       reviewedPermissions: reviewedPermissions,
+      reviewedExecAllow: reviewedExecAllow,
       preApprovedPermissions: preApprovedPermissions,
       initialEnabled: initialEnabled,
     );
@@ -1042,11 +1057,13 @@ final class PluginService {
     String locale = 'en',
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
   }) => _ffi.mountDevDir(
     dir,
     locale,
     approvePermissions: approvePermissions,
     reviewedPermissions: reviewedPermissions,
+    reviewedExecAllow: reviewedExecAllow,
   );
 
   Future<ffi.PluginInfo> reload(String id, {String locale = 'en'}) =>
@@ -1056,10 +1073,12 @@ final class PluginService {
     String id, {
     String locale = 'en',
     List<String>? expectedPermissions,
+    List<String>? expectedExecAllow,
   }) => _ffi.approvePermissions(
     id,
     locale,
     expectedPermissions: expectedPermissions,
+    expectedExecAllow: expectedExecAllow,
   );
 
   Future<void> setEnabled(
@@ -1326,12 +1345,24 @@ final class PluginService {
     return denied;
   }
 
+  static String _resolveHostLocale(String? explicit) {
+    final trimmed = explicit?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) return trimmed;
+    if (getIt.isRegistered<SettingStore>()) {
+      final saved = Stores.setting.locale.fetch().trim();
+      if (saved.isNotEmpty) return saved;
+    }
+    final platform = PlatformDispatcher.instance.locale.toLanguageTag().trim();
+    return platform.isNotEmpty ? platform : 'en';
+  }
+
   /// Dispatches a typed lifecycle [event] to all enabled plugins subscribed to
   /// its kind.
   Future<List<String>> dispatchHook({
     required ProviderContainer container,
     required ffi.PluginHookEvent event,
     String? serverId,
+    String? locale,
   }) async {
     final denied = _deniedPluginsFor(serverId);
     try {
@@ -1345,6 +1376,7 @@ final class PluginService {
         ),
         targetId: serverId,
         excludedPlugins: denied.isEmpty ? null : denied,
+        locale: _resolveHostLocale(locale),
       );
     } finally {
       _syncMetricRevision(container, serverId);
@@ -1899,7 +1931,8 @@ final class PluginService {
     ffi.PluginHostCall_StoreList() ||
     ffi.PluginHostCall_StoreUsage() => 'store',
     ffi.PluginHostCall_Exec() => 'shell',
-    ffi.PluginHostCall_ExecRoot() => 'root',
+    ffi.PluginHostCall_ExecArgv() => 'argv',
+    ffi.PluginHostCall_ExecRoot() || ffi.PluginHostCall_ExecRootStdin() => 'root',
     ffi.PluginHostCall_JobRun() || ffi.PluginHostCall_JobRunRoot() => 'job',
     ffi.PluginHostCall_HttpFetch() => 'http',
     ffi.PluginHostCall_ScheduleList() ||
@@ -1928,7 +1961,9 @@ final class PluginService {
         call is! ffi.PluginHostCall_Log &&
         call is! ffi.PluginHostCall_JobLine &&
         call is! ffi.PluginHostCall_Exec &&
+        call is! ffi.PluginHostCall_ExecArgv &&
         call is! ffi.PluginHostCall_ExecRoot &&
+        call is! ffi.PluginHostCall_ExecRootStdin &&
         call is! ffi.PluginHostCall_JobRun &&
         call is! ffi.PluginHostCall_JobRunRoot) {
       return ffi.PluginHostReply.permissionDenied(
@@ -2073,11 +2108,32 @@ final class PluginService {
           cancel: cancel,
         );
 
+      case ffi.PluginHostCall_ExecArgv(:final argv, :final stdin):
+        return _handleExecArgv(
+          container,
+          serverId,
+          argv,
+          stdin,
+          pluginId: pluginId,
+          cancel: cancel,
+        );
+
       case ffi.PluginHostCall_ExecRoot(:final script):
         return _handleExecRoot(
           container,
           serverId,
           script,
+          pluginId: pluginId,
+          sudoPrompt: sudoPrompt,
+          cancel: cancel,
+        );
+
+      case ffi.PluginHostCall_ExecRootStdin(:final script, :final stdin):
+        return _handleExecRoot(
+          container,
+          serverId,
+          script,
+          stdin: stdin,
           pluginId: pluginId,
           sudoPrompt: sudoPrompt,
           cancel: cancel,
@@ -2555,6 +2611,32 @@ final class PluginService {
     _ => ffi.PluginHostReply.internal(detail: e.toString()),
   };
 
+  static String _shellQuoteUnix(String s) =>
+      "'${s.replaceAll("'", "'\\''")}'";
+
+  Future<ffi.PluginHostReply> _handleExecArgv(
+    ProviderContainer container,
+    String? serverId,
+    List<String> argv,
+    Uint8List? stdin, {
+    String? pluginId,
+    PluginCancelHandle? cancel,
+  }) async {
+    if (argv.isEmpty || argv.any((a) => a.contains('\x00'))) {
+      return const ffi.PluginHostReply.invalidArgument(detail: 'Invalid argv');
+    }
+    final command = 'exec -- ${argv.map(_shellQuoteUnix).join(' ')}';
+    return _handleExec(
+      container,
+      serverId,
+      command,
+      stdin,
+      pluginId: pluginId,
+      cancel: cancel,
+      auditKind: 'argv',
+    );
+  }
+
   Future<ffi.PluginHostReply> _handleExec(
     ProviderContainer container,
     String? serverId,
@@ -2562,6 +2644,7 @@ final class PluginService {
     Uint8List? stdin, {
     String? pluginId,
     PluginCancelHandle? cancel,
+    String auditKind = 'shell',
   }) async {
     String? stdinText;
     if (stdin != null) {
@@ -2610,7 +2693,7 @@ final class PluginService {
         diagnostics.recordExec(
           pluginId: pluginId,
           serverId: serverId,
-          kind: 'shell',
+          kind: auditKind,
           command: script,
           durationMs: sw.elapsedMilliseconds,
           exitCode: exitCode,
@@ -2699,12 +2782,23 @@ final class PluginService {
     ProviderContainer container,
     String? serverId,
     String script, {
+    Uint8List? stdin,
     String? pluginId,
     PluginSudoPrompt? sudoPrompt,
     bool exitCodeOnly = false,
     PluginJobLineCallback? onJobLine,
     PluginCancelHandle? cancel,
   }) async {
+    String? stdinText;
+    if (stdin != null) {
+      try {
+        stdinText = utf8.decode(stdin, allowMalformed: false);
+      } on FormatException {
+        return const ffi.PluginHostReply.invalidArgument(
+          detail: 'stdin must be valid UTF-8',
+        );
+      }
+    }
     final sw = Stopwatch()..start();
     int? auditExitCode;
     String? auditErrorKind;
@@ -2772,14 +2866,24 @@ final class PluginService {
             ffi.PluginHostReply.exitCode(status: code ?? -1),
           );
         }
-        final res = await PrivilegedExec.runVerified(
-          exec,
-          script,
-          isRoot: true,
-          onStdout: outEmitter?.add,
-          onStderr: errEmitter?.add,
-          cancel: cancel?.onCancel,
-        );
+        final res = stdinText != null
+            ? await PrivilegedExec.runVerifiedWithStdin(
+                exec,
+                script,
+                isRoot: true,
+                stdinText: stdinText,
+                onStdout: outEmitter?.add,
+                onStderr: errEmitter?.add,
+                cancel: cancel?.onCancel,
+              )
+            : await PrivilegedExec.runVerified(
+                exec,
+                script,
+                isRoot: true,
+                onStdout: outEmitter?.add,
+                onStderr: errEmitter?.add,
+                cancel: cancel?.onCancel,
+              );
         return buildReply(res);
       }
 
@@ -2907,15 +3011,26 @@ final class PluginService {
           ffi.PluginHostReply.exitCode(status: code ?? -1),
         );
       }
-      final res = await PrivilegedExec.runVerified(
-        exec,
-        script,
-        isRoot: false,
-        password: verifiedPassword,
-        onStdout: outEmitter?.add,
-        onStderr: errEmitter?.add,
-        cancel: cancel?.onCancel,
-      );
+      final res = stdinText != null
+          ? await PrivilegedExec.runVerifiedWithStdin(
+              exec,
+              script,
+              isRoot: false,
+              stdinText: stdinText,
+              password: verifiedPassword,
+              onStdout: outEmitter?.add,
+              onStderr: errEmitter?.add,
+              cancel: cancel?.onCancel,
+            )
+          : await PrivilegedExec.runVerified(
+              exec,
+              script,
+              isRoot: false,
+              password: verifiedPassword,
+              onStdout: outEmitter?.add,
+              onStderr: errEmitter?.add,
+              cancel: cancel?.onCancel,
+            );
       return buildReply(res);
     } catch (e) {
       return recordAndReturn(_mapExecException(e));

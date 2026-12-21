@@ -11,6 +11,7 @@
 
 import { execSync } from 'node:child_process'
 import { expect, test, type APIRequestContext } from '@playwright/test'
+import { protocolHeaders } from '../src/lib/protocol'
 import { signIn } from './signin'
 import { frameOf, installFromStore, openApp, row, navigate } from './desk_app'
 
@@ -27,11 +28,14 @@ const onVm = (command: string) => execSync(`${env.SBM_E2E_VM} "su - sbm -c '${co
 
 /// An Agent mode provider speaking Chat Completions, as the operator adds one.
 async function addProvider(request: APIRequestContext) {
-  const login = await request.post('/api/v1/login', { data: { password: env.SBM_E2E_PANEL_PASSWORD } })
+  const login = await request.post('/api/v1/login', {
+    headers: protocolHeaders,
+    data: { password: env.SBM_E2E_PANEL_PASSWORD },
+  })
   expect(login.ok()).toBeTruthy()
   const { token } = await login.json()
   const put = await request.put('/api/v1/agent/settings', {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { ...protocolHeaders, Authorization: `Bearer ${token}` },
     data: {
       model: { provider: 'e2e', id: 'e2e-model' },
       providers: [{ id: 'e2e', name: 'E2E provider', api: 'openai-completions', baseUrl: 'http://127.0.0.1:18181/v1', models: [{ id: 'e2e-model' }] }],

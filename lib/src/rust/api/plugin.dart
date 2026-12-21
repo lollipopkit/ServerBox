@@ -11,7 +11,7 @@ part 'plugin.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `fan_out_and_parse`, `get_manager`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `reply_err`, `run_local_probe_cmd`, `shared_metrics`, `slot_lock`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DartHostBridge`, `ProbeParseHost`, `RuntimeSlot`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `schedule_list`, `schedule_run_now`, `schedule_set`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `schedule_list`, `schedule_run_now`, `schedule_set`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
 
 /// Allocates a fresh cancellation token for [`plugin_invoke_cancellable`].
 PluginCancelToken pluginCancelToken() =>
@@ -50,6 +50,7 @@ Future<PluginInfo> pluginInstallFsba({
   required String locale,
   required bool approvePermissions,
   List<String>? reviewedPermissions,
+  List<String>? reviewedExecAllow,
   List<String>? preApprovedPermissions,
   bool? initialEnabled,
 }) => RustLib.instance.api.crateApiPluginPluginInstallFsba(
@@ -57,6 +58,7 @@ Future<PluginInfo> pluginInstallFsba({
   locale: locale,
   approvePermissions: approvePermissions,
   reviewedPermissions: reviewedPermissions,
+  reviewedExecAllow: reviewedExecAllow,
   preApprovedPermissions: preApprovedPermissions,
   initialEnabled: initialEnabled,
 );
@@ -68,11 +70,13 @@ Future<PluginInfo> pluginMountDevDir({
   required String locale,
   required bool approvePermissions,
   List<String>? reviewedPermissions,
+  List<String>? reviewedExecAllow,
 }) => RustLib.instance.api.crateApiPluginPluginMountDevDir(
   dir: dir,
   locale: locale,
   approvePermissions: approvePermissions,
   reviewedPermissions: reviewedPermissions,
+  reviewedExecAllow: reviewedExecAllow,
 );
 
 /// Atomically reloads [id] from disk; keeps the previous generation active if
@@ -86,10 +90,12 @@ Future<PluginInfo> pluginApprovePermissions({
   required String id,
   required String locale,
   List<String>? expectedPermissions,
+  List<String>? expectedExecAllow,
 }) => RustLib.instance.api.crateApiPluginPluginApprovePermissions(
   id: id,
   locale: locale,
   expectedPermissions: expectedPermissions,
+  expectedExecAllow: expectedExecAllow,
 );
 
 Future<void> pluginSetEnabled({required String id, required bool enabled}) =>
@@ -146,11 +152,13 @@ Future<List<String>> pluginDispatchHook({
   required PluginHookEvent event,
   String? targetId,
   List<String>? excludedPlugins,
+  String? locale,
   required FutureOr<PluginHostReply> Function(String, PluginHostCall) hostCall,
 }) => RustLib.instance.api.crateApiPluginPluginDispatchHook(
   event: event,
   targetId: targetId,
   excludedPlugins: excludedPlugins,
+  locale: locale,
   hostCall: hostCall,
 );
 
@@ -395,8 +403,16 @@ sealed class PluginHostCall with _$PluginHostCall {
     required String script,
     Uint8List? stdin,
   }) = PluginHostCall_Exec;
+  const factory PluginHostCall.execArgv({
+    required List<String> argv,
+    Uint8List? stdin,
+  }) = PluginHostCall_ExecArgv;
   const factory PluginHostCall.execRoot({required String script}) =
       PluginHostCall_ExecRoot;
+  const factory PluginHostCall.execRootStdin({
+    required String script,
+    required Uint8List stdin,
+  }) = PluginHostCall_ExecRootStdin;
   const factory PluginHostCall.jobLine({required String text}) =
       PluginHostCall_JobLine;
   const factory PluginHostCall.jobRun({required String script}) =
@@ -497,6 +513,7 @@ class PluginInfo {
   final String glyph;
   final String tone;
   final List<String> permissions;
+  final List<String> execAllow;
   final List<String> os;
   final String? cardSlot;
   final List<String> approvedPermissions;
@@ -523,6 +540,7 @@ class PluginInfo {
     required this.glyph,
     required this.tone,
     required this.permissions,
+    required this.execAllow,
     required this.os,
     this.cardSlot,
     required this.approvedPermissions,
@@ -551,6 +569,7 @@ class PluginInfo {
       glyph.hashCode ^
       tone.hashCode ^
       permissions.hashCode ^
+      execAllow.hashCode ^
       os.hashCode ^
       cardSlot.hashCode ^
       approvedPermissions.hashCode ^
@@ -581,6 +600,7 @@ class PluginInfo {
           glyph == other.glyph &&
           tone == other.tone &&
           permissions == other.permissions &&
+          execAllow == other.execAllow &&
           os == other.os &&
           cardSlot == other.cardSlot &&
           approvedPermissions == other.approvedPermissions &&
@@ -736,6 +756,7 @@ class PluginPreview {
   final String glyph;
   final String tone;
   final List<String> permissions;
+  final List<String> execAllow;
   final List<String> os;
   final String? cardSlot;
   final String? signer;
@@ -749,6 +770,7 @@ class PluginPreview {
     required this.glyph,
     required this.tone,
     required this.permissions,
+    required this.execAllow,
     required this.os,
     this.cardSlot,
     this.signer,
@@ -764,6 +786,7 @@ class PluginPreview {
       glyph.hashCode ^
       tone.hashCode ^
       permissions.hashCode ^
+      execAllow.hashCode ^
       os.hashCode ^
       cardSlot.hashCode ^
       signer.hashCode ^
@@ -781,6 +804,7 @@ class PluginPreview {
           glyph == other.glyph &&
           tone == other.tone &&
           permissions == other.permissions &&
+          execAllow == other.execAllow &&
           os == other.os &&
           cardSlot == other.cardSlot &&
           signer == other.signer &&

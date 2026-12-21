@@ -6875,6 +6875,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Auf KI-Modellanbieter und deren Schlüssel zugreifen';
 
   @override
+  String get pluginPermExecArgv =>
+      'Freigegebene Befehle direkt ohne Shell ausführen';
+
+  @override
   String get resolved => 'Behoben';
 
   @override

@@ -1172,6 +1172,7 @@ const de = {
 	settingsPermProcess: 'beliebige Shell-Befehle auf diesem Server mit dem Konto des Monitors auszuführen',
 	settingsPermRoot: 'Skripte als root auszuführen, jedes Mal nach Bestätigung mit dem sudo-Passwort',
 	settingsPermProviders: 'die Modellanbieter des Agent-Modus samt ihrer Schlüssel zu verwenden',
+	settingsPermExecArgv: 'freigegebene Befehle direkt ohne Shell auszuführen',
 	settingsPermNetwork: 'Webanfragen von diesem Server aus zu stellen und Dateien in den eigenen Ordner herunterzuladen',
 	settingsAppNoPermissions: 'Keine Berechtigungen',
 	settingsAppRefused: 'Das Paket wurde abgelehnt: {reason}',

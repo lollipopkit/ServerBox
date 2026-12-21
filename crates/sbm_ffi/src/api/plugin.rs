@@ -210,6 +210,7 @@ pub struct PluginPreview {
     pub glyph: String,
     pub tone: String,
     pub permissions: Vec<String>,
+    pub exec_allow: Vec<String>,
     pub os: Vec<String>,
     pub card_slot: Option<String>,
     pub signer: Option<String>,
@@ -226,6 +227,7 @@ impl From<PackagePreview> for PluginPreview {
             glyph: p.glyph,
             tone: p.tone,
             permissions: p.permissions,
+            exec_allow: p.exec_allow,
             os: p.os,
             card_slot: p.card_slot,
             signer: p.signer,
@@ -292,6 +294,7 @@ pub struct PluginInfo {
     pub glyph: String,
     pub tone: String,
     pub permissions: Vec<String>,
+    pub exec_allow: Vec<String>,
     pub os: Vec<String>,
     pub card_slot: Option<String>,
     pub approved_permissions: Vec<String>,
@@ -321,6 +324,7 @@ impl From<PluginSnapshot> for PluginInfo {
             glyph: s.glyph,
             tone: s.tone,
             permissions: s.permissions,
+            exec_allow: s.exec_allow,
             os: s.os,
             card_slot: s.card_slot,
             approved_permissions: s.approved_permissions,
@@ -460,7 +464,9 @@ pub struct PluginStoreEntry {
 pub enum PluginHostCall {
     Log { level: PluginLogLevel, message: String },
     Exec { script: String, stdin: Option<Vec<u8>> },
+    ExecArgv { argv: Vec<String>, stdin: Option<Vec<u8>> },
     ExecRoot { script: String },
+    ExecRootStdin { script: String, stdin: Vec<u8> },
     JobLine { text: String },
     JobRun { script: String },
     JobRunRoot { script: String },
@@ -534,6 +540,7 @@ struct DartHostBridge {
     scope: Option<String>,
     target_id: Option<String>,
     locale: Option<String>,
+    exec_allow: Vec<String>,
     metrics: Arc<MetricStore>,
 }
 
@@ -656,6 +663,10 @@ impl AppHost for DartHostBridge {
             .to_string()
     }
 
+    fn exec_allow(&self) -> &[String] {
+        &self.exec_allow
+    }
+
     async fn exec(&self, script: String, stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
         match (self.callback)(PluginHostCall::Exec { script, stdin }).await {
             PluginHostReply::Exec { status, stdout, stderr } => Ok(ExecOutput { status, stdout, stderr }),
@@ -663,8 +674,22 @@ impl AppHost for DartHostBridge {
         }
     }
 
+    async fn exec_argv(&self, argv: Vec<String>, stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
+        match (self.callback)(PluginHostCall::ExecArgv { argv, stdin }).await {
+            PluginHostReply::Exec { status, stdout, stderr } => Ok(ExecOutput { status, stdout, stderr }),
+            other => Err(reply_err(other)),
+        }
+    }
+
     async fn exec_root(&self, script: String) -> Result<ExecOutput, AppError> {
         match (self.callback)(PluginHostCall::ExecRoot { script }).await {
+            PluginHostReply::Exec { status, stdout, stderr } => Ok(ExecOutput { status, stdout, stderr }),
+            other => Err(reply_err(other)),
+        }
+    }
+
+    async fn exec_root_stdin(&self, script: String, stdin: Vec<u8>) -> Result<ExecOutput, AppError> {
+        match (self.callback)(PluginHostCall::ExecRootStdin { script, stdin }).await {
             PluginHostReply::Exec { status, stdout, stderr } => Ok(ExecOutput { status, stdout, stderr }),
             other => Err(reply_err(other)),
         }
@@ -825,6 +850,7 @@ pub async fn plugin_install_fsba(
     locale: String,
     approve_permissions: bool,
     reviewed_permissions: Option<Vec<String>>,
+    reviewed_exec_allow: Option<Vec<String>>,
     pre_approved_permissions: Option<Vec<String>>,
     initial_enabled: Option<bool>,
 ) -> Result<PluginInfo, PluginBridgeError> {
@@ -837,6 +863,7 @@ pub async fn plugin_install_fsba(
             &loc,
             approve_permissions,
             reviewed_permissions.as_deref(),
+            reviewed_exec_allow.as_deref(),
             pre_approved_permissions.as_deref(),
             initial_enabled,
         )
@@ -859,6 +886,7 @@ pub async fn plugin_mount_dev_dir(
     locale: String,
     approve_permissions: bool,
     reviewed_permissions: Option<Vec<String>>,
+    reviewed_exec_allow: Option<Vec<String>>,
 ) -> Result<PluginInfo, PluginBridgeError> {
     let mgr = get_manager().await?;
     let mgr_mount = mgr.clone();
@@ -869,6 +897,7 @@ pub async fn plugin_mount_dev_dir(
             &loc,
             approve_permissions,
             reviewed_permissions.as_deref(),
+            reviewed_exec_allow.as_deref(),
         )
     })
     .await
@@ -906,10 +935,16 @@ pub async fn plugin_approve_permissions(
     id: String,
     locale: String,
     expected_permissions: Option<Vec<String>>,
+    expected_exec_allow: Option<Vec<String>>,
 ) -> Result<PluginInfo, PluginBridgeError> {
     let mgr = get_manager().await?;
     let snap = tokio::task::spawn_blocking(move || {
-        mgr.approve_permissions_checked(&id, expected_permissions.as_deref(), &locale)
+        mgr.approve_permissions_checked(
+            &id,
+            expected_permissions.as_deref(),
+            expected_exec_allow.as_deref(),
+            &locale,
+        )
     })
     .await
     .map_err(|e| PluginBridgeError::Io { detail: e.to_string() })??;
@@ -969,12 +1004,14 @@ async fn invoke_inner(
         serde_json::from_str(&req.args_json)
             .map_err(|e| PluginBridgeError::InvalidArguments { detail: e.to_string() })?
     };
+    let exec_allow = mgr.exec_allow(&req.plugin_id);
     let host: Arc<dyn AppHost> = Arc::new(DartHostBridge {
         callback: Arc::new(host_call),
         plugin_id: req.plugin_id.clone(),
         scope: req.scope.clone(),
         target_id: req.target_id.clone(),
         locale: req.locale.clone(),
+        exec_allow,
         metrics: mgr.metrics(),
     });
     let val = mgr
@@ -1055,6 +1092,7 @@ pub async fn plugin_dispatch_hook(
     event: PluginHookEvent,
     target_id: Option<String>,
     excluded_plugins: Option<Vec<String>>,
+    locale: Option<String>,
     host_call: impl Fn(String, PluginHostCall) -> DartFnFuture<PluginHostReply> + Send + Sync + 'static,
 ) -> Result<Vec<String>, PluginBridgeError> {
     let mgr = get_manager().await?;
@@ -1068,12 +1106,14 @@ pub async fn plugin_dispatch_hook(
             let pid = plugin_id.to_string();
             let cb = shared_cb.clone();
             let cb_pid = pid.clone();
+            let exec_allow = mgr.exec_allow(&pid);
             Arc::new(DartHostBridge {
                 callback: Arc::new(move |call| cb(cb_pid.clone(), call)),
                 plugin_id: pid,
                 scope: target_id.as_ref().map(|t| format!("hook:{t}")),
                 target_id: target_id.clone(),
-                locale: None,
+                locale: locale.clone(),
+                exec_allow,
                 metrics: metrics.clone(),
             })
         })

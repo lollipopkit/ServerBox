@@ -6845,6 +6845,10 @@ class AppLocalizationsUk extends AppLocalizations {
       'Отримувати доступ до провайдерів ШІ-моделей та їхніх ключів';
 
   @override
+  String get pluginPermExecArgv =>
+      'Запускати дозволені команди напряму без shell';
+
+  @override
   String get resolved => 'Вирішено';
 
   @override

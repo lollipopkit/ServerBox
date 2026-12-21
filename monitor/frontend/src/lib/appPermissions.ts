@@ -16,6 +16,8 @@ export function permissionText(ll: TranslationFunctions, permission: string): st
       return ll.settingsPermMetrics()
     case 'process':
       return ll.settingsPermProcess()
+    case 'exec-argv':
+      return ll.settingsPermExecArgv()
     case 'root':
       return ll.settingsPermRoot()
     case 'providers':

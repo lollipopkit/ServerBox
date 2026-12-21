@@ -43,7 +43,12 @@
     return typeof t === 'string' ? t : (t.en ?? app.id)
   }
 
-  const permissionText = (p: string) => describePermission($LL, p)
+  const permissionText = (app: InstalledApp, p: string) => {
+    const label = describePermission($LL, p)
+    return p === 'exec-argv' && app.manifest.execAllow?.length
+      ? `${label} (${app.manifest.execAllow.join(', ')})`
+      : label
+  }
 
   function refusal(e: unknown): string {
     if (e instanceof ApiError) {
@@ -84,7 +89,7 @@
     if (!asking) return ''
     const name = titleOf(asking.app)
     if (asking.kind === 'remove') return $LL.settingsAppRemoveMessage({ name })
-    const asks = asking.app.manifest.permissions.map(permissionText)
+    const asks = asking.app.manifest.permissions.map((p) => permissionText(asking!.app, p))
     const what = asks.length ? $LL.settingsAppApproveMessage({ name, permissions: asks.join(', ') }) : $LL.settingsAppApproveBare({ name })
     return `${what} ${$LL.settingsAppApproveRisk()}`
   })
@@ -93,7 +98,7 @@
 <Group title={$LL.settingsInstalledApps()}>
   {#each apps as app (app.id)}
     {@const title = titleOf(app)}
-    <Row label={title} sub="{app.version} · {app.sha256.slice(0, 12)} · {app.manifest.permissions.map(permissionText).join(', ') || $LL.settingsAppNoPermissions()}">
+    <Row label={title} sub="{app.version} · {app.sha256.slice(0, 12)} · {app.manifest.permissions.map((p) => permissionText(app, p)).join(', ') || $LL.settingsAppNoPermissions()}">
       {#snippet leading()}<AppIcon glyph={app.manifest.glyph} tone={app.manifest.tone as IconTone} size={26} />{/snippet}
       {#if !app.approved_permissions}
         <Badge tone="warning" dot>{$LL.settingsAppWaiting()}</Badge>

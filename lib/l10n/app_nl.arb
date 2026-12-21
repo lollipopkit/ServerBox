@@ -1901,6 +1901,7 @@
   "pluginPermNotifications": "Meldingen verzenden",
   "pluginPermBackground": "Achtergrondtaken en planningen uitvoeren",
   "pluginPermProviders": "Toegang tot AI-modelproviders en hun sleutels",
+  "pluginPermExecArgv": "Toegestane opdrachten direct uitvoeren zonder shell",
   "resolved": "Opgelost",
   "termTitleFormat": "Terminaltitel-opmaak",
   "termTitleFormatVars": "Variabelen",

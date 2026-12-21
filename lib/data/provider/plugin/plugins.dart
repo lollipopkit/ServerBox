@@ -650,6 +650,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     List<int> bytes, {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
   }) async {
     final svc = ref.read(pluginServiceProvider);
     await svc.init();
@@ -658,6 +659,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       locale: _locale,
       approvePermissions: approvePermissions,
       reviewedPermissions: reviewedPermissions,
+      reviewedExecAllow: reviewedExecAllow,
     );
     syncPluginInstallOrder([info.id]);
     if (!_disposed) await _reloadList(svc, clearReloadError: true);
@@ -668,6 +670,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     String dir, {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
   }) async {
     final svc = ref.read(pluginServiceProvider);
     await svc.init();
@@ -676,6 +679,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       locale: _locale,
       approvePermissions: approvePermissions,
       reviewedPermissions: reviewedPermissions,
+      reviewedExecAllow: reviewedExecAllow,
     );
     syncPluginInstallOrder([info.id]);
     if (!_disposed) await _reloadList(svc, clearReloadError: true);
@@ -692,12 +696,14 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
   Future<ffi.PluginInfo> approvePermissions(
     String id, {
     List<String>? expectedPermissions,
+    List<String>? expectedExecAllow,
   }) async {
     final svc = ref.read(pluginServiceProvider);
     final info = await svc.approvePermissions(
       id,
       locale: _locale,
       expectedPermissions: expectedPermissions,
+      expectedExecAllow: expectedExecAllow,
     );
     if (!_disposed) await _reloadList(svc);
     return info;

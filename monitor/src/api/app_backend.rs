@@ -120,16 +120,23 @@ fn failure(f: Failure) -> (u16, Refusal) {
     }
 }
 
-/// An approved `wasm` app's backend digest and approved permissions.
-async fn approved(state: &AppState, id: &str) -> Result<Option<(String, Vec<String>)>, sqlx::Error> {
-    let row: Option<(Option<String>, String)> = sqlx::query_as(
-        "SELECT p.approved_permissions, f.sha256 FROM desk_app_package p \
+/// An approved `wasm` app's backend digest, approved permissions, and `execAllow` list.
+async fn approved(
+    state: &AppState,
+    id: &str,
+) -> Result<Option<(String, Vec<String>, Vec<String>)>, sqlx::Error> {
+    let row: Option<(Option<String>, String, String)> = sqlx::query_as(
+        "SELECT p.approved_permissions, p.manifest, f.sha256 FROM desk_app_package p \
          JOIN desk_app_file f ON f.app_id = p.app_id AND f.path = 'backend.wasm' WHERE p.app_id = ?",
     )
     .bind(id)
     .fetch_optional(&state.db)
     .await?;
-    Ok(row.and_then(|(approved, sha)| Some((sha, serde_json::from_str(&approved?).unwrap_or_default()))))
+    Ok(row.and_then(|(approved, manifest_json, sha)| {
+        let perms = serde_json::from_str(&approved?).unwrap_or_default();
+        let exec_allow = crate::apps::runtime::exec_allow_from_manifest_json(&manifest_json);
+        Some((sha, perms, exec_allow))
+    }))
 }
 
 /// The sudo password a request may use: tried before anything runs.
@@ -160,7 +167,7 @@ async fn prepare(
     // Capture lifecycle epoch before loading DB state so concurrent removal
     // invalidates this invocation before it touches plugin storage or dirs.
     let epoch = state.apps.probe_app_epoch(id);
-    let (sha, permissions) = match approved(state, id).await {
+    let (sha, permissions, exec_allow) = match approved(state, id).await {
         Ok(Some(v)) => v,
         Ok(None) => return Err(refusal(404, "notFound", "")),
         Err(e) => return Err(super::respond::internal(&e)),
@@ -196,7 +203,7 @@ async fn prepare(
     if state.apps.probe_app_epoch(id) != epoch {
         return Err(refusal(404, "notFound", ""));
     }
-    let grant = Grant { state: state.clone(), app: id.to_string(), user: caller.id, permissions, reach };
+    let grant = Grant { state: state.clone(), app: id.to_string(), user: caller.id, permissions, exec_allow, reach };
     Ok((backend, Ctx::new(grant, password, None, epoch)))
 }
 
@@ -550,7 +557,7 @@ pub struct SetScheduleBody {
 }
 
 async fn require_background_app(state: &AppState, id: &str) -> Result<(), HttpResponse> {
-    let (_, permissions) = match approved(state, id).await {
+    let (_, permissions, _) = match approved(state, id).await {
         Ok(Some(v)) => v,
         Ok(None) => return Err(refusal(404, "notFound", "")),
         Err(e) => return Err(super::respond::internal(&e)),

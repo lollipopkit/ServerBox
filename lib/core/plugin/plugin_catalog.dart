@@ -198,6 +198,24 @@ final class PluginCatalogEntry {
             }
           }
         }
+        if (norm == 'zh' ||
+            norm == 'zh-cn' ||
+            norm == 'zh-sg' ||
+            norm == 'zh-my' ||
+            norm.startsWith('zh-hans')) {
+          for (final target in const ['zh', 'zh-cn']) {
+            for (final entry in field.entries) {
+              final k = entry.key;
+              final v = entry.value;
+              if (k is String &&
+                  v is String &&
+                  v.isNotEmpty &&
+                  k.replaceAll('_', '-').toLowerCase() == target) {
+                return v;
+              }
+            }
+          }
+        }
         final lang = norm.split('-').first;
         for (final entry in field.entries) {
           final k = entry.key;

@@ -7,6 +7,9 @@ import 'package:server_box/src/rust/api/exec_session.dart' show SudoEntry, sudoE
 abstract final class PrivilegedExec {
   static const _passwordlessProbe = 'true';
   static const _streamDrainTimeout = Duration(seconds: 5);
+  // Matches `sbm_parser::sudo::SudoEntry::LOCALE_PREFIX`.
+  static const _sudoLocalePrefix = 'env LC_ALL= LC_MESSAGES=C LANGUAGE=';
+  static const _maxStdinExecScriptB64Bytes = 65536;
 
   // The shell the script is fed to, in each of the ways into root
   // (`sbm_parser::sudo`).
@@ -100,6 +103,86 @@ abstract final class PrivilegedExec {
     return exec.run(
       script,
       entry: _passwordless,
+      onStdout: onStdout,
+      onStderr: onStderr,
+      cancel: cancel,
+    );
+  }
+
+  /// Runs [script] as root while delivering [stdinText] to the command's stdin
+  /// instead of embedding it inside [script].
+  ///
+  /// The caller must have already verified either passwordless sudo
+  /// (`password == null`) or [password]. For password-authenticated sudo, the
+  /// password line is consumed by `sudo -S -k -p ''` and the remaining bytes
+  /// stay on the command's stdin.
+  static Future<ExecResult> runVerifiedWithStdin(
+    CommandExec exec,
+    String script, {
+    required bool isRoot,
+    required String stdinText,
+    String? password,
+    OnExecOutput? onStdout,
+    OnExecOutput? onStderr,
+    Future<void>? cancel,
+  }) {
+    final b64 = base64Encode(utf8.encode(script));
+    if (b64.length > _maxStdinExecScriptB64Bytes) {
+      throw ArgumentError('scriptTooLargeForStdinExec');
+    }
+    final inner = 'sh -c \'eval "\$(printf %s "\$1" | base64 -d)"\' _ $b64';
+    if (isRoot) {
+      return exec.run(
+        inner,
+        stdin: stdinText,
+        onStdout: onStdout,
+        onStderr: onStderr,
+        cancel: cancel,
+      );
+    }
+    if (password != null) {
+      if (password.contains('\n') ||
+          password.contains('\r') ||
+          password.contains('\x00')) {
+        throw ArgumentError('invalidSudoPassword');
+      }
+      // Deliver the password through a private `0600` FIFO and `SUDO_ASKPASS`
+      // (`0700` dir, removed on exit/INT/TERM) so neither TOCTOU NOPASSWD nor
+      // partial `NOPASSWD: /bin/sh` can ever pass the password to command stdin,
+      // and `$b64` appears once to stay well under Linux's 128 KiB ARG_MAX.
+      final cmd =
+          '_sbm_d=""; '
+          'for _sbm_base in "\${TMPDIR:-/tmp}" /var/tmp; do '
+          '_sbm_cand=\$(mktemp -d "\$_sbm_base/sbm-ask.XXXXXX" 2>/dev/null) || continue; '
+          'chmod 700 "\$_sbm_cand" || { rm -rf "\$_sbm_cand"; continue; }; '
+          'printf \'%s\\n\' \'#!/bin/sh\' \'exit 0\' > "\$_sbm_cand/t" && chmod 700 "\$_sbm_cand/t" && "\$_sbm_cand/t" 2>/dev/null || { rm -rf "\$_sbm_cand"; continue; }; '
+          'rm -f "\$_sbm_cand/t"; _sbm_d="\$_sbm_cand"; break; '
+          'done; '
+          '[ -n "\$_sbm_d" ] || exit 1; '
+          '_sbm_f="\$_sbm_d/p"; _sbm_a="\$_sbm_d/a"; '
+          'trap \'rm -rf "\$_sbm_d"\' EXIT INT TERM; '
+          'mkfifo -m 600 "\$_sbm_f" || exit 1; '
+          'printf \'%s\\n\' \'#!/bin/sh\' \'exec 3< "\${0%/*}/p" && rm -f -- "\$0" "\${0%/*}/p" && exec cat <&3\' > "\$_sbm_a" || exit 1; '
+          'chmod 700 "\$_sbm_a" || exit 1; '
+          'IFS= read -r _sbm_pw; '
+          '(printf \'%s\\n\' "\$_sbm_pw" > "\$_sbm_f") </dev/null >/dev/null 2>&1 & '
+          '_sbm_wpid=\$!; unset _sbm_pw; '
+          '$_sudoLocalePrefix SUDO_ASKPASS="\$_sbm_a" sudo -A -k -p \'\' -- $inner; '
+          '_sbm_rc=\$?; '
+          'kill "\$_sbm_wpid" 2>/dev/null || true; '
+          'wait "\$_sbm_wpid" 2>/dev/null || true; '
+          'exit "\$_sbm_rc"';
+      return exec.run(
+        cmd,
+        stdin: '$password\n$stdinText',
+        onStdout: onStdout,
+        onStderr: onStderr,
+        cancel: cancel,
+      );
+    }
+    return exec.run(
+      '$_sudoLocalePrefix sudo -n -- $inner',
+      stdin: stdinText,
       onStdout: onStdout,
       onStderr: onStderr,
       cancel: cancel,

@@ -501,6 +501,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         id: plugin.id,
         version: plugin.version,
         permissions: plugin.permissions,
+        execAllow: plugin.execAllow,
         glyph: plugin.glyph,
         tone: plugin.tone,
         signer: plugin.signer,
@@ -514,6 +515,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
             .approvePermissions(
               plugin.id,
               expectedPermissions: plugin.permissions,
+              expectedExecAllow: plugin.execAllow,
             );
         // Updated approvedPermissions changes `_renderKeyFor`, so build() triggers
         // a single fresh `_renderUi` without duplicate concurrent invocations.

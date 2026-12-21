@@ -1172,6 +1172,7 @@ const uk = {
 	settingsPermProcess: 'виконувати довільні команди оболонки на цьому сервері від імені облікового запису Monitor',
 	settingsPermRoot: 'запускати скрипти від імені root після кожного підтвердження паролем sudo',
 	settingsPermProviders: 'використовувати провайдери моделей режиму Agent, зокрема їхні ключі',
+	settingsPermExecArgv: 'запускати дозволені команди напряму без shell',
 	settingsPermNetwork: 'надсилати веб-запити з цього сервера й завантажувати файли до власної папки',
 	settingsAppNoPermissions: 'Немає дозволів',
 	settingsAppRefused: 'Пакет відхилено: {reason}',

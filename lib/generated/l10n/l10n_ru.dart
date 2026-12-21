@@ -6847,6 +6847,10 @@ class AppLocalizationsRu extends AppLocalizations {
       'Использовать провайдеров ИИ-моделей и их ключи';
 
   @override
+  String get pluginPermExecArgv =>
+      'Запускать разрешённые команды напрямую без shell';
+
+  @override
   String get resolved => 'Решено';
 
   @override

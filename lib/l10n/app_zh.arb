@@ -1910,6 +1910,7 @@
   "pluginPermNotifications": "发送通知",
   "pluginPermBackground": "运行后台任务和定时计划",
   "pluginPermProviders": "访问 AI 模型提供商及其密钥",
+  "pluginPermExecArgv": "在不经 shell 的情况下直接运行白名单命令",
   "resolved": "已解决",
   "termTitleFormat": "终端标题格式",
   "termTitleFormatVars": "变量",

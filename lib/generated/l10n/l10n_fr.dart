@@ -6888,6 +6888,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'Accéder aux fournisseurs de modèles IA et à leurs clés';
 
   @override
+  String get pluginPermExecArgv =>
+      'Exécuter directement les commandes autorisées sans shell';
+
+  @override
   String get resolved => 'Résolu';
 
   @override

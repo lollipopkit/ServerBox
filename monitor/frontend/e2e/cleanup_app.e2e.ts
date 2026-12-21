@@ -35,7 +35,10 @@ test('Cleanup as a package installs, scans and cleans as root through the desk',
   const app = frameOf(page, APP)
 
   await test.step('a scan as root finds what was made; the password is remembered', async () => {
-    await app.getByRole('button', { name: 'Scan', exact: true }).click()
+    await page
+      .getByRole('dialog', { name: 'Cleanup' })
+      .getByRole('button', { name: 'Scan', exact: true })
+      .click()
     await sudoDialog(page, 'Cleanup', 'Scan', { password: sudo, remember: true })
     await expect(row(app, 'Can go')).toBeVisible({ timeout: 15 * 60_000 })
     for (const label of MADE) await expect(row(app, label), label).toBeVisible({ timeout: 60_000 })

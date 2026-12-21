@@ -90,6 +90,7 @@ final class _StubInvokeFfiAdapter implements PluginFfiAdapter {
     hostCall, {
     String? targetId,
     List<String>? excludedPlugins,
+    String? locale,
   }) async {
     hookTargets.add(targetId);
     onHook?.call(targetId);
@@ -393,6 +394,7 @@ void main() {
       tone: 'ok',
       cardSlot: cardSlot,
       permissions: const [],
+      execAllow: const [],
       approvedPermissions: const [],
       pendingPermissions: const [],
       os: const [],

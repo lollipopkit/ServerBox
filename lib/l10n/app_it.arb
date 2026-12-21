@@ -1901,6 +1901,7 @@
   "pluginPermNotifications": "Inviare notifiche",
   "pluginPermBackground": "Eseguire attività e pianificazioni in background",
   "pluginPermProviders": "Accedere ai provider di modelli IA e alle relative chiavi",
+  "pluginPermExecArgv": "Eseguire direttamente i comandi consentiti senza shell",
   "resolved": "Risolto",
   "termTitleFormat": "Formato titolo terminale",
   "termTitleFormatVars": "Variabili",

@@ -6,8 +6,10 @@
   "kind": "wasm",
   "title": {
     "en": "AI agents",
+    "az": "AI agentləri",
     "de": "KI-Agenten",
     "es": "Agentes de IA",
+    "fa": "عامل‌های هوش مصنوعی",
     "fr": "Agents IA",
     "id": "Agen AI",
     "it": "Agenti IA",
@@ -18,13 +20,15 @@
     "ru": "ИИ-агенты",
     "tr": "Yapay zekâ ajanları",
     "uk": "ШІ-агенти",
-    "zh-CN": "AI 智能体",
+    "zh": "AI 智能体",
     "zh-TW": "AI 智慧體"
   },
   "description": {
     "en": "Codex, Claude Code, pi, opencode, Hermes and OpenClaw for the agent's account: installed, kept up to date, removed, and pointed at Agent mode's model providers.",
+    "az": "Agent hesabı üçün Codex, Claude Code, pi, opencode, Hermes və OpenClaw: quraşdırılır, yenilənir, silinir və Agent rejiminin model təchizatçılarına qoşulur.",
     "de": "Codex, Claude Code, pi, opencode, Hermes und OpenClaw für das Konto des Agenten: installieren, aktuell halten, entfernen und mit den Modellanbietern des Agent-Modus verbinden.",
     "es": "Codex, Claude Code, pi, opencode, Hermes y OpenClaw para la cuenta del agente: se instalan, se mantienen al día, se eliminan y se conectan a los proveedores de modelos del modo Agente.",
+    "fa": "Codex، Claude Code، pi، opencode، Hermes و OpenClaw برای حساب عامل: نصب، به‌روزرسانی، حذف و اتصال به ارائه‌دهندگان مدل حالت عامل.",
     "fr": "Codex, Claude Code, pi, opencode, Hermes et OpenClaw pour le compte de l’agent : installés, tenus à jour, supprimés et reliés aux fournisseurs de modèles du mode Agent.",
     "id": "Codex, Claude Code, pi, opencode, Hermes, dan OpenClaw untuk akun agen: dipasang, diperbarui, dihapus, dan diarahkan ke penyedia model mode Agen.",
     "it": "Codex, Claude Code, pi, opencode, Hermes e OpenClaw per l’account dell’agente: installati, aggiornati, rimossi e collegati ai fornitori di modelli della modalità Agente.",
@@ -35,7 +39,7 @@
     "ru": "Codex, Claude Code, pi, opencode, Hermes и OpenClaw для учётной записи агента: установка, обновление, удаление и подключение к поставщикам моделей режима агента.",
     "tr": "Ajan hesabı için Codex, Claude Code, pi, opencode, Hermes ve OpenClaw: kurulur, güncel tutulur, kaldırılır ve Ajan modunun model sağlayıcılarına bağlanır.",
     "uk": "Codex, Claude Code, pi, opencode, Hermes і OpenClaw для облікового запису агента: встановлення, оновлення, видалення та під’єднання до постачальників моделей режиму агента.",
-    "zh-CN": "为 agent 账户安装 Codex、Claude Code、pi、opencode、Hermes 和 OpenClaw，保持更新、卸载，并接入 Agent 模式的模型提供商。",
+    "zh": "为 agent 账户安装 Codex、Claude Code、pi、opencode、Hermes 和 OpenClaw，保持更新、卸载，并接入 Agent 模式的模型提供商。",
     "zh-TW": "為 agent 帳號安裝 Codex、Claude Code、pi、opencode、Hermes 和 OpenClaw，保持更新、移除，並接入 Agent 模式的模型供應商。"
   },
   "keywords": [

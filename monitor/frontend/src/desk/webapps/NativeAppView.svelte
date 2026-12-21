@@ -27,6 +27,7 @@
   let reactiveView = $state<{
     refresh: () => Promise<void>
     applyState: (patch: Record<string, unknown>) => void
+    clearSecretFields: (onlyKeys?: string[]) => void
   } | null>(null)
   let loading = $state(false)
   let error = $state<string | null>(null)
@@ -112,6 +113,7 @@
         },
         decline: () => {
           if (sudoPrompt === entry) sudoPrompt = null
+          reactiveView?.clearSecretFields()
           settle(null)
         },
       }
@@ -139,15 +141,31 @@
           ask: { title: appTitle(), body: label },
           remembered,
           run: async (given: SudoGiven) => {
-            const out = await exec(given)
-            if (sudoPrompt === entry) sudoPrompt = null
-            if (!settled) {
-              settled = true
-              resolve(out)
+            try {
+              const out = await exec(given)
+              if (sudoPrompt === entry) sudoPrompt = null
+              reactiveView?.clearSecretFields()
+              if (!settled) {
+                settled = true
+                resolve(out)
+              }
+            } catch (err) {
+              // Keep secret inputs only when sudo itself was rejected so the
+              // user can retry the password; clear on any other terminal error.
+              if (!needsSudoRetry(err)) {
+                if (sudoPrompt === entry) sudoPrompt = null
+                reactiveView?.clearSecretFields()
+                if (!settled) {
+                  settled = true
+                  reject(err)
+                }
+              }
+              throw err
             }
           },
           decline: () => {
             if (sudoPrompt === entry) sudoPrompt = null
+            reactiveView?.clearSecretFields()
             if (!settled) {
               settled = true
               reject(e)

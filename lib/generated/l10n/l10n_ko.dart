@@ -6545,6 +6545,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pluginPermProviders => 'AI 모델 제공자 및 키 접근';
 
   @override
+  String get pluginPermExecArgv => '셸 없이 허용 목록의 명령을 직접 실행';
+
+  @override
   String get resolved => '해결됨';
 
   @override

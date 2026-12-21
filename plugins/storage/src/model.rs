@@ -1293,19 +1293,13 @@ impl StorageAction {
         matches!(self, Self::Format { encrypt: true, .. } | Self::Unlock { .. })
     }
 
-    /// Generates the script using a private 0600 temporary key file created and
-    /// removed by the shell script itself so the passphrase never appears in
-    /// command arguments (`ps`) or logs.
-    // TODO: once `sbm:app/root::exec` supports stdin piping, pass the passphrase via stdin
-    // instead of embedding it inside the script string.
-    pub fn script_with_passphrase(&self, passphrase: &str) -> Result<String, StorageError> {
-        if !passphrase_ok(passphrase) {
-            return Err(StorageError::InvalidPassphrase);
-        }
+    /// Generates the script for `sbm:app/root::exec-stdin`, reading the LUKS
+    /// passphrase from stdin into a private `0600` temporary key file so the
+    /// passphrase never appears in script text, command arguments (`ps`), or logs.
+    pub fn script_for_stdin(&self) -> Result<String, StorageError> {
         let inner = self.script_keyed(Some("\"$k\"".to_string()))?;
         Ok(format!(
-            "umask 077 && k=$(mktemp) && chmod 600 \"$k\" && trap 'rm -f \"$k\"' EXIT INT TERM HUP && printf %s {} > \"$k\" && {{ {inner}; }}",
-            q(passphrase)
+            "umask 077 && k=$(mktemp) && chmod 600 \"$k\" && trap 'rm -f \"$k\"' EXIT INT TERM HUP && cat > \"$k\" && {{ {inner}; }}"
         ))
     }
 
@@ -2332,13 +2326,12 @@ md127 : inactive sdg[0](S)\n      976630488 blocks super 1.2\n\nunused devices: 
             device: "/dev/sdc".into(),
         };
         assert_eq!(luks.script(), Err(StorageError::KeyRequired));
-        let s = luks.script_with_passphrase("it's a secret").unwrap();
+        let s = luks.script_for_stdin().unwrap();
         assert!(s.starts_with("umask 077 && k=$(mktemp) && chmod 600 \"$k\""));
+        assert!(s.contains("cat > \"$k\""));
         assert!(s.contains("cryptsetup open --key-file \"$k\" '/dev/sdc'"));
-        assert_eq!(
-            luks.script_with_passphrase("short"),
-            Err(StorageError::InvalidPassphrase)
-        );
+        assert!(!passphrase_ok("short"));
+        assert!(passphrase_ok("it's a secret"));
     }
 
     #[test]

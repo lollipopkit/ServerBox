@@ -46,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[2]
 COMPILE_SECONDS = 1.5
 # Estimated work per shard; a shard costs ~3 minutes of setup before it runs.
 SHARD_SECONDS = 240
-MAX_SHARDS = 4
+MAX_SHARDS = 6
 
 TEST_CONFIG = "test/flutter_test_config.dart"
 # Architectural guardrail tests scan `lib/` as a whole rather than importing

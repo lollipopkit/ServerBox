@@ -444,6 +444,7 @@ void main() {
             tone: 'ok',
             cardSlot: cardSlot,
             permissions: const [],
+            execAllow: const [],
             approvedPermissions: const [],
             pendingPermissions: const [],
             os: const [],

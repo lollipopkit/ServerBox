@@ -1172,6 +1172,7 @@ const ja = {
 	settingsPermProcess: 'このサーバー上で Monitor のアカウントとして任意のシェルコマンドを実行する',
 	settingsPermRoot: 'root としてスクリプトを実行する（毎回 sudo のパスワードで確認）',
 	settingsPermProviders: 'Agent モードのモデルプロバイダー（そのキーを含む）を使用する',
+	settingsPermExecArgv: 'シェルを介さずに許可リストのコマンドを直接実行する',
 	settingsPermNetwork: 'このサーバーからウェブリクエストを送信し、専用フォルダーにファイルをダウンロードする',
 	settingsAppNoPermissions: '権限なし',
 	settingsAppRefused: 'パッケージは拒否されました: {reason}',

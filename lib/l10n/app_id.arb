@@ -1901,6 +1901,7 @@
   "pluginPermNotifications": "Mengirim notifikasi",
   "pluginPermBackground": "Menjalankan tugas dan jadwal latar belakang",
   "pluginPermProviders": "Mengakses penyedia model AI beserta kuncinya",
+  "pluginPermExecArgv": "Menjalankan perintah dalam daftar izin secara langsung tanpa shell",
   "resolved": "Terselesaikan",
   "termTitleFormat": "Format judul terminal",
   "termTitleFormatVars": "Variabel",

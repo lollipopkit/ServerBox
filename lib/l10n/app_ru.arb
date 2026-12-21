@@ -1901,6 +1901,7 @@
   "pluginPermNotifications": "Отправлять уведомления",
   "pluginPermBackground": "Выполнять фоновые задачи и расписания",
   "pluginPermProviders": "Использовать провайдеров ИИ-моделей и их ключи",
+  "pluginPermExecArgv": "Запускать разрешённые команды напрямую без shell",
   "resolved": "Решено",
   "termTitleFormat": "Формат заголовка терминала",
   "termTitleFormatVars": "Переменные",

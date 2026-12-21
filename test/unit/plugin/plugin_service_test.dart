@@ -83,6 +83,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     String locale, {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
   }) => throw UnimplementedError();
@@ -93,6 +94,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     String locale, {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
   }) => throw UnimplementedError();
 
   @override
@@ -104,6 +106,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     String id,
     String locale, {
     List<String>? expectedPermissions,
+    List<String>? expectedExecAllow,
   }) => throw UnimplementedError();
 
   @override
@@ -168,6 +171,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     hostCall, {
     String? targetId,
     List<String>? excludedPlugins,
+    String? locale,
   }) async {
     dispatchedHooks.add(event);
     lastHookEvent = event;
@@ -959,6 +963,7 @@ void main() {
         glyph: 'code',
         tone: 'teal',
         permissions: approved,
+        execAllow: const [],
         os: const [],
         approvedPermissions: approved,
         pendingPermissions: const [],
@@ -1042,6 +1047,7 @@ void main() {
             glyph: 'code',
             tone: 'teal',
             permissions: const ['status'],
+            execAllow: const [],
             os: const [],
             approvedPermissions: const [],
             pendingPermissions: const ['status'],
@@ -1445,6 +1451,7 @@ void main() {
                     glyph: 'code',
                     tone: 'teal',
                     permissions: const ['status'],
+                    execAllow: const [],
                     os: const [],
                     approvedPermissions: const ['status'],
                     pendingPermissions: const [],
@@ -1842,6 +1849,7 @@ void main() {
           glyph: 'memory',
           tone: 'teal',
           permissions: ['status', 'process'],
+          execAllow: [],
           os: ['linux'],
           hasWebUi: false,
         ),
@@ -2028,6 +2036,7 @@ void main() {
           glyph: 'memory',
           tone: 'teal',
           permissions: ['status'],
+          execAllow: [],
           os: [],
           signer: 'serverbox-2026',
           hasWebUi: false,
@@ -2559,6 +2568,7 @@ ffi.PluginInfo _stubPluginInfo({
   glyph: 'extension',
   tone: 'neutral',
   permissions: permissions,
+  execAllow: const [],
   os: const [],
   approvedPermissions: approvedPermissions,
   pendingPermissions: pendingPermissions,
@@ -2628,6 +2638,7 @@ final class _SeedFfiAdapter extends _FakeFfiAdapter {
     String locale, {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
   }) {
@@ -2640,6 +2651,7 @@ final class _SeedFfiAdapter extends _FakeFfiAdapter {
     String id,
     String locale, {
     List<String>? expectedPermissions,
+    List<String>? expectedExecAllow,
   }) => onApprovePermissions(id);
 }
 

@@ -13,6 +13,7 @@ Future<bool> showPluginPermissionSheet(
   required String id,
   required String version,
   required List<String> permissions,
+  List<String> execAllow = const [],
   String glyph = 'extension',
   String tone = 'teal',
   String? signer,
@@ -35,6 +36,7 @@ Future<bool> showPluginPermissionSheet(
   String? describePermission(String perm) {
     return switch (perm) {
       'process' => l10n.pluginPermProcess,
+      'exec-argv' => l10n.pluginPermExecArgv,
       'root' => l10n.pluginPermRoot,
       'status' => l10n.pluginPermStatus,
       'metrics' => l10n.pluginPermMetrics,
@@ -91,6 +93,15 @@ Future<bool> showPluginPermissionSheet(
                   Text(
                     desc,
                     style: TextStyle(fontSize: 12, color: subFg),
+                  ),
+                if (perm == 'exec-argv' && execAllow.isNotEmpty)
+                  Text(
+                    execAllow.join(', '),
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11.5,
+                      color: subFg,
+                    ),
                   ),
               ],
             ),

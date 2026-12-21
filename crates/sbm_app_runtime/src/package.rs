@@ -25,11 +25,109 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     "background",
     "status",
     "process",
+    "exec-argv",
     "root",
     "providers",
     "network",
     "metrics",
 ];
+
+const MAX_EXEC_ALLOW_ENTRIES: usize = 64;
+const MAX_EXEC_PROGRAM_BYTES: usize = 128;
+const FORBIDDEN_EXEC_BASENAMES: &[&str] = &[
+    "sh", "bash", "dash", "zsh", "ash", "ksh", "mksh", "csh", "tcsh", "fish", "nu", "nushell",
+    "env", "eval", "exec", "xargs", "busybox", "toybox", "coreutils", "nice", "nohup", "timeout",
+    "stdbuf", "setsid", "strace", "expect", "socat", "script", "watch", "command", "rsh", "time",
+    "su", "sudo", "doas", "pkexec", "ssh", "chroot", "nsenter", "unshare", "python", "python3",
+    "perl", "ruby", "node", "deno", "bun", "lua", "php", "tclsh", "awk", "gawk", "mawk", "sed",
+    "find", "osascript", "wscript", "cscript", "mshta", "rundll32", "regsvr32", "cmd", "powershell",
+    "pwsh",
+];
+
+const FORBIDDEN_EXEC_EXTENSIONS: &[&str] = &[
+    ".cmd", ".bat", ".ps1", ".vbs", ".com", ".scr", ".pif", ".sh", ".bash", ".zsh", ".ksh", ".ash",
+    ".dash", ".csh", ".tcsh", ".fish", ".py", ".pl", ".rb", ".js", ".mjs",
+];
+
+fn exec_program_basename(program: &str) -> &str {
+    let base = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    base.strip_suffix(".exe").or_else(|| base.strip_suffix(".EXE")).unwrap_or(base)
+}
+
+fn is_forbidden_exec_name(lower_base: &str) -> bool {
+    if FORBIDDEN_EXEC_EXTENSIONS.iter().any(|ext| lower_base.ends_with(ext)) {
+        return true;
+    }
+    if FORBIDDEN_EXEC_BASENAMES.contains(&lower_base) {
+        return true;
+    }
+    // Reject versioned or packaged variants like `bash5`, `zsh-5.9`,
+    // `python3.12`, `python_3.12`, `busybox-static`, `busybox_static`, or `sh.distrib`.
+    let head = lower_base
+        .split(['-', '_', '.'])
+        .next()
+        .unwrap_or(lower_base);
+    let stem = head.trim_end_matches(|c: char| c.is_ascii_digit());
+    FORBIDDEN_EXEC_BASENAMES.contains(&head) || FORBIDDEN_EXEC_BASENAMES.contains(&stem)
+}
+
+/// Validates a single executable entry for `manifest.execAllow` or `sbm:app/argv::exec`.
+///
+/// NOTE: `exec-argv` avoids shell-metacharacter injection and declares command
+/// dependencies up front; it is not a full sandbox against arbitrary code
+/// execution if a plugin holds `process` or an unsafe binary is allowlisted.
+pub fn validate_exec_program(program: &str) -> Result<(), String> {
+    if program.is_empty() || program.len() > MAX_EXEC_PROGRAM_BYTES {
+        return Err("invalid execAllow entry length".into());
+    }
+    if program.starts_with('-') {
+        return Err("execAllow entry must not start with `-`".into());
+    }
+    if program.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return Err("execAllow entry contains whitespace or control character".into());
+    }
+    if program.contains("..") {
+        return Err("execAllow entry must not contain `..`".into());
+    }
+    if program.contains('/') && !program.starts_with('/') {
+        return Err("execAllow relative paths with `/` are forbidden".into());
+    }
+    let base = exec_program_basename(program).to_ascii_lowercase();
+    if base.is_empty() || is_forbidden_exec_name(&base) {
+        return Err(format!("shell, interpreter, or proxy executable `{program}` is forbidden in execAllow"));
+    }
+    Ok(())
+}
+
+/// Validates the optional `execAllow` allowlist declared in `manifest.json`.
+pub fn validate_exec_allow(allow: &[String]) -> Result<(), String> {
+    if allow.len() > MAX_EXEC_ALLOW_ENTRIES {
+        return Err("too many execAllow entries".into());
+    }
+    let mut seen = BTreeSet::new();
+    for entry in allow {
+        validate_exec_program(entry)?;
+        if !seen.insert(entry.as_str()) {
+            return Err(format!("duplicate execAllow entry `{entry}`"));
+        }
+    }
+    Ok(())
+}
+
+/// Validates one `sbm:app/argv::exec` invocation against [allow].
+pub fn validate_exec_invocation(argv: &[String], allow: &[String]) -> Result<(), String> {
+    let Some(program) = argv.first() else {
+        return Err("argv must not be empty".into());
+    };
+    validate_exec_program(program)?;
+    if argv.iter().any(|arg| arg.contains('\0')) {
+        return Err("argv entry contains NUL byte".into());
+    }
+    if !allow.iter().any(|entry| entry == program) {
+        return Err(format!("executable `{program}` is not in manifest execAllow"));
+    }
+    Ok(())
+}
 
 /// Allowlisted host card slots a plugin's `ui.card` can blend into.
 ///
@@ -107,6 +205,9 @@ pub struct Manifest {
     pub hosts: Vec<String>,
     #[serde(default, rename = "cardSlot", skip_serializing_if = "Option::is_none")]
     pub card_slot: Option<String>,
+    /// Allowlisted executables for `sbm:app/argv::exec` (`exec-argv` permission).
+    #[serde(default, rename = "execAllow", skip_serializing_if = "Vec::is_empty")]
+    pub exec_allow: Vec<String>,
 }
 
 impl Manifest {
@@ -184,6 +285,7 @@ impl Manifest {
             return Err(PackageError::InvalidManifest("invalid cardSlot".into()));
         }
         validate_hosts(&self.hosts).map_err(PackageError::InvalidManifest)?;
+        validate_exec_allow(&self.exec_allow).map_err(PackageError::InvalidManifest)?;
         if !self.supports_host("app") {
             return Err(PackageError::UnsupportedHost("app"));
         }
@@ -246,12 +348,22 @@ fn localized_text(v: &serde_json::Value, locale: &str) -> Option<String> {
         {
             return Some(s.to_string());
         }
-        // Map Traditional Chinese regional/script tags to the `zh-TW` key used by manifests.
+        // Map Simplified/Traditional Chinese regional and script tags cleanly
+        // so manifests using either `zh` or `zh-CN` resolve across all hosts.
         if (norm == "zh-hk" || norm == "zh-mo" || norm.starts_with("zh-hant"))
             && let Some(s) = obj
                 .iter()
                 .find(|(k, _)| k.replace('_', "-").eq_ignore_ascii_case("zh-tw"))
                 .and_then(|(_, v)| non_empty(v))
+        {
+            return Some(s.to_string());
+        }
+        if (norm == "zh" || norm == "zh-cn" || norm == "zh-sg" || norm == "zh-my" || norm.starts_with("zh-hans"))
+            && let Some(s) = ["zh", "zh-cn"].iter().find_map(|target| {
+                obj.iter()
+                    .find(|(k, _)| k.replace('_', "-").eq_ignore_ascii_case(target))
+                    .and_then(|(_, v)| non_empty(v))
+            })
         {
             return Some(s.to_string());
         }
@@ -628,5 +740,40 @@ mod tests {
         assert!(!supports_host(&[], "web", "app"));
         assert!(supports_host(&[], "wasm", "app"));
         assert!(supports_host(&[], "wasm", "monitor"));
+    }
+
+    #[test]
+    fn validates_exec_allow_and_invocation() {
+        assert!(validate_exec_allow(&["/usr/bin/ps".into(), "uptime".into()]).is_ok());
+        for bad in [
+            "sh", "/bin/bash", "bash5", "zsh-5.9", "busybox-static", "busybox_static",
+            "python3.12", "python_3.12", "sh.distrib", "coreutils", "expect", "socat",
+            "pwsh.exe", "run.cmd", "setup.bat", "tool.com", "script.py", "env", "xargs",
+            "sudo", "find", "awk", "sed", "a b", "../bin/ls", "bin/tool", "-c", "--help", "",
+        ] {
+            assert!(validate_exec_allow(&[bad.into()]).is_err(), "expected reject for {bad:?}");
+        }
+        let allow = vec!["/usr/bin/ps".into()];
+        assert!(validate_exec_invocation(&["/usr/bin/ps".into(), "-ef".into()], &allow).is_ok());
+        assert!(validate_exec_invocation(&["ps".into()], &allow).is_err());
+        assert!(validate_exec_invocation(&[], &allow).is_err());
+        assert!(validate_exec_invocation(&["/usr/bin/ps".into(), "a\0b".into()], &allow).is_err());
+    }
+
+    #[test]
+    fn localized_text_maps_zh_and_zh_cn_both_ways() {
+        let zh_only = serde_json::json!({ "en": "Hello", "zh": "你好", "zh-TW": "你好嗎" });
+        assert_eq!(localized_text(&zh_only, "zh"), Some("你好".into()));
+        assert_eq!(localized_text(&zh_only, "zh-CN"), Some("你好".into()));
+        assert_eq!(localized_text(&zh_only, "zh-Hans-CN"), Some("你好".into()));
+        assert_eq!(localized_text(&zh_only, "zh-HK"), Some("你好嗎".into()));
+
+        let zh_cn_only = serde_json::json!({ "en": "Hello", "zh-CN": "你好" });
+        assert_eq!(localized_text(&zh_cn_only, "zh"), Some("你好".into()));
+        assert_eq!(localized_text(&zh_cn_only, "zh-SG"), Some("你好".into()));
+        assert_eq!(localized_text(&zh_cn_only, "zh-MY"), Some("你好".into()));
+        assert_eq!(localized_text(&zh_cn_only, "zh-Hans"), Some("你好".into()));
+        let both = serde_json::json!({ "en": "Hello", "zh-CN": "旧", "zh": "新" });
+        assert_eq!(localized_text(&both, "zh-SG"), Some("新".into()));
     }
 }

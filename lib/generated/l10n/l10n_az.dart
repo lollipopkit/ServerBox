@@ -6788,6 +6788,10 @@ class AppLocalizationsAz extends AppLocalizations {
       'AI model provayderlərinə və açarlarına daxil ol';
 
   @override
+  String get pluginPermExecArgv =>
+      'İcazə siyahısındakı əmrləri shell olmadan birbaşa icra et';
+
+  @override
   String get resolved => 'Həll edildi';
 
   @override

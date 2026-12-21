@@ -1284,6 +1284,7 @@ const en = {
 	settingsPermProcess: 'run arbitrary shell commands on this server as the Monitor\'s account',
 	settingsPermRoot: 'run scripts as root, each time after you confirm with sudo\'s password',
 	settingsPermProviders: 'use Agent mode\'s model providers, their keys included',
+	settingsPermExecArgv: 'run allowlisted commands directly without a shell',
 	settingsPermNetwork: 'make web requests from this server and download files into its own folder',
 	settingsAppNoPermissions: 'No permissions',
 	settingsAppRefused: 'The package was refused: {reason}',

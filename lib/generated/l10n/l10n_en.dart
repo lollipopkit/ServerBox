@@ -6796,6 +6796,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pluginPermProviders => 'Access AI model providers and their keys';
 
   @override
+  String get pluginPermExecArgv =>
+      'Run allowlisted commands directly without a shell';
+
+  @override
   String get resolved => 'Resolved';
 
   @override

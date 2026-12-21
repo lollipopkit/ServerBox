@@ -306,4 +306,180 @@ void main() {
     expect(await store.get('lk.gpu', 'p', 'k'), isNull);
     expect(utf8.decode((await store.get('serverbox.gpu', 'p', 'k'))!), 'keep');
   });
+
+  test('PluginStore syncs deletions via tombstones without resurrecting stale values or leaking sensitive keys', () async {
+    final dirA = await Directory.systemTemp.createTemp('plugin_store_tomb_a_');
+    final dirB = await Directory.systemTemp.createTemp('plugin_store_tomb_b_');
+    addTearDown(() => dirA.delete(recursive: true));
+    addTearDown(() => dirB.delete(recursive: true));
+
+    var clockMs = 1000;
+    final storeA = PluginStore(dirA, now: () => DateTime.fromMillisecondsSinceEpoch(clockMs));
+    final storeB = PluginStore(dirB, now: () => DateTime.fromMillisecondsSinceEpoch(clockMs));
+
+    await storeA.set('serverbox.gpu', 'prefs', 'unit', Uint8List.fromList(utf8.encode('C')));
+    await storeA.set('serverbox.gpu', 'prefs', 'api_token', Uint8List.fromList(utf8.encode('sec')));
+    final initialSnap = await storeA.exportSnapshot();
+    await storeB.importSnapshot(initialSnap);
+    expect(utf8.decode((await storeB.get('serverbox.gpu', 'prefs', 'unit'))!), 'C');
+
+    // Delete on A at t=2000; export emits tombstone for non-sensitive key only.
+    clockMs = 2000;
+    await storeA.delete('serverbox.gpu', 'prefs', 'unit');
+    await storeA.delete('serverbox.gpu', 'prefs', 'api_token');
+    expect(await storeA.get('serverbox.gpu', 'prefs', 'unit'), isNull);
+    final deleteSnap = await storeA.exportSnapshot();
+    final prefsSnap = ((deleteSnap['serverbox.gpu']! as Map)['global']! as Map)['prefs']! as Map;
+    expect(prefsSnap['unit'], {'t': 2000});
+    expect(prefsSnap.containsKey('api_token'), isFalse);
+
+    // Importing A's tombstone into B deletes B's copy.
+    await storeB.importSnapshot(deleteSnap);
+    expect(await storeB.get('serverbox.gpu', 'prefs', 'unit'), isNull);
+
+    // Stale backup from t=1000 must not resurrect the deleted key on B.
+    await storeB.importSnapshot(initialSnap);
+    expect(await storeB.get('serverbox.gpu', 'prefs', 'unit'), isNull);
+
+    // Writing a new value on A advances past the tombstone and syncs cleanly.
+    clockMs = 1500; // Even if local clock regressed, updatedAtMs > tombstone.
+    await storeA.set('serverbox.gpu', 'prefs', 'unit', Uint8List.fromList(utf8.encode('F')));
+    final reviveSnap = await storeA.exportSnapshot();
+    await storeB.importSnapshot(reviveSnap);
+    expect(utf8.decode((await storeB.get('serverbox.gpu', 'prefs', 'unit'))!), 'F');
+
+    // clearBucket also emits tombstones for non-sensitive keys.
+    clockMs = 3000;
+    expect(await storeA.clearBucket('serverbox.gpu', 'prefs'), 1);
+    final clearSnap = await storeA.exportSnapshot();
+    await storeB.importSnapshot(clearSnap);
+    expect(await storeB.get('serverbox.gpu', 'prefs', 'unit'), isNull);
+  });
+
+  test('PluginStore rolls back cache on save failure and hardens tombstone limits', () async {
+    final dir = await Directory.systemTemp.createTemp('plugin_store_hard_');
+    addTearDown(() => dir.delete(recursive: true));
+
+    var clockMs = 1000;
+    final store = PluginStore(dir, now: () => DateTime.fromMillisecondsSinceEpoch(clockMs));
+    await store.set('serverbox.gpu', 'prefs', 'keep', Uint8List.fromList(utf8.encode('v1')));
+
+    // TTL entries and expired entries must not emit tombstones on delete/clearBucket.
+    await store.set(
+      'serverbox.gpu',
+      'prefs',
+      'ephemeral',
+      Uint8List.fromList(utf8.encode('tmp')),
+      ttlSecs: 60,
+    );
+    await store.delete('serverbox.gpu', 'prefs', 'ephemeral');
+    await store.set(
+      'serverbox.gpu',
+      'prefs',
+      'short',
+      Uint8List.fromList(utf8.encode('tmp2')),
+      ttlSecs: 60,
+    );
+    await store.set(
+      'serverbox.gpu',
+      'prefs',
+      'expiring',
+      Uint8List.fromList(utf8.encode('old')),
+      ttlSecs: 1,
+    );
+    clockMs = 5000;
+    await store.clearBucket('serverbox.gpu', 'prefs');
+    final snapAfterClear = await store.exportSnapshot();
+    final prefsAfterClear =
+        ((snapAfterClear['serverbox.gpu']! as Map)['global']! as Map)['prefs']! as Map;
+    expect(prefsAfterClear.containsKey('keep'), isTrue);
+    expect(prefsAfterClear['keep'], {'t': 5000});
+    expect(prefsAfterClear.containsKey('ephemeral'), isFalse);
+    expect(prefsAfterClear.containsKey('short'), isFalse);
+    expect(prefsAfterClear.containsKey('expiring'), isFalse);
+
+    // Reject t == _maxInt64, u == _maxInt64, and far-future timestamps; enforce tombstone cap on import.
+    const maxInt64 = 0x7fffffffffffffff;
+    final farFuture = clockMs + PluginStore.maxFutureClockSkewMs + 1000;
+    final incoming = <String, Object?>{
+      'bad_t': {'t': maxInt64},
+      'bad_u': {'v': base64Encode(utf8.encode('x')), 'u': maxInt64},
+      'future_t': {'t': farFuture},
+      'future_u': {'v': base64Encode(utf8.encode('x')), 'u': farFuture},
+      for (var i = 0; i < PluginStore.maxTombstonesPerSlot + 20; i++)
+        'k$i': {'t': 6000 + i},
+    };
+    await store.importSnapshot({
+      'serverbox.gpu': {
+        'global': {'tomb': incoming},
+      },
+    });
+    final cappedSnap = await store.exportSnapshot();
+    final tombBucket =
+        ((cappedSnap['serverbox.gpu']! as Map)['global']! as Map)['tomb']! as Map;
+    expect(tombBucket.containsKey('bad_t'), isFalse);
+    expect(tombBucket.containsKey('bad_u'), isFalse);
+    expect(tombBucket.containsKey('future_t'), isFalse);
+    expect(tombBucket.containsKey('future_u'), isFalse);
+    expect(tombBucket.length, PluginStore.maxTombstonesPerSlot);
+    expect(tombBucket.containsKey('k0'), isFalse);
+    expect(tombBucket.containsKey('k${PluginStore.maxTombstonesPerSlot + 19}'), isTrue);
+
+    // Replace the live JSON file with a directory to force rename failure while
+    // cached state is populated, verifying set/delete/clearBucket/importSnapshot leave _cache intact.
+    await store.set('serverbox.cpu', 'prefs', 'a', Uint8List.fromList(utf8.encode('orig')));
+    final cpuFile = File('${dir.path}/store/serverbox.cpu.json');
+    await cpuFile.delete();
+    await Directory(cpuFile.path).create();
+
+    await expectLater(
+      store.set('serverbox.cpu', 'prefs', 'a', Uint8List.fromList(utf8.encode('new'))),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(utf8.decode((await store.get('serverbox.cpu', 'prefs', 'a'))!), 'orig');
+
+    await expectLater(
+      store.delete('serverbox.cpu', 'prefs', 'a'),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(utf8.decode((await store.get('serverbox.cpu', 'prefs', 'a'))!), 'orig');
+
+    await expectLater(
+      store.clearBucket('serverbox.cpu', 'prefs'),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(utf8.decode((await store.get('serverbox.cpu', 'prefs', 'a'))!), 'orig');
+
+    await expectLater(
+      store.importSnapshot({
+        'serverbox.cpu': {
+          'global': {
+            'prefs': {
+              'a': {'v': base64Encode(utf8.encode('imported')), 'u': clockMs + 100},
+            },
+          },
+        },
+      }),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(utf8.decode((await store.get('serverbox.cpu', 'prefs', 'a'))!), 'orig');
+
+    // Compact tombstones when encoded size exceeds maxEncodedBytes.
+    final tinyDir = await Directory.systemTemp.createTemp('plugin_store_compact_');
+    addTearDown(() => tinyDir.delete(recursive: true));
+    final tiny = PluginStore(
+      tinyDir,
+      maxStoreBytes: 64,
+      maxEncodedBytes: 220,
+      now: () => DateTime.fromMillisecondsSinceEpoch(clockMs),
+    );
+    for (var i = 0; i < 20; i++) {
+      clockMs = 10000 + i * 10;
+      await tiny.set('serverbox.cpu', 'b', 'k$i', Uint8List.fromList([i]));
+      await tiny.delete('serverbox.cpu', 'b', 'k$i');
+    }
+    expect(await tiny.get('serverbox.cpu', 'b', 'k19'), isNull);
+    final rawLen = await File('${tinyDir.path}/store/serverbox.cpu.json').length();
+    expect(rawLen, lessThanOrEqualTo(220));
+  });
 }

@@ -236,9 +236,11 @@ impl Backend {
         expected_epoch: u64,
         cancel: Option<watch::Receiver<bool>>,
     ) -> Result<(), Failure> {
+        let exec_allow = load_exec_allow(&state.db, &app_id).await;
         let host: Arc<dyn AppHost> = Arc::new(BackgroundHost {
             app_id,
             state,
+            exec_allow,
             expected_epoch,
             deadline: Instant::now() + wall,
         });
@@ -260,9 +262,11 @@ impl Backend {
         expected_epoch: u64,
         cancel: Option<watch::Receiver<bool>>,
     ) -> Result<(), Failure> {
+        let exec_allow = load_exec_allow(&state.db, &app_id).await;
         let host: Arc<dyn AppHost> = Arc::new(BackgroundHost {
             app_id,
             state,
+            exec_allow,
             expected_epoch,
             deadline: Instant::now() + wall,
         });
@@ -512,22 +516,125 @@ pub async fn dispatch_plugin_notice(
     Ok(())
 }
 
+pub(crate) fn exec_allow_from_manifest_json(raw: &str) -> Vec<String> {
+    let parsed: Value = match serde_json::from_str(raw) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!("failed to parse desk app manifest JSON for execAllow: {e}");
+            return Vec::new();
+        }
+    };
+    let Some(val) = parsed.get("execAllow") else {
+        return Vec::new();
+    };
+    match serde_json::from_value::<Vec<String>>(val.clone()) {
+        Ok(list) => list,
+        Err(e) => {
+            tracing::warn!("invalid execAllow field in desk app manifest JSON: {e}");
+            Vec::new()
+        }
+    }
+}
+
+fn validate_utf8_stdin(bytes: &[u8]) -> Result<(), AppError> {
+    std::str::from_utf8(bytes)
+        .map(|_| ())
+        .map_err(|_| AppError::InvalidArgument("stdin: UTF-8 text".into()))
+}
+
+fn raw_output_to_exec(out: command::RawOutput) -> Result<ExecOutput, AppError> {
+    if out.cancelled {
+        return Err(AppError::Cancelled);
+    }
+    if out.timed_out {
+        return Err(AppError::DeadlineExceeded);
+    }
+    Ok(ExecOutput {
+        status: out.exit_code.unwrap_or(-1),
+        stdout: out.stdout,
+        stderr: out.stderr,
+    })
+}
+
+async fn load_exec_allow(db: &sqlx::SqlitePool, app_id: &str) -> Vec<String> {
+    let manifest_json: Option<String> = match sqlx::query_scalar("SELECT manifest FROM desk_app_package WHERE app_id = ?")
+        .bind(app_id)
+        .fetch_optional(db)
+        .await
+    {
+        Ok(row) => row,
+        Err(e) => {
+            tracing::warn!(app = %app_id, "failed to load desk app manifest for execAllow: {e}");
+            return Vec::new();
+        }
+    };
+    manifest_json.as_deref().map(exec_allow_from_manifest_json).unwrap_or_default()
+}
+
+fn is_sudo_auth_rejection(stderr: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(stderr);
+    text.lines().any(|line| {
+        let trimmed = line.trim_start();
+        (trimmed.starts_with("sudo:")
+            || trimmed.starts_with("sudo-rs:")
+            || trimmed.starts_with("Sorry, try again.")
+            || trimmed.starts_with("Authentication "))
+            && sbm_parser::script::sudo_password_rejected(trimmed)
+    })
+}
+
+/// Runs `argv[0]` directly with `argv[1..]` (never via a shell) with bounded
+/// stdout/stderr capture, timeout, and optional cancellation.
+async fn run_exec_argv(
+    argv: &[String],
+    stdin: Option<&[u8]>,
+    max_output: usize,
+    timeout: Duration,
+    cancel: Option<&fl_pi_llm::host::Cancel>,
+) -> Result<ExecOutput, AppError> {
+    use tokio::process::Command;
+
+    let Some(program) = argv.first() else {
+        return Err(AppError::InvalidArgument("argv must not be empty".into()));
+    };
+    if let Some(bytes) = stdin {
+        validate_utf8_stdin(bytes)?;
+    }
+    if timeout.is_zero() {
+        return Err(AppError::DeadlineExceeded);
+    }
+    if cancel.is_some_and(|c| c.is_cancelled()) {
+        return Err(AppError::Cancelled);
+    }
+    let mut cmd = Command::new(program);
+    cmd.args(&argv[1..]);
+    let raw = command::run_command_raw(cmd, stdin, max_output, timeout, cancel)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    raw_output_to_exec(raw)
+}
+
 /// Runs [script] as root without an interactive password prompt: directly as
 /// `/bin/sh` when Monitor already runs as root, or through `sudo -n` when a
 /// NOPASSWD sudoers rule exists. Returns `PermissionDenied("sudoNeedsPassword")`
 /// if `sudo -n` requires a password.
-async fn exec_root_unattended(script: &str, timeout: Duration) -> Result<ExecOutput, AppError> {
+async fn exec_root_unattended(
+    script: &str,
+    stdin: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<ExecOutput, AppError> {
     #[cfg(not(unix))]
     {
-        let _ = (script, timeout);
+        let _ = (script, stdin, timeout);
         return Err(AppError::Unimplemented("notUnix".into()));
     }
     #[cfg(unix)]
     {
-        use std::process::Stdio;
-        use tokio::io::AsyncReadExt;
         use tokio::process::Command;
 
+        if let Some(bytes) = stdin {
+            validate_utf8_stdin(bytes)?;
+        }
         if timeout.is_zero() {
             return Err(AppError::DeadlineExceeded);
         }
@@ -537,7 +644,7 @@ async fn exec_root_unattended(script: &str, timeout: Duration) -> Result<ExecOut
         let path = file.path().to_string_lossy().into_owned();
         let is_root = unsafe { libc::geteuid() == 0 };
 
-        let mut cmd = if is_root {
+        let cmd = if is_root {
             let mut c = Command::new("/bin/sh");
             c.arg(&path);
             c
@@ -549,70 +656,14 @@ async fn exec_root_unattended(script: &str, timeout: Duration) -> Result<ExecOut
                 .env("LANGUAGE", "");
             c
         };
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .env("DEBIAN_FRONTEND", "noninteractive")
-            .env("TERM", "dumb");
-
-        let mut group = crate::utils::process_group::Group::spawn(&mut cmd)
+        let raw = command::run_command_raw(cmd, stdin, MAX_OUTPUT, timeout, None)
+            .await
             .map_err(|e| AppError::Internal(e.to_string()))?;
-        let mut stdout_pipe = group.child().stdout.take();
-        let mut stderr_pipe = group.child().stderr.take();
-
-        // Retain at most MAX_OUTPUT bytes while draining any excess output to
-        // EOF so closing the pipe never causes SIGPIPE/EPIPE in the child.
-        async fn drain_capped<R: tokio::io::AsyncRead + Unpin>(pipe: Option<R>, cap: usize) -> Vec<u8> {
-            let mut out = Vec::new();
-            let Some(mut reader) = pipe else {
-                return out;
-            };
-            let mut chunk = [0u8; 8192];
-            loop {
-                match reader.read(&mut chunk).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        let room = cap.saturating_sub(out.len());
-                        if room > 0 {
-                            out.extend_from_slice(&chunk[..n.min(room)]);
-                        }
-                    }
-                }
-            }
-            out
+        let out = raw_output_to_exec(raw)?;
+        if !is_root && out.status != 0 && is_sudo_auth_rejection(&out.stderr) {
+            return Err(AppError::PermissionDenied("sudoNeedsPassword".into()));
         }
-
-        // Drain pipes before waiting so the leader remains unreaped (holding its
-        // PGID) if a grandchild keeps stdout/stderr open until timeout.
-        let work = async {
-            let (out, err) = tokio::join!(
-                drain_capped(stdout_pipe.take(), MAX_OUTPUT),
-                drain_capped(stderr_pipe.take(), MAX_OUTPUT),
-            );
-            let status = group.child().wait().await;
-            (out, err, status)
-        };
-
-        let (stdout, stderr, status) = match tokio::time::timeout(timeout, work).await {
-            Ok(res) => {
-                group.reaped();
-                res
-            }
-            Err(_) => {
-                group.stop().await;
-                return Err(AppError::DeadlineExceeded);
-            }
-        };
-
-        let status = status.map_err(|e| AppError::Internal(e.to_string()))?;
-        let code = status.code().unwrap_or(-1);
-        if !is_root && code != 0 {
-            let stderr_text = String::from_utf8_lossy(&stderr);
-            if sbm_parser::script::sudo_password_rejected(&stderr_text) {
-                return Err(AppError::PermissionDenied("sudoNeedsPassword".into()));
-            }
-        }
-        Ok(ExecOutput { status: code, stdout, stderr })
+        Ok(out)
     }
 }
 
@@ -622,6 +673,7 @@ async fn exec_root_unattended(script: &str, timeout: Duration) -> Result<ExecOut
 struct BackgroundHost {
     app_id: String,
     state: Arc<AppState>,
+    exec_allow: Vec<String>,
     expected_epoch: u64,
     deadline: Instant,
 }
@@ -699,13 +751,31 @@ impl AppHost for BackgroundHost {
         })
     }
 
+    fn exec_allow(&self) -> &[String] {
+        &self.exec_allow
+    }
+
+    async fn exec_argv(&self, argv: Vec<String>, stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
+        self.check_alive()?;
+        let left = self.remaining_timeout()?;
+        let mut limits = crate::api::machine::at_least(&self.state.remote_access.exec, MAX_OUTPUT);
+        limits.timeout = limits.timeout.min(left);
+        run_exec_argv(&argv, stdin.as_deref(), limits.max_output_bytes, limits.timeout, None).await
+    }
+
     async fn exec_root(&self, script: String) -> Result<ExecOutput, AppError> {
         self.check_alive()?;
         // Bounded by the task/watch wall budget (up to MAX_TASK_TIMEOUT_SECS)
         // rather than the 60s interactive `/exec` default so scheduled
         // maintenance (scrub/SMART) can complete within its declared timeout.
         let left = self.remaining_timeout()?;
-        exec_root_unattended(&script, left).await
+        exec_root_unattended(&script, None, left).await
+    }
+
+    async fn exec_root_stdin(&self, script: String, stdin: Vec<u8>) -> Result<ExecOutput, AppError> {
+        self.check_alive()?;
+        let left = self.remaining_timeout()?;
+        exec_root_unattended(&script, Some(&stdin), left).await
     }
 
     fn store_read_timeout(&self) -> Duration {
@@ -853,6 +923,8 @@ pub struct Grant {
     pub user: i64,
     /// What the admin approved for the app.
     pub permissions: Vec<String>,
+    /// Allowlisted executables for `sbm:app/argv::exec` (`manifest.execAllow`).
+    pub exec_allow: Vec<String>,
     /// Whether the machine may be acted on over the link the call came by
     /// (`Caller::check`), and why not.
     pub reach: Result<(), String>,
@@ -967,12 +1039,13 @@ fn private_script_invocation(
 async fn streamed(
     password: Option<Zeroizing<String>>,
     script: &str,
+    stdin: Option<&[u8]>,
     timeout: Duration,
     cancel: fl_pi_llm::host::Cancel,
     mut on_line: impl FnMut(Stream, String) + Send,
 ) -> Result<i32, AppError> {
     let (tx, mut rx) = mpsc::unbounded_channel::<(Stream, String)>();
-    let run = command::run(Spec { command: script, sudo_password: password.as_deref().map(String::as_str), timeout }, tx, &cancel);
+    let run = command::run(Spec { command: script, sudo_password: password.as_deref().map(String::as_str), stdin, timeout }, tx, &cancel);
     let drain = async {
         while let Some((stream, line)) = rx.recv().await {
             on_line(stream, line);
@@ -1247,6 +1320,18 @@ impl AppHost for Ctx {
         Ok(ExecOutput { status: out.exit_code.unwrap_or(-1), stdout: out.stdout.into_bytes(), stderr: out.stderr.into_bytes() })
     }
 
+    fn exec_allow(&self) -> &[String] {
+        &self.grant.exec_allow
+    }
+
+    async fn exec_argv(&self, argv: Vec<String>, stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
+        self.check_alive()?;
+        let mut limits = crate::api::machine::at_least(&self.grant.state.remote_access.exec, MAX_OUTPUT);
+        limits.timeout = limits.timeout.min(self.script_timeout());
+        let cancel = self.cancel();
+        run_exec_argv(&argv, stdin.as_deref(), limits.max_output_bytes, limits.timeout, Some(&cancel)).await
+    }
+
     async fn exec_root(&self, script: String) -> Result<ExecOutput, AppError> {
         self.check_alive()?;
         let password = self.password.clone().ok_or_else(|| AppError::PermissionDenied("sudo".into()))?;
@@ -1255,7 +1340,7 @@ impl AppHost for Ctx {
         #[cfg(not(unix))]
         let invocation = script;
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        let status = streamed(Some(password), &invocation, self.script_timeout(), self.cancel(), |stream, line| {
+        let status = streamed(Some(password), &invocation, None, self.script_timeout(), self.cancel(), |stream, line| {
             let buf = if stream == Stream::Out { &mut stdout } else { &mut stderr };
             if buf.len() + line.len() < MAX_OUTPUT {
                 buf.extend_from_slice(line.as_bytes());
@@ -1264,6 +1349,39 @@ impl AppHost for Ctx {
         })
         .await?;
         Ok(ExecOutput { status, stdout, stderr })
+    }
+
+    async fn exec_root_stdin(&self, script: String, stdin: Vec<u8>) -> Result<ExecOutput, AppError> {
+        let stdin = Zeroizing::new(stdin);
+        self.check_alive()?;
+        validate_utf8_stdin(&stdin)?;
+        let password = self.password.clone().ok_or_else(|| AppError::PermissionDenied("sudo".into()))?;
+        #[cfg(unix)]
+        let (_private, invocation) = private_script_invocation(&script)?;
+        #[cfg(not(unix))]
+        let invocation = script;
+        let cancel = self.cancel();
+        let raw = command::run_raw(
+            Spec {
+                command: &invocation,
+                sudo_password: Some(password.as_str()),
+                stdin: Some(&stdin),
+                timeout: self.script_timeout(),
+            },
+            MAX_OUTPUT,
+            &cancel,
+        )
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+        let out = raw_output_to_exec(raw)?;
+        #[cfg(unix)]
+        let is_root = unsafe { libc::geteuid() == 0 };
+        #[cfg(not(unix))]
+        let is_root = false;
+        if !is_root && out.status != 0 && is_sudo_auth_rejection(&out.stderr) {
+            return Err(AppError::PermissionDenied("sudo".into()));
+        }
+        Ok(out)
     }
 
     fn store_read_timeout(&self) -> Duration {
@@ -1590,14 +1708,14 @@ impl AppHost for Ctx {
         #[cfg(not(unix))]
         let invocation = script;
         app_job.job.push("# [root script]");
-        streamed(Some(password), &invocation, JOB_SCRIPT_TIMEOUT, app_job.job.cancel_token(), |_, line| app_job.record_output(line)).await
+        streamed(Some(password), &invocation, None, JOB_SCRIPT_TIMEOUT, app_job.job.cancel_token(), |_, line| app_job.record_output(line)).await
     }
 
     async fn job_run(&self, script: String) -> Result<i32, AppError> {
         self.check_alive()?;
         let app_job = self.app_job.clone().ok_or_else(|| AppError::FailedPrecondition("notAJob".into()))?;
         app_job.job.push("# [script]");
-        streamed(None, &script, JOB_SCRIPT_TIMEOUT, app_job.job.cancel_token(), |_, line| app_job.record_output(line)).await
+        streamed(None, &script, None, JOB_SCRIPT_TIMEOUT, app_job.job.cancel_token(), |_, line| app_job.record_output(line)).await
     }
 
     async fn job_private_file(&self, contents: Vec<u8>) -> Result<String, AppError> {

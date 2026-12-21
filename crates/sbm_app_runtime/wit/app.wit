@@ -75,6 +75,16 @@ interface shell {
   exec: func(script: string, stdin: option<list<u8>>) -> result<output, error>;
 }
 
+/// Allowlisted direct command execution without a shell (`exec-argv` permission).
+interface argv {
+  use types.{error, output};
+
+  /// Runs `argv[0]` directly with `argv[1..]` (never via `sh -c`) when
+  /// `argv[0]` is listed in the manifest's `execAllow` allowlist and is not a
+  /// forbidden interpreter or proxy tool. Optional [stdin] is UTF-8 text.
+  exec: func(argv: list<string>, stdin: option<list<u8>>) -> result<output, error>;
+}
+
 /// Privileged shell execution (`root` permission).
 interface root {
   use types.{error, output};
@@ -82,6 +92,10 @@ interface root {
   /// Runs [script] as root (`root`), using the sudo password confirmed by the
   /// user for this call or job; the plugin never sees the password.
   exec: func(script: string) -> result<output, error>;
+
+  /// Runs [script] as root (`root`) with UTF-8 [stdin] piped directly to the
+  /// command (never embedded in [script], logs, or argv).
+  exec-stdin: func(script: string, stdin: list<u8>) -> result<output, error>;
 }
 
 /// Outbound HTTP (`network` permission): loopback reached directly, anything
@@ -333,6 +347,7 @@ interface probes {
 world imports {
   import host;
   import shell;
+  import argv;
   import root;
   import http;
   import job;

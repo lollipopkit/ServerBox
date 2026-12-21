@@ -82,6 +82,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     String locale, {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
   }) => throw UnimplementedError();
@@ -92,6 +93,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     String locale, {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
   }) => throw UnimplementedError();
 
   @override
@@ -103,6 +105,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     String id,
     String locale, {
     List<String>? expectedPermissions,
+    List<String>? expectedExecAllow,
   }) => throw UnimplementedError();
 
   @override
@@ -166,6 +169,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     hostCall, {
     String? targetId,
     List<String>? excludedPlugins,
+    String? locale,
   }) async => const [];
 
   @override
@@ -248,6 +252,7 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
   Future<ffi.PluginInfo> approvePermissions(
     String id, {
     List<String>? expectedPermissions,
+    List<String>? expectedExecAllow,
   }) async {
     approveCalls++;
     final prev = state.asData!.value.byId(id)!;
@@ -259,6 +264,7 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
       glyph: prev.glyph,
       tone: prev.tone,
       permissions: prev.permissions,
+      execAllow: const [],
       os: prev.os,
       approvedPermissions: prev.permissions,
       pendingPermissions: const [],
@@ -297,6 +303,7 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
       glyph: prev.glyph,
       tone: prev.tone,
       permissions: prev.permissions,
+      execAllow: const [],
       os: prev.os,
       approvedPermissions: prev.approvedPermissions,
       pendingPermissions: prev.pendingPermissions,
@@ -409,6 +416,7 @@ void main() {
       glyph: 'timer',
       tone: 'teal',
       permissions: const ['status', 'process'],
+      execAllow: const [],
       os: const [],
       approvedPermissions: const ['status'],
       pendingPermissions: const ['process'],
@@ -480,6 +488,7 @@ void main() {
       glyph: 'dashboard',
       tone: 'teal',
       permissions: const ['status'],
+      execAllow: const [],
       os: const [],
       approvedPermissions: const [],
       pendingPermissions: const ['status'],
@@ -556,6 +565,7 @@ void main() {
       glyph: 'dashboard',
       tone: 'teal',
       permissions: const ['status'],
+      execAllow: const [],
       os: const [],
       approvedPermissions: const ['status'],
       pendingPermissions: const [],
@@ -653,6 +663,7 @@ void main() {
       glyph: 'dashboard',
       tone: 'teal',
       permissions: const ['status'],
+      execAllow: const [],
       os: const [],
       approvedPermissions: const ['status'],
       pendingPermissions: const [],
@@ -754,6 +765,7 @@ void main() {
       glyph: 'dashboard',
       tone: 'teal',
       permissions: const ['status'],
+      execAllow: const [],
       os: const [],
       approvedPermissions: const ['status'],
       pendingPermissions: const [],
@@ -821,6 +833,7 @@ void main() {
       glyph: 'dashboard',
       tone: 'teal',
       permissions: const ['status'],
+      execAllow: const [],
       os: const [],
       approvedPermissions: const ['status'],
       pendingPermissions: const [],
@@ -1044,6 +1057,7 @@ void main() {
       glyph: 'dashboard',
       tone: 'teal',
       permissions: const ['status', 'process'],
+      execAllow: const [],
       os: const [],
       approvedPermissions: approved,
       pendingPermissions: const [],
@@ -1881,6 +1895,7 @@ void main() {
       glyph: 'memory',
       tone: 'purple',
       permissions: const ['process', 'metrics'],
+      execAllow: const [],
       os: const [],
       approvedPermissions: const ['process', 'metrics'],
       pendingPermissions: const [],
@@ -1970,6 +1985,7 @@ void main() {
         tone: 'ok',
         cardSlot: 'system',
         permissions: const ['process'],
+        execAllow: const [],
         approvedPermissions: const ['process'],
         pendingPermissions: const [],
         os: const ['linux'],
@@ -2797,6 +2813,7 @@ void main() {
         glyph: 'schedule',
         tone: 'info',
         permissions: const [],
+        execAllow: const [],
         os: const [],
         approvedPermissions: const [],
         pendingPermissions: const [],
@@ -2903,6 +2920,7 @@ void main() {
         glyph: 'shield',
         tone: 'warn',
         permissions: const ['process', 'root'],
+        execAllow: const [],
         os: const [],
         approvedPermissions: const [],
         pendingPermissions: const ['process', 'root'],

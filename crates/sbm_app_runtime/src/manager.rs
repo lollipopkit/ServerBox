@@ -123,7 +123,7 @@ pub enum PluginSource {
     DevDir { dir: PathBuf },
 }
 
-const CACHED_META_SCHEMA_VERSION: u32 = 1;
+const CACHED_META_SCHEMA_VERSION: u32 = 2;
 const CACHED_META_RUNTIME_ABI: &str = concat!(env!("CARGO_PKG_VERSION"), ":wit-app-0.1.0");
 const HOOK_RETRY_BASE_BACKOFF: Duration = Duration::from_secs(30);
 const HOOK_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(300);
@@ -222,6 +222,8 @@ pub struct PackagePreview {
     pub glyph: String,
     pub tone: String,
     pub permissions: Vec<String>,
+    /// Allowlisted executables declared for `exec-argv` (`manifest.execAllow`).
+    pub exec_allow: Vec<String>,
     /// Target OS families declared by the manifest (empty = all OSes).
     pub os: Vec<String>,
     pub card_slot: Option<String>,
@@ -240,6 +242,8 @@ pub struct PluginSnapshot {
     pub tone: String,
     /// Permissions declared by the current manifest.
     pub permissions: Vec<String>,
+    /// Allowlisted executables declared for `exec-argv` (`manifest.execAllow`).
+    pub exec_allow: Vec<String>,
     /// Target OS families declared by the manifest (empty = all OSes).
     pub os: Vec<String>,
     /// Optional host card slot declared by the manifest (`compute`, `storage`,
@@ -542,6 +546,7 @@ impl LivePlugin {
             glyph: self.manifest.glyph.clone(),
             tone: self.manifest.tone.clone(),
             permissions: self.manifest.permissions.clone(),
+            exec_allow: self.manifest.exec_allow.clone(),
             os: self.manifest.os.clone(),
             card_slot: self.manifest.card_slot.clone(),
             approved_permissions: self.effective_permissions(),
@@ -1108,6 +1113,7 @@ impl PluginManager {
             reviewed_permissions,
             None,
             None,
+            None,
         )
     }
 
@@ -1115,21 +1121,29 @@ impl PluginManager {
     /// [initial_enabled] honored only on genuinely fresh installs (no live or
     /// unresolved record for the same plugin ID); grants are intersected with
     /// the declared manifest permissions.
+    #[allow(clippy::too_many_arguments)]
     pub fn install_fsba_with_grants(
         &self,
         bytes: &[u8],
         locale: &str,
         approve_permissions: bool,
         reviewed_permissions: Option<&[String]>,
+        reviewed_exec_allow: Option<&[String]>,
         pre_approved_permissions: Option<&[String]>,
         initial_enabled: Option<bool>,
     ) -> Result<PluginSnapshot, ManagerError> {
         let pkg = load_fsba(bytes)?;
-        if approve_permissions
-            && let Some(reviewed) = reviewed_permissions
-            && !permission_sets_equal(&pkg.manifest.permissions, reviewed)
-        {
-            return Err(ManagerError::PermissionsChanged);
+        if approve_permissions {
+            if let Some(reviewed) = reviewed_permissions
+                && !permission_sets_equal(&pkg.manifest.permissions, reviewed)
+            {
+                return Err(ManagerError::PermissionsChanged);
+            }
+            if let Some(reviewed_allow) = reviewed_exec_allow
+                && !permission_sets_equal(&pkg.manifest.exec_allow, reviewed_allow)
+            {
+                return Err(ManagerError::PermissionsChanged);
+            }
         }
         let id = pkg.manifest.id();
         // Fast pre-check before compiling Wasm.
@@ -1184,7 +1198,7 @@ impl PluginManager {
         locale: &str,
         approve_permissions: bool,
     ) -> Result<PluginSnapshot, ManagerError> {
-        self.mount_dev_dir_checked(dir, locale, approve_permissions, None)
+        self.mount_dev_dir_checked(dir, locale, approve_permissions, None, None)
     }
 
     pub fn mount_dev_dir_checked(
@@ -1193,13 +1207,20 @@ impl PluginManager {
         locale: &str,
         approve_permissions: bool,
         reviewed_permissions: Option<&[String]>,
+        reviewed_exec_allow: Option<&[String]>,
     ) -> Result<PluginSnapshot, ManagerError> {
         let pkg = load_dev_dir(&dir)?;
-        if approve_permissions
-            && let Some(reviewed) = reviewed_permissions
-            && !permission_sets_equal(&pkg.manifest.permissions, reviewed)
-        {
-            return Err(ManagerError::PermissionsChanged);
+        if approve_permissions {
+            if let Some(reviewed) = reviewed_permissions
+                && !permission_sets_equal(&pkg.manifest.permissions, reviewed)
+            {
+                return Err(ManagerError::PermissionsChanged);
+            }
+            if let Some(reviewed_allow) = reviewed_exec_allow
+                && !permission_sets_equal(&pkg.manifest.exec_allow, reviewed_allow)
+            {
+                return Err(ManagerError::PermissionsChanged);
+            }
         }
         let id = pkg.manifest.id();
         // Fast pre-check before compiling Wasm: unsigned dev dir cannot replace
@@ -1306,13 +1327,14 @@ impl PluginManager {
     /// the user reviewed it. Persistence failures roll back the approval and
     /// return an error.
     pub fn approve_permissions(&self, id: &str, locale: &str) -> Result<PluginSnapshot, ManagerError> {
-        self.approve_permissions_checked(id, None, locale)
+        self.approve_permissions_checked(id, None, None, locale)
     }
 
     pub fn approve_permissions_checked(
         &self,
         id: &str,
         expected_permissions: Option<&[String]>,
+        expected_exec_allow: Option<&[String]>,
         locale: &str,
     ) -> Result<PluginSnapshot, ManagerError> {
         let _commit_guard = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -1324,6 +1346,11 @@ impl PluginManager {
                 .ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
             if let Some(expected) = expected_permissions
                 && !permission_sets_equal(&entry.manifest.permissions, expected)
+            {
+                return Err(ManagerError::PermissionsChanged);
+            }
+            if let Some(expected_allow) = expected_exec_allow
+                && !permission_sets_equal(&entry.manifest.exec_allow, expected_allow)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
@@ -1419,8 +1446,13 @@ impl PluginManager {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let prev = st.plugins.get(&id);
             Self::check_publisher_replacement(&st, &id, &pkg.signer)?;
-            let (generation, enabled, prev_approved) = match prev {
-                Some(p) => (p.generation + 1, p.enabled, p.approved_permissions.clone()),
+            let (generation, enabled, prev_approved, prev_exec_allow) = match prev {
+                Some(p) => (
+                    p.generation + 1,
+                    p.enabled,
+                    p.approved_permissions.clone(),
+                    Some(p.manifest.exec_allow.as_slice()),
+                ),
                 None => match st.unresolved.get(&id) {
                     Some(u) => (
                         1,
@@ -1430,6 +1462,13 @@ impl PluginManager {
                         } else {
                             Vec::new()
                         },
+                        Some(
+                            u.record
+                                .cached_meta
+                                .as_ref()
+                                .map(|m| m.manifest.exec_allow.as_slice())
+                                .unwrap_or(&[]),
+                        ),
                     ),
                     None => (
                         1,
@@ -1437,18 +1476,19 @@ impl PluginManager {
                         pre_approved_permissions
                             .map(|grants| grants.to_vec())
                             .unwrap_or_default(),
+                        None,
                     ),
                 },
             };
             let approved_permissions = if approve_permissions {
                 pkg.manifest.permissions.clone()
             } else {
-                let declared: BTreeSet<&str> = pkg.manifest.permissions.iter().map(String::as_str).collect();
-                let mut seen = BTreeSet::new();
-                prev_approved
-                    .into_iter()
-                    .filter(|p| declared.contains(p.as_str()) && seen.insert(p.clone()))
-                    .collect()
+                filter_retained_permissions(
+                    prev_approved,
+                    &pkg.manifest.permissions,
+                    prev_exec_allow,
+                    &pkg.manifest.exec_allow,
+                )
             };
             let mut by_id: BTreeMap<String, RegistryRecord> = st
                 .unresolved
@@ -1651,14 +1691,13 @@ impl PluginManager {
             }
             Self::check_publisher_replacement(&st, id, &pkg.signer)?;
 
-            // Never silently escalate permissions during a reload.
-            let declared: BTreeSet<&str> = pkg.manifest.permissions.iter().map(String::as_str).collect();
-            let approved_permissions: Vec<String> = prev
-                .approved_permissions
-                .iter()
-                .filter(|p| declared.contains(p.as_str()))
-                .cloned()
-                .collect();
+            // Never silently escalate permissions or `execAllow` during a reload.
+            let approved_permissions = filter_retained_permissions(
+                prev.approved_permissions.iter().cloned(),
+                &pkg.manifest.permissions,
+                Some(prev.manifest.exec_allow.as_slice()),
+                &pkg.manifest.exec_allow,
+            );
             let mut records = st.records();
             if let Some(rec) = records.iter_mut().find(|r| r.id == id) {
                 rec.approved_permissions = approved_permissions.clone();
@@ -1948,6 +1987,15 @@ impl PluginManager {
         st.plugins
             .get(id)
             .is_some_and(|p| p.effective_permissions().iter().any(|x| x == permission))
+    }
+
+    /// Returns the manifest `execAllow` list for [id], if loaded.
+    pub fn exec_allow(&self, id: &str) -> Vec<String> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.plugins
+            .get(id)
+            .map(|p| p.manifest.exec_allow.clone())
+            .unwrap_or_default()
     }
 
     /// Evicts idle resident Wasmtime Stores older than [max_age] across all
@@ -2521,6 +2569,28 @@ impl PluginManager {
     }
 }
 
+fn filter_retained_permissions(
+    prev_approved: impl IntoIterator<Item = String>,
+    declared: &[String],
+    prev_exec_allow: Option<&[String]>,
+    next_exec_allow: &[String],
+) -> Vec<String> {
+    let declared_set: BTreeSet<&str> = declared.iter().map(String::as_str).collect();
+    let exec_allow_widened = prev_exec_allow.is_some_and(|prev| {
+        let prev_set: BTreeSet<&str> = prev.iter().map(String::as_str).collect();
+        next_exec_allow.iter().any(|entry| !prev_set.contains(entry.as_str()))
+    });
+    let mut seen = BTreeSet::new();
+    prev_approved
+        .into_iter()
+        .filter(|p| {
+            declared_set.contains(p.as_str())
+                && !(exec_allow_widened && p == "exec-argv")
+                && seen.insert(p.clone())
+        })
+        .collect()
+}
+
 fn preview_of(pkg: &LoadedPackage, locale: &str) -> PackagePreview {
     PackagePreview {
         id: pkg.manifest.id(),
@@ -2530,6 +2600,7 @@ fn preview_of(pkg: &LoadedPackage, locale: &str) -> PackagePreview {
         glyph: pkg.manifest.glyph.clone(),
         tone: pkg.manifest.tone.clone(),
         permissions: pkg.manifest.permissions.clone(),
+        exec_allow: pkg.manifest.exec_allow.clone(),
         os: pkg.manifest.os.clone(),
         card_slot: pkg.manifest.card_slot.clone(),
         signer: pkg.signer.clone(),
@@ -2675,5 +2746,40 @@ mod archive_safety_tests {
         assert_eq!(p.hook_failures, 0);
         assert_eq!(p.hook_retry_after, None);
         assert_eq!(p.subscribed_hooks, Some(Vec::new()));
+    }
+
+    #[test]
+    fn filter_retained_permissions_drops_exec_argv_on_allowlist_widening() {
+        let declared = vec!["exec-argv".to_string(), "status".to_string()];
+        let prev_approved = vec!["exec-argv".to_string(), "status".to_string(), "status".to_string()];
+        let prev_allow = vec!["uname".to_string(), "df".to_string()];
+
+        // Unchanged or shrunk allowlist preserves `exec-argv`.
+        let kept_same = filter_retained_permissions(
+            prev_approved.clone(),
+            &declared,
+            Some(&prev_allow),
+            &["df".to_string()],
+        );
+        assert_eq!(kept_same, vec!["exec-argv", "status"]);
+
+        // Fresh pre-approval (prev_exec_allow == None) keeps `exec-argv`.
+        let kept_fresh = filter_retained_permissions(
+            prev_approved.clone(),
+            &declared,
+            None,
+            &["uname".to_string(), "lsblk".to_string()],
+        );
+        assert_eq!(kept_fresh, vec!["exec-argv", "status"]);
+
+        // Widening drops `exec-argv` so the user must review and re-approve.
+        let dropped = filter_retained_permissions(
+            prev_approved,
+            &declared,
+            Some(&prev_allow),
+            &["uname".to_string(), "lsblk".to_string()],
+        );
+        assert_eq!(dropped, vec!["status"]);
+        assert_eq!(CACHED_META_SCHEMA_VERSION, 2);
     }
 }

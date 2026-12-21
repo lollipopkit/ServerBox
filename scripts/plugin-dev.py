@@ -706,11 +706,21 @@ def _run_build_desk_ui_in_docker(
         "cp -R \"/tmp/sb-desk-ui/monitor/apps/$app/target/ui\" \"/src/monitor/apps/$app/target/ui\"; "
         "done",
     ]
+    ui_cache_mounts: list[str] = []
+    ui_chown_targets: list[str] = []
     if uid:
-        chown_targets = " ".join(
-            shlex.quote(f"/src/monitor/apps/{n}/target") for n in app_names
-        )
-        parts.append(f"chown -R {uid}:{gid} {chown_targets}")
+        ui_chown_targets.extend(f"/src/monitor/apps/{n}/target" for n in app_names)
+    npm_cache_dir = os.environ.get("SBM_DOCKER_NPM_CACHE_DIR", "").strip()
+    if npm_cache_dir:
+        Path(npm_cache_dir).mkdir(parents=True, exist_ok=True)
+        ui_cache_mounts.extend(["-v", f"{Path(npm_cache_dir).resolve()}:/root/.npm"])
+        if uid:
+            ui_chown_targets.append("/root/.npm")
+    ui_cmd = " && ".join(parts)
+    if uid and ui_chown_targets:
+        quoted_ui_chown = " ".join(shlex.quote(p) for p in ui_chown_targets)
+        trap_action = shlex.quote(f"chown -R {uid}:{gid} {quoted_ui_chown} 2>/dev/null || true")
+        ui_cmd = f"trap {trap_action} EXIT INT TERM; {ui_cmd}"
     docker_cmd = [
         "docker",
         "run",
@@ -720,11 +730,12 @@ def _run_build_desk_ui_in_docker(
         f"{repo_root}:/src",
         "-w",
         "/src",
+        *ui_cache_mounts,
         *_proxy_docker_args(offline),
         ui_image,
         "sh",
         "-ceu",
-        " && ".join(parts),
+        ui_cmd,
     ]
     print(f"[docker] building desk app UIs in {ui_image}", flush=True)
     return subprocess.run(docker_cmd).returncode
@@ -825,11 +836,24 @@ def _run_build_in_docker(
         "CARGO_TARGET_DIR=/tmp/sb-plugin-target python3 scripts/plugin-dev.py "
         + " ".join(shlex.quote(a) for a in inner_args)
     )
-    if uid and chown_paths:
-        parts.append(
-            f"env -u SBM_APP_SIGNING_KEY chown -R {uid}:{gid} " + " ".join(shlex.quote(p) for p in chown_paths)
-        )
+    cache_mounts: list[str] = []
+    for env_key, container_path in (
+        ("SBM_DOCKER_CARGO_CACHE_DIR", "/usr/local/cargo/registry"),
+        ("SBM_DOCKER_CARGO_GIT_CACHE_DIR", "/usr/local/cargo/git"),
+        ("SBM_DOCKER_TARGET_CACHE_DIR", "/tmp/sb-plugin-target"),
+    ):
+        host_dir = os.environ.get(env_key, "").strip()
+        if host_dir:
+            Path(host_dir).mkdir(parents=True, exist_ok=True)
+            cache_mounts.extend(["-v", f"{Path(host_dir).resolve()}:{container_path}"])
+            chown_paths.append(container_path)
     inner_cmd = " && ".join(parts)
+    if uid and chown_paths:
+        quoted_chown = " ".join(shlex.quote(p) for p in chown_paths)
+        trap_action = shlex.quote(
+            f"env -u SBM_APP_SIGNING_KEY chown -R {uid}:{gid} {quoted_chown} 2>/dev/null || true"
+        )
+        inner_cmd = f"trap {trap_action} EXIT INT TERM; {inner_cmd}"
     docker_cmd = [
         "docker",
         "run",
@@ -839,6 +863,7 @@ def _run_build_in_docker(
         f"{repo_root}:/src",
         "-w",
         "/src",
+        *cache_mounts,
         *_proxy_docker_args(args.offline),
     ]
     if args.sign or write_sigs:

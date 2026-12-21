@@ -6543,6 +6543,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pluginPermProviders => 'AI モデルプロバイダーとそのキーにアクセス';
 
   @override
+  String get pluginPermExecArgv => 'シェルを介さずに許可リストのコマンドを直接実行';
+
+  @override
   String get resolved => '解決済み';
 
   @override

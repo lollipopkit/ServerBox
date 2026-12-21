@@ -366,7 +366,7 @@ impl Tool for ReadCommand {
                 }
                 out
             });
-            let finished = command::run(command::Spec { command: &command, sudo_password: None, timeout: COMMAND_TIMEOUT }, tx, &stop).await;
+            let finished = command::run(command::Spec { command: &command, sudo_password: None, stdin: None, timeout: COMMAND_TIMEOUT }, tx, &stop).await;
             watcher.abort();
             let lines = collect.await.map_err(|e| e.to_string())?;
             let finished = finished.map_err(|e| format!("could not start the command: {e}"))?;

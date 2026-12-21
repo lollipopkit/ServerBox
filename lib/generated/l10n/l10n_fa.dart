@@ -6833,6 +6833,9 @@ class AppLocalizationsFa extends AppLocalizations {
       'دسترسی به ارائه‌دهندگان مدل هوش مصنوعی و کلیدهای آن‌ها';
 
   @override
+  String get pluginPermExecArgv => 'اجرای مستقیم دستورهای مجاز بدون shell';
+
+  @override
   String get resolved => 'برطرف شد';
 
   @override

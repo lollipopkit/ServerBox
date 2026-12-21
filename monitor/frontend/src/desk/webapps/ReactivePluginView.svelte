@@ -109,6 +109,37 @@
     })
   }
 
+  /// Clears `obscure: true` input bindings in the local store (e.g. when a
+  /// user cancels a sudo retry dialog so passphrases do not linger in memory).
+  /// When [onlyKeys] is passed, restricts clearing to bindings in that list.
+  export function clearSecretFields(onlyKeys?: string[]) {
+    const keys: string[] = []
+    const visit = (node: unknown) => {
+      if (!node || typeof node !== 'object') return
+      const rec = node as Record<string, unknown>
+      if (rec.type === 'input' && rec.obscure === true && typeof rec.bind === 'string' && isSafeKey(rec.bind)) {
+        if (!keys.includes(rec.bind)) keys.push(rec.bind)
+      }
+      for (const value of Object.values(rec)) {
+        if (Array.isArray(value)) {
+          for (const item of value) visit(item)
+        } else if (value && typeof value === 'object') {
+          visit(value)
+        }
+      }
+    }
+    visit(spec.root)
+    visit(spec.pages)
+    visit(spec.sheets)
+    const targets = onlyKeys ? keys.filter((k) => onlyKeys.includes(k)) : keys
+    if (targets.length === 0) return
+    untrack(() => {
+      for (const k of targets) {
+        if (Object.hasOwn(store, k)) store[k] = ''
+      }
+    })
+  }
+
   function clearPoll() {
     if (pollTimer) {
       clearInterval(pollTimer)

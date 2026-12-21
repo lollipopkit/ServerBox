@@ -340,12 +340,33 @@ pub trait AppHost: Send + Sync + 'static {
         "en".into()
     }
 
+    /// Allowed executable names for `sbm:app/argv::exec` (`manifest.execAllow`).
+    fn exec_allow(&self) -> &[String] {
+        &[]
+    }
+
     async fn exec(&self, _script: String, _stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
         Err(AppError::PermissionDenied("process".into()))
     }
 
+    async fn exec_argv(
+        &self,
+        _argv: Vec<String>,
+        _stdin: Option<Vec<u8>>,
+    ) -> Result<ExecOutput, AppError> {
+        Err(AppError::PermissionDenied("exec-argv".into()))
+    }
+
     async fn exec_root(&self, _script: String) -> Result<ExecOutput, AppError> {
         Err(AppError::PermissionDenied("root".into()))
+    }
+
+    async fn exec_root_stdin(
+        &self,
+        _script: String,
+        _stdin: Vec<u8>,
+    ) -> Result<ExecOutput, AppError> {
+        Err(AppError::Unimplemented("execRootStdin".into()))
     }
 
     async fn home(&self) -> Option<String> {
@@ -632,11 +653,26 @@ impl wit::sbm::app::shell::Host for StoreState {
     }
 }
 
+impl wit::sbm::app::argv::Host for StoreState {
+    async fn exec(&mut self, argv: Vec<String>, stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
+        self.require("exec-argv")?;
+        crate::package::validate_exec_invocation(&argv, self.host.exec_allow())
+            .map_err(AppError::PermissionDenied)?;
+        self.host.exec_argv(argv, stdin).await
+    }
+}
+
 impl wit::sbm::app::root::Host for StoreState {
     async fn exec(&mut self, script: String) -> Result<ExecOutput, AppError> {
         self.require("root")?;
         self.used_root = true;
         self.host.exec_root(script).await
+    }
+
+    async fn exec_stdin(&mut self, script: String, stdin: Vec<u8>) -> Result<ExecOutput, AppError> {
+        self.require("root")?;
+        self.used_root = true;
+        self.host.exec_root_stdin(script, stdin).await
     }
 }
 
@@ -1335,6 +1371,7 @@ pub struct ComponentBackend {
 fn required_permission_for_import(name: &str) -> Option<&'static str> {
     match name.split('@').next().unwrap_or(name) {
         "sbm:app/shell" => Some("process"),
+        "sbm:app/argv" => Some("exec-argv"),
         "sbm:app/root" => Some("root"),
         "sbm:app/http" | "sbm:monitor/http" => Some("network"),
         "sbm:monitor/notify" => Some("notifications"),
@@ -2273,5 +2310,121 @@ mod tests {
         let mut allowed = make_state(true);
         assert_eq!(StoreHost::get(&mut allowed, "b".into(), "k".into()).await.unwrap(), Some(vec![1]));
         assert_eq!(SeriesHost::delete(&mut allowed, "s".into()).await.unwrap(), 1);
+    }
+
+    struct ArgvAndStdinHost {
+        allow: Vec<String>,
+        seen_argv: Arc<Mutex<Vec<String>>>,
+        seen_stdin: Arc<Mutex<Option<Vec<u8>>>>,
+    }
+
+    #[async_trait]
+    impl AppHost for ArgvAndStdinHost {
+        fn exec_allow(&self) -> &[String] {
+            &self.allow
+        }
+
+        async fn exec_argv(
+            &self,
+            argv: Vec<String>,
+            stdin: Option<Vec<u8>>,
+        ) -> Result<ExecOutput, AppError> {
+            *self.seen_argv.lock().unwrap() = argv;
+            *self.seen_stdin.lock().unwrap() = stdin;
+            Ok(ExecOutput { status: 0, stdout: b"ok".to_vec(), stderr: Vec::new() })
+        }
+
+        async fn exec_root_stdin(
+            &self,
+            _script: String,
+            stdin: Vec<u8>,
+        ) -> Result<ExecOutput, AppError> {
+            *self.seen_stdin.lock().unwrap() = Some(stdin);
+            Ok(ExecOutput { status: 0, stdout: Vec::new(), stderr: Vec::new() })
+        }
+    }
+
+    #[tokio::test]
+    async fn exec_argv_enforces_permission_allowlist_and_blocks_shells() {
+        use wit::sbm::app::argv::Host as ArgvHost;
+
+        let seen_argv = Arc::new(Mutex::new(Vec::new()));
+        let seen_stdin = Arc::new(Mutex::new(None));
+        let host = Arc::new(ArgvAndStdinHost {
+            allow: vec!["/usr/bin/printf".into(), "sh".into()],
+            seen_argv: seen_argv.clone(),
+            seen_stdin: seen_stdin.clone(),
+        });
+        let mut state = StoreState {
+            host,
+            permissions: vec!["exec-argv".into()],
+            is_job: false,
+            used_root: false,
+            wasi: WasiCtx::builder().build(),
+            table: ResourceTable::new(),
+            limits: StoreBudgetLimiter::default(),
+            clock: Arc::new(Mutex::new(Clock::default())),
+            open_http_lines: 0,
+            cpu_timed_out: Arc::new(AtomicBool::new(false)),
+            metric_epochs: None,
+            epoch_activity: None,
+        };
+
+        assert!(ArgvHost::exec(&mut state, vec!["/usr/bin/printf".into(), "a; $(id)".into()], Some(b"in".to_vec())).await.is_ok());
+        assert_eq!(*seen_argv.lock().unwrap(), vec!["/usr/bin/printf", "a; $(id)"]);
+        assert_eq!(*seen_stdin.lock().unwrap(), Some(b"in".to_vec()));
+
+        assert!(matches!(
+            ArgvHost::exec(&mut state, vec!["/usr/bin/id".into()], None).await,
+            Err(AppError::PermissionDenied(_))
+        ));
+        assert!(matches!(
+            ArgvHost::exec(&mut state, vec!["sh".into(), "-c".into(), "id".into()], None).await,
+            Err(AppError::PermissionDenied(_))
+        ));
+        assert!(matches!(
+            ArgvHost::exec(&mut state, vec!["/usr/bin/printf".into(), "a\0b".into()], None).await,
+            Err(AppError::PermissionDenied(_))
+        ));
+        // Holding `process` alone does not grant `exec-argv`.
+        state.permissions = vec!["process".into()];
+        assert!(matches!(
+            ArgvHost::exec(&mut state, vec!["/usr/bin/printf".into()], None).await,
+            Err(AppError::PermissionDenied(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn root_exec_stdin_requires_root_and_forwards_bytes() {
+        use wit::sbm::app::root::Host as RootHost;
+
+        let seen_stdin = Arc::new(Mutex::new(None));
+        let host = Arc::new(ArgvAndStdinHost {
+            allow: Vec::new(),
+            seen_argv: Arc::new(Mutex::new(Vec::new())),
+            seen_stdin: seen_stdin.clone(),
+        });
+        let mut state = StoreState {
+            host,
+            permissions: Vec::new(),
+            is_job: false,
+            used_root: false,
+            wasi: WasiCtx::builder().build(),
+            table: ResourceTable::new(),
+            limits: StoreBudgetLimiter::default(),
+            clock: Arc::new(Mutex::new(Clock::default())),
+            open_http_lines: 0,
+            cpu_timed_out: Arc::new(AtomicBool::new(false)),
+            metric_epochs: None,
+            epoch_activity: None,
+        };
+        assert!(matches!(
+            RootHost::exec_stdin(&mut state, "cat".into(), b"pw".to_vec()).await,
+            Err(AppError::PermissionDenied(_))
+        ));
+        state.permissions = vec!["root".into()];
+        assert!(RootHost::exec_stdin(&mut state, "cat".into(), b"secret".to_vec()).await.is_ok());
+        assert_eq!(*seen_stdin.lock().unwrap(), Some(b"secret".to_vec()));
+        assert!(state.used_root);
     }
 }

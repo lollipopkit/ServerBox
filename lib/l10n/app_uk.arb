@@ -1901,6 +1901,7 @@
   "pluginPermNotifications": "Надсилати сповіщення",
   "pluginPermBackground": "Виконувати фонові завдання та розклади",
   "pluginPermProviders": "Отримувати доступ до провайдерів ШІ-моделей та їхніх ключів",
+  "pluginPermExecArgv": "Запускати дозволені команди напряму без shell",
   "resolved": "Вирішено",
   "termTitleFormat": "Формат заголовка термінала",
   "termTitleFormatVars": "Змінні",

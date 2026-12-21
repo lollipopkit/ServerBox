@@ -153,6 +153,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       id: preview.id,
       version: preview.version,
       permissions: preview.permissions,
+      execAllow: preview.execAllow,
       glyph: preview.glyph,
       tone: preview.tone,
       signer: preview.signer,
@@ -162,6 +163,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       bytes,
       approvePermissions: true,
       reviewedPermissions: preview.permissions,
+      reviewedExecAllow: preview.execAllow,
     );
     if (!context.mounted) return;
     Toast.success('${info.title} v${info.version}');
@@ -240,6 +242,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         id: preview.id,
         version: preview.version,
         permissions: preview.permissions,
+        execAllow: preview.execAllow,
         glyph: preview.glyph,
         tone: preview.tone,
         signer: preview.signer,
@@ -249,6 +252,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         dir,
         approvePermissions: true,
         reviewedPermissions: preview.permissions,
+        reviewedExecAllow: preview.execAllow,
       );
       if (!context.mounted) return;
       Toast.success('${info.title} (dev)');
@@ -376,6 +380,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         id: plugin.id,
         version: plugin.version,
         permissions: plugin.permissions,
+        execAllow: plugin.execAllow,
         glyph: plugin.glyph,
         tone: plugin.tone,
         signer: plugin.signer,
@@ -388,6 +393,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
             .approvePermissions(
               plugin.id,
               expectedPermissions: plugin.permissions,
+              expectedExecAllow: plugin.execAllow,
             );
       } on ffi.PluginBridgeError catch (e) {
         Toast.error(formatPluginBridgeError(e));

@@ -13,6 +13,7 @@ use fl_pi_llm::host::Cancel;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
+use zeroize::Zeroizing;
 
 use crate::utils::process_group::Group;
 
@@ -38,29 +39,232 @@ pub struct Finished {
 /// What [`run`] runs.
 pub struct Spec<'a> {
     pub command: &'a str,
-    /// Through `sudo -S` with this password on stdin.
+    /// Through `sudo -S` (or `sudo -A` via a private FIFO and `SUDO_ASKPASS`
+    /// when [stdin] is also provided) with this password never written to
+    /// disk, argv, or env.
     pub sudo_password: Option<&'a str>,
+    /// Optional raw bytes piped directly to the child's stdin.
+    pub stdin: Option<&'a [u8]>,
     pub timeout: Duration,
 }
 
-/// Runs [spec], sending each line to [lines] as it is read. Ends when the
-/// command does, when [timeout] passes or when [cancel] fires; the latter two
-/// stop the whole process group.
-pub async fn run(spec: Spec<'_>, lines: mpsc::UnboundedSender<(Stream, String)>, cancel: &Cancel) -> std::io::Result<Finished> {
-    let started = Instant::now();
+/// Raw byte output returned by [`run_raw`] / [`run_command_raw`].
+pub(crate) struct RawOutput {
+    pub exit_code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub timed_out: bool,
+    pub cancelled: bool,
+}
+
+#[cfg(not(windows))]
+struct AskpassSession {
+    dir: std::path::PathBuf,
+    fifo_path: std::path::PathBuf,
+    script_path: std::path::PathBuf,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    writer: Option<tokio::task::JoinHandle<()>>,
+}
+
+#[cfg(not(windows))]
+impl AskpassSession {
+    fn is_noexec_dir(dir: &std::path::Path) -> bool {
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        ))]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let Ok(c_path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+                return true;
+            };
+            let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+            if unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) } != 0 {
+                return true;
+            }
+            (stat.f_flag & libc::ST_NOEXEC) != 0
+        }
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        )))]
+        {
+            let _ = dir;
+            false
+        }
+    }
+
+    fn pick_exec_temp_dir() -> std::io::Result<std::path::PathBuf> {
+        let candidates = [std::env::temp_dir(), std::path::PathBuf::from("/var/tmp")];
+        for dir in candidates {
+            if dir.is_dir() && !Self::is_noexec_dir(&dir) {
+                return Ok(dir);
+            }
+        }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "no executable temporary directory available for SUDO_ASKPASS",
+        ))
+    }
+
+    /// Creates a `0700` directory holding a `0600` FIFO and a `0700` self-unlinking
+    /// askpass script. Works across `sudo`'s `closefrom(3)` and `env_reset` without
+    /// writing the password to disk, argv, or env, without colliding with internal
+    /// spawn pipe fds, and fails immediately on `sudo` retry #2 instead of blocking.
+    fn create() -> std::io::Result<Self> {
+        use std::io::Write;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+        let base = Self::pick_exec_temp_dir()?;
+        let suffix = crate::utils::secrets::random_hex(16).map_err(std::io::Error::other)?;
+        let dir = base.join(format!("sbm-ask-{suffix}"));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let session = Self {
+            fifo_path: dir.join("p"),
+            script_path: dir.join("a"),
+            dir,
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            writer: None,
+        };
+        let c_fifo = std::ffi::CString::new(session.fifo_path.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid FIFO path"))?;
+        if unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut script = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o700)
+            .open(&session.script_path)?;
+        script.write_all(b"#!/bin/sh\nexec 3< \"${0%/*}/p\" && rm -f -- \"$0\" \"${0%/*}/p\" && exec cat <&3\n")?;
+        Ok(session)
+    }
+
+    fn start_writer(&mut self, password: &str, timeout: Duration) {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        use std::os::unix::ffi::OsStrExt;
+        use std::sync::atomic::Ordering;
+
+        let Ok(c_fifo) = std::ffi::CString::new(self.fifo_path.as_os_str().as_bytes()) else {
+            return;
+        };
+        let script_path = self.script_path.clone();
+        let fifo_path = self.fifo_path.clone();
+        let payload = Zeroizing::new(format!("{password}\n").into_bytes());
+        let cancel = self.cancel.clone();
+        let deadline = Instant::now() + timeout;
+        self.writer = Some(tokio::task::spawn_blocking(move || {
+            let owned_fd = loop {
+                if cancel.load(Ordering::Acquire) || Instant::now() >= deadline {
+                    return;
+                }
+                let fd = unsafe {
+                    libc::open(
+                        c_fifo.as_ptr(),
+                        libc::O_WRONLY | libc::O_NONBLOCK | libc::O_CLOEXEC,
+                    )
+                };
+                if fd >= 0 {
+                    break unsafe { OwnedFd::from_raw_fd(fd) };
+                }
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::ENXIO) {
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                if err.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return;
+            };
+            // Ensure subsequent `sudo -A` retries fail fast with ENOENT instead
+            // of opening a writerless FIFO and blocking until command timeout.
+            let _ = std::fs::remove_file(&script_path);
+            let _ = std::fs::remove_file(&fifo_path);
+            let flags = unsafe { libc::fcntl(owned_fd.as_raw_fd(), libc::F_GETFL) };
+            if flags >= 0 {
+                unsafe { libc::fcntl(owned_fd.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK) };
+            }
+            if cancel.load(Ordering::Acquire) {
+                return;
+            }
+            let mut written = 0usize;
+            while written < payload.len() {
+                let n = unsafe {
+                    libc::write(
+                        owned_fd.as_raw_fd(),
+                        payload[written..].as_ptr().cast(),
+                        payload.len() - written,
+                    )
+                };
+                if n <= 0 {
+                    if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    break;
+                }
+                written += n as usize;
+            }
+            drop(owned_fd);
+            drop(payload);
+        }));
+    }
+}
+
+#[cfg(not(windows))]
+impl Drop for AskpassSession {
+    fn drop(&mut self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::Release);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+struct Spawned {
+    group: Group,
+    #[cfg(not(windows))]
+    _askpass: Option<AskpassSession>,
+    stdin_bytes: Option<Zeroizing<Vec<u8>>>,
+}
+
+fn spawn_spec(spec: &Spec<'_>) -> std::io::Result<Spawned> {
     #[cfg(windows)]
     let mut command = match spec.sudo_password {
         Some(_) => return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "sudo does not exist on Windows")),
         None => powershell(spec.command),
     };
     #[cfg(not(windows))]
-    let mut command = match spec.sudo_password {
+    let mut askpass_session: Option<AskpassSession> = None;
+
+    #[cfg(not(windows))]
+    let is_root = unsafe { libc::geteuid() == 0 };
+
+    #[cfg(not(windows))]
+    let mut command = match (spec.sudo_password, spec.stdin) {
+        (Some(_), Some(_)) if !is_root => {
+            let session = AskpassSession::create()?;
+            let mut c = Command::new("sudo");
+            c.args(["-A", "-k", "-p", "", "--", "/bin/sh", "-c"])
+                .arg(spec.command)
+                .env("SUDO_ASKPASS", &session.script_path)
+                .env("LC_ALL", "")
+                .env("LC_MESSAGES", "C")
+                .env("LANGUAGE", "");
+            askpass_session = Some(session);
+            c
+        }
         // `-k`: the password is checked now, never a cached credential; `-p ''`:
         // no prompt in the output; `--`: the rest is the command. The password
         // is sudo's stdin and never the command's: when sudo does not ask
         // (`NOPASSWD`), the line would otherwise be there for the command to
         // read and print, which is to say for the model.
-        Some(_) => {
+        (Some(_), None) if !is_root => {
             let mut c = Command::new("sudo");
             c.args(["-S", "-k", "-p", "", "--", "/bin/sh", "-c"])
                 .arg(format!("exec </dev/null\n{}", spec.command))
@@ -69,15 +273,20 @@ pub async fn run(spec: Spec<'_>, lines: mpsc::UnboundedSender<(Stream, String)>,
                 .env("LANGUAGE", "");
             c
         }
-        None => {
+        _ => {
             let mut c = Command::new("/bin/sh");
             c.args(["-c", spec.command]);
             c
         }
     };
+    #[cfg(not(windows))]
+    let use_sudo = spec.sudo_password.is_some() && !is_root;
+    #[cfg(windows)]
+    let use_sudo = false;
+    let pipe_stdin = spec.stdin.is_some() || use_sudo;
     command
-        // Only sudo reads stdin; a command reading it gets end of file.
-        .stdin(if spec.sudo_password.is_some() { Stdio::piped() } else { Stdio::null() })
+        // Only sudo (or explicit spec.stdin) gets piped stdin; otherwise EOF.
+        .stdin(if pipe_stdin { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         // Non-interactive: a command waiting on a terminal would wait out the
@@ -86,25 +295,169 @@ pub async fn run(spec: Spec<'_>, lines: mpsc::UnboundedSender<(Stream, String)>,
         .env("TERM", "dumb");
     // Dropped before the command ended (its caller's own timeout or cancel
     // dropped this future): the group goes too, not the leader alone.
-    let mut group = Group::spawn(&mut command)?;
+    let group = Group::spawn(&mut command)?;
+    #[cfg(not(windows))]
+    if let (Some(session), Some(pw)) = (askpass_session.as_mut(), spec.sudo_password) {
+        session.start_writer(pw, spec.timeout);
+    }
+    let stdin_bytes: Option<Zeroizing<Vec<u8>>> = if let Some(data) = spec.stdin {
+        Some(Zeroizing::new(data.to_vec()))
+    } else if use_sudo {
+        spec.sudo_password.map(|p| Zeroizing::new(format!("{p}\n").into_bytes()))
+    } else {
+        None
+    };
+    Ok(Spawned {
+        group,
+        #[cfg(not(windows))]
+        _askpass: askpass_session,
+        stdin_bytes,
+    })
+}
+
+async fn drain_capped<R: AsyncRead + Unpin>(pipe: Option<R>, cap: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let Some(mut reader) = pipe else {
+        return out;
+    };
+    let mut chunk = [0u8; 8192];
+    loop {
+        match reader.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let room = cap.saturating_sub(out.len());
+                if room > 0 {
+                    out.extend_from_slice(&chunk[..n.min(room)]);
+                }
+            }
+        }
+    }
+    out
+}
+
+async fn wait_raw(
+    mut group: Group,
+    stdin_bytes: Option<Zeroizing<Vec<u8>>>,
+    max_output: usize,
+    timeout: Duration,
+    cancel: Option<&Cancel>,
+) -> std::io::Result<RawOutput> {
     let child = group.child();
+    let stdin = child.stdin.take();
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let feed = async move {
+        if let (Some(mut pipe), Some(bytes)) = (stdin, stdin_bytes) {
+            let _ = pipe.write_all(&bytes).await;
+            let _ = pipe.shutdown().await;
+        }
+    };
+    let work = async {
+        // Feed stdin concurrently with draining stdout/stderr so large payloads
+        // cannot deadlock when the child writes before consuming all stdin.
+        let ((), stdout, stderr) = tokio::join!(
+            feed,
+            drain_capped(stdout_pipe, max_output),
+            drain_capped(stderr_pipe, max_output),
+        );
+        let status = child.wait().await;
+        (stdout, stderr, status)
+    };
+    enum End {
+        Exited(Vec<u8>, Vec<u8>, std::io::Result<std::process::ExitStatus>),
+        TimedOut,
+        Cancelled,
+    }
+    let end = if let Some(cancel) = cancel {
+        tokio::select! {
+            (out, err, status) = work => End::Exited(out, err, status),
+            _ = tokio::time::sleep(timeout) => End::TimedOut,
+            _ = cancel.cancelled() => End::Cancelled,
+        }
+    } else {
+        match tokio::time::timeout(timeout, work).await {
+            Ok((out, err, status)) => End::Exited(out, err, status),
+            Err(_) => End::TimedOut,
+        }
+    };
+    let (timed_out, cancelled) = match end {
+        End::Exited(stdout, stderr, status) => {
+            group.reaped();
+            let status = status?;
+            return Ok(RawOutput {
+                exit_code: status.code(),
+                stdout,
+                stderr,
+                timed_out: false,
+                cancelled: false,
+            });
+        }
+        End::TimedOut => (true, false),
+        End::Cancelled => (false, true),
+    };
+    group.stop().await;
+    Ok(RawOutput {
+        exit_code: None,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        timed_out,
+        cancelled,
+    })
+}
+
+/// Runs [spec] returning raw stdout/stderr bytes capped at [max_output] (draining
+/// excess bytes to EOF so the child does not hit SIGPIPE/EPIPE).
+pub(crate) async fn run_raw(
+    spec: Spec<'_>,
+    max_output: usize,
+    cancel: &Cancel,
+) -> std::io::Result<RawOutput> {
+    let spawned = spawn_spec(&spec)?;
+    wait_raw(spawned.group, spawned.stdin_bytes, max_output, spec.timeout, Some(cancel)).await
+}
+
+/// Runs a pre-built [command] directly with optional raw [stdin], capping each
+/// output stream at [max_output].
+pub(crate) async fn run_command_raw(
+    mut command: Command,
+    stdin: Option<&[u8]>,
+    max_output: usize,
+    timeout: Duration,
+    cancel: Option<&Cancel>,
+) -> std::io::Result<RawOutput> {
+    command
+        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("DEBIAN_FRONTEND", "noninteractive")
+        .env("TERM", "dumb");
+    let group = Group::spawn(&mut command)?;
+    wait_raw(group, stdin.map(|d| Zeroizing::new(d.to_vec())), max_output, timeout, cancel).await
+}
+
+/// Runs [spec], sending each line to [lines] as it is read. Ends when the
+/// command does, when [timeout] passes or when [cancel] fires; the latter two
+/// stop the whole process group.
+pub async fn run(spec: Spec<'_>, lines: mpsc::UnboundedSender<(Stream, String)>, cancel: &Cancel) -> std::io::Result<Finished> {
+    let started = Instant::now();
+    let mut spawned = spawn_spec(&spec)?;
+    let child = spawned.group.child();
 
     let stdin = child.stdin.take();
-    let password = spec.sudo_password.map(|p| format!("{p}\n"));
+    let stdin_bytes = spawned.stdin_bytes.take();
     let feed = async move {
-        if let (Some(mut stdin), Some(p)) = (stdin, password) {
-            let _ = stdin.write_all(p.as_bytes()).await;
+        if let (Some(mut stdin), Some(bytes)) = (stdin, stdin_bytes) {
+            let _ = stdin.write_all(&bytes).await;
+            let _ = stdin.shutdown().await;
         }
     };
     let out = pump(child.stdout.take().expect("piped stdout"), Stream::Out, lines.clone());
     let err = pump(child.stderr.take().expect("piped stderr"), Stream::Err, lines);
 
     let work = async {
-        feed.await;
-        // Drain stdout/stderr before reaping the leader so a background child
-        // holding the pipes open cannot leave `child.id()` cleared before
-        // `group.stop()` kills the process group on timeout or cancellation.
-        tokio::join!(out, err);
+        // Feed stdin concurrently with draining stdout/stderr so large payloads
+        // cannot deadlock when the child writes before consuming all stdin.
+        tokio::join!(feed, out, err);
         child.wait().await
     };
     enum End {
@@ -120,14 +473,14 @@ pub async fn run(spec: Spec<'_>, lines: mpsc::UnboundedSender<(Stream, String)>,
     let (timed_out, cancelled) = match end {
         End::Exited(status) => {
             // Ended on its own and reaped: nothing left to stop.
-            group.reaped();
+            spawned.group.reaped();
             let status = status?;
             return Ok(Finished { exit_code: status.code(), timed_out: false, cancelled: false, duration: started.elapsed() });
         }
         End::TimedOut => (true, false),
         End::Cancelled => (false, true),
     };
-    group.stop().await;
+    spawned.group.stop().await;
     Ok(Finished { exit_code: None, timed_out, cancelled, duration: started.elapsed() })
 }
 
@@ -211,7 +564,7 @@ mod tests {
 
     async fn collect(command: &str, timeout: Duration, cancel: &Cancel) -> (Finished, Vec<(Stream, String)>) {
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let done = run(Spec { command, sudo_password: None, timeout }, tx, cancel).await.unwrap();
+        let done = run(Spec { command, sudo_password: None, stdin: None, timeout }, tx, cancel).await.unwrap();
         let mut lines = Vec::new();
         while let Ok(l) = rx.try_recv() {
             lines.push(l);
@@ -283,7 +636,7 @@ mod tests {
         // The caller's own bound, as a desk app's call has: drop the run future
         // once both descendants are confirmed alive.
         let resistant_pid = {
-            let fut = run(Spec { command: &cmd, sudo_password: None, timeout: Duration::from_secs(60) }, tx, &cancel);
+            let fut = run(Spec { command: &cmd, sudo_password: None, stdin: None, timeout: Duration::from_secs(60) }, tx, &cancel);
             tokio::pin!(fut);
             let wait_ready = async {
                 normal.wait_for_pid(Duration::from_secs(5)).await;
@@ -328,7 +681,7 @@ mod windows_tests {
 
     async fn collect(command: &str, timeout: Duration) -> (Finished, Vec<(Stream, String)>) {
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let done = run(Spec { command, sudo_password: None, timeout }, tx, &Cancel::new()).await.unwrap();
+        let done = run(Spec { command, sudo_password: None, stdin: None, timeout }, tx, &Cancel::new()).await.unwrap();
         let mut lines = Vec::new();
         while let Ok(l) = rx.try_recv() {
             lines.push(l);
@@ -360,7 +713,87 @@ mod windows_tests {
     #[tokio::test]
     async fn sudo_is_refused() {
         let (tx, _rx) = mpsc::unbounded_channel();
-        let r = run(Spec { command: "whoami", sudo_password: Some("x"), timeout: Duration::from_secs(5) }, tx, &Cancel::new()).await;
+        let r = run(Spec { command: "whoami", sudo_password: Some("x"), stdin: None, timeout: Duration::from_secs(5) }, tx, &Cancel::new()).await;
         assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod stdin_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pipes_stdin_without_shell_embedding() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let done = run(
+            Spec {
+                command: "cat",
+                sudo_password: None,
+                stdin: Some(b"secret-stdin-payload"),
+                timeout: Duration::from_secs(5),
+            },
+            tx,
+            &Cancel::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(done.exit_code, Some(0));
+        let mut lines = Vec::new();
+        while let Ok(item) = rx.try_recv() {
+            lines.push(item);
+        }
+        assert_eq!(lines, vec![(Stream::Out, "secret-stdin-payload".into())]);
+    }
+
+    #[tokio::test]
+    async fn askpass_fifo_survives_closefrom_and_cleans_up() {
+        let mut session = AskpassSession::create().unwrap();
+        let dir = session.dir.clone();
+        let script = session.script_path.clone();
+        session.start_writer("hunter2-pw", Duration::from_secs(5));
+
+        // Simulate sudo's `closefrom(3)` and sanitized `env_reset` environment.
+        let script_retry = script.clone();
+        let out = tokio::task::spawn_blocking(move || {
+            let mut cmd = std::process::Command::new(&script);
+            cmd.env_clear().env("PATH", "/usr/bin:/bin");
+            unsafe {
+                use std::os::unix::process::CommandExt;
+                cmd.pre_exec(|| {
+                    for fd in 3..64 {
+                        libc::close(fd);
+                    }
+                    Ok(())
+                });
+            }
+            cmd.output()
+        })
+        .await
+        .unwrap()
+        .unwrap();
+
+        assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.stdout, b"hunter2-pw\n");
+
+        // Second invocation (simulating sudo's wrong-password retry) must fail
+        // immediately with ENOENT instead of blocking on a writerless FIFO.
+        let retry_err = std::process::Command::new(&script_retry).output().unwrap_err();
+        assert_eq!(retry_err.kind(), std::io::ErrorKind::NotFound);
+
+        let writer = session.writer.take().unwrap();
+        drop(session);
+        tokio::time::timeout(Duration::from_secs(2), writer).await.unwrap().unwrap();
+        assert!(!dir.exists(), "askpass dir must be removed on drop");
+    }
+
+    #[tokio::test]
+    async fn askpass_fifo_nopasswd_drop_cleans_up_without_hanging() {
+        let mut session = AskpassSession::create().unwrap();
+        let dir = session.dir.clone();
+        session.start_writer("unused-pw", Duration::from_secs(30));
+        let writer = session.writer.take().unwrap();
+        drop(session);
+        tokio::time::timeout(Duration::from_secs(2), writer).await.unwrap().unwrap();
+        assert!(!dir.exists());
     }
 }

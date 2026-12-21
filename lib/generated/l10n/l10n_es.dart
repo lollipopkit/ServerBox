@@ -6881,6 +6881,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'Acceder a proveedores de modelos de IA y sus claves';
 
   @override
+  String get pluginPermExecArgv =>
+      'Ejecutar comandos permitidos directamente sin un shell';
+
+  @override
   String get resolved => 'Resuelto';
 
   @override

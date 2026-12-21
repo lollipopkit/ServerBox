@@ -58,7 +58,12 @@
   const message = $derived.by(() => {
     if (asking === 'remove') return $LL.storeDeskUninstallMessage({ name: title })
     if (!asking || !offered) return ''
-    const asks = offered.manifest.permissions.map((p) => permissionText($LL, p))
+    const asks = offered.manifest.permissions.map((p) => {
+      const label = permissionText($LL, p)
+      return p === 'exec-argv' && offered!.manifest.execAllow?.length
+        ? `${label} (${offered!.manifest.execAllow.join(', ')})`
+        : label
+    })
     const what = asks.length ? $LL.settingsAppApproveMessage({ name: title, permissions: asks.join(', ') }) : $LL.settingsAppApproveBare({ name: title })
     const who = offered.signedBy ? '' : ` ${$LL.storeUnknownPublisherNote()}`
     return `${what} ${$LL.settingsAppApproveRisk()}${who}`
@@ -121,7 +126,10 @@
 
     <Group title={$LL.settingsAppPermissions()}>
       {#each manifest.permissions as p (p)}
-        <Row label={permissionText($LL, p)} />
+        <Row
+          label={permissionText($LL, p)}
+          sub={p === 'exec-argv' && manifest.execAllow?.length ? manifest.execAllow.join(', ') : undefined}
+        />
       {:else}
         <Row label={$LL.settingsAppNoPermissions()} />
       {/each}

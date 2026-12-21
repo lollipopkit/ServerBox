@@ -359,12 +359,25 @@ async fn checked_permissions_guard_and_unresolved_registry_preservation() {
     //    with a stale expected list returns PermissionsChanged.
     let snap = mgr.install_fsba_checked(&fsba, "en", false, None).unwrap();
     assert!(!snap.pending_permissions.is_empty());
-    let wrong_approve = mgr.approve_permissions_checked("example.native_demo", Some(&[]), "en");
+    let wrong_approve =
+        mgr.approve_permissions_checked("example.native_demo", Some(&[]), None, "en");
     assert!(matches!(wrong_approve, Err(ManagerError::PermissionsChanged)));
 
-    // 3. Approving with the exact reviewed list succeeds.
+    // 3. Approving with stale exec_allow fails; exact reviewed list succeeds.
+    let wrong_allow = mgr.approve_permissions_checked(
+        "example.native_demo",
+        Some(&snap.permissions),
+        Some(&["lsblk".to_string()]),
+        "en",
+    );
+    assert!(matches!(wrong_allow, Err(ManagerError::PermissionsChanged)));
     let approved = mgr
-        .approve_permissions_checked("example.native_demo", Some(&snap.permissions), "en")
+        .approve_permissions_checked(
+            "example.native_demo",
+            Some(&snap.permissions),
+            Some(&snap.exec_allow),
+            "en",
+        )
         .unwrap();
     assert!(approved.pending_permissions.is_empty());
 
@@ -372,7 +385,7 @@ async fn checked_permissions_guard_and_unresolved_registry_preservation() {
     let dev = tempdir().unwrap();
     std::fs::write(dev.path().join("manifest.json"), manifest).unwrap();
     std::fs::write(dev.path().join("backend.wasm"), &wasm).unwrap();
-    let bad_dev = mgr.mount_dev_dir_checked(dev.path().to_path_buf(), "en", true, Some(&[]));
+    let bad_dev = mgr.mount_dev_dir_checked(dev.path().to_path_buf(), "en", true, Some(&[]), None);
     assert!(matches!(bad_dev, Err(ManagerError::PermissionsChanged)));
 
     // 5. Unresolved record preservation: inject a temporarily missing dev dir
@@ -2003,7 +2016,7 @@ fn install_fsba_with_grants_honors_only_fresh_installs() {
     // and honors `initial_enabled`.
     let grants = vec!["status".to_string(), "root".to_string(), "status".to_string()];
     let snap1 = mgr
-        .install_fsba_with_grants(&fsba, "en", false, None, Some(&grants), Some(false))
+        .install_fsba_with_grants(&fsba, "en", false, None, None, Some(&grants), Some(false))
         .unwrap();
     assert_eq!(snap1.approved_permissions, vec!["status".to_string()]);
     assert_eq!(snap1.pending_permissions, vec!["process".to_string()]);
@@ -2012,7 +2025,7 @@ fn install_fsba_with_grants_honors_only_fresh_installs() {
     // Existing live record must ignore `pre_approved_permissions` and `initial_enabled`.
     let wider = vec!["status".to_string(), "process".to_string()];
     let snap2 = mgr
-        .install_fsba_with_grants(&fsba, "en", false, None, Some(&wider), Some(true))
+        .install_fsba_with_grants(&fsba, "en", false, None, None, Some(&wider), Some(true))
         .unwrap();
     assert_eq!(snap2.approved_permissions, vec!["status".to_string()]);
     assert_eq!(snap2.pending_permissions, vec!["process".to_string()]);
@@ -2038,7 +2051,7 @@ fn install_fsba_with_grants_honors_only_fresh_installs() {
     .unwrap();
     let mgr_unresolved = PluginManager::new(root2).unwrap();
     let snap3 = mgr_unresolved
-        .install_fsba_with_grants(&fsba, "en", false, None, Some(&wider), Some(true))
+        .install_fsba_with_grants(&fsba, "en", false, None, None, Some(&wider), Some(true))
         .unwrap();
     assert!(snap3.approved_permissions.is_empty());
     assert!(!snap3.enabled);

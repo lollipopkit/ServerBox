@@ -1901,6 +1901,7 @@
   "pluginPermNotifications": "알림 전송",
   "pluginPermBackground": "백그라운드 작업 및 일정 실행",
   "pluginPermProviders": "AI 모델 제공자 및 키 접근",
+  "pluginPermExecArgv": "셸 없이 허용 목록의 명령을 직접 실행",
   "resolved": "해결됨",
   "termTitleFormat": "터미널 제목 형식",
   "termTitleFormatVars": "변수",

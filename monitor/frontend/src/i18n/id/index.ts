@@ -1172,6 +1172,7 @@ const id = {
 	settingsPermProcess: 'menjalankan perintah shell apa pun di server ini dengan akun Monitor',
 	settingsPermRoot: 'menjalankan skrip sebagai root, setiap kali setelah dikonfirmasi dengan kata sandi sudo',
 	settingsPermProviders: 'menggunakan penyedia model mode Agent, termasuk kuncinya',
+	settingsPermExecArgv: 'menjalankan perintah dalam daftar izin secara langsung tanpa shell',
 	settingsPermNetwork: 'membuat permintaan web dari server ini dan mengunduh file ke foldernya sendiri',
 	settingsAppNoPermissions: 'Tanpa izin',
 	settingsAppRefused: 'Paket ditolak: {reason}',

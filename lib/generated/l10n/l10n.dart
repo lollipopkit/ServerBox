@@ -11597,6 +11597,12 @@ abstract class AppLocalizations {
   /// **'Access AI model providers and their keys'**
   String get pluginPermProviders;
 
+  /// Permission description for exec-argv.
+  ///
+  /// In en, this message translates to:
+  /// **'Run allowlisted commands directly without a shell'**
+  String get pluginPermExecArgv;
+
   /// Status badge indicating a past connection error has been resolved.
   ///
   /// In en, this message translates to:

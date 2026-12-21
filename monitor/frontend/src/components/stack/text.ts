@@ -5,7 +5,29 @@ import type { LocalizedText } from '../../types'
 
 export function pick(text: LocalizedText | null | undefined, locale: string): string {
   if (!text) return ''
-  return text[locale] ?? text[locale.split('-')[0]] ?? text.en ?? Object.values(text)[0] ?? ''
+  const norm = locale.trim().replaceAll('_', '-').toLowerCase()
+  const lookup = (target: string): string | undefined => {
+    for (const [k, v] of Object.entries(text)) {
+      if (v && k.replaceAll('_', '-').toLowerCase() === target) return v
+    }
+    return undefined
+  }
+  if (norm) {
+    const exact = lookup(norm)
+    if (exact) return exact
+    if (norm === 'zh-hk' || norm === 'zh-mo' || norm.startsWith('zh-hant')) {
+      const tw = lookup('zh-tw')
+      if (tw) return tw
+    }
+    if (norm === 'zh' || norm === 'zh-cn' || norm === 'zh-sg' || norm === 'zh-my' || norm.startsWith('zh-hans')) {
+      const zh = lookup('zh') ?? lookup('zh-cn')
+      if (zh) return zh
+    }
+    const lang = norm.split('-')[0]
+    const base = lookup(lang)
+    if (base) return base
+  }
+  return text.en || Object.values(text).find(Boolean) || ''
 }
 
 /// Where a web app's window enters its proxy: the app's own host when the

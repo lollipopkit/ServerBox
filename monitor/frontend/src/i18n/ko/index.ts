@@ -1172,6 +1172,7 @@ const ko = {
 	settingsPermProcess: '이 서버에서 Monitor 계정으로 임의의 셸 명령 실행',
 	settingsPermRoot: 'sudo 비밀번호로 매번 확인한 뒤 root로 스크립트 실행',
 	settingsPermProviders: 'Agent 모드의 모델 제공업체와 해당 키 사용',
+	settingsPermExecArgv: '셸 없이 허용 목록의 명령을 직접 실행',
 	settingsPermNetwork: '이 서버에서 웹 요청을 보내고 자체 폴더에 파일 다운로드',
 	settingsAppNoPermissions: '권한 없음',
 	settingsAppRefused: '패키지가 거부되었습니다: {reason}',

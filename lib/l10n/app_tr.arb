@@ -1901,6 +1901,7 @@
   "pluginPermNotifications": "Bildirim gönder",
   "pluginPermBackground": "Arka plan görevlerini ve zamanlamalarını çalıştır",
   "pluginPermProviders": "Yapay zeka model sağlayıcılarına ve anahtarlarına eriş",
+  "pluginPermExecArgv": "İzin verilen komutları shell olmadan doğrudan çalıştır",
   "resolved": "Çözüldü",
   "termTitleFormat": "Terminal başlık biçimi",
   "termTitleFormatVars": "Değişkenler",
