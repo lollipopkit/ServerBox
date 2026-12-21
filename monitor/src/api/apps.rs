@@ -703,8 +703,7 @@ pub async fn install(
 /// Why a package was not stored.
 enum PutError {
     /// An app its publisher signed is replaced only by a package with the
-    /// same signature (or a one-way rotation from a retired first-party key to
-    /// an active first-party key).
+    /// same signature.
     PublisherChanged,
     InvalidBackend(String),
     Internal(String),
@@ -833,10 +832,9 @@ fn is_first_party_auto_install(offered: &crate::apps::catalog::Offered) -> bool 
 ///
 /// - Packages awaiting admin approval (`approved_permissions.is_none()`) are
 ///   left for the admin to approve or remove.
-/// - Same trust class, one-way trust upgrade (`unsigned -> signed`), or
-///   one-way rotation from a retired first-party key to an active first-party
-///   key is permitted; downgrading from signed to unsigned or switching to an
-///   untrusted key is rejected.
+/// - Same trust class or one-way trust upgrade (`unsigned -> signed`) is
+///   permitted; downgrading from signed to unsigned or switching keys is
+///   rejected.
 fn should_auto_upgrade(installed: &Installed, package: &Package) -> bool {
     if installed.approved_permissions.is_none() {
         return false;
@@ -847,14 +845,7 @@ fn should_auto_upgrade(installed: &Installed, package: &Package) -> bool {
     if installed.sha256 == package.sha256 {
         return false;
     }
-    let trust_upgrade = package
-        .signed_by
-        .is_some_and(crate::apps::sign::is_first_party_key)
-        && (installed.signed_by.is_none()
-            || installed
-                .signed_by
-                .as_deref()
-                .is_some_and(crate::apps::sign::is_retired_first_party_key));
+    let trust_upgrade = installed.signed_by.is_none() && package.signed_by.is_some();
     let same_version = match (
         semver::Version::parse(&package.manifest.version),
         semver::Version::parse(&installed.version),
@@ -1641,14 +1632,9 @@ mod tests {
         // Approved unsigned upgrades to newer unsigned or one-way to signed.
         assert!(should_auto_upgrade(&make_installed("0.1.0", None, true), &make_pkg("0.2.0", None)));
         assert!(should_auto_upgrade(&make_installed("0.1.0", None, true), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));
-        // Signed never downgrades to unsigned or switches to untrusted keys.
+        // Signed never downgrades to unsigned or switches keys.
         assert!(!should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-plugin-mldsa87-2026"), true), &make_pkg("0.2.0", None)));
         assert!(!should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-plugin-mldsa87-2026"), true), &make_pkg("0.2.0", Some("other-key"))));
-        assert!(!should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-plugin-mldsa87-2026"), true), &make_pkg("0.2.0", Some("serverbox-2026"))));
-        // Retired Ed25519 installs rotate one-way onto the active PQC key (including same version).
-        assert!(should_auto_upgrade(&make_installed("0.2.0", Some("serverbox-2026"), true), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));
-        assert!(should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-2026"), true), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));
-        assert!(!should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-2026"), true), &make_pkg("0.2.0", Some("other-key"))));
         // Signed upgrades to newer same-key signed only; unsigned upgrades to
         // same-version signed when bytes differ (one-way trust upgrade).
         assert!(should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-plugin-mldsa87-2026"), true), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));

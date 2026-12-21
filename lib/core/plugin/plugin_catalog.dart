@@ -353,52 +353,6 @@ final class PluginCatalog {
     'serverbox-plugin-mldsa87-2026',
   };
 
-  // TODO(remove-after-v0.7): retired Ed25519 key ID kept solely so existing
-  // installs can auto-rotate one-way onto ML-DSA-87 packages.
-  static const legacyFirstPartyKeys = <String>{'serverbox-2026'};
-
-  /// Whether [candidateSigner] performs a one-way rotation from a retired
-  /// first-party key onto an active first-party key.
-  static bool isLegacyFirstPartyRotation(
-    String? installedSigner,
-    String? candidateSigner,
-  ) {
-    return installedSigner != null &&
-        candidateSigner != null &&
-        legacyFirstPartyKeys.contains(installedSigner) &&
-        trustedFirstPartyKeys.contains(candidateSigner);
-  }
-
-  /// Whether [candidateSigner] may replace an installed package signed by
-  /// [installedSigner] during silent first-party auto-updates.
-  static bool canReplaceFirstPartySigner(
-    String? installedSigner,
-    String? candidateSigner,
-  ) {
-    if (installedSigner == null || candidateSigner == null) return false;
-    if (!trustedFirstPartyKeys.contains(candidateSigner)) return false;
-    return candidateSigner == installedSigner ||
-        legacyFirstPartyKeys.contains(installedSigner);
-  }
-
-  /// Whether [remoteVersion] with [candidateSigner] should replace
-  /// [installedVersion] with [installedSigner]: either a strictly newer SemVer
-  /// or an equal SemVer performing a one-way retired-key -> active-key rotation.
-  static bool isUpdateOrRotationAvailable(
-    String remoteVersion,
-    String installedVersion, {
-    String? installedSigner,
-    String? candidateSigner,
-  }) {
-    if (isUpdateAvailable(remoteVersion, installedVersion)) return true;
-    if (!isLegacyFirstPartyRotation(installedSigner, candidateSigner)) {
-      return false;
-    }
-    final r = _Semver.tryParse(remoteVersion);
-    final l = _Semver.tryParse(installedVersion);
-    return r != null && l != null && r.compareTo(l) == 0;
-  }
-
   /// Chooses the base URI for resolving relative `.fsba` links in a catalog
   /// index. Same-origin redirects (e.g. canonical directory or HTTP->HTTPS)
   /// advance the base URI, while cross-origin redirects to signed object
@@ -647,12 +601,7 @@ final class PluginCatalog {
       if (p.isDev || p.pendingPermissions.isNotEmpty) continue;
       final entry = catalogById[p.id];
       if (entry == null) continue;
-      if (isUpdateOrRotationAvailable(
-        entry.version,
-        p.version,
-        installedSigner: p.signer,
-        candidateSigner: entry.isOfficial ? entry.signedBy : null,
-      )) {
+      if (isUpdateAvailable(entry.version, p.version)) {
         out[p.id] = entry;
       }
     }
@@ -671,39 +620,30 @@ final class PluginCatalog {
     }
     if (installed.isDev ||
         installed.pendingPermissions.isNotEmpty ||
-        !canReplaceFirstPartySigner(installed.signer, entry.signedBy)) {
+        installed.signer == null ||
+        !trustedFirstPartyKeys.contains(installed.signer)) {
       return false;
     }
     if (installed.id != entry.id) return false;
-    return isUpdateOrRotationAvailable(
-      entry.version,
-      installed.version,
-      installedSigner: installed.signer,
-      candidateSigner: entry.signedBy,
-    );
+    return isUpdateAvailable(entry.version, installed.version);
   }
 
-  /// Post-download check ensuring the inspected archive preserves the trusted
-  /// signer (or performs a one-way rotation from a retired first-party key)
-  /// and requests no widened permissions or `execAllow` entries.
+  /// Post-download check ensuring the inspected archive preserves the exact
+  /// trusted signer and requests no widened permissions or `execAllow` entries.
   static bool canAutoUpdatePreview(
     ffi.PluginInfo installed,
     ffi.PluginPreview preview,
   ) {
     if (installed.isDev ||
         installed.pendingPermissions.isNotEmpty ||
-        !canReplaceFirstPartySigner(installed.signer, preview.signer)) {
+        installed.signer == null ||
+        !trustedFirstPartyKeys.contains(installed.signer)) {
       return false;
     }
-    if (preview.id != installed.id) {
+    if (preview.id != installed.id || preview.signer != installed.signer) {
       return false;
     }
-    if (!isUpdateOrRotationAvailable(
-      preview.version,
-      installed.version,
-      installedSigner: installed.signer,
-      candidateSigner: preview.signer,
-    )) {
+    if (!isUpdateAvailable(preview.version, installed.version)) {
       return false;
     }
     final approvedPerms = installed.approvedPermissions.toSet();

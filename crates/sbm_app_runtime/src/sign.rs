@@ -23,11 +23,6 @@ pub const FIRST_PARTY_KEYS: &[(&str, &str)] = &[(
     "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",
 )];
 
-// TODO(remove-after-v0.7): retired Ed25519 key ID kept solely so existing
-// installs from monitor-v0.5.1 auto-rotate one-way onto ML-DSA-87 packages.
-// Packages signed by retired keys are no longer verified as first-party.
-pub const RETIRED_FIRST_PARTY_KEYS: &[&str] = &["serverbox-2026"];
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Signature {
@@ -35,30 +30,10 @@ struct Signature {
     signature: String,
 }
 
-/// Whether [key_id] is an active first-party signing key.
-pub fn is_first_party_key(key_id: &str) -> bool {
-    FIRST_PARTY_KEYS.iter().any(|(id, _)| *id == key_id)
-}
-
-/// Whether [key_id] is a retired first-party key eligible for one-way rotation.
-pub fn is_retired_first_party_key(key_id: &str) -> bool {
-    RETIRED_FIRST_PARTY_KEYS.contains(&key_id)
-}
-
 /// Whether a package signed by [replacement] may replace an installed package
-/// originally signed by [installed].
-///
-/// Permits same-key updates, one-way `unsigned -> signed` upgrades, and
-/// one-way rotation from a retired first-party key to an active first-party
-/// key.
+/// originally signed by [installed]: same signer or one-way `unsigned -> signed`.
 pub fn replaces(installed: Option<&str>, replacement: Option<&str>) -> bool {
-    match installed {
-        None => true,
-        Some(prev) if is_retired_first_party_key(prev) => {
-            replacement.is_some_and(is_first_party_key)
-        }
-        Some(prev) => replacement == Some(prev),
-    }
+    installed.is_none_or(|prev| replacement == Some(prev))
 }
 
 /// Canonical listing covered by a package signature.
@@ -73,7 +48,7 @@ pub fn listing(files: &BTreeMap<String, Vec<u8>>) -> String {
 /// Verifies `SIGNATURE` against [files].
 ///
 /// Returns `Ok(Some(key_id))` for a valid first-party signature, `Ok(None)`
-/// for unsigned packages or unknown/retired keys, and `Err("badSignature")` for
+/// for unsigned packages or unknown keys, and `Err("badSignature")` for
 /// malformed or invalid first-party signatures.
 pub fn signer(files: &BTreeMap<String, Vec<u8>>) -> Result<Option<&'static str>, &'static str> {
     let Some(raw) = files.get(SIGNATURE_FILE) else { return Ok(None) };
@@ -117,9 +92,6 @@ mod tests {
         assert_eq!(signer(&files), Ok(None));
         files.insert(SIGNATURE_FILE.to_string(), br#"{"key":"someone","signature":"AAAA"}"#.to_vec());
         assert_eq!(signer(&files), Ok(None));
-        // Retired Ed25519 key is no longer accepted as first-party.
-        files.insert(SIGNATURE_FILE.to_string(), br#"{"key":"serverbox-2026","signature":"AAAA"}"#.to_vec());
-        assert_eq!(signer(&files), Ok(None));
         files.insert("ui/index.html".to_string(), b"x".to_vec());
         files.insert(
             SIGNATURE_FILE.to_string(),
@@ -141,16 +113,11 @@ mod tests {
     }
 
     #[test]
-    fn replaces_allows_one_way_rotation_from_retired_first_party_key() {
+    fn replaces_preserves_same_signer_and_allows_unsigned_upgrade() {
         assert!(replaces(None, None));
         assert!(replaces(None, Some(TEST_KEY_ID)));
         assert!(replaces(Some(TEST_KEY_ID), Some(TEST_KEY_ID)));
-        assert!(replaces(Some("serverbox-2026"), Some(TEST_KEY_ID)));
-        assert!(!replaces(Some("serverbox-2026"), Some("serverbox-2026")));
-        assert!(!replaces(Some(TEST_KEY_ID), Some("serverbox-2026")));
         assert!(!replaces(Some(TEST_KEY_ID), None));
         assert!(!replaces(Some(TEST_KEY_ID), Some("other-key")));
-        assert!(!replaces(Some("serverbox-2026"), None));
-        assert!(!replaces(Some("serverbox-2026"), Some("other-key")));
     }
 }

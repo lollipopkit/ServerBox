@@ -602,8 +602,7 @@ fn is_first_party_bundled(o: &Offered) -> bool {
 }
 
 /// Whether a package with [signer] may replace one installed with
-/// [installed_signer]: same signer, one-way `unsigned -> signed`, or one-way
-/// rotation from a retired first-party key to an active first-party key.
+/// [installed_signer]: same signer or one-way `unsigned -> signed`.
 pub fn replaces(installed_signer: Option<&str>, signer: Option<&str>) -> bool {
     crate::apps::sign::replaces(installed_signer, signer)
 }
@@ -788,8 +787,6 @@ mod tests {
         assert_eq!(c.get(id).unwrap().source, Source::Bundled);
         assert_eq!(pick(&c, None), (Source::Bundled, "2.0.0".into()));
         assert_eq!(pick(&c, Some("serverbox-plugin-mldsa87-2026")), (Source::Store, "1.0.0".into()));
-        // Retired Ed25519 installs rotate one-way onto the active PQC signer.
-        assert_eq!(pick(&c, Some("serverbox-2026")), (Source::Store, "1.0.0".into()));
         // Nothing the installed key accepts: the newest, refused on install.
         assert_eq!(pick(&c, Some("other-key")), (Source::Bundled, "2.0.0".into()));
 
@@ -797,10 +794,8 @@ mod tests {
         let c = catalog(make("3.0.0", Source::Store, Some("serverbox-plugin-mldsa87-2026")), make("2.0.0", Source::Bundled, None));
         assert_eq!(pick(&c, None), (Source::Store, "3.0.0".into()));
         assert_eq!(pick(&c, Some("serverbox-plugin-mldsa87-2026")), (Source::Store, "3.0.0".into()));
-        assert_eq!(pick(&c, Some("serverbox-2026")), (Source::Store, "3.0.0".into()));
 
         assert!(replaces(None, None) && replaces(None, Some("k")) && replaces(Some("k"), Some("k")));
-        assert!(replaces(Some("serverbox-2026"), Some("serverbox-plugin-mldsa87-2026")));
         assert!(!replaces(Some("k"), None) && !replaces(Some("k"), Some("j")));
     }
 

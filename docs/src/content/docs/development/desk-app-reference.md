@@ -174,9 +174,8 @@ paths (no `..`, no links), and refuses a backend it cannot compile
   unknown key, or not signed, installs as from an unknown publisher; a
   signature that does not verify refuses the package (`badSignature`). Once a
   signed app is installed, it is replaced only by a package signed with the
-  same key (or a one-way rotation from a retired first-party key to an active
-  first-party key; otherwise `publisherChanged`). Only ServerBox's own key may
-  use the `serverbox` publisher.
+  same key (`publisherChanged`). Only ServerBox's own key may use the
+  `serverbox` publisher.
 - **Catalog.** The App Store lists packages from the store's repositories
   beside the web apps. Installing one from there installs and approves it in
   one step with the password; a package uploaded by hand waits for approval.
