@@ -267,6 +267,30 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pump();
       expect(h.sent, ['\x03']);
+
+      // Holding both Left and Right Ctrl while copying: releasing only one
+      // Ctrl must keep the repeat guard armed until C or the last Ctrl is up.
+      h.sent.clear();
+      h.termKey.currentState!.laidOutRenderTerminal!.selectAll();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlRight);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+      await tester.pump();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyC);
+      await tester.pump();
+      expect(h.sent, isEmpty);
+
+      // Releasing the last Ctrl disarms the guard.
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlRight);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(h.sent, ['\x03']);
     },
   );
 

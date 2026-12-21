@@ -55,7 +55,7 @@ final class TerminalCtrlACHandler {
   }
 
   bool _onHardwareKey(KeyEvent event) {
-    if (event is KeyUpEvent && _isCtrlCGuardReleaseKey(event.logicalKey)) {
+    if (event is KeyUpEvent && _shouldDisarmOnKeyUp(event.logicalKey)) {
       _disarmCtrlCRepeatGuard();
     }
     return false;
@@ -68,10 +68,14 @@ final class TerminalCtrlACHandler {
     }
   }
 
-  static bool _isCtrlCGuardReleaseKey(LogicalKeyboardKey key) =>
-      key == LogicalKeyboardKey.keyC ||
-      key == LogicalKeyboardKey.controlLeft ||
-      key == LogicalKeyboardKey.controlRight;
+  static bool _shouldDisarmOnKeyUp(LogicalKeyboardKey key) {
+    if (key == LogicalKeyboardKey.keyC) return true;
+    if (key == LogicalKeyboardKey.controlLeft ||
+        key == LogicalKeyboardKey.controlRight) {
+      return !HardwareKeyboard.instance.isControlPressed;
+    }
+    return false;
+  }
 
   static bool _isModifierKey(LogicalKeyboardKey key) =>
       key == LogicalKeyboardKey.controlLeft ||
@@ -103,7 +107,7 @@ final class TerminalCtrlACHandler {
   }) {
     final key = event.logicalKey;
     if (event is KeyUpEvent) {
-      if (_isCtrlCGuardReleaseKey(key)) {
+      if (_shouldDisarmOnKeyUp(key)) {
         _disarmCtrlCRepeatGuard();
       }
       return KeyEventResult.ignored;
