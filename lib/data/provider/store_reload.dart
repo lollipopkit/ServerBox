@@ -122,6 +122,7 @@ void _reload(
 
   if (providers == null) return;
   var reloadServers = false;
+  var reloadServerOrder = false;
   var reloadRouteTopology = false;
   var topologyDiffUnknown = false;
   final affectedTopologyServers = <String>{};
@@ -129,6 +130,8 @@ void _reload(
     switch (store) {
       case ReloadedStore.servers:
         reloadServers = true;
+      case ReloadedStore.serverOrder:
+        reloadServerOrder = true;
       case ReloadedStore.credentials:
         providers.read(routeCredentialsProvider.notifier).reload();
         if (credentialsBefore == null) {
@@ -209,7 +212,7 @@ void _reload(
         providers.invalidate(containerProvider);
     }
   }
-  if (reloadServers || reloadRouteTopology) {
+  if (reloadServers || reloadRouteTopology || reloadServerOrder) {
     Future<void> runReload() async {
       for (final sid in affectedTopologyServers) {
         TryLimiter.reset(sid);
@@ -233,7 +236,7 @@ void _reload(
         }
         return;
       }
-      await notifier.reload();
+      await notifier.reload(refreshConnections: reloadServers);
     }
 
     if (tailscaleReconcile != null) {

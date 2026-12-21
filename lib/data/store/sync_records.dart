@@ -70,10 +70,18 @@ abstract final class ServerSyncRecords {
     // The preset may have come before or after its theme.
     if (won.any((op) => op.c == SyncThemes.c) || written.contains('kv:${Stores.setting.name}')) SyncThemes.reselect();
     final servers = written.contains(Stores.server.table);
+    final serverOrder =
+        written.contains('kv:${Stores.setting.name}') &&
+        won.any(
+          (op) =>
+              op.c == 'kv:${Stores.setting.name}' &&
+              op.id == Stores.setting.serverOrder.key,
+        );
     final credentials = written.contains(Stores.credential.table);
     final nodes = written.contains(Stores.node.table);
     StoreInvalidation.after(
       servers: servers,
+      serverOrder: serverOrder,
       credentials: credentials,
       nodes: nodes,
       keys: written.contains(Stores.key.table),

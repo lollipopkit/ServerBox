@@ -230,6 +230,8 @@ final class PluginStore {
     }
   }
 
+  static String? scopeHashFor(String? scope) => _normalizeScope(scope);
+
   static String? _normalizeScope(String? scope) {
     if (scope == null || scope.isEmpty) return null;
     return sha256.convert(utf8.encode(scope)).toString();
@@ -1112,12 +1114,13 @@ final class PluginStore {
   Future<void> importSnapshot(
     Map<String, Object?> snapshot, {
     bool force = false,
+    Map<String, String> scopeHashMap = const {},
   }) async {
     final nowMs = _nowMs();
     Future<void> mergeSlot(
       String pluginId,
       String? scopeHash,
-      Map<String, Object?> incoming,
+      List<Map<String, Object?>> incomingLayers,
     ) async {
       final slot = _slotKey(pluginId, scopeHash);
       await _serialized(
@@ -1125,54 +1128,69 @@ final class PluginStore {
         slot,
         (deadline) async {
           final buckets = await _load(pluginId, scopeHash);
-          final updates = <(String, String, _StoredValue)>[];
           final maxExpiresAt = nowMs + maxTtlSecs * 1000;
           final maxTimestampAt = nowMs > _maxInt64 - maxFutureClockSkewMs
               ? _maxInt64 - 1
               : nowMs + maxFutureClockSkewMs;
-          for (final bEntry in incoming.entries) {
-            final bucket = bEntry.key;
-            if (bucket.isEmpty ||
-                utf8.encode(bucket).length > maxBucketBytes ||
-                _hasControlChar(bucket)) {
-              continue;
+          // Resolve collisions across layers targeting the same slot before
+          // comparing against disk. Callers pass canonical layers first so
+          // canonical entries win under `force: true` and on `force: false`
+          // timestamp ties, and receive quota priority before alias-only keys.
+          final merged = <(String, String), _StoredValue>{};
+          for (final incoming in incomingLayers) {
+            for (final bEntry in incoming.entries) {
+              final bucket = bEntry.key;
+              if (bucket.isEmpty ||
+                  utf8.encode(bucket).length > maxBucketBytes ||
+                  _hasControlChar(bucket)) {
+                continue;
+              }
+              final rawKeys = bEntry.value;
+              if (rawKeys is! Map) continue;
+              for (final kEntry in rawKeys.entries) {
+                final key = kEntry.key;
+                if (key is! String ||
+                    key.isEmpty ||
+                    utf8.encode(key).length > maxKeyBytes ||
+                    _hasControlChar(key) ||
+                    isSensitiveKey(bucket, key)) {
+                  continue;
+                }
+                final rawVal = kEntry.value;
+                if (rawVal is! Map) continue;
+                final valMap = <String, Object?>{
+                  for (final e in rawVal.entries)
+                    if (e.key is String) e.key as String: e.value,
+                };
+                final parsed = _StoredValue.fromJson(valMap);
+                if (parsed == null ||
+                    parsed.updatedAtMs > maxTimestampAt ||
+                    parsed.isExpired(nowMs) ||
+                    parsed.isExpiredTombstone(nowMs, maxTombstoneAgeMs) ||
+                    (!parsed.isTombstone &&
+                        ((parsed.expiresAtMs != null &&
+                                parsed.expiresAtMs! > maxExpiresAt) ||
+                            parsed.value.length > maxValueBytes))) {
+                  continue;
+                }
+                final pair = (bucket, key);
+                final prevMerged = merged[pair];
+                if (prevMerged == null ||
+                    (!force && parsed.updatedAtMs > prevMerged.updatedAtMs)) {
+                  merged[pair] = parsed;
+                }
+              }
             }
-            final rawKeys = bEntry.value;
-            if (rawKeys is! Map) continue;
-            final existingBucket = buckets[bucket];
-            for (final kEntry in rawKeys.entries) {
-              final key = kEntry.key;
-              if (key is! String ||
-                  key.isEmpty ||
-                  utf8.encode(key).length > maxKeyBytes ||
-                  _hasControlChar(key) ||
-                  isSensitiveKey(bucket, key)) {
-                continue;
-              }
-              final rawVal = kEntry.value;
-              if (rawVal is! Map) continue;
-              final valMap = <String, Object?>{
-                for (final e in rawVal.entries)
-                  if (e.key is String) e.key as String: e.value,
-              };
-              final parsed = _StoredValue.fromJson(valMap);
-              if (parsed == null ||
-                  parsed.updatedAtMs > maxTimestampAt ||
-                  parsed.isExpired(nowMs) ||
-                  parsed.isExpiredTombstone(nowMs, maxTombstoneAgeMs) ||
-                  (!parsed.isTombstone &&
-                      ((parsed.expiresAtMs != null &&
-                              parsed.expiresAtMs! > maxExpiresAt) ||
-                          parsed.value.length > maxValueBytes))) {
-                continue;
-              }
-              final existing = existingBucket?[key];
-              if (force ||
-                  existing == null ||
-                  existing.isExpired(nowMs) ||
-                  parsed.updatedAtMs > existing.updatedAtMs) {
-                updates.add((bucket, key, parsed));
-              }
+          }
+          final updates = <(String, String, _StoredValue)>[];
+          for (final MapEntry(key: (bucket, key), value: parsed)
+              in merged.entries) {
+            final existing = buckets[bucket]?[key];
+            if (force ||
+                existing == null ||
+                existing.isExpired(nowMs) ||
+                parsed.updatedAtMs > existing.updatedAtMs) {
+              updates.add((bucket, key, parsed));
             }
           }
           if (updates.isEmpty) return;
@@ -1220,21 +1238,37 @@ final class PluginStore {
           for (final e in global.entries)
             if (e.key is String) e.key as String: e.value,
         };
-        await mergeSlot(pluginId, null, safeGlobal);
+        await mergeSlot(pluginId, null, [safeGlobal]);
       }
       final scoped = payload['scoped'];
       if (scoped is Map) {
+        final canonicalByTarget = <String, Map<String, Object?>>{};
+        final remappedByTarget = <String, List<Map<String, Object?>>>{};
+        final targetHashes = <String>{};
         for (final sEntry in scoped.entries) {
           final hash = sEntry.key;
           if (hash is! String || !_scopeHashRe.hasMatch(hash)) continue;
           final sVal = sEntry.value;
-          if (sVal is Map) {
-            final safeScoped = <String, Object?>{
-              for (final e in sVal.entries)
-                if (e.key is String) e.key as String: e.value,
-            };
-            await mergeSlot(pluginId, hash, safeScoped);
+          if (sVal is! Map) continue;
+          final safeScoped = <String, Object?>{
+            for (final e in sVal.entries)
+              if (e.key is String) e.key as String: e.value,
+          };
+          final mapped = scopeHashMap[hash];
+          if (mapped != null && mapped != hash && _scopeHashRe.hasMatch(mapped)) {
+            targetHashes.add(mapped);
+            (remappedByTarget[mapped] ??= []).add(safeScoped);
+          } else {
+            targetHashes.add(hash);
+            canonicalByTarget[hash] = safeScoped;
           }
+        }
+        for (final targetHash in targetHashes) {
+          final layers = <Map<String, Object?>>[
+            ?canonicalByTarget[targetHash],
+            ...?remappedByTarget[targetHash],
+          ];
+          await mergeSlot(pluginId, targetHash, layers);
         }
       }
     }

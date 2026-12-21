@@ -38,14 +38,10 @@ class SnippetNotifier extends _$SnippetNotifier {
 
     List<Snippet> orderedSnippets = snippets;
     if (order.isNotEmpty) {
-      final surplus = snippets.reorder(
+      snippets.reorder(
         order: order,
         finder: (n, name) => n.name == name,
       );
-      order.removeWhere((e) => surplus.any((ele) => ele == e));
-      if (order != Stores.setting.snippetOrder.fetch()) {
-        Stores.setting.snippetOrder.put(order);
-      }
       orderedSnippets = snippets;
     }
 

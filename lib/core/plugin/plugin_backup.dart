@@ -217,6 +217,7 @@ abstract final class PluginBackup {
     bool force = false,
     Directory? rootDir,
     PluginService? service,
+    Map<String, String> serverIds = const {},
   }) async {
     if (raw.isEmpty) return const PluginRestoreReport();
     final activeService = service ?? _attachedService;
@@ -305,7 +306,20 @@ abstract final class PluginBackup {
         for (final entry in rawStore.entries)
           if (entry.key is String) entry.key as String: entry.value,
       };
-      await store.importSnapshot(filtered, force: force);
+      final scopeHashMap = <String, String>{};
+      for (final entry in serverIds.entries) {
+        if (entry.key == entry.value) continue;
+        final fromHash = PluginStore.scopeHashFor(entry.key);
+        final toHash = PluginStore.scopeHashFor(entry.value);
+        if (fromHash != null && toHash != null && fromHash != toHash) {
+          scopeHashMap[fromHash] = toHash;
+        }
+      }
+      await store.importSnapshot(
+        filtered,
+        force: force,
+        scopeHashMap: scopeHashMap,
+      );
     }
 
     final missing = <String>[];

@@ -419,4 +419,77 @@ void main() {
     final rawLen = await File('${tinyDir.path}/store/serverbox.cpu.json').length();
     expect(rawLen, lessThanOrEqualTo(220));
   });
+
+  test('PluginStore importSnapshot scopeHashMap gives canonical scope precedence on force and timestamp ties', () async {
+    final dir = await Directory.systemTemp.createTemp('plugin_store_remap_');
+    addTearDown(() => dir.delete(recursive: true));
+    const clockMs = 10000;
+    final store = PluginStore(
+      dir,
+      now: () => DateTime.fromMillisecondsSinceEpoch(clockMs),
+    );
+    final aliasHash = PluginStore.scopeHashFor('mac-new')!;
+    final canonicalHash = PluginStore.scopeHashFor('android-new')!;
+    final scopeHashMap = {aliasHash: canonicalHash};
+
+    Map<String, Object?> snapshot() => {
+      'serverbox.demo': {
+        'scoped': {
+          // Put alias first in iteration order to prove precedence is not
+          // order-dependent.
+          aliasHash: {
+            'prefs': {
+              'tie': {'v': base64Encode(utf8.encode('from-alias')), 'u': 1000},
+              'newer': {'v': base64Encode(utf8.encode('alias-newer')), 'u': 2000},
+              'aliasOnly': {'v': base64Encode(utf8.encode('only-alias')), 'u': 1000},
+            },
+          },
+          canonicalHash: {
+            'prefs': {
+              'tie': {'v': base64Encode(utf8.encode('from-canonical')), 'u': 1000},
+              'newer': {'v': base64Encode(utf8.encode('canonical-older')), 'u': 1500},
+            },
+          },
+        },
+      },
+    };
+
+    // force: false — tie goes to canonical, strictly newer remapped wins LWW.
+    await store.importSnapshot(
+      snapshot(),
+      force: false,
+      scopeHashMap: scopeHashMap,
+    );
+    expect(
+      utf8.decode((await store.get('serverbox.demo', 'prefs', 'tie', scope: 'android-new'))!),
+      'from-canonical',
+    );
+    expect(
+      utf8.decode((await store.get('serverbox.demo', 'prefs', 'newer', scope: 'android-new'))!),
+      'alias-newer',
+    );
+    expect(
+      utf8.decode((await store.get('serverbox.demo', 'prefs', 'aliasOnly', scope: 'android-new'))!),
+      'only-alias',
+    );
+
+    // force: true — canonical wins even when remapped carries a higher timestamp.
+    await store.importSnapshot(
+      snapshot(),
+      force: true,
+      scopeHashMap: scopeHashMap,
+    );
+    expect(
+      utf8.decode((await store.get('serverbox.demo', 'prefs', 'tie', scope: 'android-new'))!),
+      'from-canonical',
+    );
+    expect(
+      utf8.decode((await store.get('serverbox.demo', 'prefs', 'newer', scope: 'android-new'))!),
+      'canonical-older',
+    );
+    expect(
+      utf8.decode((await store.get('serverbox.demo', 'prefs', 'aliasOnly', scope: 'android-new'))!),
+      'only-alias',
+    );
+  });
 }

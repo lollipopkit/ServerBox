@@ -128,11 +128,6 @@ class ServersNotifier extends _$ServersNotifier {
       newServerOrder.addAll(newServers.keys);
     }
 
-    // Must use [equals] to compare [Order] here.
-    if (!newServerOrder.equals(serverOrder_)) {
-      Stores.setting.serverOrder.put(newServerOrder);
-    }
-
     final newTags = _calculateTags(newServers);
 
     return stateOrNull?.copyWith(

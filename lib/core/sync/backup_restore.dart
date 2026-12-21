@@ -182,7 +182,19 @@ extension BackupV1Restore on BackupV1 {
         outIdMap: serverIdMap,
         outFinalIds: finalServerIds,
       );
-      Stores.snippet.replaceAll(snippets, notify: false);
+      final restoredSnippets = [
+        for (final snippet in snippets)
+          if (snippet.autoRunOn case final targets?
+              when targets.any(serverIdMap.containsKey))
+            snippet.copyWith(
+              autoRunOn: [
+                for (final id in targets) serverIdMap[id] ?? id,
+              ],
+            )
+          else
+            snippet,
+      ];
+      Stores.snippet.replaceAll(restoredSnippets, notify: false);
       Stores.container.restoreLegacyMap(
         container,
         notify: false,
@@ -191,10 +203,16 @@ extension BackupV1Restore on BackupV1 {
       for (final finalId in finalServerIds) {
         Stores.pve.restoreOne(finalId, null, notify: false);
       }
-      _restoreInto(Stores.history, history);
+      _restoreInto(
+        Stores.history,
+        _historyWithRestoredServerIds(history, serverIdMap),
+      );
 
       if (settings_ != null) {
-        _restoreInto(Stores.setting, settings_);
+        _restoreInto(
+          Stores.setting,
+          _settingsWithRestoredServerIds(settings_, serverIdMap),
+        );
         if (settings_.isNotEmpty) {
           for (final step in kRestoreSettingsMigrations) {
             step.applySync();
@@ -668,13 +686,20 @@ extension BackupV2Restore on BackupV2 {
         Stores.history,
         _mergeDataForStore(
           Stores.history,
-          _historyWithRestoredServerIds(restored.serverIds),
+          _historyWithRestoredServerIds(history, restored.serverIds),
         ),
         force: force,
       );
-      final effectiveSettings = carriesRoutesSection
-          ? settings
-          : _settingsWithRemappedKnownHosts(settings, restored.serverIds);
+      var effectiveSettings = _settingsWithRestoredServerIds(
+        settings,
+        restored.serverIds,
+      );
+      if (!carriesRoutesSection) {
+        effectiveSettings = _settingsWithRemappedKnownHosts(
+          effectiveSettings,
+          restored.serverIds,
+        );
+      }
       final settingNotifications = effectiveSettings.isEmpty
           ? const <String>{}
           : _mergeSqliteStore(
@@ -733,6 +758,7 @@ extension BackupV2Restore on BackupV2 {
     // The themes installed before it stay installed, selected by nothing.
     StoreInvalidation.after(
       servers: changed.servers,
+      serverOrder: changed.settings.contains(Stores.setting.serverOrder.key),
       credentials: changed.credentials,
       nodes: changed.nodes,
       keys: changed.keys,
@@ -763,7 +789,11 @@ extension BackupV2Restore on BackupV2 {
 
     // Restore plugin metadata and non-sensitive KV state (never permissions).
     if (plugins.isNotEmpty) {
-      await PluginBackup.restoreSnapshot(plugins, force: force);
+      await PluginBackup.restoreSnapshot(
+        plugins,
+        force: force,
+        serverIds: restored.serverIds,
+      );
     }
 
     _loggerV2.info('Merge completed');
@@ -2014,54 +2044,70 @@ extension BackupV2Restore on BackupV2 {
     Map<String, Object?> raw,
     Map<String, String> serverIds,
   ) {
-    if (raw.isEmpty || serverIds.isEmpty) return raw;
+    if (raw.isEmpty ||
+        serverIds.isEmpty ||
+        serverIds.entries.every((e) => e.key == e.value)) {
+      return raw;
+    }
     final recordKeys = [
       for (final k in raw.keys)
         if (!_isInternalStoreKey(k)) k,
     ];
     final out = <String, Object?>{};
+    // Track which raw key supplied each winning non-internal value so its
+    // `lastUpdateTs` follows that exact record rather than a colliding alias
+    // or tombstone.
+    final valueSource = <String, String>{};
+    // Apply remapped entries first, then canonical entries so an explicit
+    // canonical key in the backup wins over a colliding remapped alias.
+    for (final entry in raw.entries) {
+      if (_isInternalStoreKey(entry.key)) continue;
+      final target = serverIds[entry.key] ?? entry.key;
+      if (target != entry.key) {
+        out[target] = entry.value;
+        valueSource[target] = entry.key;
+      }
+    }
+    for (final entry in raw.entries) {
+      if (_isInternalStoreKey(entry.key)) continue;
+      final target = serverIds[entry.key] ?? entry.key;
+      if (target == entry.key) {
+        out[entry.key] = entry.value;
+        valueSource[entry.key] = entry.key;
+      }
+    }
     for (final entry in raw.entries) {
       if (entry.key == StoreDefaults.defaultLastUpdateTsKey) {
         final ts = _kvTimestamps(entry.value, recordKeys);
         if (ts.isNotEmpty) {
-          out[entry.key] = {
-            for (final t in ts.entries)
-              serverIds[t.key] ?? t.key: t.value,
-          };
+          final remappedTs = <String, int>{};
+          // Pure tombstones (no winning live value): remapped first, then
+          // canonical so canonical tombstones win on collision.
+          for (final t in ts.entries) {
+            final target = serverIds[t.key] ?? t.key;
+            if (valueSource.containsKey(target)) continue;
+            if (target != t.key) remappedTs[target] = t.value;
+          }
+          for (final t in ts.entries) {
+            final target = serverIds[t.key] ?? t.key;
+            if (valueSource.containsKey(target)) continue;
+            if (target == t.key) remappedTs[t.key] = t.value;
+          }
+          // Live values: carry only the winning source key's timestamp.
+          for (final MapEntry(key: target, value: source)
+              in valueSource.entries) {
+            final stamp = ts[source];
+            if (stamp != null) remappedTs[target] = stamp;
+          }
+          out[entry.key] = remappedTs;
         } else {
           out[entry.key] = entry.value;
         }
       } else if (_isInternalStoreKey(entry.key)) {
         out[entry.key] = entry.value;
-      } else {
-        out[serverIds[entry.key] ?? entry.key] = entry.value;
       }
     }
     return out;
-  }
-
-  Map<String, Object?> _historyWithRestoredServerIds(
-    Map<String, String> serverIds,
-  ) {
-    final restored = Map<String, Object?>.from(history);
-    // This key belonged to the retired recent-server dialog. Older backups
-    // may still contain it, but restoring one must not put unused history back
-    // into the database after the local migration removed it.
-    // TODO: Remove once supported backups can no longer contain this key.
-    restored.remove('sshServerHistory');
-    final lastPaths = restored['sftpLastPath'];
-    if (lastPaths is Map) {
-      restored['sftpLastPath'] = {
-        for (final entry in lastPaths.entries)
-          serverIds['${entry.key}'] ?? '${entry.key}': entry.value,
-      };
-    }
-    // The terminal and file tabs' saved sessions, which a cold start no longer
-    // reopens (m037).
-    // TODO: Remove once supported backups can no longer contain these keys.
-    restored.remove('sshTabs');
-    restored.remove('fileTabs');
-    return restored;
   }
 }
 
@@ -2179,6 +2225,165 @@ Object? _recordWithRestoredServerId(
   final id = record['serverId'];
   if (id is String) record['serverId'] = serverIds[id] ?? id;
   return record;
+}
+
+Map<Object?, Object?>? _remapServerIdMap(
+  Map<Object?, Object?> raw,
+  Map<String, String> serverIds,
+) {
+  if (raw.isEmpty) return null;
+  final remapped = <Object?, Object?>{};
+  var changed = false;
+  // Apply remapped entries first, then canonical entries so an explicit
+  // canonical key in the backup wins over a colliding remapped alias.
+  for (final entry in raw.entries) {
+    final rawKey = entry.key;
+    if (rawKey is! String) continue;
+    final target = serverIds[rawKey] ?? rawKey;
+    if (target != rawKey) {
+      changed = true;
+      remapped[target] = entry.value;
+    }
+  }
+  if (!changed) return null;
+  for (final entry in raw.entries) {
+    final rawKey = entry.key;
+    if (rawKey is String) {
+      final target = serverIds[rawKey] ?? rawKey;
+      if (target == rawKey) {
+        remapped[rawKey] = entry.value;
+      }
+    } else {
+      remapped[rawKey] = entry.value;
+    }
+  }
+  return remapped;
+}
+
+String? _workspacesJsonWithRestoredServerIds(
+  String rawJson,
+  Map<String, String> serverIds,
+) {
+  if (rawJson.isEmpty) return null;
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(rawJson);
+  } catch (_) {
+    return null;
+  }
+  if (decoded is! List) return null;
+  var changed = false;
+  for (final ws in decoded) {
+    if (ws is! Map) continue;
+    final panes = ws['panes'];
+    if (panes is! List) continue;
+    for (final pane in panes) {
+      if (pane is! Map) continue;
+      final tabs = pane['tabs'];
+      if (tabs is! List) continue;
+      for (final tab in tabs) {
+        if (tab is! Map) continue;
+        final serverId = tab['server'];
+        if (serverId is! String) continue;
+        final target = serverIds[serverId];
+        if (target != null && target != serverId) {
+          tab['server'] = target;
+          changed = true;
+        }
+      }
+    }
+  }
+  return changed ? jsonEncode(decoded) : null;
+}
+
+Map<String, Object?> _historyWithRestoredServerIds(
+  Map<String, Object?> history,
+  Map<String, String> serverIds,
+) {
+  final restored = Map<String, Object?>.from(history);
+  // This key belonged to the retired recent-server dialog. Older backups
+  // may still contain it, but restoring one must not put unused history back
+  // into the database after the local migration removed it.
+  // TODO: Remove once supported backups can no longer contain this key.
+  restored.remove('sshServerHistory');
+  final hasRemap =
+      serverIds.isNotEmpty && serverIds.entries.any((e) => e.key != e.value);
+  if (hasRemap) {
+    final lastPaths = restored['sftpLastPath'];
+    if (lastPaths is Map) {
+      final remapped = _remapServerIdMap(lastPaths, serverIds);
+      if (remapped != null) restored['sftpLastPath'] = remapped;
+    }
+    final workspaces = restored['workspaces'];
+    if (workspaces is String) {
+      final remapped = _workspacesJsonWithRestoredServerIds(
+        workspaces,
+        serverIds,
+      );
+      if (remapped != null) restored['workspaces'] = remapped;
+    }
+  }
+  // The terminal and file tabs' saved sessions, which a cold start no longer
+  // reopens (m037).
+  // TODO: Remove once supported backups can no longer contain these keys.
+  restored.remove('sshTabs');
+  restored.remove('fileTabs');
+  return restored;
+}
+
+/// Remaps server IDs inside backed-up settings whenever server records in the
+/// backup were reconciled onto existing local server IDs (#2260).
+Map<String, Object?> _settingsWithRestoredServerIds(
+  Map<String, Object?> rawSettings,
+  Map<String, String> serverIds,
+) {
+  if (rawSettings.isEmpty ||
+      serverIds.isEmpty ||
+      serverIds.entries.every((e) => e.key == e.value)) {
+    return rawSettings;
+  }
+
+  Map<String, Object?>? updated;
+  Map<String, Object?> ensureMutable() =>
+      updated ??= Map<String, Object?>.from(rawSettings);
+
+  for (final key in const [
+    'serverOrder',
+    'watchServerIds',
+    'watchExcludedServerIds',
+  ]) {
+    final raw = rawSettings[key];
+    if (raw is! List || raw.isEmpty) continue;
+    final seen = <String>{};
+    final remapped = <Object?>[];
+    var changed = false;
+    for (final item in raw) {
+      if (item is String) {
+        final target = serverIds[item] ?? item;
+        if (target != item) changed = true;
+        if (seen.add(target)) {
+          remapped.add(target);
+        } else {
+          changed = true;
+        }
+      } else {
+        remapped.add(item);
+      }
+    }
+    if (changed) ensureMutable()[key] = remapped;
+  }
+
+  for (final key in const [
+    'serverCardMetric',
+    'serverCardExpandedOverride',
+  ]) {
+    final raw = rawSettings[key];
+    if (raw is! Map || raw.isEmpty) continue;
+    final remapped = _remapServerIdMap(raw, serverIds);
+    if (remapped != null) ensureMutable()[key] = remapped;
+  }
+
+  return updated ?? rawSettings;
 }
 
 Map<String, Object?> _mergeDataForStore(

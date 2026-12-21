@@ -6,6 +6,7 @@ import 'package:server_box/data/model/server/tailscale_account.dart';
 /// A store a restore or a sync rewrites, whose providers then read it again.
 enum ReloadedStore {
   servers,
+  serverOrder,
   credentials,
   nodes,
   keys,

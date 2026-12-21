@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/plugin/plugin_store.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/sync/backup_restore.dart';
 import 'package:server_box/data/model/app/bak/backup.dart';
@@ -13,7 +15,12 @@ import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/model/server/ssh_credential.dart';
+import 'package:server_box/data/provider/app_container.dart';
+import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/store_reload.dart';
+import 'package:server_box/data/store/store_reload.dart';
 import 'package:server_box/data/store/stores.dart';
 
 import '../../helpers/route_fixture.dart';
@@ -358,6 +365,391 @@ void main() {
       expect(
         Stores.container.fetch(spi.id, ContainerType.docker),
         'tcp://local:2375',
+      );
+    });
+  });
+
+  group('server-ID settings follow reconciled server ids (#2260)', () {
+    test(
+      'remaps serverOrder and per-server settings across cross-device BackupV2 restores',
+      () async {
+        // Device B (Android) has older shared servers plus a recently added
+        // server under its own generated id (`android-new`).
+        final s1 = sshServerFixture(id: 'srv-1', name: 'old-1', host: '10.0.0.1');
+        final s2 = sshServerFixture(id: 'srv-2', name: 'old-2', host: '10.0.0.2');
+        final localNew = sshServerFixture(
+          id: 'android-new',
+          name: 'recent-vps',
+          host: '10.0.0.9',
+        );
+        s1.save();
+        s2.save();
+        localNew.save();
+        Stores.setting.serverOrder.put(['srv-1', 'srv-2', 'android-new']);
+
+        final container = ProviderContainer();
+        final unbind = AppContainer.bind(container);
+        installStoreReload();
+        addTearDown(() {
+          unbind();
+          StoreReload.reload = null;
+          container.dispose();
+        });
+        expect(container.read(serversProvider).serverOrder, [
+          'srv-1',
+          'srv-2',
+          'android-new',
+        ]);
+
+        // Device A (macOS) has the same-named recent server under `mac-new`
+        // moved to the front of `serverOrder` and exported via WebDAV backup,
+        // along with workspace tabs and server-scoped plugin store data.
+        final macNew = sshServerFixture(
+          id: 'mac-new',
+          name: 'recent-vps',
+          host: '10.0.0.9',
+        );
+        final macScopeHash = PluginStore.scopeHashFor('mac-new')!;
+        final workspacesJson = jsonEncode([
+          {
+            'id': 'ws-1',
+            'name': 'Default',
+            'root': 'pane-1',
+            'panes': [
+              {
+                'id': 'pane-1',
+                'active': 'tab-1',
+                'tabs': [
+                  {'id': 'tab-1', 'view': 'term', 'server': 'mac-new'},
+                  {'id': 'tab-2', 'view': 'status', 'server': 'srv-1'},
+                ],
+              },
+            ],
+            'focus': 'pane-1',
+          },
+        ]);
+        final macBackup = BackupV2(
+          version: BackupV2.formatVer,
+          date: DateTime.now().millisecondsSinceEpoch,
+          spis: {
+            for (final fx in [s1, s2, macNew]) fx.spi.id: encoded(fx.spi),
+          },
+          nodes: {
+            for (final fx in [s1, s2, macNew])
+              for (final n in fx.nodes) n.id: n.toJson(),
+          },
+          credentials: {
+            for (final fx in [s1, s2, macNew])
+              for (final c in fx.credentials) c.id: c.toJson(),
+          },
+          snippets: const {},
+          keys: const {},
+          container: const {},
+          history: {
+            'sftpLastPath': {'mac-new': '/var/log', 'srv-1': '/etc'},
+            'workspaces': workspacesJson,
+          },
+          settings: const {
+            'serverOrder': ['mac-new', 'srv-1', 'srv-2'],
+            'watchExcludedServerIds': ['mac-new', 'srv-2', 'mac-new'],
+            'serverCardMetric': {'mac-new': 'disk', 'srv-1': 'cpu'},
+            'serverCardExpandedOverride': {'mac-new': true, 'srv-2': false},
+          },
+          plugins: {
+            'schema': 1,
+            'updatedAtMs': 1000,
+            'store': {
+              'serverbox.demo': {
+                'scoped': {
+                  macScopeHash: {
+                    'prefs': {
+                      'pinned': {
+                        'v': base64Encode(utf8.encode('yes')),
+                        'u': 1000,
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        );
+
+        await macBackup.restoreStores(force: true);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(Stores.setting.serverOrder.fetch(), [
+          'android-new',
+          'srv-1',
+          'srv-2',
+        ]);
+        expect(container.read(serversProvider).serverOrder, [
+          'android-new',
+          'srv-1',
+          'srv-2',
+        ]);
+        expect(Stores.setting.watchExcludedServerIds.fetch(), [
+          'android-new',
+          'srv-2',
+        ]);
+        expect(Stores.setting.serverCardMetric.fetch(), {
+          'android-new': 'disk',
+          'srv-1': 'cpu',
+        });
+        expect(Stores.setting.serverCardExpandedOverride.fetch(), {
+          'android-new': true,
+          'srv-2': false,
+        });
+        expect(Stores.history.sftpLastPath.fetch('android-new'), '/var/log');
+        expect(Stores.history.sftpLastPath.fetch('srv-1'), '/etc');
+        final restoredWorkspaces =
+            jsonDecode(Stores.history.workspaces.fetch()) as List<dynamic>;
+        final restoredTabs =
+            ((restoredWorkspaces.single as Map)['panes'] as List).single['tabs']
+                as List;
+        expect(
+          restoredTabs.map((t) => (t as Map)['server']),
+          ['android-new', 'srv-1'],
+        );
+        final pluginStore = PluginStore(Directory('${Paths.doc}/plugins'));
+        final restoredPluginVal = await pluginStore.get(
+          'serverbox.demo',
+          'prefs',
+          'pinned',
+          scope: 'android-new',
+        );
+        expect(utf8.decode(restoredPluginVal!), 'yes');
+
+        // Restoring a snapshot (`force: false`) where only `serverOrder` has a
+        // newer timestamp (`changed.servers == false`) still reloads live state
+        // without bumping `routeRevision`.
+        final revBefore = container.read(serversProvider).routeRevision;
+        final futureTs = DateTime.now().millisecondsSinceEpoch + 60000;
+        final reorderOnlyBackup = BackupV2(
+          version: BackupV2.formatVer,
+          date: futureTs,
+          spis: const {},
+          nodes: const {},
+          credentials: const {},
+          snippets: const {},
+          keys: const {},
+          container: const {},
+          history: const {},
+          settings: {
+            'serverOrder': const ['srv-2', 'android-new', 'srv-1'],
+            StoreDefaults.defaultLastUpdateTsKey: {'serverOrder': futureTs},
+          },
+        );
+        await reorderOnlyBackup.restoreStores(force: false);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(Stores.setting.serverOrder.fetch(), [
+          'srv-2',
+          'android-new',
+          'srv-1',
+        ]);
+        expect(container.read(serversProvider).serverOrder, [
+          'srv-2',
+          'android-new',
+          'srv-1',
+        ]);
+        expect(container.read(serversProvider).routeRevision, revBefore);
+      },
+    );
+
+    test('canonical server-ID map entries win over colliding remapped aliases', () async {
+      final local = sshServerFixture(
+        id: 'local-1',
+        name: 'recent-vps',
+        host: '10.0.0.9',
+      );
+      local.save();
+
+      final remote = sshServerFixture(
+        id: 'remote-1',
+        name: 'recent-vps',
+        host: '10.0.0.9',
+      );
+      final backup = BackupV2(
+        version: BackupV2.formatVer,
+        date: DateTime.now().millisecondsSinceEpoch,
+        spis: {remote.spi.id: encoded(remote.spi)},
+        nodes: {for (final n in remote.nodes) n.id: n.toJson()},
+        credentials: {for (final c in remote.credentials) c.id: c.toJson()},
+        snippets: const {},
+        keys: const {},
+        container: const {},
+        history: const {
+          'sftpLastPath': {'local-1': '/home/canonical', 'remote-1': '/tmp/old'},
+        },
+        settings: const {
+          'serverOrder': ['remote-1', 'local-1'],
+          'serverCardMetric': {'local-1': 'mem', 'remote-1': 'disk'},
+        },
+      );
+
+      await backup.restoreStores(force: true);
+
+      expect(Stores.setting.serverOrder.fetch(), ['local-1']);
+      expect(Stores.setting.serverCardMetric.fetch(), {'local-1': 'mem'});
+      expect(Stores.history.sftpLastPath.fetch('local-1'), '/home/canonical');
+    });
+
+    test('sudoPassword remap binds lastUpdateTs to the winning source key', () async {
+      final local = sshServerFixture(
+        id: 'local-1',
+        name: 'recent-vps',
+        host: '10.0.0.9',
+      );
+      local.save();
+      // Local device holds a sudo password stamped at 4000.
+      Stores.sudoPassword.set(
+        'local-1',
+        'local-pwd',
+        updateLastUpdateTsOnSet: false,
+      );
+      await Stores.sudoPassword.updateLastUpdateTsOf({'local-1': 4000});
+
+      // Backup has live `remote-1` (ts 5000) and a stale tombstone for
+      // `local-1` (ts 1000). A `force: false` restore of an id-less server
+      // reconciles `remote-1 -> local-1`; the live `remote-1` value must keep
+      // its own timestamp (5000 > 4000) rather than inheriting the `local-1`
+      // tombstone timestamp (1000).
+      final backup = BackupV2(
+        version: 2,
+        date: 5000,
+        spis: {
+          'remote-1': {
+            ...const LegacySpiData(
+              base: Spi(id: 'remote-1', name: 'recent-vps'),
+              ssh: SshCredential(ip: '10.0.0.9'),
+            ).toJson(),
+            'id': null,
+          },
+        },
+        snippets: const {},
+        keys: const {},
+        container: const {},
+        history: const {},
+        settings: const {},
+        stores: {
+          Stores.sudoPassword.name: {
+            'remote-1': 'remote-pwd',
+            StoreDefaults.defaultLastUpdateTsKey: {
+              'remote-1': 5000,
+              'local-1': 1000,
+            },
+          },
+        },
+      );
+
+      await backup.restoreStores(force: false);
+
+      expect(Stores.sudoPassword.get<String>('local-1'), 'remote-pwd');
+      expect(Stores.sudoPassword.lastUpdateTs?['local-1'], 5000);
+    });
+
+    test('pre-v53 BackupV2 chains server-ID settings and known-host remapping', () async {
+      seedSshServer(id: 'local-1', name: 'recent-vps', host: '10.0.0.9');
+
+      final backup = BackupV2(
+        version: 2,
+        date: DateTime.now().millisecondsSinceEpoch,
+        spis: {
+          'remote-1': const LegacySpiData(
+            base: Spi(id: 'remote-1', name: 'recent-vps'),
+            ssh: SshCredential(ip: '10.0.0.9'),
+          ).toJson(),
+        },
+        snippets: const {},
+        keys: const {},
+        container: const {},
+        history: const {},
+        settings: const {
+          'serverOrder': ['remote-1'],
+          'sshKnownHostFingerprints': {'remote-1::ssh-ed25519': 'SHA256:abc'},
+        },
+      );
+
+      await backup.restoreStores(force: true);
+
+      expect(Stores.setting.serverOrder.fetch(), ['local-1']);
+      final nodeId = SpiRouteQuery.primarySshNodeOf(
+        Stores.server.fetchOne('local-1')!,
+      )!
+          .id;
+      expect(
+        Stores.setting.sshKnownHostFingerprints.fetch()['$nodeId::ssh-ed25519'],
+        'SHA256:abc',
+      );
+    });
+
+    test('BackupV1 restore remaps serverOrder, snippets, and history onto reconciled local server ids', () async {
+      seedSshServer(id: 'local-1', name: 'recent-vps', host: '10.0.0.9');
+      seedSshServer(id: 'srv-1', name: 'old-1', host: '10.0.0.1');
+
+      final v1 = BackupV1(
+        version: 1,
+        date: '',
+        spis: const [
+          LegacySpiData(
+            base: Spi(id: 'remote-1', name: 'recent-vps'),
+            ssh: SshCredential(ip: '10.0.0.9'),
+          ),
+          LegacySpiData(
+            base: Spi(id: 'srv-1', name: 'old-1'),
+            ssh: SshCredential(ip: '10.0.0.1'),
+          ),
+        ],
+        snippets: const [
+          Snippet(
+            id: 'snip-1',
+            name: 'boot',
+            script: 'uptime',
+            autoRunOn: ['remote-1', 'srv-1'],
+          ),
+        ],
+        keys: const [],
+        container: const {},
+        history: {
+          'sftpLastPath': const {'remote-1': '/opt/app'},
+          'workspaces': jsonEncode([
+            {
+              'id': 'ws-1',
+              'name': 'Main',
+              'root': 'p-1',
+              'panes': [
+                {
+                  'id': 'p-1',
+                  'active': 't-1',
+                  'tabs': [
+                    {'id': 't-1', 'view': 'term', 'server': 'remote-1'},
+                  ],
+                },
+              ],
+              'focus': 'p-1',
+            },
+          ]),
+        },
+        settings: const {
+          'serverOrder': ['remote-1', 'srv-1'],
+        },
+        lastModTime: 9999999999999,
+      );
+
+      await v1.merge(force: true);
+
+      expect(Stores.setting.serverOrder.fetch(), ['local-1', 'srv-1']);
+      expect(
+        Stores.snippet.fetchOne('snip-1')?.autoRunOn,
+        ['local-1', 'srv-1'],
+      );
+      expect(Stores.history.sftpLastPath.fetch('local-1'), '/opt/app');
+      final ws = jsonDecode(Stores.history.workspaces.fetch()) as List<dynamic>;
+      expect(
+        (((ws.single as Map)['panes'] as List).single['tabs'] as List)
+            .single['server'],
+        'local-1',
       );
     });
   });

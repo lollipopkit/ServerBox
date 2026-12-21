@@ -13,6 +13,7 @@ import 'package:server_box/data/store/stores.dart';
 abstract final class StoreInvalidation {
   static void after({
     bool servers = false,
+    bool serverOrder = false,
     bool credentials = false,
     bool nodes = false,
     bool keys = false,
@@ -77,6 +78,7 @@ abstract final class StoreInvalidation {
       {
         if (servers || keys || tailscale || credentials || nodes)
           ReloadedStore.servers,
+        if (serverOrder) ReloadedStore.serverOrder,
         if (credentials || servers || keys) ReloadedStore.credentials,
         if (nodes || servers || tailscale) ReloadedStore.nodes,
         if (keys) ReloadedStore.keys,

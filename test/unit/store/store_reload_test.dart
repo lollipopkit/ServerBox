@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/bmc/bmc_credential.dart';
@@ -5,23 +8,37 @@ import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
+import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/bmc/bmc_credential.dart';
 import 'package:server_box/data/provider/bmc/targets.dart';
 import 'package:server_box/data/provider/private_key.dart';
 import 'package:server_box/data/provider/route/topology.dart';
+import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/snippet.dart';
 import 'package:server_box/data/provider/store_reload.dart';
 import 'package:server_box/data/store/store_invalidation.dart';
 import 'package:server_box/data/store/store_reload.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/store/sync_records.dart';
 
+import '../../helpers/route_fixture.dart';
 import '../../helpers/test_db.dart';
 
 void main() {
   late ProviderContainer container;
   late void Function() unbind;
+  late SyncTableRecords? savedTables;
+  late Map<String, SyncKind> savedKinds;
+  late FutureOr<void> Function(bool Function(String c) carries)? savedAfterRead;
+  late FutureOr<void> Function(List<SyncOp> won, Set<String> written)?
+  savedAnnounce;
 
   setUp(() async {
+    savedTables = SyncRecords.tables;
+    savedKinds = Map<String, SyncKind>.from(SyncRecords.kinds);
+    savedAfterRead = SyncRecords.afterRead;
+    savedAnnounce = SyncRecords.announce;
     await openTestDb();
     AppContainer.reset();
     StoreReload.reload = null;
@@ -31,6 +48,12 @@ void main() {
   });
 
   tearDown(() async {
+    SyncRecords.tables = savedTables;
+    SyncRecords.kinds
+      ..clear()
+      ..addAll(savedKinds);
+    SyncRecords.afterRead = savedAfterRead;
+    SyncRecords.announce = savedAnnounce;
     unbind();
     StoreReload.reload = null;
     container.dispose();
@@ -116,5 +139,104 @@ void main() {
         .read(routeCredentialsProvider)
         .single as route.SshCredential;
     expect(refreshed.keyIds, isEmpty);
+  });
+
+  test('reloads serversProvider serverOrder when only serverOrder changes via restore or log sync', () async {
+    seedSshServer(id: 'srv-a', name: 'Alpha', host: '10.0.0.1');
+    seedSshServer(id: 'srv-b', name: 'Beta', host: '10.0.0.2');
+    Stores.setting.serverOrder.put(['srv-a', 'srv-b']);
+    expect(container.read(serversProvider).serverOrder, ['srv-a', 'srv-b']);
+    final revBefore = container.read(serversProvider).routeRevision;
+
+    // Direct store update + StoreInvalidation(serverOrder: true) updates live state
+    // without incrementing routeRevision.
+    Stores.setting.serverOrder.put(['srv-b', 'srv-a']);
+    StoreInvalidation.after(serverOrder: true, fromSync: true);
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(serversProvider).serverOrder, ['srv-b', 'srv-a']);
+    expect(container.read(serversProvider).routeRevision, revBefore);
+
+    // Log-sync announce for kv:setting serverOrder also triggers reload.
+    ServerSyncRecords.install();
+    Stores.setting.serverOrder.put(['srv-a', 'srv-b']);
+    await SyncRecords.announce?.call(
+      const [
+        (
+          h: '0000000000001-0000-peer',
+          c: 'kv:setting',
+          id: 'serverOrder',
+          d: ['srv-a', 'srv-b'],
+        ),
+      ],
+      const {'kv:setting'},
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(serversProvider).serverOrder, ['srv-a', 'srv-b']);
+    expect(container.read(serversProvider).routeRevision, revBefore);
+  });
+
+  test('out-of-order log sync of serverOrder before server does not strip or restamp serverOrder', () async {
+    seedSshServer(id: 'srv-a', name: 'Alpha', host: '10.0.0.1');
+    Stores.setting.serverOrder.put(['srv-a']);
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(serversProvider).serverOrder, ['srv-a']);
+
+    // Remote device added `srv-new` and moved it to the front, and the
+    // `kv:setting/serverOrder` op arrived before the `server/srv-new` op.
+    Stores.setting.set(
+      Stores.setting.serverOrder.key,
+      const ['srv-new', 'srv-a'],
+      updateLastUpdateTsOnSet: false,
+    );
+    final tsBefore = Stores.setting.lastUpdateTs?['serverOrder'];
+
+    StoreInvalidation.after(serverOrder: true, fromSync: true);
+    await Future<void>.delayed(Duration.zero);
+
+    // In-memory state only exposes servers present locally, while stored
+    // `serverOrder` keeps `srv-new` intact and unstamped.
+    expect(container.read(serversProvider).serverOrder, ['srv-a']);
+    expect(Stores.setting.serverOrder.fetch(), ['srv-new', 'srv-a']);
+    expect(Stores.setting.lastUpdateTs?['serverOrder'], tsBefore);
+
+    // Once `srv-new` arrives in a subsequent sync batch, it lands at the front.
+    seedSshServer(id: 'srv-new', name: 'New', host: '10.0.0.2');
+    StoreInvalidation.after(servers: true, fromSync: true);
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(serversProvider).serverOrder, ['srv-new', 'srv-a']);
+    expect(Stores.setting.lastUpdateTs?['serverOrder'], tsBefore);
+  });
+
+  test('out-of-order log sync of server before serverOrder does not forge a local serverOrder stamp', () async {
+    seedSshServer(id: 'srv-a', name: 'Alpha', host: '10.0.0.1');
+    Stores.setting.serverOrder.put(['srv-a']);
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(serversProvider).serverOrder, ['srv-a']);
+    final tsBefore = Stores.setting.lastUpdateTs?['serverOrder'];
+
+    // `server/srv-new` arrives first before `kv:setting/serverOrder`.
+    seedSshServer(id: 'srv-new', name: 'New', host: '10.0.0.2');
+    StoreInvalidation.after(servers: true, fromSync: true);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(container.read(serversProvider).serverOrder, ['srv-a', 'srv-new']);
+    expect(Stores.setting.serverOrder.fetch(), ['srv-a']);
+    expect(Stores.setting.lastUpdateTs?['serverOrder'], tsBefore);
+  });
+
+  test('SnippetNotifier._load does not restamp snippetOrder on read', () {
+    Stores.snippet.put(const Snippet(id: 's1', name: 'alpha', script: 'ls'));
+    Stores.setting.set(
+      Stores.setting.snippetOrder.key,
+      const ['missing-yet', 'alpha'],
+      updateLastUpdateTsOnSet: false,
+    );
+    final tsBefore = Stores.setting.lastUpdateTs?['snippetOrder'];
+
+    expect(container.read(snippetProvider).snippets.map((s) => s.name), [
+      'alpha',
+    ]);
+    expect(Stores.setting.snippetOrder.fetch(), ['missing-yet', 'alpha']);
+    expect(Stores.setting.lastUpdateTs?['snippetOrder'], tsBefore);
   });
 }
