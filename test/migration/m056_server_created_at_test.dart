@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/store/migrations/all.dart';
 import 'package:server_box/data/store/migrations/m056_server_created_at.dart';
@@ -130,6 +131,17 @@ void main() {
       );
       expect(reconciled.id, 'srv-ts');
       expect(reconciled.createdAt, 1700000123456);
+
+      // Legacy V1 replaceAllLegacy preserves existing createdAt when backup
+      // omits it, and respects an explicit backup createdAt when provided.
+      store.replaceAllLegacy(const [
+        LegacySpiData(base: Spi(id: 'srv-ts', name: 'web-v1')),
+        LegacySpiData(
+          base: Spi(id: 'srv-new', name: 'fresh-v1', createdAt: 1700000999999),
+        ),
+      ]);
+      expect(store.fetchOneRaw('srv-ts')!.createdAt, 1700000123456);
+      expect(store.fetchOneRaw('srv-new')!.createdAt, 1700000999999);
     },
   );
 }

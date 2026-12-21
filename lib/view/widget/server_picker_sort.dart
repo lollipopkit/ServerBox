@@ -43,7 +43,7 @@ Future<void> showServerPickerSortSheet(
           title: order.label,
           selected: order == current,
           onTap: () {
-            if (order != current) {
+            if (order != pref.read()) {
               pref.write(order);
             }
             Navigator.of(sheetContext).pop();

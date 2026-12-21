@@ -56,7 +56,7 @@ final class SshHostDraft {
       _ => null,
     };
     return SshHostDraft._(
-      spi: Spi(id: ShortId.generate(), name: name).withJoinTimestamp(),
+      spi: Spi(id: ShortId.generate(), name: name),
       node: SshNode(
         id: '',
         host: host,

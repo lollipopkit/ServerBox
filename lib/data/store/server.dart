@@ -563,6 +563,12 @@ class ServerStore extends EntityStore<Spi> {
     try {
       runStoreTransaction(() {
         final at = SyncClock.now();
+        final priorCreatedAt = <String, int>{
+          for (final row in db.select(
+            'SELECT id, created_at FROM server WHERE created_at IS NOT NULL;',
+          ))
+            row['id'] as String: row['created_at'] as int,
+        };
         final nodeSync = SyncedTable('node');
         final credSync = SyncedTable('credential');
         for (final row in db.select(
@@ -633,8 +639,14 @@ class ServerStore extends EntityStore<Spi> {
         ];
 
         for (final item in remapped) {
-          _writeServerRowAndChildren(item.base);
-          synced.stamp(item.base.id, at: at);
+          final base = item.base.createdAt != null
+              ? item.base
+              : switch (priorCreatedAt[item.base.id]) {
+                  final ts? => item.base.copyWith(createdAt: ts),
+                  null => item.base,
+                };
+          _writeServerRowAndChildren(base);
+          synced.stamp(base.id, at: at);
         }
         for (final item in _topologicalLegacyOrder(remapped)) {
           _applyLegacyLiftData(item, strict: false, at: at);
