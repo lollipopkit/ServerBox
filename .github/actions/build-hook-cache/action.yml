@@ -7,7 +7,7 @@ description: The Rust toolchain and outputs of the app's Dart build hooks.
 # target. rust-cache knows neither that target directory nor that toolchain,
 # and a `RUSTC_WRAPPER` never reaches the build — hooks_runner passes a fixed
 # allowlist of environment variables. Cold, the hook was ~3.5 minutes before
-# the first test in `analysis.yml`.
+# the first test in `ci.yml`.
 #
 # Two steps rather than `actions/cache`, whose save cannot be turned off: a
 # pull request restores main's outputs and does not add its own to the

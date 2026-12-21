@@ -1,0 +1,67 @@
+name: Dual-transport failover e2e
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  dualTransportE2e:
+    name: Dual-transport failover e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          lfs: true
+          fetch-depth: 1
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-rust-pinned
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+
+      - uses: ./.github/actions/setup-flutter
+        with:
+          cache: true
+
+      - uses: ./.github/actions/setup-go
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Install Linux build hook and sshd dependencies
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends -o Dpkg::Options::=--force-unsafe-io \
+            openssh-server pkg-config libgtk-3-dev libx11-dev libxi-dev
+          sudo mkdir -p /run/sshd
+          sudo chmod 0755 /run/sshd
+
+      - uses: ./.github/actions/build-hook-cache
+        with:
+          step: restore
+
+      - uses: ./.github/actions/build-desk-apps
+        with:
+          save-caches: "false"
+
+      - name: Build monitor agent for dual-transport e2e
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+        run: cargo build -p server_box_monitor
+
+      - name: Run dual-transport failover and Tier 1 routes e2e
+        env:
+          SBM_E2E_REQUIRED: "1"
+          SBM_E2E_MONITOR_BIN: target/debug/server_box_monitor
+        run: env -u RUSTUP_TOOLCHAIN flutter test --timeout 60s test/e2e/dual_transport_failover_e2e_test.dart test/e2e/routes_local_e2e_test.dart

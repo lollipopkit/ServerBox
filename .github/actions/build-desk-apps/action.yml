@@ -1,0 +1,56 @@
+name: Build desk apps
+description: Builds Monitor desk apps in pinned Docker containers with optional cache persistence.
+
+inputs:
+  save-caches:
+    description: "Whether to save Docker dependency and target caches after building"
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Restore desk app Docker dependency caches
+      id: desk_deps_cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ runner.temp }}/sb-docker-cargo-registry
+          ${{ runner.temp }}/sb-docker-cargo-git
+          ${{ runner.temp }}/sb-docker-npm
+        key: desk-deps-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'monitor/apps/*/Cargo.lock', 'monitor/frontend/package-lock.json') }}
+        restore-keys: |
+          desk-deps-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml') }}-
+          desk-deps-
+
+    - name: Restore desk app Docker target cache
+      id: desk_target_cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/sb-docker-desk-target
+        key: desk-target-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'scripts/plugin-dev.py', 'monitor/apps/*/Cargo.lock') }}
+
+    - name: Build desk apps (pinned containers)
+      shell: bash
+      env:
+        SBM_DOCKER_CARGO_CACHE_DIR: ${{ runner.temp }}/sb-docker-cargo-registry
+        SBM_DOCKER_CARGO_GIT_CACHE_DIR: ${{ runner.temp }}/sb-docker-cargo-git
+        SBM_DOCKER_TARGET_CACHE_DIR: ${{ runner.temp }}/sb-docker-desk-target
+        SBM_DOCKER_NPM_CACHE_DIR: ${{ runner.temp }}/sb-docker-npm
+      run: python3 scripts/plugin-dev.py build-desk --docker
+
+    - name: Save desk app Docker dependency caches
+      if: inputs.save-caches == 'true' && steps.desk_deps_cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ runner.temp }}/sb-docker-cargo-registry
+          ${{ runner.temp }}/sb-docker-cargo-git
+          ${{ runner.temp }}/sb-docker-npm
+        key: desk-deps-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'monitor/apps/*/Cargo.lock', 'monitor/frontend/package-lock.json') }}
+
+    - name: Save desk app Docker target cache
+      if: inputs.save-caches == 'true' && steps.desk_target_cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/sb-docker-desk-target
+        key: desk-target-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'scripts/plugin-dev.py', 'monitor/apps/*/Cargo.lock') }}

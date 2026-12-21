@@ -5,7 +5,7 @@
 # Scoped to this crate rather than the workspace root: `sbm_parser`,
 # `sbm_native` and `monitor` are built by cargo directly and have no reason to
 # be pinned to whatever the app's build hook happens to need. CI's Rust tests
-# and clippy read `channel` from here, though (`analysis.yml`): a lint that
+# and clippy read `channel` from here, though (`ci.yml`): a lint that
 # arrives with a new stable fails a pull request only once this is bumped,
 # not on the day rustup ships it.
 #

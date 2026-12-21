@@ -77,7 +77,7 @@ updates:
   # work: Dependabot writes a manifest and its lockfile together, and a
   # `bun.lock` is not one it writes. With bun it bumped docs/package.json alone
   # and CI's frozen install refused every such PR — see the `docs` job in
-  # analysis.yml.
+  # ci.yml.
   - package-ecosystem: npm
     directories:
       - "/monitor/frontend"

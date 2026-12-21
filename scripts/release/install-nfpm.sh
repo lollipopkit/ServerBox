@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Download and SHA256-verify the pinned nFPM binary into the target directory.
-# Single source of truth shared by build.yml and analysis.yml.
+# Single source of truth shared by build.yml and ci.yml.
 set -euo pipefail
 
 DEST_DIR="${1:?usage: install-nfpm.sh <dest-dir>}"
