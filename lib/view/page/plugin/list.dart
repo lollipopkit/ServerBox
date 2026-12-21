@@ -241,10 +241,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       title: '${libL10n.delete} (${targets.length})',
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 280),
-        child: ListView.separated(
+        child: ListView.builder(
           shrinkWrap: true,
           itemCount: targets.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 6),
           itemBuilder: (_, idx) {
             final p = targets[idx];
             return CardX(
@@ -329,10 +328,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
           children: [
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 240),
-              child: ListView.separated(
+              child: ListView.builder(
                 shrinkWrap: true,
                 itemCount: entries.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 6),
                 itemBuilder: (ctx, idx) {
                   final e = entries[idx];
                   final okColor = PluginGlyphBadge.resolveTone(ctx, 'ok');
@@ -770,7 +768,6 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                                       ),
                               ),
                             ),
-                            const SizedBox(height: 8),
                             CardX(
                               child: ListTile(
                                 leading: Icon(
@@ -796,8 +793,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                                 ),
                               ),
                             ),
-                            for (final url in catalog.customUrls) ...[
-                              const SizedBox(height: 8),
+                            for (final url in catalog.customUrls)
                               CardX(
                                 child: ListTile(
                                   leading: const Icon(Icons.link, size: 20),
@@ -834,7 +830,6 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                                   ),
                                 ),
                               ),
-                            ],
                           ],
                         ),
                       ),
@@ -1185,7 +1180,10 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     required String text,
     required VoidCallback? onTap,
   }) {
-    final btn = Btn.icon(icon: icon, text: text, onTap: onTap);
+    final btn = IconTheme.merge(
+      data: IconThemeData(size: isDesktop ? 19 : 20),
+      child: Btn.icon(icon: icon, text: text, onTap: onTap),
+    );
     return onTap == null ? Opacity(opacity: 0.38, child: btn) : btn;
   }
 
@@ -1441,50 +1439,45 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     final catalogById = {for (final e in catalog.entries) e.id: e};
     final installedById = {for (final p in data.plugins) p.id: p};
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final list = ListView(
-      padding: EdgeInsets.fromLTRB(
-        13,
-        13,
-        13,
-        (_selectMode ? 88 : 13) + bottomInset,
-      ),
-      children: [
-        if (fallbackInlineActions != null) ...[
-          if (_selectMode)
-            CardX(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                child: Row(
-                  children: [
-                    Btn.icon(
-                      icon: const Icon(Icons.close),
-                      text: libL10n.close,
-                      onTap: _batchBusy ? null : _exitSelectMode,
+    final topItems = <Widget>[
+      if (fallbackInlineActions != null) ...[
+        if (_selectMode)
+          CardX(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(
+                children: [
+                  Btn.icon(
+                    icon: const Icon(Icons.close),
+                    text: libL10n.close,
+                    onTap: _batchBusy ? null : _exitSelectMode,
+                  ),
+                  Expanded(
+                    child: Text(
+                      l10n.selected(effectiveSelected.length),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
-                    Expanded(
-                      child: Text(
-                        l10n.selected(effectiveSelected.length),
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    Btn.text(
-                      text: allSelected ? libL10n.clear : libL10n.all,
-                      onTap: pool.isEmpty || _batchBusy
-                          ? null
-                          : () => _toggleSelectAll(pool),
-                    ),
-                  ],
-                ),
+                  ),
+                  Btn.text(
+                    text: allSelected ? libL10n.clear : libL10n.all,
+                    onTap: pool.isEmpty || _batchBusy
+                        ? null
+                        : () => _toggleSelectAll(pool),
+                  ),
+                ],
               ),
-            )
-          else
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: fallbackInlineActions,
             ),
-          const SizedBox(height: 8),
-        ],
-        SegmentedTabs<_PluginsTab>(
+          )
+        else
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: fallbackInlineActions,
+          ),
+        UIs.height7,
+      ],
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: SegmentedTabs<_PluginsTab>(
           expand: true,
           segments: [
             SegmentedTab(
@@ -1503,35 +1496,81 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
           selected: _tab,
           onSelected: (next) => _switchTab(context, next, catalog),
         ),
-        const SizedBox(height: 10),
-        if (data.lastReloadError case final err?) ...[
-          CardX(
-            child: ListTile(
-              leading: Icon(
-                Icons.warning_amber_rounded,
-                color: Theme.of(context).colorScheme.error,
-              ),
-              title: Text(data.lastReloadPluginId ?? l10n.pluginReload),
-              subtitle: Text(err),
+      ),
+      UIs.height7,
+      if (data.lastReloadError case final err?)
+        CardX(
+          child: ListTile(
+            leading: Icon(
+              Icons.warning_amber_rounded,
+              color: Theme.of(context).colorScheme.error,
             ),
+            title: Text(data.lastReloadPluginId ?? l10n.pluginReload),
+            subtitle: Text(err),
           ),
-          const SizedBox(height: 10),
-        ],
-        if (_tab == _PluginsTab.installed)
-          ..._buildInstalledList(
-            context,
-            data,
-            catalogById,
-            catalog,
-            effectiveSelected,
-          )
-        else
-          ..._buildCatalogList(
-            context,
-            data,
-            catalog,
-            installedById,
-            effectiveSelected,
+        ),
+    ];
+
+    final Widget? centeredBody;
+    final List<Widget> listItems;
+    if (_tab == _PluginsTab.installed) {
+      if (data.plugins.isEmpty) {
+        centeredBody = _buildInstalledEmpty(context, catalog);
+        listItems = const [];
+      } else {
+        centeredBody = null;
+        listItems = [
+          for (final plugin in data.plugins)
+            _buildPluginCard(
+              context,
+              plugin,
+              catalogById[plugin.id],
+              selected: effectiveSelected.contains(plugin.id),
+            ),
+        ];
+      }
+    } else if (catalog.entries.isEmpty) {
+      if (!catalog.loading && catalog.sourceErrors.isNotEmpty) {
+        topItems.add(_buildCatalogSourceErrors(context, catalog));
+      }
+      centeredBody = catalog.loading
+          ? LoadingRing.medium
+          : _buildCatalogEmpty(context, catalog);
+      listItems = const [];
+    } else {
+      centeredBody = null;
+      listItems = _buildCatalogList(
+        context,
+        data,
+        catalog,
+        installedById,
+        effectiveSelected,
+      );
+    }
+
+    final list = CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            13,
+            8,
+            13,
+            centeredBody == null ? (_selectMode ? 88 : 13) + bottomInset : 0,
+          ),
+          sliver: SliverList.list(children: [...topItems, ...listItems]),
+        ),
+        if (centeredBody != null)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                16,
+                16,
+                16 + bottomInset,
+              ),
+              child: Center(child: centeredBody),
+            ),
           ),
       ],
     );
@@ -1681,62 +1720,61 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     );
   }
 
-  List<Widget> _buildInstalledList(
+  Widget _buildInstalledEmpty(
     BuildContext context,
-    PluginsState data,
-    Map<String, PluginCatalogEntry> catalogById,
     PluginCatalogState catalog,
-    Set<String> effectiveSelected,
-  ) {
-    if (data.plugins.isEmpty) {
-      return [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 14,
-            children: [
-              EmptyMark(icon: Icons.extension_outlined, label: libL10n.empty),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
-                children: [
-                  FilledButton.icon(
-                    onPressed: _batchBusy
-                        ? null
-                        : () => _switchTab(
-                            context,
-                            _PluginsTab.catalog,
-                            catalog,
-                          ),
-                    icon: const Icon(Icons.storefront_outlined, size: 18),
-                    label: Text(l10n.pluginCatalog),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : () => _installFsba(context),
-                    icon: const Icon(Icons.file_upload_outlined, size: 18),
-                    label: Text(l10n.pluginInstallPackage),
-                  ),
-                ],
-              ),
-            ],
-          ),
+  ) => EmptyMark(
+    icon: Icons.extension_outlined,
+    label: libL10n.empty,
+    action: Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      alignment: WrapAlignment.center,
+      children: [
+        FilledButton.icon(
+          onPressed: _batchBusy
+              ? null
+              : () => _switchTab(context, _PluginsTab.catalog, catalog),
+          icon: const Icon(Icons.storefront_outlined, size: 18),
+          label: Text(l10n.pluginCatalog),
         ),
-      ];
-    }
-    return [
-      for (final plugin in data.plugins) ...[
-        _buildPluginCard(
-          context,
-          plugin,
-          catalogById[plugin.id],
-          selected: effectiveSelected.contains(plugin.id),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : () => _installFsba(context),
+          icon: const Icon(Icons.file_upload_outlined, size: 18),
+          label: Text(l10n.pluginInstallPackage),
         ),
-        const SizedBox(height: 10),
       ],
-    ];
-  }
+    ),
+  );
+
+  Widget _buildCatalogEmpty(
+    BuildContext context,
+    PluginCatalogState catalog,
+  ) => EmptyMark(
+    icon: Icons.storefront_outlined,
+    label: libL10n.empty,
+    action: Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      alignment: WrapAlignment.center,
+      children: [
+        FilledButton.icon(
+          onPressed: catalog.loading || _busy
+              ? null
+              : () => _refreshCatalog(context),
+          icon: const Icon(Icons.refresh, size: 18),
+          label: Text(libL10n.refresh),
+        ),
+        OutlinedButton.icon(
+          onPressed: catalog.loading || _busy
+              ? null
+              : () => _manageCatalogSources(context),
+          icon: const Icon(Icons.link, size: 18),
+          label: Text(l10n.pluginSources),
+        ),
+      ],
+    ),
+  );
 
   Widget _buildCatalogSourceErrors(
     BuildContext context,
@@ -1766,51 +1804,6 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     Map<String, ffi.PluginInfo> installedById,
     Set<String> effectiveSelected,
   ) {
-    if (catalog.entries.isEmpty) {
-      if (catalog.loading) {
-        return const [
-          Padding(
-            padding: EdgeInsets.symmetric(vertical: 48),
-            child: Center(child: LoadingRing.medium),
-          ),
-        ];
-      }
-      return [
-        if (catalog.sourceErrors.isNotEmpty) ...[
-          _buildCatalogSourceErrors(context, catalog),
-          const SizedBox(height: 8),
-        ],
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 44, horizontal: 16),
-          child: EmptyMark(
-            icon: Icons.storefront_outlined,
-            label: libL10n.empty,
-            action: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
-              children: [
-                FilledButton.icon(
-                  onPressed: catalog.loading
-                      ? null
-                      : () => _refreshCatalog(context),
-                  icon: const Icon(Icons.refresh, size: 18),
-                  label: Text(libL10n.refresh),
-                ),
-                OutlinedButton.icon(
-                  onPressed: catalog.loading
-                      ? null
-                      : () => _manageCatalogSources(context),
-                  icon: const Icon(Icons.link, size: 18),
-                  label: Text(l10n.pluginSources),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ];
-    }
-
     return [
       Row(
         mainAxisAlignment: MainAxisAlignment.end,
@@ -1829,12 +1822,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
           ),
         ],
       ),
-      if (catalog.sourceErrors.isNotEmpty) ...[
-        const SizedBox(height: 6),
+      if (catalog.sourceErrors.isNotEmpty)
         _buildCatalogSourceErrors(context, catalog),
-      ],
-      const SizedBox(height: 6),
-      for (final entry in catalog.entries) ...[
+      for (final entry in catalog.entries)
         Builder(
           builder: (ctx) {
             final scheme = Theme.of(ctx).colorScheme;
@@ -1959,8 +1949,6 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                 : interactiveCard;
           },
         ),
-        const SizedBox(height: 8),
-      ],
     ];
   }
 

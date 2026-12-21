@@ -296,12 +296,25 @@ final class SettingsContentHeader extends StatelessWidget {
           ),
         ),
       ),
-      child: Row(
-        children: [
-          if (leading case final leading?) ...[leading, UIs.width7],
-          if (nodes.length < 2)
-            Expanded(
-              child: Text(
+      child: IconTheme.merge(
+        data: const IconThemeData(size: 19),
+        child: Row(
+          children: [
+            if (leading case final leading?) ...[leading, UIs.width7],
+            if (nodes.length < 2)
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              )
+            else ...[
+              Text(
                 title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -310,43 +323,36 @@ final class SettingsContentHeader extends StatelessWidget {
                   fontWeight: FontWeight.w500,
                 ),
               ),
-            )
-          else ...[
-            Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
-            ),
-            UIs.width13,
-            // Scrolled rather than wrapped: a subject with five pages in a
-            // language that spells them long is wider than the pane, and a
-            // header that grew a second line would move the content under it.
-            Expanded(
-              child: EdgeFadeScroll(
-                builder: (context, controller) => SingleChildScrollView(
-                  controller: controller,
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    spacing: 3,
-                    children: [
-                      for (final node in nodes)
-                        _SettingsPill(
-                          label: node.title,
-                          badge: node.badge?.call(),
-                          selected: node.id == selectedId,
-                          onTap: () => onTap(node),
-                        ),
-                    ],
+              UIs.width13,
+              // Scrolled rather than wrapped: a subject with five pages in a
+              // language that spells them long is wider than the pane, and a
+              // header that grew a second line would move the content under it.
+              Expanded(
+                child: EdgeFadeScroll(
+                  builder: (context, controller) => SingleChildScrollView(
+                    controller: controller,
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 3,
+                      children: [
+                        for (final node in nodes)
+                          _SettingsPill(
+                            label: node.title,
+                            badge: node.badge?.call(),
+                            selected: node.id == selectedId,
+                            onTap: () => onTap(node),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
+            if (nodes.length < 2 && actions.isNotEmpty) UIs.width7,
+            ...actions,
           ],
-          if (nodes.length < 2 && actions.isNotEmpty) UIs.width7,
-          ...actions,
-        ],
+        ),
       ),
     );
   }
