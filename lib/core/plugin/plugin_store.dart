@@ -176,7 +176,6 @@ final class PluginStore {
 
   final Directory root;
   final Directory _dir;
-  final Directory _legacyKvDir;
   final int maxStoreBytes;
   final int maxEncodedBytes;
   final int maxCachedSlots;
@@ -188,8 +187,6 @@ final class PluginStore {
   final Map<String, Future<void>> _queues = {};
   final Map<String, Future<void>> _deleting = {};
   final Map<String, Future<void>> _scopeBarriers = {};
-  int _migrationCount = 0;
-  Completer<void>? _migrationIdle;
   int _tmpSeq = 0;
 
   PluginStore(
@@ -203,7 +200,6 @@ final class PluginStore {
     this.onNonSensitiveChanged,
   }) : root = root,
        _dir = Directory('${root.path}/store'),
-       _legacyKvDir = Directory('${root.path}/kv'),
        maxEncodedBytes = maxEncodedBytes ?? maxStoreBytes * 2,
        _now = now ?? DateTime.now;
 
@@ -1244,133 +1240,6 @@ final class PluginStore {
     }
   }
 
-  /// Migrates persisted store data from [fromId] to [toId] (used when renaming
-  /// bundled `lk.*` IDs to `serverbox.*`). When [action] is supplied, the dual
-  /// plugin barrier remains held across copy, [action], and optional retirement
-  /// via [deleteLegacy] so concurrent legacy writes cannot be dropped.
-  ///
-  /// Call [commit] once the canonical install succeeds (before removing legacy
-  /// files) so rollback only deletes newly staged files on pre-install errors.
-  // TODO: remove once legacy `lk.*` bundled plugin migration is retired.
-  Future<void> migratePlugin(
-    String fromId,
-    String toId, {
-    bool overwrite = false,
-    Future<void> Function(
-      Future<void> Function() deleteLegacy,
-      void Function() commit,
-    )? action,
-  }) async {
-    if (!_validPluginId(fromId) || !_validPluginId(toId) || fromId == toId) {
-      if (action != null) {
-        await action(() async {}, () {});
-      }
-      return;
-    }
-    final ids = [fromId, toId]..sort();
-    _migrationCount++;
-    final migrationIdle = _migrationIdle ??= Completer<void>();
-    try {
-      while (_scopeBarriers.isNotEmpty) {
-        await Future.wait([
-          for (final f in _scopeBarriers.values) f.catchError((_) {}),
-        ]);
-      }
-      while (true) {
-        final active = [
-          for (final id in ids)
-            if (_deleting[id] case final f?) f.catchError((_) {}),
-        ];
-        if (active.isEmpty) break;
-        await Future.wait(active);
-      }
-      final barrier = Completer<void>();
-      for (final id in ids) {
-        _deleting[id] = barrier.future;
-      }
-      final fromPrefix = '$fromId/';
-      final toPrefix = '$toId/';
-      final createdFiles = <File>[];
-      var committed = false;
-      void markCommitted() {
-        committed = true;
-      }
-      try {
-        while (true) {
-          final pending = [
-            for (final entry in _queues.entries)
-              if (entry.key == fromId ||
-                  entry.key.startsWith(fromPrefix) ||
-                  entry.key == toId ||
-                  entry.key.startsWith(toPrefix))
-                entry.value.catchError((_) {}),
-          ];
-          if (pending.isEmpty) break;
-          await Future.wait(pending);
-        }
-        _cache.removeWhere(
-          (k, _) =>
-              k == fromId ||
-              k.startsWith(fromPrefix) ||
-              k == toId ||
-              k.startsWith(toPrefix),
-        );
-        await _dir.create(recursive: true);
-        final srcFile = File('${_dir.path}/$fromId.json');
-        final dstFile = File('${_dir.path}/$toId.json');
-        if (await _atomicCopy(srcFile, dstFile, overwrite: overwrite)) {
-          createdFiles.add(dstFile);
-        }
-        final srcDir = Directory('${_dir.path}/$fromId');
-        final dstDir = Directory('${_dir.path}/$toId');
-        if (await srcDir.exists()) {
-          await dstDir.create(recursive: true);
-          await for (final entity in srcDir.list()) {
-            if (entity is! File) continue;
-            final name = entity.uri.pathSegments.last;
-            if (!name.endsWith('.json')) continue;
-            final hash = name.substring(0, name.length - 5);
-            if (!_scopeHashRe.hasMatch(hash)) continue;
-            final target = File('${dstDir.path}/$name');
-            if (await _atomicCopy(entity, target, overwrite: overwrite)) {
-              createdFiles.add(target);
-            }
-          }
-        }
-        if (action != null) {
-          await action(() => _removePluginFilesUnlocked(fromId), markCommitted);
-        } else {
-          committed = true;
-        }
-      } finally {
-        if (!committed && createdFiles.isNotEmpty) {
-          _cache.removeWhere((k, _) => k == toId || k.startsWith(toPrefix));
-          for (final f in createdFiles) {
-            try {
-              if (await f.exists()) await f.delete();
-            } on PathNotFoundException {
-              // Already removed.
-            } catch (_) {
-              // Preserve the original failure.
-            }
-          }
-        }
-        for (final id in ids) {
-          if (identical(_deleting[id], barrier.future)) {
-            unawaited(_deleting.remove(id));
-          }
-        }
-        barrier.complete();
-      }
-    } finally {
-      _migrationCount--;
-      if (_migrationCount == 0 && identical(_migrationIdle, migrationIdle)) {
-        _migrationIdle = null;
-        migrationIdle.complete();
-      }
-    }
-  }
-
   static bool _bytesEqual(Uint8List a, Uint8List b) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
@@ -1379,64 +1248,20 @@ final class PluginStore {
     return true;
   }
 
-  /// Copies [src] to [dst] atomically; returns `true` when [dst] did not
-  /// previously exist (so callers can roll back newly staged files on failure).
-  Future<bool> _atomicCopy(
-    File src,
-    File dst, {
-    bool overwrite = false,
-  }) async {
-    if (!await src.exists()) return false;
-    final existed = await dst.exists();
-    if (!overwrite && existed) return false;
-    final tmp = File('${dst.path}.$pid.${_tmpSeq++}.part');
-    try {
-      await tmp.create(exclusive: true);
-      await _restrictMode(tmp.path);
-      final raf = await tmp.open(mode: FileMode.writeOnly);
-      var writeFailed = false;
-      try {
-        await for (final chunk in src.openRead()) {
-          await raf.writeFrom(chunk);
-        }
-        await raf.flush();
-      } catch (_) {
-        writeFailed = true;
-        rethrow;
-      } finally {
-        try {
-          await raf.close();
-        } catch (_) {
-          if (!writeFailed) rethrow;
-        }
-      }
-      await tmp.rename(dst.path);
-      return !existed;
-    } catch (_) {
-      if (await tmp.exists()) {
-        await tmp.delete();
-      }
-      rethrow;
-    }
-  }
-
   Future<void> _removePluginFilesUnlocked(String pluginId) async {
     final prefix = '$pluginId/';
     _cache.removeWhere((k, _) => k == pluginId || k.startsWith(prefix));
-    for (final root in [_dir, _legacyKvDir]) {
-      // TODO: remove `_legacyKvDir` cleanup after legacy kv/ directories are retired.
-      try {
-        final unscoped = File('${root.path}/$pluginId.json');
-        if (await unscoped.exists()) await unscoped.delete();
-      } on PathNotFoundException {
-        // Concurrent removal already deleted this file.
-      }
-      try {
-        final scopedDir = Directory('${root.path}/$pluginId');
-        if (await scopedDir.exists()) await scopedDir.delete(recursive: true);
-      } on PathNotFoundException {
-        // Concurrent removal already deleted this directory.
-      }
+    try {
+      final unscoped = File('${_dir.path}/$pluginId.json');
+      if (await unscoped.exists()) await unscoped.delete();
+    } on PathNotFoundException {
+      // Concurrent removal already deleted this file.
+    }
+    try {
+      final scopedDir = Directory('${_dir.path}/$pluginId');
+      if (await scopedDir.exists()) await scopedDir.delete(recursive: true);
+    } on PathNotFoundException {
+      // Concurrent removal already deleted this directory.
     }
   }
 
@@ -1555,15 +1380,12 @@ final class PluginStore {
   /// Per-plugin directories holding scoped files.
   Future<List<Directory>> _pluginDirs() async {
     final dirs = <Directory>[];
-    // TODO: remove `_legacyKvDir` after legacy kv/ directories are retired.
-    for (final root in [_dir, _legacyKvDir]) {
-      try {
-        await for (final entity in root.list()) {
-          if (entity is Directory) dirs.add(entity);
-        }
-      } on FileSystemException {
-        // Missing or concurrently removed root.
+    try {
+      await for (final entity in _dir.list()) {
+        if (entity is Directory) dirs.add(entity);
       }
+    } on FileSystemException {
+      // Missing or concurrently removed root.
     }
     return dirs;
   }
@@ -1584,11 +1406,6 @@ final class PluginStore {
   ) async {
     final hashes = scopeHashes.toSet();
     while (true) {
-      final migrating = _migrationIdle?.future;
-      if (migrating != null) {
-        await migrating;
-        continue;
-      }
       final active = hashes.map((h) => _scopeBarriers[h]).nonNulls.firstOrNull;
       if (active == null) break;
       await active.catchError((_) {});

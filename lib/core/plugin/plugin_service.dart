@@ -648,12 +648,6 @@ final class PluginService {
       initialEnabled: initialEnabled,
     );
     await _bundledTracker?.clearDismissed(info.id);
-    // TODO: remove once legacy `lk.*` bundled plugin migration is retired.
-    for (final entry in kLegacyBundledPluginAliases.entries) {
-      if (entry.value == info.id) {
-        await _bundledTracker?.clearDismissed(entry.key);
-      }
-    }
     if (_bundledDefs.any((d) => d.id == info.id)) {
       // Mark manual/dev-server installs so bundled migration logic never
       // silently grants permissions on a non-bundled package.
@@ -688,25 +682,6 @@ final class PluginService {
     final dismissed = await tracker.loadDismissed();
     final existing = await _ffi.list(locale);
     final byId = {for (final p in existing) p.id: p};
-    final legacyByNewId = <String, ffi.PluginInfo>{};
-    // TODO: remove once legacy `lk.*` bundled plugin migration is retired.
-    for (final entry in kLegacyBundledPluginAliases.entries) {
-      final oldId = entry.key;
-      final newId = entry.value;
-      if (dismissed.contains(oldId)) {
-        if (!dismissed.contains(newId)) {
-          dismissed.add(newId);
-          await tracker.markDismissed(newId);
-        }
-        dismissed.remove(oldId);
-        await tracker.clearDismissed(oldId);
-      }
-      final legacy = byId[oldId];
-      if (legacy != null && !legacy.isDev) {
-        legacyByNewId[newId] = legacy;
-      }
-    }
-    _migrateLegacyPluginSettings();
 
     // Pre-filter candidates once before doing any async asset I/O.
     final candidates = <BundledPluginDef>[];
@@ -738,7 +713,6 @@ final class PluginService {
       candidates.add(def);
     }
 
-    final handledLegacyIds = <String>{};
     if (candidates.isNotEmpty) {
       final loadedBytes = await Future.wait([
         for (final def in candidates) _bundledLoader(def.assetPath),
@@ -762,20 +736,16 @@ final class PluginService {
           continue;
         }
         final installedSigner = latestCur?.signer;
-        final legacy = legacyByNewId[def.id];
-        ffi.PluginPreview? bundledPreview;
         String? bundledSigner;
         final needsInspect =
             installedSigner != null ||
-            legacy != null ||
             (latestCur != null &&
                 !latestCur.isDev &&
                 latestCur.signer == null &&
                 latestCur.version == def.version);
         if (needsInspect) {
           try {
-            bundledPreview = await _ffi.inspectFsba(bytes, locale);
-            bundledSigner = bundledPreview.signer;
+            bundledSigner = (await _ffi.inspectFsba(bytes, locale)).signer;
           } catch (_) {
             hadTransientFailure = true;
             continue;
@@ -799,77 +769,16 @@ final class PluginService {
           // and not already in the auto-grant ledger.
           final hasExistingRecord =
               latestCur != null || await _ffi.hasKnownId(def.id);
-          final legacyApproved = legacy?.approvedPermissions.toSet();
-          final legacyDeclared = legacy?.permissions.toSet();
-          final newDeclared = bundledPreview?.permissions.toSet();
-          final legacyWasRevoked =
-              legacy != null && !legacyApproved!.containsAll(legacyDeclared!);
-          final legacyAddsNewPermissions =
-              legacy != null &&
-              newDeclared != null &&
-              !legacyDeclared!.containsAll(newDeclared);
           final shouldAutoApprove =
-              !hasExistingRecord &&
-              !latestAutoGranted.contains(def.id) &&
-              !legacyWasRevoked &&
-              !legacyAddsNewPermissions;
-          final carriedGrants =
-              (legacy != null &&
-                      !shouldAutoApprove &&
-                      !hasExistingRecord &&
-                      !latestAutoGranted.contains(def.id))
-                  ? (legacyApproved!
-                      .intersection(newDeclared ?? legacyDeclared!)
-                      .toList()
-                    ..sort())
-                  : null;
-          Future<void> installAndRetire(
-            Future<void> Function()? deleteLegacyStore,
-            void Function()? commitMigration,
-          ) async {
-            await _ffi.installFsba(
-              bytes,
-              locale,
-              approvePermissions: shouldAutoApprove,
-              preApprovedPermissions:
-                  (carriedGrants != null && carriedGrants.isNotEmpty)
-                      ? carriedGrants
-                      : null,
-              initialEnabled:
-                  (legacy != null && latestCur == null) ? legacy.enabled : null,
-            );
-            // Mark migration committed as soon as the canonical install
-            // succeeds so later legacy-cleanup failures never roll back
-            // migrated canonical store files.
-            commitMigration?.call();
-            if (shouldAutoApprove || legacy != null) {
-              latestAutoGranted.add(def.id);
-              await tracker.markAutoGranted(def.id);
-            }
-            if (legacy != null) {
-              await _ffi.remove(legacy.id);
-              if (deleteLegacyStore != null) {
-                await deleteLegacyStore();
-              } else {
-                await _store?.deletePlugin(legacy.id);
-              }
-              _retireLegacyPluginSettings(legacy.id);
-              handledLegacyIds.add(legacy.id);
-            }
-          }
-          if (legacy != null && _store != null) {
-            // Hold the dual store barrier across copy, install, and retirement;
-            // overwrite staged files only when no canonical record exists yet
-            // so broken installs absent from `list()` keep their store data.
-            await _store!.migratePlugin(
-              legacy.id,
-              def.id,
-              overwrite: !hasExistingRecord,
-              action: (deleteLegacy, commit) =>
-                  installAndRetire(deleteLegacy, commit),
-            );
-          } else {
-            await installAndRetire(null, null);
+              !hasExistingRecord && !latestAutoGranted.contains(def.id);
+          await _ffi.installFsba(
+            bytes,
+            locale,
+            approvePermissions: shouldAutoApprove,
+          );
+          if (shouldAutoApprove) {
+            latestAutoGranted.add(def.id);
+            await tracker.markAutoGranted(def.id);
           }
         } on ffi.PluginBridgeError catch (e) {
           if (e is! ffi.PluginBridgeError_PublisherChanged) {
@@ -882,138 +791,8 @@ final class PluginService {
         }
       }
     }
-
-    // Retire any legacy `lk.*` entries whose canonical `serverbox.*` target was
-    // already installed or dismissed (including targets skipped by the live
-    // signer/dismissal re-check inside the candidate loop).
-    // TODO: remove once legacy `lk.*` bundled plugin migration is retired.
-    for (final entry in legacyByNewId.entries) {
-      final newId = entry.key;
-      final legacy = entry.value;
-      if (handledLegacyIds.contains(legacy.id)) continue;
-      final latestDismissed = await tracker.loadDismissed();
-      final latestInstalled = (await _ffi.list(
-        locale,
-      )).any((p) => p.id == newId);
-      if (!latestInstalled && !latestDismissed.contains(newId)) continue;
-      try {
-        Future<void> retire(
-          Future<void> Function()? deleteLegacyStore,
-          void Function()? commitMigration,
-        ) async {
-          commitMigration?.call();
-          await _ffi.remove(legacy.id);
-          if (deleteLegacyStore != null) {
-            await deleteLegacyStore();
-          } else {
-            await _store?.deletePlugin(legacy.id);
-          }
-          _retireLegacyPluginSettings(legacy.id);
-        }
-        if (latestInstalled && _store != null) {
-          await _store!.migratePlugin(
-            legacy.id,
-            newId,
-            action: (deleteLegacy, commit) => retire(deleteLegacy, commit),
-          );
-        } else {
-          await retire(null, null);
-        }
-      } catch (e) {
-        hadTransientFailure = true;
-        _log.warning('Failed to clean up legacy plugin ${legacy.id}: $e');
-      }
-    }
     if (hadTransientFailure) {
       _bundledSeedFuture = null;
-    }
-  }
-
-  /// Copies legacy `lk.*` keys to canonical `serverbox.*` defaults inside
-  /// `Stores.setting`, retaining legacy keys until retirement succeeds.
-  ///
-  /// TODO: remove once legacy `lk.*` bundled plugin migration is retired.
-  static void _migrateLegacyPluginSettings() {
-    if (!getIt.isRegistered<SettingStore>()) return;
-    try {
-      final placeProp = Stores.setting.pluginCardPlacements;
-      final placements = placeProp.fetch();
-      var placeChanged = false;
-      final nextPlacements = Map<String, String>.from(placements);
-      for (final e in placements.entries) {
-        final target = kLegacyBundledPluginAliases[e.key];
-        if (target == null || nextPlacements.containsKey(target)) continue;
-        nextPlacements[target] = e.value;
-        placeChanged = true;
-      }
-      if (placeChanged) placeProp.put(nextPlacements);
-
-      final usageProp = Stores.setting.pluginUsageCounts;
-      final usage = usageProp.fetch();
-      var usageChanged = false;
-      final nextUsage = Map<String, int>.from(usage);
-      for (final e in usage.entries) {
-        final target = kLegacyBundledPluginAliases[e.key];
-        if (target == null || nextUsage.containsKey(target)) continue;
-        nextUsage[target] = e.value;
-        usageChanged = true;
-      }
-      if (usageChanged) usageProp.put(nextUsage);
-
-      final orderProp = Stores.setting.pluginInstallOrder;
-      final order = orderProp.fetch();
-      var orderChanged = false;
-      final nextOrder = List<String>.from(order);
-      for (final id in order) {
-        final target = kLegacyBundledPluginAliases[id];
-        if (target == null || nextOrder.contains(target)) continue;
-        nextOrder.add(target);
-        orderChanged = true;
-      }
-      if (orderChanged) orderProp.put(nextOrder);
-
-      final allowedProp = Stores.setting.pluginAllowedServers;
-      final allowed = allowedProp.fetch();
-      var allowedChanged = false;
-      final nextAllowed = <String, List<String>>{
-        for (final e in allowed.entries) e.key: List<String>.from(e.value),
-      };
-      // Copy restrictions to canonical `serverbox.*` IDs while retaining legacy
-      // `lk.*` entries until the legacy plugin is actually retired (so dev
-      // mounts and failed migrations never become unrestricted).
-      for (final e in allowed.entries) {
-        final target = kLegacyBundledPluginAliases[e.key];
-        if (target == null || nextAllowed.containsKey(target)) continue;
-        nextAllowed[target] = List<String>.from(e.value);
-        allowedChanged = true;
-      }
-      if (allowedChanged) allowedProp.put(nextAllowed);
-    } catch (e, s) {
-      _log.warning('Failed to migrate legacy plugin settings', e, s);
-    }
-  }
-
-  static void _retireLegacyPluginSettings(String legacyId) {
-    if (!getIt.isRegistered<SettingStore>()) return;
-    final placeProp = Stores.setting.pluginCardPlacements;
-    final placements = placeProp.fetch();
-    if (placements.containsKey(legacyId)) {
-      placeProp.put(Map<String, String>.from(placements)..remove(legacyId));
-    }
-    final usageProp = Stores.setting.pluginUsageCounts;
-    final usage = usageProp.fetch();
-    if (usage.containsKey(legacyId)) {
-      usageProp.put(Map<String, int>.from(usage)..remove(legacyId));
-    }
-    final orderProp = Stores.setting.pluginInstallOrder;
-    final order = orderProp.fetch();
-    if (order.contains(legacyId)) {
-      orderProp.put([for (final id in order) if (id != legacyId) id]);
-    }
-    final allowedProp = Stores.setting.pluginAllowedServers;
-    final allowed = allowedProp.fetch();
-    if (allowed.containsKey(legacyId)) {
-      allowedProp.put(Map<String, List<String>>.from(allowed)..remove(legacyId));
     }
   }
 

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -13,7 +12,7 @@ import 'package:server_box/data/store/stores.dart';
 import '../../helpers/test_db.dart';
 
 void main() {
-  test('PluginStore export/import filters sensitive keys and migrates plugin IDs', () async {
+  test('PluginStore export/import filters sensitive keys', () async {
     final dir = await Directory.systemTemp.createTemp('plugin_backup_test_');
     addTearDown(() => dir.delete(recursive: true));
 
@@ -28,7 +27,6 @@ void main() {
       Uint8List.fromList(utf8.encode('pve')),
       scope: 'srv-1',
     );
-    await store.set('lk.cron', 'jobs', 'draft', Uint8List.fromList(utf8.encode('0 * * * *')));
 
     final exported = await store.exportSnapshot();
     final gpuGlobal =
@@ -49,12 +47,6 @@ void main() {
     expect(
       utf8.decode((await target.get('serverbox.gpu', 'prefs', 'serverLabel', scope: 'srv-1'))!),
       'pve',
-    );
-
-    await store.migratePlugin('lk.cron', 'serverbox.cron');
-    expect(
-      utf8.decode((await store.get('serverbox.cron', 'jobs', 'draft'))!),
-      '0 * * * *',
     );
   });
 
@@ -118,13 +110,13 @@ void main() {
     expect(decoded.plugins['dismissed'], ['serverbox.iperf']);
   });
 
-  test('PluginBackup remaps legacy lk.* aliases with serverbox.* precedence and clears catalog URL', () async {
+  test('PluginBackup restores canonical metadata, clears catalog URL, and guards corrupt shapes', () async {
     await openTestDb();
     addTearDown(closeTestDb);
     final setting = Stores.setting;
 
     setting.pluginCustomCatalogUrl.put('https://custom.example/index.json');
-    final dir = await Directory.systemTemp.createTemp('plugin_backup_alias_');
+    final dir = await Directory.systemTemp.createTemp('plugin_backup_meta_restore_');
     addTearDown(() => dir.delete(recursive: true));
 
     await PluginBackup.restoreSnapshot(
@@ -133,19 +125,12 @@ void main() {
         'updatedAtMs': 500,
         'customCatalogUrl': '',
         'cardPlacements': {
-          'lk.cron': 'hidden',
           'serverbox.cron': 'inline',
-          'lk.gpu': 'card',
+          'serverbox.gpu': 'card',
+          'serverbox.invalid': 'bogus',
         },
-        'dismissed': ['lk.iperf'],
+        'dismissed': ['serverbox.iperf'],
         'store': {
-          'lk.cron': {
-            'global': {
-              'prefs': {
-                'k': {'v': base64Encode(utf8.encode('legacy')), 'u': 1},
-              },
-            },
-          },
           'serverbox.cron': {
             'global': {
               'prefs': {
@@ -153,7 +138,7 @@ void main() {
               },
             },
           },
-          'lk.gpu': {
+          'serverbox.gpu': {
             'global': {
               'prefs': {
                 'unit': {'v': base64Encode(utf8.encode('C')), 'u': 1},
@@ -239,72 +224,6 @@ void main() {
     final hasGlobal = gpu?.containsKey('global') ?? false;
     final hasScoped = gpu?.containsKey('scoped') ?? false;
     expect(hasGlobal && hasScoped, isFalse);
-  });
-
-  test('PluginStore migratePlugin rolls back newly staged files on action failure and serializes concurrent barriers', () async {
-    final dir = await Directory.systemTemp.createTemp('plugin_store_migrate_');
-    addTearDown(() => dir.delete(recursive: true));
-    final store = PluginStore(dir);
-    final payload = Uint8List.fromList(utf8.encode('keep'));
-    await store.set('lk.gpu', 'p', 'k', payload);
-    await store.set('lk.gpu', 'p', 's', payload, scope: 'srv-1');
-
-    await expectLater(
-      store.migratePlugin(
-        'lk.gpu',
-        'serverbox.gpu',
-        overwrite: true,
-        action: (_, _) async => throw StateError('install failed'),
-      ),
-      throwsStateError,
-    );
-    expect(await store.get('serverbox.gpu', 'p', 'k'), isNull);
-    expect(await store.get('serverbox.gpu', 'p', 's', scope: 'srv-1'), isNull);
-    expect(utf8.decode((await store.get('lk.gpu', 'p', 'k'))!), 'keep');
-
-    // Once commit() runs (canonical install succeeded), later cleanup failure
-    // must preserve the migrated destination files for recovery.
-    await expectLater(
-      store.migratePlugin(
-        'lk.gpu',
-        'serverbox.gpu',
-        overwrite: true,
-        action: (_, commit) async {
-          commit();
-          throw StateError('legacy cleanup failed');
-        },
-      ),
-      throwsStateError,
-    );
-    expect(utf8.decode((await store.get('serverbox.gpu', 'p', 'k'))!), 'keep');
-    expect(
-      utf8.decode((await store.get('serverbox.gpu', 'p', 's', scope: 'srv-1'))!),
-      'keep',
-    );
-
-    // Overlapping migratePlugin + deletePlugin must run mutually exclusively.
-    final events = <String>[];
-    final gate = Completer<void>();
-    final m1 = store.migratePlugin(
-      'lk.gpu',
-      'serverbox.gpu',
-      action: (deleteLegacy, commit) async {
-        events.add('m1-start');
-        commit();
-        await gate.future;
-        await deleteLegacy();
-        events.add('m1-end');
-      },
-    );
-    await Future<void>.delayed(Duration.zero);
-    final d1 = store.deletePlugin('lk.gpu').then((_) => events.add('d1'));
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-    expect(events, ['m1-start']);
-    gate.complete();
-    await Future.wait([m1, d1]);
-    expect(events, ['m1-start', 'm1-end', 'd1']);
-    expect(await store.get('lk.gpu', 'p', 'k'), isNull);
-    expect(utf8.decode((await store.get('serverbox.gpu', 'p', 'k'))!), 'keep');
   });
 
   test('PluginStore syncs deletions via tombstones without resurrecting stale values or leaking sensitive keys', () async {

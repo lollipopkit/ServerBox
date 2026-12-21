@@ -1,5 +1,5 @@
 -- Unified host-managed calendar schedules for Wasm plugins (`sbm:app/schedule`).
--- Migrates any existing `storage_maintenance` rows into `lk.storage` and drops
+-- Migrates any existing `storage_maintenance` rows into `serverbox.storage` and drops
 -- the legacy table.
 
 CREATE TABLE IF NOT EXISTS plugin_task_schedule (
@@ -18,7 +18,7 @@ INSERT OR IGNORE INTO plugin_task_schedule (
     app_id, task_id, every, at_time, day, last_run, last_error, updated_at
 )
 SELECT
-    'lk.storage',
+    'serverbox.storage',
     task,
     every,
     at,

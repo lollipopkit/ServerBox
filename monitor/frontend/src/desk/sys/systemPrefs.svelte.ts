@@ -48,8 +48,7 @@ function load(): SystemPrefsValue {
       reduceMotion: raw.reduceMotion === true,
       banners: raw.banners !== false,
       openOnStart: pick(
-        // TODO: remove legacy `lk.process` alias once migrated.
-        raw.openOnStart === 'lk.process' ? 'serverbox.process' : raw.openOnStart,
+        raw.openOnStart,
         ['serverbox.status', 'serverbox.process', 'serverbox.files', 'none'] as const,
         DEFAULTS.openOnStart,
       ),

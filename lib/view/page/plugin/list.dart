@@ -31,9 +31,7 @@ class PluginsPage extends ConsumerStatefulWidget {
 }
 
 class _PluginsPageState extends ConsumerState<PluginsPage> {
-  static const _kCustomCatalogUrlKey = 'plugin_custom_catalog_url';
   static int _catalogWriteSeq = 0;
-  static bool _hasExplicitCatalogWrite = false;
   static Future<void> _catalogWriteChain = Future.value();
 
   _PluginsTab _tab = _PluginsTab.installed;
@@ -50,39 +48,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
 
   static String? _readSavedCatalogUrl() {
     try {
-      String? saved;
-      if (getIt.isRegistered<SettingStore>()) {
-        saved = Stores.setting.pluginCustomCatalogUrl.fetch().trim();
-      }
-      // Skip legacy migration once the user explicitly saved or reset the URL
-      // so reopening the page mid-reset never restores the removed legacy key.
-      // TODO: remove legacy PrefStore fallback once migrated.
-      if (!_hasExplicitCatalogWrite && (saved == null || saved.isEmpty)) {
-        final legacy = PrefStore.shared
-            .get<String>(_kCustomCatalogUrlKey)
-            ?.trim();
-        if (legacy != null && legacy.isNotEmpty) {
-          saved = legacy;
-          if (getIt.isRegistered<SettingStore>()) {
-            final expectedSeq = _catalogWriteSeq;
-            _catalogWriteChain = _catalogWriteChain
-                .then((_) async {
-                  if (_hasExplicitCatalogWrite ||
-                      expectedSeq != _catalogWriteSeq) {
-                    return;
-                  }
-                  await Stores.setting.pluginCustomCatalogUrl.set(legacy);
-                  if (_hasExplicitCatalogWrite ||
-                      expectedSeq != _catalogWriteSeq) {
-                    return;
-                  }
-                  PluginBackup.touchUpdatedAt();
-                  await PrefStore.shared.remove(_kCustomCatalogUrlKey);
-                })
-                .catchError((_) {});
-          }
-        }
-      }
+      final saved = getIt.isRegistered<SettingStore>()
+          ? Stores.setting.pluginCustomCatalogUrl.fetch().trim()
+          : null;
       if (saved == null || saved.isEmpty || saved == Urls.pluginCatalog) {
         return null;
       }
@@ -93,7 +61,6 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
   }
 
   static Future<void> _saveCatalogUrl(String? url) {
-    _hasExplicitCatalogWrite = true;
     final seq = ++_catalogWriteSeq;
     final op = _catalogWriteChain.then((_) async {
       try {
@@ -103,11 +70,8 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
           if (seq != _catalogWriteSeq) return;
           PluginBackup.touchUpdatedAt();
         }
-        // TODO: remove legacy PrefStore cleanup once migrated.
-        await PrefStore.shared.remove(_kCustomCatalogUrlKey);
       } catch (_) {
-        // Ignore when PrefStore is not initialized (e.g. isolated widget tests)
-        // or persistence fails (keep the legacy key intact).
+        // Ignore when persistence fails.
       }
     });
     _catalogWriteChain = op;

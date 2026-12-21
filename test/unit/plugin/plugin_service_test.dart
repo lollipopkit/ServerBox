@@ -1788,120 +1788,14 @@ void main() {
       expect(installed.containsKey('serverbox.firewall'), isFalse);
     });
 
-    test('ensureBundledPlugins cleans up legacy lk.* and avoids auto-granting added permissions', () async {
-      final tmp = await Directory.systemTemp.createTemp('sb_legacy_mig_');
-      addTearDown(() => tmp.delete(recursive: true));
-
-      final tracker = BundledPluginTracker(tmp.path);
-      await tracker.markDismissed('serverbox.iperf');
-
-      const defInstalled = BundledPluginDef(
-        id: 'serverbox.cron',
-        version: '0.2.3',
-        assetPath: 'assets/plugins/serverbox.cron.fsba',
-      );
-      const defDismissed = BundledPluginDef(
-        id: 'serverbox.iperf',
-        version: '0.2.3',
-        assetPath: 'assets/plugins/serverbox.iperf.fsba',
-      );
-      const defAddedPerms = BundledPluginDef(
-        id: 'serverbox.gpu',
-        version: '0.2.2',
-        assetPath: 'assets/plugins/serverbox.gpu.fsba',
-      );
-
-      final installed = <String, ffi.PluginInfo>{
-        'serverbox.cron': _stubPluginInfo(
-          id: 'serverbox.cron',
-          version: '0.2.3',
-          permissions: const ['process'],
-          approvedPermissions: const ['process'],
-        ),
-        'lk.cron': _stubPluginInfo(
-          id: 'lk.cron',
-          version: '0.2.2',
-          permissions: const ['process'],
-          approvedPermissions: const ['process'],
-        ),
-        'lk.iperf': _stubPluginInfo(
-          id: 'lk.iperf',
-          version: '0.2.2',
-          permissions: const ['process'],
-          approvedPermissions: const ['process'],
-        ),
-        'lk.gpu': _stubPluginInfo(
-          id: 'lk.gpu',
-          version: '0.2.1',
-          permissions: const ['status'],
-          approvedPermissions: const ['status'],
-        ),
-      };
-      final removed = <String>[];
-      final installApprovals = <String, bool>{};
-      final installPreGrants = <String, List<String>?>{};
-      final fake = _SeedFfiAdapter(
-        onList: (_) async => installed.values.toList(),
-        onInspectFsba: (bytes, locale) async => const ffi.PluginPreview(
-          id: 'serverbox.gpu',
-          version: '0.2.2',
-          title: 'GPU',
-          glyph: 'memory',
-          tone: 'teal',
-          permissions: ['status', 'process'],
-          execAllow: [],
-          os: ['linux'],
-          hasWebUi: false,
-        ),
-        onRemove: (id) async {
-          removed.add(id);
-          installed.remove(id);
-        },
-        onInstallFsba: (bytes, locale, approvePermissions) async {
-          final id = utf8.decode(bytes);
-          installApprovals[id] = approvePermissions;
-          final info = _stubPluginInfo(
-            id: id,
-            version: '0.2.2',
-            permissions: const ['status', 'process'],
-            approvedPermissions: approvePermissions ? const ['status', 'process'] : const [],
-            pendingPermissions: approvePermissions ? const [] : const ['status', 'process'],
-          );
-          installed[id] = info;
-          return info;
-        },
-        onPreApprovedCaptured: (id, grants) => installPreGrants[id] = grants,
-        onApprovePermissions: (id) async => installed[id]!,
-      );
-
-      final svc = PluginService(
-        ffiAdapter: fake,
-        bundledDefs: const [defInstalled, defDismissed, defAddedPerms],
-        bundledLoader: (path) async {
-          final id = path.split('/').last.replaceAll('.fsba', '');
-          return Uint8List.fromList(utf8.encode(id));
-        },
-      );
-      addTearDown(svc.dispose);
-      await svc.init(rootDir: tmp);
-      await svc.ensureBundledPlugins(locale: 'en');
-
-      expect(removed, containsAll(['lk.cron', 'lk.iperf', 'lk.gpu']));
-      expect(installApprovals['serverbox.gpu'], isFalse);
-      expect(installPreGrants['serverbox.gpu'], ['status']);
-      expect(installed.containsKey('serverbox.iperf'), isFalse);
-      expect(await tracker.loadDismissed(), {'serverbox.iperf'});
-    });
-
-    test('ensureBundledPlugins migrates legacy lk.* pluginAllowedServers with serverbox.* precedence', () async {
+    test('PluginService enforces pluginAllowedServers, tracks non-sensitive store timestamps, and records probe timings', () async {
       await openTestDb();
       addTearDown(closeTestDb);
       Stores.setting.pluginAllowedServers.put({
-        'lk.cron': <String>[],
-        'lk.gpu': ['srv-old'],
+        'serverbox.cron': <String>[],
         'serverbox.gpu': ['srv-new'],
       });
-      final tmp = await Directory.systemTemp.createTemp('sb_legacy_scope_');
+      final tmp = await Directory.systemTemp.createTemp('sb_scope_ts_');
       addTearDown(() => tmp.delete(recursive: true));
       final fake = _SeedFfiAdapter(
         onList: (_) async => const [],
@@ -1923,16 +1817,10 @@ void main() {
       addTearDown(svc.dispose);
       await svc.init(rootDir: tmp);
       await svc.ensureBundledPlugins(locale: 'en');
-      // Legacy keys stay restricted until the legacy plugin is actually retired.
-      expect(Stores.setting.pluginAllowedServers.fetch(), {
-        'lk.cron': <String>[],
-        'lk.gpu': ['srv-old'],
-        'serverbox.cron': <String>[],
-        'serverbox.gpu': ['srv-new'],
-      });
       expect(svc.allowedServersFor('serverbox.cron'), isEmpty);
       expect(svc.isServerAllowed('serverbox.cron', 'srv-1'), isFalse);
-      expect(svc.isServerAllowed('lk.cron', 'srv-1'), isFalse);
+      expect(svc.isServerAllowed('serverbox.gpu', 'srv-new'), isTrue);
+      expect(svc.isServerAllowed('serverbox.gpu', 'srv-other'), isFalse);
 
       // Verify non-sensitive StoreSet bumps pluginStateUpdatedAtMs while sensitive keys do not.
       final container = ProviderContainer();
@@ -1994,83 +1882,11 @@ void main() {
         serverId: 'srv-new',
         targetOs: 'linux',
       );
-      expect(
-        probeFake.lastExcludedPlugins,
-        unorderedEquals(['lk.cron', 'lk.gpu', 'serverbox.cron']),
-      );
+      expect(probeFake.lastExcludedPlugins, ['serverbox.cron']);
       expect(
         probeSvc.diagnostics.callsFor('serverbox.process').single.durationMs,
         7,
       );
-    });
-
-    test('ensureBundledPlugins cleans up legacy lk.* when same-version serverbox.* is skipped by live signer check', () async {
-      await openTestDb();
-      addTearDown(closeTestDb);
-      Stores.setting.pluginAllowedServers.put({'lk.gpu': ['srv-1']});
-      Stores.setting.pluginCardPlacements.put({'lk.gpu': 'hidden'});
-      final tmp = await Directory.systemTemp.createTemp('sb_legacy_same_ver_');
-      addTearDown(() => tmp.delete(recursive: true));
-      final installed = <String, ffi.PluginInfo>{
-        'lk.gpu': _stubPluginInfo(
-          id: 'lk.gpu',
-          version: '0.2.2',
-          permissions: const ['status'],
-          approvedPermissions: const ['status'],
-        ),
-        'serverbox.gpu': _stubPluginInfo(
-          id: 'serverbox.gpu',
-          version: '0.2.2',
-          permissions: const ['status'],
-          approvedPermissions: const ['status'],
-          signer: 'serverbox-2026',
-        ),
-      };
-      final removed = <String>[];
-      final fake = _SeedFfiAdapter(
-        onList: (_) async => installed.values.toList(),
-        onInspectFsba: (_, _) async => const ffi.PluginPreview(
-          id: 'serverbox.gpu',
-          version: '0.2.2',
-          title: 'GPU',
-          glyph: 'memory',
-          tone: 'teal',
-          permissions: ['status'],
-          execAllow: [],
-          os: [],
-          signer: 'serverbox-2026',
-          hasWebUi: false,
-        ),
-        onInstallFsba: (bytes, locale, approvePermissions) async =>
-            throw StateError('should not reinstall same-version signed plugin'),
-        onApprovePermissions: (id) async => throw UnimplementedError(),
-        onRemove: (id) async {
-          removed.add(id);
-          installed.remove(id);
-        },
-      );
-      final svc = PluginService(
-        ffiAdapter: fake,
-        bundledDefs: const [
-          BundledPluginDef(
-            id: 'serverbox.gpu',
-            version: '0.2.2',
-            assetPath: 'assets/plugins/serverbox.gpu.fsba',
-          ),
-        ],
-        bundledLoader: (_) async => Uint8List.fromList([1, 2, 3]),
-      );
-      addTearDown(svc.dispose);
-      await svc.init(rootDir: tmp);
-      await svc.ensureBundledPlugins(locale: 'en');
-
-      expect(removed, ['lk.gpu']);
-      expect(Stores.setting.pluginAllowedServers.fetch(), {
-        'serverbox.gpu': ['srv-1'],
-      });
-      expect(Stores.setting.pluginCardPlacements.fetch(), {
-        'serverbox.gpu': 'hidden',
-      });
     });
 
     test('PluginStore ignores cyclic derived definitions without infinite recursion', () {
@@ -2597,29 +2413,15 @@ final class _SeedFfiAdapter extends _FakeFfiAdapter {
     bool approvePermissions,
   )
   onInstallFsba;
-  final Future<ffi.PluginPreview> Function(List<int> bytes, String locale)?
-  onInspectFsba;
-  final Future<void> Function(String id)? onRemove;
-  final void Function(String id, List<String>? grants)? onPreApprovedCaptured;
   final Future<ffi.PluginInfo> Function(String id) onApprovePermissions;
 
   _SeedFfiAdapter({
     required this.onList,
     this.onHasKnownId,
     this.onHasLiveOrUnresolvedDev,
-    this.onInspectFsba,
-    this.onRemove,
-    this.onPreApprovedCaptured,
     required this.onInstallFsba,
     required this.onApprovePermissions,
   });
-
-  @override
-  Future<ffi.PluginPreview> inspectFsba(List<int> bytes, String locale) =>
-      onInspectFsba?.call(bytes, locale) ?? super.inspectFsba(bytes, locale);
-
-  @override
-  Future<void> remove(String id) => onRemove?.call(id) ?? super.remove(id);
 
   @override
   Future<List<ffi.PluginInfo>> list(String locale) => onList(locale);
@@ -2641,10 +2443,7 @@ final class _SeedFfiAdapter extends _FakeFfiAdapter {
     List<String>? reviewedExecAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
-  }) {
-    onPreApprovedCaptured?.call(utf8.decode(bytes), preApprovedPermissions);
-    return onInstallFsba(bytes, locale, approvePermissions);
-  }
+  }) => onInstallFsba(bytes, locale, approvePermissions);
 
   @override
   Future<ffi.PluginInfo> approvePermissions(

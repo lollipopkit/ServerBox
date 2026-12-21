@@ -181,8 +181,6 @@ async fn handle_serve(matches: &clap::ArgMatches) -> anyhow::Result<()> {
     if let Err(e) = app_state.agent.recover().await {
         tracing::warn!("agent mode: recovering tasks failed: {e:#}");
     }
-    // TODO: remove legacy lk.* notification migration
-    crate::apps::migrate_legacy_lk_notifications(&app_state.db).await;
     // Deployed web apps get their proxies back; a deployment a stop cut
     // short is marked failed.
     crate::stacks::resume(&app_state).await;

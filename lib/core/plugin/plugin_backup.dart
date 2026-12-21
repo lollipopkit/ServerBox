@@ -30,7 +30,6 @@ final class PluginRestoreReport {
 abstract final class PluginBackup {
   static const schemaVersion = 1;
   static const _validPlacements = {'inline', 'card', 'hidden'};
-  static const legacyCatalogUrlKey = 'plugin_custom_catalog_url';
   static PluginService? _attachedService;
 
   static void attachService(PluginService service) {
@@ -183,8 +182,6 @@ abstract final class PluginBackup {
     final dir = target.dir;
     final store = target.store;
     final tracker = BundledPluginTracker(dir.path);
-    // TODO: remove legacy `lk.*` alias remapping once old backups are retired.
-    String canonicalId(String id) => kLegacyBundledPluginAliases[id] ?? id;
 
     final hasSettingStore = getIt.isRegistered<SettingStore>();
     final localAt = hasSettingStore
@@ -200,19 +197,9 @@ abstract final class PluginBackup {
         if (rawUrl is String) {
           final url = normalizeCatalogUrl(rawUrl);
           Stores.setting.pluginCustomCatalogUrl.put(url ?? '');
-          try {
-            await PrefStore.shared.remove(legacyCatalogUrlKey);
-          } catch (_) {
-            // PrefStore may be uninitialized in isolated tests.
-          }
         }
       } else if (force) {
         Stores.setting.pluginCustomCatalogUrl.put('');
-        try {
-          await PrefStore.shared.remove(legacyCatalogUrlKey);
-        } catch (_) {
-          // PrefStore may be uninitialized in isolated tests.
-        }
       }
       if (!raw.containsKey('cardPlacements')) {
         if (force) {
@@ -222,20 +209,11 @@ abstract final class PluginBackup {
         final rawPlacements = raw['cardPlacements'];
         if (rawPlacements is Map) {
           final next = <String, String>{};
-          final legacyEntries = <String, String>{};
           for (final entry in rawPlacements.entries) {
             final k = entry.key?.toString() ?? '';
             final v = entry.value?.toString().trim() ?? '';
             if (k.isEmpty || !_validPlacements.contains(v)) continue;
-            final canonical = canonicalId(k);
-            if (canonical == k) {
-              next[k] = v;
-            } else {
-              legacyEntries[canonical] = v;
-            }
-          }
-          for (final e in legacyEntries.entries) {
-            next.putIfAbsent(e.key, () => e.value);
+            next[k] = v;
           }
           Stores.setting.pluginCardPlacements.put(next);
         }
@@ -251,7 +229,7 @@ abstract final class PluginBackup {
       } else if (rawDismissed is List) {
         final nextDismissed = <String>{
           for (final item in rawDismissed)
-            if (item is String && item.isNotEmpty) canonicalId(item),
+            if (item is String && item.isNotEmpty) item,
         };
         await tracker.replaceDismissed(nextDismissed);
       }
@@ -259,22 +237,11 @@ abstract final class PluginBackup {
 
     final rawStore = raw['store'];
     if (rawStore is Map) {
-      final remapped = <String, Object?>{};
-      final legacyStore = <String, Object?>{};
-      for (final entry in rawStore.entries) {
-        if (entry.key is! String) continue;
-        final k = entry.key as String;
-        final target = canonicalId(k);
-        if (target == k) {
-          remapped[k] = entry.value;
-        } else {
-          legacyStore[target] = entry.value;
-        }
-      }
-      for (final entry in legacyStore.entries) {
-        remapped.putIfAbsent(entry.key, () => entry.value);
-      }
-      await store.importSnapshot(remapped, force: force);
+      final filtered = <String, Object?>{
+        for (final entry in rawStore.entries)
+          if (entry.key is String) entry.key as String: entry.value,
+      };
+      await store.importSnapshot(filtered, force: force);
     }
 
     final missing = <String>[];
@@ -285,10 +252,9 @@ abstract final class PluginBackup {
         final localById = {for (final p in await activeService.list()) p.id: p};
         for (final item in rawInstalled) {
           if (item is! Map) continue;
-          final rawId = item['id'];
+          final id = item['id'];
           final enabled = item['enabled'];
-          if (rawId is! String || rawId.isEmpty) continue;
-          final id = canonicalId(rawId);
+          if (id is! String || id.isEmpty) continue;
           final local = localById[id];
           if (local == null) {
             missing.add(id);

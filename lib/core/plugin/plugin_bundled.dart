@@ -94,24 +94,6 @@ const kBundledPlugins = <BundledPluginDef>[
   ),
 ];
 
-/// Maps retired pre-signing `lk.*` bundled plugin IDs to `serverbox.*`.
-///
-/// TODO: remove after legacy `lk.*` installs have migrated to `serverbox.*`.
-const kLegacyBundledPluginAliases = <String, String>{
-  'lk.cron': 'serverbox.cron',
-  'lk.users': 'serverbox.users',
-  'lk.services': 'serverbox.services',
-  'lk.firewall': 'serverbox.firewall',
-  'lk.storage': 'serverbox.storage',
-  'lk.sensors': 'serverbox.sensors',
-  'lk.gpu': 'serverbox.gpu',
-  'lk.battery': 'serverbox.battery',
-  'lk.shares': 'serverbox.shares',
-  'lk.iperf': 'serverbox.iperf',
-  'lk.process': 'serverbox.process',
-  'lk.benchmark': 'serverbox.benchmark',
-};
-
 /// Asset loader hook overridable in unit tests.
 typedef BundledAssetLoader = Future<Uint8List?> Function(String assetPath);
 
