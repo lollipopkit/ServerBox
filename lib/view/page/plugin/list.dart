@@ -249,7 +249,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
             return CardX(
               child: ListTile(
                 dense: true,
-                leading: PluginGlyphBadge(glyph: p.glyph, tone: p.tone),
+                leading: PluginGlyphBadge.fromInfo(p),
                 title: Text(p.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(
                   p.id,
@@ -338,7 +338,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                   return CardX(
                     child: ListTile(
                       dense: true,
-                      leading: PluginGlyphBadge(glyph: e.glyph, tone: e.tone),
+                      leading: PluginGlyphBadge.fromCatalog(e),
                       title: Row(
                         spacing: 5,
                         children: [
@@ -482,6 +482,10 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
               execAllow: preview.execAllow,
               glyph: preview.glyph,
               tone: preview.tone,
+              iconBytes: preview.iconBytes,
+              iconMime: preview.iconMime,
+              iconUrl: entry.iconUrl,
+              iconSha256: entry.iconSha256,
               signer: preview.signer,
             );
             if (!ok || !mounted) {
@@ -547,6 +551,8 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       execAllow: preview.execAllow,
       glyph: preview.glyph,
       tone: preview.tone,
+      iconBytes: preview.iconBytes,
+      iconMime: preview.iconMime,
       signer: preview.signer,
     );
     if (!confirmed || !context.mounted) return;
@@ -636,6 +642,8 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         execAllow: preview.execAllow,
         glyph: preview.glyph,
         tone: preview.tone,
+        iconBytes: preview.iconBytes,
+        iconMime: preview.iconMime,
         signer: preview.signer,
       );
       if (!confirmed || !context.mounted) return;
@@ -859,6 +867,8 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         execAllow: plugin.execAllow,
         glyph: plugin.glyph,
         tone: plugin.tone,
+        pluginGeneration: plugin.generation,
+        iconPath: plugin.icon,
         signer: plugin.signer,
         isBuiltIn: isBuiltIn,
       );
@@ -1862,10 +1872,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                 child: Semantics(
                   checked: _selectMode && actionable ? isSelected : null,
                   child: ListTile(
-                  leading: PluginGlyphBadge(
-                    glyph: entry.glyph,
-                    tone: entry.tone,
-                  ),
+                  leading: PluginGlyphBadge.fromCatalog(entry),
                   title: Row(
                     spacing: 6,
                     children: [
@@ -1988,10 +1995,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
               Semantics(
                 checked: _selectMode ? isSelected : null,
                 child: ListTile(
-                leading: PluginGlyphBadge(
-                  glyph: plugin.glyph,
-                  tone: plugin.tone,
-                ),
+                leading: PluginGlyphBadge.fromInfo(plugin),
                 title: Row(
                   spacing: 6,
                   children: [

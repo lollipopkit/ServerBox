@@ -125,6 +125,7 @@ bool _pluginInfoListEquals(List<ffi.PluginInfo> a, List<ffi.PluginInfo> b) {
         x.title != y.title ||
         x.glyph != y.glyph ||
         x.tone != y.tone ||
+        x.icon != y.icon ||
         x.generation != y.generation ||
         x.enabled != y.enabled ||
         x.isDev != y.isDev ||
@@ -173,6 +174,7 @@ int _pluginInfoListHash(List<ffi.PluginInfo> list) => Object.hashAll(
       p.title,
       p.glyph,
       p.tone,
+      p.icon,
       p.generation,
       p.enabled,
       p.isDev,

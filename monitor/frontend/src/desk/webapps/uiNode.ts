@@ -5,6 +5,8 @@ export const MAX_STORE_KEYS = 64
 
 export type UiTone = 'neutral' | 'primary' | 'success' | 'warning' | 'danger' | 'info'
 
+export type UiImageFit = 'contain' | 'cover' | 'fill' | 'scaleDown'
+
 export interface UiOption {
   value: string
   label: string
@@ -110,6 +112,7 @@ export type UiNode =
       title: string
       subtitle?: string | null
       leadingIcon?: string | null
+      leadingImage?: string | null
       trailingText?: string | null
       actionId?: string | null
       action?: UiActionSpec | null
@@ -292,6 +295,16 @@ export type UiNode =
       metricPrefix?: string | null
       maxValue?: number | null
       columns?: number | null
+    }
+  | {
+      type: 'image'
+      src?: string | null
+      srcKey?: string | null
+      alt?: string | null
+      width?: number | null
+      height?: number | null
+      fit?: UiImageFit | null
+      radius?: number | null
     }
   | { type: 'divider' }
   | { type: 'hidden' }
@@ -590,4 +603,237 @@ export function badgeToneOf(tone: UiTone | null | undefined): 'neutral' | 'accen
     default:
       return 'neutral'
   }
+}
+
+const MAX_UI_DATA_URI_BYTES = 192 * 1024
+export const MAX_PLUGIN_ASSET_BYTES = 512 * 1024
+const MAX_UI_URL_BYTES = 2048
+const ALLOWED_ASSET_PATH_RE = /^[A-Za-z0-9._/-]{1,200}$/
+const ALLOWED_IMAGE_EXT_RE = /\.(png|webp|jpe?g|gif|svg)$/i
+const ALLOWED_DATA_URI_RE = /^data:image\/(png|webp|jpeg|gif|svg\+xml);base64,([A-Za-z0-9+/=]+)$/
+const ALLOWED_SVG_TAGS = new Set([
+  'svg', 'g', 'defs', 'symbol', 'use', 'title', 'desc', 'metadata',
+  'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
+  'text', 'tspan', 'textpath',
+  'lineargradient', 'radialgradient', 'stop', 'pattern', 'clippath', 'mask',
+  'marker', 'filter',
+  'feblend', 'fecolormatrix', 'fecomponenttransfer', 'fecomposite',
+  'feconvolvematrix', 'fediffuselighting', 'fedisplacementmap', 'fedistantlight',
+  'fedropshadow', 'feflood', 'fefunca', 'fefuncb', 'fefuncg', 'fefuncr',
+  'fegaussianblur', 'femerge', 'femergenode', 'femorphology', 'feoffset',
+  'fepointlight', 'fespecularlighting', 'fespotlight', 'fetile', 'feturbulence',
+])
+const DISALLOWED_SVG_ATTRS = new Set(['src', 'action', 'formaction', 'data', 'ping'])
+const MAX_SVG_NODES = 4096
+
+function hasOnlyFragmentCssUrls(val: string): boolean {
+  const lower = val.toLowerCase()
+  let idx = 0
+  while (true) {
+    const pos = lower.indexOf('url(', idx)
+    if (pos === -1) return true
+    const end = lower.indexOf(')', pos + 4)
+    if (end === -1) return false
+    const inner = lower.slice(pos + 4, end).trim().replace(/^['"]|['"]$/g, '').trim()
+    if (!inner.startsWith('#')) return false
+    idx = end + 1
+  }
+}
+
+export function isSafeSvgText(svgText: string): boolean {
+  if (!svgText || svgText.includes('\0')) return false
+  const trimmed = svgText.replace(/^\uFEFF/, '').trim()
+  const lowerRaw = trimmed.toLowerCase()
+  if (lowerRaw.includes('<!doctype') || lowerRaw.includes('<!entity')) return false
+  let doc: Document
+  try {
+    doc = new DOMParser().parseFromString(trimmed, 'image/svg+xml')
+  } catch {
+    return false
+  }
+  if (doc.doctype !== null) return false
+  const root = doc.documentElement
+  if (!root || root.localName.toLowerCase() !== 'svg') return false
+  if (doc.getElementsByTagName('parsererror').length > 0) return false
+
+  let count = 0
+  const stack: Node[] = [doc]
+  while (stack.length > 0) {
+    const node = stack.pop()!
+    if (++count > MAX_SVG_NODES) return false
+    if (node.nodeType === Node.PROCESSING_INSTRUCTION_NODE) return false
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as Element
+      const localTag = el.localName.toLowerCase()
+      if (localTag === 'parsererror' || !ALLOWED_SVG_TAGS.has(localTag)) return false
+      for (const attr of Array.from(el.attributes)) {
+        const attrLocal = attr.localName.toLowerCase()
+        if (attrLocal.startsWith('on') || DISALLOWED_SVG_ATTRS.has(attrLocal)) return false
+        const val = attr.value
+        const compact = val.replace(/[\x00-\x20\x7f]+/g, '').toLowerCase()
+        if (
+          compact.includes('javascript:') ||
+          compact.includes('vbscript:') ||
+          compact.includes('data:')
+        ) {
+          return false
+        }
+        if (attrLocal === 'href') {
+          const t = val.trim()
+          if (t.length > 0 && !t.startsWith('#')) return false
+        }
+        if (attrLocal === 'style') {
+          if (val.includes('\\') || compact.includes('@import') || compact.includes('expression(')) {
+            return false
+          }
+          if (!hasOnlyFragmentCssUrls(val)) return false
+        } else if (val.includes('\\') && compact.includes('(')) {
+          return false
+        } else if (compact.includes('url(') && !hasOnlyFragmentCssUrls(val)) {
+          return false
+        }
+      }
+    }
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      stack.push(child)
+    }
+  }
+  return true
+}
+
+export function validateImageBytesForMime(
+  mime: string,
+  bytes: Uint8Array,
+  maxBytes: number,
+): boolean {
+  if (bytes.length === 0 || bytes.length > maxBytes) return false
+  switch (mime) {
+    case 'image/png':
+      return (
+        bytes.length >= 8 &&
+        bytes[0] === 0x89 &&
+        bytes[1] === 0x50 &&
+        bytes[2] === 0x4e &&
+        bytes[3] === 0x47 &&
+        bytes[4] === 0x0d &&
+        bytes[5] === 0x0a &&
+        bytes[6] === 0x1a &&
+        bytes[7] === 0x0a
+      )
+    case 'image/webp':
+      return (
+        bytes.length >= 12 &&
+        bytes[0] === 0x52 &&
+        bytes[1] === 0x49 &&
+        bytes[2] === 0x46 &&
+        bytes[3] === 0x46 &&
+        bytes[8] === 0x57 &&
+        bytes[9] === 0x45 &&
+        bytes[10] === 0x42 &&
+        bytes[11] === 0x50
+      )
+    case 'image/jpeg':
+      return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+    case 'image/gif':
+      return (
+        bytes.length >= 6 &&
+        bytes[0] === 0x47 &&
+        bytes[1] === 0x49 &&
+        bytes[2] === 0x46 &&
+        bytes[3] === 0x38 &&
+        (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+        bytes[5] === 0x61
+      )
+    case 'image/svg+xml':
+      try {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+        return isSafeSvgText(text)
+      } catch {
+        return false
+      }
+    default:
+      return false
+  }
+}
+
+export function sniffSafeImageMime(
+  bytes: Uint8Array,
+  maxBytes: number = MAX_PLUGIN_ASSET_BYTES,
+): string | null {
+  for (const mime of ['image/png', 'image/webp', 'image/jpeg', 'image/gif', 'image/svg+xml']) {
+    if (validateImageBytesForMime(mime, bytes, maxBytes)) return mime
+  }
+  return null
+}
+
+function decodeBase64ToBytes(b64: string): Uint8Array | null {
+  try {
+    const bin = atob(b64)
+    const out = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+    return out
+  } catch {
+    return null
+  }
+}
+
+export function encodeBytesToBase64(bytes: Uint8Array): string {
+  const chunks: string[] = []
+  const chunkSize = 0x8000
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)))
+  }
+  return btoa(chunks.join(''))
+}
+
+export type ResolvedUiImageSrc =
+  | { kind: 'asset'; relPath: string }
+  | { kind: 'direct'; url: string }
+
+/// Validates a declarative UI image source (`asset://`, `data:image/*;base64,`,
+/// or `https://` gated on `allowNetwork`). Returns `null` for any invalid,
+/// unsafe, or unpermitted source.
+export function resolveSafeImageSrc(
+  raw: string | null | undefined,
+  allowNetwork: boolean,
+): ResolvedUiImageSrc | null {
+  if (typeof raw !== 'string' || raw.length === 0) return null
+  if (/[\x00-\x1f\x7f]/.test(raw)) return null
+  if (raw.startsWith('asset://')) {
+    const stripped = raw.slice('asset://'.length).replace(/^\.\//, '')
+    if (
+      !stripped.startsWith('assets/') ||
+      !ALLOWED_ASSET_PATH_RE.test(stripped) ||
+      !ALLOWED_IMAGE_EXT_RE.test(stripped)
+    ) {
+      return null
+    }
+    if (stripped.startsWith('/') || stripped.includes('\\')) return null
+    const segs = stripped.split('/')
+    if (segs.some((s) => !s || s === '.' || s === '..' || s.startsWith('.'))) return null
+    return { kind: 'asset', relPath: stripped }
+  }
+  if (raw.startsWith('data:')) {
+    if (raw.length > MAX_UI_DATA_URI_BYTES) return null
+    const m = ALLOWED_DATA_URI_RE.exec(raw)
+    if (!m) return null
+    const bytes = decodeBase64ToBytes(m[2])
+    if (!bytes) return null
+    const mime = `image/${m[1]}`
+    if (!validateImageBytesForMime(mime, bytes, MAX_UI_DATA_URI_BYTES)) return null
+    return { kind: 'direct', url: raw }
+  }
+  if (raw.startsWith('https://')) {
+    if (!allowNetwork || raw.length > MAX_UI_URL_BYTES || /\s/.test(raw)) return null
+    try {
+      const parsed = new URL(raw)
+      if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) {
+        return null
+      }
+      return { kind: 'direct', url: parsed.toString() }
+    } catch {
+      return null
+    }
+  }
+  return null
 }

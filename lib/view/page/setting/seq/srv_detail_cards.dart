@@ -128,11 +128,7 @@ class ServerDetailCardsPage extends ConsumerWidget {
         ],
         child: ListTile(
           contentPadding: const EdgeInsets.only(left: 17, right: 13),
-          leading: PluginGlyphBadge(
-            glyph: plugin.glyph,
-            tone: plugin.tone,
-            size: 26,
-          ),
+          leading: PluginGlyphBadge.fromInfo(plugin, size: 26),
           title: Text(plugin.title),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,

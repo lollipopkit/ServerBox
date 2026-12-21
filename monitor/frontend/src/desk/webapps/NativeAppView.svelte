@@ -33,6 +33,35 @@
   let error = $state<string | null>(null)
   let seq = 0
   let destroyed = false
+  const assetUrlCache = new Map<string, Promise<string | null>>()
+  const ownedObjectUrls = new Set<string>()
+
+  let allowNetwork = $derived(app(win.appId)?.permissions?.includes('network') ?? false)
+
+  function resolvePluginAsset(relPath: string): Promise<string | null> {
+    const cached = assetUrlCache.get(relPath)
+    if (cached) return cached
+    const promise = deskApi
+      .appAssetUrl(desk.entry, win.appId, relPath)
+      .then((url) => {
+        if (!url) {
+          assetUrlCache.delete(relPath)
+          return null
+        }
+        if (destroyed) {
+          if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+          return null
+        }
+        if (url.startsWith('blob:')) ownedObjectUrls.add(url)
+        return url
+      })
+      .catch(() => {
+        assetUrlCache.delete(relPath)
+        return null
+      })
+    assetUrlCache.set(relPath, promise)
+    return promise
+  }
   let activeJob = $state<{
     title: string
     lines: string[]
@@ -367,6 +396,11 @@
     destroyed = true
     stopJobPoll()
     clearSudoPrompt()
+    for (const url of ownedObjectUrls) {
+      URL.revokeObjectURL(url)
+    }
+    ownedObjectUrls.clear()
+    assetUrlCache.clear()
   })
 </script>
 
@@ -386,7 +420,14 @@
   {/if}
 
   {#if spec}
-    <ReactivePluginView bind:this={reactiveView} {spec} onaction={handleReactiveAction} onrunjob={handleRunJob} />
+    <ReactivePluginView
+      bind:this={reactiveView}
+      {spec}
+      {allowNetwork}
+      resolveAsset={resolvePluginAsset}
+      onaction={handleReactiveAction}
+      onrunjob={handleRunJob}
+    />
   {/if}
 
   {#if activeJob}

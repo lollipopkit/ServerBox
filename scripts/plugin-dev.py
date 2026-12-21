@@ -42,6 +42,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -1051,6 +1052,102 @@ def _check_wasm_no_host_paths(
         raise RuntimeError(f"host path leaked into {plugin_id} backend.wasm: {sorted(set(hits))}")
 
 
+_ALLOWED_SVG_TAGS = frozenset({
+    "svg", "g", "defs", "symbol", "use", "title", "desc", "metadata",
+    "path", "rect", "circle", "ellipse", "line", "polyline", "polygon",
+    "text", "tspan", "textpath",
+    "lineargradient", "radialgradient", "stop", "pattern", "clippath", "mask",
+    "marker", "filter",
+    "feblend", "fecolormatrix", "fecomponenttransfer", "fecomposite",
+    "feconvolvematrix", "fediffuselighting", "fedisplacementmap", "fedistantlight",
+    "fedropshadow", "feflood", "fefunca", "fefuncb", "fefuncg", "fefuncr",
+    "fegaussianblur", "femerge", "femergenode", "femorphology", "feoffset",
+    "fepointlight", "fespecularlighting", "fespotlight", "fetile", "feturbulence",
+})
+_DISALLOWED_SVG_ATTRS = frozenset({"src", "action", "formaction", "data", "ping"})
+
+
+def _svg_local_name(tag: str) -> str:
+    if "}" in tag:
+        tag = tag.rsplit("}", 1)[1]
+    if ":" in tag:
+        tag = tag.rsplit(":", 1)[1]
+    return tag.lower()
+
+
+def _has_only_fragment_css_urls(val: str) -> bool:
+    lower = val.lower()
+    idx = 0
+    while True:
+        pos = lower.find("url(", idx)
+        if pos == -1:
+            return True
+        end = lower.find(")", pos + 4)
+        if end == -1:
+            return False
+        inner = lower[pos + 4 : end].strip().strip("'\"").strip()
+        if not inner.startswith("#"):
+            return False
+        idx = end + 1
+
+
+def _validate_icon_bytes(plugin_id: str, norm_icon: str, ext: str, data: bytes) -> None:
+    if ext == ".png":
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise RuntimeError(f"{plugin_id}: `{norm_icon}` has invalid PNG header")
+    elif ext == ".webp":
+        if len(data) < 12 or not data.startswith(b"RIFF") or data[8:12] != b"WEBP":
+            raise RuntimeError(f"{plugin_id}: `{norm_icon}` has invalid WebP header")
+    elif ext in (".jpg", ".jpeg"):
+        if len(data) < 3 or not data.startswith(b"\xff\xd8\xff"):
+            raise RuntimeError(f"{plugin_id}: `{norm_icon}` has invalid JPEG header")
+    elif ext == ".gif":
+        if not (data.startswith(b"GIF87a") or data.startswith(b"GIF89a")):
+            raise RuntimeError(f"{plugin_id}: `{norm_icon}` has invalid GIF header")
+    elif ext == ".svg":
+        if b"\x00" in data:
+            raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains NUL byte")
+        try:
+            text = data.decode("utf-8").lstrip("\ufeff").strip()
+        except UnicodeDecodeError as e:
+            raise RuntimeError(f"{plugin_id}: `{norm_icon}` is not valid UTF-8: {e}") from e
+        lower_raw = text.lower()
+        if "<!doctype" in lower_raw or "<!entity" in lower_raw or "<?xml-stylesheet" in lower_raw:
+            raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains disallowed DTD/PI")
+        if re.search(r"<\?(?!xml[\s?])", lower_raw):
+            raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains disallowed processing instruction")
+        try:
+            root = ET.fromstring(text)
+        except ET.ParseError as e:
+            raise RuntimeError(f"{plugin_id}: `{norm_icon}` invalid SVG XML: {e}") from e
+        if _svg_local_name(root.tag) != "svg":
+            raise RuntimeError(f"{plugin_id}: `{norm_icon}` root element must be <svg>")
+        count = 0
+        for el in root.iter():
+            count += 1
+            if count > 4096:
+                raise RuntimeError(f"{plugin_id}: `{norm_icon}` exceeds max SVG node count")
+            tag = _svg_local_name(el.tag)
+            if tag not in _ALLOWED_SVG_TAGS:
+                raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains disallowed SVG element <{tag}>")
+            for k, v in el.attrib.items():
+                name = _svg_local_name(k)
+                if name.startswith("on") or name in _DISALLOWED_SVG_ATTRS:
+                    raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains disallowed SVG attribute `{name}`")
+                compact = re.sub(r"[\x00-\x20\x7f]+", "", v).lower()
+                if "javascript:" in compact or "vbscript:" in compact or "data:" in compact:
+                    raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains forbidden URI scheme")
+                if name == "href" and v.strip() and not v.strip().startswith("#"):
+                    raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains external href")
+                if name == "style":
+                    if "\\" in v or "@import" in compact or "expression(" in compact or not _has_only_fragment_css_urls(v):
+                        raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains disallowed CSS in style")
+                elif "\\" in v and "(" in compact:
+                    raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains escaped CSS function")
+                elif "url(" in compact and not _has_only_fragment_css_urls(v):
+                    raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains external CSS url()")
+
+
 def _collect_package_files(
     plugin_dir: Path,
     *,
@@ -1099,6 +1196,27 @@ def _collect_package_files(
                 files[arc] = file.read_bytes()
     elif ui_dir is not None:
         raise RuntimeError(f"missing built ui directory: {resolved_ui}")
+    assets_dir = root / "assets"
+    if assets_dir.is_symlink():
+        raise RuntimeError(f"refused symlinked assets/ directory: {assets_dir}")
+    if assets_dir.is_dir():
+        assets_root = assets_dir.resolve()
+        if not assets_root.is_relative_to(root):
+            raise RuntimeError(f"assets directory escapes plugin root: {assets_dir}")
+        for file in sorted(assets_root.rglob("*")):
+            if file.is_symlink():
+                raise RuntimeError(f"refused symlink in assets/: {file}")
+            if file.is_file():
+                _safe_regular_file(file, assets_root)
+                rel_parts = file.relative_to(assets_root).parts
+                if any(part.startswith(".") for part in rel_parts):
+                    continue
+                arc = "assets/" + file.relative_to(assets_root).as_posix()
+                if not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", arc) or any(
+                    seg in ("", ".", "..") or seg.startswith(".") for seg in arc.split("/")
+                ):
+                    raise RuntimeError(f"unsafe asset entry path `{arc}` in {assets_dir}")
+                files[arc] = file.read_bytes()
     return files
 
 
@@ -1920,6 +2038,46 @@ jobs:
                     "title": manifest.get("title", plugin_id),
                     "permissions": manifest.get("permissions", []),
                 }
+                icon_rel = manifest.get("icon")
+                if isinstance(icon_rel, str) and icon_rel.strip():
+                    norm_icon = icon_rel.strip().removeprefix("./")
+                    if (
+                        not norm_icon.startswith("assets/")
+                        or not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", norm_icon)
+                        or any(
+                            seg in ("", ".", "..") or seg.startswith(".")
+                            for seg in norm_icon.split("/")
+                        )
+                    ):
+                        raise RuntimeError(
+                            f"{plugin_id}: manifest icon `{norm_icon}` must be a safe path under assets/"
+                        )
+                    icon_bytes = pkg_files.get(norm_icon)
+                    if icon_bytes is None:
+                        raise RuntimeError(
+                            f"{plugin_id}: manifest icon `{norm_icon}` missing from package"
+                        )
+                    if len(icon_bytes) == 0 or len(icon_bytes) > 128 * 1024:
+                        raise RuntimeError(
+                            f"{plugin_id}: manifest icon `{norm_icon}` must be 1..131072 bytes"
+                        )
+                    icon_ext = Path(norm_icon).suffix.lower()
+                    if icon_ext not in (".png", ".webp", ".jpg", ".jpeg", ".gif", ".svg"):
+                        raise RuntimeError(
+                            f"{plugin_id}: unsupported manifest icon extension `{icon_ext}`"
+                        )
+                    _validate_icon_bytes(plugin_id, norm_icon, icon_ext, icon_bytes)
+                    icons_dir = out_dir / "icons"
+                    icons_dir.mkdir(parents=True, exist_ok=True)
+                    icon_name = f"{plugin_id}-{version}{icon_ext}"
+                    icon_out = icons_dir / icon_name
+                    icon_out.write_bytes(icon_bytes)
+                    expected_outputs.add(icon_out.resolve())
+                    icon_sha = hashlib.sha256(icon_bytes).hexdigest()
+                    icon_rel_url = f"icons/{icon_name}"
+                    checksum_pairs.append((icon_rel_url, icon_sha))
+                    entry["iconUrl"] = icon_rel_url
+                    entry["iconSha256"] = icon_sha
                 if "hosts" in manifest:
                     entry["hosts"] = manifest["hosts"]
                 if "description" in manifest:
@@ -1936,6 +2094,12 @@ jobs:
                 if stale.resolve() not in expected_outputs:
                     stale.unlink()
                     print(f"removed stale {stale}")
+            icons_dir = out_dir / "icons"
+            if icons_dir.is_dir():
+                for stale_icon in sorted(icons_dir.iterdir()):
+                    if stale_icon.is_file() and stale_icon.resolve() not in expected_outputs:
+                        stale_icon.unlink()
+                        print(f"removed stale {stale_icon}")
         if not is_store and args.emit_listings is not None:
             args.emit_listings.parent.mkdir(parents=True, exist_ok=True)
             args.emit_listings.write_text(

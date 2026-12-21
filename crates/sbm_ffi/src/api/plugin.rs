@@ -27,7 +27,8 @@ use sbm_app_runtime::runtime::{
 };
 use sbm_app_runtime::ui::{
     parse_ui_action_result, parse_ui_action_result_str, parse_ui_spec, parse_ui_spec_str,
-    parse_ui_tree, parse_ui_tree_str, validate_spec_metric_permissions,
+    parse_ui_tree, parse_ui_tree_str, validate_spec_image_permissions,
+    validate_spec_metric_permissions, validate_tree_image_permissions,
     validate_tree_metric_permissions,
 };
 use tokio::sync::{broadcast, watch, Mutex};
@@ -210,6 +211,9 @@ pub struct PluginPreview {
     pub description: Option<String>,
     pub glyph: String,
     pub tone: String,
+    pub icon: Option<String>,
+    pub icon_bytes: Option<Vec<u8>>,
+    pub icon_mime: Option<String>,
     pub permissions: Vec<String>,
     pub exec_allow: Vec<String>,
     pub os: Vec<String>,
@@ -227,6 +231,9 @@ impl From<PackagePreview> for PluginPreview {
             description: p.description,
             glyph: p.glyph,
             tone: p.tone,
+            icon: p.icon,
+            icon_bytes: p.icon_bytes,
+            icon_mime: p.icon_mime,
             permissions: p.permissions,
             exec_allow: p.exec_allow,
             os: p.os,
@@ -294,6 +301,7 @@ pub struct PluginInfo {
     pub description: Option<String>,
     pub glyph: String,
     pub tone: String,
+    pub icon: Option<String>,
     pub permissions: Vec<String>,
     pub exec_allow: Vec<String>,
     pub os: Vec<String>,
@@ -324,6 +332,7 @@ impl From<PluginSnapshot> for PluginInfo {
             description: s.description,
             glyph: s.glyph,
             tone: s.tone,
+            icon: s.icon,
             permissions: s.permissions,
             exec_allow: s.exec_allow,
             os: s.os,
@@ -1049,6 +1058,7 @@ async fn invoke_inner(
         })?;
     if req.kind == PluginExportKind::Ui {
         let has_status = mgr.has_approved_permission(&req.plugin_id, "status");
+        let has_network = mgr.has_approved_permission(&req.plugin_id, "network");
         let canonical = match req.method.as_str() {
             "spec" => {
                 let spec = match &val {
@@ -1058,6 +1068,8 @@ async fn invoke_inner(
                 .map_err(|detail| PluginBridgeError::InvalidUiTree { detail })?;
                 validate_spec_metric_permissions(&spec, &req.plugin_id, has_status)
                     .map_err(|_| PluginBridgeError::PermissionDenied { permission: "status".into() })?;
+                validate_spec_image_permissions(&spec, has_network)
+                    .map_err(|_| PluginBridgeError::PermissionDenied { permission: "network".into() })?;
                 serde_json::to_string(&spec)
                     .map_err(|e| PluginBridgeError::InvalidUiTree { detail: e.to_string() })?
             }
@@ -1078,6 +1090,8 @@ async fn invoke_inner(
                 .map_err(|detail| PluginBridgeError::InvalidUiTree { detail })?;
                 validate_tree_metric_permissions(&tree, &req.plugin_id, has_status)
                     .map_err(|_| PluginBridgeError::PermissionDenied { permission: "status".into() })?;
+                validate_tree_image_permissions(&tree, has_network)
+                    .map_err(|_| PluginBridgeError::PermissionDenied { permission: "network".into() })?;
                 serde_json::to_string(&tree)
                     .map_err(|e| PluginBridgeError::InvalidUiTree { detail: e.to_string() })?
             }
@@ -1798,6 +1812,27 @@ pub async fn plugin_probes_remove_target(target_id: String) {
     if let Ok(mgr) = get_manager().await {
         mgr.remove_probe_target(&target_id);
     }
+}
+
+/// Validated image asset read from a plugin's packaged `.fsba` or dev dir.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginAsset {
+    pub bytes: Vec<u8>,
+    pub mime: String,
+}
+
+/// Reads a bounded, validated image asset (`asset://...` or `manifest.icon`)
+/// from an installed `.fsba` package or mounted dev directory.
+pub async fn plugin_read_asset(
+    plugin_id: String,
+    path: String,
+) -> Result<PluginAsset, PluginBridgeError> {
+    let mgr = get_manager().await?;
+    let (bytes, mime) = tokio::task::spawn_blocking(move || mgr.read_asset(&plugin_id, &path))
+        .await
+        .map_err(|e| PluginBridgeError::Io { detail: e.to_string() })?
+        .map_err(PluginBridgeError::from)?;
+    Ok(PluginAsset { bytes, mime })
 }
 
 /// Validates a declarative native UI JSON tree against `sbm_app_runtime::ui`

@@ -257,6 +257,7 @@ pub async fn ui(
         record(&req, &state, format!("app {} ui.{} as root", id.as_str(), body.function)).await;
     }
     let has_status = ctx.has_status_access();
+    let has_network = ctx.has_network_access();
     match backend.invoke(Kind::Ui, &body.function, &body.args, ctx).await {
         Ok(value) => match body.function.as_str() {
             "spec" => {
@@ -270,6 +271,12 @@ pub async fn ui(
                             &spec,
                             &id,
                             has_status,
+                        ) {
+                            return Ok(refusal(403, "permissionDenied", msg));
+                        }
+                        if let Err(msg) = sbm_app_runtime::ui::validate_spec_image_permissions(
+                            &spec,
+                            has_network,
                         ) {
                             return Ok(refusal(403, "permissionDenied", msg));
                         }
@@ -302,6 +309,12 @@ pub async fn ui(
                             &node,
                             &id,
                             has_status,
+                        ) {
+                            return Ok(refusal(403, "permissionDenied", msg));
+                        }
+                        if let Err(msg) = sbm_app_runtime::ui::validate_tree_image_permissions(
+                            &node,
+                            has_network,
                         ) {
                             return Ok(refusal(403, "permissionDenied", msg));
                         }

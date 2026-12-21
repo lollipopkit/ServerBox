@@ -7,6 +7,8 @@ import {
   getOwn,
   interpolateTemplate,
   isSafeKey,
+  isSafeSvgText,
+  resolveSafeImageSrc,
   safeRatio,
   toneColor,
   type UiActionResult,
@@ -82,7 +84,7 @@ describe('shared UiNode golden JSON contract', () => {
       'badge', 'text', 'markdown', 'logView', 'progress', 'button', 'input', 'switch',
       'table', 'tabs', 'select', 'chipGroup', 'searchBar', 'sort', 'dataTable', 'cond',
       'sectionHeader', 'banner', 'expand', 'itemList', 'sparkline', 'timeSeriesChart',
-      'heatGrid', 'divider', 'hidden', 'empty',
+      'heatGrid', 'image', 'divider', 'hidden', 'empty',
     ]) {
       expect(nodeTypes.has(t), `missing node type: ${t}`).toBe(true)
     }
@@ -140,5 +142,60 @@ describe('shared UiNode golden JSON contract', () => {
     const clean = createNullRecord<number>()
     expect(Object.getPrototypeOf(clean)).toBeNull()
     expect(getOwn(clean, 'toString')).toBeUndefined()
+  })
+
+  it('validates UI image URIs, network permission gating, and SVG safety', () => {
+    expect(resolveSafeImageSrc('asset://assets/icon.png', false)).toEqual({
+      kind: 'asset',
+      relPath: 'assets/icon.png',
+    })
+    expect(resolveSafeImageSrc('asset://../escape.png', true)).toBeNull()
+    expect(resolveSafeImageSrc('asset://icon.png', true)).toBeNull()
+    expect(resolveSafeImageSrc('asset://assets/payload.wasm', true)).toBeNull()
+
+    expect(resolveSafeImageSrc('https://cdn.example.com/a.png', false)).toBeNull()
+    expect(resolveSafeImageSrc('https://cdn.example.com/a.png', true)).toEqual({
+      kind: 'direct',
+      url: 'https://cdn.example.com/a.png',
+    })
+    expect(resolveSafeImageSrc('http://cdn.example.com/a.png', true)).toBeNull()
+    expect(resolveSafeImageSrc('https://user:pass@cdn.example.com/a.png', true)).toBeNull()
+    expect(resolveSafeImageSrc('javascript:alert(1)', true)).toBeNull()
+
+    const safeSvg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>'
+    const safeSvgUri = `data:image/svg+xml;base64,${btoa(safeSvg)}`
+    expect(resolveSafeImageSrc(safeSvgUri, false)).toEqual({
+      kind: 'direct',
+      url: safeSvgUri,
+    })
+
+    const xssSvgUri = `data:image/svg+xml;base64,${btoa('<svg onload="alert(1)"><script>x()</script></svg>')}`
+    expect(resolveSafeImageSrc(xssSvgUri, true)).toBeNull()
+    expect(isSafeSvgText('<svg><image href="https://evil.test/x.png"/></svg>')).toBe(false)
+    expect(
+      isSafeSvgText(
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:s="http://www.w3.org/2000/svg"><s:script>alert(1)</s:script></svg>',
+      ),
+    ).toBe(false)
+    expect(
+      isSafeSvgText(
+        '<?xml-stylesheet type="text/css" href="https://evil.test/x.css"?><svg xmlns="http://www.w3.org/2000/svg"/>',
+      ),
+    ).toBe(false)
+    expect(
+      isSafeSvgText('<!--<svg--><html xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></html>'),
+    ).toBe(false)
+    expect(
+      isSafeSvgText('<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:&#x75;rl(https://evil.test/x)}</style></svg>'),
+    ).toBe(false)
+    expect(
+      isSafeSvgText('<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:\\75rl(https://evil.test/x)"/></svg>'),
+    ).toBe(false)
+    expect(
+      isSafeSvgText('<svg xmlns="http://www.w3.org/2000/svg"><rect fill="\\75rl(https://evil.test/x)"/></svg>'),
+    ).toBe(false)
+    // Invalid raster magic bytes in data:image/png must be rejected.
+    expect(resolveSafeImageSrc(`data:image/png;base64,${btoa('not-a-png')}`, true)).toBeNull()
+    expect(isSafeSvgText('<svg><defs><g id="a"/></defs><use href="#a"/></svg>')).toBe(true)
   })
 })

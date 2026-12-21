@@ -10,6 +10,7 @@ import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/data/provider/plugin/plugin_store.dart';
 import 'package:server_box/view/page/server/card/style.dart' show MiniProgressBar;
 import 'package:server_box/view/widget/plugin_charts.dart';
+import 'package:server_box/view/widget/plugin_image.dart';
 import 'package:server_box/view/widget/plugin_ui.dart';
 import 'package:server_box/view/widget/progress_line.dart';
 import 'package:server_box/view/widget/search_pill.dart';
@@ -100,6 +101,9 @@ class PluginReactiveView extends ConsumerStatefulWidget {
   final String sessionId;
   final PluginUiSpec spec;
   final String? serverId;
+  final String? pluginId;
+  final BigInt? pluginGeneration;
+  final bool allowNetwork;
   final PluginRemoteActionExecutor onRemoteAction;
   final PluginRunJobExecutor? onRunJob;
   final PluginReactiveController? controller;
@@ -118,6 +122,9 @@ class PluginReactiveView extends ConsumerStatefulWidget {
     required this.sessionId,
     required this.spec,
     this.serverId,
+    this.pluginId,
+    this.pluginGeneration,
+    this.allowNetwork = false,
     required this.onRemoteAction,
     this.onRunJob,
     this.controller,
@@ -613,6 +620,9 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
             return SingleChildScrollView(
               child: _PluginTargetScope(
                 serverId: widget.serverId,
+                pluginId: widget.pluginId,
+                pluginGeneration: widget.pluginGeneration,
+                allowNetwork: widget.allowNetwork,
                 child: _ReactiveNode(
                   sessionId: sid,
                   node: sheet.body,
@@ -665,6 +675,9 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
             appBar: CustomAppBar(title: Text(title)),
             body: _PluginTargetScope(
               serverId: widget.serverId,
+              pluginId: widget.pluginId,
+              pluginGeneration: widget.pluginGeneration,
+              allowNetwork: widget.allowNetwork,
               child: _buildCenteredSliverScrollView(
                 padding: const EdgeInsets.fromLTRB(13, 12, 13, 24),
                 buildSliver: (bottomSpacing) => _ReactiveSliverNode(
@@ -714,6 +727,9 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
             );
       return _PluginTargetScope(
         serverId: widget.serverId,
+        pluginId: widget.pluginId,
+        pluginGeneration: widget.pluginGeneration,
+        allowNetwork: widget.allowNetwork,
         child: AnimatedSwitcher(
           duration: fadeDuration,
           layoutBuilder: (currentChild, previousChildren) => Stack(
@@ -748,6 +764,9 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
       );
       return _PluginTargetScope(
         serverId: widget.serverId,
+        pluginId: widget.pluginId,
+        pluginGeneration: widget.pluginGeneration,
+        allowNetwork: widget.allowNetwork,
         child: widget.onRefresh == null
             ? scrollView
             : RefreshIndicator(
@@ -790,6 +809,9 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
     // Avoid AnimatedSwitcher (Opacity saveLayer) over the whole CustomScrollView.
     return _PluginTargetScope(
       serverId: widget.serverId,
+      pluginId: widget.pluginId,
+      pluginGeneration: widget.pluginGeneration,
+      allowNetwork: widget.allowNetwork,
       child: body,
     );
   }
@@ -1020,16 +1042,29 @@ final class _BoundSliverSequence extends ConsumerWidget {
 
 final class _PluginTargetScope extends InheritedWidget {
   final String? serverId;
+  final String? pluginId;
+  final BigInt? pluginGeneration;
+  final bool allowNetwork;
 
-  const _PluginTargetScope({required this.serverId, required super.child});
+  const _PluginTargetScope({
+    required this.serverId,
+    this.pluginId,
+    this.pluginGeneration,
+    this.allowNetwork = false,
+    required super.child,
+  });
 
-  static String? maybeOf(BuildContext context) => context
-      .dependOnInheritedWidgetOfExactType<_PluginTargetScope>()
-      ?.serverId;
+  static _PluginTargetScope? scopeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_PluginTargetScope>();
+
+  static String? maybeOf(BuildContext context) => scopeOf(context)?.serverId;
 
   @override
   bool updateShouldNotify(_PluginTargetScope oldWidget) =>
-      serverId != oldWidget.serverId;
+      serverId != oldWidget.serverId ||
+      pluginId != oldWidget.pluginId ||
+      pluginGeneration != oldWidget.pluginGeneration ||
+      allowNetwork != oldWidget.allowNetwork;
 }
 
 /// Signals that descendant form controls (`Input`, `InputDropdown`) already sit
@@ -1236,15 +1271,38 @@ final class _ReactiveNode extends StatelessWidget {
       :final title,
       :final subtitle,
       :final leadingIcon,
+      :final leadingImage,
       :final trailingText,
       :final actionId,
       :final action,
     ) =>
-      ListTile(
-        leading: leadingIcon != null
-            ? Icon(resolvePluginUiIcon(leadingIcon))
-            : null,
-        title: Text(title),
+      () {
+        final scope = _PluginTargetScope.scopeOf(context);
+        final allowNetwork = scope?.allowNetwork ?? false;
+        final hasValidLeadingImage =
+            leadingImage != null &&
+            parsePluginUiImageSrc(leadingImage, allowNetwork: allowNetwork) !=
+                null;
+        return ListTile(
+          leading: hasValidLeadingImage
+              ? PluginImageWidget(
+                  src: leadingImage,
+                  pluginId: scope?.pluginId,
+                  pluginGeneration: scope?.pluginGeneration,
+                  allowNetwork: allowNetwork,
+                  alt: title,
+                  width: 28,
+                  height: 28,
+                  fit: BoxFit.cover,
+                  radius: 6,
+                  fallback: leadingIcon != null
+                      ? Icon(resolvePluginUiIcon(leadingIcon))
+                      : null,
+                )
+              : leadingIcon != null
+              ? Icon(resolvePluginUiIcon(leadingIcon))
+              : null,
+          title: Text(title),
         subtitle: subtitle != null ? Text(subtitle) : null,
         trailing: trailingText != null
             ? Text(trailingText, style: UIs.text12Grey)
@@ -1258,7 +1316,8 @@ final class _ReactiveNode extends StatelessWidget {
                       dispatch(PluginUiActionRemote(action: actionId)),
                     )
                   : null),
-      ),
+      );
+      }(),
     final PluginUiKvRow n => _BoundKvRow(sessionId: sessionId, node: n),
     final PluginUiStat n => _BoundStat(sessionId: sessionId, node: n),
     final PluginUiBadge n => _BoundBadge(sessionId: sessionId, node: n),
@@ -1387,6 +1446,10 @@ final class _ReactiveNode extends StatelessWidget {
       node: n,
     ),
     final PluginUiHeatGrid n => _BoundHeatGrid(
+      sessionId: sessionId,
+      node: n,
+    ),
+    final PluginUiImage n => _BoundImage(
       sessionId: sessionId,
       node: n,
     ),
@@ -3424,6 +3487,33 @@ final class _BoundItemList extends ConsumerWidget {
           fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
+    );
+  }
+}
+
+final class _BoundImage extends ConsumerWidget {
+  final String sessionId;
+  final PluginUiImage node;
+
+  const _BoundImage({required this.sessionId, required this.node});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scope = _PluginTargetScope.scopeOf(context);
+    final raw = node.srcKey != null
+        ? ref.watch(pluginValueProvider((sessionId, node.srcKey!))).value
+        : null;
+    final src = raw is String && raw.isNotEmpty ? raw : node.src;
+    return PluginImageWidget(
+      src: src,
+      pluginId: scope?.pluginId,
+      pluginGeneration: scope?.pluginGeneration,
+      allowNetwork: scope?.allowNetwork ?? false,
+      alt: node.alt,
+      width: node.width,
+      height: node.height,
+      fit: resolvePluginImageFit(node.fit),
+      radius: node.radius,
     );
   }
 }

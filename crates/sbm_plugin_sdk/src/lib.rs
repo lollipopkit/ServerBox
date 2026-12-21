@@ -79,6 +79,17 @@ pub enum UiTone {
     Info,
 }
 
+/// Content scaling mode for [`UiNode::Image`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UiImageFit {
+    #[default]
+    Contain,
+    Cover,
+    Fill,
+    ScaleDown,
+}
+
 /// Native confirmation prompt displayed by the host before executing a remote action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -480,6 +491,8 @@ pub enum UiNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         leading_icon: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        leading_image: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         trailing_text: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         action_id: Option<String>,
@@ -797,6 +810,24 @@ pub enum UiNode {
         max_value: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         columns: Option<u8>,
+    },
+    /// Custom image rendered from a packaged `asset://...` path, bounded inline
+    /// `data:image/...;base64,...` URI, or (with `network` permission) `https://` URL.
+    Image {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        src: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        src_key: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        alt: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        height: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fit: Option<UiImageFit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        radius: Option<f32>,
     },
     Divider,
     /// Renders nothing; when returned from `ui.card`, hides the entire card
@@ -1128,6 +1159,30 @@ impl UiNode {
             value: String::new(),
             value_key: Some(value_key.into()),
             monospace,
+        }
+    }
+
+    pub fn image(src: impl Into<String>) -> Self {
+        Self::Image {
+            src: Some(src.into()),
+            src_key: None,
+            alt: None,
+            width: None,
+            height: None,
+            fit: None,
+            radius: None,
+        }
+    }
+
+    pub fn image_bound(src_key: impl Into<String>) -> Self {
+        Self::Image {
+            src: None,
+            src_key: Some(src_key.into()),
+            alt: None,
+            width: None,
+            height: None,
+            fit: None,
+            radius: None,
         }
     }
 

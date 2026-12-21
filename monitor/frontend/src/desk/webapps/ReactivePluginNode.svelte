@@ -14,6 +14,7 @@
   import StatTile from '../lk/StatTile.svelte'
   import Switch from '../lk/Switch.svelte'
   import PluginChartNode from './PluginChartNode.svelte'
+  import PluginImage from './PluginImage.svelte'
   import ReactivePluginNode from './ReactivePluginNode.svelte'
   import {
     badgeToneOf,
@@ -35,11 +36,22 @@
     store: Record<string, unknown>
     computed: Record<string, unknown>
     userBusy?: boolean
+    allowNetwork?: boolean
+    resolveAsset?: (relPath: string) => Promise<string | null>
     onset: (key: string, value: unknown) => void
     ondispatch: (action: UiActionSpec, row?: Record<string, unknown>) => void | Promise<void>
   }
 
-  let { node, store, computed, userBusy = false, onset, ondispatch }: Props = $props()
+  let {
+    node,
+    store,
+    computed,
+    userBusy = false,
+    allowNetwork = false,
+    resolveAsset,
+    onset,
+    ondispatch,
+  }: Props = $props()
   let switchRev = $state<Record<string, number>>({})
 
   function readVal(key: string | null | undefined): unknown {
@@ -121,7 +133,7 @@
 {#if node.type === 'column'}
   <div class="r-col" style:gap="{node.spacing ?? 10}px">
     {#each node.children ?? [] as child, i (`${child.type}:${i}`)}
-      <ReactivePluginNode node={child} {store} {computed} {userBusy} {onset} {ondispatch} />
+      <ReactivePluginNode node={child} {store} {computed} {userBusy} {allowNetwork} {resolveAsset} {onset} {ondispatch} />
     {/each}
   </div>
 {:else if node.type === 'row'}
@@ -132,7 +144,7 @@
   >
     {#each node.children ?? [] as child, i (`${child.type}:${i}`)}
       <div class:r-grow={child.type === 'stat' || child.type === 'input' || child.type === 'searchBar' || child.type === 'select' || child.type === 'progress' || child.type === 'sparkline'}>
-        <ReactivePluginNode node={child} {store} {computed} {userBusy} {onset} {ondispatch} />
+        <ReactivePluginNode node={child} {store} {computed} {userBusy} {allowNetwork} {resolveAsset} {onset} {ondispatch} />
       </div>
     {/each}
   </div>
@@ -143,7 +155,7 @@
     style:gap="{node.spacing ?? 8}px"
   >
     {#each node.children ?? [] as child, i (`${child.type}:${i}`)}
-      <ReactivePluginNode node={child} {store} {computed} {userBusy} {onset} {ondispatch} />
+      <ReactivePluginNode node={child} {store} {computed} {userBusy} {allowNetwork} {resolveAsset} {onset} {ondispatch} />
     {/each}
   </div>
 {:else if node.type === 'card'}
@@ -152,14 +164,14 @@
       {#if node.title}<h3 class="r-card-title">{node.title}</h3>{/if}
       {#if node.subtitle}<p class="r-muted">{node.subtitle}</p>{/if}
       {#each node.children ?? [] as child, i (`${child.type}:${i}`)}
-        <ReactivePluginNode node={child} {store} {computed} {userBusy} {onset} {ondispatch} />
+        <ReactivePluginNode node={child} {store} {computed} {userBusy} {allowNetwork} {resolveAsset} {onset} {ondispatch} />
       {/each}
     </div>
   </Card>
 {:else if node.type === 'settingsGroup'}
   <Group title={node.title ?? undefined}>
     {#each node.children ?? [] as child, i (`${child.type}:${i}`)}
-      <ReactivePluginNode node={child} {store} {computed} {userBusy} {onset} {ondispatch} />
+      <ReactivePluginNode node={child} {store} {computed} {userBusy} {allowNetwork} {resolveAsset} {onset} {ondispatch} />
     {/each}
   </Group>
 {:else if node.type === 'listTile'}
@@ -173,7 +185,25 @@
     onclick={tapAction ? () => { if (!tapDisabled) ondispatch(tapAction) } : undefined}
   >
     {#snippet leading()}
-      {#if node.leadingIcon}<Icon name={node.leadingIcon} size={16} />{/if}
+      {#if node.leadingImage}
+        <PluginImage
+          src={node.leadingImage}
+          alt={node.title}
+          width={24}
+          height={24}
+          fit="cover"
+          radius={6}
+          compact
+          {allowNetwork}
+          {resolveAsset}
+        >
+          {#snippet fallback()}
+            {#if node.leadingIcon}<Icon name={node.leadingIcon} size={16} />{/if}
+          {/snippet}
+        </PluginImage>
+      {:else if node.leadingIcon}
+        <Icon name={node.leadingIcon} size={16} />
+      {/if}
     {/snippet}
   </Row>
 {:else if node.type === 'kvRow'}
@@ -458,7 +488,7 @@
   {#if branch.length > 0}
     <div class="r-col" style:gap="10px">
       {#each branch as child, i (`${child.type}:${i}`)}
-        <ReactivePluginNode node={child} {store} {computed} {userBusy} {onset} {ondispatch} />
+        <ReactivePluginNode node={child} {store} {computed} {userBusy} {allowNetwork} {resolveAsset} {onset} {ondispatch} />
       {/each}
     </div>
   {/if}
@@ -515,7 +545,7 @@
       </summary>
       <div class="r-expand-body">
         {#each node.children ?? [] as child, i (`${child.type}:${i}`)}
-          <ReactivePluginNode node={child} {store} {computed} {userBusy} {onset} {ondispatch} />
+          <ReactivePluginNode node={child} {store} {computed} {userBusy} {allowNetwork} {resolveAsset} {onset} {ondispatch} />
         {/each}
       </div>
     </details>
@@ -615,6 +645,19 @@
   />
 {:else if node.type === 'heatGrid'}
   <PluginChartNode {node} storeCells={readHeatCells(node.cellsKey)} />
+{:else if node.type === 'image'}
+  {@const rawImgVal = node.srcKey ? readVal(node.srcKey) : undefined}
+  {@const imgSrc = typeof rawImgVal === 'string' && rawImgVal.length > 0 ? rawImgVal : (node.src ?? '')}
+  <PluginImage
+    src={imgSrc}
+    alt={node.alt ?? ''}
+    width={node.width}
+    height={node.height}
+    fit={node.fit}
+    radius={node.radius}
+    {allowNetwork}
+    {resolveAsset}
+  />
 {:else if node.type === 'divider'}
   <hr class="r-div" />
 {:else if node.type === 'hidden'}

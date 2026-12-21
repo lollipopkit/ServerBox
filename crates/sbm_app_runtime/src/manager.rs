@@ -16,10 +16,11 @@ use wasmtime::Engine;
 
 use crate::engine::{atomic_write_unique, remove_cached_component, shared_engine};
 use crate::hooks::{HookEvent, HookKind};
+use crate::image::{MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES};
 use crate::metrics::MetricStore;
 use crate::package::{
     LoadedPackage, MAX_PACKAGE_BYTES, Manifest, PackageError, load_dev_dir, load_fsba, read_bounded,
-    read_file_bounded,
+    read_dev_dir_image_asset, read_file_bounded, read_fsba_image_asset,
 };
 use crate::probes::{
     ProbeDef, ProbePlan, ProbeResult, ProbeScheduler, RegisteredPluginProbes, validate_probe_defs,
@@ -123,7 +124,7 @@ pub enum PluginSource {
     DevDir { dir: PathBuf },
 }
 
-const CACHED_META_SCHEMA_VERSION: u32 = 2;
+const CACHED_META_SCHEMA_VERSION: u32 = 3;
 const CACHED_META_RUNTIME_ABI: &str = concat!(env!("CARGO_PKG_VERSION"), ":wit-app-0.1.0");
 const HOOK_RETRY_BASE_BACKOFF: Duration = Duration::from_secs(30);
 const HOOK_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(300);
@@ -221,6 +222,9 @@ pub struct PackagePreview {
     pub description: Option<String>,
     pub glyph: String,
     pub tone: String,
+    pub icon: Option<String>,
+    pub icon_bytes: Option<Vec<u8>>,
+    pub icon_mime: Option<String>,
     pub permissions: Vec<String>,
     /// Allowlisted executables declared for `exec-argv` (`manifest.execAllow`).
     pub exec_allow: Vec<String>,
@@ -240,6 +244,8 @@ pub struct PluginSnapshot {
     pub description: Option<String>,
     pub glyph: String,
     pub tone: String,
+    /// Optional packaged icon path declared by `manifest.icon`.
+    pub icon: Option<String>,
     /// Permissions declared by the current manifest.
     pub permissions: Vec<String>,
     /// Allowlisted executables declared for `exec-argv` (`manifest.execAllow`).
@@ -545,6 +551,7 @@ impl LivePlugin {
             description: self.manifest.description_for(locale),
             glyph: self.manifest.glyph.clone(),
             tone: self.manifest.tone.clone(),
+            icon: self.manifest.icon.clone(),
             permissions: self.manifest.permissions.clone(),
             exec_allow: self.manifest.exec_allow.clone(),
             os: self.manifest.os.clone(),
@@ -584,6 +591,10 @@ struct RegistryState {
     /// interface predates the current host). Preserved across subsequent
     /// registry writes until explicitly removed or replaced.
     unresolved: BTreeMap<String, UnresolvedRecord>,
+    /// Highest generation previously assigned to a removed plugin ID during
+    /// this session so uninstall + reinstall never reuses an earlier generation
+    /// (preventing stale asset/icon cache hits in UI hosts).
+    last_generations: BTreeMap<String, u64>,
     next_reg_id: u64,
 }
 
@@ -592,6 +603,7 @@ impl RegistryState {
         Self {
             plugins: BTreeMap::new(),
             unresolved: BTreeMap::new(),
+            last_generations: BTreeMap::new(),
             next_reg_id: 1,
         }
     }
@@ -1115,6 +1127,41 @@ impl PluginManager {
         Ok(())
     }
 
+    /// Reads and validates a packaged image asset (`asset://...` or
+    /// `manifest.icon`) from an installed `.fsba` archive or mounted dev dir.
+    pub fn read_asset(&self, id: &str, rel_path: &str) -> Result<(Vec<u8>, String), ManagerError> {
+        let (source, expected_signer, is_manifest_icon) = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let p = st
+                .plugins
+                .get(id)
+                .ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+            let is_icon = p
+                .manifest
+                .icon
+                .as_deref()
+                .is_some_and(|icon| icon.strip_prefix("./").unwrap_or(icon) == rel_path.strip_prefix("./").unwrap_or(rel_path));
+            (p.source.clone(), p.signer.clone(), is_icon)
+        };
+        let cap = if is_manifest_icon {
+            MAX_PLUGIN_ICON_BYTES
+        } else {
+            MAX_PLUGIN_ASSET_BYTES
+        };
+        match source {
+            PluginSource::Installed { file } => {
+                let archive = read_bounded(&file, MAX_PACKAGE_BYTES, true)?;
+                Ok(read_fsba_image_asset(
+                    &archive,
+                    rel_path,
+                    expected_signer.as_deref(),
+                    cap,
+                )?)
+            }
+            PluginSource::DevDir { dir } => Ok(read_dev_dir_image_asset(&dir, rel_path, cap)?),
+        }
+    }
+
     /// Installs or atomically upgrades a plugin from `.fsba` bytes.
     ///
     /// Pass [approve_permissions] = `true` only after the user explicitly
@@ -1486,16 +1533,17 @@ impl PluginManager {
             check_expected_state(&st, &id, expected_state)?;
             let prev = st.plugins.get(&id);
             Self::check_publisher_replacement(&st, &id, &pkg.signer)?;
+            let prior_gen = st.last_generations.get(&id).copied().unwrap_or(0);
             let (generation, enabled, prev_approved, prev_exec_allow) = match prev {
                 Some(p) => (
-                    p.generation + 1,
+                    p.generation.max(prior_gen) + 1,
                     p.enabled,
                     p.approved_permissions.clone(),
                     Some(p.manifest.exec_allow.as_slice()),
                 ),
                 None => match st.unresolved.get(&id) {
                     Some(u) => (
-                        1,
+                        prior_gen + 1,
                         u.record.enabled,
                         if u.signer_verified {
                             u.record.approved_permissions.clone()
@@ -1511,7 +1559,7 @@ impl PluginManager {
                         ),
                     ),
                     None => (
-                        1,
+                        prior_gen + 1,
                         initial_enabled.unwrap_or(true),
                         pre_approved_permissions
                             .map(|grants| grants.to_vec())
@@ -1951,6 +1999,9 @@ impl PluginManager {
                 .plugins
                 .remove(id)
                 .ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+            let prev_max = st.last_generations.get(id).copied().unwrap_or(0);
+            st.last_generations
+                .insert(id.to_string(), prev_max.max(removed.generation));
             let evict = if st.plugins.values().any(|p| p.wasm_digest == removed.wasm_digest)
                 || st.unresolved.values().any(|u| {
                     u.record.cached_meta.as_ref().map(|m| m.wasm_digest.as_str())
@@ -2541,7 +2592,7 @@ impl PluginManager {
         let (stop_tx, mut stop_rx) = watch::channel(false);
         let mgr = Arc::clone(self);
         tokio::spawn(async move {
-            let mut last_mtimes: BTreeMap<String, (Option<SystemTime>, Option<SystemTime>)> = BTreeMap::new();
+            let mut last_mtimes: BTreeMap<String, [Option<SystemTime>; 3]> = BTreeMap::new();
             let mut ticker = tokio::time::interval(interval);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
@@ -2553,12 +2604,14 @@ impl PluginManager {
                     }
                     _ = ticker.tick() => {}
                 }
-                let dirs: Vec<(String, PathBuf)> = {
+                let dirs: Vec<(String, PathBuf, Option<String>)> = {
                     let st = mgr.state.lock().unwrap_or_else(|e| e.into_inner());
                     st.plugins
                         .values()
                         .filter_map(|p| match &p.source {
-                            PluginSource::DevDir { dir } => Some((p.manifest.id(), dir.clone())),
+                            PluginSource::DevDir { dir } => {
+                                Some((p.manifest.id(), dir.clone(), p.manifest.icon.clone()))
+                            }
                             PluginSource::Installed { .. } => None,
                         })
                         .collect()
@@ -2576,23 +2629,37 @@ impl PluginManager {
                     }
                     continue;
                 }
-                let live_ids: BTreeSet<String> = dirs.iter().map(|(id, _)| id.clone()).collect();
+                let live_ids: BTreeSet<String> = dirs.iter().map(|(id, _, _)| id.clone()).collect();
                 last_mtimes.retain(|id, _| live_ids.contains(id));
 
                 let snapshot_prev = last_mtimes.clone();
                 let mgr_bg = Arc::clone(&mgr);
                 let updated = tokio::task::spawn_blocking(move || {
                     let mut next = snapshot_prev;
-                    for (id, dir) in dirs {
-                        let pair = (
-                            std::fs::metadata(dir.join("manifest.json")).and_then(|m| m.modified()).ok(),
-                            std::fs::metadata(dir.join("backend.wasm")).and_then(|m| m.modified()).ok(),
-                        );
+                    for (id, dir, icon_rel) in dirs {
+                        let icon_mtime = icon_rel.as_deref().and_then(|rel| {
+                            crate::image::validate_asset_rel_path(rel).ok()?;
+                            std::fs::symlink_metadata(dir.join(rel))
+                                .ok()
+                                .filter(|m| !m.file_type().is_symlink())
+                                .and_then(|m| m.modified().ok())
+                        });
+                        let triple = [
+                            std::fs::symlink_metadata(dir.join("manifest.json"))
+                                .ok()
+                                .filter(|m| !m.file_type().is_symlink())
+                                .and_then(|m| m.modified().ok()),
+                            std::fs::symlink_metadata(dir.join("backend.wasm"))
+                                .ok()
+                                .filter(|m| !m.file_type().is_symlink())
+                                .and_then(|m| m.modified().ok()),
+                            icon_mtime,
+                        ];
                         let changed = match next.get(&id) {
-                            Some(prev) => *prev != pair,
+                            Some(prev) => *prev != triple,
                             None => false,
                         };
-                        next.insert(id.clone(), pair);
+                        next.insert(id.clone(), triple);
                         if changed {
                             let _ = mgr_bg.reload(&id, "en");
                         }
@@ -2639,6 +2706,9 @@ fn preview_of(pkg: &LoadedPackage, locale: &str) -> PackagePreview {
         description: pkg.manifest.description_for(locale),
         glyph: pkg.manifest.glyph.clone(),
         tone: pkg.manifest.tone.clone(),
+        icon: pkg.manifest.icon.clone(),
+        icon_bytes: pkg.icon_bytes.clone(),
+        icon_mime: pkg.icon_mime.clone(),
         permissions: pkg.manifest.permissions.clone(),
         exec_allow: pkg.manifest.exec_allow.clone(),
         os: pkg.manifest.os.clone(),
@@ -2820,7 +2890,7 @@ mod archive_safety_tests {
             &["uname".to_string(), "lsblk".to_string()],
         );
         assert_eq!(dropped, vec!["status"]);
-        assert_eq!(CACHED_META_SCHEMA_VERSION, 2);
+        assert_eq!(CACHED_META_SCHEMA_VERSION, 3);
     }
 
     #[test]

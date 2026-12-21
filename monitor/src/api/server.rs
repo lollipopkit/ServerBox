@@ -363,6 +363,7 @@ pub fn configure_api(cfg: &mut web::ServiceConfig<Agent>) {
                 web::resource("/apps/{id}/schedules/{task_id}/run")
                     .route(web::post().to(crate::api::app_backend::run_schedule_now)),
             )
+            .service(web::resource("/apps/{id}/asset/{path}*").route(web::get().to(crate::api::apps::asset)))
             .service(web::resource("/apps/{id}/ui/{ticket}/{path}*").route(web::get().to(crate::api::apps::ui)))
             .service(
                 web::resource("/container-backups")

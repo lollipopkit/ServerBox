@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/view/widget/plugin_charts.dart';
 import 'package:server_box/view/widget/plugin_glyph.dart';
+import 'package:server_box/view/widget/plugin_image.dart';
 import 'package:server_box/view/widget/progress_line.dart';
 import 'package:server_box/view/widget/sort_menu_button.dart';
 import 'package:server_box/view/widget/surface_widgets.dart';
@@ -177,6 +178,12 @@ class PluginUiView extends StatefulWidget {
   /// (`Sparkline`, `TimeSeriesChart`, `HeatGrid`) to read `MetricStore`.
   final String? serverId;
 
+  /// Optional plugin identity & `network` permission flag used by
+  /// [PluginUiImage] and [PluginUiListTile.leadingImage].
+  final String? pluginId;
+  final BigInt? pluginGeneration;
+  final bool allowNetwork;
+
   const PluginUiView({
     super.key,
     required this.root,
@@ -184,6 +191,9 @@ class PluginUiView extends StatefulWidget {
     this.busy = false,
     this.compact = false,
     this.serverId,
+    this.pluginId,
+    this.pluginGeneration,
+    this.allowNetwork = false,
   });
 
   @override
@@ -417,11 +427,35 @@ class _PluginUiViewState extends State<PluginUiView> {
       :final title,
       :final subtitle,
       :final leadingIcon,
+      :final leadingImage,
       :final trailingText,
       :final actionId,
     ) =>
       ListTile(
-        leading: leadingIcon == null ? null : Icon(_resolveIcon(leadingIcon)),
+        leading:
+            leadingImage != null &&
+                parsePluginUiImageSrc(
+                      leadingImage,
+                      allowNetwork: widget.allowNetwork,
+                    ) !=
+                    null
+            ? PluginImageWidget(
+                src: leadingImage,
+                pluginId: widget.pluginId,
+                pluginGeneration: widget.pluginGeneration,
+                allowNetwork: widget.allowNetwork,
+                alt: title,
+                width: 28,
+                height: 28,
+                fit: BoxFit.cover,
+                radius: 6,
+                fallback: leadingIcon == null
+                    ? null
+                    : Icon(_resolveIcon(leadingIcon)),
+              )
+            : leadingIcon == null
+            ? null
+            : Icon(_resolveIcon(leadingIcon)),
         title: Text(title),
         subtitle: subtitle == null ? null : Text(subtitle),
         trailing: trailingText == null
@@ -849,6 +883,25 @@ class _PluginUiViewState extends State<PluginUiView> {
       serverId: widget.serverId,
       compact: widget.compact,
     ),
+    PluginUiImage(
+      :final src,
+      :final alt,
+      :final width,
+      :final height,
+      :final fit,
+      :final radius,
+    ) =>
+      PluginImageWidget(
+        src: src,
+        pluginId: widget.pluginId,
+        pluginGeneration: widget.pluginGeneration,
+        allowNetwork: widget.allowNetwork,
+        alt: alt,
+        width: width,
+        height: height,
+        fit: resolvePluginImageFit(fit),
+        radius: radius,
+      ),
     PluginUiDivider() => Divider(
       height: Hairline.thickness,
       thickness: Hairline.thickness,

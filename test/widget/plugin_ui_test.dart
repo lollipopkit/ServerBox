@@ -230,8 +230,17 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     metricsRevision: BigInt.zero,
   );
 
+  final Map<String, ffi.PluginAsset> assets = {};
+
   @override
   Future<void> removeProbeTarget(String targetId) async {}
+
+  @override
+  Future<ffi.PluginAsset> readAsset(String pluginId, String path) async {
+    final hit = assets['$pluginId/$path'];
+    if (hit == null) throw StateError('asset not found: $pluginId/$path');
+    return hit;
+  }
 
   @override
   String validateUiJson(String jsonStr) => jsonStr;

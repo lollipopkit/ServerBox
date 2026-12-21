@@ -23,6 +23,8 @@
 
   interface Props {
     spec: UiSpec
+    allowNetwork?: boolean
+    resolveAsset?: (relPath: string) => Promise<string | null>
     onaction: (
       actionId: string,
       payload: Record<string, unknown>,
@@ -31,7 +33,7 @@
     onrunjob?: (method: string, args: Record<string, unknown>, title?: string) => Promise<void>
   }
 
-  let { spec, onaction, onrunjob }: Props = $props()
+  let { spec, allowNetwork = false, resolveAsset, onaction, onrunjob }: Props = $props()
 
   let store = $state<Record<string, unknown>>({})
   let computed = $derived.by(() => evalDerivedMap(spec.derived, store))
@@ -397,7 +399,7 @@
     <Button variant="ghost" onclick={() => (pageStack = pageStack.slice(0, -1))}>← Back</Button>
     <span class="r-subpage-title">{interpolateTemplate(currentPage.title, store, computed)}</span>
   </div>
-  <ReactivePluginNode node={currentPage.body} {store} {computed} {userBusy} onset={setKey} ondispatch={dispatch} />
+  <ReactivePluginNode node={currentPage.body} {store} {computed} {userBusy} {allowNetwork} {resolveAsset} onset={setKey} ondispatch={dispatch} />
 {:else}
   {#if (spec.headerActions && spec.headerActions.length > 0) || spec.fab}
     <div class="r-top-actions">
@@ -419,7 +421,7 @@
       {/if}
     </div>
   {/if}
-  <ReactivePluginNode node={spec.root} {store} {computed} {userBusy} onset={setKey} ondispatch={dispatch} />
+  <ReactivePluginNode node={spec.root} {store} {computed} {userBusy} {allowNetwork} {resolveAsset} onset={setKey} ondispatch={dispatch} />
 {/if}
 
 {#if activeSheet}
@@ -428,7 +430,7 @@
       <Card>
         <div class="r-modal-body">
           <h3 class="r-modal-title">{interpolateTemplate(activeSheet.title, store, computed)}</h3>
-          <ReactivePluginNode node={activeSheet.body} {store} {computed} {userBusy} onset={setKey} ondispatch={dispatch} />
+          <ReactivePluginNode node={activeSheet.body} {store} {computed} {userBusy} {allowNetwork} {resolveAsset} onset={setKey} ondispatch={dispatch} />
           <div class="r-modal-actions">
             <Button variant="ghost" onclick={() => (activeSheetId = null)}>Cancel</Button>
             {#if activeSheet.submitAction}

@@ -23,6 +23,8 @@ final class PluginCatalogEntry {
   final String? signedBy;
   final String glyph;
   final String tone;
+  final String? iconUrl;
+  final String? iconSha256;
   final List<String> os;
   final List<String> hosts;
   final String kind;
@@ -41,6 +43,8 @@ final class PluginCatalogEntry {
     this.signedBy,
     this.glyph = 'extension',
     this.tone = 'sky',
+    this.iconUrl,
+    this.iconSha256,
     this.os = const [],
     this.hosts = const [],
     this.kind = 'wasm',
@@ -137,6 +141,26 @@ final class PluginCatalogEntry {
         ? rawTone.trim()
         : 'sky';
 
+    String? iconUrl;
+    final rawIconUrl = raw['iconUrl'];
+    if (rawIconUrl is String && rawIconUrl.trim().isNotEmpty) {
+      try {
+        final resolvedIcon = baseUri.resolve(rawIconUrl.trim());
+        if (resolvedIcon.scheme == 'https' &&
+            resolvedIcon.host.isNotEmpty &&
+            resolvedIcon.userInfo.isEmpty) {
+          iconUrl = resolvedIcon.toString();
+        }
+      } on FormatException {
+        iconUrl = null;
+      }
+    }
+    String? iconSha256;
+    final rawIconSha = raw['iconSha256'];
+    if (rawIconSha is String && _sha256Pattern.hasMatch(rawIconSha.trim())) {
+      iconSha256 = rawIconSha.trim().toLowerCase();
+    }
+
     final rawOs = raw['os'] ?? manifest['os'];
     final os = rawOs is List
         ? [for (final o in rawOs) if (o is String && o.isNotEmpty) o]
@@ -173,6 +197,8 @@ final class PluginCatalogEntry {
       signedBy: signedBy,
       glyph: glyph,
       tone: tone,
+      iconUrl: iconUrl,
+      iconSha256: iconSha256,
       os: os,
       hosts: hosts,
       kind: kind,

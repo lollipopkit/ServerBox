@@ -606,6 +606,9 @@ class _PluginServerCardState extends ConsumerState<PluginServerCard> {
             busy: _loading,
             compact: true,
             serverId: widget.serverId,
+            pluginId: widget.plugin.id,
+            pluginGeneration: widget.plugin.generation,
+            allowNetwork: widget.plugin.approvedPermissions.contains('network'),
             onAction: _onAction,
           ),
       ],
@@ -667,6 +670,9 @@ class _PluginServerCardState extends ConsumerState<PluginServerCard> {
             busy: _loading,
             compact: true,
             serverId: widget.serverId,
+            pluginId: widget.plugin.id,
+            pluginGeneration: widget.plugin.generation,
+            allowNetwork: widget.plugin.approvedPermissions.contains('network'),
             onAction: _onAction,
           ),
         ],
@@ -727,6 +733,9 @@ class _PluginServerCardState extends ConsumerState<PluginServerCard> {
               busy: _loading,
               compact: true,
               serverId: widget.serverId,
+              pluginId: widget.plugin.id,
+              pluginGeneration: widget.plugin.generation,
+              allowNetwork: widget.plugin.approvedPermissions.contains('network'),
               onAction: _onAction,
             ),
           ],
@@ -784,11 +793,7 @@ class _PluginServerCardState extends ConsumerState<PluginServerCard> {
     );
     return Row(
       children: [
-        PluginGlyphBadge(
-          glyph: widget.plugin.glyph,
-          tone: widget.plugin.tone,
-          size: 24,
-        ),
+        PluginGlyphBadge.fromInfo(widget.plugin, size: 24),
         const SizedBox(width: 9),
         if (trailing != null) ...[
           Expanded(

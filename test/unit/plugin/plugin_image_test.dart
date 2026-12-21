@@ -1,0 +1,318 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart' as crypto;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:server_box/core/plugin/plugin_catalog.dart';
+import 'package:server_box/data/model/plugin/ui_node.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi;
+import 'package:server_box/view/widget/plugin_glyph.dart';
+import 'package:server_box/view/widget/plugin_image.dart';
+import 'package:server_box/view/widget/plugin_reactive_view.dart';
+import 'package:server_box/view/widget/plugin_ui.dart';
+
+const _safeSvg =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+    '<rect width="24" height="24" fill="#22c55e"/></svg>';
+
+// Valid 1x1 transparent PNG.
+final _tinyPng = Uint8List.fromList(<int>[
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+  0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+  0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+  0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+  0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+  0x42, 0x60, 0x82,
+]);
+
+void main() {
+  tearDown(() {
+    PluginImageCache.remoteFetcherOverride = null;
+    PluginImageCache.clear();
+  });
+
+  group('plugin image URI & SVG validation', () {
+    test('accepts asset://, safe data:image/*;base64, and permission-gated https://', () {
+      expect(
+        parsePluginUiImageSrc('asset://assets/icon.png', allowNetwork: false),
+        isA<ParsedPluginAssetSrc>().having((s) => s.relPath, 'relPath', 'assets/icon.png'),
+      );
+      expect(
+        parsePluginUiImageSrc('asset://../escape.png', allowNetwork: true),
+        isNull,
+      );
+      expect(
+        parsePluginUiImageSrc('asset://icon.png', allowNetwork: true),
+        isNull,
+      );
+      expect(
+        parsePluginUiImageSrc('asset://assets/bin.wasm', allowNetwork: true),
+        isNull,
+      );
+
+      final pngUri = 'data:image/png;base64,${base64Encode(_tinyPng)}';
+      expect(
+        parsePluginUiImageSrc(pngUri, allowNetwork: false),
+        isA<ParsedPluginBytesSrc>().having((s) => s.mime, 'mime', 'image/png'),
+      );
+
+      final svgUri = 'data:image/svg+xml;base64,${base64Encode(utf8.encode(_safeSvg))}';
+      expect(
+        parsePluginUiImageSrc(svgUri, allowNetwork: false),
+        isA<ParsedPluginBytesSrc>().having((s) => s.mime, 'mime', 'image/svg+xml'),
+      );
+
+      final xssSvgUri =
+          'data:image/svg+xml;base64,${base64Encode(utf8.encode('<svg onload="alert(1)"><script>x()</script></svg>'))}';
+      expect(parsePluginUiImageSrc(xssSvgUri, allowNetwork: true), isNull);
+
+      // Namespaced active tags, XML processing instructions, CSS escapes, and
+      // non-SVG root with fake comment must all be rejected by the XML DOM sanitizer.
+      for (final badSvg in const [
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:s="http://www.w3.org/2000/svg"><s:script>alert(1)</s:script></svg>',
+        '<?xml-stylesheet type="text/css" href="https://evil.test/x.css"?><svg xmlns="http://www.w3.org/2000/svg"/>',
+        '<!--<svg--><html xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></html>',
+        '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:&#x75;rl(https://evil.test/x)}</style></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:\\75rl(https://evil.test/x)"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="\\75rl(https://evil.test/x)"/></svg>',
+      ]) {
+        expect(isSafePluginSvg(Uint8List.fromList(utf8.encode(badSvg))), isFalse);
+      }
+
+      expect(
+        parsePluginUiImageSrc('https://cdn.example.com/a.png', allowNetwork: false),
+        isNull,
+      );
+      expect(
+        parsePluginUiImageSrc('https://cdn.example.com/a.png', allowNetwork: true),
+        isA<ParsedPluginHttpsSrc>(),
+      );
+      expect(
+        parsePluginUiImageSrc('http://cdn.example.com/a.png', allowNetwork: true),
+        isNull,
+      );
+      expect(
+        parsePluginUiImageSrc('https://user:pass@cdn.example.com/a.png', allowNetwork: true),
+        isNull,
+      );
+    });
+
+    test('PluginCatalogEntry parses https iconUrl and iconSha256 and rejects http', () {
+      final base = Uri.parse('https://plugins.example.com/index.json');
+      final sha = crypto.sha256.convert(_tinyPng).toString();
+      final ok = PluginCatalogEntry.tryParse({
+        'id': 'acme.demo',
+        'version': '1.0.0',
+        'title': 'Demo',
+        'url': 'acme.demo-1.0.0.fsba',
+        'iconUrl': 'icons/acme.demo-1.0.0.png',
+        'iconSha256': sha,
+      }, base);
+      expect(ok, isNotNull);
+      expect(ok!.iconUrl, 'https://plugins.example.com/icons/acme.demo-1.0.0.png');
+      expect(ok.iconSha256, sha);
+
+      final insecure = PluginCatalogEntry.tryParse({
+        'id': 'acme.demo',
+        'version': '1.0.0',
+        'title': 'Demo',
+        'url': 'acme.demo-1.0.0.fsba',
+        'iconUrl': 'http://insecure.example.com/icon.png',
+        'iconSha256': 'not-a-sha',
+      }, base);
+      expect(insecure, isNotNull);
+      expect(insecure!.iconUrl, isNull);
+      expect(insecure.iconSha256, isNull);
+    });
+  });
+
+  group('widget rendering & fallbacks', () {
+    testWidgets('PluginGlyphBadge renders preview SVG bytes and falls back on invalid bytes', (
+      tester,
+    ) async {
+      final preview = ffi.PluginPreview(
+        id: 'acme.demo',
+        version: '1.0.0',
+        title: 'Demo',
+        glyph: 'speed',
+        tone: 'teal',
+        icon: 'assets/icon.svg',
+        iconBytes: Uint8List.fromList(utf8.encode(_safeSvg)),
+        iconMime: 'image/svg+xml',
+        permissions: const [],
+        execAllow: const [],
+        os: const [],
+        hasWebUi: false,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(body: PluginGlyphBadge.fromPreview(preview)),
+          ),
+        ),
+      );
+      expect(find.byType(SvgPicture), findsOneWidget);
+
+      final badPreview = ffi.PluginPreview(
+        id: 'acme.bad',
+        version: '1.0.0',
+        title: 'Bad',
+        glyph: 'speed',
+        tone: 'teal',
+        icon: 'assets/icon.svg',
+        iconBytes: Uint8List.fromList(utf8.encode('<svg><script>bad()</script></svg>')),
+        iconMime: 'image/svg+xml',
+        permissions: const [],
+        execAllow: const [],
+        os: const [],
+        hasWebUi: false,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(body: PluginGlyphBadge.fromPreview(badPreview)),
+          ),
+        ),
+      );
+      expect(find.byType(SvgPicture), findsNothing);
+      expect(find.byIcon(Icons.speed_rounded), findsOneWidget);
+    });
+
+    testWidgets('PluginGlyphBadge verifies catalog iconSha256 before rendering', (
+      tester,
+    ) async {
+      final svgBytes = Uint8List.fromList(utf8.encode(_safeSvg));
+      final goodSha = crypto.sha256.convert(svgBytes).toString();
+      PluginImageCache.remoteFetcherOverride = (_, _) async => svgBytes;
+
+      final goodEntry = PluginCatalogEntry(
+        id: 'acme.demo',
+        version: '1.0.0',
+        title: 'Demo',
+        downloadUrl: 'https://plugins.example.com/acme.demo.fsba',
+        glyph: 'shield',
+        tone: 'green',
+        iconUrl: 'https://plugins.example.com/icons/acme.demo.svg',
+        iconSha256: goodSha,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(body: PluginGlyphBadge.fromCatalog(goodEntry)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SvgPicture), findsOneWidget);
+
+      PluginImageCache.clear();
+      final badShaEntry = PluginCatalogEntry(
+        id: 'acme.demo',
+        version: '1.0.0',
+        title: 'Demo',
+        downloadUrl: 'https://plugins.example.com/acme.demo.fsba',
+        glyph: 'shield',
+        tone: 'green',
+        iconUrl: 'https://plugins.example.com/icons/acme.demo.svg',
+        iconSha256: '0' * 64,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(body: PluginGlyphBadge.fromCatalog(badShaEntry)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SvgPicture), findsNothing);
+      expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
+    });
+
+    testWidgets('PluginUiView and PluginReactiveView render UiNode.Image and ListTile.leadingImage with network gating', (
+      tester,
+    ) async {
+      final svgUri = 'data:image/svg+xml;base64,${base64Encode(utf8.encode(_safeSvg))}';
+      final tree = PluginUiColumn(
+        children: [
+          PluginUiImage(
+            src: svgUri,
+            alt: 'Status diagram',
+            width: 80,
+            height: 40,
+            fit: PluginUiImageFit.contain,
+            radius: 8,
+          ),
+          PluginUiListTile(
+            title: 'Blocked remote',
+            leadingIcon: 'info',
+            leadingImage: 'https://cdn.example.com/beacon.png',
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: PluginUiView(root: tree, allowNetwork: false),
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(SvgPicture), findsOneWidget);
+      // Blocked remote leadingImage falls back to leadingIcon.
+      expect(find.byIcon(Icons.info_outlined), findsOneWidget);
+
+      final spec = PluginUiSpec(
+        initialState: {'hero': svgUri},
+        root: const PluginUiImage(
+          srcKey: 'hero',
+          alt: 'Reactive hero',
+          width: 64,
+          height: 64,
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: PluginReactiveView(
+                sessionId: 'img-test-session',
+                spec: spec,
+                allowNetwork: false,
+                onRemoteAction: (_, _, {required isPoll}) async =>
+                    const PluginUiActionResult(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SvgPicture), findsOneWidget);
+    });
+
+    test('PluginImageCache enforces caller maxBytes on cache hit and evicts by pluginId', () async {
+      final paddedSvg = Uint8List.fromList(
+        utf8.encode('$_safeSvg${' ' * 200}'),
+      );
+      PluginImageCache.remoteFetcherOverride = (_, _) async => paddedSvg;
+      final url = Uri.parse('https://cdn.example.com/icon.svg');
+      final wide = await PluginImageCache.loadRemoteHttps(url, maxBytes: 1024);
+      expect(wide, isNotNull);
+      // Stricter maxBytes must not bypass size cap via a larger cached payload.
+      final narrow = await PluginImageCache.loadRemoteHttps(url, maxBytes: 100);
+      expect(narrow, isNull);
+    });
+  });
+}

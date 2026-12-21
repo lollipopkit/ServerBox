@@ -14,6 +14,7 @@
       ],
       "logs": ["boot ok", "listening on :8080"],
       "progressVal": 0.65,
+      "bannerImg": "asset://assets/banner.png",
       "seriesVals": [10.0, 20.5, 15.0],
       "heatCells": [
         { "label": "core0", "value": 0.4, "display": "40%", "tone": "success" },
@@ -125,6 +126,16 @@
             { "type": "text", "text": "Plain text", "textKey": "query", "style": "body", "monospace": false, "tone": "info" },
             { "type": "markdown", "data": "**Bold** text" },
             { "type": "progress", "value": 0.65, "valueKey": "progressVal", "label": "65%" },
+            {
+              "type": "image",
+              "src": "asset://assets/banner.png",
+              "srcKey": "bannerImg",
+              "alt": "Banner preview",
+              "width": 120.0,
+              "height": 64.0,
+              "fit": "cover",
+              "radius": 8.0
+            },
             { "type": "divider" },
             { "type": "hidden" }
           ]
@@ -138,6 +149,7 @@
               "title": "Details",
               "subtitle": "Open subpage",
               "leadingIcon": "info",
+              "leadingImage": "asset://assets/icon.png",
               "trailingText": "v1",
               "action": { "kind": "pushPage", "page": "detail", "set": { "selectedId": "row-1" } }
             },

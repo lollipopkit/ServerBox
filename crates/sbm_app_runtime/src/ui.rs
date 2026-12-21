@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 
+use crate::image::{MAX_IMAGE_DIM, MAX_IMAGE_RADIUS, UiImageSourceKind, parse_ui_image_src};
+
 pub use sbm_plugin_sdk::*;
 
 pub const MAX_UI_DEPTH: usize = 16;
@@ -281,6 +283,85 @@ fn check_node_metric_permissions(node: &UiNode, own_prefix: &str) -> Result<(), 
     Ok(())
 }
 
+/// Enforces `network` permission gating for remote `https://` image sources in
+/// declarative UI trees (`Image.src` and `ListTile.leadingImage`).
+pub fn validate_tree_image_permissions(
+    root: &UiNode,
+    has_network_permission: bool,
+) -> Result<(), String> {
+    if has_network_permission {
+        return Ok(());
+    }
+    check_node_image_permissions(root, None)
+}
+
+/// Enforces `network` permission gating across a reactive [`UiSpec`] (`root`,
+/// `sheets`, `pages`, and initial state values referenced by `Image.srcKey`).
+pub fn validate_spec_image_permissions(
+    spec: &UiSpec,
+    has_network_permission: bool,
+) -> Result<(), String> {
+    if has_network_permission {
+        return Ok(());
+    }
+    check_node_image_permissions(&spec.root, Some(&spec.initial_state))?;
+    for sheet in spec.sheets.values() {
+        check_node_image_permissions(&sheet.body, Some(&spec.initial_state))?;
+    }
+    for page in spec.pages.values() {
+        check_node_image_permissions(&page.body, Some(&spec.initial_state))?;
+    }
+    Ok(())
+}
+
+fn check_image_src_network_allowed(src: &str) -> Result<(), String> {
+    if matches!(parse_ui_image_src(src), Ok(UiImageSourceKind::RemoteHttps)) {
+        return Err("remote image URL requires `network` permission".into());
+    }
+    Ok(())
+}
+
+fn check_node_image_permissions(
+    node: &UiNode,
+    initial_state: Option<&BTreeMap<String, Value>>,
+) -> Result<(), String> {
+    match node {
+        UiNode::Column { children, .. }
+        | UiNode::Row { children, .. }
+        | UiNode::Grid { children, .. }
+        | UiNode::Card { children, .. }
+        | UiNode::SettingsGroup { children, .. }
+        | UiNode::Expand { children, .. } => {
+            for child in children {
+                check_node_image_permissions(child, initial_state)?;
+            }
+        }
+        UiNode::Cond { then, otherwise, .. } => {
+            for child in then {
+                check_node_image_permissions(child, initial_state)?;
+            }
+            for child in otherwise {
+                check_node_image_permissions(child, initial_state)?;
+            }
+        }
+        UiNode::Image { src, src_key, .. } => {
+            if let Some(s) = src {
+                check_image_src_network_allowed(s)?;
+            }
+            if let (Some(key), Some(state)) = (src_key, initial_state)
+                && let Some(Value::String(s)) = state.get(key)
+            {
+                check_image_src_network_allowed(s)?;
+            }
+        }
+        UiNode::ListTile { leading_image: Some(src), .. } => {
+            check_image_src_network_allowed(src)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn validate_action<'a>(action: &'a UiActionSpec, state: &mut ValidationState<'a>) -> Result<(), String> {
     match action {
         UiActionSpec::Set { key, value } => {
@@ -453,10 +534,22 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
                 validate_node(child, depth + 1, state)?;
             }
         }
-        UiNode::ListTile { title, subtitle, leading_icon, trailing_text, action_id, action } => {
+        UiNode::ListTile {
+            title,
+            subtitle,
+            leading_icon,
+            leading_image,
+            trailing_text,
+            action_id,
+            action,
+        } => {
             state.account_text(title)?;
             state.account_opt(subtitle)?;
             state.account_opt(leading_icon)?;
+            if let Some(img) = leading_image {
+                parse_ui_image_src(img).map_err(|e| format!("invalid listTile.leadingImage: {e}"))?;
+                state.account_text(img)?;
+            }
             state.account_opt(trailing_text)?;
             state.account_opt_ident("listTile.actionId", action_id)?;
             if let Some(a) = action {
@@ -911,6 +1004,32 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
                 return Err(format!(
                     "heatGrid columns must be 1..={MAX_HEAT_GRID_COLS}"
                 ));
+            }
+        }
+        UiNode::Image { src, src_key, alt, width, height, radius, .. } => {
+            if src.as_deref().is_none_or(str::is_empty) && src_key.is_none() {
+                return Err("image requires `src` or `srcKey`".into());
+            }
+            if let Some(s) = src {
+                parse_ui_image_src(s).map_err(|e| format!("invalid image.src: {e}"))?;
+                state.account_text(s)?;
+            }
+            state.account_opt_ident("image.srcKey", src_key)?;
+            state.account_opt(alt)?;
+            if let Some(w) = width
+                && (!w.is_finite() || *w <= 0.0 || *w > MAX_IMAGE_DIM)
+            {
+                return Err(format!("image width must be finite and within (0, {MAX_IMAGE_DIM}]"));
+            }
+            if let Some(h) = height
+                && (!h.is_finite() || *h <= 0.0 || *h > MAX_IMAGE_DIM)
+            {
+                return Err(format!("image height must be finite and within (0, {MAX_IMAGE_DIM}]"));
+            }
+            if let Some(r) = radius
+                && (!r.is_finite() || !(0.0..=MAX_IMAGE_RADIUS).contains(r))
+            {
+                return Err(format!("image radius must be finite and within 0..={MAX_IMAGE_RADIUS}"));
             }
         }
         UiNode::Divider | UiNode::Hidden => {}
@@ -1742,5 +1861,53 @@ mod tests {
             "id": "constructor",
             "label": "Go"
         })).is_err());
+    }
+
+    #[test]
+    fn validates_image_nodes_and_enforces_network_permission() {
+        let asset_tree = parse_ui_tree(&json!({
+            "type": "column",
+            "children": [
+                {
+                    "type": "image",
+                    "src": "asset://assets/banner.png",
+                    "alt": "Banner",
+                    "width": 120.0,
+                    "height": 60.0,
+                    "fit": "cover",
+                    "radius": 8.0
+                },
+                {
+                    "type": "listTile",
+                    "title": "Item",
+                    "leadingImage": "asset://assets/icon.svg"
+                }
+            ]
+        }))
+        .expect("asset image tree validates");
+        assert!(validate_tree_image_permissions(&asset_tree, false).is_ok());
+
+        let remote_tree = parse_ui_tree(&json!({
+            "type": "image",
+            "src": "https://cdn.example.com/photo.png"
+        }))
+        .expect("https image parses");
+        assert!(validate_tree_image_permissions(&remote_tree, false).is_err());
+        assert!(validate_tree_image_permissions(&remote_tree, true).is_ok());
+
+        let remote_spec = parse_ui_spec(&json!({
+            "initialState": { "hero": "https://cdn.example.com/hero.webp" },
+            "root": { "type": "image", "srcKey": "hero" }
+        }))
+        .expect("bound remote image spec parses");
+        assert!(validate_spec_image_permissions(&remote_spec, false).is_err());
+        assert!(validate_spec_image_permissions(&remote_spec, true).is_ok());
+
+        // Reject missing src/srcKey, invalid schemes, and out-of-bounds dims.
+        assert!(parse_ui_tree(&json!({ "type": "image" })).is_err());
+        assert!(parse_ui_tree(&json!({ "type": "image", "src": "http://example.com/a.png" })).is_err());
+        assert!(parse_ui_tree(&json!({ "type": "image", "src": "asset://../escape.png" })).is_err());
+        assert!(parse_ui_tree(&json!({ "type": "image", "src": "asset://assets/a.png", "width": 5000.0 })).is_err());
+        assert!(parse_ui_tree(&json!({ "type": "listTile", "title": "Bad", "leadingImage": "javascript:alert(1)" })).is_err());
     }
 }

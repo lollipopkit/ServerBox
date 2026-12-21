@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
@@ -19,6 +21,12 @@ Future<bool> showPluginPermissionSheet(
   List<String> execAllow = const [],
   String glyph = 'extension',
   String tone = 'teal',
+  BigInt? pluginGeneration,
+  String? iconPath,
+  Uint8List? iconBytes,
+  String? iconMime,
+  String? iconUrl,
+  String? iconSha256,
   String? signer,
   bool isBuiltIn = false,
   bool readOnly = false,
@@ -127,7 +135,18 @@ Future<bool> showPluginPermissionSheet(
           Row(
             spacing: 12,
             children: [
-              PluginGlyphBadge(glyph: glyph, tone: tone, size: 40),
+              PluginGlyphBadge(
+                glyph: glyph,
+                tone: tone,
+                size: 40,
+                pluginId: iconPath != null ? id : null,
+                pluginGeneration: pluginGeneration,
+                iconPath: iconPath,
+                iconBytes: iconBytes,
+                iconMime: iconMime,
+                iconUrl: iconUrl,
+                iconSha256: iconSha256,
+              ),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

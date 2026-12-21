@@ -221,6 +221,20 @@ pkg_cache_control="public, max-age=31536000, immutable"
 if [ "$OVERWRITE" -eq 1 ]; then
   pkg_cache_control="public, max-age=300"
 fi
+icon_mime() {
+  case "${1##*.}" in
+    png) echo "image/png" ;;
+    webp) echo "image/webp" ;;
+    jpg|jpeg) echo "image/jpeg" ;;
+    gif) echo "image/gif" ;;
+    svg) echo "image/svg+xml" ;;
+    *) echo "application/octet-stream" ;;
+  esac
+}
+icons=()
+if [ -d "$OUT_DIR/icons" ]; then
+  icons=("$OUT_DIR"/icons/*)
+fi
 if command -v rclone >/dev/null 2>&1; then
   (
     export RCLONE_CONFIG_R2_TYPE=s3
@@ -238,6 +252,17 @@ if command -v rclone >/dev/null 2>&1; then
         --header-upload "Content-Type: application/gzip" \
         --header-upload "Cache-Control: ${pkg_cache_control}"
     done
+    if [ "${#icons[@]}" -gt 0 ]; then
+      for icon in "${icons[@]}"; do
+        [ -f "$icon" ] || continue
+        iname="$(basename "$icon")"
+        rclone copyto "$icon" "r2:${R2_BUCKET}/plugins/icons/${iname}" \
+          --config /dev/null \
+          --s3-no-check-bucket \
+          --header-upload "Content-Type: $(icon_mime "$iname")" \
+          --header-upload "Cache-Control: ${pkg_cache_control}"
+      done
+    fi
     rclone copyto "$OUT_DIR/SHA256SUMS" "r2:${R2_BUCKET}/plugins/SHA256SUMS" \
       --config /dev/null \
       --s3-no-check-bucket \
@@ -264,6 +289,16 @@ else
         --content-type "application/gzip" \
         --cache-control "$pkg_cache_control"
     done
+    if [ "${#icons[@]}" -gt 0 ]; then
+      for icon in "${icons[@]}"; do
+        [ -f "$icon" ] || continue
+        iname="$(basename "$icon")"
+        aws s3 cp "$icon" "s3://${R2_BUCKET}/plugins/icons/${iname}" \
+          --endpoint-url "$endpoint" \
+          --content-type "$(icon_mime "$iname")" \
+          --cache-control "$pkg_cache_control"
+      done
+    fi
     aws s3 cp "$OUT_DIR/SHA256SUMS" "s3://${R2_BUCKET}/plugins/SHA256SUMS" \
       --endpoint-url "$endpoint" \
       --content-type "text/plain; charset=utf-8" \

@@ -241,6 +241,10 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   Future<void> removeProbeTarget(String targetId) async {}
 
   @override
+  Future<ffi.PluginAsset> readAsset(String pluginId, String path) async =>
+      throw UnimplementedError();
+
+  @override
   String validateUiJson(String jsonStr) => jsonStr;
 }
 

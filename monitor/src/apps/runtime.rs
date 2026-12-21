@@ -1009,6 +1009,12 @@ impl Ctx {
         self.grant.permissions.iter().any(|p| p == "status") && self.grant.reach.is_ok()
     }
 
+    /// Whether this invocation has approved `network` permission to load
+    /// remote `https://` UI images.
+    pub fn has_network_access(&self) -> bool {
+        self.grant.permissions.iter().any(|p| p == "network")
+    }
+
     fn script_timeout(&self) -> Duration {
         if let Some(cap) = self.script_cap {
             return cap;

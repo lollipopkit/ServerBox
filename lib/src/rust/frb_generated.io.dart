@@ -1709,6 +1709,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlanError dco_decode_plan_error(dynamic raw);
 
   @protected
+  PluginAsset dco_decode_plugin_asset(dynamic raw);
+
+  @protected
   PluginBridgeError dco_decode_plugin_bridge_error(dynamic raw);
 
   @protected
@@ -4030,6 +4033,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlanError sse_decode_plan_error(SseDeserializer deserializer);
+
+  @protected
+  PluginAsset sse_decode_plugin_asset(SseDeserializer deserializer);
 
   @protected
   PluginBridgeError sse_decode_plugin_bridge_error(
@@ -6899,6 +6905,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_plan_error(PlanError self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_plugin_asset(PluginAsset self, SseSerializer serializer);
 
   @protected
   void sse_encode_plugin_bridge_error(

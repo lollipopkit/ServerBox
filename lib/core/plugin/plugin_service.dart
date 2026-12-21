@@ -265,6 +265,7 @@ abstract interface class PluginFfiAdapter {
     hostCall,
   });
   Future<void> removeProbeTarget(String targetId);
+  Future<ffi.PluginAsset> readAsset(String pluginId, String path);
   String validateUiJson(String jsonStr);
 }
 
@@ -473,6 +474,10 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
       ffi.pluginProbesRemoveTarget(targetId: targetId);
 
   @override
+  Future<ffi.PluginAsset> readAsset(String pluginId, String path) =>
+      ffi.pluginReadAsset(pluginId: pluginId, path: path);
+
+  @override
   String validateUiJson(String jsonStr) =>
       ffi.pluginValidateUiJson(jsonStr: jsonStr);
 }
@@ -631,6 +636,9 @@ final class PluginService {
     String dir, {
     String locale = 'en',
   }) => _ffi.inspectDevDir(dir, locale);
+
+  Future<ffi.PluginAsset> readAsset(String pluginId, String path) =>
+      _ffi.readAsset(pluginId, path);
 
   Future<ffi.PluginInfo> installFsba(
     List<int> bytes, {

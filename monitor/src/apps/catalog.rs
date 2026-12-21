@@ -50,6 +50,8 @@ pub struct PluginIndexEntry {
     pub download_url: String,
     pub sha256: Option<String>,
     pub signed_by: Option<String>,
+    pub icon_url: Option<String>,
+    pub icon_sha256: Option<String>,
 }
 
 /// Parses a static plugin catalog JSON index (`{"plugins": [...]}` /
@@ -150,6 +152,21 @@ pub fn parse_plugin_index(bytes: &[u8], base_url: &url::Url) -> Result<Vec<Plugi
         if base_url.scheme() == "https" && resolved.scheme() != "https" {
             continue;
         }
+        let icon_url = match parse_url_field("iconUrl") {
+            Ok(Some(raw_icon)) => base_url
+                .join(raw_icon)
+                .ok()
+                .filter(|u| u.scheme() == "https" && u.host_str().is_some() && u.username().is_empty() && u.password().is_none())
+                .map(|u| u.to_string()),
+            _ => None,
+        };
+        let icon_sha256 = match obj.get("iconSha256") {
+            Some(serde_json::Value::String(raw)) => {
+                let norm = raw.trim().to_ascii_lowercase();
+                (norm.len() == 64 && norm.bytes().all(|b| b.is_ascii_hexdigit())).then_some(norm)
+            }
+            _ => None,
+        };
         valid_seen += 1;
         if !sbm_app_runtime::package::supports_host(&hosts, kind, "monitor") {
             continue;
@@ -161,6 +178,8 @@ pub fn parse_plugin_index(bytes: &[u8], base_url: &url::Url) -> Result<Vec<Plugi
                 download_url: resolved.to_string(),
                 sha256,
                 signed_by,
+                icon_url,
+                icon_sha256,
             });
         }
     }
@@ -813,6 +832,8 @@ mod tests {
                     "downloadUrl": "serverbox.gpu-0.2.0.fsba",
                     "sha256": sha,
                     "signedBy": "serverbox-plugin-mldsa87-2026",
+                    "iconUrl": "icons/serverbox.gpu-0.2.0.png",
+                    "iconSha256": sha,
                 },
                 {
                     "id": "../bad",
@@ -844,6 +865,11 @@ mod tests {
         assert_eq!(entries[0].download_url, "https://serverbox.lollipopkit.com/plugins/serverbox.gpu-0.2.0.fsba");
         assert_eq!(entries[0].sha256.as_deref(), Some(sha.as_str()));
         assert_eq!(entries[0].signed_by.as_deref(), Some("serverbox-plugin-mldsa87-2026"));
+        assert_eq!(
+            entries[0].icon_url.as_deref(),
+            Some("https://serverbox.lollipopkit.com/plugins/icons/serverbox.gpu-0.2.0.png")
+        );
+        assert_eq!(entries[0].icon_sha256.as_deref(), Some(sha.as_str()));
 
         // Explicitly empty array is accepted, whereas a non-empty array with
         // all invalid entries returns Err so callers fail over to a fallback.

@@ -7,6 +7,7 @@ pub mod background;
 pub mod clock;
 pub mod engine;
 pub mod hooks;
+pub mod image;
 pub mod manager;
 pub mod metrics;
 pub mod package;

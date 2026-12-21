@@ -11,7 +11,7 @@ part 'plugin.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `fan_out_and_parse`, `get_manager`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `reply_err`, `run_local_probe_cmd`, `shared_metrics`, `slot_lock`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DartHostBridge`, `ProbeParseHost`, `RuntimeSlot`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `schedule_list`, `schedule_run_now`, `schedule_set`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `schedule_list`, `schedule_run_now`, `schedule_set`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
 
 /// Allocates a fresh cancellation token for [`plugin_invoke_cancellable`].
 PluginCancelToken pluginCancelToken() =>
@@ -277,6 +277,16 @@ Future<void> pluginProbesRemoveTarget({required String targetId}) => RustLib
     .api
     .crateApiPluginPluginProbesRemoveTarget(targetId: targetId);
 
+/// Reads a bounded, validated image asset (`asset://...` or `manifest.icon`)
+/// from an installed `.fsba` package or mounted dev directory.
+Future<PluginAsset> pluginReadAsset({
+  required String pluginId,
+  required String path,
+}) => RustLib.instance.api.crateApiPluginPluginReadAsset(
+  pluginId: pluginId,
+  path: path,
+);
+
 /// Validates a declarative native UI JSON tree against `sbm_app_runtime::ui`
 /// depth, node-count, and payload-size bounds, returning canonical JSON.
 String pluginValidateUiJson({required String jsonStr}) =>
@@ -307,6 +317,25 @@ abstract class PluginProbeBatch implements RustOpaqueInterface {
   int probeCount();
 
   String script();
+}
+
+/// Validated image asset read from a plugin's packaged `.fsba` or dev dir.
+class PluginAsset {
+  final Uint8List bytes;
+  final String mime;
+
+  const PluginAsset({required this.bytes, required this.mime});
+
+  @override
+  int get hashCode => bytes.hashCode ^ mime.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginAsset &&
+          runtimeType == other.runtimeType &&
+          bytes == other.bytes &&
+          mime == other.mime;
 }
 
 @freezed
@@ -541,6 +570,7 @@ class PluginInfo {
   final String? description;
   final String glyph;
   final String tone;
+  final String? icon;
   final List<String> permissions;
   final List<String> execAllow;
   final List<String> os;
@@ -568,6 +598,7 @@ class PluginInfo {
     this.description,
     required this.glyph,
     required this.tone,
+    this.icon,
     required this.permissions,
     required this.execAllow,
     required this.os,
@@ -597,6 +628,7 @@ class PluginInfo {
       description.hashCode ^
       glyph.hashCode ^
       tone.hashCode ^
+      icon.hashCode ^
       permissions.hashCode ^
       execAllow.hashCode ^
       os.hashCode ^
@@ -628,6 +660,7 @@ class PluginInfo {
           description == other.description &&
           glyph == other.glyph &&
           tone == other.tone &&
+          icon == other.icon &&
           permissions == other.permissions &&
           execAllow == other.execAllow &&
           os == other.os &&
@@ -784,6 +817,9 @@ class PluginPreview {
   final String? description;
   final String glyph;
   final String tone;
+  final String? icon;
+  final Uint8List? iconBytes;
+  final String? iconMime;
   final List<String> permissions;
   final List<String> execAllow;
   final List<String> os;
@@ -798,6 +834,9 @@ class PluginPreview {
     this.description,
     required this.glyph,
     required this.tone,
+    this.icon,
+    this.iconBytes,
+    this.iconMime,
     required this.permissions,
     required this.execAllow,
     required this.os,
@@ -814,6 +853,9 @@ class PluginPreview {
       description.hashCode ^
       glyph.hashCode ^
       tone.hashCode ^
+      icon.hashCode ^
+      iconBytes.hashCode ^
+      iconMime.hashCode ^
       permissions.hashCode ^
       execAllow.hashCode ^
       os.hashCode ^
@@ -832,6 +874,9 @@ class PluginPreview {
           description == other.description &&
           glyph == other.glyph &&
           tone == other.tone &&
+          icon == other.icon &&
+          iconBytes == other.iconBytes &&
+          iconMime == other.iconMime &&
           permissions == other.permissions &&
           execAllow == other.execAllow &&
           os == other.os &&

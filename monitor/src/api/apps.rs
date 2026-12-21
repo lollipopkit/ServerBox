@@ -97,6 +97,8 @@ pub struct Manifest {
     pub description: Option<serde_json::Value>,
     pub glyph: String,
     pub tone: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(default)]
     pub permissions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -233,6 +235,11 @@ pub fn check_manifest(m: &Manifest, first_party: bool) -> Result<(), Refusal> {
     if !TONES.contains(&m.tone.as_str()) {
         return Err(refused("invalidTone"));
     }
+    if let Some(icon) = m.icon.as_deref()
+        && sbm_app_runtime::image::validate_asset_rel_path(icon).is_err()
+    {
+        return Err(refused("invalidIcon"));
+    }
     let mut seen = HashSet::new();
     for p in &m.permissions {
         if !allowed.contains(&p.as_str()) {
@@ -298,9 +305,13 @@ fn valid_entry_path(path: &str) -> bool {
         && path.split('/').all(|c| !c.is_empty() && c != "." && c != ".." && !c.starts_with('.'))
 }
 
-/// What may sit at a package's top: the UI, the manifest, notices.
+/// What may sit at a package's top: the UI, packaged assets, the manifest, notices.
 fn allowed_top(path: &str) -> bool {
-    path == "manifest.json" || path == "backend.wasm" || path.starts_with("ui/") || ["LICENSE", "README.md", "NOTICE", crate::apps::sign::SIGNATURE_FILE].contains(&path)
+    path == "manifest.json"
+        || path == "backend.wasm"
+        || path.starts_with("ui/")
+        || path.starts_with("assets/")
+        || ["LICENSE", "README.md", "NOTICE", crate::apps::sign::SIGNATURE_FILE].contains(&path)
 }
 
 /// Reads and checks a whole package. Nothing is stored before every entry
@@ -372,6 +383,17 @@ pub fn read_package(bytes: &[u8]) -> Result<Package, Refusal> {
     // A backend is what `wasm` means, and only `wasm` brings one.
     if files.contains_key("backend.wasm") != (manifest.kind == "wasm") {
         return Err(refused("backendMismatch"));
+    }
+    if let Some(icon_raw) = manifest.icon.as_deref() {
+        let norm = sbm_app_runtime::image::validate_asset_rel_path(icon_raw)
+            .map_err(|_| refused("invalidIcon"))?;
+        let data = files.get(&norm).ok_or_else(|| refused_at("invalidIcon", &norm))?;
+        sbm_app_runtime::image::validate_packaged_image(
+            &norm,
+            data,
+            sbm_app_runtime::image::MAX_PLUGIN_ICON_BYTES,
+        )
+        .map_err(|_| refused_at("invalidIcon", &norm))?;
     }
     Ok(Package { manifest, files, sha256, signed_by })
 }
@@ -1455,6 +1477,69 @@ pub async fn ui(
         .body(bytes))
 }
 
+/// `GET /apps/{id}/asset/{path}*`: serves a validated packaged image asset
+/// (`asset://...` or `manifest.icon`) belonging to an installed app.
+pub async fn asset(
+    req: HttpRequest,
+    path: web::types::Path<(String, String)>,
+    state: Arc<AppState>,
+) -> Result<HttpResponse, WebError> {
+    if let Err(resp) = authz::jwt_caller(&req, &state).await {
+        return Ok(resp);
+    }
+    let (id, rel_path) = path.into_inner();
+    let Ok(norm) = sbm_app_runtime::image::validate_asset_rel_path(&rel_path) else {
+        return Ok(not_found());
+    };
+    let row: Option<(String, i64)> = match sqlx::query_as(
+        "SELECT sha256, size FROM desk_app_file WHERE app_id = ? AND path = ?",
+    )
+    .bind(&id)
+    .bind(&norm)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => return Ok(super::respond::internal(&e)),
+    };
+    let Some((sha, size)) = row else { return Ok(not_found()) };
+    if size <= 0 || size > sbm_app_runtime::image::MAX_PLUGIN_ASSET_BYTES as i64 {
+        return Ok(not_found());
+    }
+    let etag = format!("\"{sha}\"");
+    if req
+        .headers()
+        .get("if-none-match")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim() == etag)
+    {
+        return Ok(HttpResponse::NotModified()
+            .header("etag", etag)
+            .header("cache-control", "private, no-cache")
+            .build());
+    }
+    let bytes = match state.blobs.read(&sha).await {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(not_found()),
+        Err(e) => return Ok(super::respond::internal(&e)),
+    };
+    let Ok(mime) = sbm_app_runtime::image::validate_packaged_image(
+        &norm,
+        &bytes,
+        sbm_app_runtime::image::MAX_PLUGIN_ASSET_BYTES,
+    ) else {
+        return Ok(not_found());
+    };
+    Ok(HttpResponse::Ok()
+        .content_type(mime)
+        .header("etag", etag)
+        .header("content-security-policy", "default-src 'none'; sandbox")
+        .header("x-content-type-options", "nosniff")
+        .header("referrer-policy", "no-referrer")
+        .header("cache-control", "private, no-cache")
+        .body(bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1470,6 +1555,7 @@ mod tests {
             description: Some(serde_json::json!("Notes kept on the server.")),
             glyph: "sticky_note_2".into(),
             tone: "amber".into(),
+            icon: None,
             permissions: vec!["notifications".into()],
             instances: Some(2),
             size: Some(Size { width: 800, height: 600 }),
@@ -1520,6 +1606,9 @@ mod tests {
             (|m| m.description = Some(serde_json::json!({ "de": "Notizen" })), "invalidDescription"),
             (|m| m.description = Some(serde_json::json!("x".repeat(601))), "invalidDescription"),
             (|m| m.glyph = "<svg>".into(), "invalidGlyph"),
+            (|m| m.icon = Some("../escape.png".into()), "invalidIcon"),
+            (|m| m.icon = Some("assets/icon.exe".into()), "invalidIcon"),
+            (|m| m.icon = Some("icon.png".into()), "invalidIcon"),
             (|m| m.tone = "red".into(), "invalidTone"),
             (|m| m.permissions = vec!["exec".into()], "invalidPermission"),
             (|m| m.permissions = vec!["background".into(), "background".into()], "invalidPermission"),

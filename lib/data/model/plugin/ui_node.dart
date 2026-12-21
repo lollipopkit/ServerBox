@@ -20,6 +20,22 @@ enum PluginUiTone {
   };
 }
 
+/// Content scaling mode matching `sbm_plugin_sdk::UiImageFit`.
+enum PluginUiImageFit {
+  contain,
+  cover,
+  fill,
+  scaleDown;
+
+  static PluginUiImageFit? tryParse(Object? raw) => switch (raw) {
+    'contain' => PluginUiImageFit.contain,
+    'cover' => PluginUiImageFit.cover,
+    'fill' => PluginUiImageFit.fill,
+    'scaleDown' => PluginUiImageFit.scaleDown,
+    _ => null,
+  };
+}
+
 /// Option item shared by [PluginUiTabs], [PluginUiSelect], and [PluginUiChipGroup].
 final class PluginUiOption {
   final String value;
@@ -330,6 +346,8 @@ sealed class PluginUiNode {
         subtitle: _optStr(map, 'subtitle'),
         // TODO: remove legacy snake_case fallback once old external plugins are retired.
         leadingIcon: _optStr(map, 'leading_icon') ?? _optStr(map, 'leadingIcon'),
+        leadingImage:
+            _optStr(map, 'leadingImage') ?? _optStr(map, 'leading_image'),
         trailingText:
             _optStr(map, 'trailing_text') ?? _optStr(map, 'trailingText'),
         actionId: _optStr(map, 'action_id') ?? _optStr(map, 'actionId'),
@@ -559,6 +577,15 @@ sealed class PluginUiNode {
           columns: columns,
         );
       }(),
+      'image' => PluginUiImage(
+        src: _optStr(map, 'src'),
+        srcKey: _optStr(map, 'srcKey'),
+        alt: _optStr(map, 'alt'),
+        width: _optDouble(map, 'width'),
+        height: _optDouble(map, 'height'),
+        fit: PluginUiImageFit.tryParse(map['fit']),
+        radius: _optDouble(map, 'radius'),
+      ),
       'divider' => const PluginUiDivider(),
       'hidden' => const PluginUiHidden(),
       'empty' => PluginUiEmpty(
@@ -680,6 +707,7 @@ final class PluginUiListTile extends PluginUiNode {
   final String title;
   final String? subtitle;
   final String? leadingIcon;
+  final String? leadingImage;
   final String? trailingText;
   final String? actionId;
   final PluginUiActionSpec? action;
@@ -687,6 +715,7 @@ final class PluginUiListTile extends PluginUiNode {
     required this.title,
     this.subtitle,
     this.leadingIcon,
+    this.leadingImage,
     this.trailingText,
     this.actionId,
     this.action,
@@ -1154,6 +1183,26 @@ final class PluginUiHeatGrid extends PluginUiNode {
     this.metricPrefix,
     this.maxValue,
     this.columns,
+  });
+}
+
+final class PluginUiImage extends PluginUiNode {
+  final String? src;
+  final String? srcKey;
+  final String? alt;
+  final double? width;
+  final double? height;
+  final PluginUiImageFit? fit;
+  final double? radius;
+
+  const PluginUiImage({
+    this.src,
+    this.srcKey,
+    this.alt,
+    this.width,
+    this.height,
+    this.fit,
+    this.radius,
   });
 }
 

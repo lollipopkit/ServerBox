@@ -5929,6 +5929,7 @@ dependencies = [
  "flate2",
  "hex",
  "libc",
+ "roxmltree",
  "sbm_plugin_sdk",
  "serde",
  "serde_json",
@@ -5937,6 +5938,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "url",
  "wasmtime",
  "wasmtime-wasi",
 ]

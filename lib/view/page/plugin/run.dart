@@ -504,6 +504,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         execAllow: plugin.execAllow,
         glyph: plugin.glyph,
         tone: plugin.tone,
+        pluginGeneration: plugin.generation,
+        iconPath: plugin.icon,
         signer: plugin.signer,
         isBuiltIn: isBuiltIn,
         readOnly: !hasPending,
@@ -1006,20 +1008,35 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     required String? selectedLabel,
     required List<(String id, String label)> choices,
   }) {
+    Widget wrapWithIcon(Widget content) {
+      if (plugin == null) return content;
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 8,
+        children: [
+          PluginGlyphBadge.fromInfo(plugin, size: 24),
+          Flexible(child: content),
+        ],
+      );
+    }
+
     if (selectedLabel == null) {
-      return Text(
-        title,
-        maxLines: 1,
-        softWrap: false,
-        overflow: TextOverflow.ellipsis,
+      return wrapWithIcon(
+        Text(
+          title,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+        ),
       );
     }
     if (plugin == null || choices.length <= 1) {
-      return TwoLineText(up: title, down: selectedLabel);
+      return wrapWithIcon(TwoLineText(up: title, down: selectedLabel));
     }
     final scheme = Theme.of(context).colorScheme;
     final subColor = scheme.onSurfaceVariant;
-    return Tooltip(
+    return wrapWithIcon(
+      Tooltip(
       message: libL10n.server,
       child: Semantics(
         button: true,
@@ -1080,6 +1097,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -1331,6 +1349,9 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
             '${_reactiveSessionBase}_${_serverId ?? ''}_${Localizations.localeOf(context).toLanguageTag()}',
         spec: currentSpec,
         serverId: _serverId,
+        pluginId: plugin.id,
+        pluginGeneration: plugin.generation,
+        allowNetwork: plugin.approvedPermissions.contains('network'),
         controller: _reactiveController,
         scrollable: true,
         headerSlivers: headers,

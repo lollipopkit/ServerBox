@@ -8,6 +8,11 @@ import type { InstalledApp } from '../types'
 import type { JobView as BaseAppJobView } from '../../../sdk/serverbox-desk/src/protocol'
 import type { ServerEntry } from '../lib/servers.svelte'
 import type { StoredWindow } from './windows.svelte'
+import {
+  MAX_PLUGIN_ASSET_BYTES,
+  encodeBytesToBase64,
+  sniffSafeImageMime,
+} from './webapps/uiNode'
 
 /// Monitor's `AppJobView`, including `hasOutput` when reported by newer agents
 /// so callers can distinguish plugin output from the backend's synthetic error line.
@@ -326,6 +331,30 @@ export const deskApi = {
     if (res.status === 404) return null
     if (!res.ok) throw await errorFrom(res)
     return URL.createObjectURL(await res.blob())
+  },
+
+  /// Packaged plugin image asset as a safe renderable URL. Raster assets use a
+  /// blob object URL (caller revokes `blob:` URLs); SVG assets are validated and
+  /// returned as an opaque `data:image/svg+xml;base64,...` URI so they can never
+  /// execute in the Monitor panel's same-origin context if opened in a new tab.
+  async appAssetUrl(entry: ServerEntry, id: string, relPath: string): Promise<string | null> {
+    const encodedPath = relPath
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/')
+    const res = await raw(entry, `/apps/${encodeURIComponent(id)}/asset/${encodedPath}`, {
+      method: 'GET',
+    })
+    if (res.status === 404) return null
+    if (!res.ok) throw await errorFrom(res)
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_PLUGIN_ASSET_BYTES) return null
+    const mime = sniffSafeImageMime(bytes, MAX_PLUGIN_ASSET_BYTES)
+    if (!mime) return null
+    if (mime === 'image/svg+xml') {
+      return `data:image/svg+xml;base64,${encodeBytesToBase64(bytes)}`
+    }
+    return URL.createObjectURL(new Blob([bytes], { type: mime }))
   },
 
   async putWallpaper(entry: ServerEntry, file: Blob): Promise<string> {

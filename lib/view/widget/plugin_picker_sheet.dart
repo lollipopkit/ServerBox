@@ -297,11 +297,7 @@ class _PluginPickerSheetState extends State<_PluginPickerSheet> {
     final showUses = _sort == PluginPickerSort.frequent && uses > 0;
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 17),
-      leading: PluginGlyphBadge(
-        glyph: plugin.glyph,
-        tone: plugin.tone,
-        size: 30,
-      ),
+      leading: PluginGlyphBadge.fromInfo(plugin, size: 30),
       title: Text(
         plugin.title,
         maxLines: 1,

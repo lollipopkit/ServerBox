@@ -118,6 +118,7 @@ void main() {
       PluginUiSparkline,
       PluginUiTimeSeriesChart,
       PluginUiHeatGrid,
+      PluginUiImage,
       PluginUiDivider,
       PluginUiHidden,
       PluginUiEmpty,

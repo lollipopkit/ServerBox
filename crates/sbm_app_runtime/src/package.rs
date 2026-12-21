@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use tar::Archive;
 use thiserror::Error;
 
+use crate::image::{
+    MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES, validate_asset_rel_path, validate_packaged_image,
+};
 use crate::sign;
 
 pub const MAX_PACKAGE_BYTES: usize = 20 << 20;
@@ -195,6 +198,10 @@ pub struct Manifest {
     pub glyph: String,
     #[serde(default)]
     pub tone: String,
+    /// Optional relative path to a packaged icon image (`assets/icon.png`,
+    /// `.webp`, `.jpg`, `.gif`, `.svg`), covered by the ML-DSA-87 signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(default)]
     pub permissions: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -278,6 +285,10 @@ impl Manifest {
             })
         {
             return Err(PackageError::InvalidManifest("invalid os".into()));
+        }
+        if let Some(icon) = self.icon.as_deref() {
+            validate_asset_rel_path(icon)
+                .map_err(|e| PackageError::InvalidManifest(format!("invalid icon: {e}")))?;
         }
         if let Some(slot) = self.card_slot.as_deref()
             && !KNOWN_CARD_SLOTS.contains(&slot)
@@ -424,14 +435,22 @@ pub struct LoadedPackage {
     pub signer: Option<String>,
     /// Whether the package also ships a static web bundle (`ui/index.html`).
     pub has_web_ui: bool,
+    /// Validated packaged icon bytes (from `manifest.icon`), if declared.
+    pub icon_bytes: Option<Vec<u8>>,
+    /// Canonical MIME type of `icon_bytes` (`image/png`, `image/svg+xml`, etc.).
+    pub icon_mime: Option<String>,
 }
 
-fn combined_digest(manifest_raw: &[u8], wasm_bytes: &[u8]) -> String {
+fn combined_digest(manifest_raw: &[u8], wasm_bytes: &[u8], icon_bytes: Option<&[u8]>) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(&(manifest_raw.len() as u64).to_le_bytes());
     hasher.update(manifest_raw);
     hasher.update(&(wasm_bytes.len() as u64).to_le_bytes());
     hasher.update(wasm_bytes);
+    if let Some(icon) = icon_bytes {
+        hasher.update(&(icon.len() as u64).to_le_bytes());
+        hasher.update(icon);
+    }
     hasher.finalize().to_hex().to_string()
 }
 
@@ -505,8 +524,20 @@ pub fn load_fsba(bytes: &[u8]) -> Result<LoadedPackage, PackageError> {
     manifest.validate(signer_id)?;
 
     let wasm_bytes = files.remove("backend.wasm").ok_or(PackageError::MissingFile("backend.wasm"))?;
+    let (icon_bytes, icon_mime) = if let Some(icon_raw) = manifest.icon.as_deref() {
+        let norm = validate_asset_rel_path(icon_raw)
+            .map_err(|e| PackageError::InvalidManifest(format!("invalid icon: {e}")))?;
+        let data = files.get(&norm).ok_or_else(|| {
+            PackageError::InvalidManifest(format!("manifest icon `{norm}` not found in package"))
+        })?;
+        let mime = validate_packaged_image(&norm, data, MAX_PLUGIN_ICON_BYTES)
+            .map_err(|e| PackageError::InvalidManifest(format!("invalid icon `{norm}`: {e}")))?;
+        (Some(data.clone()), Some(mime.to_string()))
+    } else {
+        (None, None)
+    };
     let wasm_digest = blake3::hash(&wasm_bytes).to_hex().to_string();
-    let content_digest = combined_digest(&manifest_raw, &wasm_bytes);
+    let content_digest = combined_digest(&manifest_raw, &wasm_bytes, icon_bytes.as_deref());
     let has_web_ui = files.contains_key("ui/index.html");
 
     Ok(LoadedPackage {
@@ -516,6 +547,8 @@ pub fn load_fsba(bytes: &[u8]) -> Result<LoadedPackage, PackageError> {
         content_digest,
         signer: signer_id.map(str::to_string),
         has_web_ui,
+        icon_bytes,
+        icon_mime,
     })
 }
 
@@ -598,8 +631,23 @@ pub fn load_dev_dir(dir: &Path) -> Result<LoadedPackage, PackageError> {
         other => other,
     })?;
     let wasm_bytes = read_file_bounded(wasm_file, MAX_PACKAGE_BYTES)?;
+    let (icon_bytes, icon_mime) = if let Some(icon_raw) = manifest.icon.as_deref() {
+        let (data, mime) = read_dev_dir_image_asset(dir, icon_raw, MAX_PLUGIN_ICON_BYTES)
+            .map_err(|e| match e {
+                PackageError::Io(io) if io.kind() == std::io::ErrorKind::NotFound => {
+                    PackageError::InvalidManifest(format!("manifest icon `{icon_raw}` not found"))
+                }
+                PackageError::TooLarge => {
+                    PackageError::InvalidManifest(format!("manifest icon `{icon_raw}` exceeds size limit"))
+                }
+                other => other,
+            })?;
+        (Some(data), Some(mime))
+    } else {
+        (None, None)
+    };
     let wasm_digest = blake3::hash(&wasm_bytes).to_hex().to_string();
-    let content_digest = combined_digest(&manifest_raw, &wasm_bytes);
+    let content_digest = combined_digest(&manifest_raw, &wasm_bytes, icon_bytes.as_deref());
     let ui_dir_ok = std::fs::symlink_metadata(dir.join("ui"))
         .map(|m| !m.file_type().is_symlink() && m.is_dir())
         .unwrap_or(false);
@@ -615,7 +663,132 @@ pub fn load_dev_dir(dir: &Path) -> Result<LoadedPackage, PackageError> {
         content_digest,
         signer: None,
         has_web_ui,
+        icon_bytes,
+        icon_mime,
     })
+}
+
+/// Reads and validates a packaged image asset from a `.fsba` archive.
+pub fn read_fsba_image_asset(
+    archive_bytes: &[u8],
+    rel_path: &str,
+    expected_signer: Option<&str>,
+    max_bytes: usize,
+) -> Result<(Vec<u8>, String), PackageError> {
+    let norm = validate_asset_rel_path(rel_path).map_err(PackageError::UnsafePath)?;
+    let files = unpack_fsba_files(archive_bytes)?;
+    let signer_id = sign::signer(&files).map_err(|_| PackageError::BadSignature)?;
+    if signer_id != expected_signer {
+        return Err(PackageError::BadSignature);
+    }
+    let data = files
+        .get(&norm)
+        .ok_or_else(|| PackageError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, norm.clone())))?;
+    let mime = validate_packaged_image(&norm, data, max_bytes.min(MAX_PLUGIN_ASSET_BYTES))
+        .map_err(PackageError::InvalidManifest)?;
+    Ok((data.clone(), mime.to_string()))
+}
+
+#[cfg(unix)]
+fn open_confined_file(root: &Path, norm_rel: &str) -> Result<std::fs::File, PackageError> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    let root_c = CString::new(root.as_os_str().as_encoded_bytes())
+        .map_err(|_| PackageError::UnsafePath(norm_rel.to_string()))?;
+    // SAFETY: `root_c` is NUL-terminated; opens the root directory read-only.
+    let raw_root = unsafe {
+        libc::open(
+            root_c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if raw_root < 0 {
+        return Err(PackageError::Io(std::io::Error::last_os_error()));
+    }
+    // SAFETY: `raw_root` is a valid freshly opened file descriptor.
+    let mut cur_dir = unsafe { OwnedFd::from_raw_fd(raw_root) };
+
+    let segments: Vec<&str> = norm_rel.split('/').collect();
+    for seg in &segments[..segments.len().saturating_sub(1)] {
+        let seg_c = CString::new(*seg)
+            .map_err(|_| PackageError::UnsafePath(norm_rel.to_string()))?;
+        // SAFETY: `cur_dir` is a valid open directory fd; `seg_c` is NUL-terminated.
+        let next = unsafe {
+            libc::openat(
+                cur_dir.as_raw_fd(),
+                seg_c.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if next < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::ELOOP) || err.raw_os_error() == Some(libc::ENOTDIR) {
+                return Err(PackageError::UnsafePath(norm_rel.to_string()));
+            }
+            return Err(PackageError::Io(err));
+        }
+        // SAFETY: `next` is a valid freshly opened directory fd.
+        cur_dir = unsafe { OwnedFd::from_raw_fd(next) };
+    }
+
+    let leaf = segments
+        .last()
+        .ok_or_else(|| PackageError::UnsafePath(norm_rel.to_string()))?;
+    let leaf_c = CString::new(*leaf)
+        .map_err(|_| PackageError::UnsafePath(norm_rel.to_string()))?;
+    // SAFETY: `cur_dir` is a valid open directory fd; `leaf_c` is NUL-terminated.
+    let raw_file = unsafe {
+        libc::openat(
+            cur_dir.as_raw_fd(),
+            leaf_c.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+        )
+    };
+    if raw_file < 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::ELOOP) {
+            return Err(PackageError::UnsafePath(norm_rel.to_string()));
+        }
+        return Err(PackageError::Io(err));
+    }
+    // SAFETY: `raw_file` is a valid freshly opened file descriptor.
+    let file = unsafe { std::fs::File::from_raw_fd(raw_file) };
+    if !file.metadata()?.is_file() {
+        return Err(PackageError::UnsafePath(norm_rel.to_string()));
+    }
+    Ok(file)
+}
+
+/// Reads and validates an image asset from a local development directory,
+/// binding each intermediate directory traversal to a retained `O_NOFOLLOW`
+/// directory handle on Unix so concurrent symlink swaps cannot escape `dir`.
+pub fn read_dev_dir_image_asset(
+    dir: &Path,
+    rel_path: &str,
+    max_bytes: usize,
+) -> Result<(Vec<u8>, String), PackageError> {
+    let norm = validate_asset_rel_path(rel_path).map_err(PackageError::UnsafePath)?;
+    #[cfg(unix)]
+    let file = open_confined_file(dir, &norm)?;
+    #[cfg(not(unix))]
+    let file = {
+        let mut cur = dir.to_path_buf();
+        let segments: Vec<&str> = norm.split('/').collect();
+        for seg in &segments[..segments.len().saturating_sub(1)] {
+            cur.push(seg);
+            let meta = std::fs::symlink_metadata(&cur)?;
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(PackageError::UnsafePath(norm));
+            }
+        }
+        cur.push(segments[segments.len() - 1]);
+        open_no_symlink(&cur)?
+    };
+    let cap = max_bytes.min(MAX_PLUGIN_ASSET_BYTES);
+    let data = read_file_bounded(file, cap)?;
+    let mime = validate_packaged_image(&norm, &data, cap).map_err(PackageError::InvalidManifest)?;
+    Ok((data, mime.to_string()))
 }
 
 fn normalize_entry_path(p: &Path) -> Result<String, PackageError> {
@@ -782,5 +955,41 @@ mod tests {
         assert_eq!(localized_text(&zh_cn_only, "zh-Hans"), Some("你好".into()));
         let both = serde_json::json!({ "en": "Hello", "zh-CN": "旧", "zh": "新" });
         assert_eq!(localized_text(&both, "zh-SG"), Some("新".into()));
+    }
+
+    #[test]
+    fn loads_and_validates_packaged_manifest_icon_and_assets() {
+        const TINY_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+        let manifest = br#"{"publisher":"acme","name":"demo","version":"1.0.0","api":2,"kind":"wasm","title":"Demo","icon":"assets/icon.png"}"#;
+        let pkg = make_fsba(&[
+            ("manifest.json", manifest),
+            ("backend.wasm", b"\0asm\x01\0\0\0"),
+            ("assets/icon.png", TINY_PNG),
+            ("assets/banner.svg", br#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4"/></svg>"#),
+        ]);
+        let loaded = load_fsba(&pkg).unwrap();
+        assert_eq!(loaded.manifest.icon.as_deref(), Some("assets/icon.png"));
+        assert_eq!(loaded.icon_bytes.as_deref(), Some(TINY_PNG));
+        assert_eq!(loaded.icon_mime.as_deref(), Some("image/png"));
+
+        let (asset_bytes, asset_mime) =
+            read_fsba_image_asset(&pkg, "assets/banner.svg", None, MAX_PLUGIN_ASSET_BYTES).unwrap();
+        assert_eq!(asset_mime, "image/svg+xml");
+        assert!(asset_bytes.starts_with(b"<svg"));
+
+        // Missing declared icon fails manifest validation.
+        let missing_icon = make_fsba(&[
+            ("manifest.json", manifest),
+            ("backend.wasm", b"\0asm\x01\0\0\0"),
+        ]);
+        assert!(matches!(load_fsba(&missing_icon), Err(PackageError::InvalidManifest(_))));
+
+        // Spoofed PNG magic bytes fail validation.
+        let bad_magic = make_fsba(&[
+            ("manifest.json", manifest),
+            ("backend.wasm", b"\0asm\x01\0\0\0"),
+            ("assets/icon.png", b"not a real png"),
+        ]);
+        assert!(matches!(load_fsba(&bad_magic), Err(PackageError::InvalidManifest(_))));
     }
 }

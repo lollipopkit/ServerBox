@@ -1,18 +1,83 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:typed_data';
 
-/// Shared visual icon badge mapping a plugin's semantic `glyph` and `tone` to
-/// native Material icons and theme-aware tinted containers.
+import 'package:material_ui/material_ui.dart';
+import 'package:server_box/core/plugin/plugin_catalog.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi;
+import 'package:server_box/view/widget/plugin_image.dart';
+
+/// Shared visual icon badge mapping a plugin's custom packaged/catalog image or
+/// semantic `glyph` + `tone` fallback to native Material styling.
 class PluginGlyphBadge extends StatelessWidget {
   final String glyph;
   final String tone;
   final double size;
+
+  /// Installed plugin identity + packaged icon relative path (`manifest.icon`).
+  final String? pluginId;
+  final BigInt? pluginGeneration;
+  final String? iconPath;
+
+  /// Pre-extracted icon bytes + MIME (e.g. `PluginPreview` before install).
+  final Uint8List? iconBytes;
+  final String? iconMime;
+
+  /// Remote HTTPS icon URL + optional SHA-256 digest (e.g. catalog entries).
+  final String? iconUrl;
+  final String? iconSha256;
 
   const PluginGlyphBadge({
     super.key,
     required this.glyph,
     required this.tone,
     this.size = 40,
+    this.pluginId,
+    this.pluginGeneration,
+    this.iconPath,
+    this.iconBytes,
+    this.iconMime,
+    this.iconUrl,
+    this.iconSha256,
   });
+
+  factory PluginGlyphBadge.fromInfo(
+    ffi.PluginInfo info, {
+    Key? key,
+    double size = 40,
+  }) => PluginGlyphBadge(
+    key: key,
+    glyph: info.glyph,
+    tone: info.tone,
+    size: size,
+    pluginId: info.id,
+    pluginGeneration: info.generation,
+    iconPath: info.icon,
+  );
+
+  factory PluginGlyphBadge.fromPreview(
+    ffi.PluginPreview preview, {
+    Key? key,
+    double size = 40,
+  }) => PluginGlyphBadge(
+    key: key,
+    glyph: preview.glyph,
+    tone: preview.tone,
+    size: size,
+    iconBytes: preview.iconBytes,
+    iconMime: preview.iconMime,
+  );
+
+  factory PluginGlyphBadge.fromCatalog(
+    PluginCatalogEntry entry, {
+    Key? key,
+    double size = 40,
+  }) => PluginGlyphBadge(
+    key: key,
+    glyph: entry.glyph,
+    tone: entry.tone,
+    size: size,
+    iconUrl: entry.iconUrl,
+    iconSha256: entry.iconSha256,
+  );
 
   static IconData resolveGlyph(String glyph) => switch (glyph) {
     'dashboard' => Icons.dashboard_outlined,
@@ -60,7 +125,7 @@ class PluginGlyphBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final fg = resolveTone(context, tone);
     final radius = size <= 28 ? 8.0 : 12.0;
-    return Container(
+    final fallbackGlyph = Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
@@ -69,6 +134,48 @@ class PluginGlyphBadge extends StatelessWidget {
       ),
       alignment: Alignment.center,
       child: Icon(resolveGlyph(glyph), size: size * 0.5, color: fg),
+    );
+
+    final hasBytes = iconBytes != null && iconBytes!.isNotEmpty;
+    final hasPackaged =
+        pluginId != null &&
+        pluginId!.isNotEmpty &&
+        iconPath != null &&
+        iconPath!.isNotEmpty;
+    final hasRemote = iconUrl != null && iconUrl!.isNotEmpty;
+
+    if (!hasBytes && !hasPackaged && !hasRemote) {
+      return fallbackGlyph;
+    }
+
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: fg.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: PluginImageWidget(
+        bytes: hasBytes ? iconBytes : null,
+        mime: hasBytes ? iconMime : null,
+        src: hasBytes
+            ? null
+            : hasPackaged
+            ? 'asset://$iconPath'
+            : iconUrl,
+        pluginId: hasPackaged ? pluginId : null,
+        pluginGeneration: hasPackaged ? pluginGeneration : null,
+        expectedSha256: (!hasBytes && !hasPackaged) ? iconSha256 : null,
+        allowNetwork: !hasBytes && !hasPackaged && hasRemote,
+        maxRemoteBytes: kMaxPluginIconBytes,
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        fallback: Center(
+          child: Icon(resolveGlyph(glyph), size: size * 0.5, color: fg),
+        ),
+      ),
     );
   }
 }
