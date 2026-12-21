@@ -297,7 +297,12 @@ final class _RoutePickCard extends StatelessWidget {
         ),
       ),
     );
-    if (!selected) return card;
+    final semanticCard = Semantics(
+      checked: selected,
+      inMutuallyExclusiveGroup: true,
+      child: card,
+    );
+    if (!selected) return semanticCard;
     return Theme(
       data: Theme.of(context).copyWith(
         cardTheme: cardThemeWithBorder(
@@ -306,7 +311,7 @@ final class _RoutePickCard extends StatelessWidget {
           width: 1.4,
         ),
       ),
-      child: card,
+      child: semanticCard,
     );
   }
 }

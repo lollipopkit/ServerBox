@@ -798,9 +798,6 @@ extension _Actions on _ServerEditPageState {
   }
 
   void _onSshHostChanged() {
-    if (_simpleNeedsDirectHost.value && _ipController.text.trim().isNotEmpty) {
-      _simpleNeedsDirectHost.value = false;
-    }
     final current = _currentCloudflareTargetHost();
     if (_cfVerifiedApp.value case final verified? when verified.host != current) {
       _cfVerifiedApp.value = null;

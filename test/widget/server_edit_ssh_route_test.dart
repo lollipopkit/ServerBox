@@ -968,6 +968,22 @@ void main() {
       await tester.enterText(textFieldFor(libL10n.host), '198.51.100.7');
       await tester.pumpAndSettle();
       expect(find.text(app_locale.l10n.routeFlattenTailcatHint), findsNothing);
+
+      // Clearing the host again restores the requirement and Advanced guard.
+      await tester.enterText(textFieldFor(libL10n.host), '');
+      await tester.pumpAndSettle();
+      expect(find.text(app_locale.l10n.routeFlattenTailcatHint), findsOneWidget);
+      await tester.tap(find.text(app_locale.l10n.routeEditorAdvanced));
+      await tester.pumpAndSettle();
+      expect(find.text(app_locale.l10n.routeAddRoute), findsNothing);
+      expect(find.text(app_locale.l10n.routeSwitchSimpleUndo), findsOneWidget);
+
+      // Entering a non-empty host allows switching to Advanced.
+      await tester.enterText(textFieldFor(libL10n.host), '198.51.100.7');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(app_locale.l10n.routeEditorAdvanced));
+      await tester.pumpAndSettle();
+      expect(find.text(app_locale.l10n.routeAddRoute), findsOneWidget);
     },
   );
 
@@ -1048,7 +1064,17 @@ void main() {
 
       expect(find.text(app_locale.l10n.routeSwitchSimpleTitle), findsOneWidget);
       // Last match is inside the sheet (behind it: topology canvas and route list).
-      await tester.tap(find.text('SharedMon').last);
+      final sharedMonInSheet = find.text('SharedMon').last;
+      final sharedMonSemantics = find.ancestor(
+        of: sharedMonInSheet,
+        matching: find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.inMutuallyExclusiveGroup == true,
+        ),
+      );
+      expect(tester.widget<Semantics>(sharedMonSemantics).properties.checked, isFalse);
+      await tester.tap(sharedMonInSheet);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Semantics>(sharedMonSemantics).properties.checked, isTrue);
       await tester.pumpAndSettle();
       await tester.tap(find.text(app_locale.l10n.routeSwitchSimpleConfirm));
       await tester.pumpAndSettle();

@@ -1316,7 +1316,8 @@ extension _Widgets on _ServerEditPageState {
         _simpleNeedsDirectHost,
       ]),
       builder: (context, _) {
-        final needsDirectHost = _simpleNeedsDirectHost.value;
+        final needsDirectHost =
+            _simpleNeedsDirectHost.value && _ipController.text.trim().isEmpty;
         final verified = _cfVerifiedApp.value;
         final probing = _cfProbing.value;
         final hint = detectSshHostHint(
