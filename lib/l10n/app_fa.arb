@@ -2095,6 +2095,12 @@
   "routeFlattenEnableRoute": "فعال کردن مسیر",
   "routeFlattenClearedCertPin": "پاک کردن گواهی ثابت‌شده",
   "routeFlattenResetCredential": "بازنشانی اعتبارنامه ناموجود",
+  "pluginSources": "منابع",
+  "pluginOfficial": "رسمی",
+  "pluginAutoUpdate": "به‌روزرسانی خودکار",
+  "pluginAddSource": "افزودن منبع",
+  "pluginSourceAlreadyOfficial": "این نشانی قبلاً فهرست رسمی است",
+  "pluginSourceLimitReached": "حداکثر {count} منبع سفارشی مجاز است",
   "syncKeyUpgradePq": "ارتقای کلید همگام‌سازی به PQ",
   "syncKeyUpgradeHint": "برای ارتقا به ML-KEM-768 + X25519 جایگزین کنید",
   "syncKeyPqCompatTip": "داده‌های جدید از ML-KEM-768 + X25519 استفاده می‌کنند. دستگاه‌های دیگر باید پیش از همگام‌سازی به‌روزرسانی شوند؛ داده‌های قبلی خواندنی می‌مانند. رمزگشایی آفلاین به age ≥ 1.3.0 نیاز دارد."

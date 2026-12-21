@@ -2084,6 +2084,12 @@
   "routeFlattenEnableRoute": "Route inschakelen",
   "routeFlattenClearedCertPin": "Vastgezet certificaat wissen",
   "routeFlattenResetCredential": "Ontbrekende inloggegevens resetten",
+  "pluginSources": "Bronnen",
+  "pluginOfficial": "Officieel",
+  "pluginAutoUpdate": "Automatisch bijwerken",
+  "pluginAddSource": "Bron toevoegen",
+  "pluginSourceAlreadyOfficial": "Deze URL is al de officiële catalogus",
+  "pluginSourceLimitReached": "Maximum van {count} aangepaste bronnen bereikt",
   "syncKeyUpgradePq": "Synchronisatiesleutel upgraden naar PQ",
   "syncKeyUpgradeHint": "Vervang om naar ML-KEM-768 + X25519 te gaan",
   "syncKeyPqCompatTip": "Nieuwe gegevens gebruiken ML-KEM-768 + X25519. Andere apparaten moeten eerst updaten; oudere gegevens blijven leesbaar. Offline ontsleutelen vereist age ≥ 1.3.0."

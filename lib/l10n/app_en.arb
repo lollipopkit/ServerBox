@@ -8846,6 +8846,35 @@
   "@routeFlattenResetCredential": {
     "description": "Adjustment label when resetting a missing or mismatched credential."
   },
+  "pluginSources": "Sources",
+  "@pluginSources": {
+    "description": "Button and sheet title for managing plugin catalog sources."
+  },
+  "pluginOfficial": "Official",
+  "@pluginOfficial": {
+    "description": "Label for the built-in official plugin catalog source."
+  },
+  "pluginAutoUpdate": "Auto-update",
+  "@pluginAutoUpdate": {
+    "description": "Toggle label for opt-in auto-updates of first-party plugins."
+  },
+  "pluginAddSource": "Add source",
+  "@pluginAddSource": {
+    "description": "Button and input sheet title for adding a third-party catalog URL."
+  },
+  "pluginSourceAlreadyOfficial": "This URL is already the official catalog",
+  "@pluginSourceAlreadyOfficial": {
+    "description": "Toast shown when trying to add a URL that matches the official plugin catalog."
+  },
+  "pluginSourceLimitReached": "Maximum of {count} custom sources reached",
+  "@pluginSourceLimitReached": {
+    "description": "Toast shown when the custom plugin catalog source limit is reached.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "syncKeyUpgradePq": "Upgrade sync key to PQ",
   "@syncKeyUpgradePq": {
     "description": "Action title to rotate a legacy X25519 sync key to hybrid PQ."

@@ -1159,7 +1159,12 @@ const es = {
 	settingsInstalledApps: 'Instaladas',
 	settingsInstallApp: 'Instalar un paquete de app',
 	settingsInstallAppButton: 'Instalar…',
-	settingsAppWaiting: 'Pendiente de aprobación',
+
+	settingsCatalogSources: 'Orígenes del catálogo',
+	settingsCatalogOfficial: 'Oficial',
+	settingsCatalogAddPlaceholder: 'https://example.com/plugins/index.json',
+	settingsCatalogAdd: 'Añadir',
+	settingsCatalogRemoveMessage: '¿Eliminar el origen {url}?',	settingsAppWaiting: 'Pendiente de aprobación',
 	settingsAppApprove: 'Aprobar',
 	settingsAppRemove: 'Eliminar',
 	settingsAppApproveMessage: 'Permitir que {name} se ejecute en este escritorio y {permissions}.',

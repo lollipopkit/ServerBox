@@ -2084,6 +2084,12 @@
   "routeFlattenEnableRoute": "Включить маршрут",
   "routeFlattenClearedCertPin": "Сбросить закреплённый сертификат",
   "routeFlattenResetCredential": "Сбросить отсутствующие данные входа",
+  "pluginSources": "Источники",
+  "pluginOfficial": "Официальный",
+  "pluginAutoUpdate": "Автообновление",
+  "pluginAddSource": "Добавить источник",
+  "pluginSourceAlreadyOfficial": "Этот URL уже является официальным каталогом",
+  "pluginSourceLimitReached": "Достигнут максимум пользовательских источников ({count})",
   "syncKeyUpgradePq": "Обновить ключ синхронизации до PQ",
   "syncKeyUpgradeHint": "Замените для перехода на ML-KEM-768 + X25519",
   "syncKeyPqCompatTip": "Новые данные используют ML-KEM-768 + X25519. Другие устройства должны обновиться перед синхронизацией; старые данные остаются читаемыми. Для офлайн-расшифровки нужен age ≥ 1.3.0."

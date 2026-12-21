@@ -7489,6 +7489,26 @@ class AppLocalizationsUk extends AppLocalizations {
   String get routeFlattenResetCredential => 'Скинути відсутні облікові дані';
 
   @override
+  String get pluginSources => 'Джерела';
+
+  @override
+  String get pluginOfficial => 'Офіційне';
+
+  @override
+  String get pluginAutoUpdate => 'Автооновлення';
+
+  @override
+  String get pluginAddSource => 'Додати джерело';
+
+  @override
+  String get pluginSourceAlreadyOfficial => 'Цей URL уже є офіційним каталогом';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'Досягнуто максимуму власних джерел ($count)';
+  }
+
+  @override
   String get syncKeyUpgradePq => 'Оновити ключ синхронізації до PQ';
 
   @override

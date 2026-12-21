@@ -1159,7 +1159,12 @@ const id = {
 	settingsInstalledApps: 'Terpasang',
 	settingsInstallApp: 'Pasang paket aplikasi',
 	settingsInstallAppButton: 'Pasang…',
-	settingsAppWaiting: 'Menunggu persetujuan',
+
+	settingsCatalogSources: 'Sumber katalog',
+	settingsCatalogOfficial: 'Resmi',
+	settingsCatalogAddPlaceholder: 'https://example.com/plugins/index.json',
+	settingsCatalogAdd: 'Tambah',
+	settingsCatalogRemoveMessage: 'Hapus sumber {url}?',	settingsAppWaiting: 'Menunggu persetujuan',
 	settingsAppApprove: 'Setujui',
 	settingsAppRemove: 'Hapus',
 	settingsAppApproveMessage: 'Izinkan {name} berjalan di desktop ini dan {permissions}.',

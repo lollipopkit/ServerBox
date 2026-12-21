@@ -2084,6 +2084,12 @@
   "routeFlattenEnableRoute": "Aktifkan rute",
   "routeFlattenClearedCertPin": "Hapus sertifikat tersemat",
   "routeFlattenResetCredential": "Atur ulang kredensial yang hilang",
+  "pluginSources": "Sumber",
+  "pluginOfficial": "Resmi",
+  "pluginAutoUpdate": "Pembaruan otomatis",
+  "pluginAddSource": "Tambah sumber",
+  "pluginSourceAlreadyOfficial": "URL ini sudah menjadi katalog resmi",
+  "pluginSourceLimitReached": "Batas maksimum {count} sumber kustom tercapai",
   "syncKeyUpgradePq": "Tingkatkan kunci sinkronisasi ke PQ",
   "syncKeyUpgradeHint": "Ganti untuk beralih ke ML-KEM-768 + X25519",
   "syncKeyPqCompatTip": "Data baru menggunakan ML-KEM-768 + X25519. Perangkat lain harus diperbarui sebelum menyinkronkan; data lama tetap dapat dibaca. Dekripsi luring memerlukan age ≥ 1.3.0."

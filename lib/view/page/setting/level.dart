@@ -57,6 +57,7 @@ final class SettingsTabs extends StatelessWidget {
             _TabButton(
               icon: node.icon,
               label: node.title,
+              badge: node.badge?.call(),
               // A branch counts as on while what is showing is inside it.
               selected: node.flattened.any((e) => e.id == selectedId),
               onTap: () => onTap(node),
@@ -143,12 +144,14 @@ final class SettingsTabs extends StatelessWidget {
 final class _TabButton extends StatelessWidget {
   final IconData icon;
   final String? label;
+  final Widget? badge;
   final bool selected;
   final VoidCallback? onTap;
 
   const _TabButton({
     required this.icon,
     this.label,
+    this.badge,
     this.selected = false,
     this.onTap,
   });
@@ -194,7 +197,14 @@ final class _TabButton extends StatelessWidget {
                   color: selected ? scheme.secondaryContainer : null,
                   borderRadius: BorderRadius.circular(_indicator.height / 2),
                 ),
-                child: ThemedIcon(icon, size: 20, color: color),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    ThemedIcon(icon, size: 20, color: color),
+                    if (badge case final badge?)
+                      Positioned(top: -4, right: -10, child: badge),
+                  ],
+                ),
               ),
               if (label != null) ...[
                 const SizedBox(height: 3),
@@ -304,6 +314,7 @@ final class SettingsContentHeader extends StatelessWidget {
                           for (final node in nodes)
                             _SettingsPill(
                               label: node.title,
+                              badge: node.badge?.call(),
                               selected: node.id == selectedId,
                               onTap: () => onTap(node),
                             ),
@@ -324,9 +335,11 @@ final class _SettingsPill extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.badge,
   });
 
   final String label;
+  final Widget? badge;
   final bool selected;
   final VoidCallback onTap;
 
@@ -356,16 +369,23 @@ final class _SettingsPill extends StatelessWidget {
           ),
           child: Center(
             widthFactor: 1,
-            child: Text(
-              label,
-              maxLines: 1,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
-                color: selected
-                    ? style.selectedTextColor ?? scheme.onSecondaryContainer
-                    : style.textColor ?? Colors.grey,
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 5,
+              children: [
+                Text(
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+                    color: selected
+                        ? style.selectedTextColor ?? scheme.onSecondaryContainer
+                        : style.textColor ?? Colors.grey,
+                  ),
+                ),
+                ?badge,
+              ],
             ),
           ),
         ),

@@ -2084,6 +2084,12 @@
   "routeFlattenEnableRoute": "Marşrutu aktiv et",
   "routeFlattenClearedCertPin": "Sabitlənmiş sertifikatı təmizlə",
   "routeFlattenResetCredential": "Çatışmayan məlumatı sıfırla",
+  "pluginSources": "Mənbələr",
+  "pluginOfficial": "Rəsmi",
+  "pluginAutoUpdate": "Avto-yeniləmə",
+  "pluginAddSource": "Mənbə əlavə et",
+  "pluginSourceAlreadyOfficial": "Bu URL artıq rəsmi kataloqdur",
+  "pluginSourceLimitReached": "Maksimum {count} fərdi mənbə limitinə çatıldı",
   "syncKeyUpgradePq": "Sinxronizasiya açarını PQ-ya yüksəlt",
   "syncKeyUpgradeHint": "ML-KEM-768 + X25519-a yüksəltmək üçün dəyişdirin",
   "syncKeyPqCompatTip": "Yeni məlumatlar ML-KEM-768 + X25519 istifadə edir. Digər cihazlar əvvəlcə tətbiqi yeniləməlidir; köhnə məlumatlar oxunaqlı qalır. Oflayn deşifrə üçün age ≥ 1.3.0 lazımdır."

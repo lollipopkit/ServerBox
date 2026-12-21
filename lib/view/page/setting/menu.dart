@@ -34,6 +34,9 @@ final class SettingsNode {
   /// is signed in.
   final Widget Function()? subtitle;
 
+  /// Optional compact trailing badge (e.g. plugin update count).
+  final Widget Function()? badge;
+
   /// Extra search terms for standalone embedded pages whose rows are not built
   /// by [AppSettingsPage].
   final String? keywords;
@@ -62,6 +65,7 @@ final class SettingsNode {
     this.feature,
     this.leading,
     this.subtitle,
+    this.badge,
     this.keywords,
     this.groupTitle,
   }) : builder = page,
@@ -72,6 +76,7 @@ final class SettingsNode {
     required this.title,
     required this.icon,
     required this.children,
+    this.badge,
     this.keywords,
     this.groupTitle,
   }) : builder = null,
@@ -203,7 +208,14 @@ final class SettingsList extends StatelessWidget {
             _SettingsRow(
               node: node,
               onTap: () => onTap(node),
-              trailing: const Icon(Icons.keyboard_arrow_right, size: 18),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 6,
+                children: [
+                  if (node.badge case final badge?) badge(),
+                  const Icon(Icons.keyboard_arrow_right, size: 18),
+                ],
+              ),
             ),
           ],
       ],
@@ -323,6 +335,10 @@ final class _SettingsMenuRow extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (node.badge case final badge?) ...[
+                  badge(),
+                  const SizedBox(width: 6),
+                ],
                 // How many pages the subject holds, which is what the fold
                 // used to say before it was opened.
                 if (node.children.isNotEmpty)

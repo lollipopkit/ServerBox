@@ -702,6 +702,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginExpectedInstall dco_decode_box_autoadd_plugin_expected_install(
+    dynamic raw,
+  );
+
+  @protected
   PluginHookEvent dco_decode_box_autoadd_plugin_hook_event(dynamic raw);
 
   @protected
@@ -1550,6 +1555,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MoshConnectData? dco_decode_opt_box_autoadd_mosh_connect_data(dynamic raw);
 
   @protected
+  PluginExpectedInstall? dco_decode_opt_box_autoadd_plugin_expected_install(
+    dynamic raw,
+  );
+
+  @protected
   PluginScheduleCadence? dco_decode_opt_box_autoadd_plugin_schedule_cadence(
     dynamic raw,
   );
@@ -1702,6 +1712,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginBridgeError dco_decode_plugin_bridge_error(dynamic raw);
+
+  @protected
+  PluginExpectedInstall dco_decode_plugin_expected_install(dynamic raw);
 
   @protected
   PluginExportKind dco_decode_plugin_export_kind(dynamic raw);
@@ -2746,6 +2759,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MoshPredictionOverlay sse_decode_box_autoadd_mosh_prediction_overlay(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginExpectedInstall sse_decode_box_autoadd_plugin_expected_install(
     SseDeserializer deserializer,
   );
 
@@ -3804,6 +3822,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginExpectedInstall? sse_decode_opt_box_autoadd_plugin_expected_install(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PluginScheduleCadence? sse_decode_opt_box_autoadd_plugin_schedule_cadence(
     SseDeserializer deserializer,
   );
@@ -4012,6 +4035,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginBridgeError sse_decode_plugin_bridge_error(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginExpectedInstall sse_decode_plugin_expected_install(
     SseDeserializer deserializer,
   );
 
@@ -5267,6 +5295,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_mosh_prediction_overlay(
     MoshPredictionOverlay self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_plugin_expected_install(
+    PluginExpectedInstall self,
     SseSerializer serializer,
   );
 
@@ -6614,6 +6648,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_plugin_expected_install(
+    PluginExpectedInstall? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_plugin_schedule_cadence(
     PluginScheduleCadence? self,
     SseSerializer serializer,
@@ -6865,6 +6905,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_plugin_bridge_error(
     PluginBridgeError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_expected_install(
+    PluginExpectedInstall self,
     SseSerializer serializer,
   );
 

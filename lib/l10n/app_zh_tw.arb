@@ -2084,6 +2084,12 @@
   "routeFlattenEnableRoute": "啟用該路由",
   "routeFlattenClearedCertPin": "清除憑證固定",
   "routeFlattenResetCredential": "重設缺失憑證",
+  "pluginSources": "來源",
+  "pluginOfficial": "官方",
+  "pluginAutoUpdate": "自動更新",
+  "pluginAddSource": "新增來源",
+  "pluginSourceAlreadyOfficial": "此 URL 已是官方目錄",
+  "pluginSourceLimitReached": "已達到自訂來源上限（{count}）",
   "syncKeyUpgradePq": "升級同步金鑰至抗量子",
   "syncKeyUpgradeHint": "更換以升級為 ML-KEM-768 + X25519",
   "syncKeyPqCompatTip": "新資料使用 ML-KEM-768 + X25519。其他裝置需先更新應用程式，歷史資料仍可解密。離線解密需 age ≥ 1.3.0。"

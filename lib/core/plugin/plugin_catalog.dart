@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
 /// Single plugin entry offered by a static `.fsba` catalog JSON index.
 final class PluginCatalogEntry {
@@ -27,6 +28,8 @@ final class PluginCatalogEntry {
   final String kind;
   final int? size;
   final List<String> permissions;
+  final String sourceUrl;
+  final bool isOfficial;
 
   const PluginCatalogEntry({
     required this.id,
@@ -43,7 +46,12 @@ final class PluginCatalogEntry {
     this.kind = 'wasm',
     this.size,
     this.permissions = const [],
+    this.sourceUrl = '',
+    this.isOfficial = false,
   });
+
+  /// Display host for attribution (e.g. `example.com`).
+  String get sourceHost => Uri.tryParse(sourceUrl)?.host ?? sourceUrl;
 
   bool supportsHost(String host) {
     if (hosts.isNotEmpty) return hosts.contains(host);
@@ -63,6 +71,8 @@ final class PluginCatalogEntry {
     Map<String, Object?> raw,
     Uri baseUri, {
     String locale = 'en',
+    String? sourceUrl,
+    bool isOfficial = false,
   }) {
     final id = raw['id'];
     final version = raw['version'];
@@ -168,6 +178,8 @@ final class PluginCatalogEntry {
       kind: kind,
       size: size,
       permissions: perms,
+      sourceUrl: sourceUrl ?? baseUri.toString(),
+      isOfficial: isOfficial,
     );
   }
 
@@ -242,7 +254,7 @@ final class _Semver implements Comparable<_Semver> {
   static final _digits = RegExp(r'^[0-9]+$');
 
   final List<int> core;
-  final List<String> prerelease;
+  final List<({int? number, String raw})> prerelease;
 
   const _Semver(this.core, this.prerelease);
 
@@ -261,12 +273,30 @@ final class _Semver implements Comparable<_Semver> {
     if (parts.isEmpty || parts.length > 3) return null;
     final nums = <int>[0, 0, 0];
     for (var i = 0; i < parts.length; i++) {
-      if (!_digits.hasMatch(parts[i])) return null;
-      nums[i] = int.parse(parts[i]);
+      final parsed = _parseNumericPart(parts[i]);
+      if (parsed == null) return null;
+      nums[i] = parsed;
     }
-    final pre = preStr.isEmpty ? const <String>[] : preStr.split('.');
-    if (pre.any((p) => p.isEmpty)) return null;
+    final rawPre = preStr.isEmpty ? const <String>[] : preStr.split('.');
+    final pre = <({int? number, String raw})>[];
+    for (final p in rawPre) {
+      if (p.isEmpty) return null;
+      if (_digits.hasMatch(p)) {
+        final parsed = _parseNumericPart(p);
+        if (parsed == null) return null;
+        pre.add((number: parsed, raw: p));
+      } else {
+        pre.add((number: null, raw: p));
+      }
+    }
     return _Semver(nums, pre);
+  }
+
+  static int? _parseNumericPart(String raw) {
+    if (!_digits.hasMatch(raw)) return null;
+    // SemVer 2.0.0 forbids leading zeros in numeric identifiers.
+    if (raw.length > 1 && raw.startsWith('0')) return null;
+    return int.tryParse(raw);
   }
 
   @override
@@ -283,15 +313,31 @@ final class _Semver implements Comparable<_Semver> {
     for (var i = 0; i < len; i++) {
       final a = prerelease[i];
       final b = other.prerelease[i];
-      if (a == b) continue;
-      final aNum = _digits.hasMatch(a);
-      final bNum = _digits.hasMatch(b);
-      if (aNum && bNum) return int.parse(a).compareTo(int.parse(b));
-      if (aNum != bNum) return aNum ? -1 : 1; // numeric < non-numeric
-      return a.compareTo(b);
+      if (a.raw == b.raw) continue;
+      final aNum = a.number;
+      final bNum = b.number;
+      if (aNum != null && bNum != null) return aNum.compareTo(bNum);
+      if ((aNum != null) != (bNum != null)) {
+        return aNum != null ? -1 : 1; // numeric < non-numeric
+      }
+      return a.raw.compareTo(b.raw);
     }
     return prerelease.length.compareTo(other.prerelease.length);
   }
+}
+
+/// Aggregated result of fetching the official catalog mirrors alongside any
+/// user-configured third-party catalog sources.
+final class PluginCatalogFetchResult {
+  final List<PluginCatalogEntry> entries;
+  final String activeOfficialUrl;
+  final Map<String, String> sourceErrors;
+
+  const PluginCatalogFetchResult({
+    required this.entries,
+    required this.activeOfficialUrl,
+    this.sourceErrors = const {},
+  });
 }
 
 /// Parses static `.fsba` catalog JSON indices, verifies downloaded packages
@@ -299,6 +345,7 @@ final class _Semver implements Comparable<_Semver> {
 final class PluginCatalog {
   static const maxCatalogBytes = 2 * 1024 * 1024;
   static const maxEntries = 200;
+  static const maxCustomSources = 20;
 
   /// First-party Ed25519 key IDs trusted for official catalog entries (must
   /// stay aligned with `crates/sbm_app_runtime/src/sign.rs`).
@@ -333,6 +380,7 @@ final class PluginCatalog {
     String catalogUrl, {
     String locale = 'en',
     bool requireOfficialSignature = false,
+    bool isOfficial = false,
     Duration timeout = const Duration(seconds: 30),
   }) async {
     final initialUri = Uri.parse(catalogUrl.trim());
@@ -347,6 +395,8 @@ final class PluginCatalog {
       baseUri,
       locale: locale,
       requireOfficialSignature: requireOfficialSignature,
+      sourceUrl: catalogUrl.trim(),
+      isOfficial: isOfficial,
     );
   }
 
@@ -358,6 +408,7 @@ final class PluginCatalog {
     List<String> catalogUrls, {
     String locale = 'en',
     bool requireOfficialSignature = false,
+    bool isOfficial = false,
   }) async {
     if (catalogUrls.isEmpty) {
       throw const FormatException('No catalog URLs provided');
@@ -374,6 +425,7 @@ final class PluginCatalog {
           url,
           locale: locale,
           requireOfficialSignature: requireOfficialSignature,
+          isOfficial: isOfficial,
           timeout: perMirrorTimeout,
         );
         return (sourceUrl: url, entries: entries);
@@ -383,6 +435,78 @@ final class PluginCatalog {
       }
     }
     Error.throwWithStackTrace(lastError!, lastTrace!);
+  }
+
+  /// Fetches the official catalog mirror chain and all configured third-party
+  /// sources independently. Official entries take precedence so third-party
+  /// sources can never shadow official IDs, and one failing source never blocks
+  /// the others.
+  static Future<PluginCatalogFetchResult> fetchAll(
+    PluginService service, {
+    required List<String> officialUrls,
+    List<String> customUrls = const [],
+    String locale = 'en',
+  }) async {
+    final errors = <String, String>{};
+    final officialKey = officialUrls.isNotEmpty ? officialUrls.first : '';
+    var activeOfficialUrl = officialKey;
+    List<PluginCatalogEntry> officialEntries = const [];
+
+    final officialFuture = officialUrls.isEmpty
+        ? Future<void>.value()
+        : fetchWithFallback(
+            service,
+            officialUrls,
+            locale: locale,
+            requireOfficialSignature: true,
+            isOfficial: true,
+          ).then<void>(
+            (res) {
+              activeOfficialUrl = res.sourceUrl;
+              officialEntries = res.entries;
+            },
+            onError: (Object e) {
+              errors[officialKey] = e.toString();
+            },
+          );
+
+    final customResults = List<List<PluginCatalogEntry>?>.filled(
+      customUrls.length,
+      null,
+    );
+    final customFutures = [
+      for (var i = 0; i < customUrls.length; i++)
+        fetch(
+          service,
+          customUrls[i],
+          locale: locale,
+          requireOfficialSignature: false,
+          isOfficial: false,
+          timeout: const Duration(seconds: 12),
+        ).then<void>(
+          (entries) => customResults[i] = entries,
+          onError: (Object e) => errors[customUrls[i]] = e.toString(),
+        ),
+    ];
+
+    await Future.wait([officialFuture, ...customFutures]);
+
+    final merged = <PluginCatalogEntry>[];
+    final seen = <String>{};
+    for (final e in officialEntries) {
+      if (seen.add(e.id)) merged.add(e);
+    }
+    for (final list in customResults) {
+      if (list == null) continue;
+      for (final e in list) {
+        if (seen.add(e.id)) merged.add(e);
+      }
+    }
+    return PluginCatalogFetchResult(
+      entries: merged,
+      activeOfficialUrl: activeOfficialUrl,
+      sourceErrors: errors,
+    );
   }
 
   /// Downloads [entry.downloadUrl] and verifies its SHA-256 digest when
@@ -409,6 +533,8 @@ final class PluginCatalog {
     Uri baseUri, {
     String locale = 'en',
     bool requireOfficialSignature = false,
+    String? sourceUrl,
+    bool isOfficial = false,
   }) {
     final decoded = jsonDecode(utf8.decode(bytes));
     final rawList = switch (decoded) {
@@ -427,6 +553,8 @@ final class PluginCatalog {
         item.cast<String, Object?>(),
         baseUri,
         locale: locale,
+        sourceUrl: sourceUrl,
+        isOfficial: isOfficial,
       );
       if (entry == null) continue;
       if (requireOfficialSignature &&
@@ -453,5 +581,77 @@ final class PluginCatalog {
     final l = _Semver.tryParse(installed);
     if (r == null || l == null) return false;
     return r.compareTo(l) > 0;
+  }
+
+  /// Returns catalog entries with strictly newer SemVer versions for eligible
+  /// installed plugins (non-dev, no pending permissions).
+  static Map<String, PluginCatalogEntry> computeAvailableUpdates(
+    List<ffi.PluginInfo> installed,
+    List<PluginCatalogEntry> catalog,
+  ) {
+    if (installed.isEmpty || catalog.isEmpty) return const {};
+    final catalogById = <String, PluginCatalogEntry>{};
+    for (final e in catalog) {
+      catalogById.putIfAbsent(e.id, () => e);
+    }
+    final out = <String, PluginCatalogEntry>{};
+    for (final p in installed) {
+      if (p.isDev || p.pendingPermissions.isNotEmpty) continue;
+      final entry = catalogById[p.id];
+      if (entry == null) continue;
+      if (isUpdateAvailable(entry.version, p.version)) {
+        out[p.id] = entry;
+      }
+    }
+    return out;
+  }
+
+  /// Pre-download eligibility check for silent first-party auto-updates.
+  static bool canAutoUpdate(
+    ffi.PluginInfo installed,
+    PluginCatalogEntry entry,
+  ) {
+    if (!entry.isOfficial ||
+        entry.sha256 == null ||
+        !entry.hasTrustedFirstPartyClaim) {
+      return false;
+    }
+    if (installed.isDev ||
+        installed.pendingPermissions.isNotEmpty ||
+        installed.signer == null ||
+        !trustedFirstPartyKeys.contains(installed.signer)) {
+      return false;
+    }
+    if (installed.id != entry.id) return false;
+    return isUpdateAvailable(entry.version, installed.version);
+  }
+
+  /// Post-download check ensuring the inspected archive preserves the exact
+  /// trusted signer and requests no widened permissions or `execAllow` entries.
+  static bool canAutoUpdatePreview(
+    ffi.PluginInfo installed,
+    ffi.PluginPreview preview,
+  ) {
+    if (installed.isDev ||
+        installed.pendingPermissions.isNotEmpty ||
+        installed.signer == null ||
+        !trustedFirstPartyKeys.contains(installed.signer)) {
+      return false;
+    }
+    if (preview.id != installed.id || preview.signer != installed.signer) {
+      return false;
+    }
+    if (!isUpdateAvailable(preview.version, installed.version)) {
+      return false;
+    }
+    final approvedPerms = installed.approvedPermissions.toSet();
+    if (!approvedPerms.containsAll(preview.permissions)) {
+      return false;
+    }
+    final existingExecAllow = installed.execAllow.toSet();
+    if (!existingExecAllow.containsAll(preview.execAllow)) {
+      return false;
+    }
+    return true;
   }
 }

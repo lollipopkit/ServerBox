@@ -7036,6 +7036,26 @@ class AppLocalizationsZh extends AppLocalizations {
   String get routeFlattenResetCredential => '重置缺失凭据';
 
   @override
+  String get pluginSources => '来源';
+
+  @override
+  String get pluginOfficial => '官方';
+
+  @override
+  String get pluginAutoUpdate => '自动更新';
+
+  @override
+  String get pluginAddSource => '添加来源';
+
+  @override
+  String get pluginSourceAlreadyOfficial => '此 URL 已是官方目录';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return '已达到自定义来源上限（$count）';
+  }
+
+  @override
   String get syncKeyUpgradePq => '升级同步密钥至抗量子';
 
   @override
@@ -14081,6 +14101,26 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get routeFlattenResetCredential => '重設缺失憑證';
+
+  @override
+  String get pluginSources => '來源';
+
+  @override
+  String get pluginOfficial => '官方';
+
+  @override
+  String get pluginAutoUpdate => '自動更新';
+
+  @override
+  String get pluginAddSource => '新增來源';
+
+  @override
+  String get pluginSourceAlreadyOfficial => '此 URL 已是官方目錄';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return '已達到自訂來源上限（$count）';
+  }
 
   @override
   String get syncKeyUpgradePq => '升級同步金鑰至抗量子';

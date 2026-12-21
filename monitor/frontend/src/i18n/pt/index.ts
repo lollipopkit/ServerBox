@@ -1159,7 +1159,12 @@ const pt = {
 	settingsInstalledApps: 'Instaladas',
 	settingsInstallApp: 'Instalar um pacote de app',
 	settingsInstallAppButton: 'Instalar…',
-	settingsAppWaiting: 'Aguardando aprovação',
+
+	settingsCatalogSources: 'Fontes do catálogo',
+	settingsCatalogOfficial: 'Oficial',
+	settingsCatalogAddPlaceholder: 'https://example.com/plugins/index.json',
+	settingsCatalogAdd: 'Adicionar',
+	settingsCatalogRemoveMessage: 'Remover a fonte {url}?',	settingsAppWaiting: 'Aguardando aprovação',
 	settingsAppApprove: 'Aprovar',
 	settingsAppRemove: 'Remover',
 	settingsAppApproveMessage: 'Permitir que {name} seja executada nesta área de trabalho e {permissions}.',

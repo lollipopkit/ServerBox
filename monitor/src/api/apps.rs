@@ -40,6 +40,7 @@ use ntex::web::{self, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::apps::catalog::{DeskCatalog, Offered, replaces};
 use crate::core::app_id;
 use crate::core::blobs::Blobs;
 use super::admin::{Reauth, reauth};
@@ -855,6 +856,22 @@ fn should_auto_upgrade(installed: &Installed, package: &Package) -> bool {
     later(&package.manifest.version, &installed.version) || (trust_upgrade && same_version)
 }
 
+/// Selects the first-party auto-install candidate for [id], falling back to
+/// the bundled package when `catalog.resolve` picks an extra-source offer.
+fn select_first_party_offer(
+    catalog: &DeskCatalog,
+    id: &str,
+    installed_signer: Option<&str>,
+    extra_sources: &HashSet<String>,
+) -> Option<Arc<Offered>> {
+    match catalog.resolve(id, installed_signer) {
+        Some(o) if o.repo.as_deref().is_some_and(|r| extra_sources.contains(r)) => {
+            catalog.bundled(id).filter(|b| replaces(installed_signer, b.package.signed_by))
+        }
+        other => other,
+    }
+}
+
 /// The desk apps the agent ships signed with a first-party key (and the
 /// store's later first-party versions of them) are installed and approved on
 /// their own on the systems they are for, and kept at the latest version. One
@@ -873,7 +890,23 @@ pub async fn keep_first_party(state: &AppState) {
                 continue;
             }
         };
-        let Some(offered) = catalog.resolve(&id, installed.as_ref().and_then(|i| i.signed_by.as_deref())) else {
+        let installed_signer = installed.as_ref().and_then(|i| i.signed_by.as_deref());
+        // Hold `extra_sources_lock` across the snapshot + `resolve` so a
+        // concurrent source add cannot slip an extra-source offer past the
+        // exclusion, while `last_extra_plugin_catalog_urls` covers recently
+        // removed sources until `prune_repos` deletes them from `desk`.
+        let offered = {
+            let _extra_guard = state.stacks.catalog.lock_extra_sources().await;
+            let extra_sources: HashSet<String> = state
+                .stacks
+                .catalog
+                .extra_plugin_catalog_urls()
+                .into_iter()
+                .chain(state.stacks.catalog.last_extra_plugin_catalog_urls())
+                .collect();
+            select_first_party_offer(catalog, &id, installed_signer, &extra_sources)
+        };
+        let Some(offered) = offered else {
             continue;
         };
         if !is_first_party_auto_install(&offered) {
@@ -927,6 +960,210 @@ struct OfferedView<'a> {
     signed_by: Option<&'static str>,
     source: crate::apps::catalog::Source,
     repo: Option<&'a str>,
+}
+
+const MAX_EXTRA_CATALOG_SOURCES: i64 = 20;
+const MAX_CATALOG_SOURCE_URL_BYTES: usize = 2048;
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogSourceRow {
+    pub url: String,
+    pub created_at: String,
+}
+
+pub async fn load_extra_catalog_sources(db: &sqlx::SqlitePool) -> Result<Vec<CatalogSourceRow>, sqlx::Error> {
+    sqlx::query_as::<_, CatalogSourceRow>(
+        "SELECT url, created_at FROM plugin_catalog_source ORDER BY created_at, url",
+    )
+    .fetch_all(db)
+    .await
+}
+
+fn canonical_url(raw: &str) -> Option<String> {
+    fl_theme::repo::https_url(raw).ok().map(|u| u.to_string())
+}
+
+fn validate_catalog_source_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_CATALOG_SOURCE_URL_BYTES {
+        return None;
+    }
+    let url = fl_theme::repo::https_url(trimmed).ok()?;
+    if url.query().is_some() {
+        return None;
+    }
+    let normalized = url.to_string();
+    (normalized.len() <= MAX_CATALOG_SOURCE_URL_BYTES).then_some(normalized)
+}
+
+fn is_official_catalog_url(official: &[String], candidate: &str) -> bool {
+    let candidate_norm = canonical_url(candidate);
+    official.iter().any(|u| u == candidate || canonical_url(u) == candidate_norm)
+}
+
+async fn catalog_sources_response(state: &AppState) -> Result<HttpResponse, sqlx::Error> {
+    let sources = load_extra_catalog_sources(&state.db).await?;
+    let official = state.stacks.catalog.plugin_catalog_urls();
+    Ok(HttpResponse::Ok().json(&serde_json::json!({
+        "official": official,
+        "sources": sources,
+    })))
+}
+
+/// Reloads persisted third-party catalog sources into memory under
+/// `extra_sources_lock`. Returns whether the in-memory list changed.
+pub(crate) async fn reconcile_extra_catalog_sources(state: &AppState) -> Result<bool, sqlx::Error> {
+    let _guard = state.stacks.catalog.lock_extra_sources().await;
+    let sources = load_extra_catalog_sources(&state.db).await?;
+    Ok(state
+        .stacks
+        .catalog
+        .set_extra_plugin_catalog_urls(sources.into_iter().map(|s| s.url).collect()))
+}
+
+fn spawn_catalog_refresh(state: &Arc<AppState>) {
+    let st = state.clone();
+    tokio::spawn(async move {
+        st.stacks.catalog.refresh(true).await;
+        keep_first_party(&st).await;
+    });
+}
+
+/// `GET /apps/catalog/sources`: returns the official catalog mirror chain and
+/// admin-configured third-party catalog sources.
+pub async fn list_catalog_sources(req: HttpRequest, state: Arc<AppState>) -> Result<HttpResponse, WebError> {
+    require!(authz::jwt_caller(&req, &state).await);
+    match catalog_sources_response(&state).await {
+        Ok(res) => Ok(res),
+        Err(e) => Ok(super::respond::internal(&e)),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogSourceBody {
+    url: String,
+    current_password: Option<String>,
+}
+
+/// `POST /apps/catalog/sources`: adds an HTTPS third-party `index.json` catalog URL.
+pub async fn add_catalog_source(
+    req: HttpRequest,
+    body: web::types::Json<CatalogSourceBody>,
+    state: Arc<AppState>,
+) -> Result<HttpResponse, WebError> {
+    require!(authz::acting_caller(&req, &state).await);
+    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    let Some(url) = validate_catalog_source_url(&body.url) else {
+        return Ok(HttpResponse::BadRequest().json(&refused("invalidUrl")));
+    };
+    if is_official_catalog_url(&state.stacks.catalog.plugin_catalog_urls(), &url) {
+        return Ok(HttpResponse::Conflict().json(&refused("alreadyOfficial")));
+    }
+    let mut tx = match state.db.begin_with("BEGIN IMMEDIATE").await {
+        Ok(tx) => tx,
+        Err(e) => return Ok(super::respond::internal(&e)),
+    };
+    let exists: Option<String> = match sqlx::query_scalar("SELECT url FROM plugin_catalog_source WHERE url = ?")
+        .bind(&url)
+        .fetch_optional(&mut *tx)
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => return Ok(super::respond::internal(&e)),
+    };
+    if exists.is_some() {
+        let _ = tx.rollback().await;
+        match reconcile_extra_catalog_sources(&state).await {
+            Ok(changed) => {
+                if changed {
+                    spawn_catalog_refresh(&state);
+                }
+            }
+            Err(e) => return Ok(super::respond::internal(&e)),
+        }
+        return match catalog_sources_response(&state).await {
+            Ok(res) => Ok(res),
+            Err(e) => Ok(super::respond::internal(&e)),
+        };
+    }
+    let count: i64 = match sqlx::query_scalar("SELECT COUNT(*) FROM plugin_catalog_source")
+        .fetch_one(&mut *tx)
+        .await
+    {
+        Ok(n) => n,
+        Err(e) => return Ok(super::respond::internal(&e)),
+    };
+    if count >= MAX_EXTRA_CATALOG_SOURCES {
+        let _ = tx.rollback().await;
+        return Ok(HttpResponse::Conflict().json(&refused("tooManySources")));
+    }
+    let now = chrono::Utc::now().to_rfc3339();
+    let inserted = match sqlx::query("INSERT OR IGNORE INTO plugin_catalog_source (url, created_at) VALUES (?, ?)")
+        .bind(&url)
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+    {
+        Ok(res) => res.rows_affected() > 0,
+        Err(e) => return Ok(super::respond::internal(&e)),
+    };
+    if let Err(e) = tx.commit().await {
+        return Ok(super::respond::internal(&e));
+    }
+    if inserted {
+        if let Err(e) = reconcile_extra_catalog_sources(&state).await {
+            return Ok(super::respond::internal(&e));
+        }
+        spawn_catalog_refresh(&state);
+        super::admin::audit(&req, &state, Action::Write, format!("app catalog source add {url}")).await;
+    }
+    match catalog_sources_response(&state).await {
+        Ok(res) => Ok(res),
+        Err(e) => Ok(super::respond::internal(&e)),
+    }
+}
+
+/// `DELETE /apps/catalog/sources`: removes a third-party catalog source URL.
+pub async fn remove_catalog_source(
+    req: HttpRequest,
+    body: web::types::Json<CatalogSourceBody>,
+    state: Arc<AppState>,
+) -> Result<HttpResponse, WebError> {
+    require!(authz::acting_caller(&req, &state).await);
+    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    let Some(url) = validate_catalog_source_url(&body.url) else {
+        return Ok(HttpResponse::BadRequest().json(&refused("invalidUrl")));
+    };
+    let removed = match sqlx::query("DELETE FROM plugin_catalog_source WHERE url = ?")
+        .bind(&url)
+        .execute(&state.db)
+        .await
+    {
+        Ok(res) => res.rows_affected() > 0,
+        Err(e) => return Ok(super::respond::internal(&e)),
+    };
+    if removed {
+        if let Err(e) = reconcile_extra_catalog_sources(&state).await {
+            return Ok(super::respond::internal(&e));
+        }
+        spawn_catalog_refresh(&state);
+        super::admin::audit(&req, &state, Action::Write, format!("app catalog source remove {url}")).await;
+    } else {
+        match reconcile_extra_catalog_sources(&state).await {
+            Ok(changed) => {
+                if changed {
+                    spawn_catalog_refresh(&state);
+                }
+            }
+            Err(e) => return Ok(super::respond::internal(&e)),
+        }
+    }
+    match catalog_sources_response(&state).await {
+        Ok(res) => Ok(res),
+        Err(e) => Ok(super::respond::internal(&e)),
+    }
 }
 
 /// `GET /apps/catalog`: the desk app packages this agent offers, from what
@@ -1407,5 +1644,111 @@ mod tests {
         let mut same_sha = make_pkg("0.2.0", Some("serverbox-2026"));
         same_sha.sha256 = "a".repeat(64);
         assert!(!should_auto_upgrade(&make_installed("0.2.0", None, true), &same_sha));
+    }
+
+    #[test]
+    fn validate_catalog_source_url_enforces_https_and_canonicalizes() {
+        assert_eq!(
+            validate_catalog_source_url("  HTTPS://EXAMPLE.COM:443/plugins/index.json  "),
+            Some("https://example.com/plugins/index.json".to_string())
+        );
+        assert_eq!(validate_catalog_source_url(""), None);
+        assert_eq!(validate_catalog_source_url("http://192.168.1.10:8080/index.json"), None);
+        assert_eq!(validate_catalog_source_url("https://example.com/index.json#frag"), None);
+        assert_eq!(validate_catalog_source_url("https://example.com/index.json?token=secret"), None);
+        assert_eq!(validate_catalog_source_url("https://example.com/index.json?"), None);
+        assert_eq!(validate_catalog_source_url("ftp://example.com/index.json"), None);
+        assert_eq!(validate_catalog_source_url("https://user:pass@example.com/index.json"), None);
+        assert_eq!(validate_catalog_source_url(&format!("https://example.com/{}", "a".repeat(2050))), None);
+        assert!(is_official_catalog_url(
+            &["https://serverbox.lollipopkit.com/plugins/index.json".to_string()],
+            "https://serverbox.lollipopkit.com/plugins/index.json"
+        ));
+        assert!(is_official_catalog_url(
+            &["https://serverbox.lollipopkit.com/plugins/index.json".to_string()],
+            "HTTPS://SERVERBOX.LOLLIPOPKIT.COM:443/plugins/index.json"
+        ));
+        assert!(!is_official_catalog_url(
+            &["https://serverbox.lollipopkit.com/plugins/index.json".to_string()],
+            "https://third.example/plugins/index.json"
+        ));
+    }
+
+    #[test]
+    fn select_first_party_offer_falls_back_to_bundled_for_extra_source() {
+        use crate::apps::catalog::Source;
+
+        let bytes = include_bytes!("../../../store/desk/serverbox.cleanup.fsba");
+        let make = |id: &str, version: &str, source: Source, signed_by: Option<&'static str>, repo: Option<&str>| {
+            let mut package = read_package(bytes).unwrap();
+            let (pub_name, name) = id.split_once('.').unwrap();
+            package.manifest.publisher = pub_name.into();
+            package.manifest.name = name.into();
+            package.manifest.version = version.into();
+            package.signed_by = signed_by;
+            Arc::new(Offered {
+                bytes: bytes.to_vec(),
+                package,
+                source,
+                repo: repo.map(str::to_string),
+            })
+        };
+
+        let extra_url = "https://extra.example/index.json";
+        let official_url = "https://official.example/index.json";
+        let extra_sources = HashSet::from([extra_url.to_string()]);
+
+        // Extra-source offer falls back to compatible bundled copy.
+        let catalog = DeskCatalog::for_test(
+            BTreeMap::from([(
+                "serverbox.cleanup".into(),
+                make("serverbox.cleanup", "1.1.0", Source::Bundled, Some("serverbox-2026"), None),
+            )]),
+            BTreeMap::from([(
+                "serverbox.cleanup".into(),
+                make("serverbox.cleanup", "2.0.0", Source::Store, Some("serverbox-2026"), Some(extra_url)),
+            )]),
+        );
+        let picked = select_first_party_offer(&catalog, "serverbox.cleanup", Some("serverbox-2026"), &extra_sources).unwrap();
+        assert_eq!(picked.source, Source::Bundled);
+        assert_eq!(picked.package.manifest.version, "1.1.0");
+
+        // Extra-source offer with no bundled copy returns None.
+        let no_bundled = DeskCatalog::for_test(
+            BTreeMap::new(),
+            BTreeMap::from([(
+                "serverbox.cleanup".into(),
+                make("serverbox.cleanup", "2.0.0", Source::Store, Some("serverbox-2026"), Some(extra_url)),
+            )]),
+        );
+        assert!(select_first_party_offer(&no_bundled, "serverbox.cleanup", Some("serverbox-2026"), &extra_sources).is_none());
+
+        // Incompatible unsigned bundled copy is rejected when installed copy is signed.
+        let unsigned_bundled = DeskCatalog::for_test(
+            BTreeMap::from([(
+                "serverbox.cleanup".into(),
+                make("serverbox.cleanup", "1.1.0", Source::Bundled, None, None),
+            )]),
+            BTreeMap::from([(
+                "serverbox.cleanup".into(),
+                make("serverbox.cleanup", "2.0.0", Source::Store, Some("serverbox-2026"), Some(extra_url)),
+            )]),
+        );
+        assert!(select_first_party_offer(&unsigned_bundled, "serverbox.cleanup", Some("serverbox-2026"), &extra_sources).is_none());
+
+        // Official-repo store offer is kept as-is.
+        let official_catalog = DeskCatalog::for_test(
+            BTreeMap::from([(
+                "serverbox.cleanup".into(),
+                make("serverbox.cleanup", "1.1.0", Source::Bundled, Some("serverbox-2026"), None),
+            )]),
+            BTreeMap::from([(
+                "serverbox.cleanup".into(),
+                make("serverbox.cleanup", "2.0.0", Source::Store, Some("serverbox-2026"), Some(official_url)),
+            )]),
+        );
+        let picked = select_first_party_offer(&official_catalog, "serverbox.cleanup", Some("serverbox-2026"), &extra_sources).unwrap();
+        assert_eq!(picked.source, Source::Store);
+        assert_eq!(picked.repo.as_deref(), Some(official_url));
     }
 }

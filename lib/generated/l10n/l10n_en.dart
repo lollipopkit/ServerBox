@@ -7456,6 +7456,27 @@ class AppLocalizationsEn extends AppLocalizations {
   String get routeFlattenResetCredential => 'Reset missing credential';
 
   @override
+  String get pluginSources => 'Sources';
+
+  @override
+  String get pluginOfficial => 'Official';
+
+  @override
+  String get pluginAutoUpdate => 'Auto-update';
+
+  @override
+  String get pluginAddSource => 'Add source';
+
+  @override
+  String get pluginSourceAlreadyOfficial =>
+      'This URL is already the official catalog';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'Maximum of $count custom sources reached';
+  }
+
+  @override
   String get syncKeyUpgradePq => 'Upgrade sync key to PQ';
 
   @override

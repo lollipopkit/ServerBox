@@ -8,10 +8,9 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/data/provider/plugin/catalog.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/res/url.dart';
-import 'package:server_box/data/store/setting.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/plugin/error.dart';
 import 'package:server_box/view/page/plugin/run.dart';
@@ -31,65 +30,18 @@ class PluginsPage extends ConsumerStatefulWidget {
 }
 
 class _PluginsPageState extends ConsumerState<PluginsPage> {
-  static int _catalogWriteSeq = 0;
-  static Future<void> _catalogWriteChain = Future.value();
-
   _PluginsTab _tab = _PluginsTab.installed;
   bool _installing = false;
-  bool _loadingCatalog = false;
   bool _openingPermissionSheet = false;
   final Set<String> _togglingIds = <String>{};
-  int _catalogRequestSeq = 0;
-  String? _customCatalogUrl;
-  String _activeCatalogUrl = Urls.pluginCatalog;
-  List<PluginCatalogEntry> _catalogEntries = const [];
-
-  bool get _isOfficialCatalog => _customCatalogUrl == null;
-
-  static String? _readSavedCatalogUrl() {
-    try {
-      final saved = getIt.isRegistered<SettingStore>()
-          ? Stores.setting.pluginCustomCatalogUrl.fetch().trim()
-          : null;
-      if (saved == null || saved.isEmpty || saved == Urls.pluginCatalog) {
-        return null;
-      }
-      return saved;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  static Future<void> _saveCatalogUrl(String? url) {
-    final seq = ++_catalogWriteSeq;
-    final op = _catalogWriteChain.then((_) async {
-      try {
-        if (seq != _catalogWriteSeq) return;
-        if (getIt.isRegistered<SettingStore>()) {
-          await Stores.setting.pluginCustomCatalogUrl.set(url ?? '');
-          if (seq != _catalogWriteSeq) return;
-          PluginBackup.touchUpdatedAt();
-        }
-      } catch (_) {
-        // Ignore when persistence fails.
-      }
-    });
-    _catalogWriteChain = op;
-    return op;
-  }
 
   @override
   void initState() {
     super.initState();
-    final saved = _readSavedCatalogUrl();
-    if (saved != null) {
-      _customCatalogUrl = saved;
-      _activeCatalogUrl = saved;
-    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _refreshCatalog(context, silent: true);
-      }
+      if (!mounted) return;
+      final locale = Localizations.localeOf(context).toLanguageTag();
+      ref.read(pluginCatalogProvider.notifier).checkIfDue(locale: locale);
     });
   }
 
@@ -231,72 +183,193 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
 
   Future<void> _refreshCatalog(
     BuildContext context, {
-    bool silent = false,
-    bool force = false,
+    bool force = true,
   }) async {
-    if (_loadingCatalog && !force) return;
-    final seq = ++_catalogRequestSeq;
-    final custom = _customCatalogUrl;
-    final isOfficial = custom == null;
-    final urls = custom != null
-        ? <String>[custom]
-        : Urls.officialPluginCatalogUrls;
-    setState(() => _loadingCatalog = true);
-    try {
-      final svc = ref.read(pluginServiceProvider);
-      final locale = Localizations.localeOf(context).toLanguageTag();
-      final result = await PluginCatalog.fetchWithFallback(
-        svc,
-        urls,
-        locale: locale,
-        requireOfficialSignature: isOfficial,
-      );
-      if (!mounted || seq != _catalogRequestSeq) return;
-      setState(() {
-        _activeCatalogUrl = result.sourceUrl;
-        _catalogEntries = result.entries;
-      });
-    } on ffi.PluginBridgeError catch (e) {
-      if (!silent && mounted && seq == _catalogRequestSeq) {
-        Toast.error(formatPluginBridgeError(e));
-      }
-    } catch (e) {
-      if (!silent && mounted && seq == _catalogRequestSeq) {
-        Toast.error(e.toString());
-      }
-    } finally {
-      if (mounted && seq == _catalogRequestSeq) {
-        setState(() => _loadingCatalog = false);
-      }
-    }
+    final locale = Localizations.localeOf(context).toLanguageTag();
+    await ref
+        .read(pluginCatalogProvider.notifier)
+        .refresh(force: force, locale: locale);
   }
 
-  Future<void> _editCatalogUrl(BuildContext context) async {
-    final url = await context.showInputSheet(
-      title: l10n.plugins,
-      hint: Urls.pluginCatalog,
-      initial: _customCatalogUrl ?? Urls.pluginCatalog,
+  Future<void> _manageCatalogSources(BuildContext context) async {
+    final locale = Localizations.localeOf(context).toLanguageTag();
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetCtx) => Consumer(
+        builder: (ctx, sheetRef, _) {
+          final catalog = sheetRef.watch(pluginCatalogProvider);
+          final notifier = sheetRef.read(pluginCatalogProvider.notifier);
+          final officialErr =
+              catalog.sourceErrors[Urls.officialPluginCatalogUrls.first];
+          final scheme = Theme.of(ctx).colorScheme;
+          final maxHeight = MediaQuery.sizeOf(ctx).height * 0.72;
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxHeight),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            l10n.pluginSources,
+                            style: Theme.of(ctx).textTheme.titleMedium,
+                          ),
+                        ),
+                        Btn.text(
+                          text: l10n.pluginAddSource,
+                          onTap:
+                              catalog.loading ||
+                                  catalog.customUrls.length >=
+                                      PluginCatalog.maxCustomSources
+                              ? null
+                              : () async {
+                                  final raw = await ctx.showInputSheet(
+                                    title: l10n.pluginAddSource,
+                                    hint:
+                                        'https://example.com/plugins/index.json',
+                                  );
+                                  if (raw == null || !ctx.mounted) return;
+                                  final normalized =
+                                      PluginBackup.normalizeCatalogUrl(raw);
+                                  if (normalized == null) {
+                                    Toast.error(
+                                      '${libL10n.fail}: ${raw.trim()}',
+                                    );
+                                    return;
+                                  }
+                                  final result = await notifier.addCustomSource(
+                                    normalized,
+                                    locale: locale,
+                                  );
+                                  if (!ctx.mounted) return;
+                                  switch (result) {
+                                    case PluginSourceAddResult.official:
+                                      Toast.info(
+                                        l10n.pluginSourceAlreadyOfficial,
+                                      );
+                                    case PluginSourceAddResult.limitReached:
+                                      Toast.info(
+                                        l10n.pluginSourceLimitReached(
+                                          PluginCatalog.maxCustomSources,
+                                        ),
+                                      );
+                                    case PluginSourceAddResult.invalid:
+                                      Toast.error(
+                                        '${libL10n.fail}: ${raw.trim()}',
+                                      );
+                                    case PluginSourceAddResult.added:
+                                    case PluginSourceAddResult.duplicate:
+                                    case PluginSourceAddResult.cancelled:
+                                      break;
+                                  }
+                                },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            CardX(
+                              child: SwitchListTile(
+                                value: catalog.autoUpdate,
+                                title: Text(l10n.pluginAutoUpdate),
+                                onChanged: catalog.loading
+                                    ? null
+                                    : (next) => notifier.setAutoUpdate(
+                                        next,
+                                        locale: locale,
+                                      ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            CardX(
+                              child: ListTile(
+                                leading: Icon(
+                                  Icons.verified,
+                                  size: 20,
+                                  color: PluginGlyphBadge.resolveTone(
+                                    ctx,
+                                    'ok',
+                                  ),
+                                ),
+                                title: Text(l10n.pluginOfficial),
+                                subtitle: Text(
+                                  officialErr ?? catalog.activeOfficialUrl,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontFamily: 'monospace',
+                                    color: officialErr != null
+                                        ? scheme.error
+                                        : null,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            for (final url in catalog.customUrls) ...[
+                              const SizedBox(height: 8),
+                              CardX(
+                                child: ListTile(
+                                  leading: const Icon(Icons.link, size: 20),
+                                  title: Text(
+                                    Uri.tryParse(url)?.host ?? url,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: Text(
+                                    catalog.sourceErrors[url] ?? url,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontFamily: 'monospace',
+                                      color:
+                                          catalog.sourceErrors.containsKey(url)
+                                          ? scheme.error
+                                          : null,
+                                    ),
+                                  ),
+                                  trailing: IconButton(
+                                    tooltip: libL10n.delete,
+                                    icon: const Icon(
+                                      Icons.delete_outline,
+                                      size: 20,
+                                    ),
+                                    onPressed: catalog.loading
+                                        ? null
+                                        : () => notifier.removeCustomSource(
+                                            url,
+                                            locale: locale,
+                                          ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
     );
-    if (url == null || !context.mounted) return;
-    final trimmed = url.trim();
-    final rawCustom =
-        trimmed.isEmpty || trimmed == Urls.pluginCatalog ? null : trimmed;
-    final nextCustom = rawCustom == null
-        ? null
-        : PluginBackup.normalizeCatalogUrl(rawCustom);
-    if (rawCustom != null && nextCustom == null) {
-      Toast.error('${libL10n.fail}: $rawCustom');
-      return;
-    }
-    await _saveCatalogUrl(nextCustom);
-    if (!mounted || !context.mounted) return;
-    setState(() {
-      _customCatalogUrl = nextCustom;
-      _activeCatalogUrl = nextCustom ?? Urls.pluginCatalog;
-      _catalogEntries = const [];
-      _tab = _PluginsTab.catalog;
-    });
-    await _refreshCatalog(context, force: true);
   }
 
   Future<void> _installCatalogEntry(
@@ -304,7 +377,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     PluginCatalogEntry entry,
   ) async {
     if (_installing) return;
-    final expectedSigner = _isOfficialCatalog
+    final expectedSigner = entry.isOfficial
         ? (entry.signedBy ?? PluginCatalog.trustedFirstPartyKeys.first)
         : entry.signedBy;
     setState(() => _installing = true);
@@ -402,7 +475,8 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     switch (choice) {
       case 'catalog':
         setState(() => _tab = _PluginsTab.catalog);
-        if (_catalogEntries.isEmpty && !_loadingCatalog) {
+        final catalog = ref.read(pluginCatalogProvider);
+        if (catalog.entries.isEmpty && !catalog.loading) {
           await _refreshCatalog(context);
         }
       case 'file':
@@ -635,8 +709,11 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
   Widget build(BuildContext context) {
     final asyncState = ref.watch(pluginsProvider);
     final devServer = ref.watch(pluginDevServerProvider);
+    final catalogLoading = ref.watch(
+      pluginCatalogProvider.select((s) => s.loading),
+    );
     final actions = [
-      if (_installing || _loadingCatalog)
+      if (_installing || catalogLoading)
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 11),
           child: LoadingRing.inline,
@@ -694,7 +771,8 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     PluginsState data,
     List<Widget>? inlineActions,
   ) {
-    final catalogById = {for (final e in _catalogEntries) e.id: e};
+    final catalog = ref.watch(pluginCatalogProvider);
+    final catalogById = {for (final e in catalog.entries) e.id: e};
     return ListView(
       padding: EdgeInsets.fromLTRB(
         13,
@@ -715,21 +793,23 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
           segments: [
             SegmentedTab(
               value: _PluginsTab.installed,
-              label: '${l10n.plugins} (${data.plugins.length})',
+              label: catalog.updateCount > 0
+                  ? '${l10n.plugins} (${data.plugins.length}) · ↑${catalog.updateCount}'
+                  : '${l10n.plugins} (${data.plugins.length})',
             ),
             SegmentedTab(
               value: _PluginsTab.catalog,
-              label: _catalogEntries.isEmpty
+              label: catalog.entries.isEmpty
                   ? l10n.pluginCatalog
-                  : '${l10n.pluginCatalog} (${_catalogEntries.length})',
+                  : '${l10n.pluginCatalog} (${catalog.entries.length})',
             ),
           ],
           selected: _tab,
           onSelected: (next) {
             setState(() => _tab = next);
             if (next == _PluginsTab.catalog &&
-                _catalogEntries.isEmpty &&
-                !_loadingCatalog) {
+                catalog.entries.isEmpty &&
+                !catalog.loading) {
               _refreshCatalog(context);
             }
           },
@@ -749,9 +829,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
           const SizedBox(height: 10),
         ],
         if (_tab == _PluginsTab.installed)
-          ..._buildInstalledList(context, data, catalogById)
+          ..._buildInstalledList(context, data, catalogById, catalog)
         else
-          ..._buildCatalogList(context, data),
+          ..._buildCatalogList(context, data, catalog),
       ],
     );
   }
@@ -760,6 +840,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     BuildContext context,
     PluginsState data,
     Map<String, PluginCatalogEntry> catalogById,
+    PluginCatalogState catalog,
   ) {
     if (data.plugins.isEmpty) {
       return [
@@ -778,7 +859,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                   FilledButton.icon(
                     onPressed: () {
                       setState(() => _tab = _PluginsTab.catalog);
-                      if (_catalogEntries.isEmpty && !_loadingCatalog) {
+                      if (catalog.entries.isEmpty && !catalog.loading) {
                         _refreshCatalog(context);
                       }
                     },
@@ -805,10 +886,35 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     ];
   }
 
-  List<Widget> _buildCatalogList(BuildContext context, PluginsState data) {
+  Widget _buildCatalogSourceErrors(
+    BuildContext context,
+    PluginCatalogState catalog,
+  ) => CardX(
+    child: ListTile(
+      leading: Icon(
+        Icons.warning_amber_rounded,
+        color: Theme.of(context).colorScheme.error,
+        size: 20,
+      ),
+      title: Text(
+        catalog.sourceErrors.keys
+            .map((u) => Uri.tryParse(u)?.host ?? u)
+            .join(', '),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      onTap: () => _manageCatalogSources(context),
+    ),
+  );
+
+  List<Widget> _buildCatalogList(
+    BuildContext context,
+    PluginsState data,
+    PluginCatalogState catalog,
+  ) {
     final installedById = {for (final p in data.plugins) p.id: p};
-    if (_catalogEntries.isEmpty) {
-      if (_loadingCatalog) {
+    if (catalog.entries.isEmpty) {
+      if (catalog.loading) {
         return const [
           Padding(
             padding: EdgeInsets.symmetric(vertical: 48),
@@ -817,6 +923,10 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         ];
       }
       return [
+        if (catalog.sourceErrors.isNotEmpty) ...[
+          _buildCatalogSourceErrors(context, catalog),
+          const SizedBox(height: 8),
+        ],
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 44, horizontal: 16),
           child: EmptyMark(
@@ -828,25 +938,18 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
               alignment: WrapAlignment.center,
               children: [
                 FilledButton.icon(
-                  onPressed: _loadingCatalog
+                  onPressed: catalog.loading
                       ? null
                       : () => _refreshCatalog(context),
                   icon: const Icon(Icons.refresh, size: 18),
                   label: Text(libL10n.refresh),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _loadingCatalog
+                  onPressed: catalog.loading
                       ? null
-                      : () => _editCatalogUrl(context),
+                      : () => _manageCatalogSources(context),
                   icon: const Icon(Icons.link, size: 18),
-                  label: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 200),
-                    child: Text(
-                      _customCatalogUrl ?? _activeCatalogUrl,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
+                  label: Text(l10n.pluginSources),
                 ),
               ],
             ),
@@ -861,26 +964,34 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         children: [
           Btn.text(
             text: libL10n.refresh,
-            onTap: _loadingCatalog
-                ? null
-                : () => _refreshCatalog(context),
+            onTap: catalog.loading ? null : () => _refreshCatalog(context),
           ),
           Btn.text(
-            text: libL10n.edit,
-            onTap: _loadingCatalog ? null : () => _editCatalogUrl(context),
+            text: l10n.pluginSources,
+            onTap: catalog.loading
+                ? null
+                : () => _manageCatalogSources(context),
           ),
         ],
       ),
+      if (catalog.sourceErrors.isNotEmpty) ...[
+        const SizedBox(height: 6),
+        _buildCatalogSourceErrors(context, catalog),
+      ],
       const SizedBox(height: 6),
-      for (final entry in _catalogEntries) ...[
+      for (final entry in catalog.entries) ...[
         Builder(
           builder: (ctx) {
             final cur = installedById[entry.id];
             final hasUpdate =
                 cur != null &&
                 !cur.isDev &&
+                cur.pendingPermissions.isEmpty &&
                 PluginCatalog.isUpdateAvailable(entry.version, cur.version);
             final upToDate = cur != null && !hasUpdate;
+            final subtitle = entry.isOfficial
+                ? 'v${entry.version} · ${entry.id}'
+                : 'v${entry.version} · ${entry.id} · ${entry.sourceHost}';
             return CardX(
               child: ListTile(
                 leading: PluginGlyphBadge(glyph: entry.glyph, tone: entry.tone),
@@ -893,7 +1004,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    if (_isOfficialCatalog && entry.hasTrustedFirstPartyClaim)
+                    if (entry.isOfficial && entry.hasTrustedFirstPartyClaim)
                       Icon(
                         Icons.verified,
                         size: 14,
@@ -902,7 +1013,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                   ],
                 ),
                 subtitle: Text(
-                  'v${entry.version} · ${entry.id}',
+                  subtitle,
                   style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

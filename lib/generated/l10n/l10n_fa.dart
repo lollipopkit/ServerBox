@@ -7471,6 +7471,26 @@ class AppLocalizationsFa extends AppLocalizations {
   String get routeFlattenResetCredential => 'بازنشانی اعتبارنامه ناموجود';
 
   @override
+  String get pluginSources => 'منابع';
+
+  @override
+  String get pluginOfficial => 'رسمی';
+
+  @override
+  String get pluginAutoUpdate => 'به‌روزرسانی خودکار';
+
+  @override
+  String get pluginAddSource => 'افزودن منبع';
+
+  @override
+  String get pluginSourceAlreadyOfficial => 'این نشانی قبلاً فهرست رسمی است';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'حداکثر $count منبع سفارشی مجاز است';
+  }
+
+  @override
   String get syncKeyUpgradePq => 'ارتقای کلید همگام‌سازی به PQ';
 
   @override

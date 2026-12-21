@@ -7143,6 +7143,26 @@ class AppLocalizationsKo extends AppLocalizations {
   String get routeFlattenResetCredential => '누락된 자격 증명 초기화';
 
   @override
+  String get pluginSources => '소스';
+
+  @override
+  String get pluginOfficial => '공식';
+
+  @override
+  String get pluginAutoUpdate => '자동 업데이트';
+
+  @override
+  String get pluginAddSource => '소스 추가';
+
+  @override
+  String get pluginSourceAlreadyOfficial => '이 URL은 이미 공식 카탈로그입니다';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return '사용자 지정 소스 최대 개수($count)에 도달했습니다';
+  }
+
+  @override
   String get syncKeyUpgradePq => '동기화 키를 PQ로 업그레이드';
 
   @override

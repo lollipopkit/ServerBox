@@ -2084,6 +2084,12 @@
   "routeFlattenEnableRoute": "Activer l'itinéraire",
   "routeFlattenClearedCertPin": "Effacer le certificat épinglé",
   "routeFlattenResetCredential": "Réinitialiser l'identifiant manquant",
+  "pluginSources": "Sources",
+  "pluginOfficial": "Officiel",
+  "pluginAutoUpdate": "Mise à jour auto",
+  "pluginAddSource": "Ajouter une source",
+  "pluginSourceAlreadyOfficial": "Cette URL est déjà le catalogue officiel",
+  "pluginSourceLimitReached": "Nombre maximal de {count} sources personnalisées atteint",
   "syncKeyUpgradePq": "Mettre à niveau la clé vers PQ",
   "syncKeyUpgradeHint": "Remplacer pour passer à ML-KEM-768 + X25519",
   "syncKeyPqCompatTip": "Les nouvelles données utilisent ML-KEM-768 + X25519. Les autres appareils doivent être mis à jour avant de synchroniser ; les anciennes données restent lisibles. Le déchiffrement hors ligne nécessite age ≥ 1.3.0."

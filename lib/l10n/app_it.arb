@@ -2084,6 +2084,12 @@
   "routeFlattenEnableRoute": "Attiva rotta",
   "routeFlattenClearedCertPin": "Rimuovi certificato bloccato",
   "routeFlattenResetCredential": "Reimposta credenziale mancante",
+  "pluginSources": "Fonti",
+  "pluginOfficial": "Ufficiale",
+  "pluginAutoUpdate": "Aggiornamento automatico",
+  "pluginAddSource": "Aggiungi fonte",
+  "pluginSourceAlreadyOfficial": "Questo URL è già il catalogo ufficiale",
+  "pluginSourceLimitReached": "Raggiunto il limite massimo di {count} fonti personalizzate",
   "syncKeyUpgradePq": "Aggiorna la chiave a PQ",
   "syncKeyUpgradeHint": "Sostituisci per passare a ML-KEM-768 + X25519",
   "syncKeyPqCompatTip": "I nuovi dati usano ML-KEM-768 + X25519. Gli altri dispositivi devono aggiornarsi prima di sincronizzare; i dati precedenti restano leggibili. La decifrazione offline richiede age ≥ 1.3.0."

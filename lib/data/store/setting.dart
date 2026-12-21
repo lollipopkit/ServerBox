@@ -667,13 +667,15 @@ class SettingStore extends SqliteStore with ThemeSettings {
     'fullScreen',
     'rightHanded',
     // Local plugin usage frequencies, installation order, card placements,
-    // and catalog URL (placements + catalog URL sync under `SyncCategory.plugins`).
+    // and catalog sources/auto-update (sync under `SyncCategory.plugins`).
     'pluginCardPlacements',
     'pluginUsageCounts',
     'pluginInstallOrder',
     'pluginSheetSort',
     'pluginSheetSortDesc',
-    'pluginCustomCatalogUrl',
+    'pluginCustomCatalogUrls',
+    'pluginAutoUpdate',
+    'pluginCatalogLastCheckedAtMs',
     'pluginAllowedServers',
     'pluginStateUpdatedAtMs',
   };
@@ -1018,11 +1020,34 @@ class SettingStore extends SqliteStore with ThemeSettings {
     },
   );
 
-  /// Custom plugin catalog JSON URL (empty string means official catalog).
-  /// Synced under `SyncCategory.plugins` via `BackupV2.plugins`.
-  late final pluginCustomCatalogUrl = propertyDefault<String>(
-    'pluginCustomCatalogUrl',
-    '',
+  /// Additional third-party plugin catalog JSON URLs fetched alongside the
+  /// official catalog. Synced under `SyncCategory.plugins` via
+  /// `BackupV2.plugins`.
+  late final pluginCustomCatalogUrls = propertyDefault<List<String>>(
+    'pluginCustomCatalogUrls',
+    const [],
+    fromObj: (raw) {
+      final seen = <String>{};
+      return [
+        for (final item in stringList(raw))
+          if (item.trim().isNotEmpty && seen.add(item.trim())) item.trim(),
+      ];
+    },
+  );
+
+  /// Opt-in background auto-update for first-party signed plugins whose
+  /// permissions and `execAllow` remain unchanged. Synced under
+  /// `SyncCategory.plugins`.
+  late final pluginAutoUpdate = propertyDefault<bool>(
+    'pluginAutoUpdate',
+    false,
+  );
+
+  /// Device-local timestamp (epoch ms) of the last background plugin catalog
+  /// check used for throttling.
+  late final pluginCatalogLastCheckedAtMs = propertyDefault<int>(
+    'pluginCatalogLastCheckedAtMs',
+    0,
   );
 
   /// Monotonic local edit timestamp for `SyncCategory.plugins` dirty checks.

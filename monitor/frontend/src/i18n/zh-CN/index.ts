@@ -1271,7 +1271,12 @@ const zh_CN = {
 	settingsInstalledApps: '已安装',
 	settingsInstallApp: '安装应用包',
 	settingsInstallAppButton: '安装…',
-	settingsAppWaiting: '待批准',
+
+	settingsCatalogSources: '目录来源',
+	settingsCatalogOfficial: '官方',
+	settingsCatalogAddPlaceholder: 'https://example.com/plugins/index.json',
+	settingsCatalogAdd: '添加',
+	settingsCatalogRemoveMessage: '移除目录来源 {url}？',	settingsAppWaiting: '待批准',
 	settingsAppApprove: '批准',
 	settingsAppRemove: '移除',
 	settingsAppApproveMessage: '允许 {name} 在此桌面运行，并授予以下权限：{permissions}。',

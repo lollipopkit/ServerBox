@@ -1159,7 +1159,12 @@ const de = {
 	settingsInstalledApps: 'Installiert',
 	settingsInstallApp: 'App-Paket installieren',
 	settingsInstallAppButton: 'Installieren…',
-	settingsAppWaiting: 'Wartet auf Freigabe',
+
+	settingsCatalogSources: 'Katalogquellen',
+	settingsCatalogOfficial: 'Offiziell',
+	settingsCatalogAddPlaceholder: 'https://example.com/plugins/index.json',
+	settingsCatalogAdd: 'Hinzufügen',
+	settingsCatalogRemoveMessage: 'Quelle {url} entfernen?',	settingsAppWaiting: 'Wartet auf Freigabe',
 	settingsAppApprove: 'Genehmigen',
 	settingsAppRemove: 'Entfernen',
 	settingsAppApproveMessage: 'Erlaube {name}, auf diesem Schreibtisch zu laufen und {permissions}.',

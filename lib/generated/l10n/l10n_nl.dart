@@ -7513,6 +7513,27 @@ class AppLocalizationsNl extends AppLocalizations {
       'Ontbrekende inloggegevens resetten';
 
   @override
+  String get pluginSources => 'Bronnen';
+
+  @override
+  String get pluginOfficial => 'Officieel';
+
+  @override
+  String get pluginAutoUpdate => 'Automatisch bijwerken';
+
+  @override
+  String get pluginAddSource => 'Bron toevoegen';
+
+  @override
+  String get pluginSourceAlreadyOfficial =>
+      'Deze URL is al de officiële catalogus';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'Maximum van $count aangepaste bronnen bereikt';
+  }
+
+  @override
   String get syncKeyUpgradePq => 'Synchronisatiesleutel upgraden naar PQ';
 
   @override

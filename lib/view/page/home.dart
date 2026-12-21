@@ -18,6 +18,7 @@ import 'package:server_box/data/model/app/keybinding.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/provider/app/keybindings.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
+import 'package:server_box/data/provider/plugin/catalog.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/connections.dart';
@@ -387,6 +388,13 @@ class _HomePageState extends ConsumerState<HomePage>
     if (state == AppLifecycleState.resumed) {
       unawaited(_consumePending());
       unawaited(_notifier.checkNetworkChange());
+      if (mounted) {
+        final locale =
+            Localizations.maybeLocaleOf(context)?.toLanguageTag() ?? 'en';
+        unawaited(
+          ref.read(pluginCatalogProvider.notifier).checkIfDue(locale: locale),
+        );
+      }
     } else if (!isDesktop && state == AppLifecycleState.paused) {
       unawaited(
         ref

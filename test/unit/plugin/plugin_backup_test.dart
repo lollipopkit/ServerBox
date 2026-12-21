@@ -110,12 +110,15 @@ void main() {
     expect(decoded.plugins['dismissed'], ['serverbox.iperf']);
   });
 
-  test('PluginBackup restores canonical metadata, clears catalog URL, and guards corrupt shapes', () async {
+  test('PluginBackup restores canonical metadata, multi-source catalog URLs, autoUpdate, and guards corrupt shapes', () async {
     await openTestDb();
     addTearDown(closeTestDb);
     final setting = Stores.setting;
 
-    setting.pluginCustomCatalogUrl.put('https://custom.example/index.json');
+    setting.pluginCustomCatalogUrls.put([
+      'https://custom.example/index.json',
+    ]);
+    setting.pluginAutoUpdate.put(true);
     final dir = await Directory.systemTemp.createTemp('plugin_backup_meta_restore_');
     addTearDown(() => dir.delete(recursive: true));
 
@@ -123,7 +126,16 @@ void main() {
       {
         'schema': PluginBackup.schemaVersion,
         'updatedAtMs': 500,
-        'customCatalogUrl': '',
+        'customCatalogUrls': [
+          'https://one.example/index.json',
+          'HTTPS://ONE.EXAMPLE:443/index.json',
+          'https://one.example/index.json#frag',
+          'https://user:pass@bad.example/index.json',
+          'HTTPS://SERVERBOX.LOLLIPOPKIT.COM:443/plugins/index.json',
+          'ftp://bad.example/index.json',
+          'https://two.example/index.json',
+        ],
+        'autoUpdate': false,
         'cardPlacements': {
           'serverbox.cron': 'inline',
           'serverbox.gpu': 'card',
@@ -150,7 +162,11 @@ void main() {
       rootDir: dir,
     );
 
-    expect(setting.pluginCustomCatalogUrl.fetch(), '');
+    expect(setting.pluginCustomCatalogUrls.fetch(), [
+      'https://one.example/index.json',
+      'https://two.example/index.json',
+    ]);
+    expect(setting.pluginAutoUpdate.fetch(), isFalse);
     expect(setting.pluginCardPlacements.fetch(), {
       'serverbox.cron': 'inline',
       'serverbox.gpu': 'card',
@@ -169,16 +185,18 @@ void main() {
       'C',
     );
 
-    // Non-string customCatalogUrl in a corrupt backup must not throw or wipe local value.
-    setting.pluginCustomCatalogUrl.put('https://keep.example/index.json');
+    // Corrupt types must not throw or wipe existing values.
+    setting.pluginCustomCatalogUrls.put(['https://keep.example/index.json']);
+    setting.pluginAutoUpdate.put(true);
     await PluginBackup.restoreSnapshot(
-      {'customCatalogUrl': 12345},
+      {'customCatalogUrls': 12345, 'autoUpdate': 'yes'},
+      force: true,
       rootDir: dir,
     );
-    expect(
-      setting.pluginCustomCatalogUrl.fetch(),
+    expect(setting.pluginCustomCatalogUrls.fetch(), [
       'https://keep.example/index.json',
-    );
+    ]);
+    expect(setting.pluginAutoUpdate.fetch(), isTrue);
 
     // lacksLocal compares pluginStateUpdatedAtMs against remote updatedAtMs.
     setting.pluginStateUpdatedAtMs.put(1000);

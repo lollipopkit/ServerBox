@@ -5235,6 +5235,27 @@ type RootTranslation = {
 	 */
 	settingsInstallAppButton: string
 	/**
+	 * C​a​t​a​l​o​g​ ​s​o​u​r​c​e​s
+	 */
+	settingsCatalogSources: string
+	/**
+	 * O​f​f​i​c​i​a​l
+	 */
+	settingsCatalogOfficial: string
+	/**
+	 * h​t​t​p​s​:​/​/​e​x​a​m​p​l​e​.​c​o​m​/​p​l​u​g​i​n​s​/​i​n​d​e​x​.​j​s​o​n
+	 */
+	settingsCatalogAddPlaceholder: string
+	/**
+	 * A​d​d
+	 */
+	settingsCatalogAdd: string
+	/**
+	 * R​e​m​o​v​e​ ​c​a​t​a​l​o​g​ ​s​o​u​r​c​e​ ​{​u​r​l​}​?
+	 * @param {string} url
+	 */
+	settingsCatalogRemoveMessage: RequiredParams<'url'>
+	/**
 	 * W​a​i​t​i​n​g
 	 */
 	settingsAppWaiting: string
@@ -13481,6 +13502,26 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Install…
 	 */
 	settingsInstallAppButton: () => LocalizedString
+	/**
+	 * Catalog sources
+	 */
+	settingsCatalogSources: () => LocalizedString
+	/**
+	 * Official
+	 */
+	settingsCatalogOfficial: () => LocalizedString
+	/**
+	 * https://example.com/plugins/index.json
+	 */
+	settingsCatalogAddPlaceholder: () => LocalizedString
+	/**
+	 * Add
+	 */
+	settingsCatalogAdd: () => LocalizedString
+	/**
+	 * Remove catalog source {url}?
+	 */
+	settingsCatalogRemoveMessage: (arg: { url: string }) => LocalizedString
 	/**
 	 * Waiting
 	 */

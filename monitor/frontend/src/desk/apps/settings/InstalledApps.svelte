@@ -4,13 +4,16 @@
   /// the account's password. A change reaches this desk's Apps at once;
   /// other desks see it when they next start.
 
-  import { AppIcon, Badge, Button, Group, Row } from '../../lk'
+  import { AppIcon, Badge, Button, Group, Input, Row } from '../../lk'
+  import { accessProblem } from '../../../lib/access'
   import { errorText } from '../../../lib/errorText'
   import { LL } from '../../../i18n/i18n-svelte'
   import { permissionText as describePermission } from '../../../lib/appPermissions'
   import { api, ApiError } from '../../../lib/api'
   import type { InstalledApp } from '../../../types'
   import type { IconTone } from '../../lk/AppIcon.svelte'
+  import { capabilitiesStore } from '../../../lib/capabilities.svelte'
+  import { servers } from '../../../lib/servers.svelte'
   import ReauthDialog from '../../../components/ReauthDialog.svelte'
 
   interface Props {
@@ -20,13 +23,29 @@
 
   const { onchange }: Props = $props()
 
+  const canCatalogSources = $derived(
+    capabilitiesStore.byServer[servers.currentId]?.features?.includes('catalog_sources') === true,
+  )
+
   let apps = $state<InstalledApp[]>([])
+  let officialSources = $state<string[]>([])
+  let extraSources = $state<{ url: string; createdAt: string }[]>([])
+  let newSourceUrl = $state('')
+  let sourceError = $state('')
   let error = $state('')
   let busy = $state(false)
+  let sourcesReqSeq = 0
   let fileInput = $state<HTMLInputElement | null>(null)
-  let asking = $state<{ kind: 'approve' | 'remove'; app: InstalledApp } | null>(null)
+  let asking = $state<
+    | { kind: 'approve'; app: InstalledApp }
+    | { kind: 'remove'; app: InstalledApp }
+    | { kind: 'addSource'; url: string }
+    | { kind: 'removeSource'; url: string }
+    | null
+  >(null)
 
-  async function load() {
+  async function loadApps() {
+    error = ''
     try {
       apps = (await api.listApps()).apps
     } catch (e) {
@@ -34,8 +53,26 @@
     }
   }
 
+  async function loadSources() {
+    const seq = ++sourcesReqSeq
+    sourceError = ''
+    try {
+      const res = await api.listCatalogSources()
+      if (seq !== sourcesReqSeq) return
+      officialSources = res.official
+      extraSources = res.sources
+    } catch (e) {
+      if (seq !== sourcesReqSeq) return
+      sourceError = errorText(e)
+    }
+  }
+
   $effect(() => {
-    void load()
+    void loadApps()
+  })
+
+  $effect(() => {
+    if (canCatalogSources) void loadSources()
   })
 
   function titleOf(app: InstalledApp): string {
@@ -68,7 +105,7 @@
     error = ''
     try {
       await api.installApp(file)
-      await load()
+      await loadApps()
     } catch (e) {
       error = refusal(e)
     } finally {
@@ -77,19 +114,57 @@
   }
 
   async function confirm(password: string) {
-    if (!asking) return
-    const { kind, app } = asking
+    const current = asking
+    if (!current) return
+    if (current.kind === 'addSource') {
+      sourceError = ''
+      try {
+        const res = await api.addCatalogSource(current.url, password)
+        sourcesReqSeq++
+        officialSources = res.official
+        extraSources = res.sources
+        newSourceUrl = ''
+      } catch (e) {
+        if (accessProblem(e) !== null) throw e
+        sourceError = refusal(e)
+      }
+      return
+    }
+    if (current.kind === 'removeSource') {
+      sourceError = ''
+      try {
+        const res = await api.removeCatalogSource(current.url, password)
+        sourcesReqSeq++
+        officialSources = res.official
+        extraSources = res.sources
+      } catch (e) {
+        if (accessProblem(e) !== null) throw e
+        sourceError = refusal(e)
+      }
+      return
+    }
+    const { kind, app } = current
     if (kind === 'approve') await api.approveApp(app.id, app.sha256, app.manifest.permissions, password)
     else await api.removeApp(app.id, password)
-    await load()
+    await loadApps()
     await onchange()
   }
 
+  function requestAddSource() {
+    const trimmed = newSourceUrl.trim()
+    if (!trimmed) return
+    asking = { kind: 'addSource', url: trimmed }
+  }
+
   const message = $derived.by(() => {
-    if (!asking) return ''
-    const name = titleOf(asking.app)
-    if (asking.kind === 'remove') return $LL.settingsAppRemoveMessage({ name })
-    const asks = asking.app.manifest.permissions.map((p) => permissionText(asking!.app, p))
+    const current = asking
+    if (!current) return ''
+    if (current.kind === 'addSource') return current.url
+    if (current.kind === 'removeSource') return $LL.settingsCatalogRemoveMessage({ url: current.url })
+    const { app } = current
+    const name = titleOf(app)
+    if (current.kind === 'remove') return $LL.settingsAppRemoveMessage({ name })
+    const asks = app.manifest.permissions.map((p) => permissionText(app, p))
     const what = asks.length ? $LL.settingsAppApproveMessage({ name, permissions: asks.join(', ') }) : $LL.settingsAppApproveBare({ name })
     return `${what} ${$LL.settingsAppApproveRisk()}`
   })
@@ -112,5 +187,24 @@
     <Button size="sm" icon="upload" disabled={busy} onclick={() => fileInput?.click()}>{$LL.settingsInstallAppButton()}</Button>
   </Row>
 </Group>
+
+{#if canCatalogSources}
+  <Group title={$LL.settingsCatalogSources()}>
+    {#if officialSources[0]}
+      <Row label={$LL.settingsCatalogOfficial()} sub={officialSources[0]} />
+    {/if}
+    {#each extraSources as src (src.url)}
+      <Row label={src.url}>
+        <Button size="sm" variant="ghost" onclick={() => (asking = { kind: 'removeSource', url: src.url })}>{$LL.settingsAppRemove()}</Button>
+      </Row>
+    {/each}
+    <Row label={$LL.settingsCatalogAdd()} sub={sourceError || undefined}>
+      <div class="flex flex-wrap items-center justify-end gap-2">
+        <Input type="url" bind:value={newSourceUrl} placeholder={$LL.settingsCatalogAddPlaceholder()} />
+        <Button size="sm" variant="tinted" disabled={!newSourceUrl.trim()} onclick={requestAddSource}>{$LL.settingsCatalogAdd()}</Button>
+      </div>
+    </Row>
+  </Group>
+{/if}
 
 <ReauthDialog open={asking !== null} {message} onconfirm={confirm} onclose={() => (asking = null)} />

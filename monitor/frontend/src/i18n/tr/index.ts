@@ -1159,7 +1159,12 @@ const tr = {
 	settingsInstalledApps: 'Yüklü',
 	settingsInstallApp: 'Uygulama paketi yükle',
 	settingsInstallAppButton: 'Yükle…',
-	settingsAppWaiting: 'Onay bekliyor',
+
+	settingsCatalogSources: 'Katalog kaynakları',
+	settingsCatalogOfficial: 'Resmi',
+	settingsCatalogAddPlaceholder: 'https://example.com/plugins/index.json',
+	settingsCatalogAdd: 'Ekle',
+	settingsCatalogRemoveMessage: '{url} kaynağı kaldırılsın mı?',	settingsAppWaiting: 'Onay bekliyor',
 	settingsAppApprove: 'Onayla',
 	settingsAppRemove: 'Kaldır',
 	settingsAppApproveMessage: '{name} uygulamasının bu masaüstünde çalışmasına ve {permissions} izin ver.',

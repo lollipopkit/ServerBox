@@ -7405,6 +7405,26 @@ class AppLocalizationsTr extends AppLocalizations {
   String get routeFlattenResetCredential => 'Eksik kimlik bilgisini sıfırla';
 
   @override
+  String get pluginSources => 'Kaynaklar';
+
+  @override
+  String get pluginOfficial => 'Resmi';
+
+  @override
+  String get pluginAutoUpdate => 'Otomatik güncelleme';
+
+  @override
+  String get pluginAddSource => 'Kaynak ekle';
+
+  @override
+  String get pluginSourceAlreadyOfficial => 'Bu URL zaten resmi katalog';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'En fazla $count özel kaynak sınırına ulaşıldı';
+  }
+
+  @override
   String get syncKeyUpgradePq => 'Eşitleme anahtarını PQ\'ya yükselt';
 
   @override

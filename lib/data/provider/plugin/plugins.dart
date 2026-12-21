@@ -11,6 +11,7 @@ import 'package:server_box/core/plugin/plugin_hooks.dart';
 import 'package:server_box/core/plugin/plugin_metrics.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/core/plugin/plugin_web_preview.dart';
+import 'package:server_box/data/provider/plugin/catalog.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -522,12 +523,17 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
         if (_disposed) return;
         unawaited(_listenEvents(svc, cursor));
         unawaited(
-          svc.ensureBundledPlugins(locale: locale).catchError((
-            Object e,
-            StackTrace s,
-          ) {
-            Loggers.app.warning('Seed bundled plugins', e, s);
-          }),
+          svc
+              .ensureBundledPlugins(locale: locale)
+              .then((_) async {
+                if (_disposed || !ref.mounted) return;
+                await ref
+                    .read(pluginCatalogProvider.notifier)
+                    .checkIfDue(locale: locale);
+              })
+              .catchError((Object e, StackTrace s) {
+                Loggers.app.warning('Seed bundled plugins', e, s);
+              }),
         );
       });
     }

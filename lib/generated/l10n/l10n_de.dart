@@ -7545,6 +7545,27 @@ class AppLocalizationsDe extends AppLocalizations {
       'Fehlende Zugangsdaten zurücksetzen';
 
   @override
+  String get pluginSources => 'Quellen';
+
+  @override
+  String get pluginOfficial => 'Offiziell';
+
+  @override
+  String get pluginAutoUpdate => 'Auto-Update';
+
+  @override
+  String get pluginAddSource => 'Quelle hinzufügen';
+
+  @override
+  String get pluginSourceAlreadyOfficial =>
+      'Diese URL ist bereits der offizielle Katalog';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'Maximal $count benutzerdefinierte Quellen erreicht';
+  }
+
+  @override
   String get syncKeyUpgradePq => 'Sync-Schlüssel auf PQ aktualisieren';
 
   @override
