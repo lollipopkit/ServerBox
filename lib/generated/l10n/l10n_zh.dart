@@ -7063,7 +7063,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get syncKeyPqCompatTip =>
-      '新数据使用 ML-KEM-768 + X25519。其他设备需先更新应用，历史数据仍可解密。离线解密需 age ≥ 1.3.0。';
+      '新数据使用 ML-KEM-768 + X25519。其他设备需先更新应用，最近 3 次密钥轮换内的旧数据仍可解密。离线解密需 age ≥ 1.3.0。';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14130,5 +14130,5 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get syncKeyPqCompatTip =>
-      '新資料使用 ML-KEM-768 + X25519。其他裝置需先更新應用程式，歷史資料仍可解密。離線解密需 age ≥ 1.3.0。';
+      '新資料使用 ML-KEM-768 + X25519。其他裝置需先更新應用程式，最近 3 次金鑰輪換內的舊資料仍可解密。離線解密需 age ≥ 1.3.0。';
 }

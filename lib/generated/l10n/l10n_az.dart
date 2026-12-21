@@ -7434,5 +7434,5 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get syncKeyPqCompatTip =>
-      'Yeni məlumatlar ML-KEM-768 + X25519 istifadə edir. Digər cihazlar əvvəlcə tətbiqi yeniləməlidir; köhnə məlumatlar oxunaqlı qalır. Oflayn deşifrə üçün age ≥ 1.3.0 lazımdır.';
+      'Yeni məlumatlar ML-KEM-768 + X25519 istifadə edir. Digər cihazlar əvvəlcə tətbiqi yeniləməlidir; köhnə məlumatlar ən çoxu 3 açar yenilənməsinə qədər oxunaqlı qalır. Oflayn deşifrə üçün age ≥ 1.3.0 lazımdır.';
 }

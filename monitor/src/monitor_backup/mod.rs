@@ -471,22 +471,41 @@ fn seal_identity(recipient: &str, secret: &str, passphrase: &str) -> anyhow::Res
 
 /// The identity in a key file, opened with [passphrase].
 fn open_key(file: &[u8], passphrase: &str) -> Result<BackupIdentity, Refusal> {
+    open_key_with_cap(file, passphrase, None)
+}
+
+fn open_key_with_cap(file: &[u8], passphrase: &str, initial_cap: Option<u8>) -> Result<BackupIdentity, Refusal> {
     // Keep age's calibrated default cap (`target + 4`) so legacy keys made
-    // before `SCRYPT_WORK_FACTOR` was fixed stay readable on fast hosts.
-    let identity = age::scrypt::Identity::new(SecretString::from(passphrase.to_string()));
-    let decryptor = age::Decryptor::new(age::armor::ArmoredReader::new(file)).map_err(|_| refusal(422, "invalidKeyFile"))?;
-    if !decryptor.is_scrypt() {
-        return Err(refusal(422, "invalidKeyFile"));
+    // before `SCRYPT_WORK_FACTOR` was fixed stay readable on fast hosts, while
+    // always accepting keys created at `SCRYPT_WORK_FACTOR` on slower hosts.
+    let decrypt = |max_work_factor: Option<u8>| -> Result<Zeroizing<String>, age::DecryptError> {
+        let mut identity = age::scrypt::Identity::new(SecretString::from(passphrase.to_string()));
+        if let Some(max) = max_work_factor {
+            identity.set_max_work_factor(max);
+        }
+        let decryptor = age::Decryptor::new(age::armor::ArmoredReader::new(file))?;
+        if !decryptor.is_scrypt() {
+            return Err(age::DecryptError::InvalidHeader);
+        }
+        let mut reader = decryptor.decrypt(std::iter::once(&identity as &dyn age::Identity))?;
+        let mut text = Zeroizing::new(String::new());
+        std::io::Read::read_to_string(&mut reader, &mut text).map_err(age::DecryptError::Io)?;
+        Ok(text)
+    };
+    let text = match decrypt(initial_cap) {
+        Ok(text) => Ok(text),
+        Err(age::DecryptError::ExcessiveWork { required, .. }) if required <= SCRYPT_WORK_FACTOR => {
+            decrypt(Some(SCRYPT_WORK_FACTOR))
+        }
+        Err(e) => Err(e),
     }
-    let mut reader = decryptor.decrypt(std::iter::once(&identity as &dyn age::Identity)).map_err(|e| match e {
+    .map_err(|e| match e {
         age::DecryptError::DecryptionFailed | age::DecryptError::KeyDecryptionFailed | age::DecryptError::NoMatchingKeys => {
             refusal(400, "wrongPassphrase")
         }
         age::DecryptError::ExcessiveWork { .. } => refusal(422, "excessiveWork"),
         _ => refusal(422, "invalidKeyFile"),
     })?;
-    let mut text = Zeroizing::new(String::new());
-    std::io::Read::read_to_string(&mut reader, &mut text).map_err(|_| refusal(422, "invalidKeyFile"))?;
     let mut matches = text.lines().map(str::trim).filter(|l| l.starts_with("AGE-SECRET-KEY-"));
     let line = matches.next().ok_or_else(|| refusal(422, "invalidKeyFile"))?;
     if matches.next().is_some() {
@@ -1376,6 +1395,30 @@ mod tests {
         armored.finish().unwrap();
 
         assert_eq!(open_key(&out, "pw").err().map(|r| r.error), Some("excessiveWork"));
+
+        // Even on a slow host whose calibrated cap is below `SCRYPT_WORK_FACTOR`,
+        // opening a newly created key at `SCRYPT_WORK_FACTOR` succeeds while
+        // anything above `SCRYPT_WORK_FACTOR` is still rejected.
+        let (recipient, key_file) = new_key("slow-host-passphrase").unwrap();
+        let opened = open_key_with_cap(&key_file, "slow-host-passphrase", Some(SCRYPT_WORK_FACTOR - 1)).unwrap();
+        assert_eq!(opened.to_public(), recipient);
+
+        let raw18 = format!(
+            "age-encryption.org/v1\n-> scrypt {} {}\n{}\n--- {}\n",
+            "AAAAAAAAAAAAAAAAAAAAAA",
+            SCRYPT_WORK_FACTOR + 1,
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        );
+        let mut out18 = Vec::new();
+        let mut armored18 = age::armor::ArmoredWriter::wrap_output(&mut out18, age::armor::Format::AsciiArmor).unwrap();
+        std::io::Write::write_all(&mut armored18, raw18.as_bytes()).unwrap();
+        std::io::Write::write_all(&mut armored18, &[0u8; 16]).unwrap();
+        armored18.finish().unwrap();
+        assert_eq!(
+            open_key_with_cap(&out18, "pw", Some(SCRYPT_WORK_FACTOR - 1)).err().map(|r| r.error),
+            Some("excessiveWork"),
+        );
     }
 
     #[test]

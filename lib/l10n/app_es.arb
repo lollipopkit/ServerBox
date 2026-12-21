@@ -2092,5 +2092,5 @@
   "pluginSourceLimitReached": "Se alcanzó el máximo de {count} orígenes personalizados",
   "syncKeyUpgradePq": "Actualizar clave de sincronización a PQ",
   "syncKeyUpgradeHint": "Reemplazar para pasar a ML-KEM-768 + X25519",
-  "syncKeyPqCompatTip": "Los nuevos datos usan ML-KEM-768 + X25519. Los demás dispositivos deben actualizar antes de sincronizar; los datos anteriores siguen legibles. El descifrado sin conexión requiere age ≥ 1.3.0."
+  "syncKeyPqCompatTip": "Los nuevos datos usan ML-KEM-768 + X25519. Los demás dispositivos deben actualizar antes de sincronizar; los datos anteriores siguen legibles durante hasta 3 rotaciones de clave. El descifrado sin conexión requiere age ≥ 1.3.0."
 }

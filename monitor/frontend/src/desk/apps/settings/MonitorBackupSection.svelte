@@ -283,7 +283,7 @@
     {#if view.configured}
       <Group title={$LL.monitorBackupKey()}>
         <Row
-          class={keyLegacy ? '-mx-[13px] flex-wrap rounded-[var(--lk-card-radius,var(--shape-card,var(--radius-card)))] border-s-[3px] border-s-(--color-warning) bg-[color-mix(in_srgb,var(--color-warning-soft)_55%,var(--surface-card))] ps-[13px] pe-[13px]' : 'flex-wrap'}
+          class="flex-wrap"
           label={view.key_id ? $LL.monitorBackupKeySet() : $LL.monitorBackupKeyMissing()}
           sub={!view.key_id
             ? $LL.monitorBackupKeyMissingHint()
@@ -350,7 +350,7 @@
   <form id="backup-key-form" class="space-y-[13px]" onsubmit={(e) => (e.preventDefault(), setKey())}>
     <p class="text-[13px] text-(--text-secondary)">{$LL.monitorBackupKeyBody()}</p>
     {#if keyLegacy || !view?.key_id}
-      <p class="rounded-[var(--radius-control)] bg-(--color-warning-soft) px-[11px] py-[8px] text-[12px] text-(--color-warning)">{$LL.monitorBackupKeyPqCompat()}</p>
+      <p class="rounded-(--radius-control) bg-(--color-warning-soft) px-[11px] py-[9px] text-[12px] text-(--color-warning)">{$LL.monitorBackupKeyPqCompat()}</p>
     {/if}
     <p class="text-[13px] font-medium text-(--color-warning)">{$LL.monitorBackupKeyWarning()}</p>
     <Input

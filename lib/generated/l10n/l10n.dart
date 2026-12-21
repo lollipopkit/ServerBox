@@ -12692,7 +12692,7 @@ abstract class AppLocalizations {
   /// Compatibility notice shown before rotating a sync key to hybrid PQ.
   ///
   /// In en, this message translates to:
-  /// **'New data uses ML-KEM-768 + X25519. Other devices must update before syncing; older data stays readable. Offline decryption needs age ≥ 1.3.0.'**
+  /// **'New data uses ML-KEM-768 + X25519. Other devices must update before syncing; older data stays readable across up to 3 key rotations. Offline decryption needs age ≥ 1.3.0.'**
   String get syncKeyPqCompatTip;
 }
 

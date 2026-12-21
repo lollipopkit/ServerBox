@@ -7560,5 +7560,5 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get syncKeyPqCompatTip =>
-      'I nuovi dati usano ML-KEM-768 + X25519. Gli altri dispositivi devono aggiornarsi prima di sincronizzare; i dati precedenti restano leggibili. La decifrazione offline richiede age ≥ 1.3.0.';
+      'I nuovi dati usano ML-KEM-768 + X25519. Gli altri dispositivi devono aggiornarsi prima di sincronizzare; i dati precedenti restano leggibili fino a 3 rotazioni della chiave. La decifrazione offline richiede age ≥ 1.3.0.';
 }
