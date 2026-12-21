@@ -7140,4 +7140,14 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get routeFlattenResetCredential => '不足している資格情報をリセット';
+
+  @override
+  String get syncKeyUpgradePq => '同期キーを PQ にアップグレード';
+
+  @override
+  String get syncKeyUpgradeHint => '置き換えて ML-KEM-768 + X25519 に移行';
+
+  @override
+  String get syncKeyPqCompatTip =>
+      '新しいデータは ML-KEM-768 + X25519 を使用します。他の端末は同期前に更新が必要で、既存データは引き続き復号できます。オフライン復号には age ≥ 1.3.0 が必要です。';
 }

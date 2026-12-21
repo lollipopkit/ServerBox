@@ -58,6 +58,8 @@
   onDestroy(() => clearInterval(timer))
 
   const plainHttp = $derived(/^http:\/\//i.test(url.trim()))
+  const keyLegacy = $derived(Boolean(view?.key_id && view.key_post_quantum === false))
+  const keyPq = $derived(Boolean(view?.key_id && view.key_post_quantum === true))
   const passphraseShort = $derived(passphrase.length > 0 && [...passphrase].length < (view?.min_passphrase ?? 12))
   const passphraseMismatch = $derived(passphraseAgain.length > 0 && passphrase !== passphraseAgain)
 
@@ -281,12 +283,26 @@
     {#if view.configured}
       <Group title={$LL.monitorBackupKey()}>
         <Row
+          class={keyLegacy ? '-mx-[13px] flex-wrap rounded-[var(--lk-card-radius,var(--shape-card,var(--radius-card)))] border-s-[3px] border-s-(--color-warning) bg-[color-mix(in_srgb,var(--color-warning-soft)_55%,var(--surface-card))] ps-[13px] pe-[13px]' : 'flex-wrap'}
           label={view.key_id ? $LL.monitorBackupKeySet() : $LL.monitorBackupKeyMissing()}
-          sub={view.key_id ? $LL.monitorBackupKeySetHint({ id: view.key_id }) : $LL.monitorBackupKeyMissingHint()}
+          sub={!view.key_id
+            ? $LL.monitorBackupKeyMissingHint()
+            : keyLegacy
+              ? $LL.monitorBackupKeyLegacyHint({ id: view.key_id })
+              : keyPq
+                ? $LL.monitorBackupKeyPqHint({ id: view.key_id })
+                : $LL.monitorBackupKeySetHint({ id: view.key_id })}
         >
-          <Button size="sm" variant={view.key_id ? 'secondary' : 'primary'} onclick={() => (keyOpen = true)}>
-            {view.key_id ? $LL.monitorBackupKeyChange() : $LL.monitorBackupKeySetAction()}
-          </Button>
+          <div class="flex shrink-0 flex-wrap items-center justify-end gap-[7px]">
+            {#if keyLegacy}
+              <Badge tone="warning">X25519</Badge>
+            {:else if keyPq}
+              <Badge tone="success">PQ</Badge>
+            {/if}
+            <Button size="sm" variant={keyPq ? 'secondary' : 'primary'} onclick={() => (keyOpen = true)}>
+              {!view.key_id ? $LL.monitorBackupKeySetAction() : keyLegacy ? $LL.monitorBackupKeyUpgrade() : $LL.monitorBackupKeyChange()}
+            </Button>
+          </div>
         </Row>
       </Group>
 
@@ -330,9 +346,12 @@
   {/if}
 </SettingsPage>
 
-<Dialog open={keyOpen} wide title={view?.key_id ? $LL.monitorBackupKeyChange() : $LL.monitorBackupKeySetAction()} onclose={() => (keyOpen = false)}>
+<Dialog open={keyOpen} wide title={!view?.key_id ? $LL.monitorBackupKeySetAction() : keyLegacy ? $LL.monitorBackupKeyUpgrade() : $LL.monitorBackupKeyChange()} onclose={() => (keyOpen = false)}>
   <form id="backup-key-form" class="space-y-[13px]" onsubmit={(e) => (e.preventDefault(), setKey())}>
     <p class="text-[13px] text-(--text-secondary)">{$LL.monitorBackupKeyBody()}</p>
+    {#if keyLegacy || !view?.key_id}
+      <p class="rounded-[var(--radius-control)] bg-(--color-warning-soft) px-[11px] py-[8px] text-[12px] text-(--color-warning)">{$LL.monitorBackupKeyPqCompat()}</p>
+    {/if}
     <p class="text-[13px] font-medium text-(--color-warning)">{$LL.monitorBackupKeyWarning()}</p>
     <Input
       id="backup-passphrase"

@@ -196,7 +196,7 @@ extension _SyncWidgets on _BackupPageState {
             onTap: () => _editWebdavAndResync(context),
           ),
         ),
-      if (dest == SyncDestination.lkc) ...[
+      if (dest == SyncDestination.lkc)
         SettingsRow(
           libL10n.lkcAccount,
           () => ListTile(
@@ -207,16 +207,12 @@ extension _SyncWidgets on _BackupPageState {
             onTap: () => LkcAccountPage.route.go(context, LkcPageArgs(Lkc.client)),
           ),
         ),
-        SettingsRow(
-          l10n.syncKeyRotate,
-          () => ListTile(
-            leading: const Icon(Icons.key_outlined),
-            title: Text(l10n.syncKeyRotate),
-            trailing: const Icon(Icons.keyboard_arrow_right),
-            onTap: () => _onTapRotateSyncKey(context),
-          ),
-        ),
-      ],
+      SettingsRow(
+        SyncKeyring.keyAlgorithms.value[dest.remoteId] == false
+            ? l10n.syncKeyUpgradePq
+            : l10n.syncKeyRotate,
+        () => _buildSyncKeyRow(dest),
+      ),
       SettingsRow(
         libL10n.restore,
         () => Padding(
@@ -268,6 +264,71 @@ extension _SyncWidgets on _BackupPageState {
         ),
       ),
     ];
+  }
+
+  Widget _buildSyncKeyRow(SyncDestination dest) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        SyncKeyring.keyAlgorithms,
+        lkcLoading,
+        remoteLoading,
+        _syncing,
+      ]),
+      builder: (context, _) {
+        final id = dest.remoteId;
+        final isPq = id == null ? null : SyncKeyring.keyAlgorithms.value[id];
+        final isLegacy = isPq == false;
+        final busy = lkcLoading.value || remoteLoading.value || _syncing.value;
+        final scheme = Theme.of(context).colorScheme;
+        final warnFg = Theme.of(context).brightness == Brightness.dark
+            ? const Color(0xFFF2BD62)
+            : const Color(0xFF8A5000);
+        return ListTile(
+          enabled: !busy,
+          leading: Icon(
+            isPq == true ? Icons.verified_user_outlined : Icons.key_outlined,
+            color: isLegacy
+                ? warnFg
+                : isPq == true
+                ? scheme.primary
+                : null,
+          ),
+          title: Text(isLegacy ? l10n.syncKeyUpgradePq : l10n.syncKeyRotate),
+          subtitle: isLegacy
+              ? Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Container(
+                      padding: const EdgeInsetsDirectional.symmetric(
+                        horizontal: 6,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: warnFg.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        'X25519',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: warnFg,
+                        ),
+                      ),
+                    ),
+                    Text(l10n.syncKeyUpgradeHint, style: UIs.textGrey),
+                  ],
+                )
+              : isPq == true
+              ? Text('ML-KEM-768 + X25519', style: UIs.textGrey)
+              : null,
+          trailing: const Icon(Icons.keyboard_arrow_right),
+          onTap: busy ? null : () => _onTapRotateSyncKey(context, dest),
+        );
+      },
+    );
   }
 
   /// How the last sync went, and when; the one thing to do about it where

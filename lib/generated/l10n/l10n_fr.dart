@@ -7555,4 +7555,15 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get routeFlattenResetCredential =>
       'Réinitialiser l\'identifiant manquant';
+
+  @override
+  String get syncKeyUpgradePq => 'Mettre à niveau la clé vers PQ';
+
+  @override
+  String get syncKeyUpgradeHint =>
+      'Remplacer pour passer à ML-KEM-768 + X25519';
+
+  @override
+  String get syncKeyPqCompatTip =>
+      'Les nouvelles données utilisent ML-KEM-768 + X25519. Les autres appareils doivent être mis à jour avant de synchroniser ; les anciennes données restent lisibles. Le déchiffrement hors ligne nécessite age ≥ 1.3.0.';
 }

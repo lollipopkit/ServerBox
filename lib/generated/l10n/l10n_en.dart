@@ -7454,4 +7454,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get routeFlattenResetCredential => 'Reset missing credential';
+
+  @override
+  String get syncKeyUpgradePq => 'Upgrade sync key to PQ';
+
+  @override
+  String get syncKeyUpgradeHint => 'Replace to upgrade to ML-KEM-768 + X25519';
+
+  @override
+  String get syncKeyPqCompatTip =>
+      'New data uses ML-KEM-768 + X25519. Other devices must update before syncing; older data stays readable. Offline decryption needs age ≥ 1.3.0.';
 }

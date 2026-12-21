@@ -7516,4 +7516,15 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get routeFlattenResetCredential => 'Redefinir credencial ausente';
+
+  @override
+  String get syncKeyUpgradePq => 'Atualizar chave de sincronização para PQ';
+
+  @override
+  String get syncKeyUpgradeHint =>
+      'Substituir para migrar para ML-KEM-768 + X25519';
+
+  @override
+  String get syncKeyPqCompatTip =>
+      'Novos dados usam ML-KEM-768 + X25519. Outros dispositivos devem atualizar antes de sincronizar; dados antigos continuam legíveis. A descriptografia offline requer age ≥ 1.3.0.';
 }

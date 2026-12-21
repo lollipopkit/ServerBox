@@ -27,7 +27,7 @@ Monitor 可以把自己的设置备份到 WebDAV 文件夹：账号密码、代�
 
 **口令丢失后备份无法恢复。** 新口令只用于之后的备份，之前的备份仍使用当时的口令。
 
-这些文件是标准的 age 格式，不依赖 ServerBox 也能打开：
+这些文件是标准的 age 格式，不依赖 ServerBox 也能打开（第 1 步使用 scrypt 口令解密；第 2 步解析升级后新建的 `AGE-SECRET-KEY-PQ-` 密钥文件并解密 `mlkem768x25519` 备份需 `age` >= 1.3.0，旧 X25519 备份仍可继续读取）：
 
 ```sh
 age -d serverbox-monitor-key-<server>-<id>.age > key.txt   # 会询问口令

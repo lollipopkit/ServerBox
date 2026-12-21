@@ -2104,6 +2104,8 @@ export interface MonitorBackupView {
   keep: number
   /// The key backups are encrypted to now; null until a passphrase is set.
   key_id: string | null
+  /// Whether the active backup key uses hybrid PQ (`mlkem768x25519`).
+  key_post_quantum: boolean | null
   last_backup_at: string | null
   last_name: string | null
   /// A code: `webdav.unauthorized`, `keyMissing`, `tooLarge`, …

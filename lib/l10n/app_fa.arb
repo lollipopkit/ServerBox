@@ -2094,5 +2094,8 @@
   "routeFlattenUnavailable": "مسیر پشتیبانی‌نشده پاک شد",
   "routeFlattenEnableRoute": "فعال کردن مسیر",
   "routeFlattenClearedCertPin": "پاک کردن گواهی ثابت‌شده",
-  "routeFlattenResetCredential": "بازنشانی اعتبارنامه ناموجود"
+  "routeFlattenResetCredential": "بازنشانی اعتبارنامه ناموجود",
+  "syncKeyUpgradePq": "ارتقای کلید همگام‌سازی به PQ",
+  "syncKeyUpgradeHint": "برای ارتقا به ML-KEM-768 + X25519 جایگزین کنید",
+  "syncKeyPqCompatTip": "داده‌های جدید از ML-KEM-768 + X25519 استفاده می‌کنند. دستگاه‌های دیگر باید پیش از همگام‌سازی به‌روزرسانی شوند؛ داده‌های قبلی خواندنی می‌مانند. رمزگشایی آفلاین به age ≥ 1.3.0 نیاز دارد."
 }

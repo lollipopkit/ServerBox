@@ -7975,6 +7975,24 @@ type RootTranslation = {
 	 */
 	monitorBackupKeySetHint: RequiredParams<'id'>
 	/**
+	 * K​e​y​ ​{​i​d​}​ ​·​ ​R​e​s​e​t​ ​p​a​s​s​p​h​r​a​s​e​ ​t​o​ ​u​p​g​r​a​d​e​ ​t​o​ ​P​Q​ ​e​n​c​r​y​p​t​i​o​n​.
+	 * @param {unknown} id
+	 */
+	monitorBackupKeyLegacyHint: RequiredParams<'id'>
+	/**
+	 * K​e​y​ ​{​i​d​}​ ​·​ ​M​L​-​K​E​M​-​7​6​8​ ​+​ ​X​2​5​5​1​9
+	 * @param {unknown} id
+	 */
+	monitorBackupKeyPqHint: RequiredParams<'id'>
+	/**
+	 * U​p​g​r​a​d​e​ ​k​e​y
+	 */
+	monitorBackupKeyUpgrade: string
+	/**
+	 * O​f​f​l​i​n​e​ ​d​e​c​r​y​p​t​ ​r​e​q​u​i​r​e​s​ ​a​g​e​ ​≥​ ​1​.​3​.​0​;​ ​o​l​d​e​r​ ​m​o​n​i​t​o​r​s​ ​c​a​n​n​o​t​ ​r​e​a​d​ ​n​e​w​ ​b​a​c​k​u​p​s​.
+	 */
+	monitorBackupKeyPqCompat: string
+	/**
 	 * N​o​ ​p​a​s​s​p​h​r​a​s​e
 	 */
 	monitorBackupKeyMissing: string
@@ -16063,6 +16081,22 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Backups are encrypted to key {id}.
 	 */
 	monitorBackupKeySetHint: (arg: { id: unknown }) => LocalizedString
+	/**
+	 * Key {id} · Reset passphrase to upgrade to PQ encryption.
+	 */
+	monitorBackupKeyLegacyHint: (arg: { id: unknown }) => LocalizedString
+	/**
+	 * Key {id} · ML-KEM-768 + X25519
+	 */
+	monitorBackupKeyPqHint: (arg: { id: unknown }) => LocalizedString
+	/**
+	 * Upgrade key
+	 */
+	monitorBackupKeyUpgrade: () => LocalizedString
+	/**
+	 * Offline decrypt requires age ≥ 1.3.0; older monitors cannot read new backups.
+	 */
+	monitorBackupKeyPqCompat: () => LocalizedString
 	/**
 	 * No passphrase
 	 */

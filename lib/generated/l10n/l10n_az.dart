@@ -7404,4 +7404,15 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get routeFlattenResetCredential => 'Çatışmayan məlumatı sıfırla';
+
+  @override
+  String get syncKeyUpgradePq => 'Sinxronizasiya açarını PQ-ya yüksəlt';
+
+  @override
+  String get syncKeyUpgradeHint =>
+      'ML-KEM-768 + X25519-a yüksəltmək üçün dəyişdirin';
+
+  @override
+  String get syncKeyPqCompatTip =>
+      'Yeni məlumatlar ML-KEM-768 + X25519 istifadə edir. Digər cihazlar əvvəlcə tətbiqi yeniləməlidir; köhnə məlumatlar oxunaqlı qalır. Oflayn deşifrə üçün age ≥ 1.3.0 lazımdır.';
 }

@@ -2083,5 +2083,8 @@
   "routeFlattenUnavailable": "Rota não suportada limpa",
   "routeFlattenEnableRoute": "Ativar rota",
   "routeFlattenClearedCertPin": "Limpar certificado fixado",
-  "routeFlattenResetCredential": "Redefinir credencial ausente"
+  "routeFlattenResetCredential": "Redefinir credencial ausente",
+  "syncKeyUpgradePq": "Atualizar chave de sincronização para PQ",
+  "syncKeyUpgradeHint": "Substituir para migrar para ML-KEM-768 + X25519",
+  "syncKeyPqCompatTip": "Novos dados usam ML-KEM-768 + X25519. Outros dispositivos devem atualizar antes de sincronizar; dados antigos continuam legíveis. A descriptografia offline requer age ≥ 1.3.0."
 }

@@ -2083,5 +2083,8 @@
   "routeFlattenUnavailable": "Непідтримуваний маршрут скинуто",
   "routeFlattenEnableRoute": "Увімкнути маршрут",
   "routeFlattenClearedCertPin": "Скинути закріплений сертифікат",
-  "routeFlattenResetCredential": "Скинути відсутні облікові дані"
+  "routeFlattenResetCredential": "Скинути відсутні облікові дані",
+  "syncKeyUpgradePq": "Оновити ключ синхронізації до PQ",
+  "syncKeyUpgradeHint": "Замініть для переходу на ML-KEM-768 + X25519",
+  "syncKeyPqCompatTip": "Нові дані використовують ML-KEM-768 + X25519. Інші пристрої мають оновитися перед синхронізацією; старі дані залишаються читабельними. Для офлайн-розшифрування потрібен age ≥ 1.3.0."
 }

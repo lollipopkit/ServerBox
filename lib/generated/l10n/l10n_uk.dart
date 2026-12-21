@@ -7487,4 +7487,15 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get routeFlattenResetCredential => 'Скинути відсутні облікові дані';
+
+  @override
+  String get syncKeyUpgradePq => 'Оновити ключ синхронізації до PQ';
+
+  @override
+  String get syncKeyUpgradeHint =>
+      'Замініть для переходу на ML-KEM-768 + X25519';
+
+  @override
+  String get syncKeyPqCompatTip =>
+      'Нові дані використовують ML-KEM-768 + X25519. Інші пристрої мають оновитися перед синхронізацією; старі дані залишаються читабельними. Для офлайн-розшифрування потрібен age ≥ 1.3.0.';
 }

@@ -264,37 +264,109 @@ final class _BackupPageState extends ConsumerState<BackupPage>
 
   /// A new key and a new backup password together: a device that still knows
   /// the password reads the new key from LK Cloud.
-  Future<void> _onTapRotateSyncKey(BuildContext context) async {
+  Future<void> _onTapRotateSyncKey(
+    BuildContext context,
+    SyncDestination dest,
+  ) async {
+    if (lkcLoading.value || remoteLoading.value || _syncing.value) return;
+    final isLegacy =
+        dest.remoteId != null &&
+        SyncKeyring.keyAlgorithms.value[dest.remoteId] == false;
+    final title = isLegacy ? l10n.syncKeyUpgradePq : l10n.syncKeyRotate;
     final ok = await context.showSheet<bool>(
-      title: l10n.syncKeyRotate,
+      title: title,
+      child: Text(l10n.syncKeyPqCompatTip, style: UIs.textGrey),
       actions: Btnx.cancelRedOk,
     );
     if (ok != true || !context.mounted) return;
-    await lkcOps.run('rotate-key', () async {
-      // Keep the operation registered through password save so it can finish
-      // if the page is disposed after the password is confirmed.
-      try {
-        await lkcLog.key();
-      } on SyncPasswordMismatch catch (e) {
-        Toast.show(syncFailureText(e) ?? l10n.syncPasswordMismatch);
-        return;
-      } catch (e, s) {
-        if (mounted) _showLkcErr(e, s, l10n.syncKeyRotate);
-        return;
+    Future<void> recoverIfPasswordChanged(String? beforePwd) async {
+      final afterPwd = await SecureStoreProps.bakPwd.read();
+      if (afterPwd != beforePwd) {
+        unawaited(
+          SyncKeyring.recheck().whenComplete(() {
+            unawaited(lkcLog.sync());
+            unawaited(fileLog.sync());
+            bakSync.syncSoon(milliDelay: 0, throttleMilli: 0);
+          }),
+        );
       }
-      if (!context.mounted || !await _onTapSetBakPwd(context)) return;
-      try {
-        await lkcLog.rotateKey();
-        Toast.show(libL10n.success);
-      } catch (e, s) {
-        if (mounted) {
-          _showLkcErr(e, s, l10n.syncKeyRotate);
-        } else {
-          Loggers.app.warning('Failed to rotate the LK Cloud sync key', e, s);
-          Toast.show(l10n.syncKeyRotate, body: libL10n.fail);
+    }
+
+    if (dest == SyncDestination.lkc) {
+      await lkcOps.run('rotate-key', () async {
+        // Keep the operation registered through password save so it can finish
+        // if the page is disposed after the password is confirmed.
+        try {
+          await lkcLog.key();
+        } on SyncPasswordMismatch catch (e) {
+          Toast.show(syncFailureText(e) ?? l10n.syncPasswordMismatch);
+          return;
+        } catch (e, s) {
+          if (mounted) _showLkcErr(e, s, title);
+          return;
         }
+        final beforePwd = await SecureStoreProps.bakPwd.read();
+        if (!context.mounted ||
+            !await _onTapSetBakPwd(context, resync: false)) {
+          return;
+        }
+        try {
+          await lkcLog.rotateKey();
+          bakSync.syncSoon(milliDelay: 0, throttleMilli: 0);
+          Toast.show(libL10n.success);
+        } on SyncPasswordMismatch catch (e) {
+          await recoverIfPasswordChanged(beforePwd);
+          Toast.show(syncFailureText(e) ?? l10n.syncPasswordMismatch);
+        } catch (e, s) {
+          await recoverIfPasswordChanged(beforePwd);
+          if (mounted) {
+            _showLkcErr(e, s, title);
+          } else {
+            Loggers.app.warning('Failed to rotate the LK Cloud sync key', e, s);
+            Toast.show(title, body: libL10n.fail);
+          }
+        }
+      });
+      return;
+    }
+
+    final RemoteStorage<Object?> rs = switch (dest) {
+      SyncDestination.webdav => SyncRemotes.webdav,
+      SyncDestination.icloud => icloud,
+      SyncDestination.off || SyncDestination.lkc => throw StateError('$dest'),
+    };
+    try {
+      await fileLog.keyOf(rs);
+    } on SyncPasswordMismatch catch (e) {
+      Toast.show(syncFailureText(e) ?? l10n.syncPasswordMismatch);
+      return;
+    } catch (e, s) {
+      if (mounted) context.showErrSheet(e, s, title);
+      return;
+    }
+    final beforePwd = await SecureStoreProps.bakPwd.read();
+    if (!context.mounted || !await _onTapSetBakPwd(context, resync: false)) {
+      return;
+    }
+    if (mounted) remoteLoading.value = true;
+    try {
+      await fileLog.rotateKey(rs);
+      bakSync.syncSoon(milliDelay: 0, throttleMilli: 0);
+      Toast.show(libL10n.success);
+    } on SyncPasswordMismatch catch (e) {
+      await recoverIfPasswordChanged(beforePwd);
+      Toast.show(syncFailureText(e) ?? l10n.syncPasswordMismatch);
+    } catch (e, s) {
+      await recoverIfPasswordChanged(beforePwd);
+      if (mounted) {
+        context.showErrSheet(e, s, title);
+      } else {
+        Loggers.app.warning('Failed to rotate the $dest sync key', e, s);
+        Toast.show(title, body: libL10n.fail);
       }
-    });
+    } finally {
+      if (mounted) remoteLoading.value = false;
+    }
   }
 
   void _showLkcErr(Object e, StackTrace s, String operation) =>

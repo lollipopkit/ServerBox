@@ -8845,5 +8845,17 @@
   "routeFlattenResetCredential": "Reset missing credential",
   "@routeFlattenResetCredential": {
     "description": "Adjustment label when resetting a missing or mismatched credential."
+  },
+  "syncKeyUpgradePq": "Upgrade sync key to PQ",
+  "@syncKeyUpgradePq": {
+    "description": "Action title to rotate a legacy X25519 sync key to hybrid PQ."
+  },
+  "syncKeyUpgradeHint": "Replace to upgrade to ML-KEM-768 + X25519",
+  "@syncKeyUpgradeHint": {
+    "description": "Subtitle prompting upgrade of a legacy X25519 sync key."
+  },
+  "syncKeyPqCompatTip": "New data uses ML-KEM-768 + X25519. Other devices must update before syncing; older data stays readable. Offline decryption needs age ≥ 1.3.0.",
+  "@syncKeyPqCompatTip": {
+    "description": "Compatibility notice shown before rotating a sync key to hybrid PQ."
   }
 }

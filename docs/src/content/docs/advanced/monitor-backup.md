@@ -45,7 +45,9 @@ backs up without the passphrase and cannot read its own backups.
 passphrase applies to backups from then on; older backups keep the passphrase
 they were made with.
 
-The files are plain age, so you can open them without ServerBox:
+The files are plain age, so you can open them without ServerBox (step 1 uses
+scrypt; step 2 for hybrid post-quantum `mlkem768x25519` keys created after the
+upgrade requires `age` >= 1.3.0, while legacy X25519 backups remain readable):
 
 ```sh
 age -d serverbox-monitor-key-<server>-<id>.age > key.txt   # asks the passphrase

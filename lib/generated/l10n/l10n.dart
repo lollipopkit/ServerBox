@@ -12640,6 +12640,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Reset missing credential'**
   String get routeFlattenResetCredential;
+
+  /// Action title to rotate a legacy X25519 sync key to hybrid PQ.
+  ///
+  /// In en, this message translates to:
+  /// **'Upgrade sync key to PQ'**
+  String get syncKeyUpgradePq;
+
+  /// Subtitle prompting upgrade of a legacy X25519 sync key.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace to upgrade to ML-KEM-768 + X25519'**
+  String get syncKeyUpgradeHint;
+
+  /// Compatibility notice shown before rotating a sync key to hybrid PQ.
+  ///
+  /// In en, this message translates to:
+  /// **'New data uses ML-KEM-768 + X25519. Other devices must update before syncing; older data stays readable. Offline decryption needs age ≥ 1.3.0.'**
+  String get syncKeyPqCompatTip;
 }
 
 class _AppLocalizationsDelegate

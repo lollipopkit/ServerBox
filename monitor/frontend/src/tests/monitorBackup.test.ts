@@ -37,6 +37,7 @@ const view: MonitorBackupView = {
   enabled: true,
   keep: 10,
   key_id: '0a1b2c3d',
+  key_post_quantum: true,
   last_backup_at: '2026-10-21T10:15:00Z',
   last_name: 'serverbox-monitor-20261021T101500.000Z-0a1b2c3d.tar.gz.age',
   last_error: 'webdav.unauthorized',
@@ -71,10 +72,28 @@ describe('monitor backup', () => {
   it('shows the folder, the key, the last failure in words, and the backups', async () => {
     render(MonitorBackupSection)
     expect(await screen.findByDisplayValue('https://dav.example.com/box/')).toBeInTheDocument()
-    expect(screen.getByText(ll.monitorBackupKeySetHint({ id: '0a1b2c3d' }))).toBeInTheDocument()
+    expect(screen.getByText(ll.monitorBackupKeyPqHint({ id: '0a1b2c3d' }))).toBeInTheDocument()
+    expect(screen.getByText('PQ')).toBeInTheDocument()
     expect(screen.getByText(ll.monitorBackupErrUnauthorized())).toBeInTheDocument()
     expect((await screen.findAllByText(/ · 0a1b2c3d$/)).length).toBe(1)
     expect(screen.getByText(ll.monitorBackupOtherServer())).toBeInTheDocument()
+  })
+
+  it('prompts upgrading a legacy X25519 backup key', async () => {
+    mocked.getMonitorBackup.mockResolvedValue({ ...view, key_post_quantum: false })
+    render(MonitorBackupSection)
+    expect(await screen.findByText(ll.monitorBackupKeyLegacyHint({ id: '0a1b2c3d' }))).toBeInTheDocument()
+    expect(screen.getByText('X25519')).toBeInTheDocument()
+    await fireEvent.click(screen.getByRole('button', { name: ll.monitorBackupKeyUpgrade() }))
+    expect(screen.getByText(ll.monitorBackupKeyPqCompat())).toBeInTheDocument()
+  })
+
+  it('falls back to the generic key hint when key_post_quantum is null', async () => {
+    mocked.getMonitorBackup.mockResolvedValue({ ...view, key_post_quantum: null })
+    render(MonitorBackupSection)
+    expect(await screen.findByText(ll.monitorBackupKeySetHint({ id: '0a1b2c3d' }))).toBeInTheDocument()
+    expect(screen.queryByText('X25519')).not.toBeInTheDocument()
+    expect(screen.queryByText('PQ')).not.toBeInTheDocument()
   })
 
   it('saves with the password and keeps the saved WebDAV password unsent', async () => {

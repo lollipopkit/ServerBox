@@ -4,7 +4,7 @@
 //! name and `config.toml`, never history. Each one is a `tar.gz` encrypted
 //! with age to a hybrid post-quantum (`mlkem768x25519`) key whose secret half
 //! lives only in the folder, encrypted with the operator's passphrase
-//! (`serverbox-monitor-key-<id>.age`). Existing legacy X25519 keys and backups
+//! (`serverbox-monitor-key-<server>-<id>.age`). Existing legacy X25519 keys and backups
 //! remain readable during migration.
 //! The monitor keeps the public half, so it backs up unattended and cannot read
 //! its own backups; restoring takes the passphrase. Both files are plain age:
@@ -198,6 +198,8 @@ pub struct View {
     pub keep: i64,
     /// The key backups are encrypted to now; none until a passphrase is set.
     pub key_id: Option<String>,
+    /// Whether the active backup key uses hybrid PQ (`mlkem768x25519`).
+    pub key_post_quantum: Option<bool>,
     pub last_backup_at: Option<String>,
     pub last_name: Option<String>,
     pub last_error: Option<String>,
@@ -219,6 +221,15 @@ pub async fn view(state: &AppState) -> View {
         enabled: row.as_ref().is_none_or(|r| r.enabled),
         keep: row.as_ref().map_or(10, |r| r.keep),
         key_id: row.as_ref().and_then(|r| r.recipient.as_deref()).map(key_id),
+        key_post_quantum: row.as_ref().and_then(|r| r.recipient.as_deref()).and_then(|r| {
+            if r.starts_with("age1pq1") {
+                Some(true)
+            } else if r.starts_with("age1") {
+                Some(false)
+            } else {
+                None
+            }
+        }),
         last_backup_at: row.as_ref().and_then(|r| r.last_backup_at.clone()),
         last_name: row.as_ref().and_then(|r| r.last_name.clone()),
         last_error: row.as_ref().and_then(|r| r.last_error.clone()),
