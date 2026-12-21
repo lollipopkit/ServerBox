@@ -67,8 +67,8 @@ message = "Alert: {{message}}"
         // verbatim, and plaintext stays refused.
         let remote = config.get_remote_access();
         assert!(!remote.allow_insecure);
-        assert!(!remote.terminal.allow_insecure);
-        assert!(!remote.fs.allow_insecure);
+        assert!(remote.retired_allow_insecure_keys().is_empty());
+        assert!(!remote.resolve(None).transport_ok(false));
     }
 
     /// Every config written before remote access existed lacks the section

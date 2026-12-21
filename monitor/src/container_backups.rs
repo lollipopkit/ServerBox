@@ -289,7 +289,24 @@ pub async fn back_up(
     if root != state.container_backups.default_root() && !root.is_dir() {
         return Err(refusal(409, "destinationMissing"));
     }
-    let mounts: Vec<&Mount> = containers.iter().flat_map(|c| &c.mounts).filter(|m| !m.is_system()).collect();
+    // Deduplicate and classify mounts once so the space estimate and the
+    // archive steps agree on exactly which mounts will be archived.
+    let shared_root = state.stacks.shared();
+    let mut planned_archives: Vec<(String, Mount)> = Vec::new();
+    let mut skipped = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for c in &containers {
+        for m in &c.mounts {
+            if !seen.insert(m.source().to_string()) {
+                continue;
+            }
+            match skip_reason(m, shared_root) {
+                Some(why) => skipped.push(Skipped { container: c.name.clone(), mount: m.clone(), why: why.into() }),
+                None => planned_archives.push((c.name.clone(), m.clone())),
+            }
+        }
+    }
+    let mounts: Vec<&Mount> = planned_archives.iter().map(|(_, m)| m).collect();
     if let (Some(need), Some(free)) = (estimate(state, runtime, &mounts).await, free_bytes(state).await)
         && need > free
     {
@@ -312,29 +329,11 @@ pub async fn back_up(
         return Err(refusal(500, "writeFailed"));
     }
     set_private(&dir);
-    let mut archives = Vec::new();
-    let mut skipped = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for c in &containers {
-        for m in &c.mounts {
-            if !seen.insert(m.source().to_string()) {
-                continue;
-            }
-            let why = if m.is_system() {
-                Some("system")
-            } else if matches!(m, Mount::Bind { source, .. } if !Path::new(source).is_dir()) {
-                Some("notFolder")
-            } else if matches!(m, Mount::Bind { source, .. } if Path::new(source).starts_with(state.stacks.shared())) {
-                Some("shared")
-            } else {
-                None
-            };
-            match why {
-                Some(why) => skipped.push(Skipped { container: c.name.clone(), mount: m.clone(), why: why.into() }),
-                None => archives.push(Archive { file: format!("m{}.tar.gz", archives.len() + 1), container: c.name.clone(), mount: m.clone(), bytes: 0 }),
-            }
-        }
-    }
+    let archives: Vec<Archive> = planned_archives
+        .into_iter()
+        .enumerate()
+        .map(|(i, (container, mount))| Archive { file: format!("m{}.tar.gz", i + 1), container, mount, bytes: 0 })
+        .collect();
     let running: Vec<String> = containers.iter().filter(|c| c.running).map(|c| c.id.clone()).collect();
     let dir_text = dir.to_string_lossy().into_owned();
     let mut steps = Vec::new();
@@ -732,13 +731,30 @@ async fn scheduled(state: &Arc<AppState>, s: &Schedule) -> Result<(), String> {
     }
 }
 
-/// What [mounts] hold, in bytes, as `du` sees them from a throwaway
+fn skip_reason(mount: &Mount, shared_root: &Path) -> Option<&'static str> {
+    if mount.is_system() {
+        Some("system")
+    } else if matches!(mount, Mount::Bind { source, .. } if !Path::new(source).is_dir()) {
+        Some("notFolder")
+    } else if matches!(mount, Mount::Bind { source, .. } if Path::new(source).starts_with(shared_root)) {
+        Some("shared")
+    } else {
+        None
+    }
+}
+
+/// Parses `du -sk` stdout (KiB) into bytes.
+fn parse_du_sk_bytes(stdout: &str) -> Option<u64> {
+    stdout.split_whitespace().next()?.parse::<u64>().ok().map(|kib| kib.saturating_mul(1024))
+}
+
+/// What [mounts] hold, in bytes, as `du -sk` sees them from a throwaway
 /// container; `None` when it cannot be told.
 async fn estimate(state: &AppState, runtime: ContainerType, mounts: &[&Mount]) -> Option<u64> {
-    let mut total = 0;
+    let mut total: u64 = 0;
     for m in mounts {
         let out = run(state, &cb::size_command(runtime, m)).await.ok()?;
-        total += out.split_whitespace().next()?.parse::<u64>().ok()?;
+        total = total.saturating_add(parse_du_sk_bytes(&out)?);
     }
     Some(total)
 }
@@ -783,5 +799,13 @@ mod tests {
         assert_eq!(slug("sbm-futo-immich"), "sbm-futo-immich");
         assert_eq!(slug("My_App.v2"), "my-app-v2");
         assert_eq!(slug("..."), "backup");
+    }
+
+    #[test]
+    fn du_sk_kib_is_converted_to_bytes() {
+        assert_eq!(parse_du_sk_bytes("42\t/sbm-src\n"), Some(42 * 1024));
+        assert_eq!(parse_du_sk_bytes("0\t/sbm-src\n"), Some(0));
+        assert_eq!(parse_du_sk_bytes(""), None);
+        assert_eq!(parse_du_sk_bytes("du: bad"), None);
     }
 }

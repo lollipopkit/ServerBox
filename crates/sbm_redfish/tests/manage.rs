@@ -12,7 +12,7 @@ use sbm_redfish::logs::{LogScope, MAX_LOG_ENTRIES, clear_log, log_entries, log_s
 use sbm_redfish::media::{eject_media, insert_media, is_image_url, media_slots};
 use sbm_redfish::model::BootRequest;
 use sbm_redfish::storage::{MAX_DRIVES, storage};
-use sbm_redfish::{Failure, discover, set_boot, set_locator, snapshot};
+use sbm_redfish::{Failure, discover, set_boot, set_locator, snapshot, summary};
 use serde_json::{Value, json};
 
 async fn discovered(name: &str) -> (FakeTransport, sbm_redfish::model::Topology) {
@@ -30,6 +30,43 @@ async fn the_manager_is_found_beside_the_system() {
     assert_eq!(topology.manager_path.as_deref(), Some("/redfish/v1/Managers/bmc"));
     let manager = topology.manager.unwrap();
     assert_eq!(manager.log_services.as_deref(), Some("/redfish/v1/Managers/bmc/LogServices"));
+}
+
+#[tokio::test]
+async fn transient_chassis_failure_at_discovery_recovers_on_subsequent_poll() {
+    let mut routes = vendor("dmtf_rackmount1");
+    let chassis_path = "/redfish/v1/Chassis/1U";
+    routes.insert(
+        "/redfish/v1/Chassis/1U/Thermal".to_owned(),
+        json!({"Temperatures": [{"Name": "Inlet", "ReadingCelsius": 24.5}]}),
+    );
+    routes.insert(
+        "/redfish/v1/Chassis/1U/Power".to_owned(),
+        json!({"PowerControl": [{"PowerConsumedWatts": 145.0}]}),
+    );
+    let mut chassis_json = routes.remove(chassis_path).expect("fixture chassis");
+    chassis_json.as_object_mut().unwrap().remove("Sensors");
+    chassis_json["Thermal"] = json!({"@odata.id": "/redfish/v1/Chassis/1U/Thermal"});
+    chassis_json["Power"] = json!({"@odata.id": "/redfish/v1/Chassis/1U/Power"});
+
+    // First discovery sees a transient error on the chassis endpoint.
+    let failing = FakeTransport::new(routes.clone());
+    let topology = discover(&failing).await.unwrap();
+    assert_eq!(topology.chassis_path.as_deref(), Some(chassis_path));
+    assert!(topology.chassis.is_none());
+
+    // Once the BMC responds on a subsequent snapshot/summary poll, topology
+    // retries chassis_path and restores sensors and power draw.
+    routes.insert(chassis_path.to_owned(), chassis_json);
+    let recovered = FakeTransport::new(routes);
+    let snap = snapshot(&recovered, Some(&topology)).await.unwrap();
+    assert!(snap.topology.chassis.is_some());
+    assert_eq!(snap.sensors.temperatures.len(), 1);
+    assert_eq!(snap.sensors.watts, Some(145.0));
+
+    let sum = summary(&recovered, Some(&topology)).await.unwrap();
+    assert!(sum.topology.chassis.is_some());
+    assert_eq!(sum.watts, Some(145.0));
 }
 
 // --- logs ---

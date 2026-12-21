@@ -31,7 +31,18 @@ mixin _Storage on _LibvirtCore {
   /// and read again, once, so the count the pool shows and the volumes
   /// listed agree.
   @override
-  Future<List<VirtVolume>> volumes(VirtStoragePool pool) async {
+  Future<List<VirtVolume>> volumes(VirtStoragePool pool) =>
+      _volumesWithPolicy(pool, strictPeers: false);
+
+  /// Lists [pool]'s volumes with backing-file references across peer pools.
+  ///
+  /// When [strictPeers] is true (used before destructive changes such as volume
+  /// delete, pool delete, or pool stop), peer pool errors propagate so a
+  /// temporarily unreadable pool cannot bypass `Issue.inUse` protection.
+  Future<List<VirtVolume>> _volumesWithPolicy(
+    VirtStoragePool pool, {
+    required bool strictPeers,
+  }) async {
     var pools = await _pools();
     var (read, missing) = await _volumes(pool);
     if (missing && pool.active) {
@@ -50,7 +61,17 @@ mixin _Storage on _LibvirtCore {
     // whether this account goes through sudo.
     final others = await Future.wait([
       for (final p in pools)
-        if (p.id != pool.id && p.active) _volumes(p),
+        if (p.id != pool.id && p.active)
+          strictPeers
+              ? _volumes(p)
+              : _volumes(p).catchError((Object e, StackTrace s) {
+                  Loggers.app.warning(
+                    'Skipping unreadable peer libvirt storage pool ${p.id} while listing ${pool.id}',
+                    e,
+                    s,
+                  );
+                  return (const <VirtVolume>[], false);
+                }),
     ]);
     final every = [...read, for (final (volumes, _) in others) ...volumes];
     return res.virtLibvirtWithBacks(

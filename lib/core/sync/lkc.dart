@@ -20,12 +20,18 @@ final class LkcThemeBlobs implements ThemeBlobStore {
   LkcThemeBlobs._()
     : _syncFactory = (() => Lkc.client.sync(Lkc.app)),
       _keyProvider = (({bool create = true}) => lkcLog.key(create: create)),
-      _now = DateTime.now;
+      _userIdProvider = (() => Lkc.client.user.value?.id),
+      _now = DateTime.now {
+    if (Lkc.enabled) {
+      Lkc.client.user.addListener(_onUserChanged);
+    }
+  }
 
   @visibleForTesting
   LkcThemeBlobs.forTest({
     required this._syncFactory,
     required this._keyProvider,
+    this._userIdProvider,
     this._now = DateTime.now,
   });
 
@@ -33,6 +39,7 @@ final class LkcThemeBlobs implements ThemeBlobStore {
 
   final Future<LkcSync> Function() _syncFactory;
   final Future<SyncKeyHandle> Function({bool create}) _keyProvider;
+  final String? Function()? _userIdProvider;
   final DateTime Function() _now;
 
   /// Where a restore can fetch a kept package from: signed in, whatever the
@@ -42,12 +49,21 @@ final class LkcThemeBlobs implements ThemeBlobStore {
 
   static const _prefix = 'blob-';
 
+  /// Strict allowlist for remote blob filenames (`blob-<hash>.age`), preventing
+  /// path traversal or unexpected path separators when names come from an
+  /// external backup file.
+  static final _validName = RegExp(r'^blob-[A-Za-z0-9_-]+\.age$');
+
   /// A blob no backup names is removed this long after it was written: a
   /// device may have just put one there for a write of the backup still to
   /// come.
   static const _grace = Duration(days: 1);
 
   LkcSync? _sync;
+  String? _syncUserId;
+  Future<LkcSync>? _opening;
+  String? _openingUserId;
+  int _generation = 0;
 
   /// The blobs on homebase and when each was written, read once per backup.
   Map<String, DateTime?>? _listed;
@@ -55,7 +71,70 @@ final class LkcThemeBlobs implements ThemeBlobStore {
   /// The blobs the backup being written names.
   final _used = <String>{};
 
-  Future<LkcSync> get _client async => _sync ??= await _syncFactory();
+  void _onUserChanged() {
+    final uid = _userIdProvider?.call();
+    if (_sync != null ||
+        _opening != null ||
+        _listed != null ||
+        _used.isNotEmpty) {
+      if (uid != _syncUserId && uid != _openingUserId) {
+        reset();
+      } else if (_sync != null && uid != _syncUserId) {
+        reset();
+      } else if (_opening != null && uid != _openingUserId) {
+        reset();
+      }
+    }
+  }
+
+  /// Drops the cached [LkcSync] handle and per-backup state (e.g. on sign-out
+  /// or account switch).
+  void reset() {
+    _generation++;
+    final old = _sync;
+    _sync = null;
+    _syncUserId = null;
+    _opening = null;
+    _openingUserId = null;
+    _listed = null;
+    _used.clear();
+    if (old != null && !old.isDisposed) {
+      old.dispose();
+    }
+  }
+
+  Future<LkcSync> get _client {
+    final uid = _userIdProvider?.call();
+    if (_sync != null && (_sync!.isDisposed || uid != _syncUserId)) {
+      reset();
+    }
+    if (_sync case final cached?) return Future.value(cached);
+    if (_opening != null && _openingUserId != uid) {
+      reset();
+    }
+    if (_opening case final inFlight?) return inFlight;
+
+    final gen = _generation;
+    _openingUserId = uid;
+    late final Future<LkcSync> opening;
+    opening = () async {
+      final created = await _syncFactory();
+      if (gen != _generation || _userIdProvider?.call() != uid) {
+        if (!created.isDisposed) created.dispose();
+        throw StateError('LK Cloud account changed while opening theme blob store');
+      }
+      _sync = created;
+      _syncUserId = uid;
+      return created;
+    }().whenComplete(() {
+      if (identical(_opening, opening)) {
+        _opening = null;
+        _openingUserId = null;
+      }
+    });
+    _opening = opening;
+    return opening;
+  }
 
   /// Before a backup is written.
   void begin() {
@@ -82,7 +161,7 @@ final class LkcThemeBlobs implements ThemeBlobStore {
     final sealed = await key.seal(plain: bytes);
     final dir = await Directory.systemTemp.createTemp('sb-theme-blob-');
     try {
-      final file = File('${dir.path}/$name');
+      final file = File('${dir.path}/blob');
       await file.writeAsBytes(sealed, flush: true);
       await client.upload(name: name, from: file.path);
     } on LkcSyncError catch (e) {
@@ -97,9 +176,12 @@ final class LkcThemeBlobs implements ThemeBlobStore {
 
   @override
   Future<Uint8List> get(String id, String name) async {
+    if (!_validName.hasMatch(name)) {
+      throw FormatException('Invalid theme blob name: $name');
+    }
     final dir = await Directory.systemTemp.createTemp('sb-theme-blob-');
     try {
-      final path = '${dir.path}/$name';
+      final path = '${dir.path}/blob';
       final fetched = await (await _client).download(name: name, to: path);
       if (fetched.missing) throw ThemeBlobMissingException(name);
       // A restore: a key file is not made for it on an account that never synced.

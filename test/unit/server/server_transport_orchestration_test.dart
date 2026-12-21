@@ -1414,6 +1414,56 @@ void main() {
         async.flushMicrotasks();
       });
     });
+
+    test('closeOneServer skips queued refresh and dispose does not drain into disposed Ref', () async {
+      final listInterfaces = ServerConnections.listInterfaces;
+      addTearDown(() => ServerConnections.listInterfaces = listInterfaces);
+      ServerConnections.listInterfaces = () async => const [];
+
+      // Create 5 servers so dial lane (cap 3) leaves s4 and s5 queued.
+      final spis = [
+        for (var i = 1; i <= 5; i++)
+          seedSshServer(name: 'srv-$i', id: 'srv-$i', host: '10.0.0.${30 + i}'),
+      ];
+      final gates = {for (final s in spis) s.id: Completer<void>()};
+      final started = <String>[];
+      final container = ProviderContainer(
+        overrides: [
+          for (final s in spis)
+            serverProvider(s.id).overrideWith(
+              () => _GatedServerNotifier(s.id, started, gates[s.id]!.future),
+            ),
+        ],
+      );
+      container.read(serversProvider);
+
+      final conns = container.read(serverConnectionsProvider);
+      final batch = conns.refresh();
+      // Let checkNetworkChange() and first 3 dial jobs start.
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(started, ['srv-1', 'srv-2', 'srv-3']);
+
+      // Manually disconnect queued srv-4 before it dequeues.
+      conns.closeOneServer('srv-4');
+
+      // Finish srv-1 so the scheduler drains the next queued item: srv-5 should
+      // start, srv-4 must stay skipped.
+      gates['srv-1']!.complete();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(started, ['srv-1', 'srv-2', 'srv-3', 'srv-5']);
+      expect(started, isNot(contains('srv-4')));
+
+      // Dispose container while srv-2/3/5 are still active, and queue no more
+      // work (nor throw reading a disposed Ref) when they finish.
+      container.dispose();
+      gates['srv-2']!.complete();
+      gates['srv-3']!.complete();
+      gates['srv-5']!.complete();
+      await batch;
+      expect(started, ['srv-1', 'srv-2', 'srv-3', 'srv-5']);
+    });
   });
 
   group('ServerLifecycle', () {
@@ -1846,5 +1896,19 @@ final class _HangingDialNotifier extends ServerNotifier {
   Future<void> refresh({bool interactive = false}) async {
     calls.add(calls.length + 1);
     await hang;
+  }
+}
+
+final class _GatedServerNotifier extends ServerNotifier {
+  _GatedServerNotifier(this.id, this.started, this.gate);
+
+  final String id;
+  final List<String> started;
+  final Future<void> gate;
+
+  @override
+  Future<void> refresh({bool interactive = false}) async {
+    started.add(id);
+    await gate;
   }
 }

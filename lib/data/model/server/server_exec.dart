@@ -52,6 +52,26 @@ final class CommandFailed implements Exception {
   }
 }
 
+/// Composes the stdin payload for a [CommandExec.run] call.
+///
+/// When [entry] is null, [script] is executed directly as the command and
+/// [stdin] is passed through verbatim. When [entry] is set and [script] is
+/// non-empty, [script] is placed on a fresh line after [stdin] so a prefix
+/// without a trailing newline never fuses into the first line of [script].
+String? composeExecStdin({
+  required String script,
+  String? entry,
+  String? stdin,
+}) {
+  if (entry == null || script.isEmpty) return stdin;
+  final prefix = switch (stdin) {
+    null || '' => '',
+    final s when s.endsWith('\n') => s,
+    final s => '$s\n',
+  };
+  return '$prefix$script\n';
+}
+
 extension ServerExecSudo on CommandExec {
   /// Runs [script] with [password] on its stdin, saying whether sudo rejected
   /// the password ([SudoExecResult.rejected]).

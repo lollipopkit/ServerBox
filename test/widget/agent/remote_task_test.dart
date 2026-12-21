@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -34,6 +35,9 @@ class _FakeAgent {
   Map<String, Object?>? flowDetail;
   int flowStatusCode = 200;
   int flowReads = 0;
+  Future<void> Function(int readIndex)? onFlowRead;
+  StreamController<String>? sseController;
+  final List<HttpResponse> _sseResponses = [];
   final List<Map<String, dynamic>> answers = [];
   final List<Map<String, dynamic>> replies = [];
   int stopCalls = 0;
@@ -67,16 +71,54 @@ class _FakeAgent {
         'thinkingLevel': 'off',
       }));
     } else if (path == '/api/v1/agent/events') {
-      res.headers
-        ..contentType = ContentType('text', 'event-stream')
-        ..chunkedTransferEncoding = false;
-      final socket = await res.detachSocket();
-      socket.write(': ping\n\n');
-      await socket.drain<void>().catchError((_) {});
-      socket.destroy();
+      final ctrl = sseController;
+      if (ctrl == null) {
+        res.headers
+          ..contentType = ContentType('text', 'event-stream')
+          ..chunkedTransferEncoding = false;
+        final socket = await res.detachSocket();
+        socket.write(': ping\n\n');
+        await socket.drain<void>().catchError((_) {});
+        socket.destroy();
+        return;
+      }
+      res
+        ..bufferOutput = false
+        ..headers.contentType = ContentType('text', 'event-stream')
+        ..headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
+      res.write(': ping\n\n');
+      await res.flush();
+      _sseResponses.add(res);
+      final done = Completer<void>();
+      var writeChain = Future<void>.value();
+      late StreamSubscription<String> sub;
+      sub = ctrl.stream.listen(
+        (frame) {
+          writeChain = writeChain.then((_) async {
+            if (done.isCompleted) return;
+            res.write('data: $frame\n\n');
+            await res.flush();
+          }).catchError((_) {
+            if (!done.isCompleted) done.complete();
+          });
+        },
+        onDone: () {
+          if (!done.isCompleted) done.complete();
+        },
+      );
+      unawaited(res.done.catchError((_) {}).whenComplete(() {
+        if (!done.isCompleted) done.complete();
+      }));
+      await done.future;
+      await sub.cancel();
+      _sseResponses.remove(res);
+      await res.close().catchError((_) {});
       return;
     } else if (path == '/api/v1/agent/flows/f1') {
-      flowReads++;
+      final readIndex = ++flowReads;
+      if (onFlowRead case final hook?) {
+        await hook(readIndex);
+      }
       res.statusCode = flowStatusCode;
       if (flowStatusCode == 200 && flowDetail != null) {
         res.write(jsonEncode(flowDetail));
@@ -104,7 +146,14 @@ class _FakeAgent {
     await res.close();
   }
 
-  Future<void> close() => _server.close(force: true);
+  Future<void> close() async {
+    await sseController?.close();
+    for (final r in [..._sseResponses]) {
+      await r.close().catchError((_) {});
+    }
+    _sseResponses.clear();
+    await _server.close(force: true);
+  }
 }
 
 final _servers = <String, Spi>{};
@@ -447,6 +496,169 @@ void main() {
     expect(agent.answers.single['id'], 'p4');
     expect(agent.answers.single['action'], 'pick');
     expect(agent.answers.single['index'], 1);
+    await finishTest(tester);
+  });
+
+  testWidgets('danger pending card stays disabled when confirmText is missing or blank', (tester) async {
+    for (final rawConfirm in <Object?>[null, '', '   ']) {
+      agent.flowDetail = {
+        'flow': {
+          'id': 'f1',
+          'title': 'Wipe disk',
+          'status': 'waiting',
+          'line': '',
+          'mode': 'manual',
+          'waiting': 'danger',
+        },
+        'entries': const <Object?>[],
+        'pending': {
+          'id': 'p-blank',
+          'kind': 'danger',
+          'title': 'Dangerous command',
+          'command': 'rm -rf /data',
+          'confirmText': ?rawConfirm,
+        },
+      };
+      await pumpTask(tester);
+      await waitForLoad(tester);
+
+      final btn = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, app_locale.l10n.agentRemoteRunAnyway),
+      );
+      expect(btn.onPressed, isNull, reason: 'confirmText=$rawConfirm must disable Run anyway');
+      await tester.tap(find.text(app_locale.l10n.agentRemoteRunAnyway));
+      await tester.pump();
+      expect(agent.answers, isEmpty);
+
+      await finishTest(tester);
+      agent.flowReads = 0;
+    }
+  });
+
+  testWidgets('resync snapshot is merged instead of dropped when live SSE events arrive in flight', (tester) async {
+    final sse = StreamController<String>.broadcast();
+    agent.sseController = sse;
+    final resyncStarted = Completer<void>();
+    final releaseResync = Completer<void>();
+    agent.onFlowRead = (readIndex) async {
+      if (readIndex == 2) {
+        if (!resyncStarted.isCompleted) resyncStarted.complete();
+        await releaseResync.future;
+      }
+    };
+    agent.flowDetail = {
+      'flow': {
+        'id': 'f1',
+        'title': 'Live task',
+        'status': 'running',
+        'line': '',
+        'mode': 'auto',
+      },
+      'entries': [
+        {
+          'id': 'e1',
+          'seq': 1,
+          'type': 'message',
+          'message': {
+            'role': 'user',
+            'content': [{'type': 'text', 'text': 'initial prompt'}],
+          },
+        },
+      ],
+    };
+
+    await pumpTask(tester);
+    await waitForLoad(tester);
+    expect(find.text('initial prompt'), findsOneWidget);
+
+    // Prepare the resync snapshot carrying an entry missed during disconnect
+    // plus a pending card.
+    agent.flowDetail = {
+      'flow': {
+        'id': 'f1',
+        'title': 'Live task',
+        'status': 'waiting',
+        'line': '',
+        'mode': 'auto',
+        'waiting': 'confirm',
+      },
+      'entries': [
+        {
+          'id': 'e1',
+          'seq': 1,
+          'type': 'message',
+          'message': {
+            'role': 'user',
+            'content': [{'type': 'text', 'text': 'initial prompt'}],
+          },
+        },
+        {
+          'id': 'e2',
+          'seq': 2,
+          'type': 'message',
+          'message': {
+            'role': 'assistant',
+            'content': [{'type': 'text', 'text': 'missed during outage'}],
+          },
+        },
+      ],
+      'pending': {
+        'id': 'p-resync',
+        'kind': 'confirm',
+        'title': 'Approve after resync',
+        'command': 'systemctl status nginx',
+      },
+    };
+
+    // Wait for SSE client to attach, then trigger resync.
+    await pumpUntil(tester, () => sse.hasListener);
+    expect(sse.hasListener, isTrue);
+    sse.add(jsonEncode({'type': 'resync'}));
+    await pumpUntil(tester, () => resyncStarted.isCompleted);
+    expect(resyncStarted.isCompleted, isTrue);
+
+    // While the resync HTTP request is in flight, deliver live SSE events
+    // (a text_delta and a newer entry_added).
+    sse.add(jsonEncode({
+      'type': 'event',
+      'id': 'f1',
+      'event': {
+        'type': 'message_update',
+        'event': {'type': 'text_delta', 'delta': 'streaming...'},
+      },
+    }));
+    sse.add(jsonEncode({
+      'type': 'event',
+      'id': 'f1',
+      'event': {
+        'type': 'entry_added',
+        'entry': {
+          'id': 'e3',
+          'seq': 3,
+          'type': 'message',
+          'message': {
+            'role': 'assistant',
+            'content': [{'type': 'text', 'text': 'arrived in flight'}],
+          },
+        },
+      },
+    }));
+    await pumpUntil(
+      tester,
+      () => find.text('arrived in flight', findRichText: true).evaluate().isNotEmpty,
+    );
+
+    // Complete the resync HTTP response: both the missed entry/pending card
+    // from the snapshot AND the in-flight live entry must be present.
+    releaseResync.complete();
+    await pumpUntil(
+      tester,
+      () => find.text('Approve after resync').evaluate().isNotEmpty,
+    );
+
+    expect(find.text('missed during outage', findRichText: true), findsOneWidget);
+    expect(find.text('arrived in flight', findRichText: true), findsOneWidget);
+    expect(find.text('Approve after resync'), findsOneWidget);
     await finishTest(tester);
   });
 }

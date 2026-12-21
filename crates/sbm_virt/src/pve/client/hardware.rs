@@ -18,7 +18,7 @@ use crate::create::VolumeRef;
 use crate::error::{Detail, Error, ErrorKind, Result};
 use crate::hardware::{self, Change, CloudInitEdit, CloudInitState, DeviceKind, DiskKind, Hardware, HostDevices, Issue, Limits, Listing, Outcome, UsbNaming};
 use crate::model::{Guest, GuestKind, HostKind};
-use crate::pve::hardware::{bus_slots, cloud_init_fields, free_key, host_devices, on_bus, parse_cloud_init, parse_hardware, size_arg, with_cpu_type, with_nic_hardware, with_options};
+use crate::pve::hardware::{bus_slots, cloud_init_fields, free_key, has_cloud_init_drive, host_devices, on_bus, parse_cloud_init, parse_hardware, size_arg, with_cpu_type, with_nic_hardware, with_options};
 use crate::pve::http::{Body, Method};
 use crate::pve::resources::{options, volume_of};
 use crate::pve::{Auth, form, seg};
@@ -405,6 +405,9 @@ impl Client {
     pub async fn set_cloud_init(&self, guest: &Guest, edit: &CloudInitEdit) -> Result<()> {
         let path = guest_path(guest)?;
         let config = self.config_map(&path).await?;
+        if !has_cloud_init_drive(&config) {
+            return Err(Error::msg(ErrorKind::Unsupported, "VM has no cloud-init drive"));
+        }
         let state = parse_cloud_init(&config);
         if let Some(issue) = hardware::cloud_init_edit_issue(&state, edit, HostKind::Pve) {
             return Err(crate::create::refusal(issue));

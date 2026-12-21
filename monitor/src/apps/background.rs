@@ -399,21 +399,7 @@ async fn dispatch_tick(
                 let Some(slot) = due_since(sched.cadence, now_local) else {
                     continue;
                 };
-                let already_ran = sched
-                    .last_run
-                    .as_deref()
-                    .and_then(|r| chrono::DateTime::parse_from_rfc3339(r).ok())
-                    .is_some_and(|r| r >= slot);
-                if already_ran {
-                    continue;
-                }
-                // Avoid firing a heavy maintenance task immediately upon
-                // creation when the previous calendar slot predates the
-                // schedule's creation/update timestamp.
-                if sched.last_run.is_none()
-                    && let Ok(updated) = chrono::DateTime::parse_from_rfc3339(&entry.updated_at)
-                    && slot < updated
-                {
+                if !should_fire_slot(slot, sched.last_run.as_deref(), &entry.updated_at) {
                     continue;
                 }
 
@@ -699,10 +685,73 @@ fn format_failure_short(f: &Failure) -> String {
     }
 }
 
+/// Returns whether [slot] is eligible to run given the schedule's optional
+/// `last_run` timestamp and its creation/update timestamp `updated_at`.
+///
+/// Prevents both duplicate runs within the same calendar slot and firing a
+/// heavy maintenance task immediately upon creation or rescheduling when the
+/// most recent past calendar slot predates `updated_at`.
+fn should_fire_slot(
+    slot: chrono::DateTime<chrono::Local>,
+    last_run: Option<&str>,
+    updated_at: &str,
+) -> bool {
+    let already_ran = last_run
+        .and_then(|r| chrono::DateTime::parse_from_rfc3339(r).ok())
+        .is_some_and(|r| r >= slot);
+    if already_ran {
+        return false;
+    }
+    if let Ok(updated) = chrono::DateTime::parse_from_rfc3339(updated_at)
+        && slot < updated
+    {
+        return false;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn should_fire_slot_skips_past_slots_after_reschedule() {
+        let monday_run = chrono::Local
+            .with_ymd_and_hms(2026, 10, 12, 3, 5, 0)
+            .unwrap()
+            .to_rfc3339();
+        let friday_update = chrono::Local
+            .with_ymd_and_hms(2026, 10, 16, 10, 0, 0)
+            .unwrap()
+            .to_rfc3339();
+        let past_wednesday_slot = chrono::Local
+            .with_ymd_and_hms(2026, 10, 14, 3, 0, 0)
+            .unwrap();
+        let next_wednesday_slot = chrono::Local
+            .with_ymd_and_hms(2026, 10, 21, 3, 0, 0)
+            .unwrap();
+
+        // Rescheduled on Friday after Monday's run: Wednesday's past slot is
+        // skipped even though `last_run` is Some(Monday).
+        assert!(!should_fire_slot(
+            past_wednesday_slot,
+            Some(&monday_run),
+            &friday_update
+        ));
+        // Next Wednesday's slot after `updated_at` runs normally.
+        assert!(should_fire_slot(
+            next_wednesday_slot,
+            Some(&monday_run),
+            &friday_update
+        ));
+        // Already ran in that slot: skipped.
+        assert!(!should_fire_slot(
+            next_wednesday_slot,
+            Some(&next_wednesday_slot.to_rfc3339()),
+            &friday_update
+        ));
+    }
 
     #[test]
     fn due_since_matches_weekly_and_monthly_slots() {

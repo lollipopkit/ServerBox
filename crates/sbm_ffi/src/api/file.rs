@@ -43,17 +43,39 @@ pub fn rename_no_replace(from: String, to: String) -> Result<(), RenameNoReplace
 
 fn copy_file_exclusive_impl(source: &str, destination: &str) -> io::Result<bool> {
     let mut input = File::open(source)?;
-    let mut output = match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(destination)
-    {
+    let metadata = input.metadata()?;
+    let mut open_opts = OpenOptions::new();
+    open_opts.write(true).create_new(true);
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        // Create with the source's regular permission bits (stripping
+        // setuid/setgid/sticky) so restrictive files such as 0600 are never
+        // briefly exposed with default umask permissions.
+        let mode = metadata.permissions().mode() & 0o777;
+        open_opts.mode(mode);
+        mode
+    };
+    let mut output = match open_opts.open(destination) {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(false),
         Err(error) => return Err(error),
     };
 
-    if let Err(error) = io::copy(&mut input, &mut output) {
+    let finish = (|| -> io::Result<()> {
+        io::copy(&mut input, &mut output)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            output.set_permissions(fs::Permissions::from_mode(mode))?;
+        }
+        output.sync_all()?;
+        #[cfg(not(unix))]
+        output.set_permissions(metadata.permissions())?;
+        Ok(())
+    })();
+
+    if let Err(error) = finish {
         drop(output);
         let _ = fs::remove_file(destination);
         return Err(error);
@@ -118,6 +140,40 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(fs::read(&victim).unwrap(), b"keep");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preserves_regular_permission_bits_without_special_bits() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = test_dir("exclusive-copy-perms");
+        fs::create_dir(&root).unwrap();
+        let source = root.join("secret");
+        let destination = root.join("secret-copy");
+        fs::write(&source, b"private").unwrap();
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o600)).unwrap();
+
+        assert!(
+            copy_file_exclusive_impl(source.to_str().unwrap(), destination.to_str().unwrap())
+                .unwrap()
+        );
+        let dest_mode = fs::metadata(&destination).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(dest_mode, 0o600);
+
+        // Executable scripts keep their execute bits too.
+        let script = root.join("run.sh");
+        let script_copy = root.join("run-copy.sh");
+        fs::write(&script, b"#!/bin/sh\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o750)).unwrap();
+        assert!(
+            copy_file_exclusive_impl(script.to_str().unwrap(), script_copy.to_str().unwrap())
+                .unwrap()
+        );
+        let script_mode = fs::metadata(&script_copy).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(script_mode, 0o750);
+
         fs::remove_dir_all(root).unwrap();
     }
 }

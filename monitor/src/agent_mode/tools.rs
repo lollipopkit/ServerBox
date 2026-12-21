@@ -71,7 +71,17 @@ pub(super) fn check_answer(view: &PendingView, answer: &Answer) -> Result<(), &'
             true
         }
         ("danger", "run") => {
-            if answer.confirm.as_deref().map(str::trim) != view.confirm_text.as_deref() {
+            let expected = view
+                .confirm_text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let given = answer
+                .confirm
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if expected.is_none() || given != expected {
                 return Err("confirmMismatch");
             }
             true
@@ -751,6 +761,24 @@ mod tests {
         assert_eq!(check_answer(&view("danger"), &a), Err("invalidIndex"));
         a.index = Some(0);
         assert_eq!(check_answer(&view("danger"), &a), Ok(()));
+
+        // Missing or blank confirm_text fails closed even when caller sends
+        // None or an empty string.
+        for missing in [None, Some(String::new()), Some("   ".into())] {
+            let mut v = view("danger");
+            v.confirm_text = missing;
+            for given in [None, Some(String::new()), Some("   ".into())] {
+                let mut a = answer("run");
+                a.confirm = given;
+                assert_eq!(check_answer(&v, &a), Err("confirmMismatch"));
+            }
+        }
+        // Whitespace-padded confirm_text still matches trimmed user input.
+        let mut padded = view("danger");
+        padded.confirm_text = Some(" t10 ".into());
+        let mut a = answer("run");
+        a.confirm = Some("t10".into());
+        assert_eq!(check_answer(&padded, &a), Ok(()));
     }
 
     #[test]

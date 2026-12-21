@@ -229,25 +229,30 @@
   {/if}
 
   {#if waiting?.kind === 'danger'}
+    {@const confirmText = waiting.confirmText?.trim() ?? ''}
     <div class="card card--danger">
       <div class="danger__head">
         <Icon name="warning" size={18} fill color="var(--color-danger)" />
         <span class="danger__title">{$LL.deskAgentIrreversible()}</span>
       </div>
       {#if waiting.summary}<div class="danger__reason">{waiting.summary}</div>{/if}
-      <Input
-        label={$LL.deskAgentTypeToConfirm({ host: waiting.confirmText ?? '' })}
-        placeholder={waiting.confirmText}
-        mono
-        autocomplete="off"
-        bind:value={typed}
-        error={error ?? undefined}
-      />
+      {#if confirmText}
+        <Input
+          label={$LL.deskAgentTypeToConfirm({ host: confirmText })}
+          placeholder={confirmText}
+          mono
+          autocomplete="off"
+          bind:value={typed}
+          error={error ?? undefined}
+        />
+      {:else if error}
+        <div class="quiet" style:color="var(--color-danger)">{error}</div>
+      {/if}
       <div class="actions">
         <Button
           variant="destructive"
           icon="delete"
-          disabled={busy || typed.trim() !== waiting.confirmText}
+          disabled={busy || !confirmText || typed.trim() !== confirmText}
           onclick={() => send({ action: 'run', confirm: typed.trim() })}
         >
           {$LL.deskAgentRunAnyway()}

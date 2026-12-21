@@ -99,5 +99,5 @@ Watch App 中服务器页面按名称排序，与 App 中服务器列表的顺�
 ## 安全性
 
 - 优先使用 HTTPS。
-- 非 loopback 地址使用明文 HTTP 时，必须在 App 中为该服务器开启**允许不安全 HTTP**。小组件 endpoint（`/api/v1/metrics`、`/api/v1/metrics/history`、`/api/v1/watch-token`）没有对应的 Monitor 开关；Monitor 的 `allow_insecure` 仅适用于 `[remote_access.terminal]` 和 `[remote_access.fs]`。
+- 非 loopback 地址使用明文 HTTP 时，必须在 App 中为该服务器开启**允许不安全 HTTP**。小组件 endpoint（`/api/v1/metrics`、`/api/v1/metrics/history`、`/api/v1/watch-token`）没有对应的 Monitor 开关；`[remote_access] allow_insecure` 仅控制交互与写操作类的远程访问端点。
 - 不要将 Monitor 凭据或小组件 token 写入公开文档或提交到版本控制。

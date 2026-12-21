@@ -125,8 +125,21 @@ fn from_json_at(ty: &Type, v: &Value, at: &str) -> Result<Val, String> {
         Type::U32 => Val::U32(int(v, at)?),
         Type::S64 => Val::S64(int(v, at)?),
         Type::U64 => Val::U64(int(v, at)?),
-        Type::Float32 => Val::Float32(v.as_f64().ok_or_else(|| wrong("a number"))? as f32),
-        Type::Float64 => Val::Float64(v.as_f64().ok_or_else(|| wrong("a number"))?),
+        Type::Float32 => {
+            let n = v.as_f64().ok_or_else(|| wrong("a number"))?;
+            let f = n as f32;
+            if !f.is_finite() {
+                return Err(format!("{at}: float32 out of range"));
+            }
+            Val::Float32(f)
+        }
+        Type::Float64 => {
+            let n = v.as_f64().ok_or_else(|| wrong("a number"))?;
+            if !n.is_finite() {
+                return Err(format!("{at}: float64 out of range"));
+            }
+            Val::Float64(n)
+        }
         Type::Char => {
             let s = v.as_str().ok_or_else(|| wrong("a character"))?;
             let mut chars = s.chars();
@@ -176,6 +189,9 @@ fn from_json_at(ty: &Type, v: &Value, at: &str) -> Result<Val, String> {
         }
         Type::Variant(var) => {
             let obj = v.as_object().ok_or_else(|| wrong("{ tag, val }"))?;
+            if let Some(extra) = obj.keys().find(|k| *k != "tag" && *k != "val") {
+                return Err(format!("{at}: unknown field {extra}"));
+            }
             let tag = obj.get("tag").and_then(Value::as_str).ok_or_else(|| wrong("a tag"))?;
             let case = var.cases().find(|c| camel(c.name) == tag).ok_or_else(|| format!("{at}: unknown tag {tag}"))?;
             let payload = match &case.ty {
@@ -207,6 +223,9 @@ fn from_json_at(ty: &Type, v: &Value, at: &str) -> Result<Val, String> {
         },
         Type::Result(r) => {
             let obj = v.as_object().ok_or_else(|| wrong("{ ok } or { err }"))?;
+            if obj.len() != 1 {
+                return Err(wrong("{ ok } or { err }"));
+            }
             let side = |t: Option<Type>, key: &str| -> Result<Option<Box<Val>>, String> {
                 match t {
                     Some(t) => Ok(Some(Box::new(from_json_at(&t, obj.get(key).unwrap_or(&Value::Null), &format!("{at}.{key}"))?))),
@@ -312,5 +331,17 @@ mod tests {
         assert!(err.contains("colliding record field `slot1`"), "got: {err}");
         let err2 = ensure_unique_camel("enum name", ["foo-bar", "fooBar"]).unwrap_err();
         assert!(err2.contains("colliding enum name `fooBar`"), "got: {err2}");
+    }
+
+    #[test]
+    fn from_json_rejects_f32_overflow() {
+        assert_eq!(
+            from_json(&Type::Float32, &serde_json::json!(1.5)),
+            Ok(Val::Float32(1.5))
+        );
+        let err = from_json(&Type::Float32, &serde_json::json!(1e40)).unwrap_err();
+        assert!(err.contains("float32 out of range"), "got: {err}");
+        let err_neg = from_json(&Type::Float32, &serde_json::json!(-1e40)).unwrap_err();
+        assert!(err_neg.contains("float32 out of range"), "got: {err_neg}");
     }
 }

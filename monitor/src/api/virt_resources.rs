@@ -254,6 +254,15 @@ pub(crate) async fn read_volumes(
 /// is refreshed (`pool-refresh`, what libvirt does at its own start) and read
 /// again, once.
 pub(crate) async fn libvirt_volumes(state: &AppState, password: Option<&str>, pool: &str) -> Result<Vec<Volume>, VirtError> {
+    libvirt_volumes_with_policy(state, password, pool, false).await
+}
+
+async fn libvirt_volumes_with_policy(
+    state: &AppState,
+    password: Option<&str>,
+    pool: &str,
+    strict_peers: bool,
+) -> Result<Vec<Volume>, VirtError> {
     let mut storage = libvirt_storage(state, password).await?;
     let Some(active) = storage.pools.iter().find(|p| p.name == pool).map(|p| p.active) else {
         return Err(not_found(pool));
@@ -268,7 +277,18 @@ pub(crate) async fn libvirt_volumes(state: &AppState, password: Option<&str>, po
     }
     let mut every = read.clone();
     for other in storage.pools.iter().filter(|p| p.active && p.name != pool) {
-        every.extend(read_volumes(state, password, &storage, &other.name).await?.0);
+        match read_volumes(state, password, &storage, &other.name).await {
+            Ok((vols, _)) => every.extend(vols),
+            // Destructive changes rely on `Volume.backs` to block deleting or
+            // stopping a backing pool/volume still referenced by clones in
+            // another pool, so fail closed when strict_peers is requested.
+            Err(e) if strict_peers => return Err(e),
+            Err(e) => tracing::warn!(
+                pool = %other.name,
+                target_pool = %pool,
+                "skipping unreadable peer libvirt storage pool while resolving backing volumes: {e}"
+            ),
+        }
     }
     Ok(lv::with_backs(read, &every))
 }
@@ -284,6 +304,12 @@ async fn libvirt_manage(state: &AppState, password: Option<&str>, change: &Chang
     } else {
         libvirt_storage(state, password).await?.pools.iter().map(lv::pool_of).collect()
     };
+    let strict_peers = matches!(
+        change,
+        Change::VolumeDelete { .. }
+            | Change::PoolDelete { .. }
+            | Change::PoolSetActive { active: false, .. }
+    );
     let volumes = match change {
         Change::PoolSetActive { pool, .. }
         | Change::PoolDelete { pool, .. }
@@ -293,7 +319,7 @@ async fn libvirt_manage(state: &AppState, password: Option<&str>, change: &Chang
         | Change::VolumeClone { pool, .. }
             if pools.iter().any(|p| &p.id == pool) =>
         {
-            libvirt_volumes(state, password, pool).await?
+            libvirt_volumes_with_policy(state, password, pool, strict_peers).await?
         }
         _ => Vec::new(),
     };

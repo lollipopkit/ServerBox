@@ -108,6 +108,9 @@ void main() {
     await exec.run('body', entry: 'sh', stdin: 'prefix\n');
     expect(lastExecBody, {'cmd': 'sh', 'stdin': 'prefix\nbody\n'});
 
+    await exec.run('body', entry: 'sh', stdin: 'prefix-no-newline');
+    expect(lastExecBody, {'cmd': 'sh', 'stdin': 'prefix-no-newline\nbody\n'});
+
     await exec.run('body', entry: 'cat | sh');
     expect(lastExecBody, {'cmd': 'cat | sh', 'stdin': 'body\n'});
   });

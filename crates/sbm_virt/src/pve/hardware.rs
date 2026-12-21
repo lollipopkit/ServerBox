@@ -70,6 +70,20 @@ fn is_cloud_init_volume(source: &str) -> bool {
     stem.and_then(|s| s.strip_prefix("vm-")).is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Whether `config` attaches a PVE cloud-init drive (needed before
+/// `PUT .../cloudinit` can regenerate the image). Matches Proxmox's own
+/// `drive_is_cloudinit` check on the volume name so drives attached without
+/// an explicit `media=cdrom` option are still recognized.
+pub fn has_cloud_init_drive(config: &Map<String, Value>) -> bool {
+    config.iter().any(|(key, val)| {
+        if key.starts_with("unused") || key.starts_with("efidisk") || qemu_disk_bus(key).is_none() {
+            return false;
+        }
+        let Some(raw) = val.as_str() else { return false };
+        volume_of(raw).as_deref().is_some_and(is_cloud_init_volume)
+    })
+}
+
 /// `usbN` (`host=0bda:b023`, `host=1-4`, `mapping=bt`, `spice`) and
 /// `hostpciN` (`0000:01:00.0,pcie=1`, `01:00`, `mapping=gpu`) as devices.
 fn device(key: &str, value: &str) -> Option<HwDevice> {

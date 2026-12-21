@@ -79,10 +79,59 @@ final class _RemoteTaskNotifier extends Notifier<_RemoteTaskState> {
   final RemoteTaskRef task;
   StreamSubscription<MonitorAgentEvent>? _events;
   int _loadSeq = 0;
-  int _eventSeq = 0;
+  int _inFlightLoadSeq = 0;
+  int _flowSeq = 0;
   int _pendingSeq = 0;
+  int _outputSeq = 0;
+  int _streamingSeq = 0;
+  bool _liveOutputReset = false;
+  List<String> _liveOutput = const [];
+  Map<String, LlmEntry> _liveEntries = const {};
 
   static const _outputLines = 40;
+
+  static List<String> _trimOutput(List<String> lines) => lines.length > _outputLines
+      ? lines.sublist(lines.length - _outputLines)
+      : lines;
+
+  /// Appends [added] onto [base], avoiding duplicate lines when an SSE event
+  /// overlaps or already appears inside a concurrent HTTP snapshot.
+  static List<String> _mergeOutput(List<String> base, List<String> added) {
+    if (added.isEmpty) return _trimOutput(base);
+    if (base.isEmpty) return _trimOutput(added);
+    // If the snapshot is already ahead of the SSE stream, a multi-line `added`
+    // batch appears as a contiguous slice inside `base`; keep `base` as-is
+    // instead of repeating it. Require >= 2 lines so common repeated single
+    // lines (e.g. "", "ok") are not silently dropped.
+    if (added.length >= 2 && added.length <= base.length) {
+      for (var start = base.length - added.length; start >= 0; start--) {
+        var match = true;
+        for (var i = 0; i < added.length; i++) {
+          if (base[start + i] != added[i]) {
+            match = false;
+            break;
+          }
+        }
+        if (match) return _trimOutput(base);
+      }
+    }
+    final maxOverlap = base.length < added.length ? base.length : added.length;
+    var overlap = 0;
+    for (var k = maxOverlap; k > 0; k--) {
+      var match = true;
+      for (var i = 0; i < k; i++) {
+        if (base[base.length - k + i] != added[i]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        overlap = k;
+        break;
+      }
+    }
+    return _trimOutput([...base, ...added.sublist(overlap)]);
+  }
 
   @override
   _RemoteTaskState build() {
@@ -103,8 +152,14 @@ final class _RemoteTaskNotifier extends Notifier<_RemoteTaskState> {
   Future<void> load() async {
     if (!RemoteAgentTasks.hasServer(task.serverId)) return;
     final loadSeq = ++_loadSeq;
-    final eventSeq = _eventSeq;
+    _inFlightLoadSeq = loadSeq;
+    final flowSeq = _flowSeq;
     final pendingSeq = _pendingSeq;
+    final outputSeq = _outputSeq;
+    final streamingSeq = _streamingSeq;
+    _liveOutputReset = false;
+    _liveOutput = const [];
+    _liveEntries = const {};
     final expectedEndpoints = state.agentEndpoints;
     Set<String>? answeredEndpoints;
     try {
@@ -116,12 +171,34 @@ final class _RemoteTaskNotifier extends Notifier<_RemoteTaskState> {
         throwOnAgentSwitch: expectedEndpoints != null,
       );
       if (d == null || !ref.mounted || loadSeq != _loadSeq) return;
-      if (_eventSeq != eventSeq && !state.loading) return;
+      final effectiveFlow = _flowSeq == flowSeq ? d.flow : (state.flow ?? d.flow);
+      final List<LlmEntry> mergedEntries;
+      if (_liveEntries.isEmpty) {
+        mergedEntries = d.entries;
+      } else {
+        final byId = <String, LlmEntry>{
+          for (final e in d.entries) e.id: e,
+          ..._liveEntries,
+        };
+        mergedEntries = byId.values.toList()..sort((a, b) => a.seq.compareTo(b.seq));
+      }
+      final snapOutput = d.output?.lines ?? const <String>[];
+      final List<String> mergedOutput;
+      if (_outputSeq == outputSeq) {
+        mergedOutput = _trimOutput(snapOutput);
+      } else if (_liveOutputReset) {
+        mergedOutput = _liveOutput;
+      } else {
+        mergedOutput = _mergeOutput(snapOutput, _liveOutput);
+      }
       state = state.copyWith(
-        flow: d.flow,
-        entries: d.entries,
+        flow: effectiveFlow,
+        entries: mergedEntries,
         pending: _pendingSeq == pendingSeq ? d.pending : _unset,
-        output: d.output?.lines ?? const [],
+        streaming: _streamingSeq == streamingSeq || !effectiveFlow.status.active
+            ? null
+            : _unset,
+        output: mergedOutput,
         error: null,
         loading: false,
         agentEndpoints: state.agentEndpoints ?? answeredEndpoints,
@@ -129,17 +206,23 @@ final class _RemoteTaskNotifier extends Notifier<_RemoteTaskState> {
     } catch (e) {
       if (!ref.mounted || loadSeq != _loadSeq) return;
       state = state.copyWith(error: e, loading: false);
+    } finally {
+      if (_inFlightLoadSeq == loadSeq) {
+        _inFlightLoadSeq = 0;
+        _liveOutputReset = false;
+        _liveOutput = const [];
+        _liveEntries = const {};
+      }
     }
   }
 
   void clearPending() {
-    _eventSeq++;
     _pendingSeq++;
     state = state.copyWith(pending: null);
   }
 
   void setFlow(MonitorAgentFlow flow) {
-    _eventSeq++;
+    _flowSeq++;
     state = state.copyWith(flow: flow);
   }
 
@@ -160,25 +243,23 @@ final class _RemoteTaskNotifier extends Notifier<_RemoteTaskState> {
     if (id != task.flowId) return;
     switch (e) {
       case MonitorAgentFlowEvent(:final flow):
-        _eventSeq++;
+        _flowSeq++;
         state = state.copyWith(
           flow: flow,
           streaming: !flow.status.active ? null : _unset,
         );
       case MonitorAgentPendingEvent(:final pending):
-        _eventSeq++;
         _pendingSeq++;
         state = state.copyWith(pending: pending);
       case MonitorAgentOutputEvent(:final lines):
-        _eventSeq++;
-        final merged = [...state.output, ...lines];
+        _outputSeq++;
+        if (_inFlightLoadSeq != 0) {
+          _liveOutput = _trimOutput([..._liveOutput, ...lines]);
+        }
         state = state.copyWith(
-          output: merged.length > _outputLines
-              ? merged.sublist(merged.length - _outputLines)
-              : merged,
+          output: _trimOutput([...state.output, ...lines]),
         );
       case MonitorAgentPiEvent(:final event):
-        _eventSeq++;
         _onPiEvent(event);
       case MonitorAgentRemovedEvent() || MonitorAgentResyncEvent():
         break;
@@ -191,8 +272,10 @@ final class _RemoteTaskNotifier extends Notifier<_RemoteTaskState> {
   void _onPiEvent(Map<String, dynamic> e) {
     switch (e['type']) {
       case 'message_start' when _roleOf(e['message']) == 'assistant':
+        _streamingSeq++;
         state = state.copyWith(streaming: const StreamingReply());
       case 'message_update':
+        _streamingSeq++;
         final rawUpdate = e['event'];
         final u = rawUpdate is Map ? rawUpdate : const <Object?, Object?>{};
         final rawDelta = u['delta'];
@@ -205,16 +288,28 @@ final class _RemoteTaskNotifier extends Notifier<_RemoteTaskState> {
         };
         state = state.copyWith(streaming: next);
       case 'message_end':
+        _streamingSeq++;
         state = state.copyWith(streaming: null);
       case 'entry_added':
         if (e['entry'] case final Map<String, dynamic> raw when raw['id'] is String) {
           final entry = LlmEntry(raw);
+          if (_inFlightLoadSeq != 0) {
+            _liveEntries = {..._liveEntries, entry.id: entry};
+          }
           final entries = [...state.entries.where((x) => x.id != entry.id), entry]
             ..sort((a, b) => a.seq.compareTo(b.seq));
+          final clearOutput = entry.message?.role == 'toolResult';
+          if (clearOutput) {
+            _outputSeq++;
+            if (_inFlightLoadSeq != 0) {
+              _liveOutputReset = true;
+              _liveOutput = const [];
+            }
+          }
           // A command's result is in: its live output is done with.
           state = state.copyWith(
             entries: entries,
-            output: entry.message?.role == 'toolResult' ? const [] : null,
+            output: clearOutput ? const [] : null,
           );
         }
     }
@@ -627,7 +722,7 @@ class _PendingCardState extends ConsumerState<_PendingCard> {
           ),
         ]);
       case MonitorAgentAsk.danger:
-        final confirm = p.confirmText ?? '';
+        final confirm = p.confirmText?.trim() ?? '';
         children.addAll([
           if (p.command case final c?) SelectableText(c, style: mono),
           for (final (i, a) in p.alternatives.indexed)
@@ -638,17 +733,18 @@ class _PendingCardState extends ConsumerState<_PendingCard> {
                 style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
               ),
             ),
-          Input(
-            controller: _typed,
-            label: context.l10n.agentRemoteTypeToRun(confirm),
-            onChanged: notifier.setTyped,
-          ),
+          if (confirm.isNotEmpty)
+            Input(
+              controller: _typed,
+              label: context.l10n.agentRemoteTypeToRun(confirm),
+              onChanged: notifier.setTyped,
+            ),
           Wrap(
             spacing: 7,
             children: [
               FilledButton(
                 style: FilledButton.styleFrom(backgroundColor: scheme.error, foregroundColor: scheme.onError),
-                onPressed: st.busy || st.typed.trim() != confirm
+                onPressed: st.busy || confirm.isEmpty || st.typed.trim() != confirm
                     ? null
                     : () => _go(MonitorAgentRunAnswer(confirm: st.typed.trim())),
                 child: Text(context.l10n.agentRemoteRunAnyway),

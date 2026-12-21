@@ -477,10 +477,10 @@ network) sending `X-Forwarded-Proto: https` or `Forwarded: proto=https`.
 
 On a private network that already encrypts traffic, such as Tailscale, set
 `[remote_access] allow_insecure = true` and enable **Allow insecure HTTP** for
-this server in the App; both are required. Legacy
+this server in the App; both are required. Legacy per-endpoint
 `[remote_access.terminal] allow_insecure` and
-`[remote_access.fs] allow_insecure` keys are also accepted as aliases for
-`[remote_access] allow_insecure`.
+`[remote_access.fs] allow_insecure` keys are retired and warn at startup rather
+than silently enabling plaintext across every endpoint.
 
 For path validation, endpoint behavior, and error codes, see
 [Monitor API and access model](/docs/development/monitor-agent/).

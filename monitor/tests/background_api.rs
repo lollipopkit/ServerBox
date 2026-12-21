@@ -362,6 +362,88 @@ async fn scheduler_runs_due_task_once_per_slot_and_records_last_run() {
     assert_eq!(rows2[0].last_run.as_deref(), Some(first_run.as_str()));
 }
 
+#[ntex::test]
+async fn rescheduling_an_already_run_task_does_not_immediately_fire_past_slot() {
+    let (srv, state) = server_and_state().await;
+    let _sha = install_and_approve_storage(&srv).await;
+
+    // 1. Schedule `scrub` for Monday 03:00 and simulate a completed run on
+    //    Monday 2026-10-12 03:00.
+    background::set_schedule_for_os(
+        &state,
+        "serverbox.storage",
+        "scrub",
+        Some(TaskCadence::Weekly { weekday: 0, hour: 3, minute: 0 }),
+        "linux",
+    )
+    .await
+    .unwrap();
+    let monday_run = chrono::Local
+        .with_ymd_and_hms(2026, 10, 12, 3, 5, 0)
+        .unwrap()
+        .to_rfc3339();
+    sqlx::query(
+        "UPDATE plugin_task_schedule SET last_run = ?, updated_at = '2026-10-01T00:00:00Z' \
+         WHERE app_id = 'serverbox.storage' AND task_id = 'scrub'",
+    )
+    .bind(&monday_run)
+    .execute(&state.db)
+    .await
+    .unwrap();
+
+    // 2. On Friday 2026-10-16 10:00, reschedule `scrub` to Wednesday 03:00
+    //    (updated_at = Friday 10:00). The most recent Wednesday slot (2026-10-14)
+    //    is after last_run (Monday) but BEFORE updated_at (Friday), so ticking on
+    //    Friday must NOT retroactively fire the heavy maintenance task.
+    background::set_schedule_for_os(
+        &state,
+        "serverbox.storage",
+        "scrub",
+        Some(TaskCadence::Weekly { weekday: 2, hour: 3, minute: 0 }),
+        "linux",
+    )
+    .await
+    .unwrap();
+    let friday = chrono::Local
+        .with_ymd_and_hms(2026, 10, 16, 10, 0, 0)
+        .unwrap();
+    sqlx::query(
+        "UPDATE plugin_task_schedule SET updated_at = ? \
+         WHERE app_id = 'serverbox.storage' AND task_id = 'scrub'",
+    )
+    .bind(friday.to_rfc3339())
+    .execute(&state.db)
+    .await
+    .unwrap();
+
+    let t0 = Instant::now();
+    background::run_tick_at(&state, friday, t0, "linux").await;
+    let rows_friday = background::list_schedules(&state.db, "serverbox.storage").await.unwrap();
+    assert_eq!(
+        rows_friday[0].last_run.as_deref(),
+        Some(monday_run.as_str()),
+        "updating a previously-run schedule must not fire a slot predating updated_at"
+    );
+
+    // 3. When the NEXT Wednesday slot arrives (2026-10-21 03:05), it must run.
+    let next_wednesday = chrono::Local
+        .with_ymd_and_hms(2026, 10, 21, 3, 5, 0)
+        .unwrap();
+    background::run_tick_at(
+        &state,
+        next_wednesday,
+        t0 + std::time::Duration::from_secs(60),
+        "linux",
+    )
+    .await;
+    let rows_next = background::list_schedules(&state.db, "serverbox.storage").await.unwrap();
+    assert_ne!(
+        rows_next[0].last_run.as_deref(),
+        Some(monday_run.as_str()),
+        "task must run once the next scheduled slot after updated_at arrives"
+    );
+}
+
 #[tokio::test]
 async fn migration_046_moves_legacy_storage_maintenance_rows() {
     let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();

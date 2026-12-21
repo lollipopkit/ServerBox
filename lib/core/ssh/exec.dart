@@ -372,11 +372,13 @@ class SshExec implements CommandByteExec {
     );
 
     try {
-      if (stdin != null) {
-        session.stdin.add(Uint8List.fromList(utf8.encode(stdin)));
-      }
-      if (entry != null && script.isNotEmpty) {
-        session.stdin.add(Uint8List.fromList(utf8.encode('$script\n')));
+      final payload = composeExecStdin(
+        script: script,
+        entry: entry,
+        stdin: stdin,
+      );
+      if (payload != null) {
+        session.stdin.add(Uint8List.fromList(utf8.encode(payload)));
       }
       // Closed either way: a command that reads stdin would otherwise wait for
       // input nobody is going to send.

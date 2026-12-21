@@ -151,8 +151,9 @@ Notes:
   `["172.17.0.0/16"]` for a Docker bridge proxy) forwarding
   `X-Forwarded-Proto: https` (or `Forwarded: proto=https`). On a trusted
   private network with transport encryption outside HTTP (for example
-  Tailscale), an operator may set `[remote_access] allow_insecure = true` (the
-  older `terminal.allow_insecure` and `fs.allow_insecure` count as it). The App
+  Tailscale), an operator may set `[remote_access] allow_insecure = true`
+  (legacy per-endpoint `terminal.allow_insecure` and `fs.allow_insecure` keys
+  are retired and warn at startup instead of enabling plaintext globally). The App
   must separately enable **Allow insecure HTTP** for that individual Monitor
   connection; both opt-ins are required. Credentials, terminal traffic and file
   contents are otherwise sent in plaintext, so do not use this for an ordinary

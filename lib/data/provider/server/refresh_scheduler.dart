@@ -54,9 +54,36 @@ class ServerRefreshScheduler {
   final Map<String, _ServerRefreshJob> _jobs = <String, _ServerRefreshJob>{};
   int _activeFast = 0;
   int _activeDial = 0;
+  bool _disposed = false;
 
   /// Whether [serverId] already has a queued or running refresh job.
   bool isInFlight(String serverId) => _jobs.containsKey(serverId);
+
+  /// Cancels a queued (not yet started) refresh job for [serverId], completing
+  /// its waiters immediately.
+  void cancel(String serverId) {
+    final job = _jobs[serverId];
+    if (job == null || job.started) return;
+    _jobs.remove(serverId);
+    (job.lane == ServerRefreshLane.fast ? _pendingFast : _pendingDial).remove(
+      job,
+    );
+    job.complete();
+  }
+
+  /// Drops every queued (not yet started) job and prevents future scheduling.
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    for (final job in [..._pendingFast, ..._pendingDial]) {
+      if (identical(_jobs[job.serverId], job)) {
+        _jobs.remove(job.serverId);
+      }
+      job.complete();
+    }
+    _pendingFast.clear();
+    _pendingDial.clear();
+  }
 
   /// Refreshes [serverIds], sharing work already queued by another request.
   ///
@@ -67,6 +94,7 @@ class ServerRefreshScheduler {
     Iterable<String> serverIds, {
     ServerRefreshLane Function(String serverId)? laneOf,
   }) {
+    if (_disposed) return Future<void>.value();
     final futures = <Future<void>>[];
     final requested = <String>{};
 
@@ -89,10 +117,12 @@ class ServerRefreshScheduler {
   }
 
   void _drain() {
+    if (_disposed) return;
     while (_activeFast < maxFastConcurrent &&
         _activeFast + _activeDial < maxTotalConcurrent &&
         _pendingFast.isNotEmpty) {
       final job = _pendingFast.removeFirst();
+      job.started = true;
       _activeFast++;
       unawaited(_run(job));
     }
@@ -100,6 +130,7 @@ class ServerRefreshScheduler {
         _activeFast + _activeDial < maxTotalConcurrent &&
         _pendingDial.isNotEmpty) {
       final job = _pendingDial.removeFirst();
+      job.started = true;
       _activeDial++;
       unawaited(_run(job));
     }
@@ -130,12 +161,16 @@ class _ServerRefreshJob {
 
   final String serverId;
   final ServerRefreshLane lane;
+  bool started = false;
   final Completer<void> _completer = Completer<void>();
 
   Future<void> get future => _completer.future;
 
-  void complete() => _completer.complete();
+  void complete() {
+    if (!_completer.isCompleted) _completer.complete();
+  }
 
-  void completeError(Object error, StackTrace stackTrace) =>
-      _completer.completeError(error, stackTrace);
+  void completeError(Object error, StackTrace stackTrace) {
+    if (!_completer.isCompleted) _completer.completeError(error, stackTrace);
+  }
 }
