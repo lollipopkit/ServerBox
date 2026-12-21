@@ -1960,11 +1960,11 @@ name = "fl_lkc"
 version = "0.1.0"
 dependencies = [
  "age",
+ "aws-lc-rs",
  "base64 0.23.1",
  "bech32",
  "blake3",
  "bytes",
- "ed25519-dalek",
  "futures-util",
  "getrandom 0.4.3",
  "reqwest",
