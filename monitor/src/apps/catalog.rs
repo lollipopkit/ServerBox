@@ -306,6 +306,9 @@ pub struct DeskCatalog {
     /// Serializes read-modify-write + cache persistence across incremental
     /// official, repository, and extra-source catalog updates.
     write_lock: std::sync::Mutex<()>,
+    /// Set whenever a cache write fails so the next refresh performs a full
+    /// reconciliation even if no in-memory IDs changed.
+    cache_dirty: std::sync::atomic::AtomicBool,
 }
 
 impl DeskCatalog {
@@ -324,6 +327,7 @@ impl DeskCatalog {
             bundled,
             store: RwLock::new(store),
             write_lock: std::sync::Mutex::new(()),
+            cache_dirty: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -414,15 +418,48 @@ impl DeskCatalog {
                 }
             }
         }
-        if let Err(e) = write_cache(&self.cache, &next) {
-            tracing::warn!("desk app catalog: keeping it in {}: {e}", self.cache.display());
+        match write_cache(&self.cache, &next) {
+            Ok(()) => self.cache_dirty.store(false, std::sync::atomic::Ordering::Release),
+            Err(e) => {
+                self.cache_dirty.store(true, std::sync::atomic::Ordering::Release);
+                tracing::warn!("desk app catalog: keeping it in {}: {e}", self.cache.display());
+            }
         }
         *self.store.write_locked() = next;
     }
 
+    fn persist_and_store(
+        &self,
+        next: BTreeMap<String, Arc<Offered>>,
+        updated: &[String],
+        removed: &[String],
+    ) {
+        let changed = !updated.is_empty() || !removed.is_empty();
+        let dirty = self.cache_dirty.load(std::sync::atomic::Ordering::Acquire);
+        if !changed && !dirty {
+            return;
+        }
+        let res = if dirty {
+            write_cache(&self.cache, &next)
+        } else {
+            write_cache_delta(&self.cache, &next, updated, removed)
+        };
+        match res {
+            Ok(()) => self.cache_dirty.store(false, std::sync::atomic::Ordering::Release),
+            Err(e) => {
+                self.cache_dirty.store(true, std::sync::atomic::Ordering::Release);
+                tracing::warn!("desk app catalog: keeping it in {}: {e}", self.cache.display());
+            }
+        }
+        if changed {
+            *self.store.write_locked() = next;
+        }
+    }
+
     /// Incrementally applies a single repository's packages according to
     /// [priority] (earlier addresses take precedence, and signed packages
-    /// always beat unsigned ones). When [still_allowed] returns false, the
+    /// always beat unsigned ones). Returns package IDs removed because
+    /// [address] stopped listing them. When [still_allowed] returns false, the
     /// update is skipped without mutating store or cache.
     pub fn apply_repo_if(
         &self,
@@ -430,11 +467,11 @@ impl DeskCatalog {
         files: &Result<Vec<(String, Vec<u8>)>, ()>,
         priority: &[String],
         still_allowed: impl FnOnce() -> bool,
-    ) {
-        let Ok(files) = files else { return };
+    ) -> Vec<String> {
+        let Ok(files) = files else { return Vec::new() };
         let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         if !still_allowed() {
-            return;
+            return Vec::new();
         }
         let rank_of = |repo: Option<&str>| {
             repo.and_then(|r| priority.iter().position(|p| p == r)).unwrap_or(priority.len())
@@ -471,12 +508,63 @@ impl DeskCatalog {
                 next.insert(id, offered);
             }
         }
-        if !removed.is_empty() || !updated.is_empty() {
-            if let Err(e) = write_cache_delta(&self.cache, &next, &updated, &removed) {
-                tracing::warn!("desk app catalog: keeping it in {}: {e}", self.cache.display());
-            }
-            *self.store.write_locked() = next;
+        self.persist_and_store(next, &updated, &removed);
+        removed
+    }
+
+    /// Re-offers retained lower-priority candidates (e.g. from `repos.toml`)
+    /// without removing sibling packages owned by the same repository.
+    pub fn restore_candidates_if(
+        &self,
+        candidates: &[(String, String, Vec<u8>)],
+        priority: &[String],
+        still_allowed: impl FnOnce() -> bool,
+    ) {
+        if candidates.is_empty() {
+            return;
         }
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !still_allowed() {
+            return;
+        }
+        let rank_of = |repo: Option<&str>| {
+            repo.and_then(|r| priority.iter().position(|p| p == r)).unwrap_or(priority.len())
+        };
+        let mut next = self.store.read_locked().clone();
+        let mut updated = Vec::new();
+        for (id, repo_addr, bytes) in candidates {
+            let Ok(package) = read_package(bytes) else { continue };
+            if package.manifest.id() != *id {
+                continue;
+            }
+            let new_rank = rank_of(Some(repo_addr.as_str()));
+            let replace = match next.get(id) {
+                None => true,
+                Some(cur) if cur.repo.as_deref() == Some(repo_addr.as_str()) => {
+                    cur.package.sha256 != package.sha256
+                        || cur.package.signed_by != package.signed_by
+                }
+                Some(cur) => {
+                    let cur_signed = cur.package.signed_by.is_some();
+                    let new_signed = package.signed_by.is_some();
+                    (!cur_signed && new_signed)
+                        || (cur_signed == new_signed && new_rank < rank_of(cur.repo.as_deref()))
+                }
+            };
+            if replace {
+                updated.push(id.clone());
+                next.insert(
+                    id.clone(),
+                    Arc::new(Offered {
+                        bytes: bytes.clone(),
+                        package,
+                        source: Source::Store,
+                        repo: Some(repo_addr.clone()),
+                    }),
+                );
+            }
+        }
+        self.persist_and_store(next, &updated, &[]);
     }
 
     /// Removes cached packages whose source repository is not in [allowed].
@@ -491,12 +579,7 @@ impl DeskCatalog {
             }
             keep
         });
-        if !removed.is_empty() {
-            if let Err(e) = write_cache_delta(&self.cache, &next, &[], &removed) {
-                tracing::warn!("desk app catalog: keeping it in {}: {e}", self.cache.display());
-            }
-            *self.store.write_locked() = next;
-        }
+        self.persist_and_store(next, &[], &removed);
     }
 }
 
@@ -671,6 +754,7 @@ mod tests {
             bundled: BTreeMap::from([("serverbox.cleanup".to_string(), bundled)]),
             store: RwLock::new(BTreeMap::from([("serverbox.cleanup".to_string(), store)])),
             write_lock: std::sync::Mutex::new(()),
+            cache_dirty: std::sync::atomic::AtomicBool::new(false),
         };
         let pick = |c: &DeskCatalog, signer: Option<&str>| {
             let o = c.resolve("serverbox.cleanup", signer).unwrap();
@@ -817,7 +901,7 @@ mod tests {
         desk.apply_repo_if(
             &r2,
             &Ok(vec![
-                ("desk/serverbox.cleanup.fsba".into(), cleanup_bytes),
+                ("desk/serverbox.cleanup.fsba".into(), cleanup_bytes.clone()),
                 ("desk/serverbox.kernel.fsba".into(), kernel_bytes.clone()),
             ]),
             &priority,
@@ -828,16 +912,37 @@ mod tests {
         assert!(cache.join("serverbox.kernel.fsba").exists());
 
         // Same-repo removal drops only that package from store and disk cache.
-        desk.apply_repo_if(&r1, &Ok(vec![]), &priority, || true);
+        let removed = desk.apply_repo_if(&r1, &Ok(vec![]), &priority, || true);
+        assert_eq!(removed, vec!["serverbox.cleanup".to_string()]);
         assert!(!desk.store.read_locked().contains_key("serverbox.cleanup"));
         assert!(!cache.join("serverbox.cleanup.fsba").exists());
         assert!(cache.join("serverbox.kernel.fsba").exists());
+
+        // `restore_candidates_if` re-offers a dropped package without removing sibling repo entries.
+        desk.restore_candidates_if(
+            &[("serverbox.cleanup".into(), r2.clone(), cleanup_bytes.clone())],
+            &priority,
+            || true,
+        );
+        assert_eq!(desk.store.read_locked().get("serverbox.cleanup").unwrap().repo.as_deref(), Some(r2.as_str()));
+        assert_eq!(desk.store.read_locked().get("serverbox.kernel").unwrap().repo.as_deref(), Some(r2.as_str()));
 
         // `prune_repos` removes entries whose repo is no longer allowed.
         let allowed = BTreeSet::new();
         desk.prune_repos(&allowed);
         assert!(desk.store.read_locked().is_empty());
         assert!(!cache.join("serverbox.kernel.fsba").exists());
+
+        // Failed delta write marks cache dirty; next identical refresh reconciles disk cache.
+        let blocked_cache = tmp.path().join("blocked-cache");
+        std::fs::write(&blocked_cache, b"not-a-dir").unwrap();
+        let dirty_desk = DeskCatalog::new(blocked_cache.clone());
+        dirty_desk.apply_repo_if(&r1, &Ok(vec![("desk/serverbox.cleanup.fsba".into(), cleanup_bytes.clone())]), &priority, || true);
+        assert!(dirty_desk.cache_dirty.load(std::sync::atomic::Ordering::Acquire));
+        std::fs::remove_file(&blocked_cache).unwrap();
+        dirty_desk.apply_repo_if(&r1, &Ok(vec![("desk/serverbox.cleanup.fsba".into(), cleanup_bytes)]), &priority, || true);
+        assert!(!dirty_desk.cache_dirty.load(std::sync::atomic::Ordering::Acquire));
+        assert!(blocked_cache.join("serverbox.cleanup.fsba").exists());
     }
 
     #[test]
