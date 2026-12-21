@@ -17,6 +17,8 @@ import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/model/server/ssh_credential.dart';
+import 'package:server_box/data/model/workspace/tree.dart';
+import 'package:server_box/data/model/workspace/workspace.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/store_reload.dart';
@@ -411,22 +413,30 @@ void main() {
         );
         final macScopeHash = PluginStore.scopeHashFor('mac-new')!;
         final workspacesJson = jsonEncode([
-          {
-            'id': 'ws-1',
-            'name': 'Default',
-            'root': 'pane-1',
-            'panes': [
-              {
-                'id': 'pane-1',
-                'active': 'tab-1',
-                'tabs': [
-                  {'id': 'tab-1', 'view': 'term', 'server': 'mac-new'},
-                  {'id': 'tab-2', 'view': 'status', 'server': 'srv-1'},
+          const Workspace(
+            id: 'ws-1',
+            name: 'Default',
+            root: WsLeaf('pane-1'),
+            panes: {
+              'pane-1': WsPane(
+                id: 'pane-1',
+                activeId: 'tab-1',
+                tabs: [
+                  WsTab(
+                    id: 'tab-1',
+                    view: WorkspaceView.term,
+                    serverId: 'mac-new',
+                  ),
+                  WsTab(
+                    id: 'tab-2',
+                    view: WorkspaceView.status,
+                    serverId: 'srv-1',
+                  ),
                 ],
-              },
-            ],
-            'focus': 'pane-1',
-          },
+              ),
+            },
+            focusId: 'pane-1',
+          ).toJson(),
         ]);
         final macBackup = BackupV2(
           version: BackupV2.formatVer,
@@ -504,11 +514,13 @@ void main() {
         expect(Stores.history.sftpLastPath.fetch('srv-1'), '/etc');
         final restoredWorkspaces =
             jsonDecode(Stores.history.workspaces.fetch()) as List<dynamic>;
-        final restoredTabs =
-            ((restoredWorkspaces.single as Map)['panes'] as List).single['tabs']
-                as List;
+        final restoredWs = Workspace.fromJson(
+          restoredWorkspaces.single,
+          keep: (t) => Stores.server.fetchOne(t.serverId) != null,
+        );
+        expect(restoredWs, isNotNull);
         expect(
-          restoredTabs.map((t) => (t as Map)['server']),
+          restoredWs!.panes['pane-1']?.tabs.map((t) => t.serverId),
           ['android-new', 'srv-1'],
         );
         final pluginStore = PluginStore(Directory('${Paths.doc}/plugins'));
@@ -714,21 +726,25 @@ void main() {
         history: {
           'sftpLastPath': const {'remote-1': '/opt/app'},
           'workspaces': jsonEncode([
-            {
-              'id': 'ws-1',
-              'name': 'Main',
-              'root': 'p-1',
-              'panes': [
-                {
-                  'id': 'p-1',
-                  'active': 't-1',
-                  'tabs': [
-                    {'id': 't-1', 'view': 'term', 'server': 'remote-1'},
+            const Workspace(
+              id: 'ws-1',
+              name: 'Main',
+              root: WsLeaf('p-1'),
+              panes: {
+                'p-1': WsPane(
+                  id: 'p-1',
+                  activeId: 't-1',
+                  tabs: [
+                    WsTab(
+                      id: 't-1',
+                      view: WorkspaceView.term,
+                      serverId: 'remote-1',
+                    ),
                   ],
-                },
-              ],
-              'focus': 'p-1',
-            },
+                ),
+              },
+              focusId: 'p-1',
+            ).toJson(),
           ]),
         },
         settings: const {
@@ -745,11 +761,16 @@ void main() {
         ['local-1', 'srv-1'],
       );
       expect(Stores.history.sftpLastPath.fetch('local-1'), '/opt/app');
-      final ws = jsonDecode(Stores.history.workspaces.fetch()) as List<dynamic>;
+      final wsList =
+          jsonDecode(Stores.history.workspaces.fetch()) as List<dynamic>;
+      final restoredWs = Workspace.fromJson(
+        wsList.single,
+        keep: (t) => Stores.server.fetchOne(t.serverId) != null,
+      );
+      expect(restoredWs, isNotNull);
       expect(
-        (((ws.single as Map)['panes'] as List).single['tabs'] as List)
-            .single['server'],
-        'local-1',
+        restoredWs!.panes['p-1']?.tabs.map((t) => t.serverId),
+        ['local-1'],
       );
     });
   });
