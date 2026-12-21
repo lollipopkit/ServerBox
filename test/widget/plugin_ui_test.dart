@@ -3623,6 +3623,19 @@ void main() {
           tester.getSemantics(find.text('Beta')).flagsCollection.isChecked,
           CheckedState.isFalse,
         );
+        // Only Alpha (already enabled) is selected: Disable exposes tap, Enable does not.
+        expect(
+          tester.getSemantics(find.bySemanticsLabel(en.disable)).getSemanticsData().hasAction(
+            SemanticsAction.tap,
+          ),
+          isTrue,
+        );
+        expect(
+          tester.getSemantics(find.bySemanticsLabel(en.enable)).getSemanticsData().hasAction(
+            SemanticsAction.tap,
+          ),
+          isFalse,
+        );
       } finally {
         semanticsHandle.dispose();
       }

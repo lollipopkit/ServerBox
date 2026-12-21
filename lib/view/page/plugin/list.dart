@@ -2224,6 +2224,7 @@ final class _BatchIconAction extends StatelessWidget {
         button: true,
         enabled: enabled,
         label: label,
+        onTap: enabled ? onTap : null,
         excludeSemantics: true,
         child: InkWell(
           onTap: enabled ? onTap : null,
