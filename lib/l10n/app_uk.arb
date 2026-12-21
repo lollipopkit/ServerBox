@@ -2087,5 +2087,7 @@
   "pluginSources": "Джерела",
   "pluginOfficial": "Офіційне",
   "pluginAutoUpdate": "Автооновлення",
-  "pluginAddSource": "Додати джерело"
+  "pluginAddSource": "Додати джерело",
+  "pluginSourceAlreadyOfficial": "Цей URL уже є офіційним каталогом",
+  "pluginSourceLimitReached": "Досягнуто максимуму власних джерел ({count})"
 }

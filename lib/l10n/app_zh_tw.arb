@@ -2087,5 +2087,7 @@
   "pluginSources": "來源",
   "pluginOfficial": "官方",
   "pluginAutoUpdate": "自動更新",
-  "pluginAddSource": "新增來源"
+  "pluginAddSource": "新增來源",
+  "pluginSourceAlreadyOfficial": "此 URL 已是官方目錄",
+  "pluginSourceLimitReached": "已達到自訂來源上限（{count}）"
 }

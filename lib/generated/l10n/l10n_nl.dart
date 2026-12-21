@@ -7523,4 +7523,13 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get pluginAddSource => 'Bron toevoegen';
+
+  @override
+  String get pluginSourceAlreadyOfficial =>
+      'Deze URL is al de officiële catalogus';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'Maximum van $count aangepaste bronnen bereikt';
+  }
 }

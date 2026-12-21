@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/catalog.dart';
@@ -52,9 +55,10 @@ ffi.PluginInfo _info({
 
 final class _MapHttpAdapter implements HttpClientAdapter {
   final Map<String, Uint8List> responses;
+  final Future<ResponseBody> Function(RequestOptions options)? onFetch;
   int fetchCalls = 0;
 
-  _MapHttpAdapter(this.responses);
+  _MapHttpAdapter(this.responses, {this.onFetch});
 
   @override
   void close({bool force = false}) {}
@@ -65,8 +69,10 @@ final class _MapHttpAdapter implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
-    final url = options.uri.toString();
     fetchCalls++;
+    final hook = onFetch;
+    if (hook != null) return hook(options);
+    final url = options.uri.toString();
     final bytes = responses[url];
     if (bytes == null) {
       return ResponseBody.fromString('not found', 404);
@@ -566,8 +572,21 @@ void main() {
       'https://overflow.example/index.json',
       locale: 'en',
     );
-    expect(addedOverLimit, isFalse);
+    expect(addedOverLimit, PluginSourceAddResult.limitReached);
     expect(Stores.setting.pluginCustomCatalogUrls.fetch(), full);
+
+    final officialUri = Uri.parse(Urls.pluginCatalog);
+    final addedOfficial = await notifier.addCustomSource(
+      '${officialUri.scheme.toUpperCase()}://${officialUri.host.toUpperCase()}:443${officialUri.path}',
+      locale: 'en',
+    );
+    expect(addedOfficial, PluginSourceAddResult.official);
+
+    final addedDuplicate = await notifier.addCustomSource(
+      full.first,
+      locale: 'en',
+    );
+    expect(addedDuplicate, PluginSourceAddResult.duplicate);
 
     // Also verify disabling auto-update during inspectFsba aborts installation.
     final pkgBytes = Uint8List.fromList(utf8.encode('pkg-inspect'));
@@ -645,5 +664,213 @@ void main() {
     );
     expect(updates['serverbox.gpu']?.version, '0.3.0');
     expect(updates['serverbox.gpu']?.isOfficial, isTrue);
+  });
+
+  test('PluginCatalog ignores oversized SemVer components without aborting update checks', () {
+    final huge = '${'9' * 40}.0.0';
+    final hugePre = '1.0.0-${'9' * 40}';
+    expect(PluginCatalog.isUpdateAvailable(huge, '0.1.0'), isFalse);
+    expect(PluginCatalog.isUpdateAvailable('1.0.0', huge), isFalse);
+    expect(PluginCatalog.isUpdateAvailable(hugePre, '1.0.0-1'), isFalse);
+    expect(PluginCatalog.isUpdateAvailable('1.0.0-2', hugePre), isFalse);
+    expect(PluginCatalog.isUpdateAvailable('01.0.0', '0.1.0'), isFalse);
+    expect(PluginCatalog.isUpdateAvailable('1.0.0-01', '1.0.0-0'), isFalse);
+
+    final updates = PluginCatalog.computeAvailableUpdates(
+      [
+        _info(id: 'serverbox.huge', version: '0.1.0'),
+        _info(id: 'serverbox.gpu', version: '0.2.0'),
+      ],
+      [
+        PluginCatalogEntry(
+          id: 'serverbox.huge',
+          version: huge,
+          title: 'Huge',
+          downloadUrl: 'https://official.example/huge.fsba',
+          isOfficial: true,
+        ),
+        const PluginCatalogEntry(
+          id: 'serverbox.gpu',
+          version: '0.3.0',
+          title: 'GPU',
+          downloadUrl: 'https://official.example/gpu.fsba',
+          isOfficial: true,
+        ),
+      ],
+    );
+    expect(updates.keys, ['serverbox.gpu']);
+  });
+
+  test('PluginCatalogNotifier bypasses throttle on locale change unless fetch fails', () async {
+    await openTestDb();
+    addTearDown(closeTestDb);
+
+    var failOfficial = false;
+    final http = _MapHttpAdapter(
+      const {},
+      onFetch: (options) async {
+        if (options.uri.toString() == Urls.pluginCatalog && !failOfficial) {
+          return ResponseBody.fromBytes(
+            _jsonBytes({'plugins': const []}),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        }
+        return ResponseBody.fromString('error', 500);
+      },
+    );
+    final svc = PluginService(
+      dio: Dio()..httpClientAdapter = http,
+      ffiAdapter: _StubFfiAdapter(const {}),
+    );
+    addTearDown(svc.dispose);
+    final container = ProviderContainer(
+      overrides: [
+        pluginServiceProvider.overrideWithValue(svc),
+        pluginsProvider.overrideWith(() => _FakePluginsNotifier(() => const [])),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(pluginsProvider.future);
+
+    final notifier = container.read(pluginCatalogProvider.notifier);
+    await notifier.checkIfDue(locale: 'en');
+    final afterEn = http.fetchCalls;
+    await notifier.checkIfDue(locale: 'en');
+    expect(http.fetchCalls, afterEn);
+
+    await notifier.checkIfDue(locale: 'zh-CN');
+    final afterZh = http.fetchCalls;
+    expect(afterZh, greaterThan(afterEn));
+
+    failOfficial = true;
+    await notifier.checkIfDue(locale: 'ja');
+    final afterFailedJa = http.fetchCalls;
+    expect(afterFailedJa, greaterThan(afterZh));
+
+    failOfficial = false;
+    await notifier.checkIfDue(locale: 'ja');
+    final afterRecoveredJa = http.fetchCalls;
+    expect(afterRecoveredJa, greaterThan(afterFailedJa));
+
+    // A failed forced refresh for the same locale must clear the throttle so
+    // the next checkIfDue retries immediately.
+    failOfficial = true;
+    await notifier.refresh(force: true, locale: 'ja');
+    final afterForcedFailJa = http.fetchCalls;
+    expect(afterForcedFailJa, greaterThan(afterRecoveredJa));
+
+    failOfficial = false;
+    await notifier.checkIfDue(locale: 'ja');
+    expect(http.fetchCalls, greaterThan(afterForcedFailJa));
+  });
+
+  test('PluginBackup.restoreSnapshot supersedes an in-flight catalog refresh', () async {
+    await openTestDb();
+    addTearDown(closeTestDb);
+
+    const oldUrl = 'https://old.example/index.json';
+    const restoredUrl = 'https://restored.example/index.json';
+    Stores.setting.pluginCustomCatalogUrls.put(const [oldUrl]);
+
+    final staleStarted = Completer<void>();
+    final releaseStale = Completer<void>();
+    var releasedOnce = false;
+    final http = _MapHttpAdapter(
+      const {},
+      onFetch: (options) async {
+        final url = options.uri.toString();
+        if (url == Urls.pluginCatalog) {
+          return ResponseBody.fromBytes(
+            _jsonBytes({'plugins': const []}),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        }
+        if (url == oldUrl && !releasedOnce) {
+          releasedOnce = true;
+          staleStarted.complete();
+          await releaseStale.future;
+          return ResponseBody.fromBytes(
+            _jsonBytes({
+              'plugins': [
+                {
+                  'id': 'acme.stale',
+                  'version': '1.0.0',
+                  'url': 'https://old.example/stale.fsba',
+                },
+              ],
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        }
+        if (url == restoredUrl) {
+          return ResponseBody.fromBytes(
+            _jsonBytes({
+              'plugins': [
+                {
+                  'id': 'acme.restored',
+                  'version': '2.0.0',
+                  'url': 'https://restored.example/restored.fsba',
+                },
+              ],
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        }
+        return ResponseBody.fromString('not found', 404);
+      },
+    );
+    final svc = PluginService(
+      dio: Dio()..httpClientAdapter = http,
+      ffiAdapter: _StubFfiAdapter(const {}),
+    );
+    addTearDown(svc.dispose);
+    final container = ProviderContainer(
+      overrides: [
+        pluginServiceProvider.overrideWithValue(svc),
+        pluginsProvider.overrideWith(() => _FakePluginsNotifier(() => const [])),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(pluginsProvider.future);
+
+    final firstRefresh = container
+        .read(pluginCatalogProvider.notifier)
+        .refresh(force: true, locale: 'en');
+    await staleStarted.future;
+
+    final tmpDir = Directory.systemTemp.createTempSync('sb_catalog_restore_');
+    addTearDown(() => tmpDir.deleteSync(recursive: true));
+    await PluginBackup.restoreSnapshot(
+      const {
+        'schema': 1,
+        'updatedAtMs': 9999999999999,
+        'customCatalogUrls': [restoredUrl],
+        'autoUpdate': true,
+      },
+      force: true,
+      rootDir: tmpDir,
+    );
+    releaseStale.complete();
+    await firstRefresh;
+    while (container.read(pluginCatalogProvider).loading) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+
+    final finalState = container.read(pluginCatalogProvider);
+    expect(finalState.customUrls, [restoredUrl]);
+    expect(finalState.autoUpdate, isTrue);
+    expect(finalState.entries.map((e) => e.id), ['acme.restored']);
   });
 }

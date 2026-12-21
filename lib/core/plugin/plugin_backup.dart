@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:server_box/core/plugin/plugin_bundled.dart';
@@ -33,6 +34,10 @@ abstract final class PluginBackup {
   static const schemaVersion = 1;
   static const _validPlacements = {'inline', 'card', 'hidden'};
   static PluginService? _attachedService;
+
+  /// Incremented synchronously whenever [restoreSnapshot] updates
+  /// `pluginCustomCatalogUrls` or `pluginAutoUpdate`.
+  static final catalogSettingsVersion = ValueNotifier<int>(0);
 
   static void attachService(PluginService service) {
     _attachedService = service;
@@ -232,23 +237,33 @@ abstract final class PluginBackup {
     final applyMeta = force || isRemoteNewer;
 
     if (hasSettingStore && applyMeta) {
+      var catalogSettingsChanged = false;
       if (raw.containsKey('customCatalogUrls')) {
         final rawUrls = raw['customCatalogUrls'];
         if (rawUrls is List) {
           Stores.setting.pluginCustomCatalogUrls.put(
             normalizeCatalogUrls(rawUrls),
           );
+          catalogSettingsChanged = true;
         }
       } else if (force) {
         Stores.setting.pluginCustomCatalogUrls.put(const <String>[]);
+        catalogSettingsChanged = true;
       }
       if (raw.containsKey('autoUpdate')) {
         final rawAuto = raw['autoUpdate'];
         if (rawAuto is bool) {
           Stores.setting.pluginAutoUpdate.put(rawAuto);
+          catalogSettingsChanged = true;
         }
       } else if (force) {
         Stores.setting.pluginAutoUpdate.put(false);
+        catalogSettingsChanged = true;
+      }
+      // Notify synchronously before any await so an in-flight catalog refresh
+      // is superseded immediately and reloads the restored settings.
+      if (catalogSettingsChanged) {
+        catalogSettingsVersion.value++;
       }
       if (!raw.containsKey('cardPlacements')) {
         if (force) {

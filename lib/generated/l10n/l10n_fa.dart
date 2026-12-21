@@ -7481,4 +7481,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get pluginAddSource => 'افزودن منبع';
+
+  @override
+  String get pluginSourceAlreadyOfficial => 'این نشانی قبلاً فهرست رسمی است';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'حداکثر $count منبع سفارشی مجاز است';
+  }
 }

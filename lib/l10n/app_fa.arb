@@ -2098,5 +2098,7 @@
   "pluginSources": "منابع",
   "pluginOfficial": "رسمی",
   "pluginAutoUpdate": "به‌روزرسانی خودکار",
-  "pluginAddSource": "افزودن منبع"
+  "pluginAddSource": "افزودن منبع",
+  "pluginSourceAlreadyOfficial": "این نشانی قبلاً فهرست رسمی است",
+  "pluginSourceLimitReached": "حداکثر {count} منبع سفارشی مجاز است"
 }

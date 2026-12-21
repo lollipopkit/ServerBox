@@ -2087,5 +2087,7 @@
   "pluginSources": "Orígenes",
   "pluginOfficial": "Oficial",
   "pluginAutoUpdate": "Actualización automática",
-  "pluginAddSource": "Añadir origen"
+  "pluginAddSource": "Añadir origen",
+  "pluginSourceAlreadyOfficial": "Esta URL ya es el catálogo oficial",
+  "pluginSourceLimitReached": "Se alcanzó el máximo de {count} orígenes personalizados"
 }

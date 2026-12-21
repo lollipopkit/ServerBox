@@ -7153,4 +7153,12 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get pluginAddSource => '소스 추가';
+
+  @override
+  String get pluginSourceAlreadyOfficial => '이 URL은 이미 공식 카탈로그입니다';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return '사용자 지정 소스 최대 개수($count)에 도달했습니다';
+  }
 }

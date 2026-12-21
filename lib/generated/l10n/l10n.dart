@@ -12664,6 +12664,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Add source'**
   String get pluginAddSource;
+
+  /// Toast shown when trying to add a URL that matches the official plugin catalog.
+  ///
+  /// In en, this message translates to:
+  /// **'This URL is already the official catalog'**
+  String get pluginSourceAlreadyOfficial;
+
+  /// Toast shown when the custom plugin catalog source limit is reached.
+  ///
+  /// In en, this message translates to:
+  /// **'Maximum of {count} custom sources reached'**
+  String pluginSourceLimitReached(int count);
 }
 
 class _AppLocalizationsDelegate

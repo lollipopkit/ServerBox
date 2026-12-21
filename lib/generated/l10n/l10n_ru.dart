@@ -7502,4 +7502,13 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pluginAddSource => 'Добавить источник';
+
+  @override
+  String get pluginSourceAlreadyOfficial =>
+      'Этот URL уже является официальным каталогом';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'Достигнут максимум пользовательских источников ($count)';
+  }
 }

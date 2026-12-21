@@ -8861,5 +8861,18 @@
   "pluginAddSource": "Add source",
   "@pluginAddSource": {
     "description": "Button and input sheet title for adding a third-party catalog URL."
+  },
+  "pluginSourceAlreadyOfficial": "This URL is already the official catalog",
+  "@pluginSourceAlreadyOfficial": {
+    "description": "Toast shown when trying to add a URL that matches the official plugin catalog."
+  },
+  "pluginSourceLimitReached": "Maximum of {count} custom sources reached",
+  "@pluginSourceLimitReached": {
+    "description": "Toast shown when the custom plugin catalog source limit is reached.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   }
 }

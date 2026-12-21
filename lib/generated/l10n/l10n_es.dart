@@ -7560,4 +7560,13 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get pluginAddSource => 'Añadir origen';
+
+  @override
+  String get pluginSourceAlreadyOfficial =>
+      'Esta URL ya es el catálogo oficial';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'Se alcanzó el máximo de $count orígenes personalizados';
+  }
 }

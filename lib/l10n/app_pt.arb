@@ -2087,5 +2087,7 @@
   "pluginSources": "Fontes",
   "pluginOfficial": "Oficial",
   "pluginAutoUpdate": "Atualização automática",
-  "pluginAddSource": "Adicionar fonte"
+  "pluginAddSource": "Adicionar fonte",
+  "pluginSourceAlreadyOfficial": "Esta URL já é o catálogo oficial",
+  "pluginSourceLimitReached": "Limite máximo de {count} fontes personalizadas atingido"
 }

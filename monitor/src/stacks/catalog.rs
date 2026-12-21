@@ -154,9 +154,18 @@ impl Catalog {
         self.extra_sources_lock.lock().await
     }
 
-    pub fn set_extra_plugin_catalog_urls(&self, urls: Vec<String>) {
-        *self.extra_plugin_catalog_urls.write_locked() = urls;
+    /// Replaces the in-memory extra third-party catalog URLs, bumping the
+    /// cancellation generation only when the list changed. Returns whether it
+    /// changed.
+    pub fn set_extra_plugin_catalog_urls(&self, urls: Vec<String>) -> bool {
+        let mut cur = self.extra_plugin_catalog_urls.write_locked();
+        if *cur == urls {
+            return false;
+        }
+        *cur = urls;
+        drop(cur);
         self.extra_gen_tx.send_modify(|g| *g = g.wrapping_add(1));
+        true
     }
 
     #[cfg(test)]

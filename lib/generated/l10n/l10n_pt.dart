@@ -7528,4 +7528,12 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get pluginAddSource => 'Adicionar fonte';
+
+  @override
+  String get pluginSourceAlreadyOfficial => 'Esta URL já é o catálogo oficial';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'Limite máximo de $count fontes personalizadas atingido';
+  }
 }

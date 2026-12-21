@@ -2087,5 +2087,7 @@
   "pluginSources": "Bronnen",
   "pluginOfficial": "Officieel",
   "pluginAutoUpdate": "Automatisch bijwerken",
-  "pluginAddSource": "Bron toevoegen"
+  "pluginAddSource": "Bron toevoegen",
+  "pluginSourceAlreadyOfficial": "Deze URL is al de officiële catalogus",
+  "pluginSourceLimitReached": "Maximum van {count} aangepaste bronnen bereikt"
 }

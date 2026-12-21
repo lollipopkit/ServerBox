@@ -2087,5 +2087,7 @@
   "pluginSources": "Kaynaklar",
   "pluginOfficial": "Resmi",
   "pluginAutoUpdate": "Otomatik güncelleme",
-  "pluginAddSource": "Kaynak ekle"
+  "pluginAddSource": "Kaynak ekle",
+  "pluginSourceAlreadyOfficial": "Bu URL zaten resmi katalog",
+  "pluginSourceLimitReached": "En fazla {count} özel kaynak sınırına ulaşıldı"
 }

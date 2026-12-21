@@ -2087,5 +2087,7 @@
   "pluginSources": "소스",
   "pluginOfficial": "공식",
   "pluginAutoUpdate": "자동 업데이트",
-  "pluginAddSource": "소스 추가"
+  "pluginAddSource": "소스 추가",
+  "pluginSourceAlreadyOfficial": "이 URL은 이미 공식 카탈로그입니다",
+  "pluginSourceLimitReached": "사용자 지정 소스 최대 개수({count})에 도달했습니다"
 }

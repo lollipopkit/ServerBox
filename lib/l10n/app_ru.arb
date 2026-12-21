@@ -2087,5 +2087,7 @@
   "pluginSources": "Источники",
   "pluginOfficial": "Официальный",
   "pluginAutoUpdate": "Автообновление",
-  "pluginAddSource": "Добавить источник"
+  "pluginAddSource": "Добавить источник",
+  "pluginSourceAlreadyOfficial": "Этот URL уже является официальным каталогом",
+  "pluginSourceLimitReached": "Достигнут максимум пользовательских источников ({count})"
 }

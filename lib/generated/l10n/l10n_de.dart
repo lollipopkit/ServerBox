@@ -7555,4 +7555,13 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get pluginAddSource => 'Quelle hinzufügen';
+
+  @override
+  String get pluginSourceAlreadyOfficial =>
+      'Diese URL ist bereits der offizielle Katalog';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'Maximal $count benutzerdefinierte Quellen erreicht';
+  }
 }

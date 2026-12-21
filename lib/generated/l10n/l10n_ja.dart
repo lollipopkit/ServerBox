@@ -7152,4 +7152,12 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get pluginAddSource => 'ソースを追加';
+
+  @override
+  String get pluginSourceAlreadyOfficial => 'この URL はすでに公式カタログです';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'カスタムソースの上限（$count）に達しました';
+  }
 }

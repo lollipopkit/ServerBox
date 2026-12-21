@@ -7409,4 +7409,13 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get pluginAddSource => 'Tambah sumber';
+
+  @override
+  String get pluginSourceAlreadyOfficial =>
+      'URL ini sudah menjadi katalog resmi';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'Batas maksimum $count sumber kustom tercapai';
+  }
 }

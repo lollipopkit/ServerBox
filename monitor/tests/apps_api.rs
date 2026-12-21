@@ -1087,6 +1087,8 @@ async fn catalog_sources_http_api_enforces_auth_reauth_limits_and_audit() {
     assert_eq!(added.json["sources"].as_array().unwrap().len(), 1);
     assert_eq!(added.json["sources"][0]["url"], "https://one.example/index.json");
 
+    // Simulate stale in-memory URL list; duplicate POST reconciles it with DB.
+    state.stacks.catalog.set_extra_plugin_catalog_urls(Vec::new());
     let dup = call(
         &srv,
         true,
@@ -1097,6 +1099,10 @@ async fn catalog_sources_http_api_enforces_auth_reauth_limits_and_audit() {
     .await;
     assert_eq!(dup.status, 200, "{}", dup.json);
     assert_eq!(dup.json["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        state.stacks.catalog.extra_plugin_catalog_urls(),
+        vec!["https://one.example/index.json".to_string()]
+    );
 
     // Fill up to 20 sources; the 21st is rejected with 409 tooManySources.
     for i in 2..=20 {
@@ -1146,6 +1152,29 @@ async fn catalog_sources_http_api_enforces_auth_reauth_limits_and_audit() {
     .await;
     assert_eq!(removed.status, 200, "{}", removed.json);
     assert_eq!(removed.json["sources"].as_array().unwrap().len(), 19);
+
+    // No-op DELETE reconciles stale in-memory URLs with DB.
+    state
+        .stacks
+        .catalog
+        .set_extra_plugin_catalog_urls(vec!["https://stale.example/index.json".to_string()]);
+    let noop_del = call(
+        &srv,
+        true,
+        Method::DELETE,
+        "/api/v1/apps/catalog/sources",
+        json_body(json!({ "url": "https://one.example/index.json", "current_password": common::PASSWORD })),
+    )
+    .await;
+    assert_eq!(noop_del.status, 200, "{}", noop_del.json);
+    assert!(
+        !state
+            .stacks
+            .catalog
+            .extra_plugin_catalog_urls()
+            .contains(&"https://stale.example/index.json".to_string())
+    );
+    assert_eq!(state.stacks.catalog.extra_plugin_catalog_urls().len(), 19);
 
     // Audit records exist for add and remove and contain no query secrets.
     let details: Vec<String> = sqlx::query_scalar(

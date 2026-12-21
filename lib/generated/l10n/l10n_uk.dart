@@ -7499,4 +7499,12 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get pluginAddSource => 'Додати джерело';
+
+  @override
+  String get pluginSourceAlreadyOfficial => 'Цей URL уже є офіційним каталогом';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'Досягнуто максимуму власних джерел ($count)';
+  }
 }

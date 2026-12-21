@@ -7416,4 +7416,12 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get pluginAddSource => 'Mənbə əlavə et';
+
+  @override
+  String get pluginSourceAlreadyOfficial => 'Bu URL artıq rəsmi kataloqdur';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'Maksimum $count fərdi mənbə limitinə çatıldı';
+  }
 }

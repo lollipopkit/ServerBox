@@ -2087,5 +2087,7 @@
   "pluginSources": "Sources",
   "pluginOfficial": "Officiel",
   "pluginAutoUpdate": "Mise à jour auto",
-  "pluginAddSource": "Ajouter une source"
+  "pluginAddSource": "Ajouter une source",
+  "pluginSourceAlreadyOfficial": "Cette URL est déjà le catalogue officiel",
+  "pluginSourceLimitReached": "Nombre maximal de {count} sources personnalisées atteint"
 }

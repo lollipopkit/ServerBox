@@ -59,6 +59,16 @@ final class PluginCatalogState {
   );
 }
 
+/// Outcome of attempting to add a custom plugin catalog source.
+enum PluginSourceAddResult {
+  added,
+  duplicate,
+  invalid,
+  official,
+  limitReached,
+  cancelled,
+}
+
 /// Manages multi-source plugin catalog fetching, throttled background update
 /// checks, badge counts, and opt-in first-party auto-updates.
 final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
@@ -66,8 +76,14 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
   int _reqSeq = 0;
   int _pendingMutations = 0;
   bool _refreshInFlight = false;
-  bool _hasOfficialFetch = false;
+  String? _lastOfficialLocale;
+  String _lastLocale = 'en';
   Future<void> _mutationQueue = Future<void>.value();
+
+  void _handleCatalogSettingsRestored() {
+    if (!ref.mounted) return;
+    unawaited(refresh(force: true, locale: _lastLocale));
+  }
 
   Future<T> _serializeMutation<T>(Future<T> Function() action) {
     _pendingMutations++;
@@ -97,6 +113,14 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
         state = state.copyWith(updates: nextUpdates);
       }
     });
+    PluginBackup.catalogSettingsVersion.addListener(
+      _handleCatalogSettingsRestored,
+    );
+    ref.onDispose(
+      () => PluginBackup.catalogSettingsVersion.removeListener(
+        _handleCatalogSettingsRestored,
+      ),
+    );
     final hasStore = getIt.isRegistered<SettingStore>();
     return PluginCatalogState(
       customUrls: hasStore
@@ -127,39 +151,50 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
     return true;
   }
 
-  Future<bool> addCustomSource(String raw, {required String locale}) async {
+  Future<PluginSourceAddResult> addCustomSource(
+    String raw, {
+    required String locale,
+  }) async {
     final normalized = PluginBackup.normalizeCatalogUrl(raw);
-    if (normalized == null) return false;
+    if (normalized == null) return PluginSourceAddResult.invalid;
     final officialNorms = {
       for (final u in Urls.officialPluginCatalogUrls)
         ?PluginBackup.normalizeCatalogUrl(u),
     };
-    if (officialNorms.contains(normalized)) return false;
+    if (officialNorms.contains(normalized)) {
+      return PluginSourceAddResult.official;
+    }
     final result = await _serializeMutation(() async {
-      if (!ref.mounted) return (ok: false, changed: false);
+      if (!ref.mounted) {
+        return (status: PluginSourceAddResult.cancelled, changed: false);
+      }
       final hasStore = getIt.isRegistered<SettingStore>();
       final current = hasStore
           ? PluginBackup.normalizeCatalogUrls(
               Stores.setting.pluginCustomCatalogUrls.fetch(),
             )
           : state.customUrls;
-      if (current.contains(normalized)) return (ok: true, changed: false);
+      if (current.contains(normalized)) {
+        return (status: PluginSourceAddResult.duplicate, changed: false);
+      }
       if (current.length >= PluginCatalog.maxCustomSources) {
-        return (ok: false, changed: false);
+        return (status: PluginSourceAddResult.limitReached, changed: false);
       }
       final next = PluginBackup.normalizeCatalogUrls([...current, normalized]);
       if (hasStore) {
         await Stores.setting.pluginCustomCatalogUrls.set(next);
         PluginBackup.touchUpdatedAt();
       }
-      if (!ref.mounted) return (ok: true, changed: false);
+      if (!ref.mounted) {
+        return (status: PluginSourceAddResult.added, changed: false);
+      }
       state = state.copyWith(customUrls: next);
-      return (ok: true, changed: true);
+      return (status: PluginSourceAddResult.added, changed: true);
     });
     if (result.changed && ref.mounted) {
       await refresh(force: true, locale: locale);
     }
-    return result.ok;
+    return result.status;
   }
 
   Future<void> removeCustomSource(String url, {required String locale}) async {
@@ -206,16 +241,17 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
   }
 
   /// Triggers a catalog check only when [checkInterval] has elapsed since the
-  /// last successful official check (or before the first official fetch in this
-  /// session) and no request is currently in flight.
+  /// last successful official check for [locale] (or before the first official
+  /// fetch in this session) and no request is currently in flight.
   Future<void> checkIfDue({String locale = 'en'}) async {
+    _lastLocale = locale;
     if (state.loading) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final lastMs = getIt.isRegistered<SettingStore>()
         ? Stores.setting.pluginCatalogLastCheckedAtMs.fetch()
         : state.lastCheckedAtMs;
     if (lastMs > 0 &&
-        _hasOfficialFetch &&
+        _lastOfficialLocale == locale &&
         nowMs - lastMs < checkInterval.inMilliseconds) {
       return;
     }
@@ -226,6 +262,7 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
   /// sources, recomputes [PluginCatalogState.updates], and runs opt-in
   /// first-party auto-updates when enabled.
   Future<void> refresh({bool force = false, String locale = 'en'}) async {
+    _lastLocale = locale;
     if (state.loading && !force) return;
     final seq = ++_reqSeq;
     _refreshInFlight = true;
@@ -267,10 +304,12 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
           Urls.officialPluginCatalogUrls.isEmpty ||
           res.sourceErrors.containsKey(Urls.officialPluginCatalogUrls.first);
       if (!officialFailed) {
-        _hasOfficialFetch = true;
+        _lastOfficialLocale = locale;
         if (hasStore) {
           Stores.setting.pluginCatalogLastCheckedAtMs.put(checkedAtMs);
         }
+      } else {
+        _lastOfficialLocale = null;
       }
       final latestInstalled =
           ref.read(pluginsProvider).asData?.value.plugins ?? installed;

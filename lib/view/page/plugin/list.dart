@@ -245,12 +245,30 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                                     );
                                     return;
                                   }
-                                  final ok = await notifier.addCustomSource(
+                                  final result = await notifier.addCustomSource(
                                     normalized,
                                     locale: locale,
                                   );
-                                  if (!ok) {
-                                    Toast.info(l10n.pluginOfficial);
+                                  if (!ctx.mounted) return;
+                                  switch (result) {
+                                    case PluginSourceAddResult.official:
+                                      Toast.info(
+                                        l10n.pluginSourceAlreadyOfficial,
+                                      );
+                                    case PluginSourceAddResult.limitReached:
+                                      Toast.info(
+                                        l10n.pluginSourceLimitReached(
+                                          PluginCatalog.maxCustomSources,
+                                        ),
+                                      );
+                                    case PluginSourceAddResult.invalid:
+                                      Toast.error(
+                                        '${libL10n.fail}: ${raw.trim()}',
+                                      );
+                                    case PluginSourceAddResult.added:
+                                    case PluginSourceAddResult.duplicate:
+                                    case PluginSourceAddResult.cancelled:
+                                      break;
                                   }
                                 },
                         ),

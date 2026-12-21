@@ -254,7 +254,7 @@ final class _Semver implements Comparable<_Semver> {
   static final _digits = RegExp(r'^[0-9]+$');
 
   final List<int> core;
-  final List<String> prerelease;
+  final List<({int? number, String raw})> prerelease;
 
   const _Semver(this.core, this.prerelease);
 
@@ -273,12 +273,30 @@ final class _Semver implements Comparable<_Semver> {
     if (parts.isEmpty || parts.length > 3) return null;
     final nums = <int>[0, 0, 0];
     for (var i = 0; i < parts.length; i++) {
-      if (!_digits.hasMatch(parts[i])) return null;
-      nums[i] = int.parse(parts[i]);
+      final parsed = _parseNumericPart(parts[i]);
+      if (parsed == null) return null;
+      nums[i] = parsed;
     }
-    final pre = preStr.isEmpty ? const <String>[] : preStr.split('.');
-    if (pre.any((p) => p.isEmpty)) return null;
+    final rawPre = preStr.isEmpty ? const <String>[] : preStr.split('.');
+    final pre = <({int? number, String raw})>[];
+    for (final p in rawPre) {
+      if (p.isEmpty) return null;
+      if (_digits.hasMatch(p)) {
+        final parsed = _parseNumericPart(p);
+        if (parsed == null) return null;
+        pre.add((number: parsed, raw: p));
+      } else {
+        pre.add((number: null, raw: p));
+      }
+    }
     return _Semver(nums, pre);
+  }
+
+  static int? _parseNumericPart(String raw) {
+    if (!_digits.hasMatch(raw)) return null;
+    // SemVer 2.0.0 forbids leading zeros in numeric identifiers.
+    if (raw.length > 1 && raw.startsWith('0')) return null;
+    return int.tryParse(raw);
   }
 
   @override
@@ -295,12 +313,14 @@ final class _Semver implements Comparable<_Semver> {
     for (var i = 0; i < len; i++) {
       final a = prerelease[i];
       final b = other.prerelease[i];
-      if (a == b) continue;
-      final aNum = _digits.hasMatch(a);
-      final bNum = _digits.hasMatch(b);
-      if (aNum && bNum) return int.parse(a).compareTo(int.parse(b));
-      if (aNum != bNum) return aNum ? -1 : 1; // numeric < non-numeric
-      return a.compareTo(b);
+      if (a.raw == b.raw) continue;
+      final aNum = a.number;
+      final bNum = b.number;
+      if (aNum != null && bNum != null) return aNum.compareTo(bNum);
+      if ((aNum != null) != (bNum != null)) {
+        return aNum != null ? -1 : 1; // numeric < non-numeric
+      }
+      return a.raw.compareTo(b.raw);
     }
     return prerelease.length.compareTo(other.prerelease.length);
   }

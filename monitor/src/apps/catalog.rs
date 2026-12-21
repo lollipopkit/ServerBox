@@ -329,6 +329,20 @@ impl DeskCatalog {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        bundled: BTreeMap<String, Arc<Offered>>,
+        store: BTreeMap<String, Arc<Offered>>,
+    ) -> Self {
+        Self {
+            cache: PathBuf::new(),
+            bundled,
+            store: RwLock::new(store),
+            write_lock: std::sync::Mutex::new(()),
+            cache_dirty: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
     pub fn get(&self, id: &str) -> Option<Arc<Offered>> {
         newer(self.store.read_locked().get(id), self.bundled.get(id))
     }
@@ -665,6 +679,14 @@ fn write_cache_entry(cache: &Path, id: &str, o: &Offered) -> std::io::Result<()>
     Ok(())
 }
 
+fn remove_if_present(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 fn write_cache_delta(
     cache: &Path,
     entries: &BTreeMap<String, Arc<Offered>>,
@@ -678,8 +700,8 @@ fn write_cache_delta(
         }
     }
     for id in removed {
-        let _ = std::fs::remove_file(cache.join(format!("{id}.fsba")));
-        let _ = std::fs::remove_file(cache.join(format!("{id}{SOURCE_SUFFIX}")));
+        remove_if_present(&cache.join(format!("{id}.fsba")))?;
+        remove_if_present(&cache.join(format!("{id}{SOURCE_SUFFIX}")))?;
     }
     Ok(())
 }
@@ -695,7 +717,7 @@ fn write_cache(cache: &Path, entries: &BTreeMap<String, Arc<Offered>>) -> std::i
         let name = entry.file_name().to_string_lossy().into_owned();
         let id = name.strip_suffix(".fsba").or_else(|| name.strip_suffix(SOURCE_SUFFIX)).unwrap_or(&name);
         if !entries.contains_key(id) {
-            let _ = std::fs::remove_file(entry.path());
+            remove_if_present(&entry.path())?;
         }
     }
     Ok(())
@@ -938,9 +960,26 @@ mod tests {
         dirty_desk.apply_repo_if(&r1, &Ok(vec![("desk/serverbox.cleanup.fsba".into(), cleanup_bytes.clone())]), &priority, || true);
         assert!(dirty_desk.cache_dirty.load(std::sync::atomic::Ordering::Acquire));
         std::fs::remove_file(&blocked_cache).unwrap();
-        dirty_desk.apply_repo_if(&r1, &Ok(vec![("desk/serverbox.cleanup.fsba".into(), cleanup_bytes)]), &priority, || true);
+        dirty_desk.apply_repo_if(&r1, &Ok(vec![("desk/serverbox.cleanup.fsba".into(), cleanup_bytes.clone())]), &priority, || true);
         assert!(!dirty_desk.cache_dirty.load(std::sync::atomic::Ordering::Acquire));
         assert!(blocked_cache.join("serverbox.cleanup.fsba").exists());
+
+        // Failed removal in `write_cache_delta` keeps `cache_dirty` set until retried cleanly.
+        let delta_cache = tmp.path().join("delta-remove-fail");
+        let delta_desk = DeskCatalog::new(delta_cache.clone());
+        delta_desk.apply_repo_if(&r1, &Ok(vec![("desk/serverbox.cleanup.fsba".into(), cleanup_bytes)]), &priority, || true);
+        let cleanup_file = delta_cache.join("serverbox.cleanup.fsba");
+        std::fs::remove_file(&cleanup_file).unwrap();
+        std::fs::create_dir(&cleanup_file).unwrap();
+        delta_desk.prune_repos(&BTreeSet::new());
+        assert!(delta_desk.cache_dirty.load(std::sync::atomic::Ordering::Acquire));
+        // Still blocked in `write_cache` cleanup loop.
+        delta_desk.prune_repos(&BTreeSet::new());
+        assert!(delta_desk.cache_dirty.load(std::sync::atomic::Ordering::Acquire));
+        std::fs::remove_dir(&cleanup_file).unwrap();
+        delta_desk.prune_repos(&BTreeSet::new());
+        assert!(!delta_desk.cache_dirty.load(std::sync::atomic::Ordering::Acquire));
+        assert!(!cleanup_file.exists());
     }
 
     #[test]

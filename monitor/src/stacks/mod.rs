@@ -592,8 +592,8 @@ pub async fn start_proxy(state: &Arc<AppState>, row: &StackRow) {
 pub async fn resume(state: &Arc<AppState>) {
     let st = state.clone();
     tokio::spawn(async move {
-        if let Ok(sources) = crate::api::apps::load_extra_catalog_sources(&st.db).await {
-            st.stacks.catalog.set_extra_plugin_catalog_urls(sources.into_iter().map(|s| s.url).collect());
+        if let Err(e) = crate::api::apps::reconcile_extra_catalog_sources(&st).await {
+            tracing::warn!("plugin catalog sources: {e}");
         }
         // What the agent ships first, then the store's later versions.
         crate::api::apps::keep_first_party(&st).await;

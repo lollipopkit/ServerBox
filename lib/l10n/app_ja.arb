@@ -2087,5 +2087,7 @@
   "pluginSources": "ソース",
   "pluginOfficial": "公式",
   "pluginAutoUpdate": "自動更新",
-  "pluginAddSource": "ソースを追加"
+  "pluginAddSource": "ソースを追加",
+  "pluginSourceAlreadyOfficial": "この URL はすでに公式カタログです",
+  "pluginSourceLimitReached": "カスタムソースの上限（{count}）に達しました"
 }

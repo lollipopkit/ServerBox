@@ -7415,4 +7415,12 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get pluginAddSource => 'Kaynak ekle';
+
+  @override
+  String get pluginSourceAlreadyOfficial => 'Bu URL zaten resmi katalog';
+
+  @override
+  String pluginSourceLimitReached(int count) {
+    return 'En fazla $count özel kaynak sınırına ulaşıldı';
+  }
 }

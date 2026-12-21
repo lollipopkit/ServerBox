@@ -2087,5 +2087,7 @@
   "pluginSources": "Sumber",
   "pluginOfficial": "Resmi",
   "pluginAutoUpdate": "Pembaruan otomatis",
-  "pluginAddSource": "Tambah sumber"
+  "pluginAddSource": "Tambah sumber",
+  "pluginSourceAlreadyOfficial": "URL ini sudah menjadi katalog resmi",
+  "pluginSourceLimitReached": "Batas maksimum {count} sumber kustom tercapai"
 }
