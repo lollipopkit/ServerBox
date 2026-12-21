@@ -140,7 +140,7 @@ GtkWidget* MakeRow(FlValue* line) {
 void Update(FlValue* payload) {
   if (g_indicator == nullptr) {
     // Deprecated in newer libayatana-appindicator, which builds with
-    // -Werror; the call is what Ubuntu 22.04's has, which the legacy build
+    // -Werror; the call is what Ubuntu 22.04's has, which the release build
     // links against, so it stays and the warning is silenced here.
     G_GNUC_BEGIN_IGNORE_DEPRECATIONS
     const gchar* flatpak_id = g_getenv("FLATPAK_ID");
