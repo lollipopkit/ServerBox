@@ -153,21 +153,18 @@ void main() {
         expect(tester.takeException(), isNull);
       }
 
-      // On wide desktop (last iteration: 1120x900 en), the frameless identity
-      // header is centered above the stacked action list (Check update ->
-      // Sponsor -> Feedback -> License).
+      // On wide desktop (last iteration: 1120x900 en), the editorial hero lays
+      // out horizontally (ServerBox left of Check for updates) above a 3-column
+      // action strip (Sponsor | Feedback | License).
+      final titleRect = tester.getRect(find.text(BuildData.name));
       final checkRect = tester.getRect(find.text(libL10n.checkUpdate));
       final sponsorRect = tester.getRect(find.text(l.sponsor));
       final feedbackRect = tester.getRect(find.text(libL10n.feedback));
       final licenseRect = tester.getRect(find.text(libL10n.license));
+      expect(checkRect.left, greaterThan(titleRect.right));
+      expect(feedbackRect.left, greaterThan(sponsorRect.right));
+      expect(licenseRect.left, greaterThan(feedbackRect.right));
       expect(sponsorRect.top, greaterThan(checkRect.bottom));
-      expect(feedbackRect.top, greaterThan(sponsorRect.bottom));
-      expect(licenseRect.top, greaterThan(feedbackRect.bottom));
-
-      final cardCenterDx = tester.getCenter(find.byType(CardX).first).dx;
-      final titleRect = tester.getRect(find.text(BuildData.name));
-      final versionRect = tester.getRect(find.text('v${BuildData.build}'));
-      expect(((titleRect.left + versionRect.right) / 2 - cardCenterDx).abs(), lessThan(20));
 
       // Both acknowledgement sections remain bounded without nested scrolling.
       expect(
@@ -209,26 +206,75 @@ void main() {
     expect(copiedText, '${BuildData.name} v${BuildData.build}');
   });
 
-  testWidgets('about page check update row triggers manual check and reflects checking state', (
-    tester,
-  ) async {
-    var checks = 0;
-    await pumpAbout(
-      tester,
-      size: const Size(390, 844),
-      onCheckUpdate: () => checks++,
-    );
+  testWidgets(
+    'about page hero CTA hides status caption until interacted and reflects checking/update states',
+    (tester) async {
+      var checks = 0;
+      // Simulate a prior background auto-check having already populated newestBuild.
+      AppUpdateIface.newestBuild.value = BuildData.build;
+      await pumpAbout(
+        tester,
+        size: const Size(390, 844),
+        onCheckUpdate: () => checks++,
+      );
 
-    expect(find.text(libL10n.checkUpdate), findsOneWidget);
-    await tester.tap(find.text(app_locale.l10n.checkNow));
-    await tester.pump();
-    expect(checks, 1);
+      expect(find.text(libL10n.checkUpdate), findsOneWidget);
+      expect(
+        find.text(libL10n.versionUpdated(BuildData.build)),
+        findsNothing,
+      );
 
-    AppUpdateIface.setCheckingForTest(true);
-    await tester.pump();
-    expect(find.text(app_locale.l10n.checkingUpdate), findsOneWidget);
-    expect(find.byType(SizedLoading), findsOneWidget);
-  });
+      await tester.tap(find.text(libL10n.checkUpdate));
+      await tester.pump();
+      expect(checks, 1);
+      expect(
+        find.text(libL10n.versionUpdated(BuildData.build)),
+        findsOneWidget,
+      );
+
+      AppUpdateIface.setCheckingForTest(true);
+      await tester.pump();
+      expect(find.text(app_locale.l10n.checkingUpdate), findsOneWidget);
+      expect(find.byType(SizedLoading), findsOneWidget);
+
+      // Tapping while checking is disabled.
+      await tester.tap(find.text(app_locale.l10n.checkingUpdate));
+      await tester.pump();
+      expect(checks, 1);
+
+      AppUpdateIface.setCheckingForTest(false);
+      AppUpdateIface.newestBuild.value = BuildData.build + 7;
+      await tester.pump();
+      expect(
+        find.text('${libL10n.update} v${BuildData.build + 7}'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(libL10n.versionHasUpdate(BuildData.build + 7)),
+        findsOneWidget,
+      );
+
+      // Tapping CTA while an update is available triggers manual update flow.
+      await tester.tap(find.text('${libL10n.update} v${BuildData.build + 7}'));
+      await tester.pump();
+      expect(checks, 2);
+
+      // On narrow 390w viewport, hero stacks vertically.
+      final titleRect = tester.getRect(find.text(BuildData.name));
+      final ctaRect = tester.getRect(
+        find.text('${libL10n.update} v${BuildData.build + 7}'),
+      );
+      expect(ctaRect.top, greaterThan(titleRect.bottom));
+
+      AppUpdateIface.newestBuild.value = BuildData.build;
+      await tester.pump();
+      expect(find.text(libL10n.checkUpdate), findsOneWidget);
+      expect(
+        find.text(libL10n.versionUpdated(BuildData.build)),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('about page action rows open sponsor, feedback, and license page', (
     tester,
@@ -278,10 +324,18 @@ void main() {
   testWidgets('renders cleanly under RTL locale', (tester) async {
     await pumpAbout(
       tester,
-      size: const Size(390, 844),
+      size: const Size(1120, 900),
       locale: const Locale('fa'),
     );
     expect(tester.takeException(), isNull);
+    final titleRect = tester.getRect(find.text(BuildData.name));
+    final checkRect = tester.getRect(find.text(libL10n.checkUpdate));
+    expect(titleRect.left, greaterThan(checkRect.right));
+    final sponsorRect = tester.getRect(find.text(app_locale.l10n.sponsor));
+    final feedbackRect = tester.getRect(find.text(libL10n.feedback));
+    final licenseRect = tester.getRect(find.text(libL10n.license));
+    expect(sponsorRect.left, greaterThan(feedbackRect.right));
+    expect(feedbackRect.left, greaterThan(licenseRect.right));
     final xRect = tester.getRect(find.text('X'));
     final discordRect = tester.getRect(find.text('Discord'));
     final telegramRect = tester.getRect(find.text('Telegram'));

@@ -141,6 +141,14 @@ final class _AppAboutPageState extends State<AppAboutPage>
   late bool _xClicked = getIt.isRegistered<HistoryStore>()
       ? Stores.history.aboutXClicked.fetch()
       : false;
+  bool _updateInteracted = false;
+
+  void _triggerUpdateCheck() {
+    if (!_updateInteracted) {
+      setState(() => _updateInteracted = true);
+    }
+    CheckUpdateTile.triggerCheck(context, onCheck: widget.onCheckUpdate);
+  }
 
   static List<GhId> _sampleIds(List<GhId> source) {
     if (source.length <= _kAckSampleCount) return source;
@@ -224,8 +232,7 @@ final class _AppAboutPageState extends State<AppAboutPage>
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     spacing: kSettingsGridSpacing,
                     children: [
-                      _buildIdentityHeader(context),
-                      _buildActionsCard(context),
+                      _buildHeroCard(context),
                       _buildCommunityCard(context),
                       if (twoCols)
                         Row(
@@ -258,94 +265,293 @@ final class _AppAboutPageState extends State<AppAboutPage>
     );
   }
 
-  Widget _buildIdentityHeader(BuildContext context) {
+  Widget _buildHeroCard(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final textScale = (MediaQuery.textScalerOf(context).scale(14.0) / 14.0)
+        .clamp(1.0, 2.5);
+
+    return CardX(
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(15),
-            child: SizedBox(width: 56, height: 56, child: UIs.appIcon),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            alignment: WrapAlignment.center,
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              const Text(
-                BuildData.name,
-                style: TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.25,
+          LayoutBuilder(
+            builder: (context, cons) {
+              final wide = cons.maxWidth / textScale >= 480;
+              final appIcon = ClipRRect(
+                borderRadius: BorderRadius.circular(13),
+                child: SizedBox(width: 50, height: 50, child: UIs.appIcon),
+              );
+              final nameLine = Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: wide ? WrapAlignment.start : WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  const Text(
+                    BuildData.name,
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.25,
+                    ),
+                  ),
+                  _buildVersionPill(scheme),
+                ],
+              );
+              final madeBy = _buildMadeByLine(
+                scheme,
+                textAlign: wide ? TextAlign.start : TextAlign.center,
+              );
+
+              if (wide) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 18,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    spacing: 16,
+                    children: [
+                      appIcon,
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 4,
+                          children: [nameLine, madeBy],
+                        ),
+                      ),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: cons.maxWidth * 0.42,
+                        ),
+                        child: _buildHeroUpdateCta(context, alignEnd: true),
+                      ),
+                    ],
+                  ),
+                );
+              }
+
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(18, 20, 18, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  spacing: 12,
+                  children: [
+                    appIcon,
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      spacing: 4,
+                      children: [nameLine, madeBy],
+                    ),
+                    _buildHeroUpdateCta(context, alignEnd: false),
+                  ],
                 ),
-              ),
-              _buildVersionPill(scheme),
-            ],
+              );
+            },
           ),
-          const SizedBox(height: 5),
-          _buildMadeByLine(scheme),
+          Divider(
+            height: Hairline.thickness,
+            thickness: Hairline.thickness,
+            color: Hairline.color(context),
+          ),
+          _buildHeroActionsStrip(
+            context,
+            scheme,
+            isDark: isDark,
+            textScale: textScale,
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildActionsCard(BuildContext context) {
+  Widget _buildHeroUpdateCta(BuildContext context, {required bool alignEnd}) {
     final scheme = Theme.of(context).colorScheme;
-    final isRtl = Directionality.of(context) == TextDirection.rtl;
-    final divider = Divider(
-      height: Hairline.thickness,
-      thickness: Hairline.thickness,
-      color: Hairline.color(context),
-    );
-    return SettingsGroupView.applyRowTheme(
-      child: CardX(
-        child: Column(
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return ListenableBuilder(
+      listenable: CheckUpdateTile.listenable,
+      builder: (context, _) {
+        final checking = AppUpdateIface.checking.value;
+        final newest = AppUpdateIface.newestBuild.value;
+        final hasUpdate = !checking && newest != null && newest > BuildData.build;
+
+        final String label;
+        if (checking) {
+          label = l10n.checkingUpdate;
+        } else if (hasUpdate) {
+          label = '${libL10n.update} v$newest';
+        } else {
+          label = libL10n.checkUpdate;
+        }
+
+        final fg = hasUpdate ? scheme.onPrimary : scheme.primary;
+        final bg = hasUpdate
+            ? scheme.primary
+            : scheme.primary.withValues(alpha: isDark ? 0.14 : 0.10);
+        final labelStyle = TextStyle(
+          fontSize: 13,
+          fontWeight: hasUpdate ? FontWeight.w600 : FontWeight.w500,
+          color: fg,
+        );
+
+        final Widget buttonContent = checking
+            ? Semantics(
+                button: true,
+                enabled: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 9,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 6,
+                    children: [
+                      const SizedLoading(
+                        15,
+                        padding: 0,
+                        builder: SizedLoading.circularBuilder,
+                      ),
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: labelStyle,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            : Btn.row(
+                onTap: _triggerUpdateCheck,
+                icon: Icon(Icons.update, size: 16, color: fg),
+                text: label,
+                textStyle: labelStyle,
+                gap: 6,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 13,
+                  vertical: 9,
+                ),
+                mainAxisSize: MainAxisSize.min,
+                borderRadius: BorderRadius.circular(10),
+              );
+
+        final theme = Theme.of(context);
+        final button = Material(
+          color: bg,
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: hasUpdate
+              ? Theme(
+                  data: theme.copyWith(
+                    splashColor: scheme.onPrimary.withValues(alpha: 0.16),
+                    highlightColor: scheme.onPrimary.withValues(alpha: 0.10),
+                    hoverColor: scheme.onPrimary.withValues(alpha: 0.08),
+                  ),
+                  child: buttonContent,
+                )
+              : buttonContent,
+        );
+
+        if (!_updateInteracted || checking || newest == null) return button;
+
+        final statusText = hasUpdate
+            ? libL10n.versionHasUpdate(newest)
+            : libL10n.versionUpdated(BuildData.build);
+        return Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: alignEnd
+              ? CrossAxisAlignment.end
+              : CrossAxisAlignment.center,
+          spacing: 4,
           children: [
-            CheckUpdateTile(onCheck: widget.onCheckUpdate),
-            divider,
-            ListTile(
-              leading: Icon(MingCute.heart_fill, color: scheme.primary),
-              title: Text(l10n.sponsor),
-              trailing: Icon(
-                Icons.open_in_new_rounded,
-                size: 16,
-                color: UIs.textGrey.color,
+            button,
+            Text(
+              statusText,
+              textAlign: alignEnd ? TextAlign.end : TextAlign.center,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: hasUpdate ? FontWeight.w500 : FontWeight.w400,
+                color: hasUpdate ? scheme.primary : UIs.textGrey.color,
               ),
-              onTap: () => _launch(_sponsorUrl),
-            ),
-            divider,
-            ListTile(
-              leading: const Icon(Icons.chat_bubble_outline_rounded),
-              title: Text(libL10n.feedback),
-              trailing: Icon(
-                Icons.open_in_new_rounded,
-                size: 16,
-                color: UIs.textGrey.color,
-              ),
-              onTap: () => _launch(Urls.appHelp),
-            ),
-            divider,
-            ListTile(
-              leading: const Icon(Icons.description_outlined),
-              title: Text(libL10n.license),
-              trailing: Icon(
-                isRtl
-                    ? Icons.chevron_left_rounded
-                    : Icons.chevron_right_rounded,
-                size: 18,
-                color: UIs.textGrey.color,
-              ),
-              onTap: _openLicenses,
             ),
           ],
+        );
+      },
+    );
+  }
+
+  Widget _buildHeroActionsStrip(
+    BuildContext context,
+    ColorScheme scheme, {
+    required bool isDark,
+    required double textScale,
+  }) {
+    final baseStyle = TextStyle(
+      fontSize: 13,
+      fontWeight: FontWeight.w500,
+      color: scheme.onSurface,
+    );
+    final items = <Widget>[
+      Btn.row(
+        onTap: () => _launch(_sponsorUrl),
+        icon: Icon(MingCute.heart_fill, size: 15, color: scheme.primary),
+        text: l10n.sponsor,
+        textStyle: baseStyle.copyWith(color: scheme.primary),
+        gap: 6,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 11),
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.max,
+        borderRadius: BorderRadius.zero,
+      ),
+      Btn.row(
+        onTap: () => _launch(Urls.appHelp),
+        icon: Icon(
+          Icons.chat_bubble_outline_rounded,
+          size: 15,
+          color: scheme.onSurfaceVariant,
         ),
+        text: libL10n.feedback,
+        textStyle: baseStyle,
+        gap: 6,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 11),
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.max,
+        borderRadius: BorderRadius.zero,
+      ),
+      Btn.row(
+        onTap: _openLicenses,
+        icon: Icon(
+          Icons.description_outlined,
+          size: 15,
+          color: scheme.onSurfaceVariant,
+        ),
+        text: libL10n.license,
+        textStyle: baseStyle,
+        gap: 6,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 11),
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.max,
+        borderRadius: BorderRadius.zero,
+      ),
+    ];
+
+    return Material(
+      color: scheme.surfaceContainerHigh.withValues(alpha: isDark ? 0.45 : 0.55),
+      child: _buildSegmentedStrip(
+        context,
+        items,
+        textScale: textScale,
+        stackThreshold: 340,
       ),
     );
   }
@@ -355,22 +561,6 @@ final class _AppAboutPageState extends State<AppAboutPage>
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final textScale = (MediaQuery.textScalerOf(context).scale(14.0) / 14.0)
         .clamp(1.0, 2.5);
-    return CardX(
-      child: _buildCommunityBar(
-        context,
-        scheme,
-        isDark: isDark,
-        textScale: textScale,
-      ),
-    );
-  }
-
-  Widget _buildCommunityBar(
-    BuildContext context,
-    ColorScheme scheme, {
-    required bool isDark,
-    required double textScale,
-  }) {
     final labelStyle = TextStyle(
       fontSize: 12.5,
       fontWeight: FontWeight.w500,
@@ -406,22 +596,37 @@ final class _AppAboutPageState extends State<AppAboutPage>
       return button(link.url == Urls.myX && !_xClicked);
     }
 
+    return CardX(
+      child: _buildSegmentedStrip(
+        context,
+        [for (final link in _communityLinks) buildButton(link)],
+        textScale: textScale,
+      ),
+    );
+  }
+
+  Widget _buildSegmentedStrip(
+    BuildContext context,
+    List<Widget> items, {
+    required double textScale,
+    double stackThreshold = 300,
+  }) {
     return LayoutBuilder(
       builder: (context, cons) {
-        final stacked = cons.maxWidth / textScale < 300;
+        final stacked = cons.maxWidth / textScale < stackThreshold;
         if (stacked) {
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (var i = 0; i < _communityLinks.length; i++) ...[
+              for (var i = 0; i < items.length; i++) ...[
                 if (i > 0)
                   Divider(
                     height: Hairline.thickness,
                     thickness: Hairline.thickness,
                     color: Hairline.color(context),
                   ),
-                buildButton(_communityLinks[i]),
+                items[i],
               ],
             ],
           );
@@ -431,7 +636,7 @@ final class _AppAboutPageState extends State<AppAboutPage>
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (var i = 0; i < _communityLinks.length; i++) ...[
+              for (var i = 0; i < items.length; i++) ...[
                 if (i > 0)
                   VerticalDivider(
                     width: Hairline.thickness,
@@ -440,7 +645,7 @@ final class _AppAboutPageState extends State<AppAboutPage>
                     endIndent: 10,
                     color: Hairline.color(context),
                   ),
-                Expanded(child: buildButton(_communityLinks[i])),
+                Expanded(child: items[i]),
               ],
             ],
           ),
@@ -490,7 +695,10 @@ final class _AppAboutPageState extends State<AppAboutPage>
     );
   }
 
-  Widget _buildMadeByLine(ColorScheme scheme) {
+  Widget _buildMadeByLine(
+    ColorScheme scheme, {
+    TextAlign textAlign = TextAlign.center,
+  }) {
     const token = '\u0000';
     final parts = l10n.madeWithLove(token).split(token);
     final baseStyle = TextStyle(
@@ -518,7 +726,7 @@ final class _AppAboutPageState extends State<AppAboutPage>
           ],
         ],
       ),
-      textAlign: TextAlign.center,
+      textAlign: textAlign,
     );
   }
 

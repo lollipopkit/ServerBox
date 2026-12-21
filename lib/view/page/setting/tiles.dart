@@ -260,16 +260,14 @@ final class _AppIconTileState extends State<AppIconTile> {
 final class CheckUpdateTile extends StatelessWidget {
   const CheckUpdateTile({super.key, this.onCheck});
 
-  static final _listenable = Listenable.merge([
+  /// Combined listenable for update availability and in-flight check state.
+  static final Listenable listenable = Listenable.merge([
     AppUpdateIface.newestBuild,
     AppUpdateIface.checking,
   ]);
 
-  /// Optional override for the update check callback (defaults to
-  /// [AppUpdateIface.doUpdate] with `manual: true`).
-  final VoidCallback? onCheck;
-
-  void _trigger(BuildContext context) {
+  /// Triggers a throttled manual update check (or [onCheck] override).
+  static void triggerCheck(BuildContext context, {VoidCallback? onCheck}) {
     if (AppUpdateIface.checking.value) return;
     if (onCheck case final fn?) {
       fn();
@@ -290,14 +288,17 @@ final class CheckUpdateTile extends StatelessWidget {
     );
   }
 
+  /// Optional override for the update check callback (defaults to
+  /// [AppUpdateIface.doUpdate] with `manual: true`).
+  final VoidCallback? onCheck;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final textScale = (MediaQuery.textScalerOf(context).scale(14.0) / 14.0)
         .clamp(1.0, 2.5);
     return ListenableBuilder(
-      listenable: _listenable,
+      listenable: listenable,
       builder: (context, _) {
         final checking = AppUpdateIface.checking.value;
         final newest = AppUpdateIface.newestBuild.value;
@@ -326,32 +327,26 @@ final class CheckUpdateTile extends StatelessWidget {
               builder: SizedLoading.circularBuilder,
             );
           }
-          final pill = DecoratedBox(
-            decoration: BoxDecoration(
-              color: hasUpdate
-                  ? scheme.primary
-                  : scheme.primary.withValues(alpha: isDark ? 0.14 : 0.10),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-              child: Text(
-                hasUpdate ? libL10n.update : l10n.checkNow,
-                maxLines: 1,
-                softWrap: false,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: hasUpdate ? FontWeight.w600 : FontWeight.w500,
-                  color: hasUpdate ? scheme.onPrimary : scheme.primary,
-                ),
+          final label = Padding(
+            padding: maxWidth == null
+                ? const EdgeInsets.symmetric(vertical: 2)
+                : const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            child: Text(
+              hasUpdate ? libL10n.update : l10n.checkNow,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: hasUpdate ? FontWeight.w600 : FontWeight.w500,
+                color: scheme.primary,
               ),
             ),
           );
-          if (maxWidth == null) return pill;
+          if (maxWidth == null) return label;
           return ConstrainedBox(
             constraints: BoxConstraints(maxWidth: maxWidth),
-            child: pill,
+            child: label,
           );
         }
 
@@ -378,7 +373,9 @@ final class CheckUpdateTile extends StatelessWidget {
               trailing: compact
                   ? null
                   : buildStatusControl(maxWidth: cons.maxWidth * 0.4),
-              onTap: checking ? null : () => _trigger(context),
+              onTap: checking
+                  ? null
+                  : () => triggerCheck(context, onCheck: onCheck),
             );
           },
         );
