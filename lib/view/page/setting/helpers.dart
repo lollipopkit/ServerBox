@@ -23,23 +23,57 @@ final _hostRefreshProvider = NotifierProvider.autoDispose
 
 /// Bounded single-line value text for [ListTile.trailing] in settings rows,
 /// preventing long filenames or user-entered values from consuming the tile width.
+///
+/// When [suffix] is set (for example, a failure indicator), [text] truncates
+/// first so [suffix] stays visible within the available width.
 Widget settingTrailingText(
   String text, {
+  String? suffix,
   TextStyle? style,
   double maxWidth = 180,
 }) => LayoutBuilder(
   builder: (_, cons) {
+    final suffixText = suffix;
+    final capRatio = suffixText == null ? 0.4 : 0.5;
     final cap = cons.maxWidth.isFinite
-        ? math.min(maxWidth, cons.maxWidth * 0.4)
+        ? math.min(maxWidth, cons.maxWidth * capRatio)
         : maxWidth;
+    final textStyle = style ?? UIs.text15;
+    final child = suffixText == null
+        ? Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textStyle,
+          )
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textStyle,
+                ),
+              ),
+              ConstrainedBox(
+                // Cap the suffix so the leading label keeps at least 25% of
+                // the slot even on very narrow widths or large text scales.
+                constraints: BoxConstraints(maxWidth: cap * 0.75),
+                child: Text(
+                  suffixText,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: textStyle,
+                ),
+              ),
+            ],
+          );
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: cap),
-      child: Text(
-        text,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: style ?? UIs.text15,
-      ),
+      child: child,
     );
   },
 );

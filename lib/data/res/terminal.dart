@@ -3,9 +3,11 @@ import 'dart:io';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/theme.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:server_box/data/model/terminal/palette.dart';
 import 'package:server_box/data/model/terminal/theme_mode.dart';
 import 'package:server_box/data/res/terminal_palettes.dart';
+import 'package:server_box/data/store/picked_files.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:xterm_plus/ui.dart';
 
@@ -332,6 +334,172 @@ abstract final class TerminalFont {
   /// the startup load, after the user chose another file or cleared it —
   /// does not report on a font that is no longer the chosen one.
   static int _loads = 0;
+
+  static int _partSeq = 0;
+
+  /// Whether [a] and [b] refer to the same file on disk (handling
+  /// case-insensitive filesystems such as APFS and symlinks).
+  static Future<bool> isSameFile(String a, String b) async {
+    if (a.isEmpty || b.isEmpty) return false;
+    try {
+      return await FileSystemEntity.identical(a, b);
+    } on FileSystemException {
+      return false;
+    } on ArgumentError {
+      return false;
+    }
+  }
+
+  /// Whether [path] sits directly inside the managed font directory ([dir], or
+  /// [Paths.font] by default).
+  ///
+  /// Rejects relative paths, `..` traversal segments, and symlink escapes when
+  /// the paths exist on disk.
+  static bool isManaged(String path, {String? dir}) {
+    if (path.isEmpty || !p.isAbsolute(path)) return false;
+    if (p.split(path).contains('..')) return false;
+    final targetDir = dir ?? Paths.font;
+    final parentPath = p.dirname(path);
+    final normalizedDir = p.normalize(p.absolute(targetDir));
+    if (!p.equals(p.normalize(p.absolute(parentPath)), normalizedDir)) {
+      // Allow alias differences such as /var vs /private/var when both exist.
+      try {
+        final resolvedParent = Directory(parentPath).resolveSymbolicLinksSync();
+        final resolvedTarget = Directory(targetDir).resolveSymbolicLinksSync();
+        return p.equals(resolvedParent, resolvedTarget);
+      } on FileSystemException {
+        return false;
+      }
+    }
+    try {
+      if (Directory(parentPath).existsSync() &&
+          Directory(targetDir).existsSync()) {
+        final resolvedParent = Directory(parentPath).resolveSymbolicLinksSync();
+        final resolvedTarget = Directory(targetDir).resolveSymbolicLinksSync();
+        if (!p.equals(resolvedParent, resolvedTarget)) return false;
+      }
+      final file = File(path);
+      if (FileSystemEntity.typeSync(path, followLinks: false) ==
+          FileSystemEntityType.link) {
+        final resolvedParent = p.dirname(file.resolveSymbolicLinksSync());
+        final resolvedTarget = Directory(targetDir).resolveSymbolicLinksSync();
+        if (!p.equals(resolvedParent, resolvedTarget)) return false;
+      }
+    } on FileSystemException {
+      return false;
+    }
+    return true;
+  }
+
+  /// Whether [path] is a managed terminal font that may be deleted on replace
+  /// or clear.
+  ///
+  /// Excludes `app_ui_*` files owned by [AppFont], which share [Paths.font].
+  static bool canDeleteManaged(String path, {String? dir}) =>
+      isManaged(path, dir: dir) && !p.basename(path).startsWith('app_ui_');
+
+  /// Computes the managed destination path for [sourcePath] inside [targetDir].
+  static String _destPathFor(String sourcePath, String targetDir) {
+    final rawName = p.basename(sourcePath);
+    final fileName = PickedFiles.safeFileName(rawName);
+    return p.join(targetDir, fileName);
+  }
+
+  /// Copies [sourcePath] atomically into the managed font directory ([dir], or
+  /// [Paths.font] by default) and returns the stored path.
+  ///
+  /// Returning early when [sourcePath] already refers to the destination
+  /// avoids overwriting a managed font with itself (including case aliases on
+  /// APFS and symlinks).
+  static Future<String> persistFile(String sourcePath, {String? dir}) async {
+    final source = File(sourcePath);
+    if (!await source.exists()) {
+      throw FileSystemException('missing', sourcePath);
+    }
+    final targetDir = dir ?? Paths.font;
+    await Directory(targetDir).create(recursive: true);
+    final destPath = _destPathFor(sourcePath, targetDir);
+    if (await isSameFile(sourcePath, destPath)) {
+      return destPath;
+    }
+    final part = File(
+      '$destPath.${pid}_${DateTime.now().microsecondsSinceEpoch}_${++_partSeq}.part',
+    );
+    try {
+      await source.copy(part.path);
+      await part.rename(destPath);
+    } catch (_) {
+      if (await part.exists()) await part.delete();
+      rethrow;
+    }
+    return destPath;
+  }
+
+  /// Migrates a legacy font path stored outside [Paths.font] (such as an iOS
+  /// temporary file-picker path) into [dir] (or [Paths.font]) when the source
+  /// file still exists.
+  ///
+  /// Never throws (so startup continues even on malformed paths or I/O errors),
+  /// leaves the stored setting unchanged if the source is missing or the write
+  /// fails, and updates `seen:file:terminalFont` when a matching prior sync
+  /// record exists.
+  static Future<String> migrateIfExternal(
+    SqlitePropDefault<String> prop, {
+    String? dir,
+    void Function(String fromFingerprint, String toPath)? onMigrated,
+  }) async {
+    final String path;
+    try {
+      path = prop.fetch();
+    } catch (e, s) {
+      Loggers.app.warning('Could not read the terminal font path', e, s);
+      return '';
+    }
+    try {
+      if (path.isEmpty || isManaged(path, dir: dir)) return path;
+      final source = File(path);
+      if (!await source.exists()) return path;
+      final targetDir = dir ?? Paths.font;
+      final expectedDest = _destPathFor(path, targetDir);
+      final existedBefore = await File(expectedDest).exists();
+      final oldFingerprint = PickedFiles.fingerprintOf(path);
+
+      final target = await persistFile(path, dir: targetDir);
+      final current = prop.fetch();
+      if (current != path) {
+        if (!existedBefore && !(await isSameFile(target, current))) {
+          await File(target).delete().catchError((Object _) => File(target));
+        }
+        return current;
+      }
+      final saved = prop.store.set(
+        prop.key,
+        target,
+        updateLastUpdateTsOnSet: false,
+      );
+      if (!saved) {
+        Loggers.app.warning('Could not persist migrated terminal font path');
+        if (!existedBefore) {
+          await File(target).delete().catchError((Object _) => File(target));
+        }
+        return path;
+      }
+      if (oldFingerprint != null) {
+        final migrateSeen =
+            onMigrated ??
+            (fp, to) => PickedFiles.rebaseSeen(
+              'terminalFont',
+              fromFingerprint: fp,
+              toPath: to,
+            );
+        migrateSeen(oldFingerprint, target);
+      }
+      return target;
+    } catch (e, s) {
+      Loggers.app.warning('Could not migrate the terminal font', e, s);
+      return path;
+    }
+  }
 
   static Future<void> load(String path) async {
     final load = ++_loads;

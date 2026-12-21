@@ -1,4 +1,5 @@
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -152,6 +153,94 @@ void main() {
 
     final titleSize = tester.getSize(find.byType(TipText));
     expect(titleSize.width, greaterThan(60));
+  });
+
+  testWidgets('settingTrailingText keeps suffix visible when text overflows', (
+    tester,
+  ) async {
+    const longFont = 'MesloLGS NF Regular UltraLongVariantName';
+    const failSuffix = ' · Fail';
+
+    // Standard phone width: even with Ahem (15px/char), ' · Fail' (105px)
+    // stays intact inside cap * 0.7 (109.2px) while longFont truncates.
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 390,
+            child: ListTile(
+              leading: const Icon(Icons.font_download),
+              title: const TipText('Font', 'Choose a terminal font'),
+              trailing: settingTrailingText(longFont, suffix: failSuffix),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+    final suffixRender = tester.renderObject<RenderParagraph>(
+      find.text(failSuffix),
+    );
+    final textRender = tester.renderObject<RenderParagraph>(
+      find.text(longFont),
+    );
+    expect(suffixRender.didExceedMaxLines, isFalse);
+    expect(textRender.didExceedMaxLines, isTrue);
+    expect(
+      textRender.size.width + suffixRender.size.width,
+      lessThanOrEqualTo(390 * 0.5 + 0.1),
+    );
+
+    // Narrow row with a long localized suffix and 2x text scaling: no overflow,
+    // and the leading label keeps at least some visible width.
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
+          child: Scaffold(
+            body: SizedBox(
+              width: 160,
+              child: ListTile(
+                leading: const Icon(Icons.font_download),
+                title: const Text('Font'),
+                trailing: settingTrailingText(
+                  longFont,
+                  suffix: ' · Fehlgeschlagen',
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.text(longFont)).width, greaterThan(0));
+
+    // RTL direction renders cleanly without overflow.
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Scaffold(
+            body: SizedBox(
+              width: 390,
+              child: ListTile(
+                leading: const Icon(Icons.font_download),
+                title: const Text('Font'),
+                trailing: settingTrailingText(longFont, suffix: failSuffix),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.renderObject<RenderParagraph>(find.text(failSuffix))
+          .didExceedMaxLines,
+      isFalse,
+    );
   });
 
   testWidgets('responsiveSettingTile moves control to subtitle without stretching it', (

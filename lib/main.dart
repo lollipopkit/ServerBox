@@ -409,12 +409,12 @@ Future<void> _initData({
     alsoRepair: [Stores.setting.fontPath, Stores.setting.sshBgImage],
   );
 
-  // Not awaited: only the terminal uses it, and a broken font file is the
-  // user's, not a defect to report — the settings page says it failed.
-  unawaited(TerminalFont.load(Stores.setting.fontPath.fetch()));
   await Future.wait([
     ThemePackages.prepareSelectedTheme(),
     AppFont.loadStored(),
+    TerminalFont.migrateIfExternal(
+      Stores.setting.fontPath,
+    ).then(TerminalFont.load),
   ]);
   SyncThemes.reselect();
 }

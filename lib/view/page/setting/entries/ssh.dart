@@ -22,6 +22,8 @@ import 'package:server_box/view/page/ssh/widget/terminal_title_format_sheet.dart
 
 export 'terminal_palette_studio.dart' show exportTerminalPaletteFile;
 
+final _fontOpBusy = Expando<bool>('fontOpBusy');
+
 extension SshSettingEntries on AppSettingsHost {
   void _refreshApp({bool closeDialog = false}) {
     if (closeDialog && mounted) {
@@ -148,7 +150,8 @@ extension SshSettingEntries on AppSettingsHost {
             }
             if (TerminalFont.failed.value) {
               return settingTrailingText(
-                '$fontName · ${libL10n.fail}',
+                fontName,
+                suffix: ' · ${libL10n.fail}',
                 style: UIs.text15.copyWith(
                   color: Theme.of(context).colorScheme.error,
                 ),
@@ -161,8 +164,10 @@ extension SshSettingEntries on AppSettingsHost {
           final currentPath = setting.fontPath.fetch();
           final previewStyle = TerminalLook.styleOf(context);
           final scheme = Theme.of(context).colorScheme;
+          VoidCallback? closeFontSheet;
           context.showSheet(
             title: label,
+            onShown: (close) => closeFontSheet = close,
             child: Container(
               width: double.infinity,
               padding: const EdgeInsets.all(12),
@@ -181,18 +186,30 @@ extension SshSettingEntries on AppSettingsHost {
                 ),
               ),
             ),
-            actions: [
+            actionsBuilder: (sheetCtx) => [
               Btn.text(
-                onTap: () async => await _pickFontFile(),
+                onTap: () async => await _pickFontFile(
+                  closeSheet: () {
+                    if (sheetCtx.mounted) closeFontSheet?.call();
+                  },
+                ),
                 text: libL10n.file,
               ),
               if (currentPath.isNotEmpty)
                 Btn.text(
                   onTap: () async {
-                    await _clearCachedFont();
-                    setting.fontPath.delete();
-                    await TerminalFont.load('');
-                    _refreshApp(closeDialog: true);
+                    if (_fontOpBusy[this] == true) return;
+                    _fontOpBusy[this] = true;
+                    try {
+                      final oldFontPath = setting.fontPath.fetch();
+                      setting.fontPath.delete();
+                      await TerminalFont.load('');
+                      await _clearCachedFont(oldFontPath);
+                      if (sheetCtx.mounted) closeFontSheet?.call();
+                      unawaited(RNodes.app.notify());
+                    } finally {
+                      _fontOpBusy[this] = false;
+                    }
                   },
                   text: libL10n.clear,
                   textStyle: TextStyle(color: scheme.error),
@@ -204,45 +221,49 @@ extension SshSettingEntries on AppSettingsHost {
     );
   }
 
-  Future<void> _clearCachedFont() async {
-    final oldFontPath = setting.fontPath.fetch();
-    if (oldFontPath.isEmpty || !oldFontPath.startsWith(Paths.font)) return;
-    final oldFile = File(oldFontPath);
-    if (await oldFile.exists()) {
-      await oldFile.delete();
+  Future<void> _clearCachedFont([String? path]) async {
+    final oldFontPath = path ?? setting.fontPath.fetch();
+    if (!TerminalFont.canDeleteManaged(oldFontPath)) return;
+    try {
+      final oldFile = File(oldFontPath);
+      if (await oldFile.exists()) {
+        await oldFile.delete();
+      }
+    } on FileSystemException catch (e, s) {
+      Loggers.app.warning('Could not remove old terminal font', e, s);
     }
   }
 
-  Future<void> _pickFontFile() async {
-    final path = await Pfs.pickFilePath();
-    if (path == null) return;
+  Future<void> _pickFontFile({VoidCallback? closeSheet}) async {
+    if (_fontOpBusy[this] == true) return;
+    _fontOpBusy[this] = true;
+    try {
+      final path = await Pfs.pickFilePath();
+      if (path == null) return;
 
-    // The iOS file picker grants access to the selected file in place, so keep
-    // its original path instead of copying it into the app directory.
-    if (isIOS) {
-      setting.fontPath.put(path);
-      await TerminalFont.load(path);
-    } else {
-      final fontName = path.getFileName();
-      final fontPath = Paths.font.joinPath(fontName ?? 'font.ttf');
-      // Copied beside the target and renamed over it only once whole: a file
-      // that cannot be read now leaves the font that was working — even one
-      // of the same name — and says why.
-      final part = File('$fontPath.part');
+      // Copy atomically into Paths.font on every platform (iOS's document
+      // picker returns a temporary copy under tmp/flutter_file_picker that the
+      // system can purge).
+      final String fontPath;
       try {
-        await File(path).copy(part.path);
-        await part.rename(fontPath);
+        fontPath = await TerminalFont.persistFile(path);
       } catch (e, s) {
-        if (await part.exists()) await part.delete();
         if (mounted) context.showErrSheet(e, s, libL10n.font);
         return;
       }
-      if (setting.fontPath.fetch() != fontPath) await _clearCachedFont();
+      final oldFontPath = setting.fontPath.fetch();
       setting.fontPath.put(fontPath);
       await TerminalFont.load(fontPath);
-    }
+      if (oldFontPath.isNotEmpty &&
+          !(await TerminalFont.isSameFile(oldFontPath, fontPath))) {
+        await _clearCachedFont(oldFontPath);
+      }
 
-    _refreshApp(closeDialog: true);
+      closeSheet?.call();
+      unawaited(RNodes.app.notify());
+    } finally {
+      _fontOpBusy[this] = false;
+    }
   }
 
   SettingsRow _buildTermFontSize() {

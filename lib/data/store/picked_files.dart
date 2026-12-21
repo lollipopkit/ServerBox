@@ -61,6 +61,39 @@ abstract final class PickedFiles {
     return '$path|${stat.size}|${stat.modified.millisecondsSinceEpoch}';
   }
 
+  /// Public wrapper around [_fingerprint] for path-migration callers.
+  static String? fingerprintOf(String path) => _fingerprint(path);
+
+  /// Updates `seen:file:<role>` in place when a local migration relocated the
+  /// same file from [fromFingerprint] to [toPath], so the next sync does not
+  /// mistake the relocation for a user edit and overwrite a newer remote copy.
+  ///
+  /// Leaves `sync_state` untouched when no prior matching record exists.
+  static void rebaseSeen(
+    String role, {
+    required String fromFingerprint,
+    required String toPath,
+  }) {
+    if (!SqliteDb.isOpen) return;
+    final key = 'seen:$c:$role';
+    final row = SqliteDb.instance
+        .select('SELECT v FROM sync_state WHERE k = ? LIMIT 1;', [key])
+        .firstOrNull;
+    if (row?['v'] != fromFingerprint) return;
+    final next = _fingerprint(toPath);
+    if (next == null) return;
+    SyncRecorder.see(c, role, next);
+  }
+
+  /// Sanitizes a picked or synced filename so it stays inside its target
+  /// directory while keeping any valid extension (e.g. `.otf`).
+  static String safeFileName(String name, {String fallback = 'font'}) {
+    if (plainNamePattern.hasMatch(name)) return name;
+    final match = extPattern.firstMatch(name);
+    final ext = (match != null && match.start > 0) ? match.group(0)! : '';
+    return '$fallback$ext';
+  }
+
   /// Stamps each role whose file changed here since it was last seen. One
   /// is gone only once its setting is cleared: a file missing under a path
   /// still set says nothing to the others.
@@ -105,22 +138,25 @@ abstract final class PickedFiles {
         final old = prop.fetch();
         var path = '';
         if (op.d case {'name': final String name, 'data': final String data}) {
-          final ext = _ext.firstMatch(name)?.group(0) ?? '';
+          final ext = extPattern.firstMatch(name)?.group(0) ?? '';
           final fileName = switch (r.prefix) {
             final prefix? => '$prefix${DateTime.now().microsecondsSinceEpoch}$ext',
-            null when _plainName.hasMatch(name) => name,
-            null => 'font$ext',
+            null => safeFileName(name),
           };
           path = r.dir().joinPath(fileName);
           await Directory(r.dir()).create(recursive: true);
-          final part = '$path.part';
+          final part = '$path.${pid}_${DateTime.now().microsecondsSinceEpoch}.part';
           await _writeBase64(part, data);
           await File(part).rename(path);
         }
         prop.store.set(prop.key, path, updateLastUpdateTsOnSet: false);
         SyncRecorder.see(c, op.id, _fingerprint(path));
         SyncRecorder.receiving(op.h, () => SyncRecorder.record(c, op.id));
-        if (old.isNotEmpty && old != path && File(old).parent.path == r.dir()) {
+        final canDeleteOld = switch (op.id) {
+          'terminalFont' => TerminalFont.canDeleteManaged(old, dir: r.dir()),
+          _ => old.isNotEmpty && File(old).parent.path == r.dir(),
+        };
+        if (canDeleteOld && !(await TerminalFont.isSameFile(old, path))) {
           await File(old).delete().catchError((Object _) => File(old));
         }
         await r.applied?.call(path);
@@ -133,8 +169,8 @@ abstract final class PickedFiles {
 
   /// What a name another device sent may give a file here: nothing that
   /// leaves the directory.
-  static final _ext = RegExp(r'\.[A-Za-z0-9]{1,8}$');
-  static final _plainName = RegExp(r'^[^/\\\x00.][^/\\\x00]{0,127}$');
+  static final extPattern = RegExp(r'\.[A-Za-z0-9]{1,8}$');
+  static final plainNamePattern = RegExp(r'^[^/\\\x00.][^/\\\x00]{0,127}$');
 
   /// The custom theme draws the custom background: pointed at the new copy
   /// while it is the one selected.
