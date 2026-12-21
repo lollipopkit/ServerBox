@@ -24,6 +24,7 @@ import 'package:server_box/data/store/migrations/m047_drop_ssh_key_path.dart';
 import 'package:server_box/data/store/migrations/m050_tailscale_account.dart';
 import 'package:server_box/data/store/migrations/m051_ssh_tailcat.dart';
 import 'package:server_box/data/store/migrations/m052_server_routes.dart';
+import 'package:server_box/data/store/migrations/m056_server_created_at.dart';
 import 'package:server_box/data/store/node.dart';
 import 'package:server_box/data/store/server.dart';
 import 'package:server_box/data/store/tables.dart';
@@ -225,6 +226,7 @@ void main() {
     await const TailscaleAccountMigration().apply();
     await const SshTailcatMigration().apply();
     await const ServerRoutesMigration().apply();
+    await const ServerCreatedAtMigration().apply();
 
     final store = ServerStore();
     store.saveLegacy(

@@ -747,8 +747,11 @@ abstract final class ServerShareInstaller {
       throw RouteValidationException(validation.errors);
     }
 
+    final spiToSaveWithTs = spiToSave.copyWith(
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
     Stores.server.saveWithOwned(
-      spiToSave,
+      spiToSaveWithTs,
       credentials: creds,
       nodes: nodes,
       pendingViaRefs: remappedPendingVias,
@@ -757,7 +760,8 @@ abstract final class ServerShareInstaller {
     Stores.credential.dropCache();
     Stores.node.dropCache();
     Stores.server.dropCache();
-    final saved = Stores.server.fetchOneRaw(spiToSave.id) ?? spiToSave;
+    final saved =
+        Stores.server.fetchOneRaw(spiToSaveWithTs.id) ?? spiToSaveWithTs;
     final pve = share.pve;
     if (pve != null) Stores.pve.put(saved.id, pve);
     final bmc = share.bmc;
@@ -867,7 +871,10 @@ abstract final class ServerShareInstaller {
         if (nodeIdMap[r.nodeId] case final mappedId?)
           r.copyWith(nodeId: mappedId),
     ];
-    spi = spi.copyWith(routes: mappedRoutes);
+    spi = spi.copyWith(
+      routes: mappedRoutes,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
 
     final planner = RoutePlanner(
       nodesById: {for (final n in nodes) n.id: n},

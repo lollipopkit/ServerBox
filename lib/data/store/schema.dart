@@ -146,7 +146,8 @@ abstract final class SchemaVersion {
   /// v55: `node` supports `kind = 'cloudflare'` with `cf_hostname` and an
   ///      optional `cloudflare` credential (service token) (#2130)
   /// v56: `benchmark_run` dropped (benchmarks migrated to `serverbox.benchmark` plugin)
-  static const current = 56;
+  /// v57: `server.created_at` join timestamp backfilled from `ShortId` (#2261)
+  static const current = 57;
 
   /// Internal key names in the `'setting'` SQLite KV store.
   static const versionKey = '${StoreDefaults.prefixKey}schemaVersion';

@@ -50,14 +50,14 @@ void main() {
     expect(Stores.setting.lastUpdateTs, beforeTs);
   });
 
-  test('out-of-range legacy integers fall back to name', () async {
+  test('out-of-range legacy integers fall back to manual', () async {
     Stores.setting.set('sshPageSortBy', 99, updateLastUpdateTsOnSet: false);
     Stores.setting.set('remoteDesktopSortBy', -1, updateLastUpdateTsOnSet: false);
 
     await const PickerSortNamesMigration().apply();
 
-    expect(Stores.setting.get<Object>('sshPageSortBy'), 'name');
-    expect(Stores.setting.get<Object>('remoteDesktopSortBy'), 'name');
+    expect(Stores.setting.get<Object>('sshPageSortBy'), 'manual');
+    expect(Stores.setting.get<Object>('remoteDesktopSortBy'), 'manual');
   });
 
   test('property reader decodes legacy int values before migration runs', () {

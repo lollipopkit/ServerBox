@@ -5,6 +5,7 @@ import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/store/migrations/all.dart';
 import 'package:server_box/data/store/migrations/m025_transport_switches.dart';
 import 'package:server_box/data/store/migrations/m052_server_routes.dart';
+import 'package:server_box/data/store/migrations/m056_server_created_at.dart';
 import 'package:server_box/data/store/node.dart';
 import 'package:server_box/data/store/schema.dart';
 import 'package:server_box/data/store/server.dart';
@@ -63,6 +64,7 @@ void main() {
     );
     await const TransportSwitchesMigration().apply();
     await const ServerRoutesMigration().apply();
+    await const ServerCreatedAtMigration().apply();
 
     expect(_serverColumns(), fresh);
   });
@@ -93,6 +95,7 @@ void main() {
 
     await const TransportSwitchesMigration().apply();
     await const ServerRoutesMigration().apply();
+    await const ServerCreatedAtMigration().apply();
 
     final spi = ServerStore().fetchOneRaw('s1');
     expect(spi, isNotNull);

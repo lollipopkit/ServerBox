@@ -164,6 +164,10 @@ class Servers extends Table with SyncMeta {
   BoolColumn get diskCountsNetwork =>
       boolean().withDefault(const Constant(false))();
 
+  /// Join timestamp in milliseconds since Unix epoch; null on legacy records
+  /// whose IDs predate `ShortId` (#2261).
+  IntColumn get createdAt => integer().nullable()();
+
   @override
   Set<Column> get primaryKey => {id};
 

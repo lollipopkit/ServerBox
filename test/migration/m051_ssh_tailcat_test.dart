@@ -15,6 +15,7 @@ import 'package:server_box/data/store/credential.dart';
 import 'package:server_box/data/store/migrations/all.dart';
 import 'package:server_box/data/store/migrations/m051_ssh_tailcat.dart';
 import 'package:server_box/data/store/migrations/m052_server_routes.dart';
+import 'package:server_box/data/store/migrations/m056_server_created_at.dart';
 import 'package:server_box/data/store/node.dart';
 import 'package:server_box/data/store/schema.dart';
 import 'package:server_box/data/store/server.dart';
@@ -70,6 +71,7 @@ void main() {
     // Idempotent re-run.
     await const SshTailcatMigration().apply();
     await const ServerRoutesMigration().apply();
+    await const ServerCreatedAtMigration().apply();
 
     expect(_serverColumns(), fresh);
   });
@@ -83,6 +85,7 @@ void main() {
 
     await const SshTailcatMigration().apply();
     await const ServerRoutesMigration().apply();
+    await const ServerCreatedAtMigration().apply();
 
     final spi = ServerStore().fetchOneRaw('s1')!;
     final nodes = {for (final n in NodeStore().fetch()) n.id: n};

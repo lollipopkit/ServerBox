@@ -225,6 +225,7 @@ abstract final class BackupImportActions {
         visit(item.data.base.id);
       }
       for (final (:data, :pve) in ordered) {
+        final isNew = Stores.server.fetchOneRaw(data.base.id) == null;
         if (data.hasLegacyConnectionFields && data.base.routes.isEmpty) {
           final lifted = _remapCollidingOwned(
             LegacySpi.liftData(
@@ -235,8 +236,9 @@ abstract final class BackupImportActions {
                   Stores.tailscaleAccount.fetchOne(id)?.name,
             ),
           );
+          final spi = isNew ? lifted.spi.withJoinTimestamp() : lifted.spi;
           Stores.server.saveWithOwned(
-            lifted.spi,
+            spi,
             credentials: lifted.credentials,
             nodes: lifted.nodes,
             pendingTailscaleNodes: {
@@ -247,7 +249,8 @@ abstract final class BackupImportActions {
             insideTransaction: true,
           );
         } else {
-          Stores.server.put(data.base);
+          final spi = isNew ? data.base.withJoinTimestamp() : data.base;
+          Stores.server.put(spi);
         }
         // Only when the record has one: an import adds, and a record without
         // PVE says nothing about a server that already had it.

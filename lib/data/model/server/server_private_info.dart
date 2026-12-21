@@ -51,6 +51,10 @@ abstract class Spi with _$Spi {
     /// SSH session preferences independent of how the connection is routed
     /// (file transport and Mosh settings).
     @JsonKey(includeIfNull: false) SshUsage? sshUsage,
+
+    /// Join timestamp in milliseconds since Unix epoch; null on legacy records
+    /// whose IDs predate `ShortId` or were created before schema v57.
+    @JsonKey(includeIfNull: false) int? createdAt,
   }) = _Spi;
 
   factory Spi.fromJson(Map<String, dynamic> json) => _$SpiFromJson(json);
@@ -75,6 +79,49 @@ abstract class Spi with _$Spi {
     if (id == null || id is! String || id.isEmpty) return ShortId.generate();
     return id;
   }
+
+  /// Earliest plausible ServerBox creation timestamp (2020-01-01T00:00:00Z).
+  static const _minShortIdCreatedAtMs = 1577836800000;
+
+  /// Decodes the creation timestamp (epoch ms) embedded in a `ShortId`-generated
+  /// server [id], or returns null for non-`ShortId` legacy IDs (such as
+  /// `user@host:port`, `server-01`, or short test slugs).
+  ///
+  /// Rejects timestamps older than 2020-01-01 or more than one day ahead of
+  /// [nowMs] (defaults to wall clock) so 9-character ASCII slugs cannot decode
+  /// into far-future dates.
+  static int? tryDecodeShortIdCreatedAtMs(String id, {int? nowMs}) {
+    // Any timestamp in [2020, now + 1 day] shifted by 12 bits encodes to
+    // strictly 9 base-64 characters and cannot overflow a signed 64-bit integer.
+    if (id.length != 9) return null;
+    final decoded = ShortId.decode(id);
+    if (decoded == null) return null;
+    final ms = decoded.$1.millisecondsSinceEpoch;
+    final maxMs =
+        (nowMs ?? DateTime.now().millisecondsSinceEpoch) +
+        Duration.millisecondsPerDay;
+    if (ms < _minShortIdCreatedAtMs || ms > maxMs) {
+      return null;
+    }
+    return ms;
+  }
+
+  /// Effective join timestamp (epoch ms): explicit [createdAt] when recorded,
+  /// falling back to the timestamp embedded in a `ShortId` [id], or null for
+  /// legacy non-`ShortId` records.
+  int? get effectiveCreatedAtMs => createdAt ?? tryDecodeShortIdCreatedAtMs(id);
+
+  /// Returns a copy with [createdAt] populated for a newly added server
+  /// (preserving an explicit [createdAt], decoding a `ShortId` timestamp if
+  /// present, or stamping [nowMs] / current wall clock).
+  Spi withJoinTimestamp({int? nowMs}) => createdAt != null
+      ? this
+      : copyWith(
+          createdAt:
+              tryDecodeShortIdCreatedAtMs(id, nowMs: nowMs) ??
+              nowMs ??
+              DateTime.now().millisecondsSinceEpoch,
+        );
 }
 
 extension Spix on Spi {

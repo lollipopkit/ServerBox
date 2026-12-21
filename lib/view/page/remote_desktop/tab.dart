@@ -603,24 +603,8 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     );
   }
 
-  Future<void> _showSortSheet() async {
-    final current = _sortPref.read();
-    await showRowsSheet<void>(
-      context,
-      rows: (sheetContext) => [
-        for (final order in ServerPickerSortOrder.all)
-          SheetChoiceTile(
-            icon: order.icon,
-            title: order.label,
-            selected: order == current,
-            onTap: () {
-              _sortPref.write(order);
-              Navigator.of(sheetContext).pop();
-            },
-          ),
-      ],
-    );
-  }
+  Future<void> _showSortSheet() =>
+      showServerPickerSortSheet(context, _sortPref);
 
   void _selectServer(Spi spi) {
     _uiNotifier.selectServer(spi.id);

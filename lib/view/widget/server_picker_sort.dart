@@ -14,15 +14,43 @@ final class ServerPickerSortPref {
   final SqlitePropDefault<String> sortBy;
   final SqlitePropDefault<bool> sortAsc;
 
-  ServerPickerSortOrder read() => ServerPickerSortOrder(
-    ServerPickerSortField.fromStored(sortBy.fetch()),
-    ascending: sortAsc.fetch(),
-  );
+  ServerPickerSortOrder read() {
+    final field = ServerPickerSortField.fromStored(sortBy.fetch());
+    return ServerPickerSortOrder(
+      field,
+      ascending: field.directional ? sortAsc.fetch() : true,
+    );
+  }
 
   void write(ServerPickerSortOrder order) {
     sortBy.put(order.field.name);
-    sortAsc.put(order.ascending);
+    sortAsc.put(order.field.directional ? order.ascending : true);
   }
+}
+
+/// Presents the shared server-picker sort sheet for [pref].
+Future<void> showServerPickerSortSheet(
+  BuildContext context,
+  ServerPickerSortPref pref,
+) async {
+  final current = pref.read();
+  await showRowsSheet<void>(
+    context,
+    rows: (sheetContext) => [
+      for (final order in ServerPickerSortOrder.all)
+        SheetChoiceTile(
+          icon: order.icon,
+          title: order.label,
+          selected: order == current,
+          onTap: () {
+            if (order != current) {
+              pref.write(order);
+            }
+            Navigator.of(sheetContext).pop();
+          },
+        ),
+    ],
+  );
 }
 
 /// A sort field and direction for server pickers, with its menu label and icon.
@@ -34,6 +62,7 @@ final class ServerPickerSortOrder {
   final bool ascending;
 
   static const all = [
+    ServerPickerSortOrder(ServerPickerSortField.manual, ascending: true),
     ServerPickerSortOrder(ServerPickerSortField.name, ascending: true),
     ServerPickerSortOrder(ServerPickerSortField.name, ascending: false),
     ServerPickerSortOrder(ServerPickerSortField.added, ascending: true),
@@ -41,48 +70,81 @@ final class ServerPickerSortOrder {
   ];
 
   IconData get icon => switch ((field, ascending)) {
+    (ServerPickerSortField.manual, _) => Icons.format_list_numbered,
     (ServerPickerSortField.name, true) => Icons.sort_by_alpha,
     (ServerPickerSortField.name, false) => Icons.sort,
     (ServerPickerSortField.added, true) => Icons.arrow_upward,
     (ServerPickerSortField.added, false) => Icons.arrow_downward,
   };
 
-  String get label {
-    final direction = switch (field) {
-      ServerPickerSortField.name => ascending ? '(A-Z)' : '(Z-A)',
-      ServerPickerSortField.added =>
-        '(${ascending ? libL10n.ascending : libL10n.descending})',
-    };
-    final subject = switch (field) {
-      ServerPickerSortField.name => libL10n.sortByName,
-      ServerPickerSortField.added => l10n.sortByJoinTime,
-    };
-    return '$subject $direction';
-  }
+  String get label => switch (field) {
+    ServerPickerSortField.manual => libL10n.sequence,
+    ServerPickerSortField.name =>
+      '${libL10n.sortByName} ${ascending ? '(A-Z)' : '(Z-A)'}',
+    ServerPickerSortField.added =>
+      '${l10n.sortByJoinTime} (${ascending ? libL10n.ascending : libL10n.descending})',
+  };
 
-  /// Orders [order] (the servers in join order) according to [field] and
-  /// [ascending], comparing names case-insensitively.
+  /// Orders [order] (the user's arranged `serverOrder`) according to [field]
+  /// and [ascending]:
+  /// - [ServerPickerSortField.manual]: preserves [order].
+  /// - [ServerPickerSortField.name]: compares names case-insensitively with
+  ///   original rank as tie-breaker.
+  /// - [ServerPickerSortField.added]: compares join timestamps
+  ///   ([Spi.effectiveCreatedAtMs]); legacy records without a timestamp sort
+  ///   before timestamped ones in ascending order (after in descending), with
+  ///   original rank as tie-breaker.
   List<String> apply(List<String> order, Map<String, Spi> servers) {
     switch (field) {
-      case ServerPickerSortField.added:
-        return ascending ? order : order.reversed.toList();
+      case ServerPickerSortField.manual:
+        return order;
       case ServerPickerSortField.name:
+        final rank = {for (var i = 0; i < order.length; i++) order[i]: i};
         final sorted = order.toList();
         sorted.sort((a, b) {
           final nameA = (servers[a]?.name ?? '').toLowerCase();
           final nameB = (servers[b]?.name ?? '').toLowerCase();
-          return ascending ? nameA.compareTo(nameB) : nameB.compareTo(nameA);
+          final cmp = ascending
+              ? nameA.compareTo(nameB)
+              : nameB.compareTo(nameA);
+          if (cmp != 0) return cmp;
+          return (rank[a] ?? 0).compareTo(rank[b] ?? 0);
+        });
+        return sorted;
+      case ServerPickerSortField.added:
+        final rank = {for (var i = 0; i < order.length; i++) order[i]: i};
+        final ts = {
+          for (final id in order) id: servers[id]?.effectiveCreatedAtMs,
+        };
+        final sorted = order.toList();
+        sorted.sort((a, b) {
+          final tsA = ts[a];
+          final tsB = ts[b];
+          final int cmp;
+          if (tsA != null && tsB != null) {
+            cmp = tsA.compareTo(tsB);
+          } else if (tsA == null && tsB == null) {
+            cmp = (rank[a] ?? 0).compareTo(rank[b] ?? 0);
+          } else {
+            // Legacy non-ShortId records predate ShortId/createdAt.
+            cmp = tsA == null ? -1 : 1;
+          }
+          if (cmp != 0) return ascending ? cmp : -cmp;
+          final rankCmp = (rank[a] ?? 0).compareTo(rank[b] ?? 0);
+          return ascending ? rankCmp : -rankCmp;
         });
         return sorted;
     }
   }
 
+  bool get _effectiveAscending => field.directional ? ascending : true;
+
   @override
   bool operator ==(Object other) =>
       other is ServerPickerSortOrder &&
       other.field == field &&
-      other.ascending == ascending;
+      other._effectiveAscending == _effectiveAscending;
 
   @override
-  int get hashCode => Object.hash(field, ascending);
+  int get hashCode => Object.hash(field, _effectiveAscending);
 }

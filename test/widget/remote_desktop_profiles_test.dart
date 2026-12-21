@@ -417,11 +417,14 @@ void main() {
 
     await tester.tap(find.byTooltip(libL10n.sort));
     await tester.pumpAndSettle();
-    expect(find.byType(SheetChoiceTile), findsNWidgets(4));
+    expect(find.byType(SheetChoiceTile), findsNWidgets(5));
+    expect(find.text(libL10n.sequence), findsOneWidget);
     expect(find.byType(SwitchListTile), findsNothing);
     await tester.tap(find.text('${libL10n.sortByName} (Z-A)'));
     await tester.pumpAndSettle();
 
+    expect(Stores.setting.remoteDesktopSortBy.fetch(), 'name');
+    expect(Stores.setting.remoteDesktopSortAsc.fetch(), isFalse);
     expect(find.text('PROD'), findsOneWidget);
     expect(find.text('Alpha'), findsOneWidget);
     expect(find.text('Beta'), findsOneWidget);

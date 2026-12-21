@@ -232,7 +232,9 @@ extension GlobalAgentServerTools on GlobalAgentToolService {
         );
         routes.add(ServerRoute(nodeId: monNodeId));
       }
-      final spi = session.spi.copyWith(name: saved.name, routes: routes);
+      final spi = session.spi
+          .copyWith(name: saved.name, routes: routes)
+          .withJoinTimestamp();
 
       // Re-check connection equivalence inside the serialized commit so a
       // concurrent save while the prompt was open cannot add a duplicate.

@@ -122,6 +122,66 @@ void main() {
     expect(Stores.setting.sshWakeLock.fetch(), isFalse);
   });
 
+  testWidgets(
+    'terminal sort defaults to sequence, persists selection, and reacts to store updates',
+    (tester) async {
+      seedSshServer(id: 'srv-z', name: 'Zulu', host: 'h1', user: 'u');
+      seedSshServer(id: 'srv-a', name: 'Alpha', host: 'h2', user: 'u');
+      seedSshServer(id: 'srv-m', name: 'Mike', host: 'h3', user: 'u');
+      Stores.setting.serverOrder.put(['srv-z', 'srv-m', 'srv-a']);
+
+      await pump(tester, size: const Size(400, 800));
+
+      double yOf(String name) => tester.getTopLeft(find.text(name).first).dy;
+
+      // Default order follows `serverOrder` (Sequence): Zulu -> Mike -> Alpha.
+      expect(Stores.setting.sshPageSortBy.fetch(), 'manual');
+      expect(yOf('Zulu'), lessThan(yOf('Mike')));
+      expect(yOf('Mike'), lessThan(yOf('Alpha')));
+
+      // Open sort sheet and switch to By name (A-Z).
+      await tester.tap(find.byTooltip(libL10n.sort).hitTestable().first);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(find.text(libL10n.sequence), findsOneWidget);
+      expect(find.text('${libL10n.sortByName} (A-Z)'), findsOneWidget);
+      expect(find.text('${libL10n.sortByName} (Z-A)'), findsOneWidget);
+      expect(
+        find.text('${l10n.sortByJoinTime} (${libL10n.ascending})'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('${l10n.sortByJoinTime} (${libL10n.descending})'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('${libL10n.sortByName} (A-Z)'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+
+      expect(Stores.setting.sshPageSortBy.fetch(), 'name');
+      expect(Stores.setting.sshPageSortAsc.fetch(), isTrue);
+      expect(yOf('Alpha'), lessThan(yOf('Mike')));
+      expect(yOf('Mike'), lessThan(yOf('Zulu')));
+
+      // Re-mounting the tab remembers the last selected sort order.
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, size: const Size(400, 800));
+      expect(yOf('Alpha'), lessThan(yOf('Mike')));
+      expect(yOf('Mike'), lessThan(yOf('Zulu')));
+
+      // External store update (e.g. sync restore / MCP) updates the list live.
+      Stores.setting.sshPageSortBy.put('manual');
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(yOf('Zulu'), lessThan(yOf('Mike')));
+      expect(yOf('Mike'), lessThan(yOf('Alpha')));
+    },
+  );
+
   group('the text view', () {
     /// A phone's terminal leaves timers running; they end with the tree.
     Future<void> closeAll(WidgetTester tester) async {

@@ -294,20 +294,22 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
 
   late final VoidCallback _hideFromAgent;
 
-  /// Notified when the picker's sort order changes. That order lives in the
-  /// settings store rather than a provider, so nothing else would tell the
-  /// picker — or the icon on the bar — to rebuild.
-  final _sortVersion = RNode();
+  /// Notified whenever the picker's stored sort order changes (from the sort
+  /// sheet, sync restore, or MCP).
+  late final Listenable _sortListenable = Listenable.merge([
+    Stores.setting.sshPageSortBy.listenable(),
+    Stores.setting.sshPageSortAsc.listenable(),
+  ]);
 
   /// The bar's search: what is typed, and whether the bar is a field at all.
   final _search = InlineSearchController();
 
   /// Cached listenable for the server pickers so rebuilds do not churn
   /// listener subscriptions in `didUpdateWidget`.
-  late final _pickerVersion = Listenable.merge([_sortVersion, _search]);
+  late final _pickerVersion = Listenable.merge([_sortListenable, _search]);
 
   /// Cached listenable for the narrow launchpad [SessionTabBar].
-  late final _tabBarVersion = Listenable.merge([_sessions, _sortVersion]);
+  late final _tabBarVersion = Listenable.merge([_sessions, _sortListenable]);
 
   /// Whether the platform software keyboard is currently open, tracked via
   /// [WidgetsBindingObserver.didChangeMetrics] so it stays reactive even when
@@ -386,7 +388,6 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
     Rootfs.removed.removeListener(_onRootfsRemoved);
     _hideFromAgent();
     _sessions.dispose();
-    _sortVersion.dispose();
     _search.dispose();
     _tag.dispose();
     _floating.dispose();
@@ -557,7 +558,7 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
 
   PreferredSizeWidget get _launchpadBar {
     return PreferredSizeListenBuilder(
-      listenable: _sortVersion,
+      listenable: _sortListenable,
       preferSize: const Size.fromHeight(
         CustomAppBar.appBarHeight + Hairline.thickness,
       ),
@@ -1578,7 +1579,7 @@ extension _Actions on _SSHTabPageState {
       _sessions.current?.data.pageKey.currentState?.openTextView();
 
   BarAction get _sortAction => BarAction.listen(
-    listenable: _sortVersion,
+    listenable: _sortListenable,
     build: (_) => BarAction(
       icon: _sshSortPref.read().icon,
       label: libL10n.sort,
@@ -1603,23 +1604,6 @@ extension _Actions on _SSHTabPageState {
     ),
   );
 
-  Future<void> _showSortMenu() async {
-    final current = _sshSortPref.read();
-    await showRowsSheet<void>(
-      context,
-      rows: (ctx) => [
-        for (final order in ServerPickerSortOrder.all)
-          SheetChoiceTile(
-            icon: order.icon,
-            title: order.label,
-            selected: order == current,
-            onTap: () {
-              _sshSortPref.write(order);
-              Navigator.of(ctx).pop();
-              _sortVersion.notify();
-            },
-          ),
-      ],
-    );
-  }
+  Future<void> _showSortMenu() =>
+      showServerPickerSortSheet(context, _sshSortPref);
 }

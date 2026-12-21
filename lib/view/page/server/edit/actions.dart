@@ -1874,6 +1874,13 @@ extension _Actions on _ServerEditPageState {
       disabledCmdTypes: _disabledCmdTypes.value.isEmpty
           ? null
           : _disabledCmdTypes.value.toList(),
+      createdAt: switch (widget.args?.spi) {
+        final existing? =>
+          existing.createdAt ?? Spi.tryDecodeShortIdCreatedAtMs(_serverId),
+        null =>
+          Spi.tryDecodeShortIdCreatedAtMs(_serverId) ??
+              DateTime.now().millisecondsSinceEpoch,
+      },
     );
 
     final planner = pruned.buildPlanner(

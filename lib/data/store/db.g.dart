@@ -1659,6 +1659,17 @@ class $ServersTable extends Servers with TableInfo<$ServersTable, ServerRow> {
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     updatedAt,
@@ -1685,6 +1696,7 @@ class $ServersTable extends Servers with TableInfo<$ServersTable, ServerRow> {
     geoLat,
     geoLon,
     diskCountsNetwork,
+    createdAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1870,6 +1882,12 @@ class $ServersTable extends Servers with TableInfo<$ServersTable, ServerRow> {
         ),
       );
     }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    }
     return context;
   }
 
@@ -1975,6 +1993,10 @@ class $ServersTable extends Servers with TableInfo<$ServersTable, ServerRow> {
         DriftSqlType.bool,
         data['${effectivePrefix}disk_counts_network'],
       )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      ),
     );
   }
 
@@ -2032,6 +2054,10 @@ class ServerRow extends DataClass implements Insertable<ServerRow> {
   /// over SSH; see [ServerCustom.diskCountsNetwork]. False for every row
   /// written before the column (#1669).
   final bool diskCountsNetwork;
+
+  /// Join timestamp in milliseconds since Unix epoch; null on legacy records
+  /// whose IDs predate `ShortId` (#2261).
+  final int? createdAt;
   const ServerRow({
     required this.updatedAt,
     required this.rev,
@@ -2057,6 +2083,7 @@ class ServerRow extends DataClass implements Insertable<ServerRow> {
     this.geoLat,
     this.geoLon,
     required this.diskCountsNetwork,
+    this.createdAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -2115,6 +2142,9 @@ class ServerRow extends DataClass implements Insertable<ServerRow> {
       map['geo_lon'] = Variable<double>(geoLon);
     }
     map['disk_counts_network'] = Variable<bool>(diskCountsNetwork);
+    if (!nullToAbsent || createdAt != null) {
+      map['created_at'] = Variable<int>(createdAt);
+    }
     return map;
   }
 
@@ -2174,6 +2204,9 @@ class ServerRow extends DataClass implements Insertable<ServerRow> {
           ? const Value.absent()
           : Value(geoLon),
       diskCountsNetwork: Value(diskCountsNetwork),
+      createdAt: createdAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(createdAt),
     );
   }
 
@@ -2211,6 +2244,7 @@ class ServerRow extends DataClass implements Insertable<ServerRow> {
       geoLat: serializer.fromJson<double?>(json['geoLat']),
       geoLon: serializer.fromJson<double?>(json['geoLon']),
       diskCountsNetwork: serializer.fromJson<bool>(json['diskCountsNetwork']),
+      createdAt: serializer.fromJson<int?>(json['createdAt']),
     );
   }
   @override
@@ -2241,6 +2275,7 @@ class ServerRow extends DataClass implements Insertable<ServerRow> {
       'geoLat': serializer.toJson<double?>(geoLat),
       'geoLon': serializer.toJson<double?>(geoLon),
       'diskCountsNetwork': serializer.toJson<bool>(diskCountsNetwork),
+      'createdAt': serializer.toJson<int?>(createdAt),
     };
   }
 
@@ -2269,6 +2304,7 @@ class ServerRow extends DataClass implements Insertable<ServerRow> {
     Value<double?> geoLat = const Value.absent(),
     Value<double?> geoLon = const Value.absent(),
     bool? diskCountsNetwork,
+    Value<int?> createdAt = const Value.absent(),
   }) => ServerRow(
     updatedAt: updatedAt ?? this.updatedAt,
     rev: rev ?? this.rev,
@@ -2302,6 +2338,7 @@ class ServerRow extends DataClass implements Insertable<ServerRow> {
     geoLat: geoLat.present ? geoLat.value : this.geoLat,
     geoLon: geoLon.present ? geoLon.value : this.geoLon,
     diskCountsNetwork: diskCountsNetwork ?? this.diskCountsNetwork,
+    createdAt: createdAt.present ? createdAt.value : this.createdAt,
   );
   ServerRow copyWithCompanion(ServersCompanion data) {
     return ServerRow(
@@ -2349,6 +2386,7 @@ class ServerRow extends DataClass implements Insertable<ServerRow> {
       diskCountsNetwork: data.diskCountsNetwork.present
           ? data.diskCountsNetwork.value
           : this.diskCountsNetwork,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
   }
 
@@ -2378,7 +2416,8 @@ class ServerRow extends DataClass implements Insertable<ServerRow> {
           ..write('scriptDir: $scriptDir, ')
           ..write('geoLat: $geoLat, ')
           ..write('geoLon: $geoLon, ')
-          ..write('diskCountsNetwork: $diskCountsNetwork')
+          ..write('diskCountsNetwork: $diskCountsNetwork, ')
+          ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
   }
@@ -2409,6 +2448,7 @@ class ServerRow extends DataClass implements Insertable<ServerRow> {
     geoLat,
     geoLon,
     diskCountsNetwork,
+    createdAt,
   ]);
   @override
   bool operator ==(Object other) =>
@@ -2437,7 +2477,8 @@ class ServerRow extends DataClass implements Insertable<ServerRow> {
           other.scriptDir == this.scriptDir &&
           other.geoLat == this.geoLat &&
           other.geoLon == this.geoLon &&
-          other.diskCountsNetwork == this.diskCountsNetwork);
+          other.diskCountsNetwork == this.diskCountsNetwork &&
+          other.createdAt == this.createdAt);
 }
 
 class ServersCompanion extends UpdateCompanion<ServerRow> {
@@ -2465,6 +2506,7 @@ class ServersCompanion extends UpdateCompanion<ServerRow> {
   final Value<double?> geoLat;
   final Value<double?> geoLon;
   final Value<bool> diskCountsNetwork;
+  final Value<int?> createdAt;
   const ServersCompanion({
     this.updatedAt = const Value.absent(),
     this.rev = const Value.absent(),
@@ -2490,6 +2532,7 @@ class ServersCompanion extends UpdateCompanion<ServerRow> {
     this.geoLat = const Value.absent(),
     this.geoLon = const Value.absent(),
     this.diskCountsNetwork = const Value.absent(),
+    this.createdAt = const Value.absent(),
   });
   ServersCompanion.insert({
     this.updatedAt = const Value.absent(),
@@ -2516,6 +2559,7 @@ class ServersCompanion extends UpdateCompanion<ServerRow> {
     this.geoLat = const Value.absent(),
     this.geoLon = const Value.absent(),
     this.diskCountsNetwork = const Value.absent(),
+    this.createdAt = const Value.absent(),
   }) : id = Value(id),
        name = Value(name);
   static Insertable<ServerRow> custom({
@@ -2543,6 +2587,7 @@ class ServersCompanion extends UpdateCompanion<ServerRow> {
     Expression<double>? geoLat,
     Expression<double>? geoLon,
     Expression<bool>? diskCountsNetwork,
+    Expression<int>? createdAt,
   }) {
     return RawValuesInsertable({
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -2569,6 +2614,7 @@ class ServersCompanion extends UpdateCompanion<ServerRow> {
       if (geoLat != null) 'geo_lat': geoLat,
       if (geoLon != null) 'geo_lon': geoLon,
       if (diskCountsNetwork != null) 'disk_counts_network': diskCountsNetwork,
+      if (createdAt != null) 'created_at': createdAt,
     });
   }
 
@@ -2597,6 +2643,7 @@ class ServersCompanion extends UpdateCompanion<ServerRow> {
     Value<double?>? geoLat,
     Value<double?>? geoLon,
     Value<bool>? diskCountsNetwork,
+    Value<int?>? createdAt,
   }) {
     return ServersCompanion(
       updatedAt: updatedAt ?? this.updatedAt,
@@ -2623,6 +2670,7 @@ class ServersCompanion extends UpdateCompanion<ServerRow> {
       geoLat: geoLat ?? this.geoLat,
       geoLon: geoLon ?? this.geoLon,
       diskCountsNetwork: diskCountsNetwork ?? this.diskCountsNetwork,
+      createdAt: createdAt ?? this.createdAt,
     );
   }
 
@@ -2701,6 +2749,9 @@ class ServersCompanion extends UpdateCompanion<ServerRow> {
     if (diskCountsNetwork.present) {
       map['disk_counts_network'] = Variable<bool>(diskCountsNetwork.value);
     }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
     return map;
   }
 
@@ -2730,7 +2781,8 @@ class ServersCompanion extends UpdateCompanion<ServerRow> {
           ..write('scriptDir: $scriptDir, ')
           ..write('geoLat: $geoLat, ')
           ..write('geoLon: $geoLon, ')
-          ..write('diskCountsNetwork: $diskCountsNetwork')
+          ..write('diskCountsNetwork: $diskCountsNetwork, ')
+          ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
   }
@@ -12999,6 +13051,7 @@ typedef $$ServersTableCreateCompanionBuilder = ServersCompanion Function({
   Value<double?> geoLat,
   Value<double?> geoLon,
   Value<bool> diskCountsNetwork,
+  Value<int?> createdAt,
 });
 typedef $$ServersTableUpdateCompanionBuilder = ServersCompanion Function({
   Value<int> updatedAt,
@@ -13025,6 +13078,7 @@ typedef $$ServersTableUpdateCompanionBuilder = ServersCompanion Function({
   Value<double?> geoLat,
   Value<double?> geoLon,
   Value<bool> diskCountsNetwork,
+  Value<int?> createdAt,
 });
 
 final class $$ServersTableReferences
@@ -13443,6 +13497,11 @@ class $$ServersTableFilterComposer extends Composer<_$AppDb, $ServersTable> {
 
   ColumnFilters<bool> get diskCountsNetwork => $composableBuilder(
     column: $table.diskCountsNetwork,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -13950,6 +14009,11 @@ class $$ServersTableOrderingComposer extends Composer<_$AppDb, $ServersTable> {
     column: $table.diskCountsNetwork,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ServersTableAnnotationComposer
@@ -14052,6 +14116,9 @@ class $$ServersTableAnnotationComposer
     column: $table.diskCountsNetwork,
     builder: (column) => column,
   );
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
 
   Expression<T> credentialsRefs<T extends Object>(
     Expression<T> Function($$CredentialsTableAnnotationComposer a) f,
@@ -14500,6 +14567,7 @@ class $$ServersTableTableManager
                 Value<double?> geoLat = const Value.absent(),
                 Value<double?> geoLon = const Value.absent(),
                 Value<bool> diskCountsNetwork = const Value.absent(),
+                Value<int?> createdAt = const Value.absent(),
               }) => ServersCompanion(
                 updatedAt: updatedAt,
                 rev: rev,
@@ -14525,6 +14593,7 @@ class $$ServersTableTableManager
                 geoLat: geoLat,
                 geoLon: geoLon,
                 diskCountsNetwork: diskCountsNetwork,
+                createdAt: createdAt,
               ),
           createCompanionCallback:
               ({
@@ -14552,6 +14621,7 @@ class $$ServersTableTableManager
                 Value<double?> geoLat = const Value.absent(),
                 Value<double?> geoLon = const Value.absent(),
                 Value<bool> diskCountsNetwork = const Value.absent(),
+                Value<int?> createdAt = const Value.absent(),
               }) => ServersCompanion.insert(
                 updatedAt: updatedAt,
                 rev: rev,
@@ -14577,6 +14647,7 @@ class $$ServersTableTableManager
                 geoLat: geoLat,
                 geoLon: geoLon,
                 diskCountsNetwork: diskCountsNetwork,
+                createdAt: createdAt,
               ),
           withReferenceMapper: (p0) => p0
               .map(

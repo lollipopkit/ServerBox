@@ -40,6 +40,7 @@ _Spi _$SpiFromJson(Map<String, dynamic> json) => _Spi(
   sshUsage: json['sshUsage'] == null
       ? null
       : SshUsage.fromJson(json['sshUsage'] as Map<String, dynamic>),
+  createdAt: (json['createdAt'] as num?)?.toInt(),
 );
 
 Map<String, dynamic> _$SpiToJson(_Spi instance) => <String, dynamic>{
@@ -55,6 +56,7 @@ Map<String, dynamic> _$SpiToJson(_Spi instance) => <String, dynamic>{
   'routes': instance.routes.map((e) => e.toJson()).toList(),
   'dialMode': ?_$DialModeEnumMap[instance.dialMode],
   'sshUsage': ?instance.sshUsage?.toJson(),
+  'createdAt': ?instance.createdAt,
 };
 
 const _$SystemTypeEnumMap = {

@@ -1223,18 +1223,19 @@ class SettingStore extends SqliteStore with ThemeSettings {
 
   late final sshPageSortBy = propertyDefault<String>(
     'sshPageSortBy',
-    ServerPickerSortField.name.name,
-    // TODO: remove once no device syncs legacy int indices.
+    ServerPickerSortField.manual.name,
+    // TODO(migration): remove once no device syncs legacy int indices.
     fromObj: (obj) => ServerPickerSortField.fromStored(obj).name,
   );
   late final sshPageSortAsc = propertyDefault('sshPageSortAsc', true);
 
-  /// The remote desktop server picker has the terminal picker's four orders,
-  /// but keeps its own choice so changing tabs does not change the ordering.
+  /// The remote desktop server picker shares the terminal picker's sort
+  /// orders, but keeps its own choice so changing tabs does not change the
+  /// ordering.
   late final remoteDesktopSortBy = propertyDefault<String>(
     'remoteDesktopSortBy',
-    ServerPickerSortField.name.name,
-    // TODO: remove once no device syncs legacy int indices.
+    ServerPickerSortField.manual.name,
+    // TODO(migration): remove once no device syncs legacy int indices.
     fromObj: (obj) => ServerPickerSortField.fromStored(obj).name,
   );
   late final remoteDesktopSortAsc = propertyDefault(
