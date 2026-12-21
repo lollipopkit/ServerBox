@@ -39,6 +39,40 @@ describe('Desktop page', () => {
     await fireEvent.click(await screen.findByRole('button', { name: /office/ }))
     await fireEvent.click(screen.getByRole('button', { name: ll.desktopConnect() }))
     expect(screen.getByLabelText(ll.desktopPassword(), { exact: false })).toHaveAttribute('type', 'password')
+    expect(screen.getByText(ll.desktopPasswordNone())).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: ll.desktopConnect() })).toBeEnabled()
+  })
+
+  it('requires a password before connecting to an RDP route', async () => {
+    const rdpRoute: Route = {
+      id: 'd2',
+      name: 'winbox',
+      protocol: 'rdp',
+      host: '10.0.0.8',
+      port: 3389,
+      username: 'alice',
+      domain: 'CORP',
+      view_only: false,
+      shared: false,
+    }
+    getDesktops.mockResolvedValue({
+      desktops: [rdpRoute],
+      protocols: [{ id: 'rdp', default_port: 3389 }],
+    })
+    render(Desktop)
+    await fireEvent.click(await screen.findByRole('button', { name: /winbox/ }))
+    await fireEvent.click(screen.getByRole('button', { name: ll.desktopConnect() }))
+    const input = screen.getByLabelText(ll.desktopPassword(), { exact: false })
+    const connectBtn = screen.getByRole('button', { name: ll.desktopConnect() })
+    expect(input).toBeRequired()
+    expect(screen.queryByText(ll.desktopPasswordNone())).not.toBeInTheDocument()
+    expect(connectBtn).toBeDisabled()
+    const form = input.closest('form')!
+    await fireEvent.submit(form)
+    expect(api.issueWsTicket).not.toHaveBeenCalled()
+    expect(input).toBeInTheDocument()
+    await fireEvent.input(input, { target: { value: 's3cr3t' } })
+    expect(connectBtn).toBeEnabled()
   })
 
   it('removes a route by sending the set without it', async () => {

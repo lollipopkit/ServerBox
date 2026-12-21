@@ -121,9 +121,10 @@
     actionError = ''
   }
 
-  /// Opens the relay, then hands it to the viewer. An empty password is a real
-  /// answer: a desktop that wants one says so, and the session ends with that.
+  /// Opens the relay, then hands it to the viewer. VNC accepts an empty
+  /// password; IronRDP's credentials callback requires a non-empty one.
   async function connect(desktop: Desktop) {
+    if (desktop.protocol === 'rdp' && !password) return
     const serverId = servers.currentId
     pending = null
     busy = true
@@ -315,12 +316,12 @@
   {@const target = pending}
   <Dialog open wide title={$LL.desktopConnect()} onclose={dismissPassword}>
     {#snippet actions()}
-      <Button variant="primary" type="submit" form="desktop-connect-form" disabled={busy}>{$LL.desktopConnect()}</Button>
+      <Button variant="primary" type="submit" form="desktop-connect-form" disabled={busy || (target.protocol === 'rdp' && !password)}>{$LL.desktopConnect()}</Button>
       <Button variant="secondary" onclick={dismissPassword}>{$LL.cancel()}</Button>
     {/snippet}
     <form id="desktop-connect-form" onsubmit={(e) => { e.preventDefault(); void connect(target) }}>
       <p class="text-[12px] text-(--text-secondary)">{target.name} · <span class="lk-mono">{target.host}:{target.port}</span></p>
-      <Input class="mt-[13px]" id="desktop-password" label={$LL.desktopPassword()} type="password" autocomplete="off" bind:value={password} hint={$LL.desktopPasswordNone()} />
+      <Input class="mt-[13px]" id="desktop-password" label={$LL.desktopPassword()} type="password" autocomplete="off" required={target.protocol === 'rdp'} bind:value={password} hint={target.protocol === 'rdp' ? undefined : $LL.desktopPasswordNone()} />
     </form>
   </Dialog>
 {/if}
