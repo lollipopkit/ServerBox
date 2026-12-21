@@ -41,15 +41,7 @@ abstract final class Urls {
   /// entry during a release.
   static const pluginCatalog = '$site/plugins/index.json';
 
-  /// Fallback catalog index on GitHub Releases when the primary CDN endpoint
-  /// is unreachable.
-  static const pluginCatalogFallback =
-      '$thisRepo/releases/download/plugins-latest/index.json';
-
-  static const officialPluginCatalogUrls = <String>[
-    pluginCatalog,
-    pluginCatalogFallback,
-  ];
+  static const officialPluginCatalogUrls = <String>[pluginCatalog];
 
   /// What `{DIST}` and `{BRIGHT}` mean, and what a usable image URL looks
   /// like.

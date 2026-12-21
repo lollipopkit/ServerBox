@@ -73,7 +73,7 @@ pub struct Catalog {
     extra_task: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
     extra_fetch_timeout: RwLock<Duration>,
     source: RwLock<(String, Arc<dyn Fetch>)>,
-    /// Static `index.json` plugin catalog mirror URLs (primary CDN + fallback).
+    /// Static official `index.json` plugin catalog URLs (primary CDN by default).
     plugin_catalog_urls: RwLock<Vec<String>>,
     /// Admin-configured third-party `index.json` catalog URLs fetched alongside
     /// the official catalog mirrors.
@@ -95,10 +95,7 @@ fn default_plugin_catalog_urls() -> Vec<String> {
             return vec![trimmed.to_string()];
         }
     }
-    vec![
-        crate::apps::catalog::PLUGIN_CATALOG_URL.to_string(),
-        crate::apps::catalog::PLUGIN_CATALOG_FALLBACK_URL.to_string(),
-    ]
+    vec![crate::apps::catalog::PLUGIN_CATALOG_URL.to_string()]
 }
 
 impl Catalog {
@@ -585,10 +582,10 @@ fn accept_cached_fallback(
     FetchOutcome::Accepted(format!("desk/{id}.fsba"), bytes, reservation)
 }
 
-/// Fetches the static plugin `index.json` catalog across mirror [urls] in order
-/// (primary CDN then GitHub Releases fallback), reusing already-cached `.fsba`
-/// bytes whenever `sha256` matches, validating newly downloaded packages with
-/// `read_package` before accepting them, and bounding total retained bytes.
+/// Fetches the static plugin `index.json` catalog across [urls] in order,
+/// reusing already-cached `.fsba` bytes whenever `sha256` matches, validating
+/// newly downloaded packages with `read_package` before accepting them, and
+/// bounding total retained bytes.
 async fn fetch_plugin_index_files(
     urls: &[String],
     primary_repo: &str,

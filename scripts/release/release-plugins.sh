@@ -3,16 +3,14 @@
 #
 # Builds deterministically with the pinned Rust toolchain, signs every package
 # with the first-party Ed25519 key (`serverbox-2026`), self-verifies signatures
-# against `crates/sbm_app_runtime/src/sign.rs`, and publishes to:
-#   1. GitHub Releases: immutable archive `plugins-v<date-or-tag>` + two-phase
-#      atomic cutover of rolling fallback `plugins-latest` (`--latest=false`).
-#   2. Cloudflare R2: `s3://<bucket>/plugins/` (`serverbox.lollipopkit.com`),
-#      uploading immutable `<id>-<version>.fsba` first and mutable `SHA256SUMS`
-#      + `index.json` last.
+# against `crates/sbm_app_runtime/src/sign.rs`, and publishes to Cloudflare R2
+# (`s3://<bucket>/plugins/`, served at `serverbox.lollipopkit.com`), uploading
+# immutable `<id>-<version>.fsba` first and mutable `SHA256SUMS` + `index.json`
+# last.
 #
 # Credentials (never stored in GitHub Actions secrets; loaded once via 1Password
 # `op run` or pre-populated env vars, and unexported immediately so `cargo` /
-# `rustup` / `gh` never inherit them):
+# `rustup` never inherit them):
 #   - Ed25519 signing key: `op://$OP_VAULT/$OP_SIGNING_ITEM/password`
 #     (default: `op://Dev/sbm-app-signing/password`, same as build-desk-app.sh)
 #   - Cloudflare R2 (API Credential item in vault $OP_VAULT, default `serverbox-r2`):
@@ -22,8 +20,7 @@
 #       bucket     -> R2 Bucket name        (or env R2_BUCKET)
 #
 # Usage:
-#   scripts/release/release-plugins.sh [--tag plugins-v2026.12.14] [--dry-run]
-#                                      [--skip-r2] [--skip-gh] [--overwrite]
+#   scripts/release/release-plugins.sh [--dry-run] [--overwrite]
 #                                      [--out-dir DIR] [--r2-item ITEM] [--unsigned]
 
 set -euo pipefail
@@ -33,16 +30,13 @@ SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SO
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 
 # Immediately unexport any injected secrets so child processes (`rustup`,
-# `cargo` build scripts / proc-macros, `gh`) never inherit them unless scoped.
+# `cargo` build scripts / proc-macros) never inherit them unless scoped.
 export -n SBM_APP_SIGNING_KEY R2_ACCOUNT_ID R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
 
 ORIG_ARGS=("$@")
-TAG=""
 OUT_DIR=""
 KEEP_OUT_DIR=0
 DRY_RUN=0
-SKIP_R2=0
-SKIP_GH=0
 OVERWRITE=0
 SIGN=1
 OP_VAULT="${OP_VAULT:-Dev}"
@@ -52,13 +46,10 @@ R2_OP_ITEM="${R2_OP_ITEM:-serverbox-r2}"
 usage() {
   cat <<'EOF'
 Usage: scripts/release/release-plugins.sh [options]
-  --tag <tag>         Archive release tag (default: plugins-vYYYY.MM.DD)
   --out-dir <dir>     Write built artifacts into <dir> (must be inside repo root) and keep them
   --r2-item <name>    1Password item for Cloudflare R2 (default: serverbox-r2)
-  --skip-r2           Skip Cloudflare R2 upload
-  --skip-gh           Skip GitHub Releases upload
   --dry-run           Build, sign, and verify locally without uploading
-  --overwrite         Allow overwriting an existing plugins-v* GitHub Release
+  --overwrite         Use short cache TTL when replacing an existing .fsba version on R2
   --unsigned          Build without signing (only allowed with --dry-run)
   -h, --help          Show this help
 EOF
@@ -66,11 +57,8 @@ EOF
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --tag) TAG="${2:?missing value for --tag}"; shift 2 ;;
     --out-dir) OUT_DIR="${2:?missing value for --out-dir}"; KEEP_OUT_DIR=1; shift 2 ;;
     --r2-item) R2_OP_ITEM="${2:?missing value for --r2-item}"; shift 2 ;;
-    --skip-r2) SKIP_R2=1; shift ;;
-    --skip-gh) SKIP_GH=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --overwrite) OVERWRITE=1; shift ;;
     --unsigned) SIGN=0; shift ;;
@@ -86,12 +74,6 @@ fi
 
 cd "$REPO_ROOT"
 
-TAG="${TAG:-plugins-v$(date -u +%Y.%m.%d)}"
-if [[ ! "$TAG" =~ ^plugins-v[0-9A-Za-z][0-9A-Za-z._-]*[0-9A-Za-z]$ ]] || [[ "$TAG" == *..* ]]; then
-  echo "Invalid archive tag: $TAG" >&2
-  exit 1
-fi
-
 if [ "$SIGN" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
   echo "Refusing to publish unsigned plugins (pass --dry-run to test unsigned locally)." >&2
   exit 1
@@ -106,17 +88,14 @@ require_cmd shasum
 if [ "$SIGN" -eq 1 ]; then
   require_cmd openssl
 fi
-if [ "$DRY_RUN" -eq 0 ] && [ "$SKIP_GH" -eq 0 ]; then
-  require_cmd gh
-fi
-if [ "$DRY_RUN" -eq 0 ] && [ "$SKIP_R2" -eq 0 ]; then
+if [ "$DRY_RUN" -eq 0 ]; then
   if ! command -v rclone >/dev/null 2>&1 && ! command -v aws >/dev/null 2>&1; then
     echo "Missing uploader for Cloudflare R2: install rclone or aws CLI." >&2
     exit 1
   fi
 fi
 
-# Run preflight Git / GitHub checks BEFORE invoking 1Password or compiling.
+# Run preflight Git checks BEFORE invoking 1Password or compiling.
 if [ "${SBM_RELEASE_IN_OP:-0}" != "1" ] && [ "$DRY_RUN" -eq 0 ]; then
   dirty_paths=(
     plugins
@@ -135,13 +114,6 @@ if [ "${SBM_RELEASE_IN_OP:-0}" != "1" ] && [ "$DRY_RUN" -eq 0 ]; then
     echo "Current HEAD ($(git rev-parse --short HEAD)) is not pushed to any remote branch." >&2
     exit 1
   fi
-  if [ "$SKIP_GH" -eq 0 ]; then
-    gh auth status >/dev/null 2>&1 || { echo "gh CLI is not authenticated (run: gh auth login)." >&2; exit 1; }
-    if [ "$OVERWRITE" -eq 0 ] && gh release view "$TAG" >/dev/null 2>&1; then
-      echo "GitHub Release $TAG already exists. Re-run with --overwrite or pick another --tag." >&2
-      exit 1
-    fi
-  fi
 fi
 
 # Determine whether 1Password (`op run`) is needed for signing key and/or R2 creds.
@@ -155,7 +127,7 @@ if [ "$SIGN" -eq 1 ] && [ -z "${SBM_APP_SIGNING_KEY:-}" ]; then
   OP_ENV_ARGS+=("SBM_APP_SIGNING_KEY=op://${OP_VAULT}/${OP_SIGNING_ITEM}/password")
 fi
 
-if [ "$DRY_RUN" -eq 0 ] && [ "$SKIP_R2" -eq 0 ]; then
+if [ "$DRY_RUN" -eq 0 ]; then
   if [ -z "${R2_ACCOUNT_ID:-}" ]; then
     NEED_OP=1
     OP_ENV_ARGS+=("R2_ACCOUNT_ID=op://${OP_VAULT}/${R2_OP_ITEM}/account_id")
@@ -244,186 +216,68 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 
-commit_sha="$(git -C "$REPO_ROOT" rev-parse HEAD)"
-
-# Upload beside the old asset and rename over it instead of using `--clobber`,
-# which deletes first and would leave the release without metadata on failure.
-replace_release_asset_atomic() {
-  local repo_slug="$1"
-  local tag="$2"
-  local file_path="$3"
-  local asset_name tmp_dir stage_path release_api old_id new_id
-  asset_name="$(basename "$file_path")"
+endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+pkg_cache_control="public, max-age=31536000, immutable"
+if [ "$OVERWRITE" -eq 1 ]; then
+  pkg_cache_control="public, max-age=300"
+fi
+if command -v rclone >/dev/null 2>&1; then
   (
-    tmp_dir="$(mktemp -d)"
-    trap 'rm -rf "$tmp_dir"' EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    stage_path="${tmp_dir}/${asset_name}.new"
-    cp "$file_path" "$stage_path"
-    gh release upload "$tag" "$stage_path" --repo "$repo_slug" --clobber
-  )
-
-  release_api="repos/${repo_slug}/releases/tags/${tag}"
-  old_id="$(gh api "$release_api" --jq ".assets[] | select(.name == \"${asset_name}\") | .id")"
-  new_id="$(gh api "$release_api" --jq ".assets[] | select(.name == \"${asset_name}.new\") | .id")"
-  if [ -z "$new_id" ]; then
-    echo "${asset_name}.new is not on ${tag} after its upload; kept ${asset_name}" >&2
-    return 1
-  fi
-  if [ -n "$old_id" ]; then
-    gh api -X DELETE "repos/${repo_slug}/releases/assets/${old_id}" >/dev/null
-  fi
-  gh api -X PATCH "repos/${repo_slug}/releases/assets/${new_id}" -f name="$asset_name" >/dev/null
-}
-
-if [ "$SKIP_GH" -eq 0 ]; then
-  repo_slug="$(gh repo view --json nameWithOwner -q .nameWithOwner)"
-  archive_notes="$(cat <<NOTES
-Official first-party ServerBox Wasm plugins (\`.fsba\`).
-
-Primary CDN catalog: \`https://serverbox.lollipopkit.com/plugins/index.json\`
-Fallback catalog: \`https://github.com/lollipopkit/ServerBox/releases/download/plugins-latest/index.json\`
-
-\`\`\`sh
-shasum -a 256 -c SHA256SUMS
-\`\`\`
-NOTES
-)"
-  if gh release view "$TAG" >/dev/null 2>&1; then
-    gh release upload "$TAG" --clobber "${pkgs[@]}" "$OUT_DIR/SHA256SUMS" "$OUT_DIR/index.json"
-    gh release edit "$TAG" --title "Plugins $TAG" --notes "$archive_notes" --latest=false
-    if [ "$OVERWRITE" -eq 1 ]; then
-      expected_names=()
-      for pkg in "${pkgs[@]}"; do
-        expected_names+=("$(basename "$pkg")")
-      done
-      existing_tag_assets="$(gh release view "$TAG" --json assets -q '.assets[].name')"
-      while IFS= read -r asset; do
-        case "$asset" in
-          *.fsba)
-            keep=0
-            for name in "${expected_names[@]}"; do
-              if [ "$asset" = "$name" ]; then
-                keep=1
-                break
-              fi
-            done
-            if [ "$keep" -eq 0 ]; then
-              echo "[gh] Pruning obsolete asset $asset from $TAG"
-              gh release delete-asset "$TAG" "$asset" --yes
-            fi
-            ;;
-        esac
-      done <<< "$existing_tag_assets"
-    fi
-  else
-    gh release create "$TAG" "${pkgs[@]}" "$OUT_DIR/SHA256SUMS" "$OUT_DIR/index.json" \
-      --target "$commit_sha" \
-      --title "Plugins $TAG" \
-      --notes "$archive_notes" \
-      --latest=false
-  fi
-
-  # Two-phase atomic cutover for rolling `plugins-latest` fallback:
-  # upload new immutable versioned `.fsba` packages first (skipping unchanged
-  # filenames unless --overwrite to avoid a delete/re-upload 404 window), then
-  # cut over `SHA256SUMS` and `index.json` only after every `.fsba` is in place.
-  latest_notes="$(cat <<NOTES
-Rolling fallback mirror of the latest official ServerBox Wasm plugins (archive: \`$TAG\`, commit \`$commit_sha\`).
-
-Primary CDN catalog: \`https://serverbox.lollipopkit.com/plugins/index.json\`
-NOTES
-)"
-  if ! gh release view plugins-latest >/dev/null 2>&1; then
-    gh release create plugins-latest "${pkgs[@]}" \
-      --target "$commit_sha" \
-      --title "Plugins (Latest)" \
-      --notes "$latest_notes" \
-      --latest=false
-  else
-    existing_assets="$(gh release view plugins-latest --json assets -q '.assets[].name')"
-    to_upload=()
+    export RCLONE_CONFIG_R2_TYPE=s3
+    export RCLONE_CONFIG_R2_PROVIDER=Cloudflare
+    export RCLONE_CONFIG_R2_REGION=auto
+    export RCLONE_CONFIG_R2_ENDPOINT="$endpoint"
+    export RCLONE_CONFIG_R2_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
+    export RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
+    export RCLONE_CONFIG_R2_ACL=private
     for pkg in "${pkgs[@]}"; do
       name="$(basename "$pkg")"
-      if [ "$OVERWRITE" -eq 1 ] || ! grep -Fxq -- "$name" <<< "$existing_assets"; then
-        to_upload+=("$pkg")
-      fi
+      rclone copyto "$pkg" "r2:${R2_BUCKET}/plugins/${name}" \
+        --config /dev/null \
+        --s3-no-check-bucket \
+        --header-upload "Content-Type: application/gzip" \
+        --header-upload "Cache-Control: ${pkg_cache_control}"
     done
-    if [ "${#to_upload[@]}" -gt 0 ]; then
-      gh release upload plugins-latest --clobber "${to_upload[@]}"
-    fi
-  fi
-  replace_release_asset_atomic "$repo_slug" plugins-latest "$OUT_DIR/SHA256SUMS"
-  replace_release_asset_atomic "$repo_slug" plugins-latest "$OUT_DIR/index.json"
-  gh release edit plugins-latest --title "Plugins (Latest)" --notes "$latest_notes" --latest=false
-  echo "[gh] Published archive $TAG and updated rolling plugins-latest"
+    rclone copyto "$OUT_DIR/SHA256SUMS" "r2:${R2_BUCKET}/plugins/SHA256SUMS" \
+      --config /dev/null \
+      --s3-no-check-bucket \
+      --header-upload "Content-Type: text/plain; charset=utf-8" \
+      --header-upload "Cache-Control: public, max-age=300"
+    rclone copyto "$OUT_DIR/index.json" "r2:${R2_BUCKET}/plugins/index.json" \
+      --config /dev/null \
+      --s3-no-check-bucket \
+      --header-upload "Content-Type: application/json; charset=utf-8" \
+      --header-upload "Cache-Control: public, max-age=300"
+  )
+else
+  (
+    unset AWS_SESSION_TOKEN AWS_SECURITY_TOKEN AWS_PROFILE
+    export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
+    export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
+    export AWS_DEFAULT_REGION=auto
+    export AWS_REQUEST_CHECKSUM_CALCULATION=when_required
+    export AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
+    for pkg in "${pkgs[@]}"; do
+      name="$(basename "$pkg")"
+      aws s3 cp "$pkg" "s3://${R2_BUCKET}/plugins/${name}" \
+        --endpoint-url "$endpoint" \
+        --content-type "application/gzip" \
+        --cache-control "$pkg_cache_control"
+    done
+    aws s3 cp "$OUT_DIR/SHA256SUMS" "s3://${R2_BUCKET}/plugins/SHA256SUMS" \
+      --endpoint-url "$endpoint" \
+      --content-type "text/plain; charset=utf-8" \
+      --cache-control "public, max-age=300"
+    aws s3 cp "$OUT_DIR/index.json" "s3://${R2_BUCKET}/plugins/index.json" \
+      --endpoint-url "$endpoint" \
+      --content-type "application/json; charset=utf-8" \
+      --cache-control "public, max-age=300"
+  )
 fi
-
-if [ "$SKIP_R2" -eq 0 ]; then
-  endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-  pkg_cache_control="public, max-age=31536000, immutable"
-  if [ "$OVERWRITE" -eq 1 ]; then
-    pkg_cache_control="public, max-age=300"
-  fi
-  if command -v rclone >/dev/null 2>&1; then
-    (
-      export RCLONE_CONFIG_R2_TYPE=s3
-      export RCLONE_CONFIG_R2_PROVIDER=Cloudflare
-      export RCLONE_CONFIG_R2_REGION=auto
-      export RCLONE_CONFIG_R2_ENDPOINT="$endpoint"
-      export RCLONE_CONFIG_R2_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
-      export RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
-      export RCLONE_CONFIG_R2_ACL=private
-      for pkg in "${pkgs[@]}"; do
-        name="$(basename "$pkg")"
-        rclone copyto "$pkg" "r2:${R2_BUCKET}/plugins/${name}" \
-          --config /dev/null \
-          --s3-no-check-bucket \
-          --header-upload "Content-Type: application/gzip" \
-          --header-upload "Cache-Control: ${pkg_cache_control}"
-      done
-      rclone copyto "$OUT_DIR/SHA256SUMS" "r2:${R2_BUCKET}/plugins/SHA256SUMS" \
-        --config /dev/null \
-        --s3-no-check-bucket \
-        --header-upload "Content-Type: text/plain; charset=utf-8" \
-        --header-upload "Cache-Control: public, max-age=300"
-      rclone copyto "$OUT_DIR/index.json" "r2:${R2_BUCKET}/plugins/index.json" \
-        --config /dev/null \
-        --s3-no-check-bucket \
-        --header-upload "Content-Type: application/json; charset=utf-8" \
-        --header-upload "Cache-Control: public, max-age=300"
-    )
-  else
-    (
-      unset AWS_SESSION_TOKEN AWS_SECURITY_TOKEN AWS_PROFILE
-      export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
-      export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
-      export AWS_DEFAULT_REGION=auto
-      export AWS_REQUEST_CHECKSUM_CALCULATION=when_required
-      export AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
-      for pkg in "${pkgs[@]}"; do
-        name="$(basename "$pkg")"
-        aws s3 cp "$pkg" "s3://${R2_BUCKET}/plugins/${name}" \
-          --endpoint-url "$endpoint" \
-          --content-type "application/gzip" \
-          --cache-control "$pkg_cache_control"
-      done
-      aws s3 cp "$OUT_DIR/SHA256SUMS" "s3://${R2_BUCKET}/plugins/SHA256SUMS" \
-        --endpoint-url "$endpoint" \
-        --content-type "text/plain; charset=utf-8" \
-        --cache-control "public, max-age=300"
-      aws s3 cp "$OUT_DIR/index.json" "s3://${R2_BUCKET}/plugins/index.json" \
-        --endpoint-url "$endpoint" \
-        --content-type "application/json; charset=utf-8" \
-        --cache-control "public, max-age=300"
-    )
-  fi
-  unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
-  echo "[r2] Published ${#pkgs[@]} plugins + index.json to ${R2_BUCKET}/plugins/"
-  if [ "$OVERWRITE" -eq 1 ]; then
-    echo "[r2] Warning: --overwrite was used; purge previously cached immutable .fsba URLs on the CDN edge if replacing an existing version." >&2
-  fi
+unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
+echo "[r2] Published ${#pkgs[@]} plugins + index.json to ${R2_BUCKET}/plugins/"
+if [ "$OVERWRITE" -eq 1 ]; then
+  echo "[r2] Warning: --overwrite was used; purge previously cached immutable .fsba URLs on the CDN edge if replacing an existing version." >&2
 fi
 
 if [ "$KEEP_OUT_DIR" -eq 1 ]; then
