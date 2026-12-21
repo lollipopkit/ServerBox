@@ -63,6 +63,7 @@ import 'package:server_box/view/page/server/custom_cmds.dart';
 import 'package:server_box/view/page/server/edit/host_route_hint.dart';
 import 'package:server_box/view/page/server/edit/route_draft.dart';
 import 'package:server_box/view/page/server/edit/route_editor.dart';
+import 'package:server_box/view/page/server/edit/route_switch_sheet.dart';
 import 'package:server_box/view/page/server/edit/sections.dart';
 import 'package:server_box/view/widget/cert_sheet.dart';
 import 'package:server_box/view/widget/group_title.dart';
@@ -118,6 +119,26 @@ final class ServerEditArgs {
       draft = null,
       tailscaleAccountId = null,
       section = null;
+}
+
+final class _SwitchSimpleUndo {
+  const _SwitchSimpleUndo({
+    required this.title,
+    required this.detail,
+    required this.previousDraft,
+    required this.previousClearedPending,
+    required this.previousNeedsDirectHost,
+    required this.previousHadSshSecret,
+    required this.previousHadMonSecret,
+  });
+
+  final String title;
+  final String? detail;
+  final RouteDraftState previousDraft;
+  final Set<String> previousClearedPending;
+  final bool previousNeedsDirectHost;
+  final bool previousHadSshSecret;
+  final bool previousHadMonSecret;
 }
 
 class ServerEditPage extends ConsumerStatefulWidget {
@@ -235,6 +256,9 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
   final _useMonitorHttp = ValueNotifier(false);
   final _preferMonitorHttp = ValueNotifier(false);
   final _local = ValueNotifier(false);
+  final _simpleNeedsDirectHost = ValueNotifier(false);
+  final _switchUndo = ValueNotifier<_SwitchSimpleUndo?>(null);
+  bool _switchingMode = false;
 
   // SshUsage (shared by Simple and Advanced modes)
   final _fileTransport = ValueNotifier(SshFileTransport.sftp);
@@ -354,6 +378,8 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
     _useMonitorHttp.dispose();
     _preferMonitorHttp.dispose();
     _local.dispose();
+    _simpleNeedsDirectHost.dispose();
+    _switchUndo.dispose();
     _fileTransport.dispose();
     _moshEnabled.dispose();
     _moshPrediction.dispose();

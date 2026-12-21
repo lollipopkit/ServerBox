@@ -8239,6 +8239,71 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get snippetExited => '已退出';
+
+  @override
+  String get routeSwitchSimpleTitle => '选择要保留的路由';
+
+  @override
+  String get routeSwitchSimpleConfirm => '切换到简洁模式';
+
+  @override
+  String routeSwitchSimpleDropOthers(int count) {
+    return '其余 $count 条路由将被移除。';
+  }
+
+  @override
+  String get routeSwitchSimpleDone => '已切换回简洁模式';
+
+  @override
+  String routeSwitchSimpleDoneMulti(String route, int count) {
+    return '已保留「$route」，其余 $count 条已移除';
+  }
+
+  @override
+  String get routeSwitchSimpleUndo => '撤销';
+
+  @override
+  String routeFlattenRemoveVia(String via) {
+    return '移除 → $via';
+  }
+
+  @override
+  String routeFlattenClearDialMode(String mode) {
+    return '清除策略：$mode';
+  }
+
+  @override
+  String get routeFlattenCloneShared => '共享 → 私有副本';
+
+  @override
+  String get routeFlattenRemoveLegacy => '移除旧版 SSH 算法';
+
+  @override
+  String get routeFlattenRemoveControlPath => '移除连接复用路径';
+
+  @override
+  String get routeFlattenTrimIdentityFiles => '保留一组密钥配置';
+
+  @override
+  String get routeFlattenClearForwardAgent => '关闭 Agent 转发';
+
+  @override
+  String get routeFlattenTailcatHint => '已移除 Tailcat，请填写直连主机地址。';
+
+  @override
+  String get routeFlattenTailcatBadge => '需填写直连主机';
+
+  @override
+  String get routeFlattenUnavailable => '已清除不支持的路由';
+
+  @override
+  String get routeFlattenEnableRoute => '启用该路由';
+
+  @override
+  String get routeFlattenClearedCertPin => '清除证书固定';
+
+  @override
+  String get routeFlattenResetCredential => '重置缺失凭据';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -16479,4 +16544,69 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get snippetExited => '已退出';
+
+  @override
+  String get routeSwitchSimpleTitle => '選擇要保留的路由';
+
+  @override
+  String get routeSwitchSimpleConfirm => '切換至簡潔模式';
+
+  @override
+  String routeSwitchSimpleDropOthers(int count) {
+    return '其餘 $count 條路由將被移除。';
+  }
+
+  @override
+  String get routeSwitchSimpleDone => '已切換回簡潔模式';
+
+  @override
+  String routeSwitchSimpleDoneMulti(String route, int count) {
+    return '已保留「$route」，其餘 $count 條已移除';
+  }
+
+  @override
+  String get routeSwitchSimpleUndo => '復原';
+
+  @override
+  String routeFlattenRemoveVia(String via) {
+    return '移除 → $via';
+  }
+
+  @override
+  String routeFlattenClearDialMode(String mode) {
+    return '清除策略：$mode';
+  }
+
+  @override
+  String get routeFlattenCloneShared => '共用 → 私有副本';
+
+  @override
+  String get routeFlattenRemoveLegacy => '移除舊版 SSH 演算法';
+
+  @override
+  String get routeFlattenRemoveControlPath => '移除連線複用路徑';
+
+  @override
+  String get routeFlattenTrimIdentityFiles => '保留一組金鑰設定';
+
+  @override
+  String get routeFlattenClearForwardAgent => '關閉 Agent 轉發';
+
+  @override
+  String get routeFlattenTailcatHint => '已移除 Tailcat，請填寫直連主機位址。';
+
+  @override
+  String get routeFlattenTailcatBadge => '需填寫直連主機';
+
+  @override
+  String get routeFlattenUnavailable => '已清除不支援的路由';
+
+  @override
+  String get routeFlattenEnableRoute => '啟用該路由';
+
+  @override
+  String get routeFlattenClearedCertPin => '清除憑證固定';
+
+  @override
+  String get routeFlattenResetCredential => '重設缺失憑證';
 }

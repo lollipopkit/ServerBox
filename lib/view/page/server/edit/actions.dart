@@ -538,39 +538,253 @@ extension _Actions on _ServerEditPageState {
 
   /// Switches between Simple and Advanced route editing modes.
   void _switchMode(bool toAdvanced) {
-    if (toAdvanced == _advancedMode.value) return;
+    if (toAdvanced == _advancedMode.value || _switchingMode) return;
     final storeNodes = {for (final n in Stores.node.fetch()) n.id: n};
     final storeCreds = {for (final c in Stores.credential.fetch()) c.id: c};
 
     if (toAdvanced) {
+      if (_simpleNeedsDirectHost.value &&
+          _useSsh.value &&
+          !_local.value &&
+          _ipController.text.trim().isEmpty) {
+        Toast.info(l10n.routeFlattenTailcatHint);
+        return;
+      }
       if (!_validateSimpleBeforeAdvanced()) return;
+      _switchUndo.value = null;
+      _simpleNeedsDirectHost.value = false;
       _commitAdvancedDraft(_materializeSimpleDraftLenient());
       return;
     }
 
     final draft = _routeDraft.value;
-    _clearedPendingViaNodeIds.addAll(draft.clearedPendingViaNodeIds);
     final merged = draft.mergedMaps(
       serverId: _serverId,
       storeNodes: storeNodes,
       storeCreds: storeCreds,
     );
-    if (!RouteDraftState.isSimple(
+    if (RouteDraftState.isSimple(
       serverId: _serverId,
       routes: draft.routes,
       dialMode: draft.dialMode,
       allNodes: merged.nodesById,
       allCreds: merged.credsById,
     )) {
-      Toast.info(l10n.routeEditorAdvanced);
+      _switchUndo.value = null;
+      _clearedPendingViaNodeIds.addAll(draft.clearedPendingViaNodeIds);
+      _simpleNeedsDirectHost.value = false;
+      _hydrateSimpleFromDraft(
+        draft,
+        allNodes: merged.nodesById,
+        allCreds: merged.credsById,
+      );
+      _advancedMode.value = false;
       return;
     }
-    _hydrateSimpleFromDraft(
-      draft,
-      allNodes: merged.nodesById,
-      allCreds: merged.credsById,
+
+    final tsAccounts = {
+      for (final a in ref.read(tailscaleAccountProvider).accounts) a.id: a,
+    };
+    final serversById = ref.read(serversProvider).servers;
+
+    if (draft.routes.length <= 1) {
+      final result = RouteDraftState.flattenRouteForSimple(
+        serverId: _serverId,
+        sourceDraft: draft,
+        route: draft.routes.firstOrNull,
+        allNodes: merged.nodesById,
+        allCreds: merged.credsById,
+        tsAccounts: tsAccounts,
+        serversById: serversById,
+      );
+      _applyFlattenToSimple(
+        result,
+        previousDraft: draft,
+        previousClearedPending: Set<String>.of(_clearedPendingViaNodeIds),
+        storeNodes: storeNodes,
+        storeCreds: storeCreds,
+        keptLabel: null,
+        droppedCount: 0,
+      );
+      return;
+    }
+
+    unawaited(
+      _pickRouteAndSwitchToSimple(
+        draft: draft,
+        merged: merged,
+        tsAccounts: tsAccounts,
+        serversById: serversById,
+      ),
     );
+  }
+
+  Future<void> _pickRouteAndSwitchToSimple({
+    required RouteDraftState draft,
+    required ({
+      Map<String, Node> nodesById,
+      Map<String, rc.Credential> credsById,
+    })
+    merged,
+    required Map<String, TailscaleAccount> tsAccounts,
+    required Map<String, Spi> serversById,
+  }) async {
+    _switchingMode = true;
+    final ServerRoute? picked;
+    try {
+      picked = await showKeepOneRouteSheet(
+        context,
+        serverId: _serverId,
+        draft: draft,
+        allNodes: merged.nodesById,
+        allCreds: merged.credsById,
+        tsAccounts: tsAccounts,
+        serversById: serversById,
+      );
+    } finally {
+      _switchingMode = false;
+    }
+    if (picked == null || !mounted || !_advancedMode.value) return;
+    if (!identical(_routeDraft.value, draft)) return;
+
+    // Re-read stores after the async sheet so concurrent edits to shared objects
+    // are not overwritten with stale snapshots.
+    final freshStoreNodes = {for (final n in Stores.node.fetch()) n.id: n};
+    final freshStoreCreds = {
+      for (final c in Stores.credential.fetch()) c.id: c,
+    };
+    final freshMerged = draft.mergedMaps(
+      serverId: _serverId,
+      storeNodes: freshStoreNodes,
+      storeCreds: freshStoreCreds,
+    );
+    final freshTsAccounts = {
+      for (final a in ref.read(tailscaleAccountProvider).accounts) a.id: a,
+    };
+    final freshServersById = ref.read(serversProvider).servers;
+
+    final result = RouteDraftState.flattenRouteForSimple(
+      serverId: _serverId,
+      sourceDraft: draft,
+      route: picked,
+      allNodes: freshMerged.nodesById,
+      allCreds: freshMerged.credsById,
+      tsAccounts: freshTsAccounts,
+      serversById: freshServersById,
+    );
+    final node = freshMerged.nodesById[picked.nodeId];
+    final keptLabel = node == null
+        ? picked.nodeId
+        : RouteDraftState.describeNode(
+            node,
+            allCreds: freshMerged.credsById,
+            tsAccounts: freshTsAccounts,
+            serversById: freshServersById,
+          );
+    _applyFlattenToSimple(
+      result,
+      previousDraft: draft,
+      previousClearedPending: Set<String>.of(_clearedPendingViaNodeIds),
+      storeNodes: freshStoreNodes,
+      storeCreds: freshStoreCreds,
+      keptLabel: keptLabel,
+      droppedCount: draft.routes.length - 1,
+    );
+  }
+
+  void _applyFlattenToSimple(
+    RouteFlattenResult result, {
+    required RouteDraftState previousDraft,
+    required Set<String> previousClearedPending,
+    required Map<String, Node> storeNodes,
+    required Map<String, rc.Credential> storeCreds,
+    required String? keptLabel,
+    required int droppedCount,
+  }) {
+    final prevNeedsDirectHost = _simpleNeedsDirectHost.value;
+    final prevHadSshSecret = _storedSecrets.contains(_passwordController);
+    final prevHadMonSecret = _storedSecrets.contains(_monitor.pwdCtrl);
+
+    _clearedPendingViaNodeIds
+      ..clear()
+      ..addAll(result.draft.clearedPendingViaNodeIds);
+    _routeDraft.value = result.draft;
+    final nextMerged = result.draft.mergedMaps(
+      serverId: _serverId,
+      storeNodes: storeNodes,
+      storeCreds: storeCreds,
+    );
+    _hydrateSimpleFromDraft(
+      result.draft,
+      allNodes: nextMerged.nodesById,
+      allCreds: nextMerged.credsById,
+    );
+    if (result.clonedFromCredId case final origId?) {
+      final origCred = storeCreds[origId];
+      if (origCred != null && _credHasStoredPwd(origCred)) {
+        if (_simpleSshCredId != null &&
+            result.draft.ownedCredentials[_simpleSshCredId]
+                is rc.SshCredential &&
+            _passwordController.text.isNotEmpty) {
+          _storedSecrets.add(_passwordController);
+        }
+        if (_simpleMonitorCredId != null &&
+            result.draft.ownedCredentials[_simpleMonitorCredId]
+                is rc.MonitorCredential &&
+            _monitor.pwdCtrl.text.isNotEmpty) {
+          _storedSecrets.add(_monitor.pwdCtrl);
+        }
+      }
+    }
+    _simpleNeedsDirectHost.value = result.needsDirectHost;
     _advancedMode.value = false;
+
+    final seenLabels = <String>{};
+    final changeParts = [
+      for (final c in result.changes)
+        if (seenLabels.add(routeFlattenChangeLabel(c)))
+          routeFlattenChangeLabel(c),
+    ];
+    final title = droppedCount > 0 && keptLabel != null
+        ? l10n.routeSwitchSimpleDoneMulti(keptLabel, droppedCount)
+        : l10n.routeSwitchSimpleDone;
+    final detail = changeParts.isEmpty ? null : changeParts.join(' · ');
+
+    if (droppedCount > 0 || !result.isLossless) {
+      _switchUndo.value = _SwitchSimpleUndo(
+        title: title,
+        detail: detail,
+        previousDraft: previousDraft,
+        previousClearedPending: previousClearedPending,
+        previousNeedsDirectHost: prevNeedsDirectHost,
+        previousHadSshSecret: prevHadSshSecret,
+        previousHadMonSecret: prevHadMonSecret,
+      );
+    } else {
+      _switchUndo.value = null;
+    }
+  }
+
+  void _undoSwitchToSimple() {
+    final snap = _switchUndo.value;
+    if (snap == null || _advancedMode.value) return;
+    _switchUndo.value = null;
+    _clearedPendingViaNodeIds
+      ..clear()
+      ..addAll(snap.previousClearedPending);
+    _routeDraft.value = snap.previousDraft;
+    _simpleNeedsDirectHost.value = snap.previousNeedsDirectHost;
+    if (snap.previousHadSshSecret) {
+      _storedSecrets.add(_passwordController);
+    } else {
+      _storedSecrets.remove(_passwordController);
+    }
+    if (snap.previousHadMonSecret) {
+      _storedSecrets.add(_monitor.pwdCtrl);
+    } else {
+      _storedSecrets.remove(_monitor.pwdCtrl);
+    }
+    _advancedMode.value = true;
   }
 
   String? _currentCloudflareTargetHost() {
@@ -580,6 +794,9 @@ extension _Actions on _ServerEditPageState {
   }
 
   void _onSshHostChanged() {
+    if (_simpleNeedsDirectHost.value && _ipController.text.trim().isNotEmpty) {
+      _simpleNeedsDirectHost.value = false;
+    }
     final current = _currentCloudflareTargetHost();
     if (_cfVerifiedApp.value case final verified? when verified.host != current) {
       _cfVerifiedApp.value = null;
@@ -1041,6 +1258,7 @@ extension _Actions on _ServerEditPageState {
       _identityAgentCtrl.clear();
     }
     if (!sawMonitor) {
+      _monitor.clear();
       _storedSecrets.remove(_monitor.pwdCtrl);
     }
 
@@ -1713,6 +1931,7 @@ extension _Actions on _ServerEditPageState {
       bmc: bmc,
     );
     if (!saved || !mounted) return;
+    _switchUndo.value = null;
     if (pruned.pendingTailscaleNodes.isNotEmpty) {
       ref.read(routeNodesProvider.notifier).reload();
     }
@@ -1935,6 +2154,13 @@ extension _Utils on _ServerEditPageState {
     }
   }
 
+  bool _credHasStoredPwd(rc.Credential c) => switch (c) {
+    rc.SshCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
+    rc.MonitorCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
+    rc.ProxyCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
+    rc.CloudflareCredential() => true,
+  };
+
   void _initWithSpi(Spi spi) {
     _nameController.text = spi.name;
 
@@ -1959,13 +2185,7 @@ extension _Utils on _ServerEditPageState {
       ..clear()
       ..addAll([
         for (final c in storedDraft.ownedCredentials.values)
-          if (switch (c) {
-            rc.SshCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
-            rc.MonitorCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
-            rc.ProxyCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
-            rc.CloudflareCredential() => true,
-          })
-            c.id,
+          if (_credHasStoredPwd(c)) c.id,
       ]);
     _routeDraft.value = storedDraft;
     final merged = storedDraft.mergedMaps(

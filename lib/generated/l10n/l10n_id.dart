@@ -8682,4 +8682,70 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get snippetExited => 'Selesai';
+
+  @override
+  String get routeSwitchSimpleTitle => 'Pertahankan satu rute';
+
+  @override
+  String get routeSwitchSimpleConfirm => 'Beralih ke Sederhana';
+
+  @override
+  String routeSwitchSimpleDropOthers(int count) {
+    return '$count rute lainnya akan dihapus.';
+  }
+
+  @override
+  String get routeSwitchSimpleDone => 'Beralih ke mode Sederhana';
+
+  @override
+  String routeSwitchSimpleDoneMulti(String route, int count) {
+    return '$route dipertahankan, $count rute lain dihapus';
+  }
+
+  @override
+  String get routeSwitchSimpleUndo => 'Urungkan';
+
+  @override
+  String routeFlattenRemoveVia(String via) {
+    return 'Hapus → $via';
+  }
+
+  @override
+  String routeFlattenClearDialMode(String mode) {
+    return 'Hapus mode panggilan: $mode';
+  }
+
+  @override
+  String get routeFlattenCloneShared => 'Bersama → salinan privat';
+
+  @override
+  String get routeFlattenRemoveLegacy => 'Hapus algoritma SSH lama';
+
+  @override
+  String get routeFlattenRemoveControlPath => 'Hapus ControlPath';
+
+  @override
+  String get routeFlattenTrimIdentityFiles => 'Simpan 1 konfigurasi kunci';
+
+  @override
+  String get routeFlattenClearForwardAgent => 'Nonaktifkan penerusan agen';
+
+  @override
+  String get routeFlattenTailcatHint =>
+      'Tailcat dihapus. Masukkan host langsung.';
+
+  @override
+  String get routeFlattenTailcatBadge => 'Host langsung diperlukan';
+
+  @override
+  String get routeFlattenUnavailable => 'Rute tidak didukung dibersihkan';
+
+  @override
+  String get routeFlattenEnableRoute => 'Aktifkan rute';
+
+  @override
+  String get routeFlattenClearedCertPin => 'Hapus sertifikat tersemat';
+
+  @override
+  String get routeFlattenResetCredential => 'Atur ulang kredensial yang hilang';
 }

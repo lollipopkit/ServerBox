@@ -8685,4 +8685,81 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get snippetExited => 'Exited';
+
+  @override
+  String get routeSwitchSimpleTitle => 'Keep one route';
+
+  @override
+  String get routeSwitchSimpleConfirm => 'Switch to Simple';
+
+  @override
+  String routeSwitchSimpleDropOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count other routes will be removed.',
+      one: '1 other route will be removed.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get routeSwitchSimpleDone => 'Switched to Simple';
+
+  @override
+  String routeSwitchSimpleDoneMulti(String route, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Kept $route, removed $count other routes',
+      one: 'Kept $route, removed 1 other route',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get routeSwitchSimpleUndo => 'Undo';
+
+  @override
+  String routeFlattenRemoveVia(String via) {
+    return 'Drop → $via';
+  }
+
+  @override
+  String routeFlattenClearDialMode(String mode) {
+    return 'Clear dial mode: $mode';
+  }
+
+  @override
+  String get routeFlattenCloneShared => 'Shared → private copy';
+
+  @override
+  String get routeFlattenRemoveLegacy => 'Drop legacy SSH algorithms';
+
+  @override
+  String get routeFlattenRemoveControlPath => 'Drop ControlPath';
+
+  @override
+  String get routeFlattenTrimIdentityFiles => 'Keep 1 key configuration';
+
+  @override
+  String get routeFlattenClearForwardAgent => 'Disable agent forwarding';
+
+  @override
+  String get routeFlattenTailcatHint => 'Tailcat removed. Enter a direct host.';
+
+  @override
+  String get routeFlattenTailcatBadge => 'Direct host required';
+
+  @override
+  String get routeFlattenUnavailable => 'Unsupported route cleared';
+
+  @override
+  String get routeFlattenEnableRoute => 'Enable route';
+
+  @override
+  String get routeFlattenClearedCertPin => 'Clear pinned certificate';
+
+  @override
+  String get routeFlattenResetCredential => 'Reset missing credential';
 }

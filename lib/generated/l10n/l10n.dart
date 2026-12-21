@@ -14854,6 +14854,120 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Exited'**
   String get snippetExited;
+
+  /// Sheet title when switching a multi-route server from Advanced back to Simple mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep one route'**
+  String get routeSwitchSimpleTitle;
+
+  /// Confirm button label in the keep-one-route sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to Simple'**
+  String get routeSwitchSimpleConfirm;
+
+  /// Notice showing how many other routes will be removed.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 other route will be removed.} other{{count} other routes will be removed.}}'**
+  String routeSwitchSimpleDropOthers(int count);
+
+  /// Toast shown after switching from Advanced back to Simple mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Switched to Simple'**
+  String get routeSwitchSimpleDone;
+
+  /// Toast shown after keeping one route and switching back to Simple mode.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Kept {route}, removed 1 other route} other{Kept {route}, removed {count} other routes}}'**
+  String routeSwitchSimpleDoneMulti(String route, int count);
+
+  /// Toast action label to undo switching back to Simple mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get routeSwitchSimpleUndo;
+
+  /// Adjustment label when stripping intermediate hops.
+  ///
+  /// In en, this message translates to:
+  /// **'Drop → {via}'**
+  String routeFlattenRemoveVia(String via);
+
+  /// Adjustment label when clearing a custom dial mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear dial mode: {mode}'**
+  String routeFlattenClearDialMode(String mode);
+
+  /// Adjustment label when cloning a shared node or credential into a private copy.
+  ///
+  /// In en, this message translates to:
+  /// **'Shared → private copy'**
+  String get routeFlattenCloneShared;
+
+  /// Adjustment label when clearing legacy SSH algorithms.
+  ///
+  /// In en, this message translates to:
+  /// **'Drop legacy SSH algorithms'**
+  String get routeFlattenRemoveLegacy;
+
+  /// Adjustment label when clearing SSH ControlPath.
+  ///
+  /// In en, this message translates to:
+  /// **'Drop ControlPath'**
+  String get routeFlattenRemoveControlPath;
+
+  /// Adjustment label when simplifying multiple key configurations.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep 1 key configuration'**
+  String get routeFlattenTrimIdentityFiles;
+
+  /// Adjustment label when disabling forwardAgent without identityAgent.
+  ///
+  /// In en, this message translates to:
+  /// **'Disable agent forwarding'**
+  String get routeFlattenClearForwardAgent;
+
+  /// Inline warning after flattening a Tailcat route into Simple mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Tailcat removed. Enter a direct host.'**
+  String get routeFlattenTailcatHint;
+
+  /// Badge label indicating a direct host is required after removing Tailcat.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct host required'**
+  String get routeFlattenTailcatBadge;
+
+  /// Adjustment label when an unsupported or incomplete route is reset.
+  ///
+  /// In en, this message translates to:
+  /// **'Unsupported route cleared'**
+  String get routeFlattenUnavailable;
+
+  /// Adjustment label when enabling a disabled route.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable route'**
+  String get routeFlattenEnableRoute;
+
+  /// Adjustment label when clearing a pinned Monitor TLS certificate after removing hops.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear pinned certificate'**
+  String get routeFlattenClearedCertPin;
+
+  /// Adjustment label when resetting a missing or mismatched credential.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset missing credential'**
+  String get routeFlattenResetCredential;
 }
 
 class _AppLocalizationsDelegate

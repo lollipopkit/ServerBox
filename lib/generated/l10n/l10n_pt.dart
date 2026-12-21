@@ -8774,4 +8774,83 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get snippetExited => 'Encerrado';
+
+  @override
+  String get routeSwitchSimpleTitle => 'Manter uma rota';
+
+  @override
+  String get routeSwitchSimpleConfirm => 'Mudar para Simples';
+
+  @override
+  String routeSwitchSimpleDropOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count outras rotas serão removidas.',
+      one: '1 outra rota será removida.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get routeSwitchSimpleDone => 'Mudado para Simples';
+
+  @override
+  String routeSwitchSimpleDoneMulti(String route, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$route mantida, $count outras rotas removidas',
+      one: '$route mantida, 1 outra rota removida',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get routeSwitchSimpleUndo => 'Desfazer';
+
+  @override
+  String routeFlattenRemoveVia(String via) {
+    return 'Remover → $via';
+  }
+
+  @override
+  String routeFlattenClearDialMode(String mode) {
+    return 'Limpar modo: $mode';
+  }
+
+  @override
+  String get routeFlattenCloneShared => 'Compartilhada → cópia privada';
+
+  @override
+  String get routeFlattenRemoveLegacy => 'Remover algoritmos SSH legados';
+
+  @override
+  String get routeFlattenRemoveControlPath => 'Remover ControlPath';
+
+  @override
+  String get routeFlattenTrimIdentityFiles => 'Manter 1 config. de chave';
+
+  @override
+  String get routeFlattenClearForwardAgent =>
+      'Desativar encaminhamento de agente';
+
+  @override
+  String get routeFlattenTailcatHint =>
+      'Tailcat removido. Informe um host direto.';
+
+  @override
+  String get routeFlattenTailcatBadge => 'Host direto necessário';
+
+  @override
+  String get routeFlattenUnavailable => 'Rota não suportada limpa';
+
+  @override
+  String get routeFlattenEnableRoute => 'Ativar rota';
+
+  @override
+  String get routeFlattenClearedCertPin => 'Limpar certificado fixado';
+
+  @override
+  String get routeFlattenResetCredential => 'Redefinir credencial ausente';
 }

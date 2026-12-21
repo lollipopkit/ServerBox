@@ -506,4 +506,361 @@ final class RouteDraftState {
 
   /// Generates a fresh opaque ID for a new owned node or credential.
   static String newId() => ShortId.generate();
+
+  /// Converts one selected [route] (or an empty draft carrying only `dialMode`)
+  /// into a Simple-mode-compatible [RouteDraftState] without mutating shared
+  /// nodes or credentials.
+  static RouteFlattenResult flattenRouteForSimple({
+    required String serverId,
+    required RouteDraftState sourceDraft,
+    required ServerRoute? route,
+    required Map<String, Node> allNodes,
+    required Map<String, rc.Credential> allCreds,
+    Map<String, TailscaleAccount> tsAccounts = const {},
+    Map<String, Spi> serversById = const {},
+    String Function() idGenerator = newId,
+  }) {
+    final changes = <RouteFlattenChange>[];
+    final clearedPending = <String>{};
+    if (sourceDraft.dialMode case final mode?) {
+      changes.add(
+        RouteFlattenChange(
+          RouteFlattenChangeKind.clearedDialMode,
+          detail: mode.name,
+        ),
+      );
+    }
+
+    if (route == null) {
+      return RouteFlattenResult(
+        draft: RouteDraftState(
+          clearedPendingViaNodeIds: Set<String>.of(
+            sourceDraft.clearedPendingViaNodeIds,
+          ),
+        ),
+        changes: changes,
+      );
+    }
+
+    final node = allNodes[route.nodeId];
+    switch (node) {
+      case LocalNode():
+        final owned = node.ownerServerId == serverId;
+        final nextNode = owned
+            ? node
+            : node.copyWith(
+                id: idGenerator(),
+                name: () => null,
+                ownerServerId: () => serverId,
+              );
+        if (!owned) {
+          changes.add(
+            const RouteFlattenChange(RouteFlattenChangeKind.clonedSharedNode),
+          );
+        }
+        if (!route.enabled) {
+          changes.add(
+            const RouteFlattenChange(RouteFlattenChangeKind.enabledRoute),
+          );
+        }
+        return RouteFlattenResult(
+          draft: RouteDraftState(
+            routes: [ServerRoute(nodeId: nextNode.id, enabled: true)],
+            ownedNodes: {nextNode.id: nextNode},
+          ),
+          changes: changes,
+        );
+
+      case SshNode():
+        final viaId = node.via;
+        final viaNode = viaId == null ? null : allNodes[viaId];
+        final isTailcatVia =
+            viaNode is TailcatNode ||
+            (viaId != null &&
+                viaNode == null &&
+                node.host == TailcatNode.displayHost);
+        var nextHost = node.host;
+        var needsDirectHost = false;
+        if (viaId != null) {
+          if (isTailcatVia) {
+            nextHost = '';
+            needsDirectHost = true;
+            changes.add(
+              const RouteFlattenChange(
+                RouteFlattenChangeKind.replacedTailcatHost,
+              ),
+            );
+          } else {
+            changes.add(
+              RouteFlattenChange(
+                RouteFlattenChangeKind.removedVia,
+                detail: hopChainSummary(
+                  node,
+                  allNodes: allNodes,
+                  allCreds: allCreds,
+                  tsAccounts: tsAccounts,
+                  serversById: serversById,
+                ),
+              ),
+            );
+          }
+        }
+        if (node.legacyAlgorithms) {
+          changes.add(
+            const RouteFlattenChange(
+              RouteFlattenChangeKind.clearedLegacyAlgorithms,
+            ),
+          );
+        }
+        if (node.controlPath != null) {
+          changes.add(
+            const RouteFlattenChange(RouteFlattenChangeKind.clearedControlPath),
+          );
+        }
+
+        final rawCred = allCreds[node.credentialId];
+        final rc.SshCredential nextCred;
+        String? clonedFromCredId;
+        if (rawCred is! rc.SshCredential) {
+          nextCred = rc.SshCredential(
+            id: idGenerator(),
+            ownerServerId: serverId,
+            user: 'root',
+          );
+          changes.add(
+            const RouteFlattenChange(
+              RouteFlattenChangeKind.resetMissingCredential,
+            ),
+          );
+        } else {
+          final credOwned = rawCred.ownerServerId == serverId;
+          final keyIds = List<String>.of(rawCred.keyIds);
+          var identityFiles = List<String>.of(rawCred.identityFiles);
+          var forwardAgent = rawCred.forwardAgent;
+          if (keyIds.isNotEmpty && identityFiles.isNotEmpty) {
+            identityFiles = const [];
+            changes.add(
+              const RouteFlattenChange(
+                RouteFlattenChangeKind.trimmedIdentityFiles,
+              ),
+            );
+          } else if (identityFiles.length > 1) {
+            identityFiles = [identityFiles.first];
+            changes.add(
+              const RouteFlattenChange(
+                RouteFlattenChangeKind.trimmedIdentityFiles,
+              ),
+            );
+          }
+          if (rawCred.identityAgent == null && forwardAgent) {
+            forwardAgent = false;
+            changes.add(
+              const RouteFlattenChange(
+                RouteFlattenChangeKind.clearedForwardAgent,
+              ),
+            );
+          }
+          if (!credOwned) {
+            clonedFromCredId = rawCred.id;
+            changes.add(
+              const RouteFlattenChange(
+                RouteFlattenChangeKind.clonedSharedCredential,
+              ),
+            );
+          }
+          nextCred = rawCred.copyWith(
+            id: credOwned ? rawCred.id : idGenerator(),
+            name: credOwned ? null : () => null,
+            ownerServerId: () => serverId,
+            keyIds: keyIds,
+            identityFiles: identityFiles,
+            forwardAgent: forwardAgent,
+          );
+        }
+
+        final nodeOwned = node.ownerServerId == serverId;
+        if (!nodeOwned) {
+          changes.add(
+            const RouteFlattenChange(RouteFlattenChangeKind.clonedSharedNode),
+          );
+        }
+        final nextNode = node.copyWith(
+          id: nodeOwned ? node.id : idGenerator(),
+          name: nodeOwned ? null : () => null,
+          ownerServerId: () => serverId,
+          host: nextHost,
+          credentialId: nextCred.id,
+          via: () => null,
+          legacyAlgorithms: false,
+          controlPath: () => null,
+        );
+        if (nodeOwned &&
+            (viaId != null ||
+                sourceDraft.clearedPendingViaNodeIds.contains(node.id))) {
+          clearedPending.add(nextNode.id);
+        }
+        if (!route.enabled) {
+          changes.add(
+            const RouteFlattenChange(RouteFlattenChangeKind.enabledRoute),
+          );
+        }
+        return RouteFlattenResult(
+          draft: RouteDraftState(
+            routes: [ServerRoute(nodeId: nextNode.id, enabled: true)],
+            ownedNodes: {nextNode.id: nextNode},
+            ownedCredentials: {nextCred.id: nextCred},
+            clearedPendingViaNodeIds: clearedPending,
+          ),
+          changes: changes,
+          needsDirectHost: needsDirectHost,
+          clonedFromCredId: clonedFromCredId,
+        );
+
+      case MonitorNode():
+        final viaId = node.via;
+        final clearPin = viaId != null && node.certSha256 != null;
+        if (viaId != null) {
+          changes.add(
+            RouteFlattenChange(
+              RouteFlattenChangeKind.removedVia,
+              detail: hopChainSummary(
+                node,
+                allNodes: allNodes,
+                allCreds: allCreds,
+                tsAccounts: tsAccounts,
+                serversById: serversById,
+              ),
+            ),
+          );
+          if (clearPin) {
+            changes.add(
+              const RouteFlattenChange(RouteFlattenChangeKind.clearedCertPin),
+            );
+          }
+        }
+
+        final rawCred = allCreds[node.credentialId];
+        final rc.MonitorCredential nextCred;
+        String? clonedFromCredId;
+        if (rawCred is! rc.MonitorCredential) {
+          nextCred = rc.MonitorCredential(
+            id: idGenerator(),
+            ownerServerId: serverId,
+          );
+          changes.add(
+            const RouteFlattenChange(
+              RouteFlattenChangeKind.resetMissingCredential,
+            ),
+          );
+        } else {
+          final credOwned = rawCred.ownerServerId == serverId;
+          if (!credOwned) {
+            clonedFromCredId = rawCred.id;
+            changes.add(
+              const RouteFlattenChange(
+                RouteFlattenChangeKind.clonedSharedCredential,
+              ),
+            );
+          }
+          nextCred = rawCred.copyWith(
+            id: credOwned ? rawCred.id : idGenerator(),
+            name: credOwned ? null : () => null,
+            ownerServerId: () => serverId,
+          );
+        }
+
+        final nodeOwned = node.ownerServerId == serverId;
+        if (!nodeOwned) {
+          changes.add(
+            const RouteFlattenChange(RouteFlattenChangeKind.clonedSharedNode),
+          );
+        }
+        final nextNode = node.copyWith(
+          id: nodeOwned ? node.id : idGenerator(),
+          name: nodeOwned ? null : () => null,
+          ownerServerId: () => serverId,
+          credentialId: nextCred.id,
+          certSha256: clearPin ? () => null : null,
+          via: () => null,
+        );
+        if (nodeOwned &&
+            (viaId != null ||
+                sourceDraft.clearedPendingViaNodeIds.contains(node.id))) {
+          clearedPending.add(nextNode.id);
+        }
+        if (!route.enabled) {
+          changes.add(
+            const RouteFlattenChange(RouteFlattenChangeKind.enabledRoute),
+          );
+        }
+        return RouteFlattenResult(
+          draft: RouteDraftState(
+            routes: [ServerRoute(nodeId: nextNode.id, enabled: true)],
+            ownedNodes: {nextNode.id: nextNode},
+            ownedCredentials: {nextCred.id: nextCred},
+            clearedPendingViaNodeIds: clearedPending,
+          ),
+          changes: changes,
+          clonedFromCredId: clonedFromCredId,
+        );
+
+      case ProxyNode():
+      case TailscaleNode():
+      case TailcatNode():
+      case CommandNode():
+      case CloudflareNode():
+      case null:
+        changes.add(
+          const RouteFlattenChange(RouteFlattenChangeKind.unsupportedRoute),
+        );
+        return RouteFlattenResult(
+          draft: const RouteDraftState(),
+          changes: changes,
+        );
+    }
+  }
+}
+
+/// Kind of adjustment applied when flattening an Advanced route into Simple mode.
+enum RouteFlattenChangeKind {
+  removedVia,
+  replacedTailcatHost,
+  clonedSharedNode,
+  clonedSharedCredential,
+  clearedDialMode,
+  clearedLegacyAlgorithms,
+  clearedControlPath,
+  clearedCertPin,
+  trimmedIdentityFiles,
+  clearedForwardAgent,
+  enabledRoute,
+  resetMissingCredential,
+  unsupportedRoute,
+}
+
+/// One structured adjustment produced by [RouteDraftState.flattenRouteForSimple].
+final class RouteFlattenChange {
+  const RouteFlattenChange(this.kind, {this.detail});
+
+  final RouteFlattenChangeKind kind;
+  final String? detail;
+}
+
+/// Result of converting an Advanced route draft to a Simple-compatible draft.
+final class RouteFlattenResult {
+  const RouteFlattenResult({
+    required this.draft,
+    required this.changes,
+    this.needsDirectHost = false,
+    this.clonedFromCredId,
+  });
+
+  final RouteDraftState draft;
+  final List<RouteFlattenChange> changes;
+  final bool needsDirectHost;
+
+  /// Original credential ID when a shared credential was cloned into an owned copy.
+  final String? clonedFromCredId;
+
+  bool get isLossless => changes.isEmpty;
 }

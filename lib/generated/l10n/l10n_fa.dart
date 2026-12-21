@@ -8737,4 +8737,70 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get snippetExited => 'خارج شد';
+
+  @override
+  String get routeSwitchSimpleTitle => 'نگهداری یک مسیر';
+
+  @override
+  String get routeSwitchSimpleConfirm => 'تغییر به ساده';
+
+  @override
+  String routeSwitchSimpleDropOthers(int count) {
+    return '$count مسیر دیگر حذف می‌شود.';
+  }
+
+  @override
+  String get routeSwitchSimpleDone => 'به حالت ساده تغییر کرد';
+
+  @override
+  String routeSwitchSimpleDoneMulti(String route, int count) {
+    return '$route نگه داشته شد، $count مسیر دیگر حذف شد';
+  }
+
+  @override
+  String get routeSwitchSimpleUndo => 'واگرد';
+
+  @override
+  String routeFlattenRemoveVia(String via) {
+    return 'حذف → $via';
+  }
+
+  @override
+  String routeFlattenClearDialMode(String mode) {
+    return 'پاک کردن حالت اتصال: $mode';
+  }
+
+  @override
+  String get routeFlattenCloneShared => 'اشتراکی → کپی خصوصی';
+
+  @override
+  String get routeFlattenRemoveLegacy => 'حذف الگوریتم‌های قدیمی SSH';
+
+  @override
+  String get routeFlattenRemoveControlPath => 'حذف ControlPath';
+
+  @override
+  String get routeFlattenTrimIdentityFiles => 'نگهداری ۱ پیکربندی کلید';
+
+  @override
+  String get routeFlattenClearForwardAgent => 'غیرفعال کردن هدایت عامل';
+
+  @override
+  String get routeFlattenTailcatHint =>
+      'Tailcat حذف شد. یک میزبان مستقیم وارد کنید.';
+
+  @override
+  String get routeFlattenTailcatBadge => 'میزبان مستقیم لازم است';
+
+  @override
+  String get routeFlattenUnavailable => 'مسیر پشتیبانی‌نشده پاک شد';
+
+  @override
+  String get routeFlattenEnableRoute => 'فعال کردن مسیر';
+
+  @override
+  String get routeFlattenClearedCertPin => 'پاک کردن گواهی ثابت‌شده';
+
+  @override
+  String get routeFlattenResetCredential => 'بازنشانی اعتبارنامه ناموجود';
 }

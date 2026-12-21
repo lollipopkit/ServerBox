@@ -818,4 +818,398 @@ void main() {
       expect(merged.nodesById['n-owned']?.via, newKey);
     },
   );
+
+  testWidgets(
+    'switching a single hop route back to Simple works directly and supports Undo',
+    (tester) async {
+      Stores.tailscaleAccount.put(
+        const TailscaleAccount(id: 'ts-u', name: 'HomeNet'),
+      );
+      final tsNode = Stores.node.ensureTailscaleNode(
+        'ts-u',
+        accountName: 'HomeNet',
+      );
+      Stores.server.saveWithOwned(
+        const Spi(
+          id: 'srv-single-via',
+          name: 'SingleVia',
+          dialMode: DialMode.race,
+          routes: [ServerRoute(nodeId: 'n-ssh')],
+        ),
+        credentials: const [
+          rc.SshCredential(
+            id: 'c-ssh',
+            ownerServerId: 'srv-single-via',
+            user: 'ops',
+            pwd: 'pw',
+          ),
+        ],
+        nodes: [
+          SshNode(
+            id: 'n-ssh',
+            ownerServerId: 'srv-single-via',
+            host: '100.64.2.10',
+            port: 2222,
+            credentialId: 'c-ssh',
+            via: tsNode.id,
+            legacyAlgorithms: true,
+          ),
+        ],
+      );
+      final spi = Stores.server.fetchOne('srv-single-via')!;
+
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              key: const ValueKey('open-single'),
+              onPressed: () =>
+                  ServerEditPage.route.go(context, args: ServerEditArgs(spi)),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('open-single')));
+      await tester.pumpAndSettle();
+
+      // Switch directly to Simple -> Undo restores Advanced state.
+      await tester.tap(find.text(app_locale.l10n.routeEditorSimple));
+      await tester.pumpAndSettle();
+      expect(find.text(app_locale.l10n.routeAddRoute), findsNothing);
+      expect(find.text(app_locale.l10n.routeSwitchSimpleUndo), findsOneWidget);
+
+      await tester.tap(find.text(app_locale.l10n.routeSwitchSimpleUndo));
+      await tester.pumpAndSettle();
+      expect(find.text(app_locale.l10n.routeAddRoute), findsOneWidget);
+      expect(find.text(app_locale.l10n.routeDialModeRace), findsOneWidget);
+
+      // Switch again and save -> Tailnet direct warning appears, then flattened
+      // owned route persists without via/legacyAlgorithms/dialMode.
+      await tester.tap(find.text(app_locale.l10n.routeEditorSimple));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, libL10n.save));
+      await tester.pumpAndSettle();
+      expect(find.text(app_locale.l10n.routeWarnTitle), findsOneWidget);
+      await tester.tap(find.text(app_locale.l10n.routeWarnSaveAnyway));
+      await tester.pumpAndSettle();
+
+      final saved = Stores.server.fetchOne('srv-single-via')!;
+      expect(saved.dialMode, isNull);
+      expect(saved.routes, const [ServerRoute(nodeId: 'n-ssh')]);
+      final savedNode = Stores.node.fetchOneRaw('n-ssh')! as SshNode;
+      expect(savedNode.via, isNull);
+      expect(savedNode.legacyAlgorithms, isFalse);
+      expect(savedNode.host, '100.64.2.10');
+      expect(savedNode.port, 2222);
+    },
+  );
+
+  testWidgets(
+    'switching a single Tailcat route back to Simple clears placeholder host and warns',
+    (tester) async {
+      Stores.server.saveWithOwned(
+        const Spi(
+          id: 'srv-tc-back',
+          name: 'TcBox',
+          routes: [ServerRoute(nodeId: 'n-ssh')],
+        ),
+        credentials: const [
+          rc.SshCredential(
+            id: 'c-ssh',
+            ownerServerId: 'srv-tc-back',
+            user: 'root',
+            pwd: 'pw',
+          ),
+        ],
+        nodes: const [
+          TailcatNode(
+            id: 'n-tc',
+            ownerServerId: 'srv-tc-back',
+            address: 'tc123456',
+          ),
+          SshNode(
+            id: 'n-ssh',
+            ownerServerId: 'srv-tc-back',
+            host: TailcatNode.displayHost,
+            port: 22,
+            credentialId: 'c-ssh',
+            via: 'n-tc',
+          ),
+        ],
+      );
+      final spi = Stores.server.fetchOne('srv-tc-back')!;
+
+      await pumpApp(tester, ServerEditPage(args: ServerEditArgs(spi)));
+
+      await tester.tap(find.text(app_locale.l10n.routeEditorSimple));
+      await tester.pumpAndSettle();
+
+      // Inline Tailcat warning and Undo banner stay visible; failed save and
+      // switching back to Advanced with an empty host preserve Undo.
+      expect(
+        find.text(app_locale.l10n.routeFlattenTailcatHint),
+        findsOneWidget,
+      );
+      expect(find.text(app_locale.l10n.routeSwitchSimpleUndo), findsOneWidget);
+      final hostField = tester.widget<TextField>(textFieldFor(libL10n.host));
+      expect(hostField.controller!.text, isEmpty);
+
+      await tester.tap(find.widgetWithText(FilledButton, libL10n.save));
+      await tester.pumpAndSettle();
+      expect(find.text(app_locale.l10n.routeSwitchSimpleUndo), findsOneWidget);
+
+      await tester.tap(find.text(app_locale.l10n.routeEditorAdvanced));
+      await tester.pumpAndSettle();
+      expect(find.text(app_locale.l10n.routeAddRoute), findsNothing);
+      expect(find.text(app_locale.l10n.routeSwitchSimpleUndo), findsOneWidget);
+
+      await tester.enterText(textFieldFor(libL10n.host), '198.51.100.7');
+      await tester.pumpAndSettle();
+      expect(find.text(app_locale.l10n.routeFlattenTailcatHint), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'switching multi-route server back to Simple lets user keep one shared route as a private copy',
+    (tester) async {
+      Stores.tailscaleAccount.put(
+        const TailscaleAccount(id: 'ts-m', name: 'WorkNet'),
+      );
+      final tsNode = Stores.node.ensureTailscaleNode(
+        'ts-m',
+        accountName: 'WorkNet',
+      );
+      Stores.credential.put(
+        const rc.MonitorCredential(
+          id: 'c-mon-sh',
+          name: 'SharedMonCred',
+          pwd: 'mon-secret',
+        ),
+      );
+      Stores.node.put(
+        MonitorNode(
+          id: 'n-mon-sh',
+          name: 'SharedMon',
+          url: Uri.parse('https://mon.example.com:3770'),
+          credentialId: 'c-mon-sh',
+        ),
+      );
+      Stores.server.saveWithOwned(
+        const Spi(
+          id: 'srv-multi',
+          name: 'MultiBox',
+          dialMode: DialMode.race,
+          routes: [
+            ServerRoute(nodeId: 'n-ssh-1'),
+            ServerRoute(nodeId: 'n-mon-sh'),
+          ],
+        ),
+        credentials: const [
+          rc.SshCredential(
+            id: 'c-ssh-1',
+            ownerServerId: 'srv-multi',
+            user: 'root',
+            pwd: 'pw',
+          ),
+        ],
+        nodes: [
+          SshNode(
+            id: 'n-ssh-1',
+            ownerServerId: 'srv-multi',
+            host: '10.0.0.10',
+            port: 22,
+            credentialId: 'c-ssh-1',
+            via: tsNode.id,
+          ),
+        ],
+      );
+      final spi = Stores.server.fetchOne('srv-multi')!;
+
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              key: const ValueKey('open-multi'),
+              onPressed: () =>
+                  ServerEditPage.route.go(context, args: ServerEditArgs(spi)),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('open-multi')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text(app_locale.l10n.routeEditorSimple));
+      await tester.pumpAndSettle();
+
+      expect(find.text(app_locale.l10n.routeSwitchSimpleTitle), findsOneWidget);
+      // Last match is inside the sheet (behind it: topology canvas and route list).
+      await tester.tap(find.text('SharedMon').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(app_locale.l10n.routeSwitchSimpleConfirm));
+      await tester.pumpAndSettle();
+
+      expect(find.text(app_locale.l10n.routeAddRoute), findsNothing);
+      expect(find.text(app_locale.l10n.routeSwitchSimpleUndo), findsOneWidget);
+
+      // Undo restores both original routes and dialMode before picking again.
+      await tester.tap(find.text(app_locale.l10n.routeSwitchSimpleUndo));
+      await tester.pumpAndSettle();
+      expect(find.text(app_locale.l10n.routeAddRoute), findsOneWidget);
+      expect(find.text(app_locale.l10n.routeDialModeRace), findsOneWidget);
+
+      await tester.tap(find.text(app_locale.l10n.routeEditorSimple));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SharedMon').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(app_locale.l10n.routeSwitchSimpleConfirm));
+      await tester.pumpAndSettle();
+
+      final monPwdInput = tester.widget<Input>(
+        find.byWidgetPredicate(
+          (w) => w is Input && w.label == 'Monitor ${libL10n.pwd}',
+        ),
+      );
+      final prevBioAuth = Stores.setting.useBioAuth.fetch();
+      var authCalls = 0;
+      LocalAuth.isAvailForTest = () async => true;
+      LocalAuth.goWithResultForTest = ({bool onlyBio = false}) async {
+        authCalls++;
+        return AuthResult.cancel;
+      };
+      addTearDown(() {
+        Stores.setting.useBioAuth.put(prevBioAuth);
+        LocalAuth.isAvailForTest = null;
+        LocalAuth.goWithResultForTest = null;
+      });
+      Stores.setting.useBioAuth.put(true);
+      // Cloned shared password must still be guarded by AppAuth.confirm().
+      expect(await monPwdInput.onReveal!(), isFalse);
+      expect(authCalls, 1);
+
+      await tester.tap(find.widgetWithText(FilledButton, libL10n.save));
+      await tester.pumpAndSettle();
+      // Drain WatchSync revoke retry timers (max 2 retries at 3s each) triggered
+      // by replacing the enabled shared Monitor node ID.
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 4));
+      }
+
+      final saved = Stores.server.fetchOne('srv-multi')!;
+      expect(saved.dialMode, isNull);
+      expect(saved.routes, hasLength(1));
+      final keptNodeId = saved.routes.single.nodeId;
+      expect(keptNodeId, isNot('n-mon-sh'));
+      final keptNode = Stores.node.fetchOneRaw(keptNodeId)! as MonitorNode;
+      expect(keptNode.ownerServerId, 'srv-multi');
+      expect(keptNode.credentialId, isNot('c-mon-sh'));
+      final keptCred =
+          Stores.credential.fetchOneRaw(keptNode.credentialId)!
+              as rc.MonitorCredential;
+      expect(keptCred.ownerServerId, 'srv-multi');
+      expect(keptCred.pwd, 'mon-secret');
+
+      // Original shared objects remain untouched.
+      expect(Stores.node.fetchOneRaw('n-mon-sh')?.isShared, isTrue);
+      expect(Stores.credential.fetchOneRaw('c-mon-sh')?.isShared, isTrue);
+    },
+  );
+
+  testWidgets(
+    'removing Monitor in Advanced and switching back to Simple clears stale Monitor fields',
+    (tester) async {
+      Stores.server.saveWithOwned(
+        const Spi(
+          id: 'srv-clear-mon',
+          name: 'ClearMon',
+          routes: [
+            ServerRoute(nodeId: 'n-ssh'),
+            ServerRoute(nodeId: 'n-mon'),
+          ],
+        ),
+        credentials: const [
+          rc.SshCredential(
+            id: 'c-ssh',
+            ownerServerId: 'srv-clear-mon',
+            user: 'root',
+            pwd: 'pw',
+          ),
+          rc.MonitorCredential(
+            id: 'c-mon',
+            ownerServerId: 'srv-clear-mon',
+            pwd: 'old-mon-password',
+          ),
+        ],
+        nodes: [
+          const SshNode(
+            id: 'n-ssh',
+            ownerServerId: 'srv-clear-mon',
+            host: '10.0.0.12',
+            port: 22,
+            credentialId: 'c-ssh',
+          ),
+          MonitorNode(
+            id: 'n-mon',
+            ownerServerId: 'srv-clear-mon',
+            url: Uri.parse('https://old-mon.example.com:3770'),
+            credentialId: 'c-mon',
+            certSha256: 'deadbeef',
+          ),
+        ],
+      );
+      final spi = Stores.server.fetchOne('srv-clear-mon')!;
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              key: const ValueKey('open-clear-mon'),
+              onPressed: () =>
+                  ServerEditPage.route.go(context, args: ServerEditArgs(spi)),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('open-clear-mon')));
+      await tester.pumpAndSettle();
+
+      // Switch to Advanced, delete the Monitor route, and switch back to Simple.
+      await tester.tap(find.text(app_locale.l10n.routeEditorAdvanced));
+      await tester.pumpAndSettle();
+      final monRow = find.ancestor(
+        of: find.textContaining('old-mon.example.com'),
+        matching: find.byType(ListTile),
+      );
+      final monMenu = find.descendant(
+        of: monRow.first,
+        matching: find.byType(ContextMenuButton),
+      );
+      await tester.ensureVisible(monMenu);
+      await tester.pumpAndSettle();
+      await tester.tap(monMenu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(libL10n.delete));
+      await tester.pumpAndSettle();
+      final simpleBtn = find.text(app_locale.l10n.routeEditorSimple);
+      await tester.ensureVisible(simpleBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(simpleBtn);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, libL10n.save));
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 4));
+      }
+
+      final saved = Stores.server.fetchOne('srv-clear-mon')!;
+      expect(saved.routes, const [ServerRoute(nodeId: 'n-ssh')]);
+      expect(Stores.node.fetchOneRaw('n-mon'), isNull);
+    },
+  );
 }

@@ -8682,4 +8682,70 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get snippetExited => 'Çıxıldı';
+
+  @override
+  String get routeSwitchSimpleTitle => 'Bir marşrutu saxla';
+
+  @override
+  String get routeSwitchSimpleConfirm => 'Sadə rejimə keç';
+
+  @override
+  String routeSwitchSimpleDropOthers(int count) {
+    return 'Digər $count marşrut silinəcək.';
+  }
+
+  @override
+  String get routeSwitchSimpleDone => 'Sadə rejimə keçildi';
+
+  @override
+  String routeSwitchSimpleDoneMulti(String route, int count) {
+    return '$route saxlanıldı, digər $count marşrut silindi';
+  }
+
+  @override
+  String get routeSwitchSimpleUndo => 'Geri al';
+
+  @override
+  String routeFlattenRemoveVia(String via) {
+    return 'Sil → $via';
+  }
+
+  @override
+  String routeFlattenClearDialMode(String mode) {
+    return 'Yığım rejimini təmizlə: $mode';
+  }
+
+  @override
+  String get routeFlattenCloneShared => 'Paylaşılan → şəxsi nüsxə';
+
+  @override
+  String get routeFlattenRemoveLegacy => 'Köhnə SSH alqoritmlərini sil';
+
+  @override
+  String get routeFlattenRemoveControlPath => 'ControlPath sil';
+
+  @override
+  String get routeFlattenTrimIdentityFiles => '1 açar ayarını saxla';
+
+  @override
+  String get routeFlattenClearForwardAgent => 'Agent yönləndirməsini söndür';
+
+  @override
+  String get routeFlattenTailcatHint =>
+      'Tailcat silindi. Birbaşa host daxil edin.';
+
+  @override
+  String get routeFlattenTailcatBadge => 'Birbaşa host tələb olunur';
+
+  @override
+  String get routeFlattenUnavailable => 'Dəstəklənməyən marşrut təmizləndi';
+
+  @override
+  String get routeFlattenEnableRoute => 'Marşrutu aktiv et';
+
+  @override
+  String get routeFlattenClearedCertPin => 'Sabitlənmiş sertifikatı təmizlə';
+
+  @override
+  String get routeFlattenResetCredential => 'Çatışmayan məlumatı sıfırla';
 }

@@ -8681,4 +8681,70 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get snippetExited => 'Çıkıldı';
+
+  @override
+  String get routeSwitchSimpleTitle => 'Tek bir rota tut';
+
+  @override
+  String get routeSwitchSimpleConfirm => 'Basit moda geç';
+
+  @override
+  String routeSwitchSimpleDropOthers(int count) {
+    return 'Diğer $count rota kaldırılacak.';
+  }
+
+  @override
+  String get routeSwitchSimpleDone => 'Basit moda geçildi';
+
+  @override
+  String routeSwitchSimpleDoneMulti(String route, int count) {
+    return '$route tutuldu, diğer $count rota kaldırıldı';
+  }
+
+  @override
+  String get routeSwitchSimpleUndo => 'Geri al';
+
+  @override
+  String routeFlattenRemoveVia(String via) {
+    return 'Kaldır → $via';
+  }
+
+  @override
+  String routeFlattenClearDialMode(String mode) {
+    return 'Arama modunu temizle: $mode';
+  }
+
+  @override
+  String get routeFlattenCloneShared => 'Paylaşılan → özel kopya';
+
+  @override
+  String get routeFlattenRemoveLegacy => 'Eski SSH algoritmalarını kaldır';
+
+  @override
+  String get routeFlattenRemoveControlPath => 'ControlPath kaldır';
+
+  @override
+  String get routeFlattenTrimIdentityFiles => '1 anahtar ayarını tut';
+
+  @override
+  String get routeFlattenClearForwardAgent => 'Ajan yönlendirmeyi kapat';
+
+  @override
+  String get routeFlattenTailcatHint =>
+      'Tailcat kaldırıldı. Doğrudan bir ana bilgisayar girin.';
+
+  @override
+  String get routeFlattenTailcatBadge => 'Doğrudan ana bilgisayar gerekli';
+
+  @override
+  String get routeFlattenUnavailable => 'Desteklenmeyen rota temizlendi';
+
+  @override
+  String get routeFlattenEnableRoute => 'Rotayı etkinleştir';
+
+  @override
+  String get routeFlattenClearedCertPin => 'Sabitlenen sertifikayı temizle';
+
+  @override
+  String get routeFlattenResetCredential => 'Eksik kimlik bilgisini sıfırla';
 }

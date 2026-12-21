@@ -8797,4 +8797,85 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get snippetExited => 'Beendet';
+
+  @override
+  String get routeSwitchSimpleTitle => 'Eine Route behalten';
+
+  @override
+  String get routeSwitchSimpleConfirm => 'Zu Einfach wechseln';
+
+  @override
+  String routeSwitchSimpleDropOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count weitere Routen werden entfernt.',
+      one: '1 weitere Route wird entfernt.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get routeSwitchSimpleDone => 'Zu Einfach gewechselt';
+
+  @override
+  String routeSwitchSimpleDoneMulti(String route, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$route behalten, $count weitere Routen entfernt',
+      one: '$route behalten, 1 weitere Route entfernt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get routeSwitchSimpleUndo => 'Rückgängig';
+
+  @override
+  String routeFlattenRemoveVia(String via) {
+    return 'Entfernen → $via';
+  }
+
+  @override
+  String routeFlattenClearDialMode(String mode) {
+    return 'Wahlmodus löschen: $mode';
+  }
+
+  @override
+  String get routeFlattenCloneShared => 'Geteilt → private Kopie';
+
+  @override
+  String get routeFlattenRemoveLegacy => 'Alte SSH-Algorithmen entfernen';
+
+  @override
+  String get routeFlattenRemoveControlPath => 'ControlPath entfernen';
+
+  @override
+  String get routeFlattenTrimIdentityFiles =>
+      '1 Schlüsselkonfiguration behalten';
+
+  @override
+  String get routeFlattenClearForwardAgent =>
+      'Agent-Weiterleitung deaktivieren';
+
+  @override
+  String get routeFlattenTailcatHint =>
+      'Tailcat entfernt. Direkten Host eingeben.';
+
+  @override
+  String get routeFlattenTailcatBadge => 'Direkter Host erforderlich';
+
+  @override
+  String get routeFlattenUnavailable => 'Nicht unterstützte Route geleert';
+
+  @override
+  String get routeFlattenEnableRoute => 'Route aktivieren';
+
+  @override
+  String get routeFlattenClearedCertPin => 'Fixiertes Zertifikat löschen';
+
+  @override
+  String get routeFlattenResetCredential =>
+      'Fehlende Zugangsdaten zurücksetzen';
 }
