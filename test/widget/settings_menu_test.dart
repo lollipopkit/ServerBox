@@ -12,10 +12,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/terminal/palette_codec.dart';
 import 'package:server_box/data/model/terminal/theme_mode.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/res/terminal_palettes.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/agent/settings.dart';
+import 'package:server_box/view/page/plugin/list.dart';
+import 'package:server_box/view/page/plugin/run.dart';
 import 'package:server_box/view/page/route/credentials_page.dart';
 import 'package:server_box/view/page/setting/app_page.dart';
 import 'package:server_box/view/page/setting/entries/terminal_palette_studio.dart';
@@ -113,6 +117,21 @@ void main() {
     }
   }
 
+  Future<void> scrollMenuTo(WidgetTester tester, String title) async {
+    final scrollable = find
+        .descendant(
+          of: find.byKey(settingsMenuKey),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      menuRow(title),
+      160,
+      scrollable: scrollable,
+    );
+    await settle(tester, 5);
+  }
+
   /// Pushed rather than shown as the home page, which is how it is reached and
   /// what decides whether the bar has anything to go back with.
   ///
@@ -126,6 +145,7 @@ void main() {
     bool reduceMotion = false,
     ThemeData? theme,
     bool rail = true,
+    PluginsState? pluginsState,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = Size(width, height);
@@ -137,6 +157,12 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
+        overrides: [
+          if (pluginsState != null)
+            pluginsProvider.overrideWith(
+              () => _StaticPluginsNotifier(pluginsState),
+            ),
+        ],
         child: MaterialApp(
           theme: theme,
           localizationsDelegates: const [
@@ -714,7 +740,9 @@ void main() {
     // Every first-level row, and nothing named twice: a bar of tabs here would
     // repeat the list under it.
     expect(menuRow(libL10n.app), findsOneWidget);
+    expect(menuRow(l10n.plugins), findsOneWidget);
     expect(menuRow(libL10n.server), findsOneWidget);
+    await scrollMenuTo(tester, libL10n.about);
     expect(menuRow(libL10n.about), findsOneWidget);
     expect(find.byKey(settingsTabsKey), findsNothing);
     // And the settings are still leavable.
@@ -790,6 +818,7 @@ void main() {
   ) async {
     await pump(tester, width: 500);
 
+    await scrollMenuTo(tester, libL10n.about);
     await tester.tap(menuRow(libL10n.about));
     await settle(tester, 20);
 
@@ -802,6 +831,7 @@ void main() {
     // out of the level while there is one, not out of the settings.
     await tester.tap(find.byType(BackButton));
     await settle(tester, 20);
+    await scrollMenuTo(tester, libL10n.about);
     expect(menuRow(libL10n.about), findsOneWidget);
     expect(barTitle(tester), libL10n.setting);
   });
@@ -1084,6 +1114,7 @@ void main() {
 
     await tester.tap(backBtn);
     await settle(tester, 20);
+    await scrollMenuTo(tester, libL10n.about);
     await tester.tap(menuRow(libL10n.about));
     await settle(tester, 20);
     await tester.tap(find.text(libL10n.license));
@@ -1234,11 +1265,190 @@ void main() {
 
   testWidgets('About links no wiki', (tester) async {
     await pump(tester, width: 500);
+    await scrollMenuTo(tester, libL10n.about);
     await tester.tap(menuRow(libL10n.about));
     await settle(tester, 20);
     expect(find.text(libL10n.menuWiki), findsNothing);
     expect(find.text(libL10n.feedback), findsOneWidget);
   });
+
+  testWidgets('Plugins is a top-level leaf directly below App', (tester) async {
+    await pump(tester, width: 500);
+    final nodes = buildSettingsNodes();
+    final appIdx = nodes.indexWhere((n) => n.id == 'app');
+    final pluginsIdx = nodes.indexWhere((n) => n.id == 'plugins');
+    expect(appIdx, greaterThanOrEqualTo(0));
+    expect(pluginsIdx, appIdx + 1);
+    expect(nodes[pluginsIdx].isLeaf, isTrue);
+    expect(nodes[appIdx].children.any((c) => c.id == 'plugins'), isFalse);
+
+    expect(menuRow(l10n.plugins), findsOneWidget);
+    await tester.tap(menuRow(libL10n.app));
+    await settle(tester, 20);
+    expect(tabRow(l10n.plugins), findsNothing);
+  });
+
+  testWidgets(
+    'PluginsPage publishes actions and contextual multi-select bar into narrow host AppBar',
+    (tester) async {
+      final pluginsState = PluginsState(
+        plugins: [
+          _fakePlugin('serverbox.alpha', 'Alpha'),
+          _fakePlugin('serverbox.beta', 'Beta'),
+        ],
+      );
+
+      await pump(tester, width: 500, pluginsState: pluginsState);
+      await tester.tap(menuRow(l10n.plugins));
+      await settle(tester, 20);
+
+      expect(find.byType(PluginsPage), findsOneWidget);
+      expect(find.byKey(settingsTabsKey), findsNothing);
+      final appBar = find.byType(AppBar);
+      expect(
+        find.descendant(
+          of: appBar,
+          matching: find.byIcon(Icons.checklist_outlined),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: appBar,
+          matching: find.byIcon(Icons.wifi_tethering_outlined),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: appBar, matching: find.byIcon(Icons.add)),
+        findsOneWidget,
+      );
+
+      // Enter contextual multi-select from the host AppBar.
+      await tester.tap(
+        find.descendant(
+          of: appBar,
+          matching: find.byIcon(Icons.checklist_outlined),
+        ),
+      );
+      await settle(tester, 10);
+      expect(barTitle(tester), l10n.selected(0));
+      expect(
+        find.descendant(of: appBar, matching: find.byIcon(Icons.close)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: appBar, matching: find.text(libL10n.all)),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.descendant(of: appBar, matching: find.text(libL10n.all)),
+      );
+      await settle(tester, 10);
+      expect(barTitle(tester), l10n.selected(2));
+      expect(
+        find.descendant(of: appBar, matching: find.text(libL10n.clear)),
+        findsOneWidget,
+      );
+
+      // Close contextual multi-select and navigate back to list.
+      await tester.tap(
+        find.descendant(of: appBar, matching: find.byIcon(Icons.close)),
+      );
+      await settle(tester, 10);
+      expect(barTitle(tester), l10n.plugins);
+      await tester.tap(backBtn);
+      await settle(tester, 20);
+      expect(barTitle(tester), libL10n.setting);
+      expect(
+        find.descendant(of: appBar, matching: find.text(libL10n.logs)),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'PluginsPage publishes actions and contextual multi-select bar into wide SettingsContentHeader',
+    (tester) async {
+      final pluginsState = PluginsState(
+        plugins: [
+          _fakePlugin('serverbox.alpha', 'Alpha'),
+          _fakePlugin('serverbox.beta', 'Beta'),
+        ],
+      );
+
+      await pump(tester, width: 1400, pluginsState: pluginsState);
+      await tester.tap(menuRow(l10n.plugins));
+      await settle(tester, 20);
+      final header = find.byKey(settingsHeaderKey);
+      expect(
+        find.descendant(
+          of: header,
+          matching: find.byIcon(Icons.checklist_outlined),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.descendant(
+          of: header,
+          matching: find.byIcon(Icons.checklist_outlined),
+        ),
+      );
+      await settle(tester, 10);
+      expect(
+        find.descendant(of: header, matching: find.text(l10n.selected(0))),
+        findsOneWidget,
+      );
+
+      // Escape exits multi-select even after interacting with header actions.
+      await tester.tap(
+        find.descendant(of: header, matching: find.text(libL10n.all)),
+      );
+      await settle(tester, 10);
+      expect(
+        find.descendant(of: header, matching: find.text(l10n.selected(2))),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester, 10);
+      expect(
+        find.descendant(
+          of: header,
+          matching: find.byIcon(Icons.checklist_outlined),
+        ),
+        findsOneWidget,
+      );
+
+      // Pushing PluginRunPage inside the wide content pane hides PluginsPage's
+      // header override until popped.
+      await tester.tap(find.text('Alpha'));
+      await settle(tester, 20);
+      expect(find.byType(PluginRunPage), findsOneWidget);
+      expect(
+        find.descendant(
+          of: header,
+          matching: find.byIcon(Icons.checklist_outlined),
+        ),
+        findsNothing,
+      );
+
+      // Switching to another settings subject restores default header actions.
+      await tester.tap(menuRow(libL10n.app));
+      await settle(tester, 20);
+      expect(
+        find.descendant(of: header, matching: find.text(libL10n.logs)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: header,
+          matching: find.byIcon(Icons.checklist_outlined),
+        ),
+        findsNothing,
+      );
+    },
+  );
 
   // On iOS and macOS an edge swipe is a predictive back, and Flutter gives one
   // to every route that is current in its own navigator: the page AI opened
@@ -1756,3 +1966,39 @@ void main() {
     },
   );
 }
+
+final class _StaticPluginsNotifier extends PluginsNotifier {
+  final PluginsState _initial;
+
+  _StaticPluginsNotifier(this._initial);
+
+  @override
+  Future<PluginsState> build() async => _initial;
+}
+
+ffi.PluginInfo _fakePlugin(String id, String title) => ffi.PluginInfo(
+  id: id,
+  version: '1.0.0',
+  title: title,
+  description: null,
+  glyph: 'extension',
+  tone: 'teal',
+  permissions: const ['status'],
+  execAllow: const [],
+  os: const [],
+  approvedPermissions: const ['status'],
+  pendingPermissions: const [],
+  signer: 'serverbox-plugin-mldsa87-2026',
+  wasmDigest: '0' * 64,
+  generation: BigInt.one,
+  enabled: true,
+  isDev: false,
+  hasNativeUi: false,
+  hasServerCard: false,
+  hasProbes: false,
+  hasHooks: false,
+  subscribedHooks: const [],
+  hasWebUi: false,
+  methods: const [],
+  sourcePath: '',
+);

@@ -63,166 +63,174 @@ extension _SettingsLayout on _SettingsPageState {
           )
         : null;
 
-    final content = _buildContent(
-      ui: ui,
-      wide: wide,
-      nodes: nodes,
-      selected: selected,
-      results: results,
+    final content = SettingsHeaderScope(
+      controller: _headerOverride,
+      child: _buildContent(
+        ui: ui,
+        wide: wide,
+        nodes: nodes,
+        selected: selected,
+        results: results,
+      ),
     );
 
     // The subject being read, and what else is in it. Its own row over the
     // content rather than the bar's title: the bar spans the menu column too,
     // and a row of tabs starting above the menu points at nothing there.
     final level = _levelFor(nodes, selected.id);
-    final actions = _buildActions();
-    // While searching it names the results it is over, as the narrow bar does,
-    // and keeps the way out.
-    final header = SettingsContentHeader(
-      title: searching
-          ? libL10n.search
-          : _branchOf(nodes, selected.id)?.title ?? selected.title,
-      nodes: searching ? const [] : level,
-      selectedId: selected.id,
-      onTap: _onSelect,
-      actions: actions,
-      // Pushed, and with no rail beside them to leave by.
-      leading: (ModalRoute.canPopOf(context) ?? false) && !RailBeside.of(context)
-          ? BackButton(onPressed: () => unawaited(_leave()))
-          : null,
-    );
+    final defaultActions = _buildActions();
+    final defaultWideLeading =
+        (ModalRoute.canPopOf(context) ?? false) && !RailBeside.of(context)
+        ? BackButton(onPressed: () => unawaited(_leave()))
+        : null;
 
-    final page = Scaffold(
-      // None on a wide window. The menu says which subject, the header over
-      // the content says which page and carries the two buttons that act on
-      // the settings as a whole, and the settings are shown beside the rail
-      // rather than over it — so a bar here named the page a third time and
-      // spent 46 points saying it.
-      //
-      // A narrow one keeps it: there is no menu column beside the content to
-      // name anything, and the way back out of a level is its button.
-      appBar: wide
-          ? null
-          : CustomAppBar(
-              // The list names itself; everything else is named by what it
-              // shows.
-              // The count is a heading over the results, where the design
-              // puts it — and it is one this page cannot work out anyway,
-              // since most of what matched is rows rather than pages.
-              title: searching
-                  ? Text(libL10n.search)
-                  : ui.path.isEmpty
-                  ? Text(libL10n.setting)
-                  : selected.titleWidget(),
-              // Out of the level rather than out of the settings, while there
-              // is a level to leave. A leaf shown on its own has no tabs and
-              // so no other way back to the list. A search is left the same
-              // way, since on a narrow window it took the list's place.
-              leading: searching || ui.path.isNotEmpty
-                  ? BackButton(
-                      onPressed: searching ? _clearSearch : _onTabBack,
-                    )
-                  : BackButton(onPressed: () => unawaited(_leave())),
-              actions: actions,
-            ),
-      // The same column every other list-beside-content page has, rather than
-      // a `Row` of its own. It used to be one, at a fixed 232 and with a plain
-      // divider — so this was the one such column in the app that could not be
-      // resized and, once folding arrived, the one that could not be folded.
-      // Nothing about a menu of settings makes it a different kind of column.
-      //
-      // `minWidthForSide: 0` hands the decision to [wide], which is read from
-      // the `LayoutBuilder` above and is what the app bar and the content are
-      // already built from. Left to decide for itself it would be measuring
-      // inside the `SafeArea` — a few points narrower — and a window sitting
-      // on the breakpoint would get a title naming a page the layout was not
-      // showing.
-      body: SafeArea(
-        child: PaneSettings.listenAll(
-          (paneWidth, paneCollapsed) => AdaptivePanes.surface(
-            enabled: wide,
-            minWidthForSplit: 0,
-            listWidth: paneWidth,
-            onListWidthChanged: PaneSettings.saveWidth,
-            collapsed: paneCollapsed,
-            onCollapsedChanged: PaneSettings.saveCollapsed,
-            collapseTooltip: libL10n.fold,
-            expandTooltip: libL10n.open,
-            listBuilder: (_, _) => menu,
-            // A `Builder` so the insets read below are the ones this body
-            // actually has: the state's own context is above the `Scaffold`,
-            // where `padding` is still the whole window's — the status bar the
-            // app bar already covers, and the home indicator the `SafeArea`
-            // just above here already cleared.
-            surfaceBuilder: (ctx, split) => split
-                ? Column(
-                    children: [
-                      // Always here, never `if`: a child of this `Column`
-                      // coming and going rebuilds the navigator under it,
-                      // and every page in it with it.
-                      header,
-                      Expanded(
-                        child: Stack(
-                          children: [
-                            // Still laid out under the results, which is what
-                            // keeps the navigator and every page in it alive.
-                            // Taken out of the focus chain though: Tab walking
-                            // into a form nobody can see is the same bug as
-                            // the caret leaving the field.
-                            ExcludeFocus(excluding: searching, child: content),
-                            // Over the content rather than a page *of* it.
-                            //
-                            // As a page it was a route arriving, and a route
-                            // arriving takes the focus — `ModalRoute.didPush`
-                            // hands it to the new route's own scope. The field
-                            // that put it there is in the menu column, outside
-                            // this navigator, so the first character typed
-                            // pushed a route and the field lost the caret.
-                            if (results != null)
-                              Positioned.fill(
-                                // Faded in, because it arrives over a page
-                                // that stays where it is: without it the first
-                                // character typed replaced the form in one
-                                // frame and read as the page having changed
-                                // rather than as a search having started.
-                                child: FadeIn(
-                                  duration: Durations.short3,
-                                  child: _opaque(
-                                    ListView(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        13,
-                                        13,
-                                        13,
-                                        17,
+    final contentHasPushedRoute =
+        wide && (_contentNav.currentState?.canPop() ?? false);
+    SettingsHeaderOverride? resolveActiveOverride(
+      SettingsHeaderOverride? override,
+    ) {
+      if (searching ||
+          !(wide || ui.path.isNotEmpty) ||
+          contentHasPushedRoute ||
+          override == null ||
+          override.nodeId != selected.id) {
+        return null;
+      }
+      return override;
+    }
+
+    final scaffold = ValueListenableBuilder<SettingsHeaderOverride?>(
+      valueListenable: _headerOverride,
+      builder: (context, override, _) {
+        final activeOverride = resolveActiveOverride(override);
+        final headerActions = activeOverride?.actions ?? defaultActions;
+        final headerHighlighted = activeOverride?.highlighted ?? false;
+        final onHeaderBack = activeOverride?.onBack;
+
+        // While searching it names the results it is over, as the narrow bar
+        // does, and keeps the way out.
+        final header = SettingsContentHeader(
+          title: searching
+              ? libL10n.search
+              : activeOverride?.title ??
+                    _branchOf(nodes, selected.id)?.title ??
+                    selected.title,
+          nodes: searching || headerHighlighted ? const [] : level,
+          selectedId: selected.id,
+          onTap: _onSelect,
+          actions: headerActions,
+          highlighted: headerHighlighted,
+          // Pushed, and with no rail beside them to leave by.
+          leading: activeOverride?.leading ?? defaultWideLeading,
+        );
+
+        final page = Scaffold(
+          // None on a wide window. The menu says which subject, the header over
+          // the content says which page and carries the buttons that act on it,
+          // and the settings are shown beside the rail rather than over it — so
+          // a bar here named the page a third time and spent 46 points saying it.
+          //
+          // A narrow one keeps it: there is no menu column beside the content to
+          // name anything, and the way back out of a level is its button.
+          appBar: wide
+              ? null
+              : CustomAppBar(
+                  backgroundColor: headerHighlighted
+                      ? Theme.of(context).colorScheme.surfaceContainerHigh
+                      : null,
+                  // The list names itself; everything else is named by what it
+                  // shows.
+                  title: searching
+                      ? Text(libL10n.search)
+                      : ui.path.isEmpty
+                      ? Text(libL10n.setting)
+                      : activeOverride?.title != null
+                      ? Text(activeOverride!.title!)
+                      : selected.titleWidget(),
+                  // Out of the level rather than out of the settings, while there
+                  // is a level to leave. A leaf shown on its own has no tabs and
+                  // so no other way back to the list. A search is left the same
+                  // way, since on a narrow window it took the list's place.
+                  leading: activeOverride?.leading ??
+                      (searching || ui.path.isNotEmpty
+                          ? BackButton(
+                              onPressed: searching ? _clearSearch : _onTabBack,
+                            )
+                          : BackButton(onPressed: () => unawaited(_leave()))),
+                  actions: headerActions,
+                ),
+          body: SafeArea(
+            child: PaneSettings.listenAll(
+              (paneWidth, paneCollapsed) => AdaptivePanes.surface(
+                enabled: wide,
+                minWidthForSplit: 0,
+                listWidth: paneWidth,
+                onListWidthChanged: PaneSettings.saveWidth,
+                collapsed: paneCollapsed,
+                onCollapsedChanged: PaneSettings.saveCollapsed,
+                collapseTooltip: libL10n.fold,
+                expandTooltip: libL10n.open,
+                listBuilder: (_, _) => menu,
+                surfaceBuilder: (ctx, split) => split
+                    ? Column(
+                        children: [
+                          // Always here, never `if`: a child of this `Column`
+                          // coming and going rebuilds the navigator under it,
+                          // and every page in it with it.
+                          header,
+                          Expanded(
+                            child: Stack(
+                              children: [
+                                ExcludeFocus(
+                                  excluding: searching,
+                                  child: content,
+                                ),
+                                if (results != null)
+                                  Positioned.fill(
+                                    child: FadeIn(
+                                      duration: Durations.short3,
+                                      child: _opaque(
+                                        ListView(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            13,
+                                            13,
+                                            13,
+                                            17,
+                                          ),
+                                          children: [results],
+                                        ),
                                       ),
-                                      children: [results],
                                     ),
                                   ),
-                                ),
-                              ),
-                          ],
-                        ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      )
+                    : Builder(
+                        builder: (ctx) => _buildNarrow(ctx, ui, nodes, content),
                       ),
-                    ],
-                  )
-                : Builder(
-                    builder: (ctx) => _buildNarrow(ctx, ui, nodes, content),
-                  ),
+              ),
+            ),
           ),
-        ),
-      ),
-    );
+        );
 
-    // Back leaves the settings, a route like any other, once there is nothing
-    // in them to go back from first: the search, then a level or a page
-    // pushed in the content. While there is, the route refuses the pop and
-    // its swipe, and the level's own route takes the swipe.
-    final scaffold = PopScope(
-      canPop: !searching && !ui.contentCanPop,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _onBack();
+        // Back leaves the settings, a route like any other, once there is
+        // nothing in them to go back from first: contextual selection, search,
+        // then a level or a page pushed in the content.
+        return PopScope(
+          canPop: !searching && !ui.contentCanPop && onHeaderBack == null,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) return;
+            if (onHeaderBack != null) {
+              onHeaderBack();
+              return;
+            }
+            _onBack();
+          },
+          child: page,
+        );
       },
-      child: page,
     );
 
     // The chord the field advertises, actually bound. `Focus` so the binding
@@ -235,7 +243,12 @@ extension _SettingsLayout on _SettingsPageState {
         .watch(keybindingsProvider)
         .activatorOf(KbCommand.settingsSearch);
     return CallbackShortcuts(
-      bindings: {?search: _searchFocus.requestFocus},
+      bindings: {
+        ?search: _searchFocus.requestFocus,
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          resolveActiveOverride(_headerOverride.value)?.onBack?.call();
+        },
+      },
       child: Focus(autofocus: true, skipTraversal: true, child: scaffold),
     );
   }

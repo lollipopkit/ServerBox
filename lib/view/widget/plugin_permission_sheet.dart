@@ -3,6 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/view/widget/plugin_glyph.dart';
 
+/// High-risk plugin capabilities that always require explicit individual review.
+const pluginHighRiskPermissions = <String>{'root', 'process'};
+
 /// Shows a risk-grouped permission review sheet before granting plugin capabilities.
 ///
 /// High-risk capabilities (`root`, `process`) are separated and highlighted
@@ -20,11 +23,13 @@ Future<bool> showPluginPermissionSheet(
   bool isBuiltIn = false,
   bool readOnly = false,
 }) async {
-  const highRiskSet = {'root', 'process'};
-  final high = [for (final p in permissions) if (highRiskSet.contains(p)) p];
+  final high = [
+    for (final p in permissions)
+      if (pluginHighRiskPermissions.contains(p)) p,
+  ];
   final standard = [
     for (final p in permissions)
-      if (!highRiskSet.contains(p)) p,
+      if (!pluginHighRiskPermissions.contains(p)) p,
   ];
   final scheme = Theme.of(context).colorScheme;
   final okColor = PluginGlyphBadge.resolveTone(context, 'ok');

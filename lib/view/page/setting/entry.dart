@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/theme.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/model/app/keybinding.dart';
@@ -10,6 +11,7 @@ import 'package:server_box/data/provider/app/keybindings.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/view/page/setting/app_page.dart';
 import 'package:server_box/view/page/setting/group.dart';
+import 'package:server_box/view/page/setting/header_override.dart';
 import 'package:server_box/view/page/setting/level.dart';
 import 'package:server_box/view/page/setting/menu.dart';
 import 'package:server_box/view/page/setting/nodes.dart';
@@ -184,6 +186,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _stateKey = Object();
   final _searchCtrl = TextEditingController();
   final _searchFocus = FocusNode();
+  final _headerOverride = ValueNotifier<SettingsHeaderOverride?>(null);
 
   _SettingsPageUiState get _ui => ref.read(_settingsPageProvider(_stateKey));
   _SettingsPageNotifier get _notifier =>
@@ -191,6 +194,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   @override
   void dispose() {
+    _headerOverride.dispose();
     _searchCtrl.dispose();
     _searchFocus.dispose();
     super.dispose();

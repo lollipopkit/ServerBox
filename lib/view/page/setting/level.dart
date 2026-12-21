@@ -246,6 +246,7 @@ final class SettingsContentHeader extends StatelessWidget {
     required this.onTap,
     required this.actions,
     this.leading,
+    this.highlighted = false,
   });
 
   /// Before [title]: the way out where the window has no rail beside the
@@ -253,6 +254,10 @@ final class SettingsContentHeader extends StatelessWidget {
   final Widget? leading;
 
   final String title;
+
+  /// Highlights the bar when an embedded page enters a contextual mode (e.g.
+  /// multi-select).
+  final bool highlighted;
 
   /// The pages inside [title]. One of them — a subject that is a page — gets
   /// no tabs: a row with one tab on it says what the title just said.
@@ -275,14 +280,18 @@ final class SettingsContentHeader extends StatelessWidget {
   }
 
   Widget _buildRow(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Container(
       key: settingsHeaderKey,
       height: 40,
       padding: const EdgeInsets.symmetric(horizontal: 13),
       decoration: BoxDecoration(
+        color: highlighted ? scheme.surfaceContainerHigh : null,
         border: Border(
           bottom: BorderSide(
-            color: Hairline.color(context),
+            color: highlighted
+                ? scheme.primary.withValues(alpha: 0.45)
+                : Hairline.color(context),
             width: Hairline.thickness,
           ),
         ),
@@ -290,39 +299,52 @@ final class SettingsContentHeader extends StatelessWidget {
       child: Row(
         children: [
           if (leading case final leading?) ...[leading, UIs.width7],
-          Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
-          ),
-          UIs.width13,
-          // Scrolled rather than wrapped: a subject with five pages in a
-          // language that spells them long is wider than the pane, and a
-          // header that grew a second line would move the content under it.
-          Expanded(
-            child: nodes.length < 2
-                ? const SizedBox.shrink()
-                : EdgeFadeScroll(
-                    builder: (context, controller) => SingleChildScrollView(
-                      controller: controller,
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 3,
-                        children: [
-                          for (final node in nodes)
-                            _SettingsPill(
-                              label: node.title,
-                              badge: node.badge?.call(),
-                              selected: node.id == selectedId,
-                              onTap: () => onTap(node),
-                            ),
-                        ],
-                      ),
-                    ),
+          if (nodes.length < 2)
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            )
+          else ...[
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+            ),
+            UIs.width13,
+            // Scrolled rather than wrapped: a subject with five pages in a
+            // language that spells them long is wider than the pane, and a
+            // header that grew a second line would move the content under it.
+            Expanded(
+              child: EdgeFadeScroll(
+                builder: (context, controller) => SingleChildScrollView(
+                  controller: controller,
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 3,
+                    children: [
+                      for (final node in nodes)
+                        _SettingsPill(
+                          label: node.title,
+                          badge: node.badge?.call(),
+                          selected: node.id == selectedId,
+                          onTap: () => onTap(node),
+                        ),
+                    ],
                   ),
-          ),
+                ),
+              ),
+            ),
+          ],
+          if (nodes.length < 2 && actions.isNotEmpty) UIs.width7,
           ...actions,
         ],
       ),

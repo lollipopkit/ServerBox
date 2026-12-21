@@ -1,7 +1,9 @@
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
@@ -14,6 +16,7 @@ import 'package:server_box/data/res/url.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/plugin/error.dart';
 import 'package:server_box/view/page/plugin/run.dart';
+import 'package:server_box/view/page/setting/header_override.dart';
 import 'package:server_box/view/widget/plugin_glyph.dart';
 import 'package:server_box/view/widget/plugin_permission_sheet.dart';
 import 'package:server_box/view/widget/surface_widgets.dart';
@@ -30,10 +33,21 @@ class PluginsPage extends ConsumerStatefulWidget {
 }
 
 class _PluginsPageState extends ConsumerState<PluginsPage> {
+  static const _settingsNodeId = 'plugins';
+
   _PluginsTab _tab = _PluginsTab.installed;
   bool _installing = false;
+  bool _batchBusy = false;
   bool _openingPermissionSheet = false;
+  bool _selectMode = false;
+  final Set<String> _selectedIds = <String>{};
   final Set<String> _togglingIds = <String>{};
+
+  ValueNotifier<SettingsHeaderOverride?>? _headerController;
+  SettingsHeaderOverride? _lastPublishedHeader;
+  Object? _lastHeaderSig;
+  List<String> _latestPool = const [];
+  final FocusNode _shortcutsFocus = FocusNode(skipTraversal: true);
 
   @override
   void initState() {
@@ -43,6 +57,469 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       final locale = Localizations.localeOf(context).toLanguageTag();
       ref.read(pluginCatalogProvider.notifier).checkIfDue(locale: locale);
     });
+  }
+
+  @override
+  void dispose() {
+    final controller = _headerController;
+    final published = _lastPublishedHeader;
+    _headerController = null;
+    _lastPublishedHeader = null;
+    if (controller != null && published != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        try {
+          if (identical(controller.value, published)) {
+            controller.value = null;
+          }
+        } catch (_) {
+          // Ignore if host SettingsPage already disposed the controller.
+        }
+      });
+    }
+    _shortcutsFocus.dispose();
+    super.dispose();
+  }
+
+  bool get _opBusy => _installing || _batchBusy;
+  bool get _busy => _opBusy || _togglingIds.isNotEmpty;
+
+  void _reportBatchResult(
+    String verb,
+    int succeeded,
+    int total,
+    Object? firstError,
+  ) {
+    if (firstError != null) {
+      final msg = firstError is ffi.PluginBridgeError
+          ? formatPluginBridgeError(firstError)
+          : firstError.toString();
+      Toast.error(succeeded > 0 ? '$verb ($succeeded/$total) · $msg' : msg);
+    } else if (succeeded > 0) {
+      Toast.success('$verb ($succeeded)');
+    }
+  }
+
+  void _enterSelectMode([String? initialId]) {
+    if (!mounted || _busy) return;
+    setState(() {
+      _selectMode = true;
+      _selectedIds.clear();
+      if (initialId != null) _selectedIds.add(initialId);
+    });
+    if (isDesktop) {
+      _shortcutsFocus.requestFocus();
+    }
+  }
+
+  void _exitSelectMode() {
+    if (!mounted || !_selectMode || _batchBusy) return;
+    setState(() {
+      _selectMode = false;
+      _selectedIds.clear();
+    });
+  }
+
+  void _toggleSelected(String id) {
+    if (!mounted || _batchBusy) return;
+    setState(() {
+      if (!_selectedIds.remove(id)) {
+        _selectedIds.add(id);
+      }
+    });
+  }
+
+  void _toggleSelectAll(List<String> pool) {
+    if (!mounted || _batchBusy || pool.isEmpty) return;
+    final allPicked = pool.every(_selectedIds.contains);
+    setState(() {
+      if (allPicked) {
+        _selectedIds.clear();
+      } else {
+        _selectedIds
+          ..clear()
+          ..addAll(pool);
+      }
+    });
+  }
+
+  void _switchTab(
+    BuildContext context,
+    _PluginsTab next,
+    PluginCatalogState catalog,
+  ) {
+    if (!mounted || _batchBusy) return;
+    setState(() {
+      _tab = next;
+      _selectMode = false;
+      _selectedIds.clear();
+    });
+    if (next == _PluginsTab.catalog &&
+        catalog.entries.isEmpty &&
+        !catalog.loading) {
+      _refreshCatalog(context);
+    }
+  }
+
+  bool _isCatalogEntryActionable(
+    PluginCatalogEntry entry,
+    Map<String, ffi.PluginInfo> installedById,
+  ) {
+    final cur = installedById[entry.id];
+    if (cur == null) return true;
+    return !cur.isDev &&
+        cur.pendingPermissions.isEmpty &&
+        PluginCatalog.isUpdateAvailable(entry.version, cur.version);
+  }
+
+  List<String> _selectablePool(
+    PluginsState? data,
+    PluginCatalogState catalog,
+  ) {
+    if (data == null) return const [];
+    if (_tab == _PluginsTab.installed) {
+      return [for (final p in data.plugins) p.id];
+    }
+    final installedById = {for (final p in data.plugins) p.id: p};
+    return [
+      for (final e in catalog.entries)
+        if (_isCatalogEntryActionable(e, installedById)) e.id,
+    ];
+  }
+
+  Future<void> _batchSetEnabled(
+    List<ffi.PluginInfo> targets, {
+    required bool enabled,
+  }) async {
+    if (_busy || targets.isEmpty) return;
+    final toChange = [for (final p in targets) if (p.enabled != enabled) p];
+    if (toChange.isEmpty) return;
+    setState(() => _batchBusy = true);
+    final failed = <String>{};
+    Object? firstError;
+    var succeeded = 0;
+    try {
+      final notifier = ref.read(pluginsProvider.notifier);
+      for (final p in toChange) {
+        try {
+          await notifier.setEnabled(p.id, enabled: enabled);
+          succeeded++;
+        } catch (e) {
+          failed.add(p.id);
+          firstError ??= e;
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _batchBusy = false;
+          if (failed.isEmpty) {
+            _selectMode = false;
+            _selectedIds.clear();
+          } else {
+            _selectedIds
+              ..clear()
+              ..addAll(failed);
+          }
+        });
+      }
+    }
+    if (!mounted) return;
+    _reportBatchResult(
+      enabled ? l10n.enable : l10n.disable,
+      succeeded,
+      toChange.length,
+      firstError,
+    );
+  }
+
+  Future<void> _batchUninstall(
+    BuildContext context,
+    List<ffi.PluginInfo> targets,
+  ) async {
+    if (_busy || targets.isEmpty) return;
+    final confirmed = await context.showSheet<bool>(
+      title: '${libL10n.delete} (${targets.length})',
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 280),
+        child: ListView.separated(
+          shrinkWrap: true,
+          itemCount: targets.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 6),
+          itemBuilder: (_, idx) {
+            final p = targets[idx];
+            return CardX(
+              child: ListTile(
+                dense: true,
+                leading: PluginGlyphBadge(glyph: p.glyph, tone: p.tone),
+                title: Text(p.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(
+                  p.id,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+      actions: Btnx.cancelRedOk,
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _batchBusy = true);
+    final failed = <String>{};
+    Object? firstError;
+    var removed = 0;
+    try {
+      final notifier = ref.read(pluginsProvider.notifier);
+      for (final p in targets) {
+        try {
+          await notifier.remove(p.id);
+          removed++;
+        } catch (e) {
+          failed.add(p.id);
+          firstError ??= e;
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _batchBusy = false;
+          if (failed.isEmpty) {
+            _selectMode = false;
+            _selectedIds.clear();
+          } else {
+            _selectedIds
+              ..clear()
+              ..addAll(failed);
+          }
+        });
+      }
+    }
+    if (!mounted) return;
+    _reportBatchResult(libL10n.delete, removed, targets.length, firstError);
+  }
+
+  Future<void> _batchInstallEntries(
+    BuildContext context,
+    List<PluginCatalogEntry> entries,
+    Map<String, ffi.PluginInfo> installedById,
+  ) async {
+    if (_busy || entries.isEmpty) return;
+    final allInstalled = entries.every((e) => installedById.containsKey(e.id));
+    final noneInstalled = entries.every((e) => !installedById.containsKey(e.id));
+    final actionVerb = allInstalled
+        ? libL10n.update
+        : (noneInstalled
+              ? libL10n.install
+              : '${libL10n.install} / ${libL10n.update}');
+
+    final declaredPerms = <String>{
+      for (final e in entries) ...e.permissions,
+    }.toList()..sort();
+
+    final confirmed = await context.showSheet<bool>(
+      title: '$actionVerb (${entries.length})',
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 10,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 240),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: entries.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 6),
+                itemBuilder: (ctx, idx) {
+                  final e = entries[idx];
+                  final okColor = PluginGlyphBadge.resolveTone(ctx, 'ok');
+                  final warnColor = PluginGlyphBadge.resolveTone(ctx, 'warn');
+                  return CardX(
+                    child: ListTile(
+                      dense: true,
+                      leading: PluginGlyphBadge(glyph: e.glyph, tone: e.tone),
+                      title: Row(
+                        spacing: 5,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              e.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (e.isOfficial && e.hasTrustedFirstPartyClaim)
+                            Icon(Icons.verified, size: 14, color: okColor),
+                        ],
+                      ),
+                      subtitle: Text(
+                        [
+                          e.isOfficial
+                              ? 'v${e.version} · ${e.id}'
+                              : 'v${e.version} · ${e.sourceHost}',
+                          if (e.permissions.isNotEmpty)
+                            e.permissions.join(', '),
+                        ].join('\n'),
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                          color: e.isOfficial ? null : warnColor,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            if (declaredPerms.isNotEmpty) ...[
+              Text(
+                l10n.pluginPermissions,
+                style: UIs.text12Grey,
+              ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final perm in declaredPerms)
+                    Builder(
+                      builder: (ctx) {
+                        final isHighRisk = pluginHighRiskPermissions.contains(
+                          perm,
+                        );
+                        final scheme = Theme.of(ctx).colorScheme;
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isHighRisk
+                                ? scheme.errorContainer
+                                : scheme.surfaceContainerHigh,
+                            borderRadius: BorderRadius.circular(6),
+                            border: isHighRisk
+                                ? null
+                                : Border.all(
+                                    width: Hairline.thickness,
+                                    color: Hairline.color(ctx),
+                                  ),
+                          ),
+                          child: Text(
+                            perm,
+                            style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                              color: isHighRisk
+                                  ? scheme.onErrorContainer
+                                  : scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: Btnx.cancelOk,
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _batchBusy = true);
+    final failed = <String>{};
+    Object? firstError;
+    var installedCount = 0;
+    try {
+      final svc = ref.read(pluginServiceProvider);
+      final notifier = ref.read(pluginsProvider.notifier);
+      for (final entry in entries) {
+        if (!mounted) break;
+        final expectedSigner = entry.isOfficial
+            ? (entry.signedBy ?? PluginCatalog.trustedFirstPartyKeys.first)
+            : entry.signedBy;
+        try {
+          final bytes = await PluginCatalog.downloadAndVerify(svc, entry);
+          if (!mounted) break;
+          final preview = await notifier.inspectFsba(bytes);
+          if (!mounted) break;
+          if (preview.id != entry.id) {
+            throw ffi.PluginBridgeError.idMismatch(
+              expected: entry.id,
+              actual: preview.id,
+            );
+          }
+          if (expectedSigner != null && preview.signer != expectedSigner) {
+            throw const ffi.PluginBridgeError.badSignature();
+          }
+          final liveExisting = ref
+              .read(pluginsProvider)
+              .asData
+              ?.value
+              .byId(entry.id);
+          final coveredByExisting =
+              liveExisting != null &&
+              PluginCatalog.canAutoUpdatePreview(liveExisting, preview);
+          final coveredByBatchReview =
+              entry.isOfficial &&
+              preview.signer != null &&
+              PluginCatalog.trustedFirstPartyKeys.contains(preview.signer) &&
+              preview.version == entry.version &&
+              entry.permissions.toSet().containsAll(preview.permissions) &&
+              !preview.permissions.any(pluginHighRiskPermissions.contains) &&
+              preview.execAllow.isEmpty;
+          if (!coveredByExisting && !coveredByBatchReview) {
+            final ok = await showPluginPermissionSheet(
+              this.context,
+              title: preview.title,
+              id: preview.id,
+              version: preview.version,
+              permissions: preview.permissions,
+              execAllow: preview.execAllow,
+              glyph: preview.glyph,
+              tone: preview.tone,
+              signer: preview.signer,
+            );
+            if (!ok || !mounted) {
+              failed.add(entry.id);
+              continue;
+            }
+          }
+          await notifier.installFsba(
+            bytes,
+            approvePermissions: !coveredByExisting,
+            reviewedPermissions: coveredByExisting ? null : preview.permissions,
+            reviewedExecAllow: coveredByExisting ? null : preview.execAllow,
+          );
+          installedCount++;
+        } catch (e) {
+          failed.add(entry.id);
+          firstError ??= e;
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _batchBusy = false;
+          if (failed.isEmpty) {
+            _selectMode = false;
+            _selectedIds.clear();
+          } else {
+            _selectedIds
+              ..clear()
+              ..addAll(failed);
+          }
+        });
+      }
+    }
+    if (!mounted) return;
+    _reportBatchResult(actionVerb, installedCount, entries.length, firstError);
   }
 
   Future<void> _installFsbaBytes(
@@ -89,14 +566,14 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
   }
 
   Future<void> _installFsba(BuildContext context) async {
-    if (_installing) return;
+    if (_busy) return;
     final picked = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: const ['fsba'],
       dialogTitle: l10n.pluginInstallPackage,
     );
     final path = picked?.path;
-    if (path == null || !context.mounted || _installing) return;
+    if (path == null || !context.mounted || _busy) return;
     setState(() => _installing = true);
     try {
       final file = File(path);
@@ -116,12 +593,12 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
   }
 
   Future<void> _installFromUrl(BuildContext context) async {
-    if (_installing) return;
+    if (_busy) return;
     final url = await context.showInputSheet(
       title: l10n.pluginInstallPackage,
       hint: 'https://example.com/plugin.fsba',
     );
-    if (url == null || url.trim().isEmpty || !context.mounted || _installing) {
+    if (url == null || url.trim().isEmpty || !context.mounted || _busy) {
       return;
     }
     setState(() => _installing = true);
@@ -140,11 +617,11 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
   }
 
   Future<void> _mountDevDir(BuildContext context) async {
-    if (_installing) return;
+    if (_busy) return;
     final dirUri = await FilePicker.pickDirectory(
       dialogTitle: l10n.pluginMountDevDir,
     );
-    if (dirUri == null || !context.mounted || _installing) return;
+    if (dirUri == null || !context.mounted || _busy) return;
     final dir = dirUri.scheme == 'file' ? dirUri.toFilePath() : dirUri.path;
     if (dir.isEmpty) return;
     setState(() => _installing = true);
@@ -376,7 +853,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     BuildContext context,
     PluginCatalogEntry entry,
   ) async {
-    if (_installing) return;
+    if (_busy) return;
     final expectedSigner = entry.isOfficial
         ? (entry.signedBy ?? PluginCatalog.trustedFirstPartyKeys.first)
         : entry.signedBy;
@@ -442,9 +919,11 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     }
   }
 
-  Future<void> _showAddSheet(BuildContext context) async {
+  Future<void> _showAddSheet() async {
+    if (!mounted || _busy) return;
+    final ctx = context;
     final choice = await showRowsSheet<String>(
-      context,
+      ctx,
       title: l10n.pluginInstallPackage,
       rows: (sheetCtx) => [
         ListTile(
@@ -471,14 +950,10 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       ],
       actions: (_) => [Btn.cancel()],
     );
-    if (!context.mounted || choice == null) return;
+    if (!mounted || choice == null) return;
     switch (choice) {
       case 'catalog':
-        setState(() => _tab = _PluginsTab.catalog);
-        final catalog = ref.read(pluginCatalogProvider);
-        if (catalog.entries.isEmpty && !catalog.loading) {
-          await _refreshCatalog(context);
-        }
+        _switchTab(context, _PluginsTab.catalog, ref.read(pluginCatalogProvider));
       case 'file':
         await _installFsba(context);
       case 'url':
@@ -705,22 +1180,131 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     );
   }
 
+  Widget _headerIconBtn({
+    required Widget icon,
+    required String text,
+    required VoidCallback? onTap,
+  }) {
+    final btn = Btn.icon(icon: icon, text: text, onTap: onTap);
+    return onTap == null ? Opacity(opacity: 0.38, child: btn) : btn;
+  }
+
+  void _syncHostHeader({
+    required ValueNotifier<SettingsHeaderOverride?>? controller,
+    required bool selectMode,
+    required int selectedCount,
+    required bool allSelected,
+    required bool poolEmpty,
+    required bool catalogLoading,
+    required Object devServer,
+    required List<Widget> normalActions,
+  }) {
+    if (!identical(_headerController, controller)) {
+      final oldCtrl = _headerController;
+      final oldPub = _lastPublishedHeader;
+      _headerController = controller;
+      _lastPublishedHeader = null;
+      _lastHeaderSig = null;
+      if (oldCtrl != null && oldPub != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          try {
+            if (identical(oldCtrl.value, oldPub)) oldCtrl.value = null;
+          } catch (_) {}
+        });
+      }
+    }
+    if (controller == null) return;
+    final busy = _busy || catalogLoading;
+    final sig = (
+      selectMode,
+      selectedCount,
+      allSelected,
+      poolEmpty,
+      _installing,
+      _batchBusy,
+      _togglingIds.isNotEmpty,
+      catalogLoading,
+      devServer,
+      _tab,
+      Localizations.localeOf(context),
+    );
+    if (_lastHeaderSig == sig) return;
+    _lastHeaderSig = sig;
+    final override = selectMode
+        ? SettingsHeaderOverride(
+            nodeId: _settingsNodeId,
+            title: l10n.selected(selectedCount),
+            leading: _headerIconBtn(
+              icon: const Icon(Icons.close),
+              text: libL10n.close,
+              onTap: _batchBusy ? null : _exitSelectMode,
+            ),
+            actions: [
+              if (busy)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 11),
+                  child: LoadingRing.inline,
+                ),
+              Btn.text(
+                text: allSelected ? libL10n.clear : libL10n.all,
+                onTap: poolEmpty || _batchBusy
+                    ? null
+                    : () => _toggleSelectAll(_latestPool),
+              ),
+            ],
+            // Keep onBack non-null throughout select mode so back navigation is
+            // blocked while a batch operation is running (_exitSelectMode no-ops).
+            onBack: _exitSelectMode,
+            highlighted: true,
+          )
+        : SettingsHeaderOverride(
+            nodeId: _settingsNodeId,
+            actions: normalActions,
+          );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(_headerController, controller)) return;
+      controller.value = override;
+      _lastPublishedHeader = override;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final asyncState = ref.watch(pluginsProvider);
     final devServer = ref.watch(pluginDevServerProvider);
-    final catalogLoading = ref.watch(
-      pluginCatalogProvider.select((s) => s.loading),
-    );
-    final actions = [
-      if (_installing || catalogLoading)
+    final catalog = ref.watch(pluginCatalogProvider);
+    final data = asyncState.asData?.value;
+    final pool = _selectablePool(data, catalog);
+    _latestPool = pool;
+    if (data != null && !_batchBusy && _selectMode && pool.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _selectMode && !_batchBusy && _latestPool.isEmpty) {
+          _exitSelectMode();
+        }
+      });
+    }
+    final poolSet = pool.toSet();
+    final effectiveSelected = _selectMode
+        ? _selectedIds.where(poolSet.contains).toSet()
+        : const <String>{};
+    final allSelected =
+        pool.isNotEmpty && effectiveSelected.length == pool.length;
+    final busy = _busy || catalog.loading;
+
+    final normalActions = [
+      if (busy)
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 11),
           child: LoadingRing.inline,
         ),
+      _headerIconBtn(
+        icon: const Icon(Icons.checklist_outlined),
+        text: libL10n.select,
+        onTap: pool.isEmpty || _busy ? null : () => _enterSelectMode(),
+      ),
       devServer.runningListenable.listenVal(
         (devRunning) => Builder(
-          builder: (ctx) => Btn.icon(
+          builder: (ctx) => _headerIconBtn(
             icon: Badge(
               isLabelVisible: devRunning,
               smallSize: 7,
@@ -735,12 +1319,31 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
           ),
         ),
       ),
-      Btn.icon(
+      _headerIconBtn(
         icon: const Icon(Icons.add),
         text: l10n.pluginInstallPackage,
-        onTap: _installing ? null : () => _showAddSheet(context),
+        onTap: _busy ? null : _showAddSheet,
       ),
     ];
+
+    final hostHeader = widget.embedded
+        ? SettingsHeaderScope.maybeOf(context)
+        : null;
+    if (widget.embedded) {
+      _syncHostHeader(
+        controller: hostHeader,
+        selectMode: _selectMode,
+        selectedCount: effectiveSelected.length,
+        allSelected: allSelected,
+        poolEmpty: pool.isEmpty,
+        catalogLoading: catalog.loading,
+        devServer: devServer,
+        normalActions: normalActions,
+      );
+    }
+
+    final fallbackInlineActions =
+        widget.embedded && hostHeader == null ? normalActions : null;
 
     final body = asyncState.when(
       loading: () => const Center(child: LoadingRing.medium),
@@ -755,37 +1358,130 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
           ),
         ),
       ),
-      data: (data) =>
-          _buildContent(context, data, widget.embedded ? actions : null),
+      data: (loaded) => _buildContent(
+        context,
+        loaded,
+        catalog,
+        pool: pool,
+        effectiveSelected: effectiveSelected,
+        allSelected: allSelected,
+        fallbackInlineActions: fallbackInlineActions,
+      ),
     );
 
-    if (widget.embedded) return body;
-    return Scaffold(
-      appBar: CustomAppBar(title: Text(l10n.plugins), actions: actions),
-      body: body,
+    Widget wrapInteractive(Widget child) => PopScope(
+      canPop: !_selectMode,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _selectMode && !_batchBusy) {
+          _exitSelectMode();
+        }
+      },
+      child: CallbackShortcuts(
+        bindings: {
+          if (_selectMode && !_batchBusy)
+            const SingleActivator(LogicalKeyboardKey.escape): _exitSelectMode,
+        },
+        child: Focus(
+          focusNode: _shortcutsFocus,
+          skipTraversal: true,
+          child: child,
+        ),
+      ),
+    );
+
+    if (widget.embedded) return wrapInteractive(body);
+    return wrapInteractive(
+      Scaffold(
+        appBar: CustomAppBar(
+          backgroundColor: _selectMode
+              ? Theme.of(context).colorScheme.surfaceContainerHigh
+              : null,
+          leading: _selectMode
+              ? _headerIconBtn(
+                  icon: const Icon(Icons.close),
+                  text: libL10n.close,
+                  onTap: _batchBusy ? null : _exitSelectMode,
+                )
+              : null,
+          title: Text(
+            _selectMode
+                ? l10n.selected(effectiveSelected.length)
+                : l10n.plugins,
+          ),
+          actions: _selectMode
+              ? [
+                  if (busy)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 11),
+                      child: LoadingRing.inline,
+                    ),
+                  Btn.text(
+                    text: allSelected ? libL10n.clear : libL10n.all,
+                    onTap: pool.isEmpty || _batchBusy
+                        ? null
+                        : () => _toggleSelectAll(_latestPool),
+                  ),
+                ]
+              : normalActions,
+        ),
+        body: body,
+      ),
     );
   }
 
   Widget _buildContent(
     BuildContext context,
     PluginsState data,
-    List<Widget>? inlineActions,
-  ) {
-    final catalog = ref.watch(pluginCatalogProvider);
+    PluginCatalogState catalog, {
+    required List<String> pool,
+    required Set<String> effectiveSelected,
+    required bool allSelected,
+    List<Widget>? fallbackInlineActions,
+  }) {
     final catalogById = {for (final e in catalog.entries) e.id: e};
-    return ListView(
+    final installedById = {for (final p in data.plugins) p.id: p};
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final list = ListView(
       padding: EdgeInsets.fromLTRB(
         13,
         13,
         13,
-        13 + MediaQuery.paddingOf(context).bottom,
+        (_selectMode ? 88 : 13) + bottomInset,
       ),
       children: [
-        if (inlineActions != null) ...[
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: inlineActions,
-          ),
+        if (fallbackInlineActions != null) ...[
+          if (_selectMode)
+            CardX(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                child: Row(
+                  children: [
+                    Btn.icon(
+                      icon: const Icon(Icons.close),
+                      text: libL10n.close,
+                      onTap: _batchBusy ? null : _exitSelectMode,
+                    ),
+                    Expanded(
+                      child: Text(
+                        l10n.selected(effectiveSelected.length),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Btn.text(
+                      text: allSelected ? libL10n.clear : libL10n.all,
+                      onTap: pool.isEmpty || _batchBusy
+                          ? null
+                          : () => _toggleSelectAll(pool),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: fallbackInlineActions,
+            ),
           const SizedBox(height: 8),
         ],
         SegmentedTabs<_PluginsTab>(
@@ -805,14 +1501,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
             ),
           ],
           selected: _tab,
-          onSelected: (next) {
-            setState(() => _tab = next);
-            if (next == _PluginsTab.catalog &&
-                catalog.entries.isEmpty &&
-                !catalog.loading) {
-              _refreshCatalog(context);
-            }
-          },
+          onSelected: (next) => _switchTab(context, next, catalog),
         ),
         const SizedBox(height: 10),
         if (data.lastReloadError case final err?) ...[
@@ -829,10 +1518,166 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
           const SizedBox(height: 10),
         ],
         if (_tab == _PluginsTab.installed)
-          ..._buildInstalledList(context, data, catalogById, catalog)
+          ..._buildInstalledList(
+            context,
+            data,
+            catalogById,
+            catalog,
+            effectiveSelected,
+          )
         else
-          ..._buildCatalogList(context, data, catalog),
+          ..._buildCatalogList(
+            context,
+            data,
+            catalog,
+            installedById,
+            effectiveSelected,
+          ),
       ],
+    );
+
+    if (!_selectMode) return list;
+    return Stack(
+      children: [
+        list,
+        Positioned(
+          left: 12,
+          right: 12,
+          bottom: 12 + bottomInset,
+          child: _buildBatchActionBar(
+            context,
+            data: data,
+            catalog: catalog,
+            catalogById: catalogById,
+            installedById: installedById,
+            effectiveSelected: effectiveSelected,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBatchActionBar(
+    BuildContext context, {
+    required PluginsState data,
+    required PluginCatalogState catalog,
+    required Map<String, PluginCatalogEntry> catalogById,
+    required Map<String, ffi.PluginInfo> installedById,
+    required Set<String> effectiveSelected,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final radius = BorderRadius.circular(18);
+    Widget inner;
+    if (_tab == _PluginsTab.installed) {
+      final selectedPlugins = [
+        for (final p in data.plugins)
+          if (effectiveSelected.contains(p.id)) p,
+      ];
+      final canEnable = selectedPlugins.any((p) => !p.enabled);
+      final canDisable = selectedPlugins.any((p) => p.enabled);
+      final updatableEntries = [
+        for (final p in selectedPlugins)
+          if (!p.isDev &&
+              p.pendingPermissions.isEmpty &&
+              catalogById[p.id] != null &&
+              PluginCatalog.isUpdateAvailable(
+                catalogById[p.id]!.version,
+                p.version,
+              ))
+            catalogById[p.id]!,
+      ];
+      inner = Row(
+        children: [
+          _BatchIconAction(
+            icon: Icons.check_circle_outline,
+            label: l10n.enable,
+            enabled: !_busy && canEnable,
+            onTap: () => _batchSetEnabled(selectedPlugins, enabled: true),
+          ),
+          _BatchIconAction(
+            icon: Icons.block_outlined,
+            label: l10n.disable,
+            enabled: !_busy && canDisable,
+            onTap: () => _batchSetEnabled(selectedPlugins, enabled: false),
+          ),
+          if (updatableEntries.isNotEmpty)
+            _BatchIconAction(
+              icon: Icons.system_update_alt,
+              label: '${libL10n.update} (${updatableEntries.length})',
+              color: scheme.primary,
+              enabled: !_busy,
+              onTap: () => _batchInstallEntries(
+                context,
+                updatableEntries,
+                installedById,
+              ),
+            ),
+          _BatchIconAction(
+            icon: Icons.delete_outline,
+            label: libL10n.delete,
+            color: scheme.error,
+            enabled: !_busy && selectedPlugins.isNotEmpty,
+            onTap: () => _batchUninstall(context, selectedPlugins),
+          ),
+        ],
+      );
+    } else {
+      final selectedEntries = [
+        for (final e in catalog.entries)
+          if (effectiveSelected.contains(e.id)) e,
+      ];
+      final allInstalled =
+          selectedEntries.isNotEmpty &&
+          selectedEntries.every((e) => installedById.containsKey(e.id));
+      final noneInstalled =
+          selectedEntries.isEmpty ||
+          selectedEntries.every((e) => !installedById.containsKey(e.id));
+      final label = allInstalled
+          ? '${libL10n.update} (${selectedEntries.length})'
+          : noneInstalled
+          ? '${libL10n.install} (${selectedEntries.length})'
+          : '${libL10n.install} / ${libL10n.update} (${selectedEntries.length})';
+      inner = Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        child: SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: _busy || selectedEntries.isEmpty
+                ? null
+                : () => _batchInstallEntries(
+                    context,
+                    selectedEntries,
+                    installedById,
+                  ),
+            child: Text(label),
+          ),
+        ),
+      );
+    }
+
+    return Material(
+      color: Colors.transparent,
+      elevation: 4,
+      shadowColor: Colors.black.withValues(alpha: 0.24),
+      borderRadius: radius,
+      child: ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHigh.withValues(alpha: 0.90),
+              borderRadius: radius,
+              border: Border.all(
+                width: Hairline.thickness,
+                color: scheme.outlineVariant,
+              ),
+            ),
+            child: inner,
+          ),
+        ),
+      ),
     );
   }
 
@@ -841,6 +1686,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     PluginsState data,
     Map<String, PluginCatalogEntry> catalogById,
     PluginCatalogState catalog,
+    Set<String> effectiveSelected,
   ) {
     if (data.plugins.isEmpty) {
       return [
@@ -857,17 +1703,18 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                 alignment: WrapAlignment.center,
                 children: [
                   FilledButton.icon(
-                    onPressed: () {
-                      setState(() => _tab = _PluginsTab.catalog);
-                      if (catalog.entries.isEmpty && !catalog.loading) {
-                        _refreshCatalog(context);
-                      }
-                    },
+                    onPressed: _batchBusy
+                        ? null
+                        : () => _switchTab(
+                            context,
+                            _PluginsTab.catalog,
+                            catalog,
+                          ),
                     icon: const Icon(Icons.storefront_outlined, size: 18),
                     label: Text(l10n.pluginCatalog),
                   ),
                   OutlinedButton.icon(
-                    onPressed: _installing ? null : () => _installFsba(context),
+                    onPressed: _busy ? null : () => _installFsba(context),
                     icon: const Icon(Icons.file_upload_outlined, size: 18),
                     label: Text(l10n.pluginInstallPackage),
                   ),
@@ -880,7 +1727,12 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     }
     return [
       for (final plugin in data.plugins) ...[
-        _buildPluginCard(context, plugin, catalogById[plugin.id]),
+        _buildPluginCard(
+          context,
+          plugin,
+          catalogById[plugin.id],
+          selected: effectiveSelected.contains(plugin.id),
+        ),
         const SizedBox(height: 10),
       ],
     ];
@@ -911,8 +1763,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     BuildContext context,
     PluginsState data,
     PluginCatalogState catalog,
+    Map<String, ffi.PluginInfo> installedById,
+    Set<String> effectiveSelected,
   ) {
-    final installedById = {for (final p in data.plugins) p.id: p};
     if (catalog.entries.isEmpty) {
       if (catalog.loading) {
         return const [
@@ -964,11 +1817,13 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         children: [
           Btn.text(
             text: libL10n.refresh,
-            onTap: catalog.loading ? null : () => _refreshCatalog(context),
+            onTap: catalog.loading || _busy
+                ? null
+                : () => _refreshCatalog(context),
           ),
           Btn.text(
             text: l10n.pluginSources,
-            onTap: catalog.loading
+            onTap: catalog.loading || _busy
                 ? null
                 : () => _manageCatalogSources(context),
           ),
@@ -982,6 +1837,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       for (final entry in catalog.entries) ...[
         Builder(
           builder: (ctx) {
+            final scheme = Theme.of(ctx).colorScheme;
             final cur = installedById[entry.id];
             final hasUpdate =
                 cur != null &&
@@ -989,57 +1845,118 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                 cur.pendingPermissions.isEmpty &&
                 PluginCatalog.isUpdateAvailable(entry.version, cur.version);
             final upToDate = cur != null && !hasUpdate;
+            final actionable = !upToDate;
+            final isSelected =
+                _selectMode && actionable && effectiveSelected.contains(entry.id);
             final subtitle = entry.isOfficial
                 ? 'v${entry.version} · ${entry.id}'
                 : 'v${entry.version} · ${entry.id} · ${entry.sourceHost}';
-            return CardX(
-              child: ListTile(
-                leading: PluginGlyphBadge(glyph: entry.glyph, tone: entry.tone),
-                title: Row(
-                  spacing: 6,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        entry.title,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (entry.isOfficial && entry.hasTrustedFirstPartyClaim)
-                      Icon(
-                        Icons.verified,
-                        size: 14,
-                        color: PluginGlyphBadge.resolveTone(ctx, 'ok'),
-                      ),
-                  ],
-                ),
-                subtitle: Text(
-                  subtitle,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 96),
-                  child: upToDate
-                      ? Text(
-                          'v${cur.version}',
-                          style: UIs.text12Grey,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+            final card = CardX(
+              color: isSelected
+                  ? Color.alphaBlend(
+                      scheme.primaryContainer.withValues(alpha: 0.24),
+                      scheme.surfaceContainerLow,
+                    )
+                  : null,
+              child: DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(13),
+                  border: isSelected
+                      ? Border.all(
+                          color: scheme.primary.withValues(alpha: 0.55),
+                          width: 1.2,
                         )
-                      : FilledButton.tonal(
-                          onPressed: _installing
-                              ? null
-                              : () => _installCatalogEntry(context, entry),
-                          child: Text(
-                            hasUpdate ? libL10n.update : libL10n.install,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                      : null,
+                ),
+                child: Semantics(
+                  checked: _selectMode && actionable ? isSelected : null,
+                  child: ListTile(
+                  leading: PluginGlyphBadge(
+                    glyph: entry.glyph,
+                    tone: entry.tone,
+                  ),
+                  title: Row(
+                    spacing: 6,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          entry.title,
+                          overflow: TextOverflow.ellipsis,
                         ),
+                      ),
+                      if (entry.isOfficial && entry.hasTrustedFirstPartyClaim)
+                        Icon(
+                          Icons.verified,
+                          size: 14,
+                          color: PluginGlyphBadge.resolveTone(ctx, 'ok'),
+                        ),
+                    ],
+                  ),
+                  subtitle: Text(
+                    subtitle,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: _selectMode
+                      ? (actionable
+                            ? _SelectionCheck(selected: isSelected)
+                            : Text(
+                                'v${cur.version}',
+                                style: UIs.text12Grey,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ))
+                      : ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 96),
+                          child: upToDate
+                              ? Text(
+                                  'v${cur.version}',
+                                  style: UIs.text12Grey,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                )
+                              : FilledButton.tonal(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _installCatalogEntry(
+                                          context,
+                                          entry,
+                                        ),
+                                  child: Text(
+                                    hasUpdate
+                                        ? libL10n.update
+                                        : libL10n.install,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                        ),
+                  onTap: _selectMode && actionable
+                      ? () => _toggleSelected(entry.id)
+                      : null,
+                  onLongPress: !_selectMode && actionable
+                      ? () => _enterSelectMode(entry.id)
+                      : null,
                 ),
               ),
+              ),
             );
+            final interactiveCard = GestureDetector(
+              onSecondaryTap: actionable
+                  ? () => _selectMode
+                        ? _toggleSelected(entry.id)
+                        : _enterSelectMode(entry.id)
+                  : null,
+              child: card,
+            );
+            return _selectMode && !actionable
+                ? Opacity(opacity: 0.5, child: interactiveCard)
+                : interactiveCard;
           },
         ),
         const SizedBox(height: 8),
@@ -1050,8 +1967,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
   Widget _buildPluginCard(
     BuildContext context,
     ffi.PluginInfo plugin,
-    PluginCatalogEntry? catalogEntry,
-  ) {
+    PluginCatalogEntry? catalogEntry, {
+    bool selected = false,
+  }) {
     final scheme = Theme.of(context).colorScheme;
     final hasPending = plugin.pendingPermissions.isNotEmpty;
     final hasUpdate =
@@ -1061,162 +1979,296 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         PluginCatalog.isUpdateAvailable(catalogEntry.version, plugin.version);
     final warnColor = PluginGlyphBadge.resolveTone(context, 'warn');
     final okColor = PluginGlyphBadge.resolveTone(context, 'ok');
+    final isSelected = _selectMode && selected;
 
-    return CardX(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            leading: PluginGlyphBadge(glyph: plugin.glyph, tone: plugin.tone),
-            title: Row(
-              spacing: 6,
-              children: [
-                Flexible(
-                  child: Text(
-                    plugin.title,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+    return GestureDetector(
+      onSecondaryTap: () => _selectMode
+          ? _toggleSelected(plugin.id)
+          : _enterSelectMode(plugin.id),
+      child: CardX(
+        color: isSelected
+            ? Color.alphaBlend(
+                scheme.primaryContainer.withValues(alpha: 0.24),
+                scheme.surfaceContainerLow,
+              )
+            : null,
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(13),
+            border: isSelected
+                ? Border.all(
+                    color: scheme.primary.withValues(alpha: 0.55),
+                    width: 1.2,
+                  )
+                : null,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                checked: _selectMode ? isSelected : null,
+                child: ListTile(
+                leading: PluginGlyphBadge(
+                  glyph: plugin.glyph,
+                  tone: plugin.tone,
                 ),
-                if (plugin.signer != null)
-                  Icon(Icons.verified, size: 14, color: okColor),
-                if (plugin.isDev)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 1,
+                title: Row(
+                  spacing: 6,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        plugin.title,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                    decoration: BoxDecoration(
-                      color: scheme.primaryContainer,
-                      borderRadius: BorderRadius.circular(5),
-                    ),
-                    child: Text(
-                      'DEV · gen ${plugin.generation}',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onPrimaryContainer,
+                    if (plugin.signer != null)
+                      Icon(Icons.verified, size: 14, color: okColor),
+                    if (plugin.isDev)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.primaryContainer,
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(
+                          'DEV · gen ${plugin.generation}',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onPrimaryContainer,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                subtitle: Text(
+                  'v${plugin.version} · ${plugin.id}',
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: _selectMode
+                    ? _SelectionCheck(selected: isSelected)
+                    : SwitchX(
+                        value: plugin.enabled,
+                        onChanged: _togglingIds.contains(plugin.id) || _opBusy
+                            ? null
+                            : (v) async {
+                                if (!_togglingIds.add(plugin.id)) return;
+                                setState(() {});
+                                try {
+                                  await ref
+                                      .read(pluginsProvider.notifier)
+                                      .setEnabled(plugin.id, enabled: v);
+                                } on ffi.PluginBridgeError catch (e) {
+                                  Toast.error(formatPluginBridgeError(e));
+                                } catch (e) {
+                                  Toast.error(e.toString());
+                                } finally {
+                                  _togglingIds.remove(plugin.id);
+                                  if (mounted) setState(() {});
+                                }
+                              },
+                      ),
+                onTap: _selectMode
+                    ? () => _toggleSelected(plugin.id)
+                    : () => PluginRunPage.route.go(
+                        context,
+                        args: PluginRunArgs(plugin.id),
+                      ),
+                onLongPress: _selectMode
+                    ? null
+                    : () => _enterSelectMode(plugin.id),
+              ),
+              ),
+              if (!_selectMode && hasPending)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: warnColor.withValues(alpha: 0.14),
+                  ),
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      Icon(
+                        Icons.gpp_maybe_outlined,
+                        size: 16,
+                        color: warnColor,
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              l10n.pluginPermissionsPending,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: warnColor,
+                              ),
+                            ),
+                            Text(
+                              plugin.pendingPermissions.join(', '),
+                              style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 11,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Btn.text(
+                        text: l10n.pluginGrant,
+                        textStyle: TextStyle(
+                          color: warnColor,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        onTap: () => _approvePending(context, plugin),
+                      ),
+                    ],
+                  ),
+                )
+              else if (!_selectMode && hasUpdate)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      top: BorderSide(
+                        width: Hairline.thickness,
+                        color: Hairline.color(context),
                       ),
                     ),
                   ),
-              ],
-            ),
-            subtitle: Text(
-              'v${plugin.version} · ${plugin.id}',
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            trailing: SwitchX(
-              value: plugin.enabled,
-              onChanged: _togglingIds.contains(plugin.id)
-                  ? null
-                  : (v) async {
-                      if (!_togglingIds.add(plugin.id)) return;
-                      setState(() {});
-                      try {
-                        await ref
-                            .read(pluginsProvider.notifier)
-                            .setEnabled(plugin.id, enabled: v);
-                      } on ffi.PluginBridgeError catch (e) {
-                        Toast.error(formatPluginBridgeError(e));
-                      } catch (e) {
-                        Toast.error(e.toString());
-                      } finally {
-                        _togglingIds.remove(plugin.id);
-                        if (mounted) setState(() {});
-                      }
-                    },
-            ),
-            onTap: () => PluginRunPage.route.go(
-              context,
-              args: PluginRunArgs(plugin.id),
-            ),
-          ),
-          if (hasPending)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                color: warnColor.withValues(alpha: 0.14),
-              ),
-              child: Row(
-                spacing: 8,
-                children: [
-                  Icon(Icons.gpp_maybe_outlined, size: 16, color: warnColor),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          l10n.pluginPermissionsPending,
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      Icon(
+                        Icons.system_update_alt,
+                        size: 15,
+                        color: scheme.primary,
+                      ),
+                      Expanded(
+                        child: Text(
+                          'v${catalogEntry.version}',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
-                            color: warnColor,
+                            color: scheme.primary,
                           ),
                         ),
-                        Text(
-                          plugin.pendingPermissions.join(', '),
-                          style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 11,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                      ),
+                      FilledButton.tonal(
+                        onPressed: _busy
+                            ? null
+                            : () => _installCatalogEntry(context, catalogEntry),
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
                         ),
-                      ],
-                    ),
-                  ),
-                  Btn.text(
-                    text: l10n.pluginGrant,
-                    textStyle: TextStyle(
-                      color: warnColor,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    onTap: () => _approvePending(context, plugin),
-                  ),
-                ],
-              ),
-            )
-          else if (hasUpdate)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(
-                    width: Hairline.thickness,
-                    color: Hairline.color(context),
+                        child: Text(libL10n.update),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-              child: Row(
-                spacing: 8,
-                children: [
-                  Icon(Icons.system_update_alt, size: 15, color: scheme.primary),
-                  Expanded(
-                    child: Text(
-                      'v${catalogEntry.version}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.primary,
-                      ),
-                    ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+final class _SelectionCheck extends StatelessWidget {
+  final bool selected;
+
+  const _SelectionCheck({required this.selected});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AnimatedContainer(
+      duration: Durations.short2,
+      width: 22,
+      height: 22,
+      decoration: BoxDecoration(
+        color: selected ? scheme.primary : Colors.transparent,
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(
+          color: selected ? scheme.primary : scheme.outlineVariant,
+          width: 2,
+        ),
+      ),
+      child: selected
+          ? Icon(Icons.check, size: 15, color: scheme.onPrimary)
+          : null,
+    );
+  }
+}
+
+final class _BatchIconAction extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color? color;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _BatchIconAction({
+    required this.icon,
+    required this.label,
+    required this.enabled,
+    required this.onTap,
+    this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final fg = enabled
+        ? (color ?? scheme.onSurface)
+        : scheme.onSurface.withValues(alpha: 0.35);
+    return Expanded(
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        label: label,
+        excludeSemantics: true,
+        child: InkWell(
+          onTap: enabled ? onTap : null,
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 2,
+              children: [
+                Icon(icon, size: 19, color: fg),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
                   ),
-                  FilledButton.tonal(
-                    onPressed: _installing
-                        ? null
-                        : () => _installCatalogEntry(context, catalogEntry),
-                    style: FilledButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    child: Text(libL10n.update),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
-        ],
+          ),
+        ),
       ),
     );
   }

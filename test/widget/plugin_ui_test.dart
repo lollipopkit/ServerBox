@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show CheckedState;
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:dio/dio.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -247,11 +250,139 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
   final PluginsState _initial;
   int reloadCalls = 0;
   int approveCalls = 0;
+  final List<(String id, bool enabled)> setEnabledCalls = [];
+  final List<String> removedIds = [];
+  final List<String> installedIds = [];
+  final Map<String, bool> installApproveFlags = {};
+  final Set<String> failRemoveIds;
+  final Map<String, ffi.PluginPreview> previewsByPayload;
 
-  _StaticPluginsNotifier(this._initial);
+  _StaticPluginsNotifier(
+    this._initial, {
+    this.previewsByPayload = const {},
+    this.failRemoveIds = const {},
+  });
 
   @override
   Future<PluginsState> build() async => _initial;
+
+  @override
+  Future<void> setEnabled(String id, {required bool enabled}) async {
+    setEnabledCalls.add((id, enabled));
+    final current = state.asData!.value.plugins;
+    state = AsyncData(
+      PluginsState(
+        plugins: [
+          for (final p in current)
+            if (p.id == id)
+              ffi.PluginInfo(
+                id: p.id,
+                version: p.version,
+                title: p.title,
+                description: p.description,
+                glyph: p.glyph,
+                tone: p.tone,
+                permissions: p.permissions,
+                execAllow: p.execAllow,
+                os: p.os,
+                approvedPermissions: p.approvedPermissions,
+                pendingPermissions: p.pendingPermissions,
+                signer: p.signer,
+                wasmDigest: p.wasmDigest,
+                generation: p.generation,
+                enabled: enabled,
+                isDev: p.isDev,
+                hasNativeUi: p.hasNativeUi,
+                hasServerCard: p.hasServerCard,
+                hasProbes: p.hasProbes,
+                hasHooks: p.hasHooks,
+                subscribedHooks: p.subscribedHooks,
+                hasWebUi: p.hasWebUi,
+                methods: p.methods,
+                sourcePath: p.sourcePath,
+              )
+            else
+              p,
+        ],
+      ),
+    );
+  }
+
+  @override
+  Future<void> remove(String id) async {
+    if (failRemoveIds.contains(id)) {
+      throw const ffi.PluginBridgeError.trap(detail: 'remove failed');
+    }
+    removedIds.add(id);
+    final current = state.asData!.value.plugins;
+    state = AsyncData(
+      PluginsState(
+        plugins: [for (final p in current) if (p.id != id) p],
+      ),
+    );
+  }
+
+  @override
+  Future<ffi.PluginPreview> inspectFsba(List<int> bytes) async {
+    final key = utf8.decode(bytes);
+    final preview = previewsByPayload[key];
+    if (preview == null) throw StateError('unexpected archive payload: $key');
+    return preview;
+  }
+
+  @override
+  Future<ffi.PluginInfo> installFsba(
+    List<int> bytes, {
+    required bool approvePermissions,
+    List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
+  }) async {
+    final preview = await inspectFsba(bytes);
+    installedIds.add(preview.id);
+    installApproveFlags[preview.id] = approvePermissions;
+    final existing = state.asData!.value.byId(preview.id);
+    final approved = approvePermissions
+        ? preview.permissions
+        : (existing?.approvedPermissions ?? const <String>[]);
+    final pending = [
+      for (final p in preview.permissions)
+        if (!approved.contains(p)) p,
+    ];
+    final info = ffi.PluginInfo(
+      id: preview.id,
+      version: preview.version,
+      title: preview.title,
+      description: preview.description,
+      glyph: preview.glyph,
+      tone: preview.tone,
+      permissions: preview.permissions,
+      execAllow: preview.execAllow,
+      os: preview.os,
+      approvedPermissions: approved,
+      pendingPermissions: pending,
+      signer: preview.signer,
+      wasmDigest: '0' * 64,
+      generation: BigInt.one,
+      enabled: true,
+      isDev: false,
+      hasNativeUi: false,
+      hasServerCard: false,
+      hasProbes: false,
+      hasHooks: false,
+      subscribedHooks: const [],
+      hasWebUi: false,
+      methods: const [],
+      sourcePath: '',
+    );
+    final current = state.asData!.value.plugins;
+    final next = [
+      for (final p in current)
+        if (p.id != info.id) p,
+      info,
+    ];
+    state = AsyncData(PluginsState(plugins: next));
+    return info;
+  }
 
   @override
   Future<ffi.PluginInfo> approvePermissions(
@@ -3416,6 +3547,423 @@ void main() {
         ),
         findsNothing,
       );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'PluginsPage Installed multi-select supports long-press, select-all, batch enable/disable, and batch delete',
+    (tester) async {
+      ffi.PluginInfo makePlugin(String id, String title, {required bool enabled}) =>
+          ffi.PluginInfo(
+            id: id,
+            version: '1.0.0',
+            title: title,
+            description: null,
+            glyph: 'extension',
+            tone: 'teal',
+            permissions: const ['status'],
+            execAllow: const [],
+            os: const [],
+            approvedPermissions: const ['status'],
+            pendingPermissions: const [],
+            signer: 'serverbox-plugin-mldsa87-2026',
+            wasmDigest: '0' * 64,
+            generation: BigInt.one,
+            enabled: enabled,
+            isDev: false,
+            hasNativeUi: false,
+            hasServerCard: false,
+            hasProbes: false,
+            hasHooks: false,
+            subscribedHooks: const [],
+            hasWebUi: false,
+            methods: const [],
+            sourcePath: '',
+          );
+
+      final notifier = _StaticPluginsNotifier(
+        PluginsState(
+          plugins: [
+            makePlugin('serverbox.alpha', 'Alpha', enabled: true),
+            makePlugin('serverbox.beta', 'Beta', enabled: false),
+          ],
+        ),
+      );
+      final en = AppLocalizationsEn();
+
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [pluginsProvider.overrideWith(() => notifier)],
+          child: MaterialApp(
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const PluginsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Long-press Alpha to enter multi-select with Alpha selected.
+      final semanticsHandle = tester.ensureSemantics();
+      try {
+        await tester.longPress(find.text('Alpha'));
+        await tester.pumpAndSettle();
+        expect(find.text(en.selected(1)), findsOneWidget);
+        expect(find.text(libL10n.all), findsOneWidget);
+        expect(
+          tester.getSemantics(find.text('Alpha')).flagsCollection.isChecked,
+          CheckedState.isTrue,
+        );
+        expect(
+          tester.getSemantics(find.text('Beta')).flagsCollection.isChecked,
+          CheckedState.isFalse,
+        );
+      } finally {
+        semanticsHandle.dispose();
+      }
+
+      // Escape exits multi-select even after interacting with AppBar.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text(en.plugins), findsOneWidget);
+
+      // Re-enter via long-press and select all -> batch enable only toggles Beta.
+      await tester.longPress(find.text('Alpha'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(libL10n.all));
+      await tester.pumpAndSettle();
+      expect(find.text(en.selected(2)), findsOneWidget);
+      expect(find.text(libL10n.clear), findsOneWidget);
+
+      await tester.tap(find.text(en.enable));
+      await tester.pumpAndSettle();
+      expect(notifier.setEnabledCalls, [('serverbox.beta', true)]);
+      expect(find.text(en.plugins), findsOneWidget);
+
+      // Enter via AppBar checklist button, pick Alpha, and batch disable.
+      await tester.tap(find.byIcon(Icons.checklist_outlined));
+      await tester.pumpAndSettle();
+      expect(find.text(en.selected(0)), findsOneWidget);
+      await tester.tap(find.text('Alpha'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(en.disable));
+      await tester.pumpAndSettle();
+      expect(notifier.setEnabledCalls.last, ('serverbox.alpha', false));
+
+      // Re-enter via checklist, select all, batch delete with confirmation sheet.
+      await tester.tap(find.byIcon(Icons.checklist_outlined));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(libL10n.all));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(libL10n.delete));
+      await tester.pumpAndSettle();
+      expect(find.text('${libL10n.delete} (2)'), findsOneWidget);
+
+      await tester.tap(find.text(libL10n.ok));
+      await tester.pumpAndSettle();
+      expect(notifier.removedIds, ['serverbox.alpha', 'serverbox.beta']);
+      expect(find.text('Alpha'), findsNothing);
+      expect(find.text('Beta'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'PluginsPage Catalog multi-select skips up-to-date items and prompts individually on escalated archive permissions',
+    (tester) async {
+      await openTestDb();
+      addTearDown(closeTestDb);
+      Stores.setting.pluginCustomCatalogUrls.put(const []);
+      Stores.setting.pluginAutoUpdate.put(false);
+
+      final updatableBytes = Uint8List.fromList(utf8.encode('archive-updatable'));
+      final escalatedBytes = Uint8List.fromList(utf8.encode('archive-escalated'));
+      final updatableSha = crypto.sha256.convert(updatableBytes).toString();
+      final escalatedSha = crypto.sha256.convert(escalatedBytes).toString();
+
+      ffi.PluginInfo installedInfo(String id, String version, String title) =>
+          ffi.PluginInfo(
+            id: id,
+            version: version,
+            title: title,
+            description: null,
+            glyph: 'extension',
+            tone: 'teal',
+            permissions: const ['status'],
+            execAllow: const [],
+            os: const [],
+            approvedPermissions: const ['status'],
+            pendingPermissions: const [],
+            signer: 'serverbox-plugin-mldsa87-2026',
+            wasmDigest: '0' * 64,
+            generation: BigInt.one,
+            enabled: true,
+            isDev: false,
+            hasNativeUi: false,
+            hasServerCard: false,
+            hasProbes: false,
+            hasHooks: false,
+            subscribedHooks: const [],
+            hasWebUi: false,
+            methods: const [],
+            sourcePath: '',
+          );
+
+      final http = _CatalogHttpAdapter({
+        Urls.pluginCatalog: Uint8List.fromList(
+          utf8.encode(
+            jsonEncode({
+              'plugins': [
+                {
+                  'id': 'serverbox.uptodate',
+                  'version': '1.0.0',
+                  'title': 'UpToDate',
+                  'url': 'https://cdn.example/uptodate.fsba',
+                  'sha256': 'a' * 64,
+                  'signedBy': 'serverbox-plugin-mldsa87-2026',
+                  'permissions': ['status'],
+                },
+                {
+                  'id': 'serverbox.updatable',
+                  'version': '0.2.0',
+                  'title': 'Updatable',
+                  'url': 'https://cdn.example/updatable.fsba',
+                  'sha256': updatableSha,
+                  'signedBy': 'serverbox-plugin-mldsa87-2026',
+                  'permissions': ['status'],
+                },
+                {
+                  'id': 'serverbox.escalated',
+                  'version': '1.0.0',
+                  'title': 'Escalated',
+                  'url': 'https://cdn.example/escalated.fsba',
+                  'sha256': escalatedSha,
+                  'signedBy': 'serverbox-plugin-mldsa87-2026',
+                  'permissions': ['status'],
+                },
+              ],
+            }),
+          ),
+        ),
+        'https://cdn.example/updatable.fsba': updatableBytes,
+        'https://cdn.example/escalated.fsba': escalatedBytes,
+      });
+      final svc = PluginService(
+        dio: Dio()..httpClientAdapter = http,
+        ffiAdapter: _CardFfiAdapter(),
+      );
+      addTearDown(svc.dispose);
+
+      final notifier = _StaticPluginsNotifier(
+        PluginsState(
+          plugins: [
+            installedInfo('serverbox.uptodate', '1.0.0', 'UpToDate'),
+            installedInfo('serverbox.updatable', '0.1.0', 'Updatable'),
+          ],
+        ),
+        previewsByPayload: {
+          'archive-updatable': const ffi.PluginPreview(
+            id: 'serverbox.updatable',
+            version: '0.2.0',
+            title: 'Updatable',
+            description: null,
+            glyph: 'extension',
+            tone: 'teal',
+            permissions: ['status'],
+            execAllow: [],
+            os: [],
+            signer: 'serverbox-plugin-mldsa87-2026',
+            hasWebUi: false,
+          ),
+          'archive-escalated': const ffi.PluginPreview(
+            id: 'serverbox.escalated',
+            version: '1.0.0',
+            title: 'Escalated',
+            description: null,
+            glyph: 'extension',
+            tone: 'teal',
+            // Archive requests extra `root` beyond catalog declaration.
+            permissions: ['status', 'root'],
+            execAllow: [],
+            os: [],
+            signer: 'serverbox-plugin-mldsa87-2026',
+            hasWebUi: false,
+          ),
+        },
+      );
+
+      final en = AppLocalizationsEn();
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final container = ProviderContainer(
+        overrides: [
+          pluginServiceProvider.overrideWithValue(svc),
+          pluginsProvider.overrideWith(() => notifier),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const PluginsPage(),
+          ),
+        ),
+      );
+
+      for (var i = 0; i < 200; i++) {
+        final st = container.read(pluginCatalogProvider);
+        if (!st.loading && st.entries.length == 3) break;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump(const Duration(milliseconds: 25));
+      }
+      await tester.pumpAndSettle();
+
+      // Switch to Catalog tab and enter select mode.
+      await tester.tap(find.text('${en.pluginCatalog} (3)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.checklist_outlined));
+      await tester.pumpAndSettle();
+
+      // Tapping an up-to-date plugin does not select it.
+      await tester.tap(find.text('UpToDate'));
+      await tester.pumpAndSettle();
+      expect(find.text(en.selected(0)), findsWidgets);
+
+      // Select all picks only the 2 actionable entries (Updatable + Escalated).
+      await tester.tap(find.text(libL10n.all));
+      await tester.pumpAndSettle();
+      expect(find.text(en.selected(2)), findsWidgets);
+
+      // Open batch install/update sheet and confirm.
+      await tester.tap(
+        find.text('${libL10n.install} / ${libL10n.update} (2)'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(en.pluginPermissions), findsOneWidget);
+      await tester.tap(find.text(libL10n.ok));
+
+      // Updatable installs directly; Escalated triggers individual permission sheet for `root`.
+      for (var i = 0; i < 60; i++) {
+        if (find.text(en.pluginGrant).evaluate().isNotEmpty) break;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump(const Duration(milliseconds: 25));
+      }
+      // Let the modal bottom sheet finish sliding into place before tapping.
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(notifier.installedIds, ['serverbox.updatable']);
+      expect(find.text('root'), findsOneWidget);
+
+      await tester.ensureVisible(find.text(en.pluginGrant));
+      await tester.tap(find.text(en.pluginGrant));
+      for (var i = 0; i < 60; i++) {
+        if (notifier.installedIds.length == 2) break;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump(const Duration(milliseconds: 25));
+      }
+      await tester.pumpAndSettle();
+
+      expect(notifier.installedIds, [
+        'serverbox.updatable',
+        'serverbox.escalated',
+      ]);
+      // Existing official update preserves permissions via approvePermissions: false,
+      // while individually-confirmed install grants via approvePermissions: true.
+      expect(notifier.installApproveFlags['serverbox.updatable'], isFalse);
+      expect(notifier.installApproveFlags['serverbox.escalated'], isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'PluginsPage batch delete keeps failed plugin selected on partial failure',
+    (tester) async {
+      ffi.PluginInfo makePlugin(String id, String title) => ffi.PluginInfo(
+        id: id,
+        version: '1.0.0',
+        title: title,
+        description: null,
+        glyph: 'extension',
+        tone: 'teal',
+        permissions: const ['status'],
+        execAllow: const [],
+        os: const [],
+        approvedPermissions: const ['status'],
+        pendingPermissions: const [],
+        signer: 'serverbox-plugin-mldsa87-2026',
+        wasmDigest: '0' * 64,
+        generation: BigInt.one,
+        enabled: true,
+        isDev: false,
+        hasNativeUi: false,
+        hasServerCard: false,
+        hasProbes: false,
+        hasHooks: false,
+        subscribedHooks: const [],
+        hasWebUi: false,
+        methods: const [],
+        sourcePath: '',
+      );
+
+      final notifier = _StaticPluginsNotifier(
+        PluginsState(
+          plugins: [
+            makePlugin('serverbox.alpha', 'Alpha'),
+            makePlugin('serverbox.beta', 'Beta'),
+          ],
+        ),
+        failRemoveIds: const {'serverbox.beta'},
+      );
+      final en = AppLocalizationsEn();
+
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [pluginsProvider.overrideWith(() => notifier)],
+          child: MaterialApp(
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const PluginsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.checklist_outlined));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(libL10n.all));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(libL10n.delete));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(libL10n.ok));
+      await tester.pumpAndSettle();
+
+      expect(notifier.removedIds, ['serverbox.alpha']);
+      expect(find.text('Alpha'), findsNothing);
+      expect(find.text('Beta'), findsOneWidget);
+      // Stays in select mode with only the failed plugin still selected.
+      expect(find.text(en.selected(1)), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

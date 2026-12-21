@@ -749,6 +749,7 @@ impl PluginManager {
                 && meta.schema_version == CACHED_META_SCHEMA_VERSION
                 && meta.runtime_abi == CACHED_META_RUNTIME_ABI
                 && meta.manifest.id() == rec.id
+                && rec.signer.as_deref().is_none_or(crate::sign::is_first_party_key)
                 && meta.manifest.validate(rec.signer.as_deref()).is_ok()
                 && let (Some(expected_len), Some(expected_mtime)) = (meta.file_len, meta.file_mtime_ns)
                 && file_fingerprint(file) == Some((expected_len, expected_mtime))
@@ -841,7 +842,10 @@ impl PluginManager {
                             };
                             let outcome = match loaded {
                                 Err(_) => RestoreOutcome::Unresolved {
-                                    signer_verified: rec.signer.is_some(),
+                                    signer_verified: rec
+                                        .signer
+                                        .as_deref()
+                                        .is_some_and(crate::sign::is_first_party_key),
                                     rec: Box::new(rec),
                                 },
                                 Ok((mut pkg, file_fp)) => {
@@ -2817,5 +2821,59 @@ mod archive_safety_tests {
         );
         assert_eq!(dropped, vec!["status"]);
         assert_eq!(CACHED_META_SCHEMA_VERSION, 2);
+    }
+
+    #[test]
+    fn restore_from_disk_does_not_defer_unknown_cached_signer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg_path = tmp.path().join("packages").join("serverbox.stale.fsba");
+        std::fs::create_dir_all(pkg_path.parent().unwrap()).unwrap();
+        std::fs::write(&pkg_path, b"not-a-valid-fsba").unwrap();
+        let (file_len, file_mtime_ns) = file_fingerprint(&pkg_path).unwrap();
+
+        let manifest: Manifest = serde_json::from_value(serde_json::json!({
+            "api": 2,
+            "publisher": "serverbox",
+            "name": "stale",
+            "version": "0.2.2",
+            "kind": "wasm",
+            "hosts": ["app"],
+            "title": "Stale",
+            "glyph": "extension",
+            "tone": "sky",
+            "permissions": ["status"],
+        }))
+        .unwrap();
+        let record = RegistryRecord {
+            id: "serverbox.stale".into(),
+            source: PluginSource::Installed { file: pkg_path },
+            enabled: true,
+            approved_permissions: vec!["status".into()],
+            signer: Some("unknown-legacy-key".into()),
+            cached_meta: Some(CachedPluginMeta {
+                schema_version: CACHED_META_SCHEMA_VERSION,
+                runtime_abi: CACHED_META_RUNTIME_ABI.into(),
+                file_len: Some(file_len),
+                file_mtime_ns: Some(file_mtime_ns),
+                manifest,
+                wasm_digest: "a".repeat(64),
+                content_digest: "b".repeat(64),
+                has_web_ui: false,
+                has_native_ui: true,
+                has_server_card: false,
+                has_probes: false,
+                has_hooks: false,
+                methods: Vec::new(),
+            }),
+        };
+        let registry_bytes = serde_json::to_vec_pretty(&RegistryDisk {
+            plugins: vec![record],
+        })
+        .unwrap();
+        std::fs::write(tmp.path().join("registry.json"), registry_bytes).unwrap();
+
+        let mgr = PluginManager::new(tmp.path().to_path_buf()).unwrap();
+        assert!(mgr.list("en").is_empty(), "stale-signer cached record must not be deferred into live plugins");
+        assert!(mgr.has_known_id("serverbox.stale"), "failed eager restore should preserve record as unresolved");
     }
 }

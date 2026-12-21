@@ -48,7 +48,6 @@ List<SettingsNode> buildSettingsNodes() {
       id: 'app',
       title: libL10n.app,
       icon: Icons.tune,
-      badge: () => const PluginUpdateBadge(dotOnly: true),
       groupTitle: l10n.settingsGroupPreferences,
       children: [
         SettingsNode.leaf(
@@ -87,14 +86,6 @@ List<SettingsNode> buildSettingsNodes() {
           keywords: 'shortcut hotkey keyboard',
           page: () => const KeybindingsPage(embedded: true),
         ),
-        SettingsNode.leaf(
-          id: 'app.plugins',
-          title: l10n.plugins,
-          icon: Icons.extension_outlined,
-          badge: () => const PluginUpdateBadge(),
-          keywords: 'plugin wasm extension fsba reload',
-          page: () => const PluginsPage(embedded: true),
-        ),
         if (isIOS)
           SettingsNode.leaf(
             id: 'app.ios',
@@ -114,6 +105,14 @@ List<SettingsNode> buildSettingsNodes() {
             page: () => const DesktopSettingsPage(embedded: true),
           ),
       ],
+    ),
+    SettingsNode.leaf(
+      id: 'plugins',
+      title: l10n.plugins,
+      icon: Icons.extension_outlined,
+      badge: () => const PluginUpdateBadge(),
+      keywords: 'plugin wasm extension fsba reload catalog',
+      page: () => const PluginsPage(embedded: true),
     ),
     SettingsNode.branch(
       id: 'ai',

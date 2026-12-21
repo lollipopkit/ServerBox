@@ -30,6 +30,11 @@ struct Signature {
     signature: String,
 }
 
+/// Whether [key_id] is a currently trusted first-party signing key.
+pub fn is_first_party_key(key_id: &str) -> bool {
+    FIRST_PARTY_KEYS.iter().any(|(id, _)| *id == key_id)
+}
+
 /// Whether a package signed by [replacement] may replace an installed package
 /// originally signed by [installed]: same signer or one-way `unsigned -> signed`.
 pub fn replaces(installed: Option<&str>, replacement: Option<&str>) -> bool {
