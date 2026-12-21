@@ -2083,5 +2083,9 @@
   "routeFlattenUnavailable": "Dəstəklənməyən marşrut təmizləndi",
   "routeFlattenEnableRoute": "Marşrutu aktiv et",
   "routeFlattenClearedCertPin": "Sabitlənmiş sertifikatı təmizlə",
-  "routeFlattenResetCredential": "Çatışmayan məlumatı sıfırla"
+  "routeFlattenResetCredential": "Çatışmayan məlumatı sıfırla",
+  "pluginSources": "Mənbələr",
+  "pluginOfficial": "Rəsmi",
+  "pluginAutoUpdate": "Avto-yeniləmə",
+  "pluginAddSource": "Mənbə əlavə et"
 }

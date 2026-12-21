@@ -2094,5 +2094,9 @@
   "routeFlattenUnavailable": "مسیر پشتیبانی‌نشده پاک شد",
   "routeFlattenEnableRoute": "فعال کردن مسیر",
   "routeFlattenClearedCertPin": "پاک کردن گواهی ثابت‌شده",
-  "routeFlattenResetCredential": "بازنشانی اعتبارنامه ناموجود"
+  "routeFlattenResetCredential": "بازنشانی اعتبارنامه ناموجود",
+  "pluginSources": "منابع",
+  "pluginOfficial": "رسمی",
+  "pluginAutoUpdate": "به‌روزرسانی خودکار",
+  "pluginAddSource": "افزودن منبع"
 }

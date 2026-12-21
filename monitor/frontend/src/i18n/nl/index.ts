@@ -1159,7 +1159,12 @@ const nl = {
 	settingsInstalledApps: 'Geïnstalleerd',
 	settingsInstallApp: 'App-pakket installeren',
 	settingsInstallAppButton: 'Installeren…',
-	settingsAppWaiting: 'Wacht op goedkeuring',
+
+	settingsCatalogSources: 'Catalogusbronnen',
+	settingsCatalogOfficial: 'Officieel',
+	settingsCatalogAddPlaceholder: 'https://example.com/plugins/index.json',
+	settingsCatalogAdd: 'Toevoegen',
+	settingsCatalogRemoveMessage: 'Bron {url} verwijderen?',	settingsAppWaiting: 'Wacht op goedkeuring',
 	settingsAppApprove: 'Goedkeuren',
 	settingsAppRemove: 'Verwijderen',
 	settingsAppApproveMessage: 'Sta {name} toe op dit bureaublad te draaien en {permissions}.',

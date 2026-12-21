@@ -12640,6 +12640,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Reset missing credential'**
   String get routeFlattenResetCredential;
+
+  /// Button and sheet title for managing plugin catalog sources.
+  ///
+  /// In en, this message translates to:
+  /// **'Sources'**
+  String get pluginSources;
+
+  /// Label for the built-in official plugin catalog source.
+  ///
+  /// In en, this message translates to:
+  /// **'Official'**
+  String get pluginOfficial;
+
+  /// Toggle label for opt-in auto-updates of first-party plugins.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-update'**
+  String get pluginAutoUpdate;
+
+  /// Button and input sheet title for adding a third-party catalog URL.
+  ///
+  /// In en, this message translates to:
+  /// **'Add source'**
+  String get pluginAddSource;
 }
 
 class _AppLocalizationsDelegate

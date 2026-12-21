@@ -22,6 +22,7 @@ import 'package:server_box/view/page/setting/seq/known_hosts.dart';
 import 'package:server_box/view/page/setting/seq/srv_orders.dart';
 import 'package:server_box/view/page/setting/seq/virtual_key.dart';
 import 'package:server_box/view/page/tailscale/list.dart';
+import 'package:server_box/view/widget/plugin_update_badge.dart';
 
 /// The menu, built here because every title comes from the l10n of the
 /// moment. A group with settings of its own carries them in a leaf under
@@ -47,6 +48,7 @@ List<SettingsNode> buildSettingsNodes() {
       id: 'app',
       title: libL10n.app,
       icon: Icons.tune,
+      badge: () => const PluginUpdateBadge(dotOnly: true),
       groupTitle: l10n.settingsGroupPreferences,
       children: [
         SettingsNode.leaf(
@@ -89,6 +91,7 @@ List<SettingsNode> buildSettingsNodes() {
           id: 'app.plugins',
           title: l10n.plugins,
           icon: Icons.extension_outlined,
+          badge: () => const PluginUpdateBadge(),
           keywords: 'plugin wasm extension fsba reload',
           page: () => const PluginsPage(embedded: true),
         ),

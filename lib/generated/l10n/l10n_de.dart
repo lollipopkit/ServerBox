@@ -7543,4 +7543,16 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get routeFlattenResetCredential =>
       'Fehlende Zugangsdaten zurücksetzen';
+
+  @override
+  String get pluginSources => 'Quellen';
+
+  @override
+  String get pluginOfficial => 'Offiziell';
+
+  @override
+  String get pluginAutoUpdate => 'Auto-Update';
+
+  @override
+  String get pluginAddSource => 'Quelle hinzufügen';
 }

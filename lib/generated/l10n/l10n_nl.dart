@@ -7511,4 +7511,16 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get routeFlattenResetCredential =>
       'Ontbrekende inloggegevens resetten';
+
+  @override
+  String get pluginSources => 'Bronnen';
+
+  @override
+  String get pluginOfficial => 'Officieel';
+
+  @override
+  String get pluginAutoUpdate => 'Automatisch bijwerken';
+
+  @override
+  String get pluginAddSource => 'Bron toevoegen';
 }

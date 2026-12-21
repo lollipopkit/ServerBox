@@ -7403,4 +7403,16 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get routeFlattenResetCredential => 'Eksik kimlik bilgisini sıfırla';
+
+  @override
+  String get pluginSources => 'Kaynaklar';
+
+  @override
+  String get pluginOfficial => 'Resmi';
+
+  @override
+  String get pluginAutoUpdate => 'Otomatik güncelleme';
+
+  @override
+  String get pluginAddSource => 'Kaynak ekle';
 }

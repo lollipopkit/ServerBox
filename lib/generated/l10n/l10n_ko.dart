@@ -7141,4 +7141,16 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get routeFlattenResetCredential => '누락된 자격 증명 초기화';
+
+  @override
+  String get pluginSources => '소스';
+
+  @override
+  String get pluginOfficial => '공식';
+
+  @override
+  String get pluginAutoUpdate => '자동 업데이트';
+
+  @override
+  String get pluginAddSource => '소스 추가';
 }

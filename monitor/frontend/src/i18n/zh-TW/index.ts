@@ -1159,7 +1159,12 @@ const zh_TW = {
 	settingsInstalledApps: '已安裝',
 	settingsInstallApp: '安裝 App 套件',
 	settingsInstallAppButton: '安裝…',
-	settingsAppWaiting: '等待核准',
+
+	settingsCatalogSources: '目錄來源',
+	settingsCatalogOfficial: '官方',
+	settingsCatalogAddPlaceholder: 'https://example.com/plugins/index.json',
+	settingsCatalogAdd: '新增',
+	settingsCatalogRemoveMessage: '移除目錄來源 {url}？',	settingsAppWaiting: '等待核准',
 	settingsAppApprove: '核准',
 	settingsAppRemove: '移除',
 	settingsAppApproveMessage: '允許 {name} 在此桌面執行，並{permissions}。',

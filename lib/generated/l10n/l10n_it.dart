@@ -7529,4 +7529,16 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get routeFlattenResetCredential => 'Reimposta credenziale mancante';
+
+  @override
+  String get pluginSources => 'Fonti';
+
+  @override
+  String get pluginOfficial => 'Ufficiale';
+
+  @override
+  String get pluginAutoUpdate => 'Aggiornamento automatico';
+
+  @override
+  String get pluginAddSource => 'Aggiungi fonte';
 }

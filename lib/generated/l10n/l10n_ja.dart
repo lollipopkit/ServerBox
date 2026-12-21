@@ -7140,4 +7140,16 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get routeFlattenResetCredential => '不足している資格情報をリセット';
+
+  @override
+  String get pluginSources => 'ソース';
+
+  @override
+  String get pluginOfficial => '公式';
+
+  @override
+  String get pluginAutoUpdate => '自動更新';
+
+  @override
+  String get pluginAddSource => 'ソースを追加';
 }

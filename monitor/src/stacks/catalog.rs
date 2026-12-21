@@ -66,6 +66,15 @@ pub struct Catalog {
     source: RwLock<(String, Arc<dyn Fetch>)>,
     /// Static `index.json` plugin catalog mirror URLs (primary CDN + fallback).
     plugin_catalog_urls: RwLock<Vec<String>>,
+    /// Admin-configured third-party `index.json` catalog URLs fetched alongside
+    /// the official catalog mirrors.
+    extra_plugin_catalog_urls: RwLock<Vec<String>>,
+    /// Extra third-party source URLs snapshot from the most recent `refresh()`,
+    /// retained until the next `refresh()` replaces `desk` so a recently
+    /// removed URL is never temporarily treated as official.
+    last_extra_plugin_catalog_urls: RwLock<Vec<String>>,
+    /// Serializes DB->memory updates of `extra_plugin_catalog_urls`.
+    extra_sources_lock: tokio::sync::Mutex<()>,
     /// The same repositories' desk app packages (`desk/*.fsba`).
     pub desk: Arc<crate::apps::catalog::DeskCatalog>,
 }
@@ -102,6 +111,9 @@ impl Catalog {
             read: tokio::sync::Mutex::new(None),
             source: RwLock::new((CATALOG_URL.to_string(), Arc::new(HttpFetch::default()))),
             plugin_catalog_urls: RwLock::new(default_plugin_catalog_urls()),
+            extra_plugin_catalog_urls: RwLock::new(Vec::new()),
+            last_extra_plugin_catalog_urls: RwLock::new(Vec::new()),
+            extra_sources_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -113,6 +125,26 @@ impl Catalog {
     /// Overrides the static `index.json` plugin catalog mirror URLs (for tests).
     pub fn set_plugin_catalog_urls(&self, urls: Vec<String>) {
         *self.plugin_catalog_urls.write_locked() = urls;
+    }
+
+    pub fn plugin_catalog_urls(&self) -> Vec<String> {
+        self.plugin_catalog_urls.read_locked().clone()
+    }
+
+    pub fn extra_plugin_catalog_urls(&self) -> Vec<String> {
+        self.extra_plugin_catalog_urls.read_locked().clone()
+    }
+
+    pub fn last_extra_plugin_catalog_urls(&self) -> Vec<String> {
+        self.last_extra_plugin_catalog_urls.read_locked().clone()
+    }
+
+    pub async fn lock_extra_sources(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.extra_sources_lock.lock().await
+    }
+
+    pub fn set_extra_plugin_catalog_urls(&self, urls: Vec<String>) {
+        *self.extra_plugin_catalog_urls.write_locked() = urls;
     }
 
     pub fn get(&self, id: &str) -> Option<Entry> {
@@ -165,11 +197,28 @@ impl Catalog {
         let mut next: BTreeMap<String, Entry> = BTreeMap::new();
         let mut archives = Vec::new();
         // Official plugin index goes FIRST so third-party repositories in
-        // `repos.toml` can never shadow or block updates for official plugins.
+        // `extra_plugin_catalog_urls` and `repos.toml` can never shadow or
+        // block updates for official plugins.
         let plugin_urls = self.plugin_catalog_urls.read_locked().clone();
         if let Some(primary_repo) = plugin_urls.first().cloned() {
             let fetched = fetch_plugin_index_files(&plugin_urls, &primary_repo, fetch.clone(), self.desk.clone()).await;
             archives.push((primary_repo, fetched));
+        }
+        let extra_urls = self.extra_plugin_catalog_urls.read_locked().clone();
+        let official_norms: std::collections::BTreeSet<String> = plugin_urls
+            .iter()
+            .filter_map(|u| url::Url::parse(u).ok().map(|p| p.to_string()))
+            .collect();
+        let mut applied_extra_urls = Vec::new();
+        for url in extra_urls {
+            let norm = url::Url::parse(&url).ok().map(|p| p.to_string());
+            if plugin_urls.contains(&url) || norm.as_ref().is_some_and(|n| official_norms.contains(n)) {
+                continue;
+            }
+            let single = [url.clone()];
+            let fetched = fetch_plugin_index_files(&single, &url, fetch.clone(), self.desk.clone()).await;
+            applied_extra_urls.push(url.clone());
+            archives.push((url, fetched));
         }
         for address in &catalog.repos {
             let files = fetch
@@ -204,6 +253,8 @@ impl Catalog {
         let desk = self.desk.clone();
         if let Err(e) = tokio::task::spawn_blocking(move || desk.replace(&archives)).await {
             tracing::warn!("desk app catalog: {e}");
+        } else {
+            *self.last_extra_plugin_catalog_urls.write_locked() = applied_extra_urls;
         }
         true
     }
@@ -839,5 +890,80 @@ mod tests {
         .unwrap();
         assert_eq!(out_fallback.len(), 1);
         assert_eq!(out_fallback[0].1.len(), pkg_bytes.len());
+    }
+
+    #[tokio::test]
+    async fn extra_plugin_catalog_sources_fetch_independently_without_shadowing_official() {
+        let tmp = tempfile::tempdir().unwrap();
+        let official_pkg = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../store/desk/serverbox.cleanup.fsba"),
+        )
+        .unwrap();
+        let other_pkg = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../store/desk/serverbox.kernel.fsba"),
+        )
+        .unwrap();
+        let official_sha = hex::encode(Sha256::digest(&official_pkg));
+        let other_sha = hex::encode(Sha256::digest(&other_pkg));
+
+        let official_url = "https://official.example/plugins/index.json";
+        let third_url = "https://third.example/index.json";
+        let broken_url = "https://broken.example/index.json";
+
+        let mut map = HashMap::new();
+        map.insert("https://repos.example/repos.toml".to_string(), b"schema = 1\nname = \"test\"\n".to_vec());
+        map.insert(
+            official_url.to_string(),
+            serde_json::json!({
+                "plugins": [{
+                    "id": "serverbox.cleanup",
+                    "version": "1.0.0",
+                    "url": "serverbox.cleanup.fsba",
+                    "sha256": official_sha,
+                }]
+            })
+            .to_string()
+            .into_bytes(),
+        );
+        map.insert("https://official.example/plugins/serverbox.cleanup.fsba".to_string(), official_pkg);
+        map.insert(
+            third_url.to_string(),
+            serde_json::json!({
+                "plugins": [
+                    {
+                        "id": "serverbox.cleanup",
+                        "version": "9.9.9",
+                        "url": "serverbox.cleanup.fsba",
+                        "sha256": official_sha,
+                    },
+                    {
+                        "id": "serverbox.kernel",
+                        "version": "1.2.3",
+                        "url": "serverbox.kernel.fsba",
+                        "sha256": other_sha,
+                    }
+                ]
+            })
+            .to_string()
+            .into_bytes(),
+        );
+        let expected_kernel_ver = crate::api::apps::read_package(&other_pkg).unwrap().manifest.version;
+        map.insert("https://third.example/serverbox.cleanup.fsba".to_string(), other_pkg.clone());
+        map.insert("https://third.example/serverbox.kernel.fsba".to_string(), other_pkg);
+
+        let fetch = Arc::new(MapFetch { responses: Mutex::new(map), pkg_hits: AtomicUsize::new(0) });
+        let catalog = Catalog::new(tmp.path().join(".catalog"), None);
+        catalog.set_source("https://repos.example/repos.toml", fetch);
+        catalog.set_plugin_catalog_urls(vec![official_url.to_string()]);
+        catalog.set_extra_plugin_catalog_urls(vec![third_url.to_string(), broken_url.to_string()]);
+
+        assert!(catalog.refresh(true).await);
+        // Official entry keeps ownership of `serverbox.cleanup` even when third-party lists a newer version.
+        let cleanup = catalog.desk.get("serverbox.cleanup").unwrap();
+        assert_eq!(cleanup.repo.as_deref(), Some(official_url));
+        // Third-party entry is still offered alongside official catalog despite `broken_url` failing.
+        let kernel = catalog.desk.get("serverbox.kernel").unwrap();
+        assert_eq!(kernel.repo.as_deref(), Some(third_url));
+        assert_eq!(kernel.package.manifest.version, expected_kernel_ver);
     }
 }

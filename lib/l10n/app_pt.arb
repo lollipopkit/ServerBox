@@ -2083,5 +2083,9 @@
   "routeFlattenUnavailable": "Rota não suportada limpa",
   "routeFlattenEnableRoute": "Ativar rota",
   "routeFlattenClearedCertPin": "Limpar certificado fixado",
-  "routeFlattenResetCredential": "Redefinir credencial ausente"
+  "routeFlattenResetCredential": "Redefinir credencial ausente",
+  "pluginSources": "Fontes",
+  "pluginOfficial": "Oficial",
+  "pluginAutoUpdate": "Atualização automática",
+  "pluginAddSource": "Adicionar fonte"
 }

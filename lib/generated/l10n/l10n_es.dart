@@ -7548,4 +7548,16 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get routeFlattenResetCredential => 'Restablecer credencial faltante';
+
+  @override
+  String get pluginSources => 'Orígenes';
+
+  @override
+  String get pluginOfficial => 'Oficial';
+
+  @override
+  String get pluginAutoUpdate => 'Actualización automática';
+
+  @override
+  String get pluginAddSource => 'Añadir origen';
 }

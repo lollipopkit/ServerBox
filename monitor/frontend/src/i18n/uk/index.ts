@@ -1159,7 +1159,12 @@ const uk = {
 	settingsInstalledApps: 'Установлені',
 	settingsInstallApp: 'Установити пакет програми',
 	settingsInstallAppButton: 'Установити…',
-	settingsAppWaiting: 'Очікує на схвалення',
+
+	settingsCatalogSources: 'Джерела каталогу',
+	settingsCatalogOfficial: 'Офіційне',
+	settingsCatalogAddPlaceholder: 'https://example.com/plugins/index.json',
+	settingsCatalogAdd: 'Додати',
+	settingsCatalogRemoveMessage: 'Видалити джерело {url}?',	settingsAppWaiting: 'Очікує на схвалення',
 	settingsAppApprove: 'Схвалити',
 	settingsAppRemove: 'Видалити',
 	settingsAppApproveMessage: 'Дозволити {name} працювати на цьому робочому столі та {permissions}.',

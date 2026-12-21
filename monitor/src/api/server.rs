@@ -330,6 +330,12 @@ pub fn configure_api(cfg: &mut web::ServiceConfig<Agent>) {
             .service(web::resource("/apps/metrics").route(web::get().to(crate::api::app_backend::metrics_latest)))
             .service(web::resource("/apps/metrics/series").route(web::get().to(crate::api::app_backend::metrics_series)))
             .service(web::resource("/apps/catalog").route(web::get().to(crate::api::apps::catalog)))
+            .service(
+                web::resource("/apps/catalog/sources")
+                    .route(web::get().to(crate::api::apps::list_catalog_sources))
+                    .route(web::post().to(crate::api::apps::add_catalog_source))
+                    .route(web::delete().to(crate::api::apps::remove_catalog_source)),
+            )
             .service(web::resource("/apps/catalog/{id}/install").route(web::post().to(crate::api::apps::install_offered)))
             .service(web::resource("/apps/{id}").route(web::delete().to(crate::api::apps::remove)))
             .service(web::resource("/apps/{id}/approval").route(web::put().to(crate::api::apps::approve)))

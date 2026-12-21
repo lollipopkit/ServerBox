@@ -7469,4 +7469,16 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get routeFlattenResetCredential => 'بازنشانی اعتبارنامه ناموجود';
+
+  @override
+  String get pluginSources => 'منابع';
+
+  @override
+  String get pluginOfficial => 'رسمی';
+
+  @override
+  String get pluginAutoUpdate => 'به‌روزرسانی خودکار';
+
+  @override
+  String get pluginAddSource => 'افزودن منبع';
 }

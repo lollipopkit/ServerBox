@@ -1457,7 +1457,8 @@ final class PluginService {
         }
         final next = current.resolve(location);
         if ((next.scheme != 'http' && next.scheme != 'https') ||
-            next.host.isEmpty) {
+            next.host.isEmpty ||
+            next.userInfo.isNotEmpty) {
           throw const FormatException('Redirected to unsupported scheme');
         }
         if (current.scheme == 'https' && next.scheme != 'https') {

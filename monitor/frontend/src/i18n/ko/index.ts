@@ -1159,7 +1159,12 @@ const ko = {
 	settingsInstalledApps: '설치됨',
 	settingsInstallApp: '앱 패키지 설치',
 	settingsInstallAppButton: '설치…',
-	settingsAppWaiting: '승인 대기',
+
+	settingsCatalogSources: '카탈로그 소스',
+	settingsCatalogOfficial: '공식',
+	settingsCatalogAddPlaceholder: 'https://example.com/plugins/index.json',
+	settingsCatalogAdd: '추가',
+	settingsCatalogRemoveMessage: '{url} 소스를 제거할까요?',	settingsAppWaiting: '승인 대기',
 	settingsAppApprove: '승인',
 	settingsAppRemove: '제거',
 	settingsAppApproveMessage: '이 데스크톱에서 {name}을(를) 실행하고 {permissions}도록 허용합니다.',

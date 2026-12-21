@@ -7404,4 +7404,16 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get routeFlattenResetCredential => 'Çatışmayan məlumatı sıfırla';
+
+  @override
+  String get pluginSources => 'Mənbələr';
+
+  @override
+  String get pluginOfficial => 'Rəsmi';
+
+  @override
+  String get pluginAutoUpdate => 'Avto-yeniləmə';
+
+  @override
+  String get pluginAddSource => 'Mənbə əlavə et';
 }

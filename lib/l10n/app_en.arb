@@ -8845,5 +8845,21 @@
   "routeFlattenResetCredential": "Reset missing credential",
   "@routeFlattenResetCredential": {
     "description": "Adjustment label when resetting a missing or mismatched credential."
+  },
+  "pluginSources": "Sources",
+  "@pluginSources": {
+    "description": "Button and sheet title for managing plugin catalog sources."
+  },
+  "pluginOfficial": "Official",
+  "@pluginOfficial": {
+    "description": "Label for the built-in official plugin catalog source."
+  },
+  "pluginAutoUpdate": "Auto-update",
+  "@pluginAutoUpdate": {
+    "description": "Toggle label for opt-in auto-updates of first-party plugins."
+  },
+  "pluginAddSource": "Add source",
+  "@pluginAddSource": {
+    "description": "Button and input sheet title for adding a third-party catalog URL."
   }
 }

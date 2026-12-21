@@ -2083,5 +2083,9 @@
   "routeFlattenUnavailable": "Nicht unterstützte Route geleert",
   "routeFlattenEnableRoute": "Route aktivieren",
   "routeFlattenClearedCertPin": "Fixiertes Zertifikat löschen",
-  "routeFlattenResetCredential": "Fehlende Zugangsdaten zurücksetzen"
+  "routeFlattenResetCredential": "Fehlende Zugangsdaten zurücksetzen",
+  "pluginSources": "Quellen",
+  "pluginOfficial": "Offiziell",
+  "pluginAutoUpdate": "Auto-Update",
+  "pluginAddSource": "Quelle hinzufügen"
 }

@@ -2083,5 +2083,9 @@
   "routeFlattenUnavailable": "已清除不支援的路由",
   "routeFlattenEnableRoute": "啟用該路由",
   "routeFlattenClearedCertPin": "清除憑證固定",
-  "routeFlattenResetCredential": "重設缺失憑證"
+  "routeFlattenResetCredential": "重設缺失憑證",
+  "pluginSources": "來源",
+  "pluginOfficial": "官方",
+  "pluginAutoUpdate": "自動更新",
+  "pluginAddSource": "新增來源"
 }

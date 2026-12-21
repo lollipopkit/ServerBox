@@ -4,7 +4,8 @@
   /// the account's password. A change reaches this desk's Apps at once;
   /// other desks see it when they next start.
 
-  import { AppIcon, Badge, Button, Group, Row } from '../../lk'
+  import { AppIcon, Badge, Button, Group, Input, Row } from '../../lk'
+  import { accessProblem } from '../../../lib/access'
   import { errorText } from '../../../lib/errorText'
   import { LL } from '../../../i18n/i18n-svelte'
   import { permissionText as describePermission } from '../../../lib/appPermissions'
@@ -21,16 +22,30 @@
   const { onchange }: Props = $props()
 
   let apps = $state<InstalledApp[]>([])
+  let officialSources = $state<string[]>([])
+  let extraSources = $state<{ url: string; createdAt: string }[]>([])
+  let newSourceUrl = $state('')
+  let sourceError = $state('')
   let error = $state('')
   let busy = $state(false)
   let fileInput = $state<HTMLInputElement | null>(null)
-  let asking = $state<{ kind: 'approve' | 'remove'; app: InstalledApp } | null>(null)
+  let asking = $state<
+    | { kind: 'approve' | 'remove'; app: InstalledApp }
+    | { kind: 'addSource' | 'removeSource'; url: string }
+    | null
+  >(null)
 
   async function load() {
-    try {
-      apps = (await api.listApps()).apps
-    } catch (e) {
-      error = errorText(e)
+    error = ''
+    sourceError = ''
+    const [appsResult, srcResult] = await Promise.allSettled([api.listApps(), api.listCatalogSources()])
+    if (appsResult.status === 'fulfilled') apps = appsResult.value.apps
+    else error = errorText(appsResult.reason)
+    if (srcResult.status === 'fulfilled') {
+      officialSources = srcResult.value.official
+      extraSources = srcResult.value.sources
+    } else {
+      sourceError = errorText(srcResult.reason)
     }
   }
 
@@ -78,6 +93,35 @@
 
   async function confirm(password: string) {
     if (!asking) return
+    if (asking.kind === 'addSource') {
+      sourceError = ''
+      try {
+        const res = await api.addCatalogSource(asking.url, password)
+        officialSources = res.official
+        extraSources = res.sources
+        newSourceUrl = ''
+      } catch (e) {
+        if (accessProblem(e) !== null) throw e
+        const msg = refusal(e)
+        sourceError = msg
+        throw new Error(msg, { cause: e })
+      }
+      return
+    }
+    if (asking.kind === 'removeSource') {
+      sourceError = ''
+      try {
+        const res = await api.removeCatalogSource(asking.url, password)
+        officialSources = res.official
+        extraSources = res.sources
+      } catch (e) {
+        if (accessProblem(e) !== null) throw e
+        const msg = refusal(e)
+        sourceError = msg
+        throw new Error(msg, { cause: e })
+      }
+      return
+    }
     const { kind, app } = asking
     if (kind === 'approve') await api.approveApp(app.id, app.sha256, app.manifest.permissions, password)
     else await api.removeApp(app.id, password)
@@ -85,8 +129,16 @@
     await onchange()
   }
 
+  function requestAddSource() {
+    const trimmed = newSourceUrl.trim()
+    if (!trimmed) return
+    asking = { kind: 'addSource', url: trimmed }
+  }
+
   const message = $derived.by(() => {
     if (!asking) return ''
+    if (asking.kind === 'addSource') return asking.url
+    if (asking.kind === 'removeSource') return $LL.settingsCatalogRemoveMessage({ url: asking.url })
     const name = titleOf(asking.app)
     if (asking.kind === 'remove') return $LL.settingsAppRemoveMessage({ name })
     const asks = asking.app.manifest.permissions.map((p) => permissionText(asking!.app, p))
@@ -110,6 +162,23 @@
   <Row label={$LL.settingsInstallApp()} sub={error || undefined}>
     <input bind:this={fileInput} type="file" class="hidden" accept=".fsba,application/gzip" onchange={install} />
     <Button size="sm" icon="upload" disabled={busy} onclick={() => fileInput?.click()}>{$LL.settingsInstallAppButton()}</Button>
+  </Row>
+</Group>
+
+<Group title={$LL.settingsCatalogSources()}>
+  {#if officialSources[0]}
+    <Row label={$LL.settingsCatalogOfficial()} sub={officialSources[0]} />
+  {/if}
+  {#each extraSources as src (src.url)}
+    <Row label={src.url}>
+      <Button size="sm" variant="ghost" onclick={() => (asking = { kind: 'removeSource', url: src.url })}>{$LL.settingsAppRemove()}</Button>
+    </Row>
+  {/each}
+  <Row label={$LL.settingsCatalogAdd()} sub={sourceError || undefined}>
+    <div class="flex flex-wrap items-center justify-end gap-2">
+      <Input type="url" bind:value={newSourceUrl} placeholder={$LL.settingsCatalogAddPlaceholder()} />
+      <Button size="sm" variant="tinted" disabled={!newSourceUrl.trim()} onclick={requestAddSource}>{$LL.settingsCatalogAdd()}</Button>
+    </div>
   </Row>
 </Group>
 

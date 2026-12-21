@@ -7490,4 +7490,16 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get routeFlattenResetCredential =>
       'Сбросить отсутствующие данные входа';
+
+  @override
+  String get pluginSources => 'Источники';
+
+  @override
+  String get pluginOfficial => 'Официальный';
+
+  @override
+  String get pluginAutoUpdate => 'Автообновление';
+
+  @override
+  String get pluginAddSource => 'Добавить источник';
 }

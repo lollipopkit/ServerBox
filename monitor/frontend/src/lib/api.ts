@@ -1203,6 +1203,18 @@ export const api = {
       `/apps/${encodeURIComponent(id)}`,
       { method: 'DELETE', body: JSON.stringify({ current_password: currentPassword }) },
     ),
+  listCatalogSources: () =>
+    request<{ official: string[]; sources: { url: string; createdAt: string }[] }>('/apps/catalog/sources', {}),
+  addCatalogSource: (url: string, currentPassword: string) =>
+    request<{ official: string[]; sources: { url: string; createdAt: string }[] }>('/apps/catalog/sources', {
+      method: 'POST',
+      body: JSON.stringify({ url, current_password: currentPassword }),
+    }),
+  removeCatalogSource: (url: string, currentPassword: string) =>
+    request<{ official: string[]; sources: { url: string; createdAt: string }[] }>('/apps/catalog/sources', {
+      method: 'DELETE',
+      body: JSON.stringify({ url, current_password: currentPassword }),
+    }),
   getCardOrder: () => request<CardOrderPayload>('/card-order', {}),
   updateCardOrder: (card_order: string[]) =>
     request<{ status: string }>(

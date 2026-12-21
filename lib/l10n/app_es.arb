@@ -2083,5 +2083,9 @@
   "routeFlattenUnavailable": "Ruta no compatible limpiada",
   "routeFlattenEnableRoute": "Activar ruta",
   "routeFlattenClearedCertPin": "Borrar certificado fijado",
-  "routeFlattenResetCredential": "Restablecer credencial faltante"
+  "routeFlattenResetCredential": "Restablecer credencial faltante",
+  "pluginSources": "Orígenes",
+  "pluginOfficial": "Oficial",
+  "pluginAutoUpdate": "Actualización automática",
+  "pluginAddSource": "Añadir origen"
 }

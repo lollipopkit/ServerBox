@@ -1159,7 +1159,12 @@ const ru = {
 	settingsInstalledApps: 'Установленные',
 	settingsInstallApp: 'Установить пакет приложения',
 	settingsInstallAppButton: 'Установить…',
-	settingsAppWaiting: 'Ожидает одобрения',
+
+	settingsCatalogSources: 'Источники каталога',
+	settingsCatalogOfficial: 'Официальный',
+	settingsCatalogAddPlaceholder: 'https://example.com/plugins/index.json',
+	settingsCatalogAdd: 'Добавить',
+	settingsCatalogRemoveMessage: 'Удалить источник {url}?',	settingsAppWaiting: 'Ожидает одобрения',
 	settingsAppApprove: 'Одобрить',
 	settingsAppRemove: 'Удалить',
 	settingsAppApproveMessage: 'Разрешить {name} работать на этом рабочем столе и {permissions}.',

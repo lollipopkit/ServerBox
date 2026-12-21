@@ -1159,7 +1159,12 @@ const fr = {
 	settingsInstalledApps: 'Installées',
 	settingsInstallApp: 'Installer un paquet d’app',
 	settingsInstallAppButton: 'Installer…',
-	settingsAppWaiting: 'En attente d’autorisation',
+
+	settingsCatalogSources: 'Sources du catalogue',
+	settingsCatalogOfficial: 'Officiel',
+	settingsCatalogAddPlaceholder: 'https://example.com/plugins/index.json',
+	settingsCatalogAdd: 'Ajouter',
+	settingsCatalogRemoveMessage: 'Supprimer la source {url} ?',	settingsAppWaiting: 'En attente d’autorisation',
 	settingsAppApprove: 'Autoriser',
 	settingsAppRemove: 'Supprimer',
 	settingsAppApproveMessage: 'Autoriser {name} à s’exécuter sur ce bureau et à {permissions}.',

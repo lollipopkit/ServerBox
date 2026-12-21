@@ -2083,5 +2083,9 @@
   "routeFlattenUnavailable": "Неподдерживаемый маршрут сброшен",
   "routeFlattenEnableRoute": "Включить маршрут",
   "routeFlattenClearedCertPin": "Сбросить закреплённый сертификат",
-  "routeFlattenResetCredential": "Сбросить отсутствующие данные входа"
+  "routeFlattenResetCredential": "Сбросить отсутствующие данные входа",
+  "pluginSources": "Источники",
+  "pluginOfficial": "Официальный",
+  "pluginAutoUpdate": "Автообновление",
+  "pluginAddSource": "Добавить источник"
 }

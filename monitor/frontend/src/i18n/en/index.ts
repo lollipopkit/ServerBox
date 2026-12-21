@@ -1271,7 +1271,12 @@ const en = {
 	settingsInstalledApps: 'Installed',
 	settingsInstallApp: 'Install an app package',
 	settingsInstallAppButton: 'Install…',
-	settingsAppWaiting: 'Waiting',
+
+	settingsCatalogSources: 'Catalog sources',
+	settingsCatalogOfficial: 'Official',
+	settingsCatalogAddPlaceholder: 'https://example.com/plugins/index.json',
+	settingsCatalogAdd: 'Add',
+	settingsCatalogRemoveMessage: 'Remove catalog source {url:string}?',	settingsAppWaiting: 'Waiting',
 	settingsAppApprove: 'Approve',
 	settingsAppRemove: 'Remove',
 	settingsAppApproveMessage: 'Let {name} run on this desk and {permissions}.',

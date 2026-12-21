@@ -2083,5 +2083,9 @@
   "routeFlattenUnavailable": "Непідтримуваний маршрут скинуто",
   "routeFlattenEnableRoute": "Увімкнути маршрут",
   "routeFlattenClearedCertPin": "Скинути закріплений сертифікат",
-  "routeFlattenResetCredential": "Скинути відсутні облікові дані"
+  "routeFlattenResetCredential": "Скинути відсутні облікові дані",
+  "pluginSources": "Джерела",
+  "pluginOfficial": "Офіційне",
+  "pluginAutoUpdate": "Автооновлення",
+  "pluginAddSource": "Додати джерело"
 }

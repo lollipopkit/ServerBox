@@ -2083,5 +2083,9 @@
   "routeFlattenUnavailable": "Rute tidak didukung dibersihkan",
   "routeFlattenEnableRoute": "Aktifkan rute",
   "routeFlattenClearedCertPin": "Hapus sertifikat tersemat",
-  "routeFlattenResetCredential": "Atur ulang kredensial yang hilang"
+  "routeFlattenResetCredential": "Atur ulang kredensial yang hilang",
+  "pluginSources": "Sumber",
+  "pluginOfficial": "Resmi",
+  "pluginAutoUpdate": "Pembaruan otomatis",
+  "pluginAddSource": "Tambah sumber"
 }

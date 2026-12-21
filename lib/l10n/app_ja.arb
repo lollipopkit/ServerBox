@@ -2083,5 +2083,9 @@
   "routeFlattenUnavailable": "非対応のルートを解除しました",
   "routeFlattenEnableRoute": "ルートを有効化",
   "routeFlattenClearedCertPin": "固定証明書をクリア",
-  "routeFlattenResetCredential": "不足している資格情報をリセット"
+  "routeFlattenResetCredential": "不足している資格情報をリセット",
+  "pluginSources": "ソース",
+  "pluginOfficial": "公式",
+  "pluginAutoUpdate": "自動更新",
+  "pluginAddSource": "ソースを追加"
 }

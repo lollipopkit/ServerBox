@@ -2083,5 +2083,9 @@
   "routeFlattenUnavailable": "Niet-ondersteunde route gewist",
   "routeFlattenEnableRoute": "Route inschakelen",
   "routeFlattenClearedCertPin": "Vastgezet certificaat wissen",
-  "routeFlattenResetCredential": "Ontbrekende inloggegevens resetten"
+  "routeFlattenResetCredential": "Ontbrekende inloggegevens resetten",
+  "pluginSources": "Bronnen",
+  "pluginOfficial": "Officieel",
+  "pluginAutoUpdate": "Automatisch bijwerken",
+  "pluginAddSource": "Bron toevoegen"
 }

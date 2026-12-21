@@ -1159,7 +1159,12 @@ const it = {
 	settingsInstalledApps: 'Installate',
 	settingsInstallApp: 'Installa un pacchetto app',
 	settingsInstallAppButton: 'Installa…',
-	settingsAppWaiting: 'In attesa di approvazione',
+
+	settingsCatalogSources: 'Fonti catalogo',
+	settingsCatalogOfficial: 'Ufficiale',
+	settingsCatalogAddPlaceholder: 'https://example.com/plugins/index.json',
+	settingsCatalogAdd: 'Aggiungi',
+	settingsCatalogRemoveMessage: 'Rimuovere la fonte {url}?',	settingsAppWaiting: 'In attesa di approvazione',
 	settingsAppApprove: 'Approva',
 	settingsAppRemove: 'Rimuovi',
 	settingsAppApproveMessage: 'Consenti a {name} di funzionare su questo desktop e di {permissions}.',

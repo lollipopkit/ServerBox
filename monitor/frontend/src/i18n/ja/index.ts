@@ -1159,7 +1159,12 @@ const ja = {
 	settingsInstalledApps: 'インストール済み',
 	settingsInstallApp: 'アプリパッケージをインストール',
 	settingsInstallAppButton: 'インストール…',
-	settingsAppWaiting: '承認待ち',
+
+	settingsCatalogSources: 'カタログソース',
+	settingsCatalogOfficial: '公式',
+	settingsCatalogAddPlaceholder: 'https://example.com/plugins/index.json',
+	settingsCatalogAdd: '追加',
+	settingsCatalogRemoveMessage: 'ソース {url} を削除しますか？',	settingsAppWaiting: '承認待ち',
 	settingsAppApprove: '承認',
 	settingsAppRemove: '削除',
 	settingsAppApproveMessage: 'このデスクトップで{name}が実行され、{permissions}ことを許可します。',

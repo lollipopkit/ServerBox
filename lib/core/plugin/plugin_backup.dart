@@ -4,8 +4,10 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:server_box/core/plugin/plugin_bundled.dart';
+import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
+import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 
@@ -89,18 +91,53 @@ abstract final class PluginBackup {
     return (dir: dir, store: PluginStore(dir));
   }
 
-  /// Normalizes a user-supplied custom catalog URL; returns `null` for empty
-  /// or non-HTTP(S) values.
+  /// Normalizes a user-supplied custom catalog URL; returns `null` for empty,
+  /// non-HTTP(S), credential-bearing, or fragment-bearing values.
   static String? normalizeCatalogUrl(String? raw) {
     final trimmed = raw?.trim() ?? '';
     if (trimmed.isEmpty) return null;
     final uri = Uri.tryParse(trimmed);
     if (uri == null ||
         (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty) {
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasFragment) {
       return null;
     }
-    return trimmed;
+    final scheme = uri.scheme.toLowerCase();
+    final host = uri.host.toLowerCase();
+    final isDefaultPort =
+        !uri.hasPort ||
+        (scheme == 'http' && uri.port == 80) ||
+        (scheme == 'https' && uri.port == 443);
+    final canonical = Uri(
+      scheme: scheme,
+      host: host,
+      port: isDefaultPort ? null : uri.port,
+      path: uri.path,
+      query: uri.hasQuery ? uri.query : null,
+    );
+    return canonical.toString();
+  }
+
+  /// Normalizes and deduplicates third-party catalog URLs, dropping official
+  /// mirror URLs and capping at [PluginCatalog.maxCustomSources].
+  static List<String> normalizeCatalogUrls(Iterable<Object?> raw) {
+    final out = <String>[];
+    final seen = <String>{
+      for (final u in Urls.officialPluginCatalogUrls)
+        ?normalizeCatalogUrl(u),
+    };
+    for (final item in raw) {
+      if (out.length >= PluginCatalog.maxCustomSources) break;
+      if (item is! String) continue;
+      final normalized = normalizeCatalogUrl(item);
+      if (normalized == null) continue;
+      if (seen.add(normalized)) {
+        out.add(normalized);
+      }
+    }
+    return out;
   }
 
   /// Exports plugin metadata and non-sensitive store entries from disk and
@@ -118,13 +155,15 @@ abstract final class PluginBackup {
     final store = target.store;
     final tracker = BundledPluginTracker(dir.path);
 
-    String? customCatalogUrl;
+    List<String> customCatalogUrls = const [];
+    var autoUpdate = false;
     var updatedAtMs = 0;
     Map<String, String> cardPlacements = const {};
     if (getIt.isRegistered<SettingStore>()) {
-      customCatalogUrl = normalizeCatalogUrl(
-        Stores.setting.pluginCustomCatalogUrl.fetch(),
+      customCatalogUrls = normalizeCatalogUrls(
+        Stores.setting.pluginCustomCatalogUrls.fetch(),
       );
+      autoUpdate = Stores.setting.pluginAutoUpdate.fetch();
       updatedAtMs = Stores.setting.pluginStateUpdatedAtMs.fetch();
       cardPlacements = Map<String, String>.from(
         Stores.setting.pluginCardPlacements.fetch(),
@@ -157,7 +196,8 @@ abstract final class PluginBackup {
     return {
       'schema': schemaVersion,
       'updatedAtMs': updatedAtMs,
-      'customCatalogUrl': customCatalogUrl ?? '',
+      'customCatalogUrls': customCatalogUrls,
+      'autoUpdate': autoUpdate,
       'cardPlacements': cardPlacements,
       'dismissed': dismissed,
       if (installed.isNotEmpty) 'installed': installed,
@@ -192,14 +232,23 @@ abstract final class PluginBackup {
     final applyMeta = force || isRemoteNewer;
 
     if (hasSettingStore && applyMeta) {
-      if (raw.containsKey('customCatalogUrl')) {
-        final rawUrl = raw['customCatalogUrl'];
-        if (rawUrl is String) {
-          final url = normalizeCatalogUrl(rawUrl);
-          Stores.setting.pluginCustomCatalogUrl.put(url ?? '');
+      if (raw.containsKey('customCatalogUrls')) {
+        final rawUrls = raw['customCatalogUrls'];
+        if (rawUrls is List) {
+          Stores.setting.pluginCustomCatalogUrls.put(
+            normalizeCatalogUrls(rawUrls),
+          );
         }
       } else if (force) {
-        Stores.setting.pluginCustomCatalogUrl.put('');
+        Stores.setting.pluginCustomCatalogUrls.put(const <String>[]);
+      }
+      if (raw.containsKey('autoUpdate')) {
+        final rawAuto = raw['autoUpdate'];
+        if (rawAuto is bool) {
+          Stores.setting.pluginAutoUpdate.put(rawAuto);
+        }
+      } else if (force) {
+        Stores.setting.pluginAutoUpdate.put(false);
       }
       if (!raw.containsKey('cardPlacements')) {
         if (force) {

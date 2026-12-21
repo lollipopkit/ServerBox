@@ -7397,4 +7397,16 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get routeFlattenResetCredential => 'Atur ulang kredensial yang hilang';
+
+  @override
+  String get pluginSources => 'Sumber';
+
+  @override
+  String get pluginOfficial => 'Resmi';
+
+  @override
+  String get pluginAutoUpdate => 'Pembaruan otomatis';
+
+  @override
+  String get pluginAddSource => 'Tambah sumber';
 }
