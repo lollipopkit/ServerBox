@@ -12694,6 +12694,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'New data uses ML-KEM-768 + X25519. Other devices must update before syncing; older data stays readable across up to 3 key rotations. Offline decryption needs age ≥ 1.3.0.'**
   String get syncKeyPqCompatTip;
+
+  /// Tooltip describing the terminal Ctrl+A/C shortcut option (smart Ctrl+C copy when selected, Ctrl+A select all).
+  ///
+  /// In en, this message translates to:
+  /// **'Ctrl+C copies when text is selected (otherwise sends ^C); Ctrl+A selects all.'**
+  String get termCtrlACTip;
 }
 
 class _AppLocalizationsDelegate

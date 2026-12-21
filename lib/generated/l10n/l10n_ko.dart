@@ -7171,4 +7171,8 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String get syncKeyPqCompatTip =>
       '새 데이터는 ML-KEM-768 + X25519를 사용합니다. 다른 기기는 동기화 전에 앱을 업데이트해야 하며, 최근 3회 키 교체 범위의 기존 데이터는 계속 읽을 수 있습니다. 오프라인 복호화에는 age ≥ 1.3.0이 필요합니다.';
+
+  @override
+  String get termCtrlACTip =>
+      '텍스트 선택 시 Ctrl+C로 복사(미선택 시 ^C 전송), Ctrl+A로 모두 선택합니다.';
 }

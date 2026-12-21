@@ -18,6 +18,7 @@ import 'package:server_box/view/page/setting/entries/terminal_palette_studio.dar
 import 'package:server_box/view/page/setting/group.dart';
 import 'package:server_box/view/page/setting/helpers.dart';
 import 'package:server_box/view/page/setting/tiles.dart';
+import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_title_format_sheet.dart';
 
 export 'terminal_palette_studio.dart' show exportTerminalPaletteFile;
@@ -40,6 +41,7 @@ extension SshSettingEntries on AppSettingsHost {
         _buildLetterCache(),
         _buildSSHWakeLock(),
         _buildSSHVirtualKeyAutoOff(),
+        _buildTermCtrlAC(),
         _buildProgramStatusAlerts(),
         _buildTermMetricsBar(),
       ]),
@@ -124,6 +126,18 @@ extension SshSettingEntries on AppSettingsHost {
         trailing: StoreSwitch(prop: setting.sshVirtualKeyAutoOff),
       ),
       keywords: 'Ctrl Alt',
+    );
+  }
+
+  SettingsRow _buildTermCtrlAC() {
+    return SettingsRow(
+      termCtrlACLabel,
+      () => ListTile(
+        leading: const Icon(Icons.keyboard_outlined),
+        title: TipText(termCtrlACLabel, l10n.termCtrlACTip),
+        trailing: StoreSwitch(prop: setting.termCtrlAC),
+      ),
+      keywords: 'Ctrl+C Ctrl+A Ctrl+V copy paste select all windows shortcuts',
     );
   }
 

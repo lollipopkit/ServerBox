@@ -66,6 +66,7 @@ import 'package:server_box/view/page/ssh/widget/mosh_status_banner.dart';
 import 'package:server_box/view/page/ssh/widget/session_dock_scope.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_connection_progress.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_header.dart';
+import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_status_dot.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_title_format_sheet.dart';
 import 'package:server_box/view/page/ssh/widget/tmux_session_picker_sheet.dart';
@@ -343,6 +344,7 @@ class SSHPageState extends ConsumerState<SSHPage>
 
   late final TerminalController _terminalController = TerminalController();
   final _terminalScroll = ScrollController();
+  final _ctrlACShortcuts = TerminalCtrlACHandler();
   final List<List<VirtualKey>> _virtKeysList = [];
 
   /// The keys this session cannot use — see [VirtualKeySupport.worksOn]. Drawn
@@ -605,6 +607,7 @@ class SSHPageState extends ConsumerState<SSHPage>
     }
     _stopAiCommands();
     _tmuxPageController.detachFromPage();
+    _ctrlACShortcuts.dispose();
     _terminalController.dispose();
     _terminalScroll.dispose();
     _virtKeyPage.dispose();
@@ -1059,6 +1062,10 @@ class SSHPageState extends ConsumerState<SSHPage>
 
   Widget _buildBody(TerminalLookData look) {
     final letterCache = Stores.setting.letterCache.fetch();
+    final appShortcuts = ref.watch(keybindingsProvider).shortcutsFor(const [
+      KbScope.global,
+      KbScope.workspace,
+    ]);
     final terminal = SizedBox(
       height: double.infinity,
       child: Padding(
@@ -1091,15 +1098,20 @@ class SSHPageState extends ConsumerState<SSHPage>
           ),
           hideScrollBar: false,
           focusNode: widget.args.focusNode,
+          onKeyEvent: (focusNode, event) => _ctrlACShortcuts.handle(
+            focusNode: focusNode,
+            event: event,
+            controller: _terminalController,
+            termKey: _termKey,
+            onSelectAll: _onTerminalSelectAll,
+            customShortcuts: appShortcuts,
+          ),
           // The app's own chords, ahead of the shell: one whose command has
           // somewhere to run above this page — the workspace's, inside a
           // workspace — is the app's, and the rest still reach the shell.
           shortcuts: {
             ...defaultTerminalShortcuts,
-            ...ref.watch(keybindingsProvider).shortcutsFor(const [
-              KbScope.global,
-              KbScope.workspace,
-            ]),
+            ...appShortcuts,
           },
           toolbarBuilder: _buildTerminalToolbar,
           onCopied: _onTerminalCopied,
@@ -1661,7 +1673,7 @@ class SSHPageState extends ConsumerState<SSHPage>
 
   void _onTerminalSelectAll() {
     if (!mounted) return;
-    _termKey.currentState?.renderTerminal.selectAll();
+    _termKey.currentState?.laidOutRenderTerminal?.selectAll();
   }
 
   Future<void> _onTerminalPaste() =>

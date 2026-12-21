@@ -6,8 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/monitor/terminal.dart';
+import 'package:server_box/data/model/app/keybinding.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/terminal/virtual_key.dart';
+import 'package:server_box/data/provider/app/keybindings.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/app/terminal_shell.dart';
 import 'package:server_box/data/provider/virtual_keyboard.dart';
@@ -17,6 +19,7 @@ import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/virtual_key_support.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';
 import 'package:server_box/view/page/ssh/widget/mosh_status_banner.dart';
+import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
 import 'package:server_box/view/page/ssh/widget/virtual_key_semantics.dart';
 import 'package:server_box/view/widget/float_shell.dart';
 import 'package:server_box/view/widget/terminal_look_scope.dart';
@@ -83,11 +86,13 @@ class _FloatTerminalState extends ConsumerState<_FloatTerminal> {
   final _controller = TerminalController();
   final _focusNode = FocusNode();
   final _termKey = GlobalKey<TerminalViewState>();
+  final _ctrlACShortcuts = TerminalCtrlACHandler();
 
   Terminal get _terminal => widget.session.terminal;
 
   @override
   void dispose() {
+    _ctrlACShortcuts.dispose();
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -95,6 +100,9 @@ class _FloatTerminalState extends ConsumerState<_FloatTerminal> {
 
   @override
   Widget build(BuildContext context) {
+    final appShortcuts = ref.watch(keybindingsProvider).shortcutsFor(const [
+      KbScope.global,
+    ]);
     return TerminalLookScope(
       builder: (context, look) {
         return ColoredBox(
@@ -122,10 +130,27 @@ class _FloatTerminalState extends ConsumerState<_FloatTerminal> {
                         onSecondaryTapUp: (_, _) =>
                             unawaited(_clipboardAction()),
                         onCopied: _onCopied,
-                        onCopyFailed: (e, s) =>
-                            context.showErrSheet(e, s, libL10n.copy),
-                        onSelectAll: () =>
-                            _termKey.currentState?.renderTerminal.selectAll(),
+                        onCopyFailed: (e, s) {
+                          if (mounted) {
+                            context.showErrSheet(e, s, libL10n.copy);
+                          }
+                        },
+                        onSelectAll: () => _termKey
+                            .currentState
+                            ?.laidOutRenderTerminal
+                            ?.selectAll(),
+                        shortcuts: {
+                          ...defaultTerminalShortcuts,
+                          ...appShortcuts,
+                        },
+                        onKeyEvent: (focusNode, event) =>
+                            _ctrlACShortcuts.handle(
+                              focusNode: focusNode,
+                              event: event,
+                              controller: _controller,
+                              termKey: _termKey,
+                              customShortcuts: appShortcuts,
+                            ),
                         autofocus: false,
                         hideScrollBar: false,
                         predictionOverlay: widget.session.predictionOverlay,
@@ -326,7 +351,9 @@ extension _Actions on _FloatTerminalState {
     }
   }
 
-  void _onCopied() => _controller.clearSelection();
+  void _onCopied() {
+    if (mounted) _controller.clearSelection();
+  }
 
   Future<void> _paste() => pasteClipboard(_terminal, _controller);
 

@@ -163,6 +163,10 @@ class SettingStore extends SqliteStore with ThemeSettings {
     true,
   );
 
+  /// Enable Ctrl+A (select all) and smart Ctrl+C (copy when text is selected,
+  /// otherwise send ^C) in terminals.
+  late final termCtrlAC = propertyDefault('termCtrlAC', false);
+
   late final editorFontSize = propertyDefault('editorFontSize', 12.5);
 
   late final editorFontFamily = propertyDefault('editorFontFamily', '');
@@ -658,6 +662,8 @@ class SettingStore extends SqliteStore with ThemeSettings {
     'linuxDns',
     // Local interactive shell path on this machine: OS- and host-specific.
     'localShell',
+    // Keyboard convention per OS/device (e.g. Windows vs macOS Cmd+A/C).
+    'termCtrlAC',
     // Sized for this device's screen: a phone's and a desktop's differ.
     'textFactor',
     'termFontSize',

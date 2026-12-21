@@ -26,6 +26,7 @@ import 'package:server_box/view/page/setting/entries/terminal_palette_studio.dar
 import 'package:server_box/view/page/setting/entry.dart';
 import 'package:server_box/view/page/setting/menu.dart';
 import 'package:server_box/view/page/setting/nodes.dart';
+import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
 import 'package:server_box/view/widget/edge_fade_scroll.dart';
 import 'package:server_box/view/widget/nav_rail.dart';
 
@@ -1965,6 +1966,26 @@ void main() {
       expect(names, isNot(contains('Gruvbox Multi')));
     },
   );
+
+  testWidgets('Terminal General exposes Ctrl+A/C toggle defaulting to false', (
+    tester,
+  ) async {
+    expect(Stores.setting.termCtrlAC.fetch(), isFalse);
+    await pump(tester, width: 1200, height: 900);
+    await tester.tap(menuRow(libL10n.terminal));
+    await settle(tester, 15);
+
+    expect(find.text(termCtrlACLabel), findsOneWidget);
+    final tile = find.ancestor(
+      of: find.text(termCtrlACLabel),
+      matching: find.byType(ListTile),
+    );
+    await tester.tap(
+      find.descendant(of: tile, matching: find.byType(SwitchX)),
+    );
+    await settle(tester, 5);
+    expect(Stores.setting.termCtrlAC.fetch(), isTrue);
+  });
 }
 
 final class _StaticPluginsNotifier extends PluginsNotifier {

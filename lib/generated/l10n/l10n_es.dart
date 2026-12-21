@@ -7580,4 +7580,8 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get syncKeyPqCompatTip =>
       'Los nuevos datos usan ML-KEM-768 + X25519. Los demás dispositivos deben actualizar antes de sincronizar; los datos anteriores siguen legibles durante hasta 3 rotaciones de clave. El descifrado sin conexión requiere age ≥ 1.3.0.';
+
+  @override
+  String get termCtrlACTip =>
+      'Ctrl+C copia si hay texto seleccionado (si no, envía ^C); Ctrl+A selecciona todo.';
 }

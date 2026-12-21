@@ -7170,4 +7170,7 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get syncKeyPqCompatTip =>
       '新しいデータは ML-KEM-768 + X25519 を使用します。他の端末は同期前に更新が必要で、直近 3 回の鍵ローテーション内の既存データは引き続き復号できます。オフライン復号には age ≥ 1.3.0 が必要です。';
+
+  @override
+  String get termCtrlACTip => '選択中は Ctrl+C でコピー（未選択時は ^C を送信）、Ctrl+A で全選択します。';
 }

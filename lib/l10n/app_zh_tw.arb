@@ -2092,5 +2092,6 @@
   "pluginSourceLimitReached": "已達到自訂來源上限（{count}）",
   "syncKeyUpgradePq": "升級同步金鑰至抗量子",
   "syncKeyUpgradeHint": "更換以升級為 ML-KEM-768 + X25519",
-  "syncKeyPqCompatTip": "新資料使用 ML-KEM-768 + X25519。其他裝置需先更新應用程式，最近 3 次金鑰輪換內的舊資料仍可解密。離線解密需 age ≥ 1.3.0。"
+  "syncKeyPqCompatTip": "新資料使用 ML-KEM-768 + X25519。其他裝置需先更新應用程式，最近 3 次金鑰輪換內的舊資料仍可解密。離線解密需 age ≥ 1.3.0。",
+  "termCtrlACTip": "選取文字時 Ctrl+C 複製（無選取則傳送 ^C），Ctrl+A 全選。"
 }

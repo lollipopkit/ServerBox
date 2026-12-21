@@ -2092,5 +2092,6 @@
   "pluginSourceLimitReached": "Maximal {count} benutzerdefinierte Quellen erreicht",
   "syncKeyUpgradePq": "Sync-Schlüssel auf PQ aktualisieren",
   "syncKeyUpgradeHint": "Ersetzen, um auf ML-KEM-768 + X25519 zu wechseln",
-  "syncKeyPqCompatTip": "Neue Daten nutzen ML-KEM-768 + X25519. Andere Geräte müssen zuerst aktualisiert werden; ältere Daten bleiben bis zu 3 Schlüsselrotationen lang lesbar. Offline-Entschlüsselung erfordert age ≥ 1.3.0."
+  "syncKeyPqCompatTip": "Neue Daten nutzen ML-KEM-768 + X25519. Andere Geräte müssen zuerst aktualisiert werden; ältere Daten bleiben bis zu 3 Schlüsselrotationen lang lesbar. Offline-Entschlüsselung erfordert age ≥ 1.3.0.",
+  "termCtrlACTip": "Strg+C kopiert bei Auswahl (sendet sonst ^C); Strg+A wählt alles aus."
 }

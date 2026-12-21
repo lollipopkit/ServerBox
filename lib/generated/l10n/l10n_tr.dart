@@ -7434,4 +7434,8 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get syncKeyPqCompatTip =>
       'Yeni veriler ML-KEM-768 + X25519 kullanır. Diğer cihazların eşitlemeden önce güncellenmesi gerekir; eski veriler en fazla 3 anahtar yenilemesine kadar okunabilir kalır. Çevrimdışı şifre çözme için age ≥ 1.3.0 gerekir.';
+
+  @override
+  String get termCtrlACTip =>
+      'Metin seçiliyse Ctrl+C kopyalar (değilse ^C gönderir); Ctrl+A tümünü seçer.';
 }

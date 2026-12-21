@@ -19,6 +19,7 @@ import 'package:server_box/data/res/terminal.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/view/page/ssh/widget/mosh_status_banner.dart';
+import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/terminal_look_scope.dart';
 import 'package:xterm_plus/ui.dart' hide TerminalThemes;
@@ -1318,6 +1319,8 @@ class _SnippetRunView extends StatefulWidget {
 class _SnippetRunViewState extends State<_SnippetRunView> {
   late final _controller = TerminalController();
   final _focusNode = FocusNode();
+  final _termKey = GlobalKey<TerminalViewState>();
+  final _ctrlACShortcuts = TerminalCtrlACHandler();
 
   TerminalSession get _sess => widget.session;
 
@@ -1344,6 +1347,7 @@ class _SnippetRunViewState extends State<_SnippetRunView> {
     if (identical(_sess.onForegroundDone, _onDone)) {
       _sess.onForegroundDone = null;
     }
+    _ctrlACShortcuts.dispose();
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -1492,6 +1496,7 @@ class _SnippetRunViewState extends State<_SnippetRunView> {
                     ),
                     child: TerminalView(
                       _sess.terminal,
+                      key: _termKey,
                       controller: _controller,
                       focusNode: _focusNode,
                       textStyle: TerminalLook.styleOf(context),
@@ -1500,6 +1505,24 @@ class _SnippetRunViewState extends State<_SnippetRunView> {
                       keyboardType: TextInputType.text,
                       keyboardAppearance: look.brightness,
                       deleteDetection: isMobile,
+                      onCopied: () {
+                        if (mounted) _controller.clearSelection();
+                      },
+                      onCopyFailed: (e, s) {
+                        if (mounted) {
+                          context.showErrSheet(e, s, libL10n.copy);
+                        }
+                      },
+                      onSelectAll: () => _termKey
+                          .currentState
+                          ?.laidOutRenderTerminal
+                          ?.selectAll(),
+                      onKeyEvent: (focusNode, event) => _ctrlACShortcuts.handle(
+                        focusNode: focusNode,
+                        event: event,
+                        controller: _controller,
+                        termKey: _termKey,
+                      ),
                       autofocus: false,
                       hideScrollBar: false,
                       predictionOverlay: _sess.predictionOverlay,

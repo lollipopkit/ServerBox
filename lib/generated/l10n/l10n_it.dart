@@ -7561,4 +7561,8 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String get syncKeyPqCompatTip =>
       'I nuovi dati usano ML-KEM-768 + X25519. Gli altri dispositivi devono aggiornarsi prima di sincronizzare; i dati precedenti restano leggibili fino a 3 rotazioni della chiave. La decifrazione offline richiede age ≥ 1.3.0.';
+
+  @override
+  String get termCtrlACTip =>
+      'Ctrl+C copia se c\'è testo selezionato (altrimenti invia ^C); Ctrl+A seleziona tutto.';
 }

@@ -1,0 +1,397 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:server_box/data/store/setting.dart';
+import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
+import 'package:xterm_plus/core.dart';
+import 'package:xterm_plus/ui.dart';
+
+import '../helpers/test_db.dart';
+
+final class _TestCustomIntent extends Intent {
+  const _TestCustomIntent();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  String? clipboardText;
+  bool failClipboardWrite = false;
+
+  setUp(() async {
+    await openTestDb();
+    clipboardText = null;
+    failClipboardWrite = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.setData') {
+            if (failClipboardWrite) {
+              throw PlatformException(code: 'clipboard_busy');
+            }
+            final args = call.arguments as Map<dynamic, dynamic>;
+            clipboardText = args['text'] as String?;
+            return null;
+          }
+          if (call.method == 'Clipboard.getData') {
+            return <String, dynamic>{'text': clipboardText};
+          }
+          return null;
+        });
+  });
+
+  tearDown(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null);
+    await closeTestDb();
+  });
+
+  Future<
+    ({
+      Terminal terminal,
+      TerminalController controller,
+      GlobalKey<TerminalViewState> termKey,
+      FocusNode termFocus,
+      FocusNode otherFocus,
+      List<String> sent,
+      List<Object> copyErrors,
+    })
+  >
+  pumpTerminal(
+    WidgetTester tester, {
+    Map<ShortcutActivator, Intent> customShortcuts = const {},
+    Map<Type, Action<Intent>> actions = const {},
+    bool showToolbar = false,
+  }) async {
+    final sent = <String>[];
+    final copyErrors = <Object>[];
+    final terminal = Terminal(onOutput: sent.add);
+    terminal.write('hello world\r\nsecond line');
+    final controller = TerminalController();
+    final termKey = GlobalKey<TerminalViewState>();
+    final termFocus = FocusNode();
+    final otherFocus = FocusNode();
+    final handler = TerminalCtrlACHandler();
+    addTearDown(() {
+      handler.dispose();
+      controller.dispose();
+      termFocus.dispose();
+      otherFocus.dispose();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Actions(
+          actions: actions,
+          child: Scaffold(
+            body: Column(
+              children: [
+                Focus(focusNode: otherFocus, child: const SizedBox(height: 10)),
+                SizedBox(
+                  width: 600,
+                  height: 300,
+                  child: TerminalView(
+                    terminal,
+                    key: termKey,
+                    controller: controller,
+                    focusNode: termFocus,
+                    autofocus: true,
+                    showToolbar: showToolbar,
+                    shortcuts: {
+                      ...defaultTerminalShortcuts,
+                      ...customShortcuts,
+                    },
+                    onCopied: controller.clearSelection,
+                    onCopyFailed: (e, _) => copyErrors.add(e),
+                    onSelectAll: () => termKey
+                        .currentState
+                        ?.laidOutRenderTerminal
+                        ?.selectAll(),
+                    onKeyEvent: (focusNode, event) => handler.handle(
+                      focusNode: focusNode,
+                      event: event,
+                      controller: controller,
+                      termKey: termKey,
+                      customShortcuts: customShortcuts,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    return (
+      terminal: terminal,
+      controller: controller,
+      termKey: termKey,
+      termFocus: termFocus,
+      otherFocus: otherFocus,
+      sent: sent,
+      copyErrors: copyErrors,
+    );
+  }
+
+  testWidgets('termCtrlAC defaults to false and forwards Ctrl+A/C to shell', (
+    tester,
+  ) async {
+    expect(Stores.setting.termCtrlAC.fetch(), isFalse);
+    expect(SettingStore.deviceLocalKeys, contains('termCtrlAC'));
+    final h = await pumpTerminal(tester);
+
+    // Select all manually first, then press Ctrl+C: disabled option sends ^C.
+    h.termKey.currentState!.laidOutRenderTerminal!.selectAll();
+    await tester.pump();
+    expect(h.controller.selection, isNotNull);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    expect(clipboardText, isNull);
+    expect(h.sent, ['\x03']);
+
+    h.controller.clearSelection();
+    h.sent.clear();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    expect(h.controller.selection, isNull);
+    expect(h.sent, ['\x01']);
+  });
+
+  testWidgets(
+    'when enabled, Ctrl+A selects all, Ctrl+C copies/clears/hides toolbar, absorbs repeat across transient Shift, and sends ^C when empty',
+    (tester) async {
+      Stores.setting.termCtrlAC.put(true);
+      final h = await pumpTerminal(tester, showToolbar: true);
+
+      // Ctrl+A selects all without forwarding ^A (including key repeat).
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+
+      expect(h.controller.selection, isNotNull);
+      expect(h.sent, isEmpty);
+
+      // Show selection toolbar before Ctrl+C and verify Ctrl+C hides it.
+      h.termKey.currentState!.showSelectionToolbar(
+        const Rect.fromLTWH(20, 20, 120, 20),
+      );
+      await tester.pump();
+      expect(h.termKey.currentState!.isSelectionToolbarShown, isTrue);
+
+      // Ctrl+C copies active selection, hides toolbar, clears selection, and
+      // keeps absorbing KeyRepeatEvent even if Shift is tapped mid-hold.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+      await tester.pump();
+      expect(h.termKey.currentState!.isSelectionToolbarShown, isFalse);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+
+      expect(clipboardText, contains('hello world'));
+      expect(h.controller.selection, isNull);
+      expect(h.sent, isEmpty);
+
+      // Pressing Ctrl+C again with no selection sends ^C (and repeat sends ^C).
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+
+      expect(h.sent, ['\x03', '\x03']);
+    },
+  );
+
+  testWidgets(
+    'repeat guard disarms on KeyUp (via HardwareKeyboard) and on focus change',
+    (tester) async {
+      Stores.setting.termCtrlAC.put(true);
+      final h = await pumpTerminal(tester);
+
+      // Copy selection, release C/Ctrl (KeyUp is swallowed by CustomTextEdit
+      // but caught by the HardwareKeyboard handler), then simulate a bare
+      // KeyRepeatEvent on Ctrl+C with no selection: must NOT stay absorbed.
+      h.termKey.currentState!.laidOutRenderTerminal!.selectAll();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+      await tester.pump();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(h.controller.selection, isNull);
+      expect(h.sent, isEmpty);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(h.sent, ['\x03']);
+
+      // Copy again without sending KeyUp, switch focus away and back: focus
+      // change must disarm the guard so a subsequent repeat forwards ^C.
+      h.sent.clear();
+      h.termKey.currentState!.laidOutRenderTerminal!.selectAll();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+      await tester.pump();
+
+      h.otherFocus.requestFocus();
+      await tester.pump();
+      h.termFocus.requestFocus();
+      await tester.pump();
+
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(h.sent, ['\x03']);
+    },
+  );
+
+  testWidgets(
+    'clipboard write failure keeps selection, reports error, and still absorbs repeat',
+    (tester) async {
+      Stores.setting.termCtrlAC.put(true);
+      failClipboardWrite = true;
+      final h = await pumpTerminal(tester);
+
+      h.termKey.currentState!.laidOutRenderTerminal!.selectAll();
+      await tester.pump();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+      await tester.pump();
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+
+      expect(h.copyErrors, hasLength(1));
+      expect(h.controller.selection, isNotNull);
+      expect(h.sent, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'ignores Ctrl+Shift, Ctrl+Alt (AltGr), and Ctrl+Meta combos',
+    (tester) async {
+      Stores.setting.termCtrlAC.put(true);
+      final h = await pumpTerminal(tester);
+
+      // Ctrl+Alt+C (AltGr on Windows) is not intercepted as copy.
+      h.termKey.currentState!.laidOutRenderTerminal!.selectAll();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(clipboardText, isNull);
+
+      // Ctrl+Meta+C is not intercepted as copy.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(clipboardText, isNull);
+
+      // Ctrl+Meta+A is not intercepted as select-all.
+      h.controller.clearSelection();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(h.controller.selection, isNull);
+
+      // Ctrl+Shift+C goes to defaultTerminalShortcuts (CopySelectionTextIntent),
+      // NOT our handler — verify no SIGINT is sent when selection is empty.
+      h.sent.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(h.sent, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'customShortcuts takes precedence only when its Action is enabled in scope',
+    (tester) async {
+      Stores.setting.termCtrlAC.put(true);
+      const custom = <ShortcutActivator, Intent>{
+        SingleActivator(LogicalKeyboardKey.keyA, control: true):
+            _TestCustomIntent(),
+      };
+
+      // Case 1: Action is mounted and enabled -> custom shortcut wins.
+      var customInvoked = 0;
+      final h1 = await pumpTerminal(
+        tester,
+        customShortcuts: custom,
+        actions: {
+          _TestCustomIntent: CallbackAction<_TestCustomIntent>(
+            onInvoke: (_) {
+              customInvoked++;
+              return null;
+            },
+          ),
+        },
+      );
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(customInvoked, 1);
+      expect(h1.controller.selection, isNull);
+      expect(h1.sent, isEmpty);
+
+      // Case 2: No Action in scope (e.g. workspace shortcut on standalone SSH
+      // page) -> Ctrl+A still selects all instead of falling through to ^A.
+      final h2 = await pumpTerminal(tester, customShortcuts: custom);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(h2.controller.selection, isNotNull);
+      expect(h2.sent, isEmpty);
+    },
+  );
+}

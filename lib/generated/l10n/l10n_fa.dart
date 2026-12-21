@@ -7500,4 +7500,8 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String get syncKeyPqCompatTip =>
       'داده‌های جدید از ML-KEM-768 + X25519 استفاده می‌کنند. دستگاه‌های دیگر باید پیش از همگام‌سازی به‌روزرسانی شوند؛ داده‌های قبلی تا ۳ چرخش کلید خواندنی می‌مانند. رمزگشایی آفلاین به age ≥ 1.3.0 نیاز دارد.';
+
+  @override
+  String get termCtrlACTip =>
+      'در صورت انتخاب متن، Ctrl+C کپی می‌کند (در غیر این صورت ^C می‌فرستد)؛ Ctrl+A همه را انتخاب می‌کند.';
 }

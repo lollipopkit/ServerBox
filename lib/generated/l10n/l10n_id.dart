@@ -7428,4 +7428,8 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get syncKeyPqCompatTip =>
       'Data baru menggunakan ML-KEM-768 + X25519. Perangkat lain harus diperbarui sebelum menyinkronkan; data lama tetap dapat dibaca hingga 3 rotasi kunci. Dekripsi luring memerlukan age ≥ 1.3.0.';
+
+  @override
+  String get termCtrlACTip =>
+      'Ctrl+C menyalin saat teks dipilih (jika tidak, mengirim ^C); Ctrl+A memilih semua.';
 }
