@@ -743,18 +743,18 @@ fn skip_reason(mount: &Mount, shared_root: &Path) -> Option<&'static str> {
     }
 }
 
-/// Parses `du -sk` stdout (KiB) into bytes.
-fn parse_du_sk_bytes(stdout: &str) -> Option<u64> {
-    stdout.split_whitespace().next()?.parse::<u64>().ok().map(|kib| kib.saturating_mul(1024))
+/// Parses `du -sb` stdout (apparent bytes) into bytes.
+fn parse_du_sb_bytes(stdout: &str) -> Option<u64> {
+    stdout.split_whitespace().next()?.parse::<u64>().ok()
 }
 
-/// What [mounts] hold, in bytes, as `du -sk` sees them from a throwaway
+/// What [mounts] hold, in bytes, as `du -sb` sees them from a throwaway
 /// container; `None` when it cannot be told.
 async fn estimate(state: &AppState, runtime: ContainerType, mounts: &[&Mount]) -> Option<u64> {
     let mut total: u64 = 0;
     for m in mounts {
         let out = run(state, &cb::size_command(runtime, m)).await.ok()?;
-        total = total.saturating_add(parse_du_sk_bytes(&out)?);
+        total = total.saturating_add(parse_du_sb_bytes(&out)?);
     }
     Some(total)
 }
@@ -802,10 +802,10 @@ mod tests {
     }
 
     #[test]
-    fn du_sk_kib_is_converted_to_bytes() {
-        assert_eq!(parse_du_sk_bytes("42\t/sbm-src\n"), Some(42 * 1024));
-        assert_eq!(parse_du_sk_bytes("0\t/sbm-src\n"), Some(0));
-        assert_eq!(parse_du_sk_bytes(""), None);
-        assert_eq!(parse_du_sk_bytes("du: bad"), None);
+    fn du_sb_bytes_are_parsed() {
+        assert_eq!(parse_du_sb_bytes("42000\t/sbm-src\n"), Some(42000));
+        assert_eq!(parse_du_sb_bytes("0\t/sbm-src\n"), Some(0));
+        assert_eq!(parse_du_sb_bytes(""), None);
+        assert_eq!(parse_du_sb_bytes("du: bad"), None);
     }
 }

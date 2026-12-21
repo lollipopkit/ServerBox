@@ -31,6 +31,12 @@ macro_rules! windows_amd_ps {
     };
 }
 
+macro_rules! windows_amd_standalone_ps {
+    () => {
+        "if (Get-Command amd-smi -ErrorAction SilentlyContinue) { Write-Output '__SBM_AMD_STATIC_BEGIN__'; amd-smi static --asic --json; $s = $LASTEXITCODE; Write-Output '__SBM_AMD_STATIC_END__'; Write-Output '__SBM_AMD_METRIC_BEGIN__'; amd-smi metric --json; $m = $LASTEXITCODE; Write-Output '__SBM_AMD_METRIC_END__'; if ($s -ne 0 -and $m -ne 0) { exit 1 } else { exit 0 } }"
+    };
+}
+
 /// Linux NVIDIA probe (supports both standard `PATH` and WSL2 `/usr/lib/wsl/lib/nvidia-smi`).
 pub const LINUX_NVIDIA_CMD: &str = linux_nvidia_cmd!();
 
@@ -53,9 +59,10 @@ pub const WINDOWS_NVIDIA_CMD: &str = concat!(
 );
 
 /// Windows AMD probe (`amd-smi static --asic --json` for static names + `amd-smi metric --json` for live metrics).
+/// Exits nonzero only when both `amd-smi` queries fail so the probe runner withholds publication on total failure.
 pub const WINDOWS_AMD_CMD: &str = concat!(
     "powershell -NoProfile -NonInteractive -Command \"",
-    windows_amd_ps!(),
+    windows_amd_standalone_ps!(),
     "\"",
 );
 
@@ -909,7 +916,10 @@ __SBM_AMD_METRIC_END__
         assert!(LIVE_GPU_CMD.contains(LINUX_DRM_CMD));
         assert!(WINDOWS_AMD_CMD.contains("amd-smi static --asic --json"));
         assert!(WINDOWS_AMD_CMD.contains("amd-smi metric --json"));
+        assert!(WINDOWS_AMD_CMD.contains("if ($s -ne 0 -and $m -ne 0) { exit 1 }"));
         assert!(WINDOWS_LIVE_GPU_CMD.contains("amd-smi static --asic --json"));
         assert!(WINDOWS_LIVE_GPU_CMD.contains("amd-smi metric --json"));
+        assert!(!WINDOWS_LIVE_GPU_CMD.contains("exit 1"));
+        assert!(!WINDOWS_LIVE_GPU_CMD.contains('$'));
     }
 }

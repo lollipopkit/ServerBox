@@ -1569,9 +1569,11 @@ impl AgentMode {
         if lines.is_empty() {
             return;
         }
+        let mut offset = None;
         {
             let mut out = flow.output.locked();
             if let Some(o) = out.as_mut().filter(|o| o.tool_call_id == tool_call_id) {
+                offset = Some(o.omitted + o.lines.len());
                 o.lines.extend(lines.iter().cloned());
                 let over = o.lines.len().saturating_sub(tools::LIVE_LINES);
                 if over > 0 {
@@ -1580,7 +1582,13 @@ impl AgentMode {
                 }
             }
         }
-        self.emit(flow.user_id, json!({ "type": "output", "id": flow.id, "toolCallId": tool_call_id, "lines": lines }));
+        self.emit(flow.user_id, json!({
+            "type": "output",
+            "id": flow.id,
+            "toolCallId": tool_call_id,
+            "offset": offset,
+            "lines": lines,
+        }));
     }
 
     pub(crate) fn output_ended(&self, flow: &Flow) {

@@ -41,6 +41,8 @@ void main() {
       final output = MonitorAgentEvent.fromJson({
         'type': 'output',
         'id': 'f1',
+        'toolCallId': 'tc1',
+        'offset': 4,
         'lines': [
           [1, 'stdout line'],
           [2, 'stderr line'],
@@ -48,7 +50,10 @@ void main() {
         ],
       });
       expect(output, isA<MonitorAgentOutputEvent>());
-      expect((output! as MonitorAgentOutputEvent).lines, [
+      final decodedOutput = output! as MonitorAgentOutputEvent;
+      expect(decodedOutput.toolCallId, 'tc1');
+      expect(decodedOutput.offset, 4);
+      expect(decodedOutput.lines, [
         'stdout line',
         'stderr line',
       ]);
@@ -107,10 +112,15 @@ void main() {
       final malformedOutput = MonitorAgentEvent.fromJson({
         'type': 'output',
         'id': 'f1',
+        'toolCallId': 123,
+        'offset': 'not-a-number',
         'lines': 'not-a-list',
       });
       expect(malformedOutput, isA<MonitorAgentOutputEvent>());
-      expect((malformedOutput! as MonitorAgentOutputEvent).lines, isEmpty);
+      final badOutput = malformedOutput! as MonitorAgentOutputEvent;
+      expect(badOutput.toolCallId, '');
+      expect(badOutput.offset, isNull);
+      expect(badOutput.lines, isEmpty);
 
       final malformedPiEvent = MonitorAgentEvent.fromJson({
         'type': 'event',

@@ -439,6 +439,14 @@ sealed class MonitorAgentEvent {
     ),
     'output' when j['id'] is String => MonitorAgentOutputEvent(
       id: j['id'] as String,
+      toolCallId: switch (j['toolCallId']) {
+        final String s => s,
+        _ => '',
+      },
+      offset: switch (j['offset']) {
+        final num n => n.toInt(),
+        _ => null,
+      },
       lines: MonitorAgentOutput.linesOf(j['lines']),
     ),
     'event' when j['id'] is String => MonitorAgentPiEvent(
@@ -479,8 +487,19 @@ final class MonitorAgentPendingEvent extends MonitorAgentEvent {
 }
 
 final class MonitorAgentOutputEvent extends MonitorAgentEvent {
-  const MonitorAgentOutputEvent({required this.id, required this.lines});
+  const MonitorAgentOutputEvent({
+    required this.id,
+    this.toolCallId = '',
+    this.offset,
+    required this.lines,
+  });
   final String id;
+  final String toolCallId;
+
+  /// Stream-position index of [lines.first] within [toolCallId]'s output,
+  /// matching `MonitorAgentOutput.omitted + index` on the snapshot. Null on
+  /// older Monitor versions that do not emit offsets.
+  final int? offset;
   final List<String> lines;
 }
 

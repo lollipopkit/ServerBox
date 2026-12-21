@@ -179,11 +179,11 @@ pub fn lifecycle_command(runtime: ContainerType, ids: &[String], start: bool) ->
     out
 }
 
-/// How many KiB [mount] holds (`du -sk`, POSIX/BusyBox-compatible, from inside
-/// a throwaway container which reads what the caller's account cannot); the
-/// number first.
+/// How many bytes [mount] holds (`du -sb`, apparent size including sparse-file
+/// holes, supported by BusyBox >= 1.36 in `alpine:3`, from inside a throwaway
+/// container which reads what the caller's account cannot); the number first.
 pub fn size_command(runtime: ContainerType, mount: &Mount) -> String {
-    format!("{} run --rm -v {}:/sbm-src:ro {HELPER_IMAGE} du -sk /sbm-src", runtime.name(), shell_quote_unix(mount.source()))
+    format!("{} run --rm -v {}:/sbm-src:ro {HELPER_IMAGE} du -sb /sbm-src", runtime.name(), shell_quote_unix(mount.source()))
 }
 
 /// Archives [mount] into [dir]/[file] (a `.tar.gz`), read only.
@@ -276,7 +276,7 @@ mod tests {
         let bind = Mount::Bind { source: "/srv/it's".into(), destination: "/data".into() };
         assert_eq!(
             size_command(ContainerType::Docker, &bind),
-            "docker run --rm -v '/srv/it'\\''s':/sbm-src:ro docker.io/library/alpine:3 du -sk /sbm-src"
+            "docker run --rm -v '/srv/it'\\''s':/sbm-src:ro docker.io/library/alpine:3 du -sb /sbm-src"
         );
         assert_eq!(
             archive_command(ContainerType::Docker, &bind, "/b/1", "m1.tar.gz"),

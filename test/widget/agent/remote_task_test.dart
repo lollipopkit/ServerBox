@@ -661,4 +661,92 @@ void main() {
     expect(find.text('Approve after resync'), findsOneWidget);
     await finishTest(tester);
   });
+
+  testWidgets('resync output merge uses stream offsets to keep repeated new lines', (tester) async {
+    final sse = StreamController<String>.broadcast();
+    agent.sseController = sse;
+    final resyncStarted = Completer<void>();
+    final releaseResync = Completer<void>();
+    agent.onFlowRead = (readIndex) async {
+      if (readIndex == 2) {
+        if (!resyncStarted.isCompleted) resyncStarted.complete();
+        await releaseResync.future;
+      }
+    };
+    agent.flowDetail = {
+      'flow': {
+        'id': 'f1',
+        'title': 'Output test',
+        'status': 'running',
+        'line': '',
+        'mode': 'auto',
+      },
+      'entries': const <Object?>[],
+      'output': {
+        'toolCallId': 'tc1',
+        'omitted': 0,
+        'lines': [
+          [1, 'ok'],
+        ],
+      },
+    };
+
+    await pumpTask(tester);
+    await waitForLoad(tester);
+    expect(find.text('ok'), findsOneWidget);
+
+    // Resync snapshot covers offsets [0, 3): ["ok", "missed", "."].
+    agent.flowDetail = {
+      'flow': {
+        'id': 'f1',
+        'title': 'Output test',
+        'status': 'running',
+        'line': '',
+        'mode': 'auto',
+      },
+      'entries': const <Object?>[],
+      'output': {
+        'toolCallId': 'tc1',
+        'omitted': 0,
+        'lines': [
+          [1, 'ok'],
+          [1, 'missed'],
+          [1, '.'],
+        ],
+      },
+    };
+
+    await pumpUntil(tester, () => sse.hasListener);
+    sse.add(jsonEncode({'type': 'resync'}));
+    await pumpUntil(tester, () => resyncStarted.isCompleted);
+
+    // Deliver an overlapping line at offset 2 (".") and a genuinely new
+    // repeated line at offset 3 (".").
+    sse.add(jsonEncode({
+      'type': 'output',
+      'id': 'f1',
+      'toolCallId': 'tc1',
+      'offset': 2,
+      'lines': [
+        [1, '.'],
+      ],
+    }));
+    sse.add(jsonEncode({
+      'type': 'output',
+      'id': 'f1',
+      'toolCallId': 'tc1',
+      'offset': 3,
+      'lines': [
+        [1, '.'],
+      ],
+    }));
+    await pumpUntil(tester, () => find.text('ok\n.\n.').evaluate().isNotEmpty);
+
+    releaseResync.complete();
+    await pumpUntil(tester, () => find.text('ok\nmissed\n.\n.').evaluate().isNotEmpty);
+
+    // Exact merged output: offset 0 ("ok"), offset 1 ("missed"), offset 2 ("."), offset 3 (".").
+    expect(find.text('ok\nmissed\n.\n.'), findsOneWidget);
+    await finishTest(tester);
+  });
 }
