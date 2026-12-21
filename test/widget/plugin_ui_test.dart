@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,8 +14,10 @@ import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_metrics.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
+import 'package:server_box/data/provider/plugin/catalog.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
@@ -28,6 +31,7 @@ import 'package:server_box/view/widget/plugin_permission_sheet.dart';
 import 'package:server_box/view/widget/plugin_reactive_view.dart';
 import 'package:server_box/view/widget/plugin_server_card.dart';
 import 'package:server_box/view/widget/plugin_ui.dart';
+import 'package:server_box/view/widget/plugin_update_badge.dart';
 import 'package:server_box/view/widget/progress_line.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/sort_menu_button.dart';
@@ -474,6 +478,165 @@ void main() {
       findsNothing,
     );
   });
+
+  testWidgets(
+    'PluginsPage shows update badges, source errors, and manages catalog sources end-to-end',
+    (tester) async {
+      await openTestDb();
+      addTearDown(closeTestDb);
+
+      const brokenSource = 'https://broken.example/index.json';
+      Stores.setting.pluginCustomCatalogUrls.put(const [brokenSource]);
+      Stores.setting.pluginAutoUpdate.put(false);
+
+      final installed = ffi.PluginInfo(
+        id: 'serverbox.gpu',
+        version: '0.2.0',
+        title: 'GPU',
+        description: null,
+        glyph: 'memory',
+        tone: 'teal',
+        permissions: const ['status'],
+        execAllow: const [],
+        os: const [],
+        approvedPermissions: const ['status'],
+        pendingPermissions: const [],
+        signer: 'serverbox-2026',
+        wasmDigest: '0' * 64,
+        generation: BigInt.one,
+        enabled: true,
+        isDev: false,
+        hasNativeUi: false,
+        hasServerCard: false,
+        hasProbes: false,
+        hasHooks: false,
+        subscribedHooks: const [],
+        hasWebUi: false,
+        methods: const [],
+        sourcePath: '',
+      );
+      final http = _CatalogHttpAdapter({
+        Urls.pluginCatalog: Uint8List.fromList(
+          utf8.encode(
+            jsonEncode({
+              'plugins': [
+                {
+                  'id': 'serverbox.gpu',
+                  'version': '0.3.0',
+                  'title': 'GPU',
+                  'url': 'https://cdn.example/gpu.fsba',
+                  'sha256': 'a' * 64,
+                  'signedBy': 'serverbox-2026',
+                },
+              ],
+            }),
+          ),
+        ),
+      });
+      final svc = PluginService(
+        dio: Dio()..httpClientAdapter = http,
+        ffiAdapter: _CardFfiAdapter(),
+      );
+      addTearDown(svc.dispose);
+
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final en = AppLocalizationsEn();
+      final container = ProviderContainer(
+        overrides: [
+          pluginServiceProvider.overrideWithValue(svc),
+          pluginsProvider.overrideWith(
+            () => _StaticPluginsNotifier(PluginsState(plugins: [installed])),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const Scaffold(
+              body: Column(
+                children: [
+                  Row(
+                    children: [
+                      PluginUpdateBadge(),
+                      PluginUpdateBadge(dotOnly: true),
+                    ],
+                  ),
+                  Expanded(child: PluginsPage()),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      Future<void> settleCatalog({bool Function()? until}) async {
+        await tester.pump();
+        await tester.pump();
+        for (var i = 0; i < 200; i++) {
+          final st = container.read(pluginCatalogProvider);
+          if (!st.loading && (until == null || until())) break;
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump(const Duration(milliseconds: 25));
+        }
+        expect(container.read(pluginCatalogProvider).loading, isFalse);
+        if (until != null) expect(until(), isTrue);
+        await tester.pumpAndSettle();
+      }
+
+      await settleCatalog(
+        until: () => container.read(pluginCatalogProvider).entries.isNotEmpty,
+      );
+
+      // Numeric and dot-only update badges reflect the single pending update.
+      expect(
+        find.descendant(
+          of: find.byType(PluginUpdateBadge),
+          matching: find.text('1'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(PluginUpdateBadge), findsNWidgets(2));
+
+      // Switch to Catalog segment and verify the failed source host displays.
+      await tester.tap(find.text('${en.pluginCatalog} (1)'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('broken.example'), findsOneWidget);
+      expect(find.text('GPU'), findsWidgets);
+
+      // Open the sources management sheet, toggle auto-update, and delete the broken source.
+      await tester.tap(find.text(en.pluginSources));
+      await tester.pumpAndSettle();
+      expect(find.text(en.pluginOfficial), findsOneWidget);
+      expect(find.text('broken.example'), findsWidgets);
+      expect(find.textContaining('HTTP 404'), findsOneWidget);
+
+      await tester.tap(find.byType(SwitchListTile));
+      await settleCatalog(
+        until: () => container.read(pluginCatalogProvider).autoUpdate,
+      );
+      expect(Stores.setting.pluginAutoUpdate.fetch(), isTrue);
+
+      await tester.tap(find.byIcon(Icons.delete_outline));
+      await settleCatalog(
+        until: () => !container
+            .read(pluginCatalogProvider)
+            .sourceErrors
+            .containsKey(brokenSource),
+      );
+      expect(Stores.setting.pluginCustomCatalogUrls.fetch(), isEmpty);
+      expect(find.text('broken.example'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('PluginRunPage approves pending permissions and renders native UI on 390px', (
     tester,
@@ -3304,4 +3467,32 @@ final class _FakePluginMetricsBackend implements PluginMetricsBackend {
 
   @override
   void removeTarget(String targetId) {}
+}
+
+final class _CatalogHttpAdapter implements HttpClientAdapter {
+  final Map<String, Uint8List> responses;
+
+  _CatalogHttpAdapter(this.responses);
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final bytes = responses[options.uri.toString()];
+    if (bytes == null) {
+      return ResponseBody.fromString('not found', 404);
+    }
+    return ResponseBody.fromBytes(
+      bytes,
+      200,
+      headers: {
+        Headers.contentTypeHeader: ['application/json'],
+      },
+    );
+  }
 }

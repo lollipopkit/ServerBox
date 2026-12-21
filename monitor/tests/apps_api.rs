@@ -45,6 +45,12 @@ async fn server_and_state(db: sqlx::SqlitePool) -> (TestServer, Arc<AppState>) {
                             .route(web::post().to(apps::install)),
                     )
                     .service(web::resource("/apps/catalog").route(web::get().to(apps::catalog)))
+                    .service(
+                        web::resource("/apps/catalog/sources")
+                            .route(web::get().to(apps::list_catalog_sources))
+                            .route(web::post().to(apps::add_catalog_source))
+                            .route(web::delete().to(apps::remove_catalog_source)),
+                    )
                     .service(web::resource("/apps/metrics").route(web::get().to(app_backend::metrics_latest)))
                     .service(web::resource("/apps/metrics/series").route(web::get().to(app_backend::metrics_series)))
                     // What a backend's HTTP reaches in `http` tests.
@@ -979,4 +985,176 @@ async fn metrics_bus_http_api_and_wasm_plugin_lifecycle() {
     assert!(!store_dir.exists(), "uninstalling app must remove its isolated store dir");
     let core_still = call(&srv, true, Method::GET, "/api/v1/apps/metrics?prefix=core.", None).await;
     assert_eq!(core_still.json["samples"].as_array().unwrap().len(), 2);
+}
+
+#[ntex::test]
+async fn catalog_sources_http_api_enforces_auth_reauth_limits_and_audit() {
+    struct OfflineFetch;
+    impl server_box_monitor::api::desk_themes::Fetch for OfflineFetch {
+        fn get<'a>(
+            &'a self,
+            url: &'a str,
+            _max: usize,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, String>> + Send + 'a>> {
+            let body = if url.ends_with("repos.toml") {
+                Ok(b"schema = 1\nname = \"test\"\n".to_vec())
+            } else {
+                Err("offline".into())
+            };
+            Box::pin(async move { body })
+        }
+    }
+
+    let (srv, state) = server_and_state(common::database().await).await;
+    state
+        .stacks
+        .catalog
+        .set_source("https://repos.example/repos.toml", Arc::new(OfflineFetch));
+    state
+        .stacks
+        .catalog
+        .set_plugin_catalog_urls(vec!["https://official.example/plugins/index.json".to_string()]);
+    let json_body = |v: serde_json::Value| Some((v.to_string().into_bytes(), "application/json"));
+
+    // Unauthenticated GET is rejected.
+    assert_eq!(call(&srv, false, Method::GET, "/api/v1/apps/catalog/sources", None).await.status, 401);
+
+    let initial = call(&srv, true, Method::GET, "/api/v1/apps/catalog/sources", None).await;
+    assert_eq!(initial.status, 200, "{}", initial.json);
+    assert_eq!(initial.json["official"][0], "https://official.example/plugins/index.json");
+    assert!(initial.json["sources"].as_array().unwrap().is_empty());
+
+    // Missing or wrong password is refused by reauth.
+    let no_pw = call(&srv, true, Method::POST, "/api/v1/apps/catalog/sources", json_body(json!({ "url": "https://a.example/index.json" }))).await;
+    assert_eq!(no_pw.status, 403, "{}", no_pw.json);
+    assert_eq!(no_pw.json["error"], "reauth");
+    let bad_pw = call(
+        &srv,
+        true,
+        Method::POST,
+        "/api/v1/apps/catalog/sources",
+        json_body(json!({ "url": "https://a.example/index.json", "current_password": "wrong" })),
+    )
+    .await;
+    assert_eq!(bad_pw.status, 403, "{}", bad_pw.json);
+    assert_eq!(bad_pw.json["error"], "reauth");
+
+    // Query strings, bare `?`, http://, fragments, and userinfo are rejected.
+    for bad in [
+        "https://example.com/index.json?token=secret",
+        "https://example.com/index.json?",
+        "http://example.com/index.json",
+        "https://example.com/index.json#frag",
+        "https://user:pass@example.com/index.json",
+    ] {
+        let resp = call(
+            &srv,
+            true,
+            Method::POST,
+            "/api/v1/apps/catalog/sources",
+            json_body(json!({ "url": bad, "current_password": common::PASSWORD })),
+        )
+        .await;
+        assert_eq!(resp.status, 400, "{bad}: {}", resp.json);
+        assert_eq!(resp.json["error"], "invalidUrl", "{bad}: {}", resp.json);
+    }
+
+    // Official mirror URL cannot be added as a third-party source.
+    let dup_official = call(
+        &srv,
+        true,
+        Method::POST,
+        "/api/v1/apps/catalog/sources",
+        json_body(json!({
+            "url": "HTTPS://OFFICIAL.EXAMPLE:443/plugins/index.json",
+            "current_password": common::PASSWORD
+        })),
+    )
+    .await;
+    assert_eq!(dup_official.status, 409, "{}", dup_official.json);
+    assert_eq!(dup_official.json["error"], "alreadyOfficial");
+
+    // Valid URL is canonicalized and duplicate adds stay idempotent.
+    let added = call(
+        &srv,
+        true,
+        Method::POST,
+        "/api/v1/apps/catalog/sources",
+        json_body(json!({ "url": "  HTTPS://ONE.EXAMPLE:443/index.json  ", "current_password": common::PASSWORD })),
+    )
+    .await;
+    assert_eq!(added.status, 200, "{}", added.json);
+    assert_eq!(added.json["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(added.json["sources"][0]["url"], "https://one.example/index.json");
+
+    let dup = call(
+        &srv,
+        true,
+        Method::POST,
+        "/api/v1/apps/catalog/sources",
+        json_body(json!({ "url": "https://one.example/index.json", "current_password": common::PASSWORD })),
+    )
+    .await;
+    assert_eq!(dup.status, 200, "{}", dup.json);
+    assert_eq!(dup.json["sources"].as_array().unwrap().len(), 1);
+
+    // Fill up to 20 sources; the 21st is rejected with 409 tooManySources.
+    for i in 2..=20 {
+        let resp = call(
+            &srv,
+            true,
+            Method::POST,
+            "/api/v1/apps/catalog/sources",
+            json_body(json!({
+                "url": format!("https://s{i}.example/index.json"),
+                "current_password": common::PASSWORD
+            })),
+        )
+        .await;
+        assert_eq!(resp.status, 200, "source {i}: {}", resp.json);
+    }
+    let overflow = call(
+        &srv,
+        true,
+        Method::POST,
+        "/api/v1/apps/catalog/sources",
+        json_body(json!({ "url": "https://overflow.example/index.json", "current_password": common::PASSWORD })),
+    )
+    .await;
+    assert_eq!(overflow.status, 409, "{}", overflow.json);
+    assert_eq!(overflow.json["error"], "tooManySources");
+
+    // DELETE requires reauth and canonicalizes the target URL.
+    let del_no_pw = call(
+        &srv,
+        true,
+        Method::DELETE,
+        "/api/v1/apps/catalog/sources",
+        json_body(json!({ "url": "https://one.example/index.json" })),
+    )
+    .await;
+    assert_eq!(del_no_pw.status, 403, "{}", del_no_pw.json);
+    assert_eq!(del_no_pw.json["error"], "reauth");
+
+    let removed = call(
+        &srv,
+        true,
+        Method::DELETE,
+        "/api/v1/apps/catalog/sources",
+        json_body(json!({ "url": "HTTPS://ONE.EXAMPLE:443/index.json", "current_password": common::PASSWORD })),
+    )
+    .await;
+    assert_eq!(removed.status, 200, "{}", removed.json);
+    assert_eq!(removed.json["sources"].as_array().unwrap().len(), 19);
+
+    // Audit records exist for add and remove and contain no query secrets.
+    let details: Vec<String> = sqlx::query_scalar(
+        "SELECT detail FROM access_log WHERE detail LIKE 'app catalog source %' ORDER BY id",
+    )
+    .fetch_all(&state.db)
+    .await
+    .unwrap();
+    assert!(details.iter().any(|d| d == "app catalog source add https://one.example/index.json"));
+    assert!(details.iter().any(|d| d == "app catalog source remove https://one.example/index.json"));
+    assert!(!details.iter().any(|d| d.contains("token=secret")));
 }

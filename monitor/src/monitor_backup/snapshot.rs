@@ -64,6 +64,7 @@ pub const KEPT: &[Kept] = &[
     Kept { table: "mcp_oauth", volatile: &["access_token", "refresh_token", "expires_at", "updated_at"] },
     kept("container_backup_settings"),
     Kept { table: "container_backup_schedule", volatile: &["last_run", "last_error"] },
+    kept("plugin_catalog_source"),
     Kept { table: "plugin_task_schedule", volatile: &["last_run", "last_error"] },
     Kept { table: "retention_policies", volatile: &["last_cleanup", "updated_at"] },
 ];
