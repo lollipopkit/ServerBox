@@ -211,6 +211,21 @@ final class BundledPluginTracker {
     await tmp.rename(target.path);
   }
 
+  /// Whether an installed package at the same version as [def] may need
+  /// inspection because it is unsigned or signed by a retired first-party key.
+  static bool canUpgradeTrustAtSameVersion({
+    required BundledPluginDef def,
+    required Set<String> dismissed,
+    required String? installedVersion,
+    required bool installedIsDev,
+    required String? installedSigner,
+  }) {
+    if (dismissed.contains(def.id) || installedIsDev) return false;
+    if (installedVersion != def.version) return false;
+    return installedSigner == null ||
+        PluginCatalog.legacyFirstPartyKeys.contains(installedSigner);
+  }
+
   /// Returns whether a bundled [def] should be installed/upgraded over
   /// [installedVersion] (null if not installed). Never overwrites dev mounts,
   /// and never tries to replace a signed install with an unsigned or
@@ -225,12 +240,17 @@ final class BundledPluginTracker {
   }) {
     if (dismissed.contains(def.id)) return false;
     if (installedIsDev) return false;
-    if (installedSigner != null && installedSigner != bundledSigner) {
+    final isLegacyRotation =
+        PluginCatalog.legacyFirstPartyKeys.contains(installedSigner) &&
+        PluginCatalog.trustedFirstPartyKeys.contains(bundledSigner);
+    if (installedSigner != null &&
+        installedSigner != bundledSigner &&
+        !isLegacyRotation) {
       return false;
     }
     if (installedVersion == null) return true;
-    if (installedSigner == null &&
-        bundledSigner != null &&
+    if (((installedSigner == null && bundledSigner != null) ||
+            isLegacyRotation) &&
         installedVersion == def.version) {
       return true;
     }

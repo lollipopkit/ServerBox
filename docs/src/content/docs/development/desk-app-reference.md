@@ -168,14 +168,15 @@ Monitor checks the manifest, the sizes (bundle 20 MiB, backend 20 MiB) and the
 paths (no `..`, no links), and refuses a backend it cannot compile
 (`invalidBackend`) or an API 1 core module (`unsupportedApi`).
 
-- **Signatures.** `SIGNATURE` (`{ key, signature }`) is an ed25519 signature
+- **Signatures.** `SIGNATURE` (`{ key, signature }`) is a FIPS 204 ML-DSA-87 signature
   over the SHA-256 of the package's listing: `<sha256>  <path>` for every
   other file, sorted, as `sha256sum` writes it. A package signed with an
   unknown key, or not signed, installs as from an unknown publisher; a
   signature that does not verify refuses the package (`badSignature`). Once a
   signed app is installed, it is replaced only by a package signed with the
-  same key (`publisherChanged`). Only ServerBox's own key may use the
-  `serverbox` publisher.
+  same key (or a one-way rotation from a retired first-party key to an active
+  first-party key; otherwise `publisherChanged`). Only ServerBox's own key may
+  use the `serverbox` publisher.
 - **Catalog.** The App Store lists packages from the store's repositories
   beside the web apps. Installing one from there installs and approves it in
   one step with the password; a package uploaded by hand waits for approval.

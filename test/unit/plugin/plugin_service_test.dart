@@ -1172,7 +1172,7 @@ void main() {
               'title': {'en': 'Demo', 'zh': '演示'},
               'permissions': ['status'],
             },
-            'signed_by': 'serverbox-2026',
+            'signed_by': 'serverbox-plugin-mldsa87-2026',
           },
           {
             'id': '../../escape',
@@ -1193,7 +1193,7 @@ void main() {
       expect(entries.first.title, '演示');
       expect(entries.first.sha256, validSha);
       expect(entries.first.downloadUrl, 'https://plugins.example.com/example.demo.fsba');
-      expect(entries.first.signedBy, 'serverbox-2026');
+      expect(entries.first.signedBy, 'serverbox-plugin-mldsa87-2026');
 
       // Verify SemVer 2.0.0 pre-release & +build metadata handling.
       expect(PluginCatalog.isUpdateAvailable('1.2.0', '1.1.9'), isTrue);
@@ -1281,7 +1281,7 @@ void main() {
                 'version': '9.9.9',
                 'url': 'http://[::1',
                 'sha256': sha,
-                'signedBy': 'serverbox-2026',
+                'signedBy': 'serverbox-plugin-mldsa87-2026',
               },
               {
                 'id': 'lk.unsigned',
@@ -1318,7 +1318,7 @@ void main() {
               'glyph': 'memory',
               'tone': 'violet',
               'os': ['linux', 'windows'],
-              'signedBy': 'serverbox-2026',
+              'signedBy': 'serverbox-plugin-mldsa87-2026',
               'title': {'en': 'GPU', 'zh': '显卡'},
             },
           ],

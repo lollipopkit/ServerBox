@@ -902,7 +902,7 @@ mod tests {
         assert_eq!(fetch.pkg_hits.load(Ordering::Relaxed), 1);
         let offered = catalog.desk.get("serverbox.cleanup").unwrap();
         assert_eq!(offered.source, crate::apps::catalog::Source::Store);
-        assert_eq!(offered.package.signed_by, Some("serverbox-2026"));
+        assert_eq!(offered.package.signed_by, Some("serverbox-plugin-mldsa87-2026"));
 
         // Second refresh with same SHA-256: zero package re-downloads.
         assert!(catalog.refresh(true).await);

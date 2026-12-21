@@ -8,6 +8,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
+import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/catalog.dart';
@@ -21,7 +22,7 @@ import '../../helpers/test_db.dart';
 ffi.PluginInfo _info({
   required String id,
   required String version,
-  String? signer = 'serverbox-2026',
+  String? signer = 'serverbox-plugin-mldsa87-2026',
   bool isDev = false,
   List<String> permissions = const ['status'],
   List<String> approvedPermissions = const ['status'],
@@ -190,7 +191,7 @@ void main() {
             'version': '0.3.0',
             'url': 'serverbox.gpu-0.3.0.fsba',
             'sha256': 'a' * 64,
-            'signedBy': 'serverbox-2026',
+            'signedBy': 'serverbox-plugin-mldsa87-2026',
           },
           {
             // Unsigned entry must be filtered out of official catalog.
@@ -247,7 +248,7 @@ void main() {
       title: 'GPU',
       downloadUrl: 'https://official.example/gpu.fsba',
       sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-      signedBy: 'serverbox-2026',
+      signedBy: 'serverbox-plugin-mldsa87-2026',
       sourceUrl: 'https://official.example/index.json',
       isOfficial: true,
     );
@@ -257,7 +258,7 @@ void main() {
       title: 'GPU',
       downloadUrl: 'https://community.example/gpu.fsba',
       sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-      signedBy: 'serverbox-2026',
+      signedBy: 'serverbox-plugin-mldsa87-2026',
       sourceUrl: 'https://community.example/index.json',
       isOfficial: false,
     );
@@ -280,7 +281,7 @@ void main() {
       permissions: ['status', 'exec-argv'],
       execAllow: ['nvidia-smi'],
       os: ['linux'],
-      signer: 'serverbox-2026',
+      signer: 'serverbox-plugin-mldsa87-2026',
       hasWebUi: false,
     );
     const widenedPerm = ffi.PluginPreview(
@@ -292,7 +293,7 @@ void main() {
       permissions: ['status', 'exec-argv', 'root'],
       execAllow: ['nvidia-smi'],
       os: ['linux'],
-      signer: 'serverbox-2026',
+      signer: 'serverbox-plugin-mldsa87-2026',
       hasWebUi: false,
     );
     const widenedExec = ffi.PluginPreview(
@@ -304,7 +305,7 @@ void main() {
       permissions: ['status', 'exec-argv'],
       execAllow: ['nvidia-smi', 'lspci'],
       os: ['linux'],
-      signer: 'serverbox-2026',
+      signer: 'serverbox-plugin-mldsa87-2026',
       hasWebUi: false,
     );
     const otherSigner = ffi.PluginPreview(
@@ -323,6 +324,126 @@ void main() {
     expect(PluginCatalog.canAutoUpdatePreview(installed, widenedPerm), isFalse);
     expect(PluginCatalog.canAutoUpdatePreview(installed, widenedExec), isFalse);
     expect(PluginCatalog.canAutoUpdatePreview(installed, otherSigner), isFalse);
+
+    // Retired Ed25519 installs rotate one-way onto the active ML-DSA-87 key.
+    final legacyInstalled = _info(
+      id: 'serverbox.gpu',
+      version: '0.2.0',
+      signer: 'serverbox-2026',
+      permissions: const ['status', 'exec-argv'],
+      approvedPermissions: const ['status', 'exec-argv'],
+      execAllow: const ['nvidia-smi'],
+    );
+    expect(PluginCatalog.canAutoUpdate(legacyInstalled, officialEntry), isTrue);
+    expect(
+      PluginCatalog.canAutoUpdatePreview(legacyInstalled, samePreview),
+      isTrue,
+    );
+    expect(
+      PluginCatalog.canAutoUpdatePreview(legacyInstalled, otherSigner),
+      isFalse,
+    );
+    const retiredPreview = ffi.PluginPreview(
+      id: 'serverbox.gpu',
+      version: '0.3.0',
+      title: 'GPU',
+      glyph: 'memory',
+      tone: 'teal',
+      permissions: ['status', 'exec-argv'],
+      execAllow: ['nvidia-smi'],
+      os: ['linux'],
+      signer: 'serverbox-2026',
+      hasWebUi: false,
+    );
+    expect(
+      PluginCatalog.canAutoUpdatePreview(installed, retiredPreview),
+      isFalse,
+    );
+
+    // Same-version rotation from retired Ed25519 -> active ML-DSA-87 is also
+    // surfaced as an update and eligible for silent auto-update.
+    final sameVersionLegacy = _info(
+      id: 'serverbox.gpu',
+      version: '0.3.0',
+      signer: 'serverbox-2026',
+      permissions: const ['status', 'exec-argv'],
+      approvedPermissions: const ['status', 'exec-argv'],
+      execAllow: const ['nvidia-smi'],
+    );
+    expect(
+      PluginCatalog.computeAvailableUpdates(
+        [sameVersionLegacy],
+        [officialEntry],
+      ).keys,
+      contains('serverbox.gpu'),
+    );
+    expect(
+      PluginCatalog.computeAvailableUpdates(
+        [sameVersionLegacy],
+        [thirdPartyEntry],
+      ),
+      isEmpty,
+    );
+    expect(
+      PluginCatalog.canAutoUpdate(sameVersionLegacy, officialEntry),
+      isTrue,
+    );
+    expect(
+      PluginCatalog.canAutoUpdatePreview(sameVersionLegacy, samePreview),
+      isTrue,
+    );
+  });
+
+  test('BundledPluginTracker.shouldSeed rotates retired Ed25519 installs onto ML-DSA-87', () {
+    const def = BundledPluginDef(
+      id: 'serverbox.gpu',
+      version: '0.2.2',
+      assetPath: 'assets/plugins/serverbox.gpu.fsba',
+    );
+    expect(
+      BundledPluginTracker.shouldSeed(
+        def: def,
+        dismissed: const {},
+        installedVersion: '0.2.2',
+        installedIsDev: false,
+        installedSigner: 'serverbox-2026',
+        bundledSigner: 'serverbox-plugin-mldsa87-2026',
+      ),
+      isTrue,
+    );
+    expect(
+      BundledPluginTracker.shouldSeed(
+        def: def,
+        dismissed: const {},
+        installedVersion: '0.2.2',
+        installedIsDev: false,
+        installedSigner: 'serverbox-plugin-mldsa87-2026',
+        bundledSigner: 'serverbox-plugin-mldsa87-2026',
+      ),
+      isFalse,
+    );
+    expect(
+      BundledPluginTracker.shouldSeed(
+        def: def,
+        dismissed: const {},
+        installedVersion: '0.2.1',
+        installedIsDev: false,
+        installedSigner: 'serverbox-plugin-mldsa87-2026',
+        bundledSigner: 'serverbox-2026',
+      ),
+      isFalse,
+    );
+    expect(
+      BundledPluginTracker.shouldSeed(
+        def: def,
+        dismissed: const {},
+        installedVersion: '0.2.1',
+        installedIsDev: false,
+        installedSigner: 'serverbox-2026',
+        bundledSigner: 'other-key',
+      ),
+      isFalse,
+    );
   });
 
   test('PluginCatalogNotifier throttles checks and auto-updates only unchanged first-party plugins', () async {
@@ -342,14 +463,14 @@ void main() {
             'version': '0.3.0',
             'url': 'https://cdn.example/gpu.fsba',
             'sha256': okSha,
-            'signedBy': 'serverbox-2026',
+            'signedBy': 'serverbox-plugin-mldsa87-2026',
           },
           {
             'id': 'serverbox.cron',
             'version': '0.3.0',
             'url': 'https://cdn.example/cron.fsba',
             'sha256': wideSha,
-            'signedBy': 'serverbox-2026',
+            'signedBy': 'serverbox-plugin-mldsa87-2026',
           },
         ],
       }),
@@ -367,7 +488,7 @@ void main() {
           permissions: ['status'],
           execAllow: [],
           os: ['linux'],
-          signer: 'serverbox-2026',
+          signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,
         ),
         'pkg-wide': ffi.PluginPreview(
@@ -379,7 +500,7 @@ void main() {
           permissions: ['status', 'root'],
           execAllow: [],
           os: ['linux'],
-          signer: 'serverbox-2026',
+          signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,
         ),
       },
@@ -472,14 +593,14 @@ void main() {
             'version': '0.3.0',
             'url': 'https://cdn.example/a.fsba',
             'sha256': aSha,
-            'signedBy': 'serverbox-2026',
+            'signedBy': 'serverbox-plugin-mldsa87-2026',
           },
           {
             'id': 'serverbox.cron',
             'version': '0.3.0',
             'url': 'https://cdn.example/b.fsba',
             'sha256': bSha,
-            'signedBy': 'serverbox-2026',
+            'signedBy': 'serverbox-plugin-mldsa87-2026',
           },
         ],
       }),
@@ -497,7 +618,7 @@ void main() {
           permissions: ['status'],
           execAllow: [],
           os: ['linux'],
-          signer: 'serverbox-2026',
+          signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,
         ),
         'pkg-b': ffi.PluginPreview(
@@ -509,7 +630,7 @@ void main() {
           permissions: ['status'],
           execAllow: [],
           os: ['linux'],
-          signer: 'serverbox-2026',
+          signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,
         ),
       },
@@ -620,7 +741,7 @@ void main() {
           permissions: ['status'],
           execAllow: [],
           os: ['linux'],
-          signer: 'serverbox-2026',
+          signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,
         ),
       },
@@ -637,7 +758,7 @@ void main() {
                 'version': '0.3.0',
                 'url': 'https://cdn.example/inspect.fsba',
                 'sha256': pkgSha,
-                'signedBy': 'serverbox-2026',
+                'signedBy': 'serverbox-plugin-mldsa87-2026',
               },
             ],
           }),
@@ -912,7 +1033,7 @@ void main() {
           permissions: ['status'],
           execAllow: [],
           os: ['linux'],
-          signer: 'serverbox-2026',
+          signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,
         ),
         'sup-b': ffi.PluginPreview(
@@ -924,7 +1045,7 @@ void main() {
           permissions: ['status'],
           execAllow: [],
           os: ['linux'],
-          signer: 'serverbox-2026',
+          signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,
         ),
       },
@@ -944,14 +1065,14 @@ void main() {
                 'version': '0.3.0',
                 'url': 'https://cdn.example/sup-a.fsba',
                 'sha256': aSha,
-                'signedBy': 'serverbox-2026',
+                'signedBy': 'serverbox-plugin-mldsa87-2026',
               },
               {
                 'id': 'serverbox.cron',
                 'version': '0.3.0',
                 'url': 'https://cdn.example/sup-b.fsba',
                 'sha256': bSha,
-                'signedBy': 'serverbox-2026',
+                'signedBy': 'serverbox-plugin-mldsa87-2026',
               },
             ],
           }),
@@ -992,7 +1113,7 @@ void main() {
           permissions: ['status'],
           execAllow: [],
           os: ['linux'],
-          signer: 'serverbox-2026',
+          signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,
         ),
       },
@@ -1009,7 +1130,7 @@ void main() {
                 'version': '0.3.0',
                 'url': 'https://cdn.example/sup-a.fsba',
                 'sha256': aSha,
-                'signedBy': 'serverbox-2026',
+                'signedBy': 'serverbox-plugin-mldsa87-2026',
               },
             ],
           }),

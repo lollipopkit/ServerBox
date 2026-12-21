@@ -703,7 +703,8 @@ pub async fn install(
 /// Why a package was not stored.
 enum PutError {
     /// An app its publisher signed is replaced only by a package with the
-    /// same signature.
+    /// same signature (or a one-way rotation from a retired first-party key to
+    /// an active first-party key).
     PublisherChanged,
     InvalidBackend(String),
     Internal(String),
@@ -823,7 +824,7 @@ fn later(a: &str, b: &str) -> bool {
 /// Whether an offered package is a first-party app that Monitor installs and
 /// updates automatically (respecting explicit admin uninstall in
 /// `desk_app_declined`): any package signed with a trusted first-party key
-/// (`serverbox-2026`), whether shipped embedded or fetched from a store.
+/// (`serverbox-plugin-mldsa87-2026`), whether shipped embedded or fetched from a store.
 fn is_first_party_auto_install(offered: &crate::apps::catalog::Offered) -> bool {
     offered.package.signed_by.is_some()
 }
@@ -832,9 +833,10 @@ fn is_first_party_auto_install(offered: &crate::apps::catalog::Offered) -> bool 
 ///
 /// - Packages awaiting admin approval (`approved_permissions.is_none()`) are
 ///   left for the admin to approve or remove.
-/// - Same trust class or one-way trust upgrade (`unsigned -> signed`) is
-///   permitted; downgrading from signed to unsigned or switching keys is
-///   rejected.
+/// - Same trust class, one-way trust upgrade (`unsigned -> signed`), or
+///   one-way rotation from a retired first-party key to an active first-party
+///   key is permitted; downgrading from signed to unsigned or switching to an
+///   untrusted key is rejected.
 fn should_auto_upgrade(installed: &Installed, package: &Package) -> bool {
     if installed.approved_permissions.is_none() {
         return false;
@@ -845,7 +847,14 @@ fn should_auto_upgrade(installed: &Installed, package: &Package) -> bool {
     if installed.sha256 == package.sha256 {
         return false;
     }
-    let trust_upgrade = installed.signed_by.is_none() && package.signed_by.is_some();
+    let trust_upgrade = package
+        .signed_by
+        .is_some_and(crate::apps::sign::is_first_party_key)
+        && (installed.signed_by.is_none()
+            || installed
+                .signed_by
+                .as_deref()
+                .is_some_and(crate::apps::sign::is_retired_first_party_key));
     let same_version = match (
         semver::Version::parse(&package.manifest.version),
         semver::Version::parse(&installed.version),
@@ -1595,7 +1604,7 @@ mod tests {
                 repo: None,
             }
         };
-        assert!(is_first_party_auto_install(&make("serverbox", Some("serverbox-2026"), Source::Store)));
+        assert!(is_first_party_auto_install(&make("serverbox", Some("serverbox-plugin-mldsa87-2026"), Source::Store)));
         assert!(!is_first_party_auto_install(&make("lk", None, Source::Bundled)));
         assert!(!is_first_party_auto_install(&make("lk", None, Source::Store)));
         assert!(!is_first_party_auto_install(&make("acme", None, Source::Bundled)));
@@ -1628,20 +1637,25 @@ mod tests {
         };
         // Unapproved manual upload is never overwritten automatically.
         assert!(!should_auto_upgrade(&make_installed("0.1.0", None, false), &make_pkg("0.2.0", None)));
-        assert!(!should_auto_upgrade(&make_installed("0.1.0", None, false), &make_pkg("0.2.0", Some("serverbox-2026"))));
+        assert!(!should_auto_upgrade(&make_installed("0.1.0", None, false), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));
         // Approved unsigned upgrades to newer unsigned or one-way to signed.
         assert!(should_auto_upgrade(&make_installed("0.1.0", None, true), &make_pkg("0.2.0", None)));
-        assert!(should_auto_upgrade(&make_installed("0.1.0", None, true), &make_pkg("0.2.0", Some("serverbox-2026"))));
-        // Signed never downgrades to unsigned or switches keys.
-        assert!(!should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-2026"), true), &make_pkg("0.2.0", None)));
+        assert!(should_auto_upgrade(&make_installed("0.1.0", None, true), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));
+        // Signed never downgrades to unsigned or switches to untrusted keys.
+        assert!(!should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-plugin-mldsa87-2026"), true), &make_pkg("0.2.0", None)));
+        assert!(!should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-plugin-mldsa87-2026"), true), &make_pkg("0.2.0", Some("other-key"))));
+        assert!(!should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-plugin-mldsa87-2026"), true), &make_pkg("0.2.0", Some("serverbox-2026"))));
+        // Retired Ed25519 installs rotate one-way onto the active PQC key (including same version).
+        assert!(should_auto_upgrade(&make_installed("0.2.0", Some("serverbox-2026"), true), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));
+        assert!(should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-2026"), true), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));
         assert!(!should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-2026"), true), &make_pkg("0.2.0", Some("other-key"))));
         // Signed upgrades to newer same-key signed only; unsigned upgrades to
         // same-version signed when bytes differ (one-way trust upgrade).
-        assert!(should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-2026"), true), &make_pkg("0.2.0", Some("serverbox-2026"))));
-        assert!(!should_auto_upgrade(&make_installed("0.2.0", Some("serverbox-2026"), true), &make_pkg("0.2.0", Some("serverbox-2026"))));
-        assert!(should_auto_upgrade(&make_installed("0.2.0", None, true), &make_pkg("0.2.0", Some("serverbox-2026"))));
+        assert!(should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-plugin-mldsa87-2026"), true), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));
+        assert!(!should_auto_upgrade(&make_installed("0.2.0", Some("serverbox-plugin-mldsa87-2026"), true), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));
+        assert!(should_auto_upgrade(&make_installed("0.2.0", None, true), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));
         assert!(!should_auto_upgrade(&make_installed("0.2.0", None, true), &make_pkg("0.2.0", None)));
-        let mut same_sha = make_pkg("0.2.0", Some("serverbox-2026"));
+        let mut same_sha = make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"));
         same_sha.sha256 = "a".repeat(64);
         assert!(!should_auto_upgrade(&make_installed("0.2.0", None, true), &same_sha));
     }
@@ -1702,14 +1716,14 @@ mod tests {
         let catalog = DeskCatalog::for_test(
             BTreeMap::from([(
                 "serverbox.cleanup".into(),
-                make("serverbox.cleanup", "1.1.0", Source::Bundled, Some("serverbox-2026"), None),
+                make("serverbox.cleanup", "1.1.0", Source::Bundled, Some("serverbox-plugin-mldsa87-2026"), None),
             )]),
             BTreeMap::from([(
                 "serverbox.cleanup".into(),
-                make("serverbox.cleanup", "2.0.0", Source::Store, Some("serverbox-2026"), Some(extra_url)),
+                make("serverbox.cleanup", "2.0.0", Source::Store, Some("serverbox-plugin-mldsa87-2026"), Some(extra_url)),
             )]),
         );
-        let picked = select_first_party_offer(&catalog, "serverbox.cleanup", Some("serverbox-2026"), &extra_sources).unwrap();
+        let picked = select_first_party_offer(&catalog, "serverbox.cleanup", Some("serverbox-plugin-mldsa87-2026"), &extra_sources).unwrap();
         assert_eq!(picked.source, Source::Bundled);
         assert_eq!(picked.package.manifest.version, "1.1.0");
 
@@ -1718,10 +1732,10 @@ mod tests {
             BTreeMap::new(),
             BTreeMap::from([(
                 "serverbox.cleanup".into(),
-                make("serverbox.cleanup", "2.0.0", Source::Store, Some("serverbox-2026"), Some(extra_url)),
+                make("serverbox.cleanup", "2.0.0", Source::Store, Some("serverbox-plugin-mldsa87-2026"), Some(extra_url)),
             )]),
         );
-        assert!(select_first_party_offer(&no_bundled, "serverbox.cleanup", Some("serverbox-2026"), &extra_sources).is_none());
+        assert!(select_first_party_offer(&no_bundled, "serverbox.cleanup", Some("serverbox-plugin-mldsa87-2026"), &extra_sources).is_none());
 
         // Incompatible unsigned bundled copy is rejected when installed copy is signed.
         let unsigned_bundled = DeskCatalog::for_test(
@@ -1731,23 +1745,23 @@ mod tests {
             )]),
             BTreeMap::from([(
                 "serverbox.cleanup".into(),
-                make("serverbox.cleanup", "2.0.0", Source::Store, Some("serverbox-2026"), Some(extra_url)),
+                make("serverbox.cleanup", "2.0.0", Source::Store, Some("serverbox-plugin-mldsa87-2026"), Some(extra_url)),
             )]),
         );
-        assert!(select_first_party_offer(&unsigned_bundled, "serverbox.cleanup", Some("serverbox-2026"), &extra_sources).is_none());
+        assert!(select_first_party_offer(&unsigned_bundled, "serverbox.cleanup", Some("serverbox-plugin-mldsa87-2026"), &extra_sources).is_none());
 
         // Official-repo store offer is kept as-is.
         let official_catalog = DeskCatalog::for_test(
             BTreeMap::from([(
                 "serverbox.cleanup".into(),
-                make("serverbox.cleanup", "1.1.0", Source::Bundled, Some("serverbox-2026"), None),
+                make("serverbox.cleanup", "1.1.0", Source::Bundled, Some("serverbox-plugin-mldsa87-2026"), None),
             )]),
             BTreeMap::from([(
                 "serverbox.cleanup".into(),
-                make("serverbox.cleanup", "2.0.0", Source::Store, Some("serverbox-2026"), Some(official_url)),
+                make("serverbox.cleanup", "2.0.0", Source::Store, Some("serverbox-plugin-mldsa87-2026"), Some(official_url)),
             )]),
         );
-        let picked = select_first_party_offer(&official_catalog, "serverbox.cleanup", Some("serverbox-2026"), &extra_sources).unwrap();
+        let picked = select_first_party_offer(&official_catalog, "serverbox.cleanup", Some("serverbox-plugin-mldsa87-2026"), &extra_sources).unwrap();
         assert_eq!(picked.source, Source::Store);
         assert_eq!(picked.repo.as_deref(), Some(official_url));
     }

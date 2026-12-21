@@ -601,10 +601,11 @@ fn is_first_party_bundled(o: &Offered) -> bool {
     o.source == Source::Bundled && o.package.signed_by.is_some()
 }
 
-/// Whether a package signed by [signer] may replace an installed copy signed
-/// by [installed_signer]: a signed copy only by the same key.
+/// Whether a package with [signer] may replace one installed with
+/// [installed_signer]: same signer, one-way `unsigned -> signed`, or one-way
+/// rotation from a retired first-party key to an active first-party key.
 pub fn replaces(installed_signer: Option<&str>, signer: Option<&str>) -> bool {
-    installed_signer.is_none_or(|key| signer == Some(key))
+    crate::apps::sign::replaces(installed_signer, signer)
 }
 
 /// The store's package, unless the shipped one is a newer version or an
@@ -754,9 +755,9 @@ mod tests {
             package.signed_by = signed_by;
             Arc::new(Offered { bytes: bytes.to_vec(), package, source, repo: None })
         };
-        let bundled = make("0.1.0", Source::Bundled, Some("serverbox-2026"));
+        let bundled = make("0.1.0", Source::Bundled, Some("serverbox-plugin-mldsa87-2026"));
         let unsigned_store = make("9.9.9", Source::Store, None);
-        let signed_store = make("0.2.0", Source::Store, Some("serverbox-2026"));
+        let signed_store = make("0.2.0", Source::Store, Some("serverbox-plugin-mldsa87-2026"));
 
         assert_eq!(newer(Some(&unsigned_store), Some(&bundled)).unwrap().source, Source::Bundled);
         assert_eq!(newer(Some(&signed_store), Some(&bundled)).unwrap().source, Source::Store);
@@ -783,19 +784,23 @@ mod tests {
         let id = "serverbox.cleanup";
 
         // A newer unsigned bundled package wins unless a signed copy is installed.
-        let c = catalog(make("1.0.0", Source::Store, Some("serverbox-2026")), make("2.0.0", Source::Bundled, None));
+        let c = catalog(make("1.0.0", Source::Store, Some("serverbox-plugin-mldsa87-2026")), make("2.0.0", Source::Bundled, None));
         assert_eq!(c.get(id).unwrap().source, Source::Bundled);
         assert_eq!(pick(&c, None), (Source::Bundled, "2.0.0".into()));
+        assert_eq!(pick(&c, Some("serverbox-plugin-mldsa87-2026")), (Source::Store, "1.0.0".into()));
+        // Retired Ed25519 installs rotate one-way onto the active PQC signer.
         assert_eq!(pick(&c, Some("serverbox-2026")), (Source::Store, "1.0.0".into()));
         // Nothing the installed key accepts: the newest, refused on install.
         assert_eq!(pick(&c, Some("other-key")), (Source::Bundled, "2.0.0".into()));
 
         // A newer signed store package wins either way.
-        let c = catalog(make("3.0.0", Source::Store, Some("serverbox-2026")), make("2.0.0", Source::Bundled, None));
+        let c = catalog(make("3.0.0", Source::Store, Some("serverbox-plugin-mldsa87-2026")), make("2.0.0", Source::Bundled, None));
         assert_eq!(pick(&c, None), (Source::Store, "3.0.0".into()));
+        assert_eq!(pick(&c, Some("serverbox-plugin-mldsa87-2026")), (Source::Store, "3.0.0".into()));
         assert_eq!(pick(&c, Some("serverbox-2026")), (Source::Store, "3.0.0".into()));
 
         assert!(replaces(None, None) && replaces(None, Some("k")) && replaces(Some("k"), Some("k")));
+        assert!(replaces(Some("serverbox-2026"), Some("serverbox-plugin-mldsa87-2026")));
         assert!(!replaces(Some("k"), None) && !replaces(Some("k"), Some("j")));
     }
 
@@ -812,7 +817,7 @@ mod tests {
                     "url": null,
                     "downloadUrl": "serverbox.gpu-0.2.0.fsba",
                     "sha256": sha,
-                    "signedBy": "serverbox-2026",
+                    "signedBy": "serverbox-plugin-mldsa87-2026",
                 },
                 {
                     "id": "../bad",
@@ -843,7 +848,7 @@ mod tests {
         assert_eq!(entries[0].version, "0.2.0");
         assert_eq!(entries[0].download_url, "https://serverbox.lollipopkit.com/plugins/serverbox.gpu-0.2.0.fsba");
         assert_eq!(entries[0].sha256.as_deref(), Some(sha.as_str()));
-        assert_eq!(entries[0].signed_by.as_deref(), Some("serverbox-2026"));
+        assert_eq!(entries[0].signed_by.as_deref(), Some("serverbox-plugin-mldsa87-2026"));
 
         // Explicitly empty array is accepted, whereas a non-empty array with
         // all invalid entries returns Err so callers fail over to a fallback.
@@ -995,7 +1000,7 @@ mod tests {
         assert_eq!(files, listed, "BUNDLED lists store/desk/");
         for (id, _) in BUNDLED {
             let o = SHIPPED.get(*id).unwrap_or_else(|| panic!("{id} reads"));
-            assert_eq!(o.package.signed_by, Some("serverbox-2026"), "{id} is signed");
+            assert_eq!(o.package.signed_by, Some("serverbox-plugin-mldsa87-2026"), "{id} is signed");
         }
     }
 }

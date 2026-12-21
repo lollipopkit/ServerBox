@@ -420,7 +420,7 @@ pub struct LoadedPackage {
     /// Combined BLAKE3 hex digest of `manifest.json` + `backend.wasm`, used for
     /// dev-directory hot-reload change detection.
     pub content_digest: String,
-    /// Verified first-party Ed25519 key id, if present.
+    /// Verified first-party ML-DSA-87 signing key id, if present.
     pub signer: Option<String>,
     /// Whether the package also ships a static web bundle (`ui/index.html`).
     pub has_web_ui: bool,
@@ -435,8 +435,9 @@ fn combined_digest(manifest_raw: &[u8], wasm_bytes: &[u8]) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
-/// Reads and validates a `.fsba` (gzipped tar) package from raw bytes.
-pub fn load_fsba(bytes: &[u8]) -> Result<LoadedPackage, PackageError> {
+/// Extracts and validates the regular file map from a `.fsba` (gzipped tar)
+/// archive, enforcing archive/entry size caps, path safety, and uniqueness.
+pub fn unpack_fsba_files(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, PackageError> {
     if bytes.len() > MAX_PACKAGE_BYTES {
         return Err(PackageError::TooLarge);
     }
@@ -487,6 +488,12 @@ pub fn load_fsba(bytes: &[u8]) -> Result<LoadedPackage, PackageError> {
     if archive.into_inner().limit() == 0 {
         return Err(PackageError::TooLarge);
     }
+    Ok(files)
+}
+
+/// Reads and validates a `.fsba` (gzipped tar) package from raw bytes.
+pub fn load_fsba(bytes: &[u8]) -> Result<LoadedPackage, PackageError> {
+    let mut files = unpack_fsba_files(bytes)?;
 
     let signer_id = sign::signer(&files).map_err(|_| PackageError::BadSignature)?;
     let manifest_raw = files.get("manifest.json").ok_or(PackageError::MissingFile("manifest.json"))?.clone();

@@ -612,7 +612,7 @@ async fn the_catalog_offers_the_shipped_packages_signed() {
     let r = call(&srv, true, Method::GET, "/api/v1/apps/catalog", None).await;
     assert_eq!(r.status, 200, "{}", r.json);
     let agents = r.json["apps"].as_array().unwrap().iter().find(|a| a["id"] == "serverbox.agent_tools").cloned().expect("AI agents is offered");
-    assert_eq!((agents["signedBy"].as_str(), agents["source"].as_str()), (Some("serverbox-2026"), Some("bundled")));
+    assert_eq!((agents["signedBy"].as_str(), agents["source"].as_str()), (Some("serverbox-plugin-mldsa87-2026"), Some("bundled")));
     assert_eq!(agents["manifest"]["permissions"], json!(["process", "providers"]));
     // Only where it runs: Kernels on Debian and Ubuntu.
     let systems = server_box_monitor::api::machine::systems();
@@ -622,7 +622,7 @@ async fn the_catalog_offers_the_shipped_packages_signed() {
     // Installed from it as an upload is: waiting, then approved.
     let r = call(&srv, true, Method::POST, "/api/v1/apps/catalog/serverbox.agent_tools/install", None).await;
     assert_eq!(r.status, 200, "{}", r.json);
-    assert_eq!((r.json["signed_by"].as_str(), r.json["approved_permissions"].is_null()), (Some("serverbox-2026"), true));
+    assert_eq!((r.json["signed_by"].as_str(), r.json["approved_permissions"].is_null()), (Some("serverbox-plugin-mldsa87-2026"), true));
     let body = json!({ "sha256": r.json["sha256"], "permissions": ["process", "providers"], "current_password": common::PASSWORD }).to_string().into_bytes();
     let r = call(&srv, true, Method::PUT, "/api/v1/apps/serverbox.agent_tools/approval", Some((body, "application/json"))).await;
     assert_eq!(r.status, 200, "{}", r.json);

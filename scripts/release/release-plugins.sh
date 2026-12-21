@@ -2,7 +2,7 @@
 # Local release script for first-party ServerBox Wasm plugins (`.fsba`).
 #
 # Builds deterministically with the pinned Rust toolchain, signs every package
-# with the first-party Ed25519 key (`serverbox-2026`), self-verifies signatures
+# with the first-party ML-DSA-87 key (`serverbox-plugin-mldsa87-2026`), self-verifies signatures
 # against `crates/sbm_app_runtime/src/sign.rs`, and publishes to Cloudflare R2
 # (`s3://<bucket>/plugins/`, served at `serverbox.lollipopkit.com`), uploading
 # immutable `<id>-<version>.fsba` first and mutable `SHA256SUMS` + `index.json`
@@ -11,8 +11,8 @@
 # Credentials (never stored in GitHub Actions secrets; loaded once via 1Password
 # `op run` or pre-populated env vars, and unexported immediately so `cargo` /
 # `rustup` never inherit them):
-#   - Ed25519 signing key: `op://$OP_VAULT/$OP_SIGNING_ITEM/password`
-#     (default: `op://Dev/sbm-app-signing/password`, same as build-desk-app.sh)
+#   - ML-DSA-87 signing key: `op://$OP_VAULT/$OP_SIGNING_ITEM/password`
+#     (default: `op://Dev/serverbox-plugin-signing/password`)
 #   - Cloudflare R2 (API Credential item in vault $OP_VAULT, default `serverbox-r2`):
 #       username   -> R2 Access Key ID
 #       credential -> R2 Secret Access Key
@@ -40,7 +40,7 @@ DRY_RUN=0
 OVERWRITE=0
 SIGN=1
 OP_VAULT="${OP_VAULT:-Dev}"
-OP_SIGNING_ITEM="${OP_SIGNING_ITEM:-sbm-app-signing}"
+OP_SIGNING_ITEM="${OP_SIGNING_ITEM:-serverbox-plugin-signing}"
 R2_OP_ITEM="${R2_OP_ITEM:-serverbox-r2}"
 
 usage() {

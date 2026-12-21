@@ -77,7 +77,7 @@ blake3 = "1"
 # every size bounded while it is read.
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
-# Launch tickets (HMAC), sealed credentials (AES-256-GCM), and app signatures (Ed25519).
+# Launch tickets (HMAC), sealed credentials (AES-256-GCM), and app signatures (ML-DSA-87).
 aws-lc-rs = { version = "1", features = ["prebuilt-nasm"] }
 # Desk app backends as components (`apps::runtime`): Cranelift, async with
 # epoch interruption, so a call yields and a loop is cut off.

@@ -48,7 +48,7 @@ WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_HANDSHAKE_BYTES = 16 * 1024
 MAX_WS_MESSAGE_BYTES = 1024 * 1024
 MAX_STORE_PACKAGE_BYTES = 8 * 1024 * 1024
-DEFAULT_SIGNING_KEY_ID = "serverbox-2026"
+DEFAULT_SIGNING_KEY_ID = "serverbox-plugin-mldsa87-2026"
 # Pinned to the linux/amd64 manifest of Debian glibc `rust:1-slim` (rustc 1.100.1;
 # multi-arch index digest: sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819).
 # Host rustc architecture and libc affect emitted `wasm32-wasip2` bytes (arm64 vs
@@ -400,16 +400,43 @@ def _normalize_tarinfo(ti: tarfile.TarInfo) -> tarfile.TarInfo:
 
 
 PLUGIN_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,23}\.[a-z][a-z0-9_]{0,23}$")
-ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
+MLDSA87_SPKI_PREFIX = bytes.fromhex(
+    "30820a32300b060960864801650304031303820a2100"
+)
+MLDSA87_RAW_PUBKEY_LEN = 2592
+MLDSA87_SIG_LEN = 4627
+_OPENSSL_MLDSA87_RE = re.compile(r"(?:\bML-DSA-87\b|\bMLDSA87\b|2\.16\.840\.1\.101\.3\.4\.3\.19)")
+_OPENSSL_MLDSA87_CACHE: bool | None = None
+_RUST_VERIFIER_BIN_CACHE: dict[tuple[str | None, bool], str] = {}
+
+
+def _openssl_supports_mldsa87() -> bool:
+    global _OPENSSL_MLDSA87_CACHE
+    if _OPENSSL_MLDSA87_CACHE is not None:
+        return _OPENSSL_MLDSA87_CACHE
+    try:
+        res = subprocess.run(
+            ["openssl", "list", "-signature-algorithms"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        _OPENSSL_MLDSA87_CACHE = (
+            res.returncode == 0 and bool(_OPENSSL_MLDSA87_RE.search(res.stdout))
+        )
+    except FileNotFoundError:
+        _OPENSSL_MLDSA87_CACHE = False
+    return _OPENSSL_MLDSA87_CACHE
 
 
 def _load_signing_key_der() -> bytes:
     raw = os.environ.get("SBM_APP_SIGNING_KEY", "").strip()
     if not raw:
         vault = os.environ.get("OP_VAULT", "Dev")
+        item = os.environ.get("OP_SIGNING_ITEM", "serverbox-plugin-signing")
         try:
             res = subprocess.run(
-                ["op", "read", "--no-newline", f"op://{vault}/sbm-app-signing/password"],
+                ["op", "read", "--no-newline", f"op://{vault}/{item}/password"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -429,7 +456,7 @@ def _load_signing_key_der() -> bytes:
         key_der = base64.b64decode(raw, validate=True)
     except Exception as exc:
         raise RuntimeError(f"invalid base64 in signing key: {exc}") from exc
-    if not (0 < len(key_der) <= 4096):
+    if not (0 < len(key_der) <= 8192):
         raise RuntimeError(f"unexpected signing key DER size: {len(key_der)} bytes")
     return key_der
 
@@ -455,27 +482,30 @@ def _first_party_public_key_der(key_id: str) -> bytes | None:
     if not sign_rs.is_file():
         return None
     src = sign_rs.read_text(encoding="utf-8")
-    m = re.search(rf'\("{re.escape(key_id)}"\s*,\s*"([^"]+)"\)', src)
+    m = re.search(rf'\(\s*"{re.escape(key_id)}"\s*,\s*"([^"]+)"\s*,?\s*\)', src, re.S)
     if not m:
         return None
     raw_pub = base64.b64decode(m.group(1), validate=True)
-    if len(raw_pub) != 32:
-        raise RuntimeError(f"invalid Ed25519 public key length for {key_id} in sign.rs")
-    return ED25519_SPKI_PREFIX + raw_pub
+    if len(raw_pub) != MLDSA87_RAW_PUBKEY_LEN:
+        raise RuntimeError(
+            f"invalid ML-DSA-87 public key length ({len(raw_pub)}) for {key_id} in sign.rs"
+        )
+    return MLDSA87_SPKI_PREFIX + raw_pub
 
 
 def _verify_signature_with_pubkey(digest: bytes, sig: bytes, pub_spki_der: bytes) -> None:
-    with (
-        tempfile.NamedTemporaryFile() as pub_tmp,
-        tempfile.NamedTemporaryFile() as sig_tmp,
-        tempfile.NamedTemporaryFile() as dig_tmp,
-    ):
-        pub_tmp.write(pub_spki_der)
-        pub_tmp.flush()
-        sig_tmp.write(sig)
-        sig_tmp.flush()
-        dig_tmp.write(digest)
-        dig_tmp.flush()
+    if len(sig) != MLDSA87_SIG_LEN:
+        raise RuntimeError(
+            f"expected {MLDSA87_SIG_LEN}-byte ML-DSA-87 signature, got {len(sig)} bytes"
+        )
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        pub_path = tmp / "pub.der"
+        sig_path = tmp / "sig.bin"
+        dig_path = tmp / "digest.bin"
+        pub_path.write_bytes(pub_spki_der)
+        sig_path.write_bytes(sig)
+        dig_path.write_bytes(digest)
         res = subprocess.run(
             [
                 "openssl",
@@ -486,20 +516,92 @@ def _verify_signature_with_pubkey(digest: bytes, sig: bytes, pub_spki_der: bytes
                 "-keyform",
                 "DER",
                 "-inkey",
-                pub_tmp.name,
+                str(pub_path),
                 "-sigfile",
-                sig_tmp.name,
+                str(sig_path),
                 "-in",
-                dig_tmp.name,
+                str(dig_path),
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
         if res.returncode != 0:
             raise RuntimeError(
-                "Ed25519 signature verification against crates/sbm_app_runtime/src/sign.rs "
+                "ML-DSA-87 signature verification against crates/sbm_app_runtime/src/sign.rs "
                 f"public key failed: {res.stderr.decode('utf-8', errors='replace').strip()}"
             )
+
+
+def _ensure_rust_verifier_bin(*, toolchain: str | None, offline: bool) -> str:
+    cache_key = (toolchain, offline)
+    cached = _RUST_VERIFIER_BIN_CACHE.get(cache_key)
+    if cached and Path(cached).is_file():
+        return cached
+    repo_root = Path(__file__).resolve().parent.parent
+    manifest = repo_root / "crates" / "sbm_app_runtime" / "Cargo.toml"
+    env = os.environ.copy()
+    env.pop("SBM_APP_SIGNING_KEY", None)
+    cmd = (["rustup", "run", toolchain, "cargo"] if toolchain else ["cargo"]) + [
+        "build",
+        "--locked",
+        "--manifest-path",
+        str(manifest),
+        "--bin",
+        "verify_fsba",
+        "--message-format=json",
+    ]
+    if offline:
+        cmd.append("--offline")
+    res = subprocess.run(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    if res.returncode != 0:
+        detail = res.stderr.strip() or f"exit {res.returncode}"
+        raise RuntimeError(f"failed to build verify_fsba fallback verifier: {detail}")
+    exe_path: str | None = None
+    for line in res.stdout.splitlines():
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (
+            msg.get("reason") == "compiler-artifact"
+            and msg.get("target", {}).get("name") == "verify_fsba"
+            and msg.get("executable")
+        ):
+            exe_path = msg["executable"]
+    if not exe_path:
+        raise RuntimeError("cargo build did not report verify_fsba executable path")
+    _RUST_VERIFIER_BIN_CACHE[cache_key] = exe_path
+    return exe_path
+
+
+def _verify_fsba_with_rust_verifier(
+    data: bytes,
+    plugin_id: str,
+    *,
+    toolchain: str | None = None,
+    offline: bool = False,
+) -> None:
+    exe_path = _ensure_rust_verifier_bin(toolchain=toolchain, offline=offline)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        pkg_path = Path(tmpdir) / f"{plugin_id}.fsba"
+        pkg_path.write_bytes(data)
+        res = subprocess.run(
+            [exe_path, str(pkg_path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    if res.returncode != 0:
+        detail = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
+        raise RuntimeError(
+            f"ML-DSA-87 signature verification via sbm_app_runtime failed for {plugin_id}: {detail}"
+        )
 
 
 def _canonical_listing_digest(files: dict[str, bytes]) -> bytes:
@@ -518,14 +620,18 @@ def _sign_digest(
     *,
     verify_repo_key: bool = True,
 ) -> bytes:
+    if not _openssl_supports_mldsa87():
+        raise RuntimeError(
+            "OpenSSL >= 3.5 with FIPS 204 ML-DSA-87 support is required for signing"
+        )
     r_fd, w_fd = os.pipe()
     try:
         _write_all(w_fd, key_der)
         os.close(w_fd)
         w_fd = -1
-        with tempfile.NamedTemporaryFile() as tmp:
-            tmp.write(digest)
-            tmp.flush()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dig_path = Path(tmpdir) / "digest.bin"
+            dig_path.write_bytes(digest)
             try:
                 res = subprocess.run(
                     [
@@ -538,7 +644,7 @@ def _sign_digest(
                         "-inkey",
                         f"/dev/fd/{r_fd}",
                         "-in",
-                        tmp.name,
+                        str(dig_path),
                     ],
                     pass_fds=(r_fd,),
                     stdout=subprocess.PIPE,
@@ -548,15 +654,17 @@ def _sign_digest(
                 raise RuntimeError("`openssl` binary not found in PATH") from exc
             if res.returncode != 0:
                 raise RuntimeError(
-                    f"openssl ed25519 sign failed: {res.stderr.decode('utf-8', errors='replace').strip()}"
+                    f"openssl ML-DSA-87 sign failed: {res.stderr.decode('utf-8', errors='replace').strip()}"
                 )
             sig = res.stdout
     finally:
         if w_fd != -1:
             os.close(w_fd)
         os.close(r_fd)
-    if len(sig) != 64:
-        raise RuntimeError(f"expected 64-byte Ed25519 signature, got {len(sig)} bytes")
+    if len(sig) != MLDSA87_SIG_LEN:
+        raise RuntimeError(
+            f"expected {MLDSA87_SIG_LEN}-byte ML-DSA-87 signature, got {len(sig)} bytes"
+        )
     if verify_repo_key:
         pub_spki = _first_party_public_key_der(key_id)
         if pub_spki is None:
@@ -583,7 +691,14 @@ def _sign_package_files(
     )
 
 
-def _verify_fsba_bytes_signature(data: bytes, plugin_id: str, *, is_desk: bool = False) -> None:
+def _verify_fsba_bytes_signature(
+    data: bytes,
+    plugin_id: str,
+    *,
+    is_desk: bool = False,
+    toolchain: str | None = None,
+    offline: bool = False,
+) -> None:
     files: dict[str, bytes] = {}
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
         for member in tf.getmembers():
@@ -607,7 +722,12 @@ def _verify_fsba_bytes_signature(data: bytes, plugin_id: str, *, is_desk: bool =
     if pub_spki is None:
         raise RuntimeError(f"{plugin_id}: unknown signing key id {key_id!r}")
     try:
-        _verify_signature_with_pubkey(_canonical_listing_digest(files), sig, pub_spki)
+        if _openssl_supports_mldsa87():
+            _verify_signature_with_pubkey(_canonical_listing_digest(files), sig, pub_spki)
+        else:
+            _verify_fsba_with_rust_verifier(
+                data, plugin_id, toolchain=toolchain, offline=offline
+            )
     except RuntimeError as exc:
         lockfiles = "monitor/frontend/package-lock.json or Cargo.lock" if is_desk else "Cargo.lock"
         cmd = "build-desk" if is_desk else "build-bundled"
@@ -1244,7 +1364,7 @@ def main() -> int:
     p_pack.add_argument("dir", type=Path)
     p_pack.add_argument("-o", "--output", type=Path, required=True)
     p_pack.add_argument("--build", action="store_true", help="Run cargo build first")
-    p_pack.add_argument("--sign", action="store_true", help="Sign with first-party Ed25519 key")
+    p_pack.add_argument("--sign", action="store_true", help="Sign with first-party ML-DSA-87 key")
     p_pack.add_argument("--key-id", default=DEFAULT_SIGNING_KEY_ID, help="Signing key id")
 
     repo_root = Path(__file__).resolve().parent.parent
@@ -1284,7 +1404,7 @@ def main() -> int:
         sp.add_argument(
             "--sign",
             action="store_true",
-            help="Sign packages with first-party Ed25519 key (SBM_APP_SIGNING_KEY or 1Password)",
+            help="Sign packages with first-party ML-DSA-87 key (SBM_APP_SIGNING_KEY or 1Password)",
         )
         sp.add_argument(
             "--key-id",
@@ -1766,7 +1886,13 @@ jobs:
                             f"{plugin_id}: missing committed {rel_parent}/{child.name}/SIGNATURE"
                         )
                     if "SIGNATURE" in pkg_files:
-                        _verify_fsba_bytes_signature(data, plugin_id, is_desk=is_desk)
+                        _verify_fsba_bytes_signature(
+                            data,
+                            plugin_id,
+                            is_desk=is_desk,
+                            toolchain=args.toolchain,
+                            offline=args.offline or os.environ.get("CARGO_NET_OFFLINE", "").lower() == "true",
+                        )
             finally:
                 wasm_tmp.unlink(missing_ok=True)
             if len(data) > MAX_STORE_PACKAGE_BYTES:

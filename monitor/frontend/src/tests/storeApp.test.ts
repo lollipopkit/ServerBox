@@ -82,7 +82,7 @@ const kernelManifest = {
   tone: 'ink',
   permissions: ['root'],
 }
-const offered: OfferedApp = { id: 'serverbox.kernel', version: '1.1.0', sha256: 'a'.repeat(64), size: 2048, manifest: kernelManifest, signedBy: 'serverbox-2026', source: 'bundled', repo: null }
+const offered: OfferedApp = { id: 'serverbox.kernel', version: '1.1.0', sha256: 'a'.repeat(64), size: 2048, manifest: kernelManifest, signedBy: 'serverbox-plugin-mldsa87-2026', source: 'bundled', repo: null }
 const installedKernel: InstalledApp = {
   id: 'serverbox.kernel',
   version: '1.1.0',
@@ -91,7 +91,7 @@ const installedKernel: InstalledApp = {
   approved_permissions: ['root'],
   installed_at: '2026-10-18T00:00:00Z',
   approved_at: '2026-10-18T00:00:00Z',
-  signed_by: 'serverbox-2026',
+  signed_by: 'serverbox-plugin-mldsa87-2026',
 }
 
 describe('the App Store', () => {

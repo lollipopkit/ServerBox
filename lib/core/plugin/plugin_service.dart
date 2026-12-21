@@ -698,15 +698,19 @@ final class PluginService {
       if (cur == null && await _ffi.hasLiveOrUnresolvedDev(def.id)) {
         continue;
       }
-      // Allow signed installs and same-version unsigned installs through the
-      // pre-check so we can inspect the bundled archive's signer once loaded.
-      final couldUpgradeUnsigned =
+      // Allow signed installs, same-version unsigned installs, and retired
+      // first-party installs through the pre-check so we can inspect the
+      // bundled archive's signer once loaded.
+      final couldUpgradeTrust =
           cur != null &&
-          !cur.isDev &&
-          cur.signer == null &&
-          cur.version == def.version &&
-          !dismissed.contains(def.id);
-      if (!couldUpgradeUnsigned &&
+          BundledPluginTracker.canUpgradeTrustAtSameVersion(
+            def: def,
+            dismissed: dismissed,
+            installedVersion: cur.version,
+            installedIsDev: cur.isDev,
+            installedSigner: cur.signer,
+          );
+      if (!couldUpgradeTrust &&
           !BundledPluginTracker.shouldSeed(
             def: def,
             dismissed: dismissed,

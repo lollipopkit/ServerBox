@@ -502,7 +502,7 @@ void main() {
         os: const [],
         approvedPermissions: const ['status'],
         pendingPermissions: const [],
-        signer: 'serverbox-2026',
+        signer: 'serverbox-plugin-mldsa87-2026',
         wasmDigest: '0' * 64,
         generation: BigInt.one,
         enabled: true,
@@ -527,7 +527,7 @@ void main() {
                   'title': 'GPU',
                   'url': 'https://cdn.example/gpu.fsba',
                   'sha256': 'a' * 64,
-                  'signedBy': 'serverbox-2026',
+                  'signedBy': 'serverbox-plugin-mldsa87-2026',
                 },
               ],
             }),
@@ -3152,13 +3152,13 @@ void main() {
           id: 'serverbox.firewall',
           version: '0.2.1',
           permissions: const ['process'],
-          signer: 'serverbox-2026',
+          signer: 'serverbox-plugin-mldsa87-2026',
           isBuiltIn: true,
           readOnly: true,
         ),
       );
       await tester.pumpAndSettle();
-      final signedFinder = find.text('serverbox-2026');
+      final signedFinder = find.text('serverbox-plugin-mldsa87-2026');
       expect(signedFinder, findsOneWidget);
       expect(tester.widget<Text>(signedFinder).style?.color, okColor);
       expect(find.text(AppLocalizationsEn().pluginBuiltIn), findsNothing);

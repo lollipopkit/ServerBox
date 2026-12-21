@@ -749,6 +749,7 @@ impl PluginManager {
                 && meta.schema_version == CACHED_META_SCHEMA_VERSION
                 && meta.runtime_abi == CACHED_META_RUNTIME_ABI
                 && meta.manifest.id() == rec.id
+                && !rec.signer.as_deref().is_some_and(crate::sign::is_retired_first_party_key)
                 && meta.manifest.validate(rec.signer.as_deref()).is_ok()
                 && let (Some(expected_len), Some(expected_mtime)) = (meta.file_len, meta.file_mtime_ns)
                 && file_fingerprint(file) == Some((expected_len, expected_mtime))
@@ -1091,9 +1092,7 @@ impl PluginManager {
             .get(id)
             .and_then(|p| p.signer.as_deref())
             .or_else(|| st.unresolved.get(id).and_then(|u| u.record.signer.as_deref()));
-        if let Some(prev) = prev_signer
-            && new_signer.as_deref() != Some(prev)
-        {
+        if !crate::sign::replaces(prev_signer, new_signer.as_deref()) {
             return Err(ManagerError::PublisherChanged);
         }
         Ok(())
@@ -2819,5 +2818,48 @@ mod archive_safety_tests {
         );
         assert_eq!(dropped, vec!["status"]);
         assert_eq!(CACHED_META_SCHEMA_VERSION, 2);
+    }
+
+    #[test]
+    fn check_publisher_replacement_handles_retired_first_party_rotation() {
+        let mut st = RegistryState::new();
+        let active = "serverbox-plugin-mldsa87-2026".to_string();
+        let retired = "serverbox-2026".to_string();
+        let record = RegistryRecord {
+            id: "serverbox.gpu".to_string(),
+            source: PluginSource::Installed {
+                file: PathBuf::from("/tmp/nonexistent.fsba"),
+            },
+            enabled: true,
+            approved_permissions: vec!["status".to_string()],
+            signer: Some(retired.clone()),
+            cached_meta: None,
+        };
+        st.unresolved.insert(
+            "serverbox.gpu".to_string(),
+            UnresolvedRecord {
+                record,
+                signer_verified: true,
+            },
+        );
+        // Unresolved retired-signer record rotates one-way onto active PQC key.
+        assert!(PluginManager::check_publisher_replacement(&st, "serverbox.gpu", &Some(active.clone())).is_ok());
+        // Cannot downgrade to unsigned or untrusted key.
+        assert!(matches!(
+            PluginManager::check_publisher_replacement(&st, "serverbox.gpu", &None),
+            Err(ManagerError::PublisherChanged)
+        ));
+        assert!(matches!(
+            PluginManager::check_publisher_replacement(&st, "serverbox.gpu", &Some("other-key".to_string())),
+            Err(ManagerError::PublisherChanged)
+        ));
+
+        // Active-key record preserves same-key updates and rejects reverse rotation.
+        st.unresolved.get_mut("serverbox.gpu").unwrap().record.signer = Some(active.clone());
+        assert!(PluginManager::check_publisher_replacement(&st, "serverbox.gpu", &Some(active)).is_ok());
+        assert!(matches!(
+            PluginManager::check_publisher_replacement(&st, "serverbox.gpu", &Some(retired)),
+            Err(ManagerError::PublisherChanged)
+        ));
     }
 }
