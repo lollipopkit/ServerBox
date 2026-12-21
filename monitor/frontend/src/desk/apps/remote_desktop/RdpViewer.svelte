@@ -3,6 +3,7 @@
   import { errorText } from '../../../lib/errorText'
   import { onMount } from 'svelte'
   import type { UserInteraction } from '@devolutions/iron-remote-desktop'
+  import type { credentialsCallback as CredentialsCallbackFactory } from '@devolutions/iron-remote-desktop-rdp'
   import { LL } from '../../../i18n/i18n-svelte'
   import { rdpFailureSentence, rdpFailureText } from '../../../lib/rdpFailure'
   import type { RdpEndpoint } from '../../../lib/desktop.svelte'
@@ -26,8 +27,9 @@
     /// The route the session is on: the address the agent dials, and the fields
     /// the client signs in with.
     target: Desktop
-    /// The password typed for this session, empty when none was given. It goes
-    /// nowhere but to the server: the route stores none and the agent keeps none.
+    /// The password typed for this session. IronRDP requires a non-empty
+    /// password for credential-callback logon; it goes nowhere but to the
+    /// server, as the route stores none and the agent keeps none.
     password: string
     /// Called once, when the session ends — by the server, by the link dropping,
     /// or by this viewer being taken off screen. `null` means the panel ended it
@@ -63,7 +65,7 @@
     return errorText(e)
   }
 
-  async function open(ui: UserInteraction) {
+  async function open(ui: UserInteraction, makeCredentials: typeof CredentialsCallbackFactory) {
     // Minted here, not where the route was opened: the ticket is single-use and
     // good for about thirty seconds, and everything above this line — the
     // client's wasm, this element, its canvas — is seconds of work that a slow
@@ -86,17 +88,20 @@
       .withDestination(destinationOf(target))
       .withProxyAddress(endpoint.proxyUrl)
       .withAuthToken(ticket)
-      // RDP signs in, so a route with no user name is stopped by the page
-      // before getting here.
-      .withUsername(target.username ?? '')
-      // An empty password is a real one and is sent as such: the client sends
-      // the credentials it was given, and a server that wants none is entitled
-      // to get none. Omitted only where "none" and "empty" differ.
-      .withPassword(password)
-    // A domain is what a Windows account may need, and an empty one is not a
-    // domain — so it is omitted rather than sent empty, the way the VNC viewer
-    // omits its password.
-    if (target.domain) builder.withServerDomain(target.domain)
+      .withExtension(
+        makeCredentials(() => {
+          if (ended) return Promise.reject(new Error('session ended'))
+          return {
+            // RDP signs in, so a route with no user name is stopped by the page
+            // before getting here.
+            username: target.username ?? '',
+            password,
+            // A domain is what a Windows account may need, and an empty one is not
+            // a domain — so it is omitted rather than sent empty.
+            ...(target.domain ? { domain: target.domain } : {}),
+          }
+        }),
+      )
 
     try {
       const session = await ui.connect(builder.build())
@@ -128,7 +133,7 @@
       // route should download it — the reason noVNC and xterm are loaded where
       // they are used too. Its types are the packages' own, and only the
       // element is declared here.
-      const { Backend, init } = await import('@devolutions/iron-remote-desktop-rdp')
+      const { Backend, credentialsCallback, init } = await import('@devolutions/iron-remote-desktop-rdp')
       // Imported for its side effect: this is the module that registers
       // `<iron-remote-desktop>`, and the element has to be defined before one
       // can be created.
@@ -155,7 +160,7 @@
         if (cancelled) return
         const ready = event as CustomEvent<IronRemoteDesktopReadyDetail>
         interaction = ready.detail.irgUserInteraction
-        void open(interaction)
+        void open(interaction, credentialsCallback)
       })
       // Outside Svelte's knowledge on purpose: the backend module has to be on
       // the element before it is in the document, and the component reads that
