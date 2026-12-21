@@ -195,6 +195,7 @@ abstract interface class PluginFfiAdapter {
     List<String>? reviewedExecAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
+    ffi.PluginExpectedInstall? expectedState,
   });
   Future<ffi.PluginInfo> mountDevDir(
     String dir,
@@ -293,6 +294,7 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     List<String>? reviewedExecAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
+    ffi.PluginExpectedInstall? expectedState,
   }) => ffi.pluginInstallFsba(
     bytes: bytes,
     locale: locale,
@@ -301,6 +303,7 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     reviewedExecAllow: reviewedExecAllow,
     preApprovedPermissions: preApprovedPermissions,
     initialEnabled: initialEnabled,
+    expectedState: expectedState,
   );
 
   @override
@@ -637,6 +640,7 @@ final class PluginService {
     List<String>? reviewedExecAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
+    ffi.PluginExpectedInstall? expectedState,
   }) async {
     final info = await _ffi.installFsba(
       bytes,
@@ -646,6 +650,7 @@ final class PluginService {
       reviewedExecAllow: reviewedExecAllow,
       preApprovedPermissions: preApprovedPermissions,
       initialEnabled: initialEnabled,
+      expectedState: expectedState,
     );
     await _bundledTracker?.clearDismissed(info.id);
     if (_bundledDefs.any((d) => d.id == info.id)) {

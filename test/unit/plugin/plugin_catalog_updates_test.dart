@@ -91,6 +91,8 @@ final class _StubFfiAdapter implements PluginFfiAdapter {
   final Map<String, ffi.PluginPreview> previews;
   final List<String> installedIds = [];
   final List<bool> approvePermissionsArgs = [];
+  final List<ffi.PluginExpectedInstall?> expectedStateArgs = [];
+  final Set<String> supersedeIds;
   List<ffi.PluginInfo> livePlugins;
   void Function()? onAfterInspect;
   void Function()? onAfterList;
@@ -98,6 +100,7 @@ final class _StubFfiAdapter implements PluginFfiAdapter {
   _StubFfiAdapter(
     this.previews, {
     this.livePlugins = const [],
+    this.supersedeIds = const {},
     this.onAfterInspect,
     this.onAfterList,
   });
@@ -126,11 +129,16 @@ final class _StubFfiAdapter implements PluginFfiAdapter {
     List<String>? reviewedExecAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
+    ffi.PluginExpectedInstall? expectedState,
   }) async {
     final key = utf8.decode(bytes);
     final p = previews[key]!;
+    if (supersedeIds.contains(p.id)) {
+      throw ffi.PluginBridgeError.superseded(id: p.id);
+    }
     installedIds.add(p.id);
     approvePermissionsArgs.add(approvePermissions);
+    expectedStateArgs.add(expectedState);
     final next = _info(
       id: p.id,
       version: p.version,
@@ -408,6 +416,16 @@ void main() {
     await container.read(pluginCatalogProvider.notifier).checkIfDue();
     expect(ffiAdapter.installedIds, ['serverbox.gpu']);
     expect(ffiAdapter.approvePermissionsArgs, [false]);
+    expect(
+      ffiAdapter.expectedStateArgs,
+      [
+        ffi.PluginExpectedInstall(
+          generation: BigInt.one,
+          version: '0.2.0',
+          wasmDigest: '0' * 64,
+        ),
+      ],
+    );
     expect(refreshed, isTrue);
     expect(container.read(pluginCatalogProvider).updateCount, 1);
     expect(
@@ -872,5 +890,150 @@ void main() {
     expect(finalState.customUrls, [restoredUrl]);
     expect(finalState.autoUpdate, isTrue);
     expect(finalState.entries.map((e) => e.id), ['acme.restored']);
+  });
+
+  test('PluginCatalogNotifier skips superseded auto-update and continues remaining entries', () async {
+    await openTestDb();
+    addTearDown(closeTestDb);
+
+    final aBytes = Uint8List.fromList(utf8.encode('sup-a'));
+    final bBytes = Uint8List.fromList(utf8.encode('sup-b'));
+    final aSha = crypto.sha256.convert(aBytes).toString();
+    final bSha = crypto.sha256.convert(bBytes).toString();
+
+    final ffiAdapter = _StubFfiAdapter(
+      const {
+        'sup-a': ffi.PluginPreview(
+          id: 'serverbox.gpu',
+          version: '0.3.0',
+          title: 'GPU',
+          glyph: 'memory',
+          tone: 'teal',
+          permissions: ['status'],
+          execAllow: [],
+          os: ['linux'],
+          signer: 'serverbox-2026',
+          hasWebUi: false,
+        ),
+        'sup-b': ffi.PluginPreview(
+          id: 'serverbox.cron',
+          version: '0.3.0',
+          title: 'Cron',
+          glyph: 'timer',
+          tone: 'teal',
+          permissions: ['status'],
+          execAllow: [],
+          os: ['linux'],
+          signer: 'serverbox-2026',
+          hasWebUi: false,
+        ),
+      },
+      livePlugins: [
+        _info(id: 'serverbox.gpu', version: '0.2.0'),
+        _info(id: 'serverbox.cron', version: '0.2.0'),
+      ],
+      supersedeIds: {'serverbox.gpu'},
+    );
+    final svc = PluginService(
+      dio: Dio()
+        ..httpClientAdapter = _MapHttpAdapter({
+          Urls.pluginCatalog: _jsonBytes({
+            'plugins': [
+              {
+                'id': 'serverbox.gpu',
+                'version': '0.3.0',
+                'url': 'https://cdn.example/sup-a.fsba',
+                'sha256': aSha,
+                'signedBy': 'serverbox-2026',
+              },
+              {
+                'id': 'serverbox.cron',
+                'version': '0.3.0',
+                'url': 'https://cdn.example/sup-b.fsba',
+                'sha256': bSha,
+                'signedBy': 'serverbox-2026',
+              },
+            ],
+          }),
+          'https://cdn.example/sup-a.fsba': aBytes,
+          'https://cdn.example/sup-b.fsba': bBytes,
+        }),
+      ffiAdapter: ffiAdapter,
+    );
+    addTearDown(svc.dispose);
+    var refreshCount = 0;
+    final container = ProviderContainer(
+      overrides: [
+        pluginServiceProvider.overrideWithValue(svc),
+        pluginsProvider.overrideWith(
+          () => _FakePluginsNotifier(
+            () => ffiAdapter.livePlugins,
+            onRefresh: () => refreshCount++,
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(pluginsProvider.future);
+    Stores.setting.pluginAutoUpdate.put(true);
+    await container.read(pluginCatalogProvider.notifier).refresh(force: true);
+    expect(ffiAdapter.installedIds, ['serverbox.cron']);
+    expect(refreshCount, 1);
+
+    // When every auto-update candidate is superseded, pluginsProvider.refresh is skipped.
+    final onlySuperseded = _StubFfiAdapter(
+      const {
+        'sup-a': ffi.PluginPreview(
+          id: 'serverbox.gpu',
+          version: '0.3.0',
+          title: 'GPU',
+          glyph: 'memory',
+          tone: 'teal',
+          permissions: ['status'],
+          execAllow: [],
+          os: ['linux'],
+          signer: 'serverbox-2026',
+          hasWebUi: false,
+        ),
+      },
+      livePlugins: [_info(id: 'serverbox.gpu', version: '0.2.0')],
+      supersedeIds: {'serverbox.gpu'},
+    );
+    final svc2 = PluginService(
+      dio: Dio()
+        ..httpClientAdapter = _MapHttpAdapter({
+          Urls.pluginCatalog: _jsonBytes({
+            'plugins': [
+              {
+                'id': 'serverbox.gpu',
+                'version': '0.3.0',
+                'url': 'https://cdn.example/sup-a.fsba',
+                'sha256': aSha,
+                'signedBy': 'serverbox-2026',
+              },
+            ],
+          }),
+          'https://cdn.example/sup-a.fsba': aBytes,
+        }),
+      ffiAdapter: onlySuperseded,
+    );
+    addTearDown(svc2.dispose);
+    var refreshCount2 = 0;
+    final container2 = ProviderContainer(
+      overrides: [
+        pluginServiceProvider.overrideWithValue(svc2),
+        pluginsProvider.overrideWith(
+          () => _FakePluginsNotifier(
+            () => onlySuperseded.livePlugins,
+            onRefresh: () => refreshCount2++,
+          ),
+        ),
+      ],
+    );
+    addTearDown(container2.dispose);
+    await container2.read(pluginsProvider.future);
+    await container2.read(pluginCatalogProvider.notifier).refresh(force: true);
+    expect(onlySuperseded.installedIds, isEmpty);
+    expect(refreshCount2, 0);
   });
 }

@@ -391,8 +391,15 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
           bytes,
           locale: locale,
           approvePermissions: false,
+          expectedState: ffi.PluginExpectedInstall(
+            generation: latest.generation,
+            version: latest.version,
+            wasmDigest: latest.wasmDigest,
+          ),
         );
         updatedAny = true;
+      } on ffi.PluginBridgeError_Superseded {
+        Loggers.app.info('Skipped superseded auto-update for ${entry.id}');
       } catch (e, s) {
         Loggers.app.warning('Auto-update plugin ${entry.id} failed', e, s);
       }

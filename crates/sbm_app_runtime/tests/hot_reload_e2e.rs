@@ -2016,7 +2016,7 @@ fn install_fsba_with_grants_honors_only_fresh_installs() {
     // and honors `initial_enabled`.
     let grants = vec!["status".to_string(), "root".to_string(), "status".to_string()];
     let snap1 = mgr
-        .install_fsba_with_grants(&fsba, "en", false, None, None, Some(&grants), Some(false))
+        .install_fsba_with_grants(&fsba, "en", false, None, None, Some(&grants), Some(false), None)
         .unwrap();
     assert_eq!(snap1.approved_permissions, vec!["status".to_string()]);
     assert_eq!(snap1.pending_permissions, vec!["process".to_string()]);
@@ -2025,7 +2025,7 @@ fn install_fsba_with_grants_honors_only_fresh_installs() {
     // Existing live record must ignore `pre_approved_permissions` and `initial_enabled`.
     let wider = vec!["status".to_string(), "process".to_string()];
     let snap2 = mgr
-        .install_fsba_with_grants(&fsba, "en", false, None, None, Some(&wider), Some(true))
+        .install_fsba_with_grants(&fsba, "en", false, None, None, Some(&wider), Some(true), None)
         .unwrap();
     assert_eq!(snap2.approved_permissions, vec!["status".to_string()]);
     assert_eq!(snap2.pending_permissions, vec!["process".to_string()]);
@@ -2051,10 +2051,99 @@ fn install_fsba_with_grants_honors_only_fresh_installs() {
     .unwrap();
     let mgr_unresolved = PluginManager::new(root2).unwrap();
     let snap3 = mgr_unresolved
-        .install_fsba_with_grants(&fsba, "en", false, None, None, Some(&wider), Some(true))
+        .install_fsba_with_grants(&fsba, "en", false, None, None, Some(&wider), Some(true), None)
         .unwrap();
     assert!(snap3.approved_permissions.is_empty());
     assert!(!snap3.enabled);
+}
+
+#[test]
+fn install_fsba_with_grants_enforces_expected_state_precondition() {
+    use sbm_app_runtime::manager::ExpectedInstallState;
+    const MINIMAL_COMPONENT_WASM: &[u8] = b"\x00asm\x0d\x00\x01\x00";
+
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = PluginManager::new(dir.path().to_path_buf()).unwrap();
+    let make_pkg = |version: &str| {
+        let manifest = serde_json::to_vec(&json!({
+            "publisher": "lk",
+            "name": "expected_guard",
+            "version": version,
+            "kind": "wasm",
+            "api": 2,
+            "title": "Expected Guard",
+            "glyph": "shield",
+            "tone": "sky",
+            "permissions": ["status"]
+        }))
+        .unwrap();
+        make_fsba(&manifest, MINIMAL_COMPONENT_WASM)
+    };
+    let v1 = make_pkg("1.0.0");
+    let v2 = make_pkg("2.0.0");
+    let v3 = make_pkg("3.0.0");
+
+    let snap1 = mgr
+        .install_fsba_with_grants(&v1, "en", true, None, None, None, None, None)
+        .unwrap();
+    let expected_v1 = ExpectedInstallState {
+        generation: snap1.generation,
+        version: snap1.version.clone(),
+        wasm_digest: snap1.wasm_digest.clone(),
+    };
+
+    // Matching expected state upgrades cleanly.
+    let snap2 = mgr
+        .install_fsba_with_grants(&v2, "en", false, None, None, None, None, Some(&expected_v1))
+        .unwrap();
+    assert_eq!(snap2.version, "2.0.0");
+
+    // Stale generation is refused without changing the installed version.
+    let err = mgr
+        .install_fsba_with_grants(&v1, "en", false, None, None, None, None, Some(&expected_v1))
+        .unwrap_err();
+    assert!(matches!(err, ManagerError::Superseded(id) if id == "lk.expected_guard"));
+    assert_eq!(mgr.get("lk.expected_guard", "en").unwrap().version, "2.0.0");
+
+    // Removed plugin cannot be resurrected when expected_state is provided.
+    mgr.remove("lk.expected_guard").unwrap();
+    let err = mgr
+        .install_fsba_with_grants(&v2, "en", false, None, None, None, None, Some(&expected_v1))
+        .unwrap_err();
+    assert!(matches!(err, ManagerError::Superseded(id) if id == "lk.expected_guard"));
+    assert!(mgr.get("lk.expected_guard", "en").is_none());
+
+    // Reinstalled plugin with reset generation == 1 but newer version is not downgraded.
+    let snap3 = mgr
+        .install_fsba_with_grants(&v3, "en", true, None, None, None, None, None)
+        .unwrap();
+    assert_eq!(snap3.generation, snap1.generation);
+    let err = mgr
+        .install_fsba_with_grants(&v2, "en", false, None, None, None, None, Some(&expected_v1))
+        .unwrap_err();
+    assert!(matches!(err, ManagerError::Superseded(id) if id == "lk.expected_guard"));
+    assert_eq!(mgr.get("lk.expected_guard", "en").unwrap().version, "3.0.0");
+
+    // Same generation and version with a different wasm_digest is also rejected.
+    let expected_wrong_digest = ExpectedInstallState {
+        generation: snap3.generation,
+        version: snap3.version.clone(),
+        wasm_digest: "f".repeat(64),
+    };
+    let err = mgr
+        .install_fsba_with_grants(
+            &v2,
+            "en",
+            false,
+            None,
+            None,
+            None,
+            None,
+            Some(&expected_wrong_digest),
+        )
+        .unwrap_err();
+    assert!(matches!(err, ManagerError::Superseded(id) if id == "lk.expected_guard"));
+    assert_eq!(mgr.get("lk.expected_guard", "en").unwrap().version, "3.0.0");
 }
 
 #[tokio::test]

@@ -11,7 +11,8 @@ use sbm_app_runtime::background::{TaskCadence, TaskSchedule};
 use sbm_app_runtime::engine::shared_engine;
 use sbm_app_runtime::hooks::{HookEvent, HookKind, ServerEvent};
 use sbm_app_runtime::manager::{
-    InvokeFailure, ManagerError, PackagePreview, PluginEvent, PluginManager, PluginSnapshot,
+    ExpectedInstallState, InvokeFailure, ManagerError, PackagePreview, PluginEvent, PluginManager,
+    PluginSnapshot,
 };
 use sbm_app_runtime::metrics::{MetricSample, MetricStore, MetricValue, SeriesPoint};
 use sbm_app_runtime::package::PackageError;
@@ -844,7 +845,27 @@ pub async fn plugin_inspect_dev_dir(dir: String, locale: String) -> Result<Plugi
     Ok(preview.into())
 }
 
+/// Expected live plugin state enforced atomically at commit time so
+/// automatic updates cannot downgrade or reinstall a changed/removed plugin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginExpectedInstall {
+    pub generation: u64,
+    pub version: String,
+    pub wasm_digest: String,
+}
+
+impl From<PluginExpectedInstall> for ExpectedInstallState {
+    fn from(v: PluginExpectedInstall) -> Self {
+        Self {
+            generation: v.generation,
+            version: v.version,
+            wasm_digest: v.wasm_digest,
+        }
+    }
+}
+
 /// Installs or atomically upgrades a `.fsba` plugin package.
+#[allow(clippy::too_many_arguments)]
 pub async fn plugin_install_fsba(
     bytes: Vec<u8>,
     locale: String,
@@ -853,10 +874,12 @@ pub async fn plugin_install_fsba(
     reviewed_exec_allow: Option<Vec<String>>,
     pre_approved_permissions: Option<Vec<String>>,
     initial_enabled: Option<bool>,
+    expected_state: Option<PluginExpectedInstall>,
 ) -> Result<PluginInfo, PluginBridgeError> {
     let mgr = get_manager().await?;
     let mgr_install = mgr.clone();
     let loc = locale.clone();
+    let expected: Option<ExpectedInstallState> = expected_state.map(Into::into);
     let snap = tokio::task::spawn_blocking(move || {
         mgr_install.install_fsba_with_grants(
             &bytes,
@@ -866,6 +889,7 @@ pub async fn plugin_install_fsba(
             reviewed_exec_allow.as_deref(),
             pre_approved_permissions.as_deref(),
             initial_enabled,
+            expected.as_ref(),
         )
     })
     .await

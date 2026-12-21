@@ -89,6 +89,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     List<String>? reviewedExecAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
+    ffi.PluginExpectedInstall? expectedState,
   }) => throw UnimplementedError();
 
   @override

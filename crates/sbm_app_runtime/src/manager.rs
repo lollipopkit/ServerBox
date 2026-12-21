@@ -637,6 +637,36 @@ pub struct PluginManager {
     dev_watch_notify: Arc<tokio::sync::Notify>,
 }
 
+/// Precondition checked atomically under `commit_lock` before replacing an
+/// installed plugin. Fails with [`ManagerError::Superseded`] if the plugin was
+/// removed or changed in any tracked field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpectedInstallState {
+    pub generation: u64,
+    pub version: String,
+    pub wasm_digest: String,
+}
+
+fn check_expected_state(
+    st: &RegistryState,
+    id: &str,
+    expected: Option<&ExpectedInstallState>,
+) -> Result<(), ManagerError> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let Some(prev) = st.plugins.get(id) else {
+        return Err(ManagerError::Superseded(id.to_string()));
+    };
+    if prev.generation != expected.generation
+        || prev.manifest.version != expected.version
+        || !prev.wasm_digest.eq_ignore_ascii_case(&expected.wasm_digest)
+    {
+        return Err(ManagerError::Superseded(id.to_string()));
+    }
+    Ok(())
+}
+
 impl PluginManager {
     pub fn new(root: PathBuf) -> Result<Self, ManagerError> {
         Self::with_engine(root, shared_engine().clone())
@@ -1114,13 +1144,15 @@ impl PluginManager {
             None,
             None,
             None,
+            None,
         )
     }
 
     /// Installs a `.fsba` package with optional [pre_approved_permissions] and
     /// [initial_enabled] honored only on genuinely fresh installs (no live or
     /// unresolved record for the same plugin ID); grants are intersected with
-    /// the declared manifest permissions.
+    /// the declared manifest permissions. When [expected_state] is provided,
+    /// the install succeeds only if the live plugin still matches it at commit.
     #[allow(clippy::too_many_arguments)]
     pub fn install_fsba_with_grants(
         &self,
@@ -1131,6 +1163,7 @@ impl PluginManager {
         reviewed_exec_allow: Option<&[String]>,
         pre_approved_permissions: Option<&[String]>,
         initial_enabled: Option<bool>,
+        expected_state: Option<&ExpectedInstallState>,
     ) -> Result<PluginSnapshot, ManagerError> {
         let pkg = load_fsba(bytes)?;
         if approve_permissions {
@@ -1149,6 +1182,7 @@ impl PluginManager {
         // Fast pre-check before compiling Wasm.
         {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            check_expected_state(&st, &id, expected_state)?;
             Self::check_publisher_replacement(&st, &id, &pkg.signer)?;
         }
         let backend = ComponentBackend::load_with_engine(
@@ -1176,6 +1210,7 @@ impl PluginManager {
             approve_permissions,
             pre_approved_permissions,
             initial_enabled,
+            expected_state,
         ) {
             Ok((snapshot, was_existing)) => {
                 drop(_commit_guard);
@@ -1426,6 +1461,7 @@ impl PluginManager {
             approve_permissions,
             pre_approved_permissions,
             initial_enabled,
+            None,
         )
     }
 
@@ -1440,10 +1476,12 @@ impl PluginManager {
         approve_permissions: bool,
         pre_approved_permissions: Option<&[String]>,
         initial_enabled: Option<bool>,
+        expected_state: Option<&ExpectedInstallState>,
     ) -> Result<(PluginSnapshot, bool), ManagerError> {
         let id = pkg.manifest.id();
         let (records, generation, enabled, approved_permissions) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            check_expected_state(&st, &id, expected_state)?;
             let prev = st.plugins.get(&id);
             Self::check_publisher_replacement(&st, &id, &pkg.signer)?;
             let (generation, enabled, prev_approved, prev_exec_allow) = match prev {
