@@ -1439,65 +1439,77 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     final catalogById = {for (final e in catalog.entries) e.id: e};
     final installedById = {for (final p in data.plugins) p.id: p};
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final topItems = <Widget>[
-      if (fallbackInlineActions != null) ...[
-        if (_selectMode)
-          CardX(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Row(
-                children: [
-                  Btn.icon(
-                    icon: const Icon(Icons.close),
-                    text: libL10n.close,
-                    onTap: _batchBusy ? null : _exitSelectMode,
+    final pinnedHeader = Padding(
+      padding: const EdgeInsets.fromLTRB(13, 8, 13, 7),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (fallbackInlineActions != null) ...[
+            if (_selectMode)
+              CardX(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 4,
                   ),
-                  Expanded(
-                    child: Text(
-                      l10n.selected(effectiveSelected.length),
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
+                  child: Row(
+                    children: [
+                      Btn.icon(
+                        icon: const Icon(Icons.close),
+                        text: libL10n.close,
+                        onTap: _batchBusy ? null : _exitSelectMode,
+                      ),
+                      Expanded(
+                        child: Text(
+                          l10n.selected(effectiveSelected.length),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      Btn.text(
+                        text: allSelected ? libL10n.clear : libL10n.all,
+                        onTap: pool.isEmpty || _batchBusy
+                            ? null
+                            : () => _toggleSelectAll(pool),
+                      ),
+                    ],
                   ),
-                  Btn.text(
-                    text: allSelected ? libL10n.clear : libL10n.all,
-                    onTap: pool.isEmpty || _batchBusy
-                        ? null
-                        : () => _toggleSelectAll(pool),
-                  ),
-                ],
+                ),
+              )
+            else
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: fallbackInlineActions,
               ),
-            ),
-          )
-        else
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: fallbackInlineActions,
-          ),
-        UIs.height7,
-      ],
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: SegmentedTabs<_PluginsTab>(
-          expand: true,
-          segments: [
-            SegmentedTab(
-              value: _PluginsTab.installed,
-              label: catalog.updateCount > 0
-                  ? '${l10n.plugins} (${data.plugins.length}) · ↑${catalog.updateCount}'
-                  : '${l10n.plugins} (${data.plugins.length})',
-            ),
-            SegmentedTab(
-              value: _PluginsTab.catalog,
-              label: catalog.entries.isEmpty
-                  ? l10n.pluginCatalog
-                  : '${l10n.pluginCatalog} (${catalog.entries.length})',
-            ),
+            UIs.height7,
           ],
-          selected: _tab,
-          onSelected: (next) => _switchTab(context, next, catalog),
-        ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: SegmentedTabs<_PluginsTab>(
+              expand: true,
+              segments: [
+                SegmentedTab(
+                  value: _PluginsTab.installed,
+                  label: catalog.updateCount > 0
+                      ? '${l10n.plugins} (${data.plugins.length}) · ↑${catalog.updateCount}'
+                      : '${l10n.plugins} (${data.plugins.length})',
+                ),
+                SegmentedTab(
+                  value: _PluginsTab.catalog,
+                  label: catalog.entries.isEmpty
+                      ? l10n.pluginCatalog
+                      : '${l10n.pluginCatalog} (${catalog.entries.length})',
+                ),
+              ],
+              selected: _tab,
+              onSelected: (next) => _switchTab(context, next, catalog),
+            ),
+          ),
+        ],
       ),
-      UIs.height7,
+    );
+
+    final bannerItems = <Widget>[
       if (data.lastReloadError case final err?)
         CardX(
           child: ListTile(
@@ -1531,7 +1543,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       }
     } else if (catalog.entries.isEmpty) {
       if (!catalog.loading && catalog.sourceErrors.isNotEmpty) {
-        topItems.add(_buildCatalogSourceErrors(context, catalog));
+        bannerItems.add(_buildCatalogSourceErrors(context, catalog));
       }
       centeredBody = catalog.loading
           ? LoadingRing.medium
@@ -1548,17 +1560,18 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       );
     }
 
-    final list = CustomScrollView(
+    final scrollBody = CustomScrollView(
       slivers: [
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(
-            13,
-            8,
-            13,
-            centeredBody == null ? (_selectMode ? 88 : 13) + bottomInset : 0,
+        if (bannerItems.isNotEmpty || listItems.isNotEmpty)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              13,
+              0,
+              13,
+              centeredBody == null ? (_selectMode ? 88 : 13) + bottomInset : 0,
+            ),
+            sliver: SliverList.list(children: [...bannerItems, ...listItems]),
           ),
-          sliver: SliverList.list(children: [...topItems, ...listItems]),
-        ),
         if (centeredBody != null)
           SliverFillRemaining(
             hasScrollBody: false,
@@ -1572,6 +1585,13 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
               child: Center(child: centeredBody),
             ),
           ),
+      ],
+    );
+
+    final list = Column(
+      children: [
+        pinnedHeader,
+        Expanded(child: scrollBody),
       ],
     );
 
