@@ -114,10 +114,12 @@ void main() {
       expect(virtUploadIssue(_dir, 'x.iso', 20 << 30), VirtResIssue.space);
       expect(virtUploadIssue(_dir, 'a b.iso', 1), VirtResIssue.nameInvalid);
       expect(virtPoolTakesMedia(_pveDir), isTrue);
+      expect(virtUploadContent('debian.tar'), 'vztmpl');
+      expect(virtUploadContent('debian.tar.gz'), 'vztmpl');
+      expect(virtUploadContent('debian.tar.xz'), 'vztmpl');
+      expect(virtUploadContent('debian.tar.zst'), 'vztmpl');
       expect(virtUploadContent('debian.tar.bz2'), 'vztmpl');
-      expect(virtUploadContent('debian.tgz'), 'vztmpl');
-      expect(virtUploadContent('debian.txz'), 'vztmpl');
-      expect(virtUploadContent('debian.tbz2'), 'vztmpl');
+      expect(virtUploadContent('debian.tgz'), 'iso');
       expect(virtUploadContent('x.iso'), 'iso');
       const isoOnly = VirtStoragePool(
         id: 'pve/iso',
@@ -127,7 +129,11 @@ void main() {
         content: ['iso'],
       );
       expect(
-        virtUploadIssue(isoOnly, 'debian.tbz2', 1),
+        virtUploadIssue(isoOnly, 'debian.tar.bz2', 1),
+        VirtResIssue.format,
+      );
+      expect(
+        virtUploadIssue(isoOnly, 'debian.tar', 1),
         VirtResIssue.format,
       );
       expect(virtUploadIssue(isoOnly, 'x.iso', 1), isNull);

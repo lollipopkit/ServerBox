@@ -884,11 +884,12 @@ pub fn refusal(issue: Issue) -> Error {
 }
 
 /// The PVE content kind an upload called `name` goes in as: a container
-/// template for an archive PVE unpacks (`.tar.{gz,xz,zst,bz2}`, `.tgz`,
-/// `.txz`, `.tbz2`), an ISO for anything else.
+/// template for archives PVE accepts as `vztmpl` (`.tar`, `.tar.gz`,
+/// `.tar.xz`, `.tar.zst`, `.tar.bz2`, matching `PVE::Storage::$VZTMPL_EXT_RE_1`),
+/// an ISO for anything else.
 pub fn upload_content(name: &str) -> &'static str {
-    const TEMPLATE_SUFFIXES: [&str; 7] =
-        [".tar.gz", ".tar.xz", ".tar.zst", ".tar.bz2", ".tgz", ".txz", ".tbz2"];
+    const TEMPLATE_SUFFIXES: [&str; 5] =
+        [".tar", ".tar.gz", ".tar.xz", ".tar.zst", ".tar.bz2"];
     let lower = name.to_ascii_lowercase();
     if TEMPLATE_SUFFIXES.iter().any(|suffix| lower.ends_with(suffix)) { "vztmpl" } else { "iso" }
 }

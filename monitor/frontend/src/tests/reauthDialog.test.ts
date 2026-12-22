@@ -65,4 +65,20 @@ describe('ReauthDialog', () => {
     expect(field().value).toBe('')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
+
+  it('invalidates a pending submission on external close before reopening', async () => {
+    const onclose = vi.fn()
+    let finish!: () => void
+    const onconfirm = vi.fn(() => new Promise<void>((r) => (finish = r)))
+    const { rerender } = render(ReauthDialog, { open: true, onconfirm, onclose })
+    await fireEvent.input(field(), { target: { value: 'hunter2' } })
+    await fireEvent.click(screen.getByRole('button', { name: ll.confirm() }))
+
+    // External close bumps generation immediately, so resolving while closed
+    // must not invoke onclose.
+    await rerender({ open: false, onconfirm, onclose })
+    finish()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(onclose).not.toHaveBeenCalled()
+  })
 })
