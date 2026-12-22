@@ -356,11 +356,6 @@ class MonitorFileBackend implements FileBackend {
   @override
   Stream<List<int>> read(String path, {int offset = 0}) {
     final child = CancelToken();
-    if (_cancel.isCancelled) {
-      child.cancel(_cancel.cancelError?.error);
-    } else {
-      _pinnedCancels.add(child);
-    }
     RouteMonitorLease? retained;
     StreamSubscription<List<int>>? sub;
     Completer<void>? done;
@@ -379,6 +374,11 @@ class MonitorFileBackend implements FileBackend {
     late final StreamController<List<int>> controller;
     controller = StreamController<List<int>>(
       onListen: () {
+        if (_cancel.isCancelled) {
+          child.cancel(_cancel.cancelError?.error);
+        } else {
+          _pinnedCancels.add(child);
+        }
         unawaited(() async {
           try {
             final MonitorHttpClient client;

@@ -384,6 +384,12 @@ pub struct AgentMode {
     /// The model servers on this machine offered as providers
     /// ([`Self::set_app_providers`]).
     apps: Arc<std::sync::RwLock<Vec<config::AppProvider>>>,
+    /// Provider endpoint bindings currently applied in the pi runtime, shared
+    /// with [`config::AppCredentials`] so credential lookups stay bound to the
+    /// active runtime endpoints across settings/app reconfigurations.
+    applied_providers: Arc<std::sync::RwLock<HashMap<String, config::AppliedProvider>>>,
+    /// Serialises runtime provider reconfiguration (`providers.setCustom`).
+    apply_lock: tokio::sync::Mutex<()>,
     /// The machine's model servers are worked out one at a time
     /// (`inference::refresh_providers`), asks made meanwhile counting as one.
     pub app_refresh: tokio::sync::Mutex<()>,
@@ -473,6 +479,8 @@ impl AgentMode {
             mcp_oauth: mcp_oauth::Flows::default(),
             skills_root: skills::root(&dir),
             apps: Arc::default(),
+            applied_providers: Arc::default(),
+            apply_lock: tokio::sync::Mutex::new(()),
             app_refresh: tokio::sync::Mutex::new(()),
             app_refresh_asked: std::sync::atomic::AtomicBool::new(false),
             dir,
@@ -624,7 +632,10 @@ impl AgentMode {
         let r = Runtime::start(PiConfig {
             dir: self.dir.clone(),
             key: Some(chat_key),
-            credentials: Arc::new(config::AppCredentials { db: config::DbCredentials { db: self.db.clone(), sealer: self.sealer.clone() }, apps: self.apps.clone() }),
+            credentials: Arc::new(config::AppCredentials {
+                db: config::DbCredentials { db: self.db.clone(), sealer: self.sealer.clone() },
+                applied: self.applied_providers.clone(),
+            }),
             fetch: self.fetch.clone(),
             // What reaches a model is whatever the server printed.
             // TODO: a panel setting for it, as the app has.
@@ -636,7 +647,10 @@ impl AgentMode {
             })),
         })
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-        self.apply(&r, &config::load(&self.db).await?).await?;
+        if let Err(e) = self.apply(&r).await {
+            self.applied_providers.write_locked().clear();
+            return Err(e);
+        }
         *rt = Some(r.clone());
         Ok(r)
     }
@@ -678,13 +692,65 @@ impl AgentMode {
         self.apps.read_locked().clone()
     }
 
-    async fn apply(&self, rt: &Runtime, settings: &config::Settings) -> anyhow::Result<()> {
-        let providers = self.providers(settings);
-        self.fetch.set_insecure_origins(providers.iter().filter_map(config::Provider::insecure_origin).collect());
+    async fn apply(&self, rt: &Runtime) -> anyhow::Result<()> {
+        let _guard = self.apply_lock.lock().await;
+        let settings = config::load(&self.db).await?;
+        let apps = self.apps.read_locked().clone();
+        let mut providers = settings.providers.clone();
+        let mut next = HashMap::new();
+        for p in &settings.providers {
+            next.insert(
+                p.id.clone(),
+                config::AppliedProvider::Custom {
+                    api: p.api.clone(),
+                    base_url: config::normalize_base_url(&p.base_url).to_string(),
+                    allow_insecure: p.allow_insecure,
+                },
+            );
+        }
+        for app in apps {
+            if !next.contains_key(&app.provider.id) {
+                next.insert(
+                    app.provider.id.clone(),
+                    config::AppliedProvider::App {
+                        api: app.provider.api.clone(),
+                        base_url: config::normalize_base_url(&app.provider.base_url).to_string(),
+                        allow_insecure: app.provider.allow_insecure,
+                        key: app.key,
+                    },
+                );
+                providers.push(app.provider);
+            }
+        }
+        // Fence changing providers before replacing pi's registry so in-flight
+        // requests never receive another endpoint's key during reconfiguration.
+        // Also restrict plain-HTTP origins to unchanged providers until the
+        // new registry is committed in pi.
+        let stable_insecure: Vec<String> = {
+            let mut applied = self.applied_providers.write_locked();
+            for (id, next_binding) in &next {
+                if applied.get(id) != Some(next_binding) {
+                    applied.insert(id.clone(), config::AppliedProvider::Switching);
+                }
+            }
+            let removed: Vec<String> = applied.keys().filter(|id| !next.contains_key(*id)).cloned().collect();
+            for id in removed {
+                applied.insert(id, config::AppliedProvider::Switching);
+            }
+            providers
+                .iter()
+                .filter(|p| !matches!(applied.get(&p.id), Some(config::AppliedProvider::Switching)))
+                .filter_map(config::Provider::insecure_origin)
+                .collect()
+        };
+        self.fetch.set_insecure_origins(stable_insecure);
         rt.set_custom_providers(Value::Array(providers.iter().map(config::Provider::to_pi).collect()))
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
+        self.fetch.set_insecure_origins(providers.iter().filter_map(config::Provider::insecure_origin).collect());
+        *self.applied_providers.write_locked() = next;
         self.max_running.store(settings.max_running, Ordering::Relaxed);
+        drop(_guard);
         // An endpoint's listed models exist for pi only once listed (from its
         // cache, or the endpoint): until then a model it lists is "unavailable"
         // and no task can open. Listed apart, so a slow endpoint holds up only
@@ -710,11 +776,12 @@ impl AgentMode {
 
     /// After the configuration changed.
     pub async fn reconfigure(&self) -> anyhow::Result<()> {
-        let settings = config::load(&self.db).await?;
-        self.max_running.store(settings.max_running, Ordering::Relaxed);
         let rt = self.runtime.lock().await.clone();
         if let Some(rt) = rt {
-            self.apply(&rt, &settings).await?;
+            self.apply(&rt).await?;
+        } else {
+            let settings = config::load(&self.db).await?;
+            self.max_running.store(settings.max_running, Ordering::Relaxed);
         }
         Ok(())
     }
