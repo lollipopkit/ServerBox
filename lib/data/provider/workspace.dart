@@ -298,9 +298,11 @@ class Workspaces extends _$Workspaces {
   /// Returns whether sync is now on.
   bool toggleSync() {
     final on = !state.current.sync;
-    edit((ws) => ws.copyWith(sync: on));
+    setSync(on);
     return on;
   }
+
+  void setSync(bool on) => edit((ws) => ws.sync == on ? ws : ws.copyWith(sync: on));
 
   void setRatio(WsPath path, double ratio, {bool persist = true}) => edit(
     (ws) => ws.copyWith(root: () => ws.root?.withRatio(path, ratio)),
@@ -315,6 +317,14 @@ class Workspaces extends _$Workspaces {
   /// Every tab of [serverId] connects, in every workspace: the server is one
   /// connection, wherever its tabs are.
   void wake(String serverId) => _editAll((ws) => ws.wake(serverId));
+
+  /// Wakes every asleep terminal tab in the current workspace.
+  void wakeCurrentTerminals() =>
+      edit((ws) => ws.wakeAllTerminals(), persist: false);
+
+  /// Wakes a single asleep tab in the current workspace.
+  void wakeCurrentTab(String tabId) =>
+      edit((ws) => ws.wakeTab(tabId), persist: false);
 
   /// A new workspace laid out as [template], on [serverId].
   Workspace applyTemplate(WsTemplate template, String serverId) {

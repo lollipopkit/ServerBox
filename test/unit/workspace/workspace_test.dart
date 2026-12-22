@@ -207,6 +207,31 @@ void main() {
       expect(renamed.tabs.every((t) => t.serverId == 's9'), isTrue);
       expect(_three().removeServer('s1').isEmpty, isTrue);
     });
+
+    test('wakeAllTerminals wakes only asleep terminal tabs', () {
+      final asleep = Workspace.fromJson(
+        _three()
+            .addTab('p1', _tab('st', view: WorkspaceView.status), newPaneId: 'n')
+            .toJson(),
+        keep: (_) => true,
+      )!;
+      expect(asleep.tabs.every((t) => !t.live), isTrue);
+
+      final woken = asleep.wakeAllTerminals();
+      for (final t in woken.tabs) {
+        expect(t.live, t.view == WorkspaceView.term);
+      }
+      expect(identical(woken.wakeAllTerminals(), woken), isTrue);
+    });
+
+    test('wakeTab wakes only the matching asleep tab', () {
+      final asleep = Workspace.fromJson(_three().toJson(), keep: (_) => true)!;
+      final one = asleep.wakeTab('tp2');
+      expect(one.panes['p1']!.tabs.single.live, isFalse);
+      expect(one.panes['p2']!.tabs.single.live, isTrue);
+      expect(one.panes['p3']!.tabs.single.live, isFalse);
+      expect(identical(one.wakeTab('tp2'), one), isTrue);
+    });
   });
 
   group('template', () {

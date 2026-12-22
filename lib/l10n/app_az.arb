@@ -2097,5 +2097,22 @@
   "autoCheckUpdate": "Yeniləmələri avtomatik yoxla",
   "checkNow": "Yoxla",
   "checkingUpdate": "Yoxlanılır…",
-  "connectionTimeout": "Bağlantı vaxt aşımı"
+  "connectionTimeout": "Bağlantı vaxt aşımı",
+  "workspaceSyncBarPartial": "Giriş sinxronlaşdırması: {ready}/{total} terminal hazırdır",
+  "workspaceSyncWakeTitle": "Qoşulmamış terminallar oyadılsın?",
+  "workspaceSyncWakeSummary": "{total} terminal: {ready} qoşulub, {notReady} qoşulmayıb",
+  "workspaceSyncWakeAll": "Hamısını oyat və sinxronlaşdır ({count})",
+  "workspaceSyncReadyOnly": "Yalnız qoşulanları sinxronlaşdır ({count})",
+  "workspaceSyncWakeMore": "{count} oyat",
+  "workspaceSyncStatusTitle": "Sinxronlaşdırılan terminallar",
+  "workspaceSyncStateReady": "Sinxronlaşdırılıb",
+  "workspaceSyncStateUnopened": "Açılmayıb",
+  "snippetBatchSelect": "Toplu icra",
+  "snippetBatchRunServers": "Server seç ({count})",
+  "snippetBatchConfirmTitle": "{snippets} fraqment × {servers} server",
+  "snippetBatchOrder": "İcra sırası",
+  "snippetBatchStopOnError": "Xəta olduqda qalan skriptləri dayandır",
+  "snippetBatchRetryFailed": "Uğursuzları yenidən sına",
+  "snippetBatchQueued": "Növbədə",
+  "snippetBatchSkipped": "Keçildi"
 }

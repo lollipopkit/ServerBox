@@ -2097,5 +2097,22 @@
   "autoCheckUpdate": "Periksa pembaruan otomatis",
   "checkNow": "Periksa",
   "checkingUpdate": "Memeriksa…",
-  "connectionTimeout": "Batas waktu koneksi"
+  "connectionTimeout": "Batas waktu koneksi",
+  "workspaceSyncBarPartial": "Sinkronisasi input: {ready}/{total} terminal siap",
+  "workspaceSyncWakeTitle": "Bangunkan terminal yang belum terhubung?",
+  "workspaceSyncWakeSummary": "{total} terminal: {ready} terhubung, {notReady} belum terhubung",
+  "workspaceSyncWakeAll": "Bangunkan semua & sinkronkan ({count})",
+  "workspaceSyncReadyOnly": "Sinkronkan yang terhubung saja ({count})",
+  "workspaceSyncWakeMore": "Bangunkan {count}",
+  "workspaceSyncStatusTitle": "Terminal tersinkron",
+  "workspaceSyncStateReady": "Tersinkron",
+  "workspaceSyncStateUnopened": "Belum dibuka",
+  "snippetBatchSelect": "Jalankan massal",
+  "snippetBatchRunServers": "Pilih server ({count})",
+  "snippetBatchConfirmTitle": "{snippets} cuplikan × {servers} server",
+  "snippetBatchOrder": "Urutan eksekusi",
+  "snippetBatchStopOnError": "Hentikan skrip berikutnya saat terjadi error",
+  "snippetBatchRetryFailed": "Coba ulang yang gagal",
+  "snippetBatchQueued": "Dalam antrean",
+  "snippetBatchSkipped": "Dilewati"
 }

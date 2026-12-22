@@ -66,6 +66,21 @@ extension SnippetX on Snippet {
   /// can run.
   bool get needsServer => ffi.snippetUsesServerContext(script: script);
 
+  /// Whether this script uses interactive terminal macros (`${ctrl+...}`,
+  /// `${alt+...}`, `${sleep N}`, `${enter N}`) rather than plain command text.
+  bool get hasControlMacros {
+    const probe = ffi.SnippetContext(
+      host: 'h',
+      port: '22',
+      user: 'u',
+      pwd: 'p',
+      id: 'id',
+      name: 'n',
+    );
+    final steps = _call(() => ffi.snippetPlan(script: script, context: probe));
+    return steps.any((s) => s is! ffi.Step_Text);
+  }
+
   /// The script as one command on [spi], for running rather than typing:
   /// `${sleep}`, `${ctrl+…}` and the other terminal macros stay as written.
   String fmtWithSpi(Spi? spi) =>

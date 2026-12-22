@@ -2097,5 +2097,22 @@
   "autoCheckUpdate": "自动检查更新",
   "checkNow": "检查",
   "checkingUpdate": "检查中…",
-  "connectionTimeout": "连接超时"
+  "connectionTimeout": "连接超时",
+  "workspaceSyncBarPartial": "同步输入：{ready}/{total} 个终端已就绪",
+  "workspaceSyncWakeTitle": "唤醒未连接终端？",
+  "workspaceSyncWakeSummary": "共 {total} 个终端：{ready} 个已连接，{notReady} 个未连接",
+  "workspaceSyncWakeAll": "全部唤醒并同步 ({count})",
+  "workspaceSyncReadyOnly": "仅同步已连接 ({count})",
+  "workspaceSyncWakeMore": "唤醒 {count} 个",
+  "workspaceSyncStatusTitle": "同步终端状态",
+  "workspaceSyncStateReady": "已同步",
+  "workspaceSyncStateUnopened": "未打开",
+  "snippetBatchSelect": "多选批量执行",
+  "snippetBatchRunServers": "选服务器运行 ({count})",
+  "snippetBatchConfirmTitle": "{snippets} 条脚本 × {servers} 台服务器",
+  "snippetBatchOrder": "执行顺序",
+  "snippetBatchStopOnError": "单条出错时停止该机后续脚本",
+  "snippetBatchRetryFailed": "重试失败",
+  "snippetBatchQueued": "排队中",
+  "snippetBatchSkipped": "已跳过"
 }

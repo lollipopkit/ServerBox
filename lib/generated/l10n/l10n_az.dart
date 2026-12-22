@@ -7451,4 +7451,70 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get connectionTimeout => 'Bağlantı vaxt aşımı';
+
+  @override
+  String workspaceSyncBarPartial(int ready, int total) {
+    return 'Giriş sinxronlaşdırması: $ready/$total terminal hazırdır';
+  }
+
+  @override
+  String get workspaceSyncWakeTitle => 'Qoşulmamış terminallar oyadılsın?';
+
+  @override
+  String workspaceSyncWakeSummary(int ready, int total, int notReady) {
+    return '$total terminal: $ready qoşulub, $notReady qoşulmayıb';
+  }
+
+  @override
+  String workspaceSyncWakeAll(int count) {
+    return 'Hamısını oyat və sinxronlaşdır ($count)';
+  }
+
+  @override
+  String workspaceSyncReadyOnly(int count) {
+    return 'Yalnız qoşulanları sinxronlaşdır ($count)';
+  }
+
+  @override
+  String workspaceSyncWakeMore(int count) {
+    return '$count oyat';
+  }
+
+  @override
+  String get workspaceSyncStatusTitle => 'Sinxronlaşdırılan terminallar';
+
+  @override
+  String get workspaceSyncStateReady => 'Sinxronlaşdırılıb';
+
+  @override
+  String get workspaceSyncStateUnopened => 'Açılmayıb';
+
+  @override
+  String get snippetBatchSelect => 'Toplu icra';
+
+  @override
+  String snippetBatchRunServers(int count) {
+    return 'Server seç ($count)';
+  }
+
+  @override
+  String snippetBatchConfirmTitle(int snippets, int servers) {
+    return '$snippets fraqment × $servers server';
+  }
+
+  @override
+  String get snippetBatchOrder => 'İcra sırası';
+
+  @override
+  String get snippetBatchStopOnError =>
+      'Xəta olduqda qalan skriptləri dayandır';
+
+  @override
+  String get snippetBatchRetryFailed => 'Uğursuzları yenidən sına';
+
+  @override
+  String get snippetBatchQueued => 'Növbədə';
+
+  @override
+  String get snippetBatchSkipped => 'Keçildi';
 }

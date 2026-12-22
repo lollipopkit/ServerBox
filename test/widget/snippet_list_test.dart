@@ -9,6 +9,7 @@ import 'package:server_box/data/model/app/tag_entry.dart';
 import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
+import 'package:server_box/view/page/snippet/batch_run.dart';
 import 'package:server_box/view/page/snippet/list.dart';
 
 import '../helpers/route_fixture.dart';
@@ -212,5 +213,131 @@ void main() {
 
     expect(find.text(l10n.tagEmptyState('unused-tag')), findsOneWidget);
     expect(find.text('deploy'), findsNothing);
+  });
+
+  testWidgets('multi-select orders snippets and validates target servers', (
+    tester,
+  ) async {
+    seedSshServer(id: 'srv-1', name: 'web-1', host: '10.0.0.1', pwd: 'secret');
+    seedSshServer(id: 'srv-2', name: 'web-2', host: '10.0.0.2');
+    Stores.snippet.put(
+      const Snippet(id: 'sn-1', name: 'deploy', script: './c.sh'),
+    );
+    Stores.snippet.put(
+      const Snippet(
+        id: 'sn-2',
+        name: 'sudo-reload',
+        script: r'echo "${pwd}" | sudo -S systemctl reload nginx',
+      ),
+    );
+
+    await pump(tester, width: 1200);
+
+    // Enter multi-select mode.
+    await tester.tap(find.byIcon(Icons.checklist_rounded));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    // Select both snippets in order.
+    await tester.tap(find.text('deploy'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.text('sudo-reload'));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    expect(find.text('${l10n.snippetBatchOrder} (2)'), findsOneWidget);
+    expect(find.text(l10n.snippetBatchRunServers(2)), findsOneWidget);
+
+    // Open server picker and choose both servers.
+    await tester.tap(find.text(l10n.snippetBatchRunServers(2)));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.tap(find.text('web-1'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.text('web-2'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.text(libL10n.ok));
+    for (var i = 0; i < 16; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    // Batch confirmation sheet shows matrix title, stop-on-error toggle, and
+    // flags web-2 which has no password for `${pwd}`.
+    expect(find.text(l10n.snippetBatchConfirmTitle(2, 2)), findsOneWidget);
+    expect(find.text(l10n.snippetBatchStopOnError), findsOneWidget);
+    expect(find.byIcon(Icons.error_outline_rounded), findsOneWidget);
+    expect(find.text('${libL10n.run} (1)'), findsOneWidget);
+
+    await tester.tap(find.text(libL10n.cancel));
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  });
+
+  test('stripTerminalAnsi removes CSI, OSC, and C0 control bytes', () {
+    const raw = '\x1B]0;title\x07\x1B[32mhello\x07\x08world\x1B[0m\r\n';
+    expect(stripTerminalAnsi(raw), 'helloworld\r\n');
+  });
+
+  test('redactSecretText masks non-empty secret occurrences', () {
+    expect(
+      redactSecretText('echo "s3cr3t" | sudo -S id', 's3cr3t'),
+      'echo "••••" | sudo -S id',
+    );
+    expect(redactSecretText('plain line', ''), 'plain line');
+    expect(redactSecretText('plain line', null), 'plain line');
+  });
+
+  testWidgets('toggling batch mode preserves unsaved editor draft', (
+    tester,
+  ) async {
+    Stores.snippet.put(
+      const Snippet(id: 'sn-1', name: 'deploy', script: 'echo hi'),
+    );
+
+    await pump(tester, width: 1200);
+    await tester.tap(find.text('deploy'));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    final scriptField = tester
+        .widgetList<EditableText>(find.byType(EditableText))
+        .firstWhere((e) => e.controller.text == 'echo hi');
+    scriptField.controller.text = 'echo unsaved draft';
+    await tester.pump();
+
+    // Enter and exit batch mode: editor stays mounted and retains its draft.
+    await tester.tap(find.byTooltip(l10n.snippetBatchSelect));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('${l10n.snippetBatchOrder} (0)'), findsOneWidget);
+
+    await tester.tap(find.byTooltip(l10n.snippetBatchSelect));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(
+      tester
+          .widgetList<EditableText>(find.byType(EditableText))
+          .any((e) => e.controller.text == 'echo unsaved draft'),
+      isTrue,
+    );
+  });
+
+  test('validateSnippetBatchMatrix flags servers missing placeholders', () {
+    final s1 = seedSshServer(
+      id: 'srv-1',
+      name: 'web-1',
+      host: '10.0.0.1',
+      pwd: 'pw',
+    );
+    final s2 = seedSshServer(id: 'srv-2', name: 'web-2', host: '10.0.0.2');
+    final errs = validateSnippetBatchMatrix(
+      const [Snippet(id: 'sn-1', name: 'sudo', script: r'echo ${pwd}')],
+      [s1, s2],
+    );
+    expect(errs.containsKey('srv-1'), isFalse);
+    expect(errs.containsKey('srv-2'), isTrue);
   });
 }

@@ -369,6 +369,64 @@ final class TerminalReconnectCoordinator {
     _emit(const ReconnectStatusChanged(TermSessionStatus.disconnected));
   }
 
+  /// Non-interactive reconnect for background workspace sync wakeups.
+  ///
+  /// Skips confirmation sheets and modal progress overlays so waking multiple
+  /// failed terminals never stacks dialogs; connection state still flows via
+  /// [ReconnectStatusChanged] to the hosting tab strip and sync bar.
+  Future<void> reconnectSilently() async {
+    if (_disposed || !canReconnect()) return;
+    if (isBusy || _confirmingUserReconnect || isOpeningTerminal()) return;
+    _endRequested = false;
+
+    if (!isInitialConnectionReady()) {
+      _emit(const ReconnectRetryInitial());
+      return;
+    }
+
+    final backend = session.backend;
+    _phase = ReconnectPhase.userReconnecting;
+    _reconnectCancelled = false;
+    _discontinuityTimer?.cancel();
+    _missedKeepAliveCount = 0;
+
+    final alive = await answers(backend);
+    if (_disposed) return;
+    if (_reconnectAborted) {
+      if (_endRequested) {
+        _phase = ReconnectPhase.idle;
+        return;
+      }
+      _phase = alive ? ReconnectPhase.idle : ReconnectPhase.disconnected;
+      _emit(
+        ReconnectStatusChanged(
+          alive ? TermSessionStatus.connected : TermSessionStatus.disconnected,
+        ),
+      );
+      startHealthTimer();
+      return;
+    }
+
+    var restored = false;
+    try {
+      restored = await _reconnect(
+        tmuxSession: session.tmux.currentSessionName,
+        keepLink: alive,
+      );
+    } catch (e, st) {
+      Loggers.app.warning('Silent SSH reconnect threw', e, st);
+    }
+    if (_disposed) return;
+
+    if (restored) {
+      _phase = ReconnectPhase.idle;
+      return;
+    }
+
+    _phase = ReconnectPhase.disconnected;
+    _emit(const ReconnectStatusChanged(TermSessionStatus.disconnected));
+  }
+
   /// Cancels an in-flight reconnect attempt and closes the progress prompt.
   void cancelReconnect() {
     _reconnectCancelled = true;

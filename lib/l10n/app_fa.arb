@@ -2108,5 +2108,22 @@
   "autoCheckUpdate": "بررسی خودکار به‌روزرسانی‌ها",
   "checkNow": "بررسی",
   "checkingUpdate": "در حال بررسی…",
-  "connectionTimeout": "زمان انتظار اتصال"
+  "connectionTimeout": "زمان انتظار اتصال",
+  "workspaceSyncBarPartial": "همگام‌سازی ورودی: {ready} از {total} ترمینال آماده است",
+  "workspaceSyncWakeTitle": "ترمینال‌های متصل‌نشده بیدار شوند؟",
+  "workspaceSyncWakeSummary": "{total} ترمینال: {ready} متصل، {notReady} متصل‌نشده",
+  "workspaceSyncWakeAll": "بیدار کردن همه و همگام‌سازی ({count})",
+  "workspaceSyncReadyOnly": "فقط همگام‌سازی متصل‌ها ({count})",
+  "workspaceSyncWakeMore": "بیدار کردن {count}",
+  "workspaceSyncStatusTitle": "وضعیت ترمینال‌های همگام",
+  "workspaceSyncStateReady": "همگام",
+  "workspaceSyncStateUnopened": "باز نشده",
+  "snippetBatchSelect": "اجرای دسته‌ای",
+  "snippetBatchRunServers": "انتخاب سرورها ({count})",
+  "snippetBatchConfirmTitle": "{snippets} قطعه کد × {servers} سرور",
+  "snippetBatchOrder": "ترتیب اجرا",
+  "snippetBatchStopOnError": "توقف اسکریپت‌های بعدی در صورت خطا",
+  "snippetBatchRetryFailed": "تلاش مجدد ناموفق‌ها",
+  "snippetBatchQueued": "در صف",
+  "snippetBatchSkipped": "رد شد"
 }

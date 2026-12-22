@@ -128,6 +128,7 @@ extension _Init on SSHPageState {
 
   Future<void> _showHelp() async {
     if (Stores.setting.sshTermHelpShown.fetch()) return;
+    if (!_isVisibleSessionPage) return;
     if (_virtKeysHeight > 0 && !Stores.setting.virtualKeyIntroShown.fetch()) {
       Stores.setting.sshTermHelpShown.put(true);
       return;

@@ -55,6 +55,12 @@ final class WsTabRuntime {
   /// A terminal tab's session, once its page has made one.
   final session = ValueNotifier<TerminalSession?>(null);
 
+  /// Live connection lifecycle reported by the hosted [SSHPage].
+  final lifecycle = ValueNotifier<TermSessionLifecycle?>(null);
+
+  /// Whether the view is currently blocked by `unavailableOn` (no page mounted).
+  final unavailable = ValueNotifier<bool>(false);
+
   final sshKey = GlobalKey<SSHPageState>();
 
   /// The session this tab holds, whichever page made or was handed it.
@@ -100,6 +106,8 @@ final class WsTabRuntime {
 
   var _disposed = false;
 
+  bool get isDisposed => _disposed;
+
   /// The page's buttons taken off the bar, once the page that put them there
   /// has gone — dormant again, unavailable on its server — and nothing has
   /// replaced them.
@@ -113,6 +121,8 @@ final class WsTabRuntime {
     visible.dispose();
     actions.dispose();
     session.dispose();
+    lifecycle.dispose();
+    unavailable.dispose();
   }
 }
 
@@ -173,6 +183,12 @@ class WsTabHost extends ConsumerWidget {
       plugins: plugins,
       targetOs: targetOs,
     );
+    final isUnavailable = reason != null;
+    if (runtime.unavailable.value != isUnavailable) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!runtime.isDisposed) runtime.unavailable.value = isUnavailable;
+      });
+    }
     if (reason != null) {
       return Center(
         child: EmptyPane(icon: tab.view.icon, label: reason),
@@ -205,7 +221,12 @@ class WsTabHost extends ConsumerWidget {
           // A page removed while its server is unavailable is built again on
           // the session it left running.
           session: runtime.resumableSession(),
-          onSession: (session) => runtime.session.value = session,
+          onSession: (session) {
+            if (!runtime.isDisposed) runtime.session.value = session;
+          },
+          onLifecycleChanged: (lifecycle) {
+            if (!runtime.isDisposed) runtime.lifecycle.value = lifecycle;
+          },
           notFromTab: false,
           onSessionEnd: () => workspaces.closeTab(paneId, tab.id),
           focusNode: runtime.focus,

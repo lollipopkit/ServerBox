@@ -302,6 +302,264 @@ extension _Sheets on _WorkspaceTabState {
       builder: (_) => _QuickOpen(host: this),
     );
   }
+
+  Future<void> _showSyncWakePrompt(Workspace ws) async {
+    _syncWakePromptOpen = true;
+    _SyncWakeChoice? action;
+    try {
+      final servers = ref.read(serversProvider).servers;
+      action = await context.showSheet<_SyncWakeChoice>(
+        title: l10n.workspaceSyncWakeTitle,
+        child: ValueListenableBuilder<WsSyncSnapshot>(
+          valueListenable: _mirror.status,
+          builder: (ctx, snap, _) => ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 360),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  l10n.workspaceSyncWakeSummary(
+                    snap.connected,
+                    snap.total,
+                    snap.notReady,
+                  ),
+                  style: UIs.text13Grey,
+                ),
+                const SizedBox(height: 10),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: snap.targets.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 5),
+                    itemBuilder: (_, i) => _SyncTargetRow(
+                      target: snap.targets[i],
+                      spi: servers[snap.targets[i].tab.serverId],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          Btn.cancel(),
+          ValueListenableBuilder<WsSyncSnapshot>(
+            valueListenable: _mirror.status,
+            builder: (_, snap, _) => snap.connected > 0
+                ? Btn.text(
+                    text: l10n.workspaceSyncReadyOnly(snap.connected),
+                    onTap: () => context.popSheet(_SyncWakeChoice.readyOnly),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          ValueListenableBuilder<WsSyncSnapshot>(
+            valueListenable: _mirror.status,
+            builder: (_, snap, _) => FilledButton(
+              onPressed: () => context.popSheet(_SyncWakeChoice.wakeAll),
+              child: Text(l10n.workspaceSyncWakeAll(snap.total)),
+            ),
+          ),
+        ],
+      );
+    } finally {
+      _syncWakePromptOpen = false;
+    }
+    if (!mounted || action == null) return;
+    if (_state.current.id != ws.id) return;
+    switch (action) {
+      case _SyncWakeChoice.wakeAll:
+        _wakeAllTerminals();
+        _ws.setSync(true);
+        Toast.show(l10n.workspaceSyncOnToast);
+      case _SyncWakeChoice.readyOnly:
+        _ws.setSync(true);
+        Toast.show(l10n.workspaceSyncOnToast);
+    }
+  }
+
+  Future<void> _showSyncStatus() async {
+    if (_syncStatusSheetOpen) return;
+    _syncStatusSheetOpen = true;
+    try {
+      final servers = ref.read(serversProvider).servers;
+      await context.showSheet<void>(
+        title: l10n.workspaceSyncStatusTitle,
+        child: ValueListenableBuilder<WsSyncSnapshot>(
+          valueListenable: _mirror.status,
+          builder: (ctx, snap, _) => ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 380),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: snap.targets.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 5),
+                    itemBuilder: (_, i) {
+                      final target = snap.targets[i];
+                      final canWake =
+                          target.state == WsTermSyncState.unopened ||
+                          target.state == WsTermSyncState.asleep ||
+                          target.state == WsTermSyncState.failed;
+                      return _SyncTargetRow(
+                        target: target,
+                        spi: servers[target.tab.serverId],
+                        onWake: canWake
+                            ? () => _wakeTerminalTarget(target)
+                            : null,
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          Btn.text(
+            text: l10n.workspaceSyncOff,
+            onTap: () {
+              if (!mounted) return;
+              _ws.setSync(false);
+              context.popSheet();
+              Toast.show(l10n.workspaceSyncOffToast);
+            },
+          ),
+          ValueListenableBuilder<WsSyncSnapshot>(
+            valueListenable: _mirror.status,
+            builder: (_, snap, _) => snap.notReady > 0
+                ? FilledButton(
+                    onPressed: () {
+                      if (!mounted) return;
+                      _wakeAllTerminals();
+                      context.popSheet();
+                    },
+                    child: Text(l10n.workspaceSyncWakeMore(snap.notReady)),
+                  )
+                : Btn.text(
+                    text: libL10n.close,
+                    onTap: () {
+                      if (mounted) context.popSheet();
+                    },
+                  ),
+          ),
+        ],
+      );
+    } finally {
+      _syncStatusSheetOpen = false;
+    }
+  }
+}
+
+enum _SyncWakeChoice { wakeAll, readyOnly }
+
+class _SyncTargetRow extends StatelessWidget {
+  const _SyncTargetRow({
+    required this.target,
+    required this.spi,
+    this.onWake,
+  });
+
+  final WsSyncTarget target;
+  final Spi? spi;
+  final VoidCallback? onWake;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final name = spi?.name ?? target.tab.serverId;
+    final addr = spi == null ? '' : SpiRouteQuery.displayAddrOf(spi!);
+    final (label, color) = switch (target.state) {
+      WsTermSyncState.connected => (
+        l10n.workspaceSyncStateReady,
+        dark ? const Color(0xFF4ADE80) : const Color(0xFF15803D),
+      ),
+      WsTermSyncState.connecting => (l10n.connecting, scheme.primary),
+      WsTermSyncState.unopened => (
+        l10n.workspaceSyncStateUnopened,
+        scheme.onSurfaceVariant,
+      ),
+      WsTermSyncState.asleep => (
+        l10n.workspaceAsleep,
+        dark ? const Color(0xFFFBBF24) : const Color(0xFFB86200),
+      ),
+      WsTermSyncState.failed || WsTermSyncState.unavailable => (
+        libL10n.fail,
+        scheme.error,
+      ),
+    };
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (addr.isNotEmpty)
+                  Text(
+                    addr,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: UIs.text11Grey.copyWith(fontFamily: 'monospace'),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+          ),
+          if (onWake != null) ...[
+            const SizedBox(width: 4),
+            Btn.text(
+              text: target.state == WsTermSyncState.failed
+                  ? libL10n.retry
+                  : l10n.connect,
+              onTap: onWake,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 /// One thing quick open can do.

@@ -20,8 +20,11 @@ import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
+import 'package:server_box/data/provider/server/try_limiter.dart';
 import 'package:server_box/data/provider/workspace.dart';
+import 'package:server_box/data/terminal/session_manager.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
+import 'package:server_box/view/page/ssh/page/page.dart' show SSHPageState;
 import 'package:server_box/view/page/workspace/tab_host.dart';
 import 'package:server_box/view/page/workspace/view_meta.dart';
 import 'package:server_box/view/widget/edge_fade_scroll.dart';
@@ -78,6 +81,9 @@ class _WorkspaceTabState extends ConsumerState<WorkspaceTabPage>
 
   late final _Mirror _mirror = _Mirror(this);
 
+  bool _syncWakePromptOpen = false;
+  bool _syncStatusSheetOpen = false;
+
   @override
   bool get wantKeepAlive => true;
 
@@ -103,11 +109,11 @@ class _WorkspaceTabState extends ConsumerState<WorkspaceTabPage>
       for (final session in held) {
         session.close();
       }
+      _mirror.dispose();
     });
     for (final rt in _runtimes.values) {
       rt.dispose();
     }
-    _mirror.dispose();
     _drag.dispose();
     _resizing.dispose();
     _keys.dispose();
@@ -353,8 +359,86 @@ class _WorkspaceTabState extends ConsumerState<WorkspaceTabPage>
   }
 
   void _toggleSync() {
-    final on = _ws.toggleSync();
-    Toast.show(on ? l10n.workspaceSyncOnToast : l10n.workspaceSyncOffToast);
+    final ws = _state.current;
+    if (ws.sync) {
+      _ws.setSync(false);
+      Toast.show(l10n.workspaceSyncOffToast);
+      return;
+    }
+    final snap = _mirror.inspect(ws);
+    if (snap.notReady == 0) {
+      _ws.setSync(true);
+      Toast.show(l10n.workspaceSyncOnToast);
+      return;
+    }
+    if (_syncWakePromptOpen) return;
+    unawaited(_showSyncWakePrompt(ws));
+  }
+
+  /// Wakes every asleep, unopened, or failed terminal tab in the current
+  /// workspace so synchronized input actually reaches all of them.
+  void _wakeAllTerminals() {
+    if (!mounted) return;
+    final ws = _state.current;
+    var builtAny = false;
+    final failedStates = <SSHPageState>[];
+    for (final tab in ws.tabs) {
+      if (tab.view != WorkspaceView.term) continue;
+      final rt = _runtimeOf(tab);
+      if (!rt.built) {
+        rt.built = true;
+        builtAny = true;
+      }
+      if (!tab.live) {
+        TryLimiter.reset(tab.serverId);
+      } else {
+        final sess = rt.session.value;
+        final disconnected =
+            rt.lifecycle.value?.status == TermSessionStatus.disconnected &&
+            (sess == null || sess.foreground == null);
+        if (disconnected) {
+          final page = rt.sshKey.currentState;
+          if (page != null) failedStates.add(page);
+        }
+      }
+    }
+    _ws.wakeCurrentTerminals();
+    for (final page in failedStates) {
+      unawaited(page.retryOrReconnect(silent: true));
+    }
+    if (builtAny && mounted) {
+      setState(() {});
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _mirror.update(_state.current);
+    });
+  }
+
+  /// Wakes, builds, or retries a single terminal tab in the current workspace.
+  void _wakeTerminalTarget(WsSyncTarget target) {
+    if (!mounted) return;
+    final ws = _state.current;
+    final liveTab = ws.tabs.firstWhereOrNull((t) => t.id == target.tab.id);
+    if (liveTab == null) return;
+    final rt = _runtimeOf(liveTab);
+    var builtNow = false;
+    if (!rt.built) {
+      rt.built = true;
+      builtNow = true;
+    }
+    if (!liveTab.live) {
+      TryLimiter.reset(liveTab.serverId);
+      _ws.wakeCurrentTab(liveTab.id);
+    } else if (target.state == WsTermSyncState.failed) {
+      final page = rt.sshKey.currentState;
+      if (page != null) unawaited(page.retryOrReconnect(silent: true));
+    }
+    if (builtNow && mounted) {
+      setState(() {});
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _mirror.update(_state.current);
+    });
   }
 
   void _closeTab(String paneId, WsTab tab) {

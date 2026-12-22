@@ -2097,5 +2097,22 @@
   "autoCheckUpdate": "Автоматично перевіряти оновлення",
   "checkNow": "Перевірити",
   "checkingUpdate": "Перевірка…",
-  "connectionTimeout": "Тайм-аут підключення"
+  "connectionTimeout": "Тайм-аут підключення",
+  "workspaceSyncBarPartial": "Синхронне введення: готово {ready}/{total} терміналів",
+  "workspaceSyncWakeTitle": "Підключити неактивні термінали?",
+  "workspaceSyncWakeSummary": "Усього {total} терміналів: підключено {ready}, не підключено {notReady}",
+  "workspaceSyncWakeAll": "Підключити всі та синхронізувати ({count})",
+  "workspaceSyncReadyOnly": "Лише підключені ({count})",
+  "workspaceSyncWakeMore": "Підключити {count}",
+  "workspaceSyncStatusTitle": "Синхронізовані термінали",
+  "workspaceSyncStateReady": "Синхронізовано",
+  "workspaceSyncStateUnopened": "Не відкрито",
+  "snippetBatchSelect": "Пакетний запуск",
+  "snippetBatchRunServers": "Обрати сервери ({count})",
+  "snippetBatchConfirmTitle": "{snippets} сніпетів × {servers} серверів",
+  "snippetBatchOrder": "Порядок виконання",
+  "snippetBatchStopOnError": "Зупинити решту скриптів при помилці",
+  "snippetBatchRetryFailed": "Повторити невдалі",
+  "snippetBatchQueued": "У черзі",
+  "snippetBatchSkipped": "Пропущено"
 }

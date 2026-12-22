@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_tty/fl_tty.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:server_box/core/app_navigator.dart';
@@ -314,6 +315,11 @@ class TerminalSession {
 
   /// The shell the terminal is bound to, if one is running.
   ShellSession? get foreground => _foreground;
+
+  /// Notifies listeners whenever a foreground shell is bound or unbound.
+  final _foregroundActive = ValueNotifier<bool>(false);
+
+  ValueListenable<bool> get foregroundListenable => _foregroundActive;
 
   /// Active Mosh foreground session, or null when running over SSH / local / Monitor.
   MoshShellSession? get moshSession =>
@@ -1073,6 +1079,7 @@ class TerminalSession {
     }
 
     _foreground = session;
+    if (!_disposed) _foregroundActive.value = true;
     final currentSize = (terminal.viewWidth, terminal.viewHeight);
     if (_lastOpenSize != null && _lastOpenSize != currentSize) {
       try {
@@ -1131,6 +1138,7 @@ class TerminalSession {
     terminal.onOutput = null;
     terminal.onResize = null;
     _foreground = null;
+    if (!_disposed) _foregroundActive.value = false;
     drainOutput();
     status.shell.processExited();
     // Not the panes': a tmux client ends with the link too, and the reconnect
@@ -1147,6 +1155,7 @@ class TerminalSession {
     terminal.onOutput = null;
     terminal.onResize = null;
     _foreground = null;
+    if (!_disposed) _foregroundActive.value = false;
     _cancelOutputSubscriptions();
   }
 
@@ -1243,6 +1252,9 @@ class TerminalSession {
     _cancelOutputSubscriptions();
     status.dispose();
     _titleMeta.dispose();
+    _foregroundActive.dispose();
+    _outputListeners.clear();
+    _typedListeners.clear();
     // A Mosh session still running would write to them after this.
     _detachMoshCallbacks();
     predictionOverlay.dispose();
@@ -1335,6 +1347,14 @@ class TerminalSession {
   void removeTypedListener(void Function(String data) listener) =>
       _typedListeners.remove(listener);
 
+  final _outputListeners = <void Function(String data)>{};
+
+  void addOutputListener(void Function(String data) listener) =>
+      _outputListeners.add(listener);
+
+  void removeOutputListener(void Function(String data) listener) =>
+      _outputListeners.remove(listener);
+
   /// Whether [terminal] is being given the shell's output, during which what
   /// it sends back is a reply rather than typing — see [addTypedListener].
   bool _writingOutput = false;
@@ -1414,6 +1434,11 @@ class TerminalSession {
 
   void _appendTail(String data) {
     if (data.isEmpty) return;
+    if (_outputListeners.isNotEmpty) {
+      for (final listener in [..._outputListeners]) {
+        listener(data);
+      }
+    }
     if (data.length >= _tailCharLimit) {
       _tailChunks
         ..clear()

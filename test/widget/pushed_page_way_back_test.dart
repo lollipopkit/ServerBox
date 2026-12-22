@@ -67,6 +67,7 @@ import 'package:server_box/view/page/setting/seq/srv_func_seq.dart';
 import 'package:server_box/view/page/setting/seq/srv_orders.dart';
 import 'package:server_box/view/page/setting/seq/srv_seq.dart';
 import 'package:server_box/view/page/setting/seq/virtual_key.dart';
+import 'package:server_box/view/page/snippet/batch_run.dart';
 import 'package:server_box/view/page/snippet/edit.dart';
 import 'package:server_box/view/page/ssh/page/page.dart';
 import 'package:server_box/view/page/ssh/snippet_run.dart';
@@ -256,6 +257,13 @@ void main() {
     'SftpPage': (c) => SftpPage.route.go(c, ServerFilePageArgs(spi: stored())),
     'PluginRunPage': (c) =>
         PluginRunPage.route.go(c, args: const PluginRunArgs('example.uptime')),
+    'SnippetBatchRunPage': (c) => SnippetBatchRunPage.route.go(
+      c,
+      SnippetBatchRunPageArgs(
+        servers: [stored()],
+        snippets: const [Snippet(id: 'n', name: 'n', script: 'true')],
+      ),
+    ),
     'SnippetEditPage': (c) => SnippetEditPage.route.go(c),
     'SnippetRunPage': (c) => SnippetRunPage.route.go(
       c,

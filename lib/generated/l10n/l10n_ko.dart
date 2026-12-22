@@ -7187,4 +7187,69 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get connectionTimeout => '연결 시간 초과';
+
+  @override
+  String workspaceSyncBarPartial(int ready, int total) {
+    return '입력 동기화: $ready/$total개 터미널 준비됨';
+  }
+
+  @override
+  String get workspaceSyncWakeTitle => '연결되지 않은 터미널을 깨우시겠습니까?';
+
+  @override
+  String workspaceSyncWakeSummary(int ready, int total, int notReady) {
+    return '총 $total개 터미널: 연결됨 $ready개, 미연결 $notReady개';
+  }
+
+  @override
+  String workspaceSyncWakeAll(int count) {
+    return '모두 깨우고 동기화 ($count)';
+  }
+
+  @override
+  String workspaceSyncReadyOnly(int count) {
+    return '연결된 터미널만 동기화 ($count)';
+  }
+
+  @override
+  String workspaceSyncWakeMore(int count) {
+    return '$count개 깨우기';
+  }
+
+  @override
+  String get workspaceSyncStatusTitle => '동기화 터미널 상태';
+
+  @override
+  String get workspaceSyncStateReady => '동기화됨';
+
+  @override
+  String get workspaceSyncStateUnopened => '열리지 않음';
+
+  @override
+  String get snippetBatchSelect => '일괄 실행';
+
+  @override
+  String snippetBatchRunServers(int count) {
+    return '서버 선택 ($count)';
+  }
+
+  @override
+  String snippetBatchConfirmTitle(int snippets, int servers) {
+    return '스니펫 $snippets개 × 서버 $servers대';
+  }
+
+  @override
+  String get snippetBatchOrder => '실행 순서';
+
+  @override
+  String get snippetBatchStopOnError => '오류 시 남은 스크립트 중지';
+
+  @override
+  String get snippetBatchRetryFailed => '실패 항목 재시도';
+
+  @override
+  String get snippetBatchQueued => '대기 중';
+
+  @override
+  String get snippetBatchSkipped => '건너뜀';
 }

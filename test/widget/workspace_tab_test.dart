@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -81,7 +82,13 @@ void main() {
         child: MaterialApp(
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: const Scaffold(body: WorkspaceTabPage()),
+          home: Builder(
+            builder: (context) {
+              l10n = AppLocalizations.of(context)!;
+              context.setLibL10n();
+              return const Scaffold(body: WorkspaceTabPage());
+            },
+          ),
         ),
       ),
     );
@@ -206,5 +213,34 @@ void main() {
     expect(saved().single.order, ['p1', 'p2', 'p3']);
     // The toast's timer.
     await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('enabling sync with asleep terminals asks before waking them', (
+    tester,
+  ) async {
+    save([_three()]);
+    await pump(tester, const Size(1200, 800));
+
+    // All three restored terminals are asleep.
+    expect(find.text(l10n.connect), findsNWidgets(3));
+
+    await tester.tap(find.byIcon(Icons.sync).first);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    expect(find.text(l10n.workspaceSyncWakeTitle), findsOneWidget);
+    expect(find.text(l10n.workspaceSyncWakeSummary(0, 3, 3)), findsOneWidget);
+    expect(find.text(l10n.workspaceSyncWakeAll(3)), findsOneWidget);
+    // No connected terminals yet, so "sync connected only" is omitted.
+    expect(find.text(l10n.workspaceSyncReadyOnly(0)), findsNothing);
+
+    // Dismissing keeps sync off and terminals asleep.
+    await tester.tap(find.text(libL10n.cancel));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(saved().single.sync, isFalse);
+    expect(find.text(l10n.connect), findsNWidgets(3));
   });
 }

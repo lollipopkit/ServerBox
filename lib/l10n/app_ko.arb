@@ -2097,5 +2097,22 @@
   "autoCheckUpdate": "자동 업데이트 확인",
   "checkNow": "확인",
   "checkingUpdate": "확인 중…",
-  "connectionTimeout": "연결 시간 초과"
+  "connectionTimeout": "연결 시간 초과",
+  "workspaceSyncBarPartial": "입력 동기화: {ready}/{total}개 터미널 준비됨",
+  "workspaceSyncWakeTitle": "연결되지 않은 터미널을 깨우시겠습니까?",
+  "workspaceSyncWakeSummary": "총 {total}개 터미널: 연결됨 {ready}개, 미연결 {notReady}개",
+  "workspaceSyncWakeAll": "모두 깨우고 동기화 ({count})",
+  "workspaceSyncReadyOnly": "연결된 터미널만 동기화 ({count})",
+  "workspaceSyncWakeMore": "{count}개 깨우기",
+  "workspaceSyncStatusTitle": "동기화 터미널 상태",
+  "workspaceSyncStateReady": "동기화됨",
+  "workspaceSyncStateUnopened": "열리지 않음",
+  "snippetBatchSelect": "일괄 실행",
+  "snippetBatchRunServers": "서버 선택 ({count})",
+  "snippetBatchConfirmTitle": "스니펫 {snippets}개 × 서버 {servers}대",
+  "snippetBatchOrder": "실행 순서",
+  "snippetBatchStopOnError": "오류 시 남은 스크립트 중지",
+  "snippetBatchRetryFailed": "실패 항목 재시도",
+  "snippetBatchQueued": "대기 중",
+  "snippetBatchSkipped": "건너뜀"
 }

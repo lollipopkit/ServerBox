@@ -2097,5 +2097,22 @@
   "autoCheckUpdate": "Verificar atualizações automaticamente",
   "checkNow": "Verificar",
   "checkingUpdate": "Verificando…",
-  "connectionTimeout": "Tempo limite de conexão"
+  "connectionTimeout": "Tempo limite de conexão",
+  "workspaceSyncBarPartial": "Entrada sincronizada: {ready}/{total} terminais prontos",
+  "workspaceSyncWakeTitle": "Acordar terminais desconectados?",
+  "workspaceSyncWakeSummary": "{total} terminais: {ready} conectados, {notReady} desconectados",
+  "workspaceSyncWakeAll": "Acordar todos e sincronizar ({count})",
+  "workspaceSyncReadyOnly": "Sincronizar apenas conectados ({count})",
+  "workspaceSyncWakeMore": "Acordar {count}",
+  "workspaceSyncStatusTitle": "Terminais sincronizados",
+  "workspaceSyncStateReady": "Sincronizado",
+  "workspaceSyncStateUnopened": "Não aberto",
+  "snippetBatchSelect": "Execução em lote",
+  "snippetBatchRunServers": "Escolher servidores ({count})",
+  "snippetBatchConfirmTitle": "{snippets} snippets × {servers} servidores",
+  "snippetBatchOrder": "Ordem de execução",
+  "snippetBatchStopOnError": "Parar scripts restantes ao falhar",
+  "snippetBatchRetryFailed": "Tentar falhas novamente",
+  "snippetBatchQueued": "Na fila",
+  "snippetBatchSkipped": "Ignorado"
 }

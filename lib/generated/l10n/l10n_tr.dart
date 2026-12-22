@@ -7450,4 +7450,70 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get connectionTimeout => 'Bağlantı zaman aşımı';
+
+  @override
+  String workspaceSyncBarPartial(int ready, int total) {
+    return 'Girdi eşitleme: $ready/$total terminal hazır';
+  }
+
+  @override
+  String get workspaceSyncWakeTitle =>
+      'Bağlı olmayan terminaller uyandırılsın mı?';
+
+  @override
+  String workspaceSyncWakeSummary(int ready, int total, int notReady) {
+    return '$total terminal: $ready bağlı, $notReady bağlı değil';
+  }
+
+  @override
+  String workspaceSyncWakeAll(int count) {
+    return 'Tümünü uyandır ve eşitle ($count)';
+  }
+
+  @override
+  String workspaceSyncReadyOnly(int count) {
+    return 'Yalnızca bağlı olanları eşitle ($count)';
+  }
+
+  @override
+  String workspaceSyncWakeMore(int count) {
+    return '$count uyandır';
+  }
+
+  @override
+  String get workspaceSyncStatusTitle => 'Eşitlenen terminaller';
+
+  @override
+  String get workspaceSyncStateReady => 'Eşitlendi';
+
+  @override
+  String get workspaceSyncStateUnopened => 'Açılmadı';
+
+  @override
+  String get snippetBatchSelect => 'Toplu çalıştır';
+
+  @override
+  String snippetBatchRunServers(int count) {
+    return 'Sunucu seç ($count)';
+  }
+
+  @override
+  String snippetBatchConfirmTitle(int snippets, int servers) {
+    return '$snippets kod parçası × $servers sunucu';
+  }
+
+  @override
+  String get snippetBatchOrder => 'Çalıştırma sırası';
+
+  @override
+  String get snippetBatchStopOnError => 'Hata olduğunda kalan betikleri durdur';
+
+  @override
+  String get snippetBatchRetryFailed => 'Başarısızları yeniden dene';
+
+  @override
+  String get snippetBatchQueued => 'Sırada';
+
+  @override
+  String get snippetBatchSkipped => 'Atlandı';
 }

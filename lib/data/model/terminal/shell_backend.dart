@@ -99,6 +99,9 @@ class SshShellSession implements ShellSession {
   @override
   Future<void> get done => session.done;
 
+  /// Process exit status reported by the remote SSH server once [done] completes.
+  int? get exitCode => session.exitCode;
+
   @override
   void close() {
     if (_closed) return;

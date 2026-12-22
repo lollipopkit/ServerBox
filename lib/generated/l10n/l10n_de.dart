@@ -7591,4 +7591,69 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get connectionTimeout => 'Verbindungszeitüberschreitung';
+
+  @override
+  String workspaceSyncBarPartial(int ready, int total) {
+    return 'Eingabesynchronisierung: $ready/$total Terminals bereit';
+  }
+
+  @override
+  String get workspaceSyncWakeTitle => 'Nicht verbundene Terminals aufwecken?';
+
+  @override
+  String workspaceSyncWakeSummary(int ready, int total, int notReady) {
+    return '$total Terminals: $ready verbunden, $notReady nicht verbunden';
+  }
+
+  @override
+  String workspaceSyncWakeAll(int count) {
+    return 'Alle aufwecken & synchronisieren ($count)';
+  }
+
+  @override
+  String workspaceSyncReadyOnly(int count) {
+    return 'Nur verbundene synchronisieren ($count)';
+  }
+
+  @override
+  String workspaceSyncWakeMore(int count) {
+    return '$count aufwecken';
+  }
+
+  @override
+  String get workspaceSyncStatusTitle => 'Synchronisierte Terminals';
+
+  @override
+  String get workspaceSyncStateReady => 'Synchronisiert';
+
+  @override
+  String get workspaceSyncStateUnopened => 'Nicht geöffnet';
+
+  @override
+  String get snippetBatchSelect => 'Stapelausführung';
+
+  @override
+  String snippetBatchRunServers(int count) {
+    return 'Server wählen ($count)';
+  }
+
+  @override
+  String snippetBatchConfirmTitle(int snippets, int servers) {
+    return '$snippets Snippets × $servers Server';
+  }
+
+  @override
+  String get snippetBatchOrder => 'Ausführungsreihenfolge';
+
+  @override
+  String get snippetBatchStopOnError => 'Weitere Skripte bei Fehler stoppen';
+
+  @override
+  String get snippetBatchRetryFailed => 'Fehlgeschlagene wiederholen';
+
+  @override
+  String get snippetBatchQueued => 'Warteschlange';
+
+  @override
+  String get snippetBatchSkipped => 'Übersprungen';
 }

@@ -7538,4 +7538,70 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get connectionTimeout => 'Тайм-аут подключения';
+
+  @override
+  String workspaceSyncBarPartial(int ready, int total) {
+    return 'Синхронный ввод: готово $ready/$total терминалов';
+  }
+
+  @override
+  String get workspaceSyncWakeTitle => 'Подключить неактивные терминалы?';
+
+  @override
+  String workspaceSyncWakeSummary(int ready, int total, int notReady) {
+    return 'Всего $total терминалов: подключено $ready, не подключено $notReady';
+  }
+
+  @override
+  String workspaceSyncWakeAll(int count) {
+    return 'Подключить все и синхронизировать ($count)';
+  }
+
+  @override
+  String workspaceSyncReadyOnly(int count) {
+    return 'Только подключённые ($count)';
+  }
+
+  @override
+  String workspaceSyncWakeMore(int count) {
+    return 'Подключить $count';
+  }
+
+  @override
+  String get workspaceSyncStatusTitle => 'Синхронизированные терминалы';
+
+  @override
+  String get workspaceSyncStateReady => 'Синхронизирован';
+
+  @override
+  String get workspaceSyncStateUnopened => 'Не открыт';
+
+  @override
+  String get snippetBatchSelect => 'Пакетный запуск';
+
+  @override
+  String snippetBatchRunServers(int count) {
+    return 'Выбрать серверы ($count)';
+  }
+
+  @override
+  String snippetBatchConfirmTitle(int snippets, int servers) {
+    return '$snippets сниппетов × $servers серверов';
+  }
+
+  @override
+  String get snippetBatchOrder => 'Порядок выполнения';
+
+  @override
+  String get snippetBatchStopOnError =>
+      'Остановить оставшиеся скрипты при ошибке';
+
+  @override
+  String get snippetBatchRetryFailed => 'Повторить неудачные';
+
+  @override
+  String get snippetBatchQueued => 'В очереди';
+
+  @override
+  String get snippetBatchSkipped => 'Пропущено';
 }

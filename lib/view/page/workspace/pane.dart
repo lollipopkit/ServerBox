@@ -86,7 +86,7 @@ class _Pane extends ConsumerWidget {
                   ? _StripHead(pane: this, servers: servers, actions: actions)
                   : _BarHead(pane: this, servers: servers, actions: actions),
             ),
-            if (syncBar) _SyncBar(ws: ws),
+            if (syncBar) _SyncBar(host: host, ws: ws),
             Expanded(
               child: Stack(
                 children: [
@@ -245,36 +245,113 @@ class _SheetHead extends StatelessWidget {
   }
 }
 
-/// `Sync input: what is typed goes to the 3 terminals of this workspace`.
+/// Live sync status strip over a terminal pane.
 class _SyncBar extends StatelessWidget {
-  const _SyncBar({required this.ws});
+  const _SyncBar({required this.host, required this.ws});
 
+  final _WorkspaceTabState host;
   final Workspace ws;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final n = ws.tabs.where((t) => t.view == WorkspaceView.term).length;
-    return ColoredBox(
-      color: scheme.secondaryContainer,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
-        child: Row(
-          children: [
-            Icon(Icons.sync, size: 15, color: scheme.onSecondaryContainer),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                l10n.workspaceSyncBar(n),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: scheme.onSecondaryContainer,
-                ),
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return ValueListenableBuilder<WsSyncSnapshot>(
+      valueListenable: host._mirror.status,
+      builder: (context, snap, _) {
+        final total = snap.total > 0
+            ? snap.total
+            : ws.tabs.where((t) => t.view == WorkspaceView.term).length;
+        final ready = snap.connected;
+        final partial = total > 0 && ready < total;
+        final bg = partial
+            ? Colors.amber.withValues(alpha: dark ? 0.16 : 0.14)
+            : scheme.secondaryContainer;
+        final fg = partial
+            ? (dark ? const Color(0xFFFBBF24) : const Color(0xFFB86200))
+            : scheme.onSecondaryContainer;
+        final parts = <String>[
+          partial
+              ? l10n.workspaceSyncBarPartial(ready, total)
+              : l10n.workspaceSyncBar(ready),
+          if (snap.connecting > 0) '${l10n.connecting} ${snap.connecting}',
+          if (snap.failed > 0) '${libL10n.fail} ${snap.failed}',
+        ];
+        return Material(
+          color: bg,
+          child: InkWell(
+            onTap: host._showSyncStatus,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+              child: Row(
+                children: [
+                  Icon(Icons.sync, size: 15, color: fg),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      parts.join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: fg,
+                      ),
+                    ),
+                  ),
+                  if (snap.notReady > 0) ...[
+                    const SizedBox(width: 6),
+                    _SyncBarChip(
+                      label: l10n.workspaceSyncWakeMore(snap.notReady),
+                      fg: fg,
+                      onTap: host._wakeAllTerminals,
+                    ),
+                  ],
+                  const SizedBox(width: 4),
+                  _SyncBarChip(
+                    label: l10n.status,
+                    fg: fg,
+                    onTap: host._showSyncStatus,
+                  ),
+                ],
               ),
             ),
-          ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SyncBarChip extends StatelessWidget {
+  const _SyncBarChip({
+    required this.label,
+    required this.fg,
+    required this.onTap,
+  });
+
+  final String label;
+  final Color fg;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: fg.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: fg,
+          ),
         ),
       ),
     );
@@ -762,7 +839,19 @@ class _StripTabState extends ConsumerState<_StripTab> {
           if (!tab.live) ...[const SizedBox(width: 5), _offMark(context)],
           if (sync) ...[
             const SizedBox(width: 5),
-            Icon(Icons.sync, size: 15, color: scheme.primary),
+            ValueListenableBuilder<WsSyncSnapshot>(
+              valueListenable: pane.host._mirror.status,
+              builder: (_, snap, _) {
+                final st = snap.stateOf(tab.id);
+                final color = switch (st) {
+                  WsTermSyncState.connected => scheme.primary,
+                  WsTermSyncState.failed ||
+                  WsTermSyncState.unavailable => scheme.error,
+                  _ => fg.withValues(alpha: fg.a * 0.45),
+                };
+                return Icon(Icons.sync, size: 15, color: color);
+              },
+            ),
           ],
           const SizedBox(width: 3),
           Opacity(

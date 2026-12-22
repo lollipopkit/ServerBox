@@ -12724,6 +12724,108 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Connection timeout'**
   String get connectionTimeout;
+
+  /// Bar over a terminal when only some terminals in the workspace are connected to synchronized input.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync input: {ready}/{total} terminals ready'**
+  String workspaceSyncBarPartial(int ready, int total);
+
+  /// Dialog title asking whether to wake unconnected terminals before syncing input.
+  ///
+  /// In en, this message translates to:
+  /// **'Wake unconnected terminals?'**
+  String get workspaceSyncWakeTitle;
+
+  /// Summary of connected and unconnected terminals in the workspace.
+  ///
+  /// In en, this message translates to:
+  /// **'{total} terminals: {ready} connected, {notReady} not connected'**
+  String workspaceSyncWakeSummary(int ready, int total, int notReady);
+
+  /// Button to wake all terminals in the workspace and sync input.
+  ///
+  /// In en, this message translates to:
+  /// **'Wake all & sync ({count})'**
+  String workspaceSyncWakeAll(int count);
+
+  /// Button to sync input only to terminals that are already connected.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync connected only ({count})'**
+  String workspaceSyncReadyOnly(int count);
+
+  /// Compact bar action to wake remaining unconnected terminals.
+  ///
+  /// In en, this message translates to:
+  /// **'Wake {count}'**
+  String workspaceSyncWakeMore(int count);
+
+  /// Sheet title listing every terminal in the workspace and its sync connection state.
+  ///
+  /// In en, this message translates to:
+  /// **'Synced terminals'**
+  String get workspaceSyncStatusTitle;
+
+  /// Badge showing a terminal is connected and receiving synchronized input.
+  ///
+  /// In en, this message translates to:
+  /// **'Synced'**
+  String get workspaceSyncStateReady;
+
+  /// Badge showing a terminal tab has not been opened yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Not opened'**
+  String get workspaceSyncStateUnopened;
+
+  /// Action to toggle multi-selection for batch snippet execution.
+  ///
+  /// In en, this message translates to:
+  /// **'Batch run'**
+  String get snippetBatchSelect;
+
+  /// Button to pick target servers for the selected snippets.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick servers ({count})'**
+  String snippetBatchRunServers(int count);
+
+  /// Title showing how many snippets will run across how many servers.
+  ///
+  /// In en, this message translates to:
+  /// **'{snippets} snippets × {servers} servers'**
+  String snippetBatchConfirmTitle(int snippets, int servers);
+
+  /// Section header for the ordered list of snippets to execute.
+  ///
+  /// In en, this message translates to:
+  /// **'Execution order'**
+  String get snippetBatchOrder;
+
+  /// Toggle to stop running remaining snippets on a server if a step fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop remaining scripts on error'**
+  String get snippetBatchStopOnError;
+
+  /// Action to re-run only failed servers in a batch snippet execution.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry failed'**
+  String get snippetBatchRetryFailed;
+
+  /// Status for a server waiting for a concurrency slot in batch snippet execution.
+  ///
+  /// In en, this message translates to:
+  /// **'Queued'**
+  String get snippetBatchQueued;
+
+  /// Status for a snippet step skipped after an earlier step failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Skipped'**
+  String get snippetBatchSkipped;
 }
 
 class _AppLocalizationsDelegate

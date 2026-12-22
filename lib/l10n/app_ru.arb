@@ -2097,5 +2097,22 @@
   "autoCheckUpdate": "Автоматически проверять обновления",
   "checkNow": "Проверить",
   "checkingUpdate": "Проверка…",
-  "connectionTimeout": "Тайм-аут подключения"
+  "connectionTimeout": "Тайм-аут подключения",
+  "workspaceSyncBarPartial": "Синхронный ввод: готово {ready}/{total} терминалов",
+  "workspaceSyncWakeTitle": "Подключить неактивные терминалы?",
+  "workspaceSyncWakeSummary": "Всего {total} терминалов: подключено {ready}, не подключено {notReady}",
+  "workspaceSyncWakeAll": "Подключить все и синхронизировать ({count})",
+  "workspaceSyncReadyOnly": "Только подключённые ({count})",
+  "workspaceSyncWakeMore": "Подключить {count}",
+  "workspaceSyncStatusTitle": "Синхронизированные терминалы",
+  "workspaceSyncStateReady": "Синхронизирован",
+  "workspaceSyncStateUnopened": "Не открыт",
+  "snippetBatchSelect": "Пакетный запуск",
+  "snippetBatchRunServers": "Выбрать серверы ({count})",
+  "snippetBatchConfirmTitle": "{snippets} сниппетов × {servers} серверов",
+  "snippetBatchOrder": "Порядок выполнения",
+  "snippetBatchStopOnError": "Остановить оставшиеся скрипты при ошибке",
+  "snippetBatchRetryFailed": "Повторить неудачные",
+  "snippetBatchQueued": "В очереди",
+  "snippetBatchSkipped": "Пропущено"
 }

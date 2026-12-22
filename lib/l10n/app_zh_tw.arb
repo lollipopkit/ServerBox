@@ -2097,5 +2097,22 @@
   "autoCheckUpdate": "自動檢查更新",
   "checkNow": "檢查",
   "checkingUpdate": "檢查中…",
-  "connectionTimeout": "連線逾時"
+  "connectionTimeout": "連線逾時",
+  "workspaceSyncBarPartial": "同步輸入：{ready}/{total} 個終端機已就緒",
+  "workspaceSyncWakeTitle": "喚醒未連線終端機？",
+  "workspaceSyncWakeSummary": "共 {total} 個終端機：{ready} 個已連線，{notReady} 個未連線",
+  "workspaceSyncWakeAll": "全部喚醒並同步 ({count})",
+  "workspaceSyncReadyOnly": "僅同步已連線 ({count})",
+  "workspaceSyncWakeMore": "喚醒 {count} 個",
+  "workspaceSyncStatusTitle": "同步終端機狀態",
+  "workspaceSyncStateReady": "已同步",
+  "workspaceSyncStateUnopened": "未開啟",
+  "snippetBatchSelect": "多選批次執行",
+  "snippetBatchRunServers": "選伺服器執行 ({count})",
+  "snippetBatchConfirmTitle": "{snippets} 個指令 × {servers} 台伺服器",
+  "snippetBatchOrder": "執行順序",
+  "snippetBatchStopOnError": "單一指令失敗時停止該機後續指令",
+  "snippetBatchRetryFailed": "重試失敗",
+  "snippetBatchQueued": "排隊中",
+  "snippetBatchSkipped": "已略過"
 }

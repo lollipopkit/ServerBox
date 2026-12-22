@@ -7444,4 +7444,71 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get connectionTimeout => 'Batas waktu koneksi';
+
+  @override
+  String workspaceSyncBarPartial(int ready, int total) {
+    return 'Sinkronisasi input: $ready/$total terminal siap';
+  }
+
+  @override
+  String get workspaceSyncWakeTitle =>
+      'Bangunkan terminal yang belum terhubung?';
+
+  @override
+  String workspaceSyncWakeSummary(int ready, int total, int notReady) {
+    return '$total terminal: $ready terhubung, $notReady belum terhubung';
+  }
+
+  @override
+  String workspaceSyncWakeAll(int count) {
+    return 'Bangunkan semua & sinkronkan ($count)';
+  }
+
+  @override
+  String workspaceSyncReadyOnly(int count) {
+    return 'Sinkronkan yang terhubung saja ($count)';
+  }
+
+  @override
+  String workspaceSyncWakeMore(int count) {
+    return 'Bangunkan $count';
+  }
+
+  @override
+  String get workspaceSyncStatusTitle => 'Terminal tersinkron';
+
+  @override
+  String get workspaceSyncStateReady => 'Tersinkron';
+
+  @override
+  String get workspaceSyncStateUnopened => 'Belum dibuka';
+
+  @override
+  String get snippetBatchSelect => 'Jalankan massal';
+
+  @override
+  String snippetBatchRunServers(int count) {
+    return 'Pilih server ($count)';
+  }
+
+  @override
+  String snippetBatchConfirmTitle(int snippets, int servers) {
+    return '$snippets cuplikan × $servers server';
+  }
+
+  @override
+  String get snippetBatchOrder => 'Urutan eksekusi';
+
+  @override
+  String get snippetBatchStopOnError =>
+      'Hentikan skrip berikutnya saat terjadi error';
+
+  @override
+  String get snippetBatchRetryFailed => 'Coba ulang yang gagal';
+
+  @override
+  String get snippetBatchQueued => 'Dalam antrean';
+
+  @override
+  String get snippetBatchSkipped => 'Dilewati';
 }

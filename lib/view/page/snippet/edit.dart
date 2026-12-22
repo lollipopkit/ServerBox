@@ -12,7 +12,7 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/snippet.dart';
 import 'package:server_box/data/provider/tag_registry.dart';
 import 'package:server_box/data/store/entity_store.dart';
-import 'package:server_box/view/page/ssh/snippet_run.dart';
+import 'package:server_box/view/page/snippet/batch_run.dart';
 import 'package:server_box/view/widget/app_link.dart';
 import 'package:server_box/view/widget/server_picker.dart';
 import 'package:server_box/view/widget/tag_manager_sheet.dart';
@@ -427,25 +427,11 @@ class _SnippetEditPageState extends ConsumerState<SnippetEditPage> {
     _leave();
   }
 
-  /// Picks a server, then runs what is in the editor on it.
+  /// Picks one or more servers, then runs what is in the editor on them.
   Future<void> _run() async {
     final snippet = _draft();
     if (snippet == null) return;
-
-    if (ref.read(serversProvider).servers.isEmpty) {
-      Toast.show(libL10n.empty);
-      return;
-    }
-
-    final chosen = await pickServer(context, title: libL10n.server);
-    if (chosen == null || !mounted) return;
-
-    unawaited(
-      SnippetRunPage.route.go(
-        context,
-        SnippetRunPageArgs(spi: chosen, snippet: snippet),
-      ),
-    );
+    await launchSnippetsRun(context, ref, [snippet]);
   }
 
   void _insertToken(String token) {

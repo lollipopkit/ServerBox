@@ -356,6 +356,40 @@ final class Workspace {
     return _wake(serverId);
   }
 
+  /// Every asleep terminal tab in this workspace running.
+  Workspace wakeAllTerminals() {
+    if (!tabs.any((t) => t.view == WorkspaceView.term && !t.live)) return this;
+    return copyWith(
+      panes: {
+        for (final e in panes.entries)
+          e.key: e.value.copyWith(
+            tabs: [
+              for (final t in e.value.tabs)
+                t.view == WorkspaceView.term && !t.live
+                    ? t.copyWith(live: true)
+                    : t,
+            ],
+          ),
+      },
+    );
+  }
+
+  /// Wakes a single asleep tab by [tabId].
+  Workspace wakeTab(String tabId) {
+    if (!tabs.any((t) => t.id == tabId && !t.live)) return this;
+    return copyWith(
+      panes: {
+        for (final e in panes.entries)
+          e.key: e.value.copyWith(
+            tabs: [
+              for (final t in e.value.tabs)
+                t.id == tabId && !t.live ? t.copyWith(live: true) : t,
+            ],
+          ),
+      },
+    );
+  }
+
   Workspace _wake(String serverId) => copyWith(
     panes: {
       for (final e in panes.entries)

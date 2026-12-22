@@ -2097,5 +2097,22 @@
   "autoCheckUpdate": "自動アップデート確認",
   "checkNow": "確認",
   "checkingUpdate": "確認中…",
-  "connectionTimeout": "接続タイムアウト"
+  "connectionTimeout": "接続タイムアウト",
+  "workspaceSyncBarPartial": "入力の同期: {ready}/{total} 個のターミナルが準備完了",
+  "workspaceSyncWakeTitle": "未接続のターミナルを起動しますか？",
+  "workspaceSyncWakeSummary": "合計 {total} 個のターミナル: 接続済み {ready}、未接続 {notReady}",
+  "workspaceSyncWakeAll": "すべて起動して同期 ({count})",
+  "workspaceSyncReadyOnly": "接続済みのみ同期 ({count})",
+  "workspaceSyncWakeMore": "{count} 個を起動",
+  "workspaceSyncStatusTitle": "同期ターミナルの状態",
+  "workspaceSyncStateReady": "同期中",
+  "workspaceSyncStateUnopened": "未表示",
+  "snippetBatchSelect": "一括実行",
+  "snippetBatchRunServers": "サーバーを選択 ({count})",
+  "snippetBatchConfirmTitle": "{snippets} 件のスニペット × {servers} 台のサーバー",
+  "snippetBatchOrder": "実行順序",
+  "snippetBatchStopOnError": "エラー時に残りのスクリプトを停止",
+  "snippetBatchRetryFailed": "失敗分を再試行",
+  "snippetBatchQueued": "待機中",
+  "snippetBatchSkipped": "スキップ"
 }

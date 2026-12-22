@@ -8906,5 +8906,120 @@
   "connectionTimeout": "Connection timeout",
   "@connectionTimeout": {
     "description": "Setting label for the maximum time to wait when establishing a server or SSH connection."
+  },
+  "workspaceSyncBarPartial": "Sync input: {ready}/{total} terminals ready",
+  "@workspaceSyncBarPartial": {
+    "description": "Bar over a terminal when only some terminals in the workspace are connected to synchronized input.",
+    "placeholders": {
+      "ready": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "workspaceSyncWakeTitle": "Wake unconnected terminals?",
+  "@workspaceSyncWakeTitle": {
+    "description": "Dialog title asking whether to wake unconnected terminals before syncing input."
+  },
+  "workspaceSyncWakeSummary": "{total} terminals: {ready} connected, {notReady} not connected",
+  "@workspaceSyncWakeSummary": {
+    "description": "Summary of connected and unconnected terminals in the workspace.",
+    "placeholders": {
+      "ready": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "notReady": {
+        "type": "int"
+      }
+    }
+  },
+  "workspaceSyncWakeAll": "Wake all & sync ({count})",
+  "@workspaceSyncWakeAll": {
+    "description": "Button to wake all terminals in the workspace and sync input.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "workspaceSyncReadyOnly": "Sync connected only ({count})",
+  "@workspaceSyncReadyOnly": {
+    "description": "Button to sync input only to terminals that are already connected.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "workspaceSyncWakeMore": "Wake {count}",
+  "@workspaceSyncWakeMore": {
+    "description": "Compact bar action to wake remaining unconnected terminals.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "workspaceSyncStatusTitle": "Synced terminals",
+  "@workspaceSyncStatusTitle": {
+    "description": "Sheet title listing every terminal in the workspace and its sync connection state."
+  },
+  "workspaceSyncStateReady": "Synced",
+  "@workspaceSyncStateReady": {
+    "description": "Badge showing a terminal is connected and receiving synchronized input."
+  },
+  "workspaceSyncStateUnopened": "Not opened",
+  "@workspaceSyncStateUnopened": {
+    "description": "Badge showing a terminal tab has not been opened yet."
+  },
+  "snippetBatchSelect": "Batch run",
+  "@snippetBatchSelect": {
+    "description": "Action to toggle multi-selection for batch snippet execution."
+  },
+  "snippetBatchRunServers": "Pick servers ({count})",
+  "@snippetBatchRunServers": {
+    "description": "Button to pick target servers for the selected snippets.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "snippetBatchConfirmTitle": "{snippets} snippets × {servers} servers",
+  "@snippetBatchConfirmTitle": {
+    "description": "Title showing how many snippets will run across how many servers.",
+    "placeholders": {
+      "snippets": {
+        "type": "int"
+      },
+      "servers": {
+        "type": "int"
+      }
+    }
+  },
+  "snippetBatchOrder": "Execution order",
+  "@snippetBatchOrder": {
+    "description": "Section header for the ordered list of snippets to execute."
+  },
+  "snippetBatchStopOnError": "Stop remaining scripts on error",
+  "@snippetBatchStopOnError": {
+    "description": "Toggle to stop running remaining snippets on a server if a step fails."
+  },
+  "snippetBatchRetryFailed": "Retry failed",
+  "@snippetBatchRetryFailed": {
+    "description": "Action to re-run only failed servers in a batch snippet execution."
+  },
+  "snippetBatchQueued": "Queued",
+  "@snippetBatchQueued": {
+    "description": "Status for a server waiting for a concurrency slot in batch snippet execution."
+  },
+  "snippetBatchSkipped": "Skipped",
+  "@snippetBatchSkipped": {
+    "description": "Status for a snippet step skipped after an earlier step failed."
   }
 }

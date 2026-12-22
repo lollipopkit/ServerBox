@@ -7534,4 +7534,69 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get connectionTimeout => 'Тайм-аут підключення';
+
+  @override
+  String workspaceSyncBarPartial(int ready, int total) {
+    return 'Синхронне введення: готово $ready/$total терміналів';
+  }
+
+  @override
+  String get workspaceSyncWakeTitle => 'Підключити неактивні термінали?';
+
+  @override
+  String workspaceSyncWakeSummary(int ready, int total, int notReady) {
+    return 'Усього $total терміналів: підключено $ready, не підключено $notReady';
+  }
+
+  @override
+  String workspaceSyncWakeAll(int count) {
+    return 'Підключити всі та синхронізувати ($count)';
+  }
+
+  @override
+  String workspaceSyncReadyOnly(int count) {
+    return 'Лише підключені ($count)';
+  }
+
+  @override
+  String workspaceSyncWakeMore(int count) {
+    return 'Підключити $count';
+  }
+
+  @override
+  String get workspaceSyncStatusTitle => 'Синхронізовані термінали';
+
+  @override
+  String get workspaceSyncStateReady => 'Синхронізовано';
+
+  @override
+  String get workspaceSyncStateUnopened => 'Не відкрито';
+
+  @override
+  String get snippetBatchSelect => 'Пакетний запуск';
+
+  @override
+  String snippetBatchRunServers(int count) {
+    return 'Обрати сервери ($count)';
+  }
+
+  @override
+  String snippetBatchConfirmTitle(int snippets, int servers) {
+    return '$snippets сніпетів × $servers серверів';
+  }
+
+  @override
+  String get snippetBatchOrder => 'Порядок виконання';
+
+  @override
+  String get snippetBatchStopOnError => 'Зупинити решту скриптів при помилці';
+
+  @override
+  String get snippetBatchRetryFailed => 'Повторити невдалі';
+
+  @override
+  String get snippetBatchQueued => 'У черзі';
+
+  @override
+  String get snippetBatchSkipped => 'Пропущено';
 }

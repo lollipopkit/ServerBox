@@ -42,6 +42,7 @@ class _WsArea extends ConsumerWidget {
           if (!tiled) laid = _layout(root, full);
           if (current) host._laidOut = laid.panes;
           final shown = {for (final p in laid.panes) p.id: p.rect};
+          final fallbackRect = laid.panes.firstOrNull?.rect ?? full;
           final home = ref.watch(currentHomeTabProvider);
           final homeOn = home == null || home == AppTab.workspace;
           return ValueListenableBuilder(
@@ -52,6 +53,7 @@ class _WsArea extends ConsumerWidget {
                   _positioned(
                     id,
                     shown[id],
+                    fallbackRect: fallbackRect,
                     resizing: resizing,
                     visible: current && homeOn,
                     reduceMotion: context.reduceMotion,
@@ -119,6 +121,7 @@ class _WsArea extends ConsumerWidget {
   Widget _positioned(
     String id,
     Rect? rect, {
+    required Rect fallbackRect,
     required bool resizing,
     required bool visible,
     required bool reduceMotion,
@@ -139,9 +142,9 @@ class _WsArea extends ConsumerWidget {
     );
     if (rect == null) {
       // Not painted, but kept — see the class — and laid out at the size it
-      // last had: a terminal given no room would tell its shell it has no
-      // columns, and one given another size would be resized for nothing.
-      final last = host._paneRects[id] ?? Rect.zero;
+      // last had (persisting the fallback on first use so later layout changes
+      // to visible panes do not keep resizing a hidden terminal).
+      final last = host._paneRects[id] ??= fallbackRect;
       return Positioned.fromRect(
         key: ValueKey(id),
         rect: last,

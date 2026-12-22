@@ -7185,4 +7185,69 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get connectionTimeout => '接続タイムアウト';
+
+  @override
+  String workspaceSyncBarPartial(int ready, int total) {
+    return '入力の同期: $ready/$total 個のターミナルが準備完了';
+  }
+
+  @override
+  String get workspaceSyncWakeTitle => '未接続のターミナルを起動しますか？';
+
+  @override
+  String workspaceSyncWakeSummary(int ready, int total, int notReady) {
+    return '合計 $total 個のターミナル: 接続済み $ready、未接続 $notReady';
+  }
+
+  @override
+  String workspaceSyncWakeAll(int count) {
+    return 'すべて起動して同期 ($count)';
+  }
+
+  @override
+  String workspaceSyncReadyOnly(int count) {
+    return '接続済みのみ同期 ($count)';
+  }
+
+  @override
+  String workspaceSyncWakeMore(int count) {
+    return '$count 個を起動';
+  }
+
+  @override
+  String get workspaceSyncStatusTitle => '同期ターミナルの状態';
+
+  @override
+  String get workspaceSyncStateReady => '同期中';
+
+  @override
+  String get workspaceSyncStateUnopened => '未表示';
+
+  @override
+  String get snippetBatchSelect => '一括実行';
+
+  @override
+  String snippetBatchRunServers(int count) {
+    return 'サーバーを選択 ($count)';
+  }
+
+  @override
+  String snippetBatchConfirmTitle(int snippets, int servers) {
+    return '$snippets 件のスニペット × $servers 台のサーバー';
+  }
+
+  @override
+  String get snippetBatchOrder => '実行順序';
+
+  @override
+  String get snippetBatchStopOnError => 'エラー時に残りのスクリプトを停止';
+
+  @override
+  String get snippetBatchRetryFailed => '失敗分を再試行';
+
+  @override
+  String get snippetBatchQueued => '待機中';
+
+  @override
+  String get snippetBatchSkipped => 'スキップ';
 }

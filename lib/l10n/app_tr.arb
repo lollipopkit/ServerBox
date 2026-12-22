@@ -2097,5 +2097,22 @@
   "autoCheckUpdate": "Güncellemeleri otomatik denetle",
   "checkNow": "Denetle",
   "checkingUpdate": "Denetleniyor…",
-  "connectionTimeout": "Bağlantı zaman aşımı"
+  "connectionTimeout": "Bağlantı zaman aşımı",
+  "workspaceSyncBarPartial": "Girdi eşitleme: {ready}/{total} terminal hazır",
+  "workspaceSyncWakeTitle": "Bağlı olmayan terminaller uyandırılsın mı?",
+  "workspaceSyncWakeSummary": "{total} terminal: {ready} bağlı, {notReady} bağlı değil",
+  "workspaceSyncWakeAll": "Tümünü uyandır ve eşitle ({count})",
+  "workspaceSyncReadyOnly": "Yalnızca bağlı olanları eşitle ({count})",
+  "workspaceSyncWakeMore": "{count} uyandır",
+  "workspaceSyncStatusTitle": "Eşitlenen terminaller",
+  "workspaceSyncStateReady": "Eşitlendi",
+  "workspaceSyncStateUnopened": "Açılmadı",
+  "snippetBatchSelect": "Toplu çalıştır",
+  "snippetBatchRunServers": "Sunucu seç ({count})",
+  "snippetBatchConfirmTitle": "{snippets} kod parçası × {servers} sunucu",
+  "snippetBatchOrder": "Çalıştırma sırası",
+  "snippetBatchStopOnError": "Hata olduğunda kalan betikleri durdur",
+  "snippetBatchRetryFailed": "Başarısızları yeniden dene",
+  "snippetBatchQueued": "Sırada",
+  "snippetBatchSkipped": "Atlandı"
 }

@@ -531,6 +531,22 @@ class SSHPageState extends ConsumerState<SSHPage>
   /// Re-establishes the link of this terminal session.
   Future<void> reconnect() => _reconnectCoordinator.reconnectUser();
 
+  /// Retries an initial failed connection or reconnects a dropped session.
+  ///
+  /// When [silent] is true, avoids confirmation/progress sheets so batch
+  /// workspace wakeups do not stack modal dialogs.
+  Future<void> retryOrReconnect({bool silent = false}) {
+    if (!_adopted &&
+        (_connectionStep == TerminalConnectionStep.connectionFailed ||
+            _connectionStep == TerminalConnectionStep.shellFailed)) {
+      return _initTerminal();
+    }
+    if (_sess.foreground == null) {
+      return silent ? _reconnectCoordinator.reconnectSilently() : reconnect();
+    }
+    return Future.value();
+  }
+
   /// The output as plain text, for a screen reader or for selecting by line.
   void openTextView() => TerminalTextPage.route.go(context, _terminal);
 

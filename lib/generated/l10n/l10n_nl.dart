@@ -7559,4 +7559,69 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get connectionTimeout => 'Verbindingstime-out';
+
+  @override
+  String workspaceSyncBarPartial(int ready, int total) {
+    return 'Invoer synchroniseren: $ready/$total terminals gereed';
+  }
+
+  @override
+  String get workspaceSyncWakeTitle => 'Niet-verbonden terminals activeren?';
+
+  @override
+  String workspaceSyncWakeSummary(int ready, int total, int notReady) {
+    return '$total terminals: $ready verbonden, $notReady niet verbonden';
+  }
+
+  @override
+  String workspaceSyncWakeAll(int count) {
+    return 'Alle activeren en synchroniseren ($count)';
+  }
+
+  @override
+  String workspaceSyncReadyOnly(int count) {
+    return 'Alleen verbonden synchroniseren ($count)';
+  }
+
+  @override
+  String workspaceSyncWakeMore(int count) {
+    return '$count activeren';
+  }
+
+  @override
+  String get workspaceSyncStatusTitle => 'Gesynchroniseerde terminals';
+
+  @override
+  String get workspaceSyncStateReady => 'Gesynchroniseerd';
+
+  @override
+  String get workspaceSyncStateUnopened => 'Niet geopend';
+
+  @override
+  String get snippetBatchSelect => 'Batchuitvoering';
+
+  @override
+  String snippetBatchRunServers(int count) {
+    return 'Servers kiezen ($count)';
+  }
+
+  @override
+  String snippetBatchConfirmTitle(int snippets, int servers) {
+    return '$snippets snippets × $servers servers';
+  }
+
+  @override
+  String get snippetBatchOrder => 'Uitvoeringsvolgorde';
+
+  @override
+  String get snippetBatchStopOnError => 'Overige scripts stoppen bij fout';
+
+  @override
+  String get snippetBatchRetryFailed => 'Mislukte opnieuw proberen';
+
+  @override
+  String get snippetBatchQueued => 'In wachtrij';
+
+  @override
+  String get snippetBatchSkipped => 'Overgeslagen';
 }
