@@ -679,8 +679,10 @@ pub async fn put_settings(req: HttpRequest, body: web::types::Json<config::Setti
     if let Err(code) = config::check(&w) {
         return Ok(bad(code));
     }
-    if let Err(e) = config::store(&state.db, &state.sealer, &w).await {
-        return Ok(refused(e.into()));
+    match config::store(&state.db, &state.sealer, &w).await {
+        Ok(Ok(())) => {}
+        Ok(Err(code)) => return Ok(bad(code)),
+        Err(e) => return Ok(refused(e.into())),
     }
     if let Err(e) = state.agent.reconfigure().await {
         tracing::warn!("agent mode: applying the configuration: {e:#}");

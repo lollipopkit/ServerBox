@@ -384,6 +384,18 @@ pub struct AgentMode {
     /// The model servers on this machine offered as providers
     /// ([`Self::set_app_providers`]).
     apps: Arc<std::sync::RwLock<Vec<config::AppProvider>>>,
+    /// Provider endpoint bindings currently applied in the pi runtime, shared
+    /// with [`config::AppCredentials`] so credential lookups stay bound to the
+    /// active runtime endpoints across settings/app reconfigurations.
+    applied_providers: Arc<std::sync::RwLock<HashMap<String, config::AppliedProvider>>>,
+    /// Serialises runtime provider reconfiguration (`providers.setCustom`).
+    apply_lock: tokio::sync::Mutex<()>,
+    /// Monotonic configuration generation bumped before every reconfiguration;
+    /// starts at 1 so `applied_gen == 0` always signals "needs apply".
+    config_gen: std::sync::atomic::AtomicU64,
+    /// Last `config_gen` successfully committed to `providers.setCustom` (0
+    /// when never applied or while fenced in `Switching`).
+    applied_gen: std::sync::atomic::AtomicU64,
     /// The machine's model servers are worked out one at a time
     /// (`inference::refresh_providers`), asks made meanwhile counting as one.
     pub app_refresh: tokio::sync::Mutex<()>,
@@ -473,6 +485,10 @@ impl AgentMode {
             mcp_oauth: mcp_oauth::Flows::default(),
             skills_root: skills::root(&dir),
             apps: Arc::default(),
+            applied_providers: Arc::default(),
+            apply_lock: tokio::sync::Mutex::new(()),
+            config_gen: std::sync::atomic::AtomicU64::new(1),
+            applied_gen: std::sync::atomic::AtomicU64::new(0),
             app_refresh: tokio::sync::Mutex::new(()),
             app_refresh_asked: std::sync::atomic::AtomicBool::new(false),
             dir,
@@ -609,11 +625,20 @@ impl AgentMode {
         self.dir.join("chats")
     }
 
+    fn needs_apply(&self) -> bool {
+        self.applied_gen.load(Ordering::Acquire) != self.config_gen.load(Ordering::Acquire)
+    }
+
     /// The runtime, started on first use with the current configuration.
     async fn runtime(&self) -> anyhow::Result<Runtime> {
         let mut rt = self.runtime.lock().await;
         if let Some(r) = rt.as_ref() {
-            return Ok(r.clone());
+            let r = r.clone();
+            drop(rt);
+            if self.needs_apply() {
+                self.apply(&r, true).await?;
+            }
+            return Ok(r);
         }
         files::private_dir(&self.dir).await?;
         // Derived from the credentials key, which is what stands apart from
@@ -624,7 +649,10 @@ impl AgentMode {
         let r = Runtime::start(PiConfig {
             dir: self.dir.clone(),
             key: Some(chat_key),
-            credentials: Arc::new(config::AppCredentials { db: config::DbCredentials { db: self.db.clone(), sealer: self.sealer.clone() }, apps: self.apps.clone() }),
+            credentials: Arc::new(config::AppCredentials {
+                db: config::DbCredentials { db: self.db.clone(), sealer: self.sealer.clone() },
+                applied: self.applied_providers.clone(),
+            }),
             fetch: self.fetch.clone(),
             // What reaches a model is whatever the server printed.
             // TODO: a panel setting for it, as the app has.
@@ -636,7 +664,11 @@ impl AgentMode {
             })),
         })
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-        self.apply(&r, &config::load(&self.db).await?).await?;
+        if let Err(e) = self.apply(&r, false).await {
+            self.applied_providers.write_locked().clear();
+            self.applied_gen.store(0, Ordering::Release);
+            return Err(e);
+        }
         *rt = Some(r.clone());
         Ok(r)
     }
@@ -666,7 +698,7 @@ impl AgentMode {
     pub async fn set_app_providers(&self, apps: Vec<config::AppProvider>) -> anyhow::Result<()> {
         {
             let mut current = self.apps.write_locked();
-            if *current == apps {
+            if *current == apps && !self.needs_apply() {
                 return Ok(());
             }
             *current = apps;
@@ -678,13 +710,77 @@ impl AgentMode {
         self.apps.read_locked().clone()
     }
 
-    async fn apply(&self, rt: &Runtime, settings: &config::Settings) -> anyhow::Result<()> {
-        let providers = self.providers(settings);
-        self.fetch.set_insecure_origins(providers.iter().filter_map(config::Provider::insecure_origin).collect());
+    async fn apply(&self, rt: &Runtime, only_if_needed: bool) -> anyhow::Result<()> {
+        let _guard = self.apply_lock.lock().await;
+        // Snapshot `config_gen` *before* loading DB/apps so any concurrent write
+        // that bumps `config_gen` after this point stays dirty (`applied_gen < config_gen`)
+        // and triggers a follow-up apply instead of being lost.
+        let target = self.config_gen.load(Ordering::Acquire);
+        if only_if_needed && self.applied_gen.load(Ordering::Acquire) == target {
+            return Ok(());
+        }
+        let settings = config::load(&self.db).await?;
+        let apps = self.apps.read_locked().clone();
+        let mut providers = settings.providers.clone();
+        let mut next = HashMap::new();
+        for p in &settings.providers {
+            next.insert(
+                p.id.clone(),
+                config::AppliedProvider::Custom {
+                    api: p.api.clone(),
+                    base_url: config::normalize_base_url(&p.base_url).to_string(),
+                    allow_insecure: p.allow_insecure,
+                },
+            );
+        }
+        for app in apps {
+            if !next.contains_key(&app.provider.id) {
+                next.insert(
+                    app.provider.id.clone(),
+                    config::AppliedProvider::App {
+                        api: app.provider.api.clone(),
+                        base_url: config::normalize_base_url(&app.provider.base_url).to_string(),
+                        allow_insecure: app.provider.allow_insecure,
+                        key: app.key,
+                    },
+                );
+                providers.push(app.provider);
+            }
+        }
+        // Invalidate `applied_gen` before fencing so a failed or cancelled
+        // `set_custom_providers` is automatically retried on the next runtime
+        // use rather than leaving providers stuck in `Switching`.
+        self.applied_gen.store(0, Ordering::Release);
+        // Fence changing providers before replacing pi's registry so in-flight
+        // requests never receive another endpoint's key during reconfiguration.
+        // Also restrict plain-HTTP origins to unchanged providers until the
+        // new registry is committed in pi.
+        let stable_insecure: Vec<String> = {
+            let mut applied = self.applied_providers.write_locked();
+            for (id, next_binding) in &next {
+                if applied.get(id) != Some(next_binding) {
+                    applied.insert(id.clone(), config::AppliedProvider::Switching);
+                }
+            }
+            let removed: Vec<String> = applied.keys().filter(|id| !next.contains_key(*id)).cloned().collect();
+            for id in removed {
+                applied.insert(id, config::AppliedProvider::Switching);
+            }
+            providers
+                .iter()
+                .filter(|p| !matches!(applied.get(&p.id), Some(config::AppliedProvider::Switching)))
+                .filter_map(config::Provider::insecure_origin)
+                .collect()
+        };
+        self.fetch.set_insecure_origins(stable_insecure);
         rt.set_custom_providers(Value::Array(providers.iter().map(config::Provider::to_pi).collect()))
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
+        self.fetch.set_insecure_origins(providers.iter().filter_map(config::Provider::insecure_origin).collect());
+        *self.applied_providers.write_locked() = next;
+        self.applied_gen.store(target, Ordering::Release);
         self.max_running.store(settings.max_running, Ordering::Relaxed);
+        drop(_guard);
         // An endpoint's listed models exist for pi only once listed (from its
         // cache, or the endpoint): until then a model it lists is "unavailable"
         // and no task can open. Listed apart, so a slow endpoint holds up only
@@ -710,23 +806,30 @@ impl AgentMode {
 
     /// After the configuration changed.
     pub async fn reconfigure(&self) -> anyhow::Result<()> {
-        let settings = config::load(&self.db).await?;
-        self.max_running.store(settings.max_running, Ordering::Relaxed);
+        // Bump generation before any `.await` so cancellation or error anywhere
+        // below cannot lose this update or be overwritten by an in-flight apply.
+        self.config_gen.fetch_add(1, Ordering::AcqRel);
         let rt = self.runtime.lock().await.clone();
         if let Some(rt) = rt {
-            self.apply(&rt, &settings).await?;
+            self.apply(&rt, false).await?;
+        } else {
+            let settings = config::load(&self.db).await?;
+            self.max_running.store(settings.max_running, Ordering::Relaxed);
         }
         Ok(())
     }
 
     /// The models the endpoint [base_url] lists, before it is saved: with
-    /// [key], or the credential stored for [stored_for]. Only an
-    /// OpenAI-compatible endpoint lists its models.
+    /// [key], or the credential stored for [stored_for] when [stored_for]
+    /// matches a saved custom provider with the exact same `(api, base_url,
+    /// allow_insecure)`. Only an OpenAI-compatible endpoint lists its models.
     pub async fn probe(&self, api: &str, base_url: &str, allow_insecure: bool, key: Option<String>, stored_for: Option<&str>) -> Result<Value, FlowError> {
         config::check_endpoint(api, base_url, allow_insecure).map_err(FlowError::Invalid)?;
         let credential = match (key, stored_for) {
             (Some(k), _) if !k.trim().is_empty() => Some(json!({ "type": "api_key", "key": k.trim() })),
-            (_, Some(id)) => fl_pi_llm::host::Credentials::read(&config::DbCredentials { db: self.db.clone(), sealer: self.sealer.clone() }, id).await.map_err(|e| anyhow::anyhow!(e))?,
+            (_, Some(id)) => config::read_bound_credential(&self.db, &self.sealer, id, api, base_url, allow_insecure)
+                .await?
+                .map_err(FlowError::Invalid)?,
             _ => None,
         };
         let rt = self.runtime().await?;
@@ -734,7 +837,7 @@ impl AgentMode {
             id: "probe".into(),
             name: "probe".into(),
             api: api.into(),
-            base_url: base_url.trim_end_matches('/').into(),
+            base_url: config::normalize_base_url(base_url).into(),
             allow_insecure,
             models: Vec::new(),
         };
@@ -1398,12 +1501,24 @@ impl AgentMode {
     /// program at it (`api::agent_tools`). Built-in providers have no
     /// address of their own here.
     pub async fn endpoint(&self, provider: &str) -> Result<Option<(config::Provider, Option<String>)>, FlowError> {
-        let settings = config::load(&self.db).await?;
-        let Some(p) = self.providers(&settings).into_iter().find(|p| p.id == provider) else { return Ok(None) };
-        let creds = config::AppCredentials { db: config::DbCredentials { db: self.db.clone(), sealer: self.sealer.clone() }, apps: self.apps.clone() };
-        let key = fl_pi_llm::host::Credentials::read(&creds, provider).await.map_err(|e| anyhow::anyhow!(e))?;
-        let key = key.and_then(|v| v["key"].as_str().map(String::from));
-        Ok(Some((p, key)))
+        for _ in 0..2 {
+            let settings = config::load(&self.db).await?;
+            if let Some(p) = settings.providers.into_iter().find(|p| p.id == provider) {
+                match config::read_bound_credential(&self.db, &self.sealer, &p.id, &p.api, &p.base_url, p.allow_insecure).await? {
+                    Ok(cred) => {
+                        let key = cred.and_then(|v| v["key"].as_str().map(String::from));
+                        return Ok(Some((p, key)));
+                    }
+                    // Concurrent settings update changed the provider's endpoint
+                    // between `load` and credential lookup; reload once so endpoint
+                    // and credential always come from the same configuration.
+                    Err(_) => continue,
+                }
+            }
+            let app = self.apps.read_locked().iter().find(|a| a.provider.id == provider).cloned();
+            return Ok(app.map(|a| (a.provider, Some(a.key))));
+        }
+        Ok(None)
     }
 
     /// Whether [c] names a model a provider here has a key for, and a

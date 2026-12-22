@@ -7565,6 +7565,18 @@ class AppLocalizationsPt extends AppLocalizations {
   String get connectionTimeout => 'Tempo limite de conexão';
 
   @override
+  String get shareOmittedProxyCommand =>
+      'Rotas ProxyCommand locais, que não podem ser compartilhadas por motivos de segurança.';
+
+  @override
+  String get shareOmittedLocalDevice =>
+      'A rota do dispositivo local, que não pode ser compartilhada com outro dispositivo.';
+
+  @override
+  String get shareUnsafe =>
+      'Este compartilhamento contém um comando local ou uma rota de dispositivo local e não pode ser importado por motivos de segurança.';
+
+  @override
   String workspaceSyncBarPartial(int ready, int total) {
     return 'Entrada sincronizada: $ready/$total terminais prontos';
   }

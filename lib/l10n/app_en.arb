@@ -8907,6 +8907,18 @@
   "@connectionTimeout": {
     "description": "Setting label for the maximum time to wait when establishing a server or SSH connection."
   },
+  "shareOmittedProxyCommand": "Local ProxyCommand routes, which cannot be shared for security reasons.",
+  "shareOmittedLocalDevice": "The local-device route, which cannot be shared to another device.",
+  "shareUnsafe": "This share contains a local command or local-device route and cannot be imported for security reasons.",
+  "@shareOmittedProxyCommand": {
+    "description": "Omission bullet shown when a shared server drops a local ProxyCommand route."
+  },
+  "@shareOmittedLocalDevice": {
+    "description": "Omission bullet shown when a shared server drops a local-device route."
+  },
+  "@shareUnsafe": {
+    "description": "Error shown when an imported server share carries a local command or local-device route."
+  },
   "workspaceSyncBarPartial": "Sync input: {ready}/{total} terminals ready",
   "@workspaceSyncBarPartial": {
     "description": "Bar over a terminal when only some terminals in the workspace are connected to synchronized input.",

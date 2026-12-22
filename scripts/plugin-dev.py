@@ -1984,13 +1984,7 @@ mod bindings {{
 fn build_spec(lang: Lang) -> UiSpec {{
     UiSpec::new(UiNode::card(
         Some(pick_zh_tw(lang, {title_lit}, {title_lit}, {title_lit})),
-        vec![UiNode::Text {{
-            text: pick_zh_tw(lang, {hello_en}, {hello_zh}, {hello_tw}).into(),
-            text_key: None,
-            style: None,
-            monospace: false,
-            tone: None,
-        }}],
+        vec![UiNode::text(pick_zh_tw(lang, {hello_en}, {hello_zh}, {hello_tw})).build()],
     ))
 }}
 
@@ -2001,15 +1995,20 @@ struct Plugin;
 impl bindings::exports::sbm::app::ui::Guest for Plugin {{
     fn spec() -> Result<String, bindings::sbm::app::types::Error> {{
         let lang = Lang::from_tag(&bindings::sbm::app::host::locale());
-        build_spec(lang).to_json().map_err(bindings::sbm::app::types::Error::Internal)
+        build_spec(lang)
+            .to_json()
+            .map_err(|e| bindings::sbm::app::types::Error::Internal(e.to_string()))
     }}
 
     fn action(_action_id: String, _payload: String) -> Result<String, bindings::sbm::app::types::Error> {{
-        UiActionResult::new().to_json().map_err(bindings::sbm::app::types::Error::Internal)
+        UiActionResult::new()
+            .to_json()
+            .map_err(|e| bindings::sbm::app::types::Error::Internal(e.to_string()))
     }}
 
     fn card() -> Result<String, bindings::sbm::app::types::Error> {{
-        serde_json::to_string(&UiNode::Hidden).map_err(|e| bindings::sbm::app::types::Error::Internal(e.to_string()))
+        serde_json::to_string(&UiNode::hidden())
+            .map_err(|e| bindings::sbm::app::types::Error::Internal(e.to_string()))
     }}
 }}
 

@@ -192,7 +192,7 @@ class SftpFileBackend implements FileBackend {
   }
 
   Future<void> _removeChildren(String path) async {
-    for (final entry in await list(path)) {
+    for (final entry in await withoutEscalation().list(path)) {
       final child = _join(path, entry.name);
       if (entry.isDir) {
         await _removeChildren(child);
@@ -259,6 +259,8 @@ class SftpFileBackend implements FileBackend {
       _sftp.open(path, mode: SftpFileOpenMode.read),
       lateCleanup: (file) => file.close(),
     );
+    var timedOut = false;
+    var failed = false;
     try {
       // Bounded by the gap between chunks, not by the length of the read: a
       // slow transfer is not a stalled one, and the same five seconds that is
@@ -268,9 +270,27 @@ class SftpFileBackend implements FileBackend {
       // for as long as the process was.
       final idle = _streamTimeout;
       final bytes = file.read(offset: offset);
-      yield* idle == null ? bytes : bytes.timeout(idle);
+      final source = idle == null ? bytes : bytes.timeout(idle);
+      await for (final chunk in source) {
+        yield chunk;
+      }
+    } on TimeoutException {
+      timedOut = true;
+      unawaited(_sftp.close().catchError((_) {}));
+      rethrow;
+    } catch (_) {
+      failed = true;
+      rethrow;
     } finally {
-      await _bounded('close file', file.close());
+      if (!timedOut) {
+        if (failed) {
+          try {
+            await _bounded('close file', file.close());
+          } catch (_) {}
+        } else {
+          await _bounded('close file', file.close());
+        }
+      }
     }
   }
 
@@ -325,6 +345,12 @@ class SftpFileBackend implements FileBackend {
             onProgress: watchdog == null ? null : (_) => watchdog.beat(),
           );
           await (watchdog == null ? writer.done : watchdog.guard(writer.done));
+        } on TimeoutException {
+          // `SftpIdleWatchdog.guard` only stops waiting; fence the stalled
+          // channel the same way `_bounded` does so no later operation hangs on
+          // it.
+          unawaited(_sftp.close().catchError((_) {}));
+          rethrow;
         } finally {
           watchdog?.cancel();
         }
@@ -357,10 +383,10 @@ class SftpFileBackend implements FileBackend {
         rethrow;
       }
       if (stagedEntry != null) onWrittenEntry?.call(stagedEntry);
-    } catch (_) {
-      if (wrote && !replacementOutcomeUnknown) {
+    } catch (e) {
+      if (wrote && !replacementOutcomeUnknown && e is! TimeoutException) {
         try {
-          await _sftp.remove(staging);
+          await _bounded('remove', _sftp.remove(staging));
         } catch (_) {
           // Best effort. The write's own error is the one worth reporting.
         }

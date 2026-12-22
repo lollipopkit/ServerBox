@@ -7187,6 +7187,17 @@ class AppLocalizationsJa extends AppLocalizations {
   String get connectionTimeout => '接続タイムアウト';
 
   @override
+  String get shareOmittedProxyCommand =>
+      'セキュリティ上の理由で共有できないローカルの ProxyCommand ルート。';
+
+  @override
+  String get shareOmittedLocalDevice => '別のデバイスに共有できないローカルデバイスルート。';
+
+  @override
+  String get shareUnsafe =>
+      'この共有データにはローカルコマンドまたはローカルデバイスルートが含まれているため、セキュリティ上の理由でインポートできません。';
+
+  @override
   String workspaceSyncBarPartial(int ready, int total) {
     return '入力の同期: $ready/$total 個のターミナルが準備完了';
   }

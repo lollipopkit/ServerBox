@@ -24,63 +24,58 @@ fn open_editor_from_row() -> UiActionSpec {
 
 fn task_menu_actions(lang: Lang) -> Vec<UiItemMenuAction> {
     vec![
-        UiItemMenuAction {
-            label: pick_zh_tw(lang, "Run now", "立即运行", "立即執行").into(),
-            icon: Some("play_arrow".into()),
-            destructive: false,
-            action: UiActionSpec::remote("run_now").with_from_row("id", "id"),
-        },
-        UiItemMenuAction {
-            label: pick_zh_tw(lang, "Edit", "编辑", "編輯").into(),
-            icon: Some("edit".into()),
-            destructive: false,
-            action: open_editor_from_row(),
-        },
-        UiItemMenuAction {
-            label: pick_zh_tw(lang, "Delete", "删除", "刪除").into(),
-            icon: Some("delete".into()),
-            destructive: true,
-            action: UiActionSpec::remote("delete")
+        UiItemMenuAction::new(
+            pick_zh_tw(lang, "Run now", "立即运行", "立即執行"),
+            UiActionSpec::remote("run_now").with_from_row("id", "id"),
+        )
+        .icon("play_arrow"),
+        UiItemMenuAction::new(
+            pick_zh_tw(lang, "Edit", "编辑", "編輯"),
+            open_editor_from_row(),
+        )
+        .icon("edit"),
+        UiItemMenuAction::new(
+            pick_zh_tw(lang, "Delete", "删除", "刪除"),
+            UiActionSpec::remote("delete")
                 .with_from_row("id", "id")
-                .with_confirm(UiConfirmSpec {
-                    title: pick_zh_tw(lang, "Delete task", "删除任务", "刪除工作").into(),
-                    message: pick_zh_tw(
-                        lang,
-                        "Remove `{{schedule}} {{command}}` from crontab?",
-                        "要从 crontab 中移除 `{{schedule}} {{command}}` 吗？",
-                        "要從 crontab 中移除 `{{schedule}} {{command}}` 嗎？",
+                .with_confirm(
+                    UiConfirmSpec::new(
+                        pick_zh_tw(lang, "Delete task", "删除任务", "刪除工作"),
+                        pick_zh_tw(
+                            lang,
+                            "Remove `{{schedule}} {{command}}` from crontab?",
+                            "要从 crontab 中移除 `{{schedule}} {{command}}` 吗？",
+                            "要從 crontab 中移除 `{{schedule}} {{command}}` 嗎？",
+                        ),
                     )
-                    .into(),
-                    confirm_label: Some(pick_zh_tw(lang, "Delete", "删除", "刪除").into()),
-                    destructive: true,
-                }),
-        },
+                    .confirm_label(pick_zh_tw(lang, "Delete", "删除", "刪除"))
+                    .destructive(true),
+                ),
+        )
+        .icon("delete")
+        .destructive(true),
     ]
 }
 
 fn build_task_list(id: &str, items_key: &str, with_disabled_tag: bool, lang: Lang) -> UiNode {
-    UiNode::ItemList {
-        id: id.into(),
-        items_key: items_key.into(),
-        item_key: "id".into(),
-        title_field: "summary".into(),
-        subtitle_field: Some("command".into()),
-        subtitle_prefix: Some("$".into()),
-        subtitle_monospace: true,
-        badge_field: Some("schedule".into()),
-        tag_field: with_disabled_tag.then(|| "disabledTag".into()),
-        meta_field: Some("nextRun".into()),
-        enabled_field: Some("enabled".into()),
-        toggle_action: Some(
+    let mut list = UiNode::item_list(id, items_key, "id", "summary")
+        .subtitle_field("command")
+        .subtitle_prefix("$")
+        .subtitle_monospace(true)
+        .badge_field("schedule")
+        .meta_field("nextRun")
+        .enabled_field("enabled")
+        .toggle_action(
             UiActionSpec::remote("set_enabled")
                 .with_from_row("id", "id")
                 .with_from_row("enabled", "__value"),
-        ),
-        row_action: Some(open_editor_from_row()),
-        menu_actions: task_menu_actions(lang),
-        empty_text: None,
-        empty_icon: None,
+        )
+        .row_action(open_editor_from_row())
+        .menu_actions(task_menu_actions(lang));
+    if with_disabled_tag {
+        list = list.tag_field("disabledTag");
     }
+    list.build()
 }
 
 /// Builds the reactive `UiSpec` matching ServerBox's native `ScheduledTasksPage`:
@@ -94,171 +89,122 @@ pub fn build_spec(lang: Lang) -> UiSpec {
             UiNode::row_between(
                 8.0,
                 vec![
-                    UiNode::Badge {
-                        text: String::new(),
-                        text_key: Some("user".into()),
-                        icon: Some("person".into()),
-                        tone: Some(UiTone::Primary),
-                    },
-                    UiNode::Text {
-                        text: String::new(),
-                        text_key: Some("summaryText".into()),
-                        style: Some("caption".into()),
-                        monospace: false,
-                        tone: None,
-                    },
+                    UiNode::badge_bound("user")
+                        .icon("person")
+                        .tone(UiTone::Primary)
+                        .build(),
+                    UiNode::text_bound("summaryText").style("caption").build(),
                 ],
             ),
-            UiNode::Cond {
-                key: "totalCount".into(),
-                equals: None,
-                truthy: Some(true),
-                then: vec![UiNode::search_bar(
+            UiNode::cond("totalCount")
+                .truthy(true)
+                .then(vec![UiNode::search_bar(
                     "search",
                     "search",
                     pick_zh_tw(lang, "Filter tasks...", "筛选任务...", "篩選工作..."),
-                )],
-                otherwise: Vec::new(),
-            },
-            UiNode::Cond {
-                key: "nextRunTitle".into(),
-                equals: None,
-                truthy: Some(true),
-                then: vec![UiNode::Banner {
-                    icon: Some("alarm".into()),
-                    label: pick_zh_tw(lang, "Next run", "下次运行", "下次執行").into(),
-                    title: String::new(),
-                    title_key: Some("nextRunTitle".into()),
-                    trailing: None,
-                    trailing_key: Some("nextRunWhen".into()),
-                    monospace: true,
-                    tone: Some(UiTone::Primary),
-                    action: None,
-                }],
-                otherwise: Vec::new(),
-            },
-            UiNode::Cond {
-                key: "visibleCount".into(),
-                equals: None,
-                truthy: Some(false),
-                then: vec![UiNode::empty(
+                )])
+                .build(),
+            UiNode::cond("nextRunTitle")
+                .truthy(true)
+                .then(vec![
+                    UiNode::banner(pick_zh_tw(lang, "Next run", "下次运行", "下次執行"))
+                        .icon("alarm")
+                        .title_key("nextRunTitle")
+                        .trailing_key("nextRunWhen")
+                        .monospace(true)
+                        .tone(UiTone::Primary)
+                        .build(),
+                ])
+                .build(),
+            UiNode::cond("visibleCount")
+                .truthy(false)
+                .then(vec![UiNode::empty(
                     pick_zh_tw(lang, "No scheduled tasks", "暂无定时任务", "尚無排程工作"),
                     Some("alarm_off"),
-                )],
-                otherwise: Vec::new(),
-            },
-            UiNode::Cond {
-                key: "enabledCount".into(),
-                equals: None,
-                truthy: Some(true),
-                then: vec![
-                    UiNode::SectionHeader {
-                        label: pick_zh_tw(lang, "Enabled", "已启用", "已啟用").into(),
-                        count_key: Some("enabledCount".into()),
-                    },
+                )])
+                .build(),
+            UiNode::cond("enabledCount")
+                .truthy(true)
+                .then(vec![
+                    UiNode::section_header_bound(
+                        pick_zh_tw(lang, "Enabled", "已启用", "已啟用"),
+                        "enabledCount",
+                    ),
                     build_task_list("enabled_tasks", "enabledTasks", false, lang),
-                ],
-                otherwise: Vec::new(),
-            },
-            UiNode::Cond {
-                key: "disabledCount".into(),
-                equals: None,
-                truthy: Some(true),
-                then: vec![
-                    UiNode::SectionHeader {
-                        label: pick_zh_tw(lang, "Disabled", "已停用", "已停用").into(),
-                        count_key: Some("disabledCount".into()),
-                    },
+                ])
+                .build(),
+            UiNode::cond("disabledCount")
+                .truthy(true)
+                .then(vec![
+                    UiNode::section_header_bound(
+                        pick_zh_tw(lang, "Disabled", "已停用", "已停用"),
+                        "disabledCount",
+                    ),
                     build_task_list("disabled_tasks", "disabledTasks", true, lang),
-                ],
-                otherwise: Vec::new(),
-            },
-            UiNode::Cond {
-                key: "preservedCount".into(),
-                equals: None,
-                truthy: Some(true),
-                then: vec![UiNode::Expand {
-                    title: pick_zh_tw(lang, "Preserved lines", "保留行", "保留行").into(),
-                    subtitle: None,
-                    subtitle_key: Some("preservedSubtitle".into()),
-                    icon: Some("notes".into()),
-                    children: vec![UiNode::LogView {
-                        lines: Vec::new(),
-                        lines_key: Some("preservedLines".into()),
-                    }],
-                }],
-                otherwise: Vec::new(),
-            },
+                ])
+                .build(),
+            UiNode::cond("preservedCount")
+                .truthy(true)
+                .then(vec![
+                    UiNode::expand(
+                        pick_zh_tw(lang, "Preserved lines", "保留行", "保留行"),
+                        vec![UiNode::log_view_bound("preservedLines")],
+                    )
+                    .subtitle_key("preservedSubtitle")
+                    .icon("notes")
+                    .build(),
+                ])
+                .build(),
         ],
     );
 
-    let editor_sheet = UiSheetSpec {
-        title: pick_zh_tw(lang, "Scheduled task", "定时任务", "排程工作").into(),
-        body: UiNode::column(
+    let editor_sheet = UiSheetSpec::new(
+        pick_zh_tw(lang, "Scheduled task", "定时任务", "排程工作"),
+        UiNode::column(
             10.0,
             vec![
-                UiNode::Input {
-                    id: "draft_schedule".into(),
-                    label: Some(
-                        pick_zh_tw(
-                            lang,
-                            "Schedule (5 fields or @daily / @reboot)",
-                            "执行周期（5 个字段或 @daily / @reboot）",
-                            "執行週期（5 個欄位或 @daily / @reboot）",
-                        )
-                        .into(),
-                    ),
-                    value: String::new(),
-                    placeholder: Some("*/5 * * * *".into()),
-                    obscure: false,
-                    bind: Some("draftSchedule".into()),
-                },
-                UiNode::Input {
-                    id: "draft_command".into(),
-                    label: Some(pick_zh_tw(lang, "Command", "命令", "命令").into()),
-                    value: String::new(),
-                    placeholder: Some("/usr/local/bin/backup.sh".into()),
-                    obscure: false,
-                    bind: Some("draftCommand".into()),
-                },
-                UiNode::Input {
-                    id: "draft_comment".into(),
-                    label: Some(pick_zh_tw(lang, "Comment", "备注", "備註").into()),
-                    value: String::new(),
-                    placeholder: Some(
-                        pick_zh_tw(lang, "Optional note", "可选备注", "選填備註").into(),
-                    ),
-                    obscure: false,
-                    bind: Some("draftComment".into()),
-                },
-                UiNode::Switch {
-                    id: "draft_enabled".into(),
-                    label: pick_zh_tw(lang, "Enabled", "启用", "啟用").into(),
-                    subtitle: None,
-                    value: true,
-                    action: None,
-                    bind: Some("draftEnabled".into()),
-                },
+                UiNode::input("draft_schedule")
+                    .label(pick_zh_tw(
+                        lang,
+                        "Schedule (5 fields or @daily / @reboot)",
+                        "执行周期（5 个字段或 @daily / @reboot）",
+                        "執行週期（5 個欄位或 @daily / @reboot）",
+                    ))
+                    .placeholder("*/5 * * * *")
+                    .bind("draftSchedule")
+                    .build(),
+                UiNode::input("draft_command")
+                    .label(pick_zh_tw(lang, "Command", "命令", "命令"))
+                    .placeholder("/usr/local/bin/backup.sh")
+                    .bind("draftCommand")
+                    .build(),
+                UiNode::input("draft_comment")
+                    .label(pick_zh_tw(lang, "Comment", "备注", "備註"))
+                    .placeholder(pick_zh_tw(lang, "Optional note", "可选备注", "選填備註"))
+                    .bind("draftComment")
+                    .build(),
+                UiNode::switch("draft_enabled", pick_zh_tw(lang, "Enabled", "启用", "啟用"))
+                    .value(true)
+                    .bind("draftEnabled")
+                    .build(),
             ],
         ),
-        submit_label: Some(pick_zh_tw(lang, "Save", "保存", "儲存").into()),
-        submit_action: Some(UiActionSpec::remote("save").with_send_keys([
+    )
+    .submit(
+        pick_zh_tw(lang, "Save", "保存", "儲存"),
+        UiActionSpec::remote("save").with_send_keys([
             "editingId",
             "draftSchedule",
             "draftCommand",
             "draftComment",
             "draftEnabled",
-        ])),
-        destructive: false,
-    };
+        ]),
+    );
 
-    let raw_sheet = UiSheetSpec {
-        title: pick_zh_tw(lang, "Raw crontab", "原始 crontab", "原始 crontab").into(),
-        body: UiNode::LogView { lines: Vec::new(), lines_key: Some("rawLines".into()) },
-        submit_label: None,
-        submit_action: None,
-        destructive: false,
-    };
+    let raw_sheet = UiSheetSpec::new(
+        pick_zh_tw(lang, "Raw crontab", "原始 crontab", "原始 crontab"),
+        UiNode::log_view_bound("rawLines"),
+    );
 
     UiSpec::new(root)
         .state("user", "crontab")
@@ -275,82 +221,43 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .state("draftCommand", "")
         .state("draftComment", "")
         .state("draftEnabled", true)
-        .derived(UiDerived {
-            id: "visibleTasks".into(),
-            source: "tasks".into(),
-            ops: vec![UiDerivedOp::Search {
-                query_key: "search".into(),
-                fields: vec![
-                    "command".into(),
-                    "schedule".into(),
-                    "summary".into(),
-                    "comment".into(),
-                ],
-            }],
-        })
-        .derived(UiDerived {
-            id: "enabledTasks".into(),
-            source: "visibleTasks".into(),
-            ops: vec![UiDerivedOp::FilterEq {
-                field: "status".into(),
-                value: Some("Active".into()),
-                value_key: None,
-                ignore_values: Vec::new(),
-            }],
-        })
-        .derived(UiDerived {
-            id: "disabledTasks".into(),
-            source: "visibleTasks".into(),
-            ops: vec![UiDerivedOp::FilterEq {
-                field: "status".into(),
-                value: Some("Paused".into()),
-                value_key: None,
-                ignore_values: Vec::new(),
-            }],
-        })
-        .derived(UiDerived {
-            id: "totalCount".into(),
-            source: "tasks".into(),
-            ops: vec![UiDerivedOp::Count],
-        })
-        .derived(UiDerived {
-            id: "visibleCount".into(),
-            source: "visibleTasks".into(),
-            ops: vec![UiDerivedOp::Count],
-        })
-        .derived(UiDerived {
-            id: "enabledCount".into(),
-            source: "enabledTasks".into(),
-            ops: vec![UiDerivedOp::Count],
-        })
-        .derived(UiDerived {
-            id: "disabledCount".into(),
-            source: "disabledTasks".into(),
-            ops: vec![UiDerivedOp::Count],
-        })
-        .derived(UiDerived {
-            id: "preservedCount".into(),
-            source: "preservedLines".into(),
-            ops: vec![UiDerivedOp::Count],
-        })
+        .derived(
+            UiDerived::new("visibleTasks", "tasks").op(UiDerivedOp::search(
+                "search",
+                ["command", "schedule", "summary", "comment"],
+            )),
+        )
+        .derived(
+            UiDerived::new("enabledTasks", "visibleTasks")
+                .op(UiDerivedOp::filter_eq("status").with_value("Active")),
+        )
+        .derived(
+            UiDerived::new("disabledTasks", "visibleTasks")
+                .op(UiDerivedOp::filter_eq("status").with_value("Paused")),
+        )
+        .derived(UiDerived::new("totalCount", "tasks").op(UiDerivedOp::count()))
+        .derived(UiDerived::new("visibleCount", "visibleTasks").op(UiDerivedOp::count()))
+        .derived(UiDerived::new("enabledCount", "enabledTasks").op(UiDerivedOp::count()))
+        .derived(UiDerived::new("disabledCount", "disabledTasks").op(UiDerivedOp::count()))
+        .derived(UiDerived::new("preservedCount", "preservedLines").op(UiDerivedOp::count()))
         .sheet("editor", editor_sheet)
         .sheet("raw", raw_sheet)
-        .header_action(UiHeaderAction {
-            id: "raw".into(),
-            label: pick_zh_tw(lang, "Raw", "原文", "原文").into(),
-            icon: "code".into(),
-            action: UiActionSpec::open_sheet("raw"),
-        })
-        .fab(UiFabSpec {
-            label: pick_zh_tw(lang, "Add task", "添加任务", "新增工作").into(),
-            icon: "alarm_add".into(),
-            action: UiActionSpec::open_sheet("editor")
+        .header_action(UiHeaderAction::new(
+            "raw",
+            pick_zh_tw(lang, "Raw", "原文", "原文"),
+            "code",
+            UiActionSpec::open_sheet("raw"),
+        ))
+        .fab(UiFabSpec::new(
+            pick_zh_tw(lang, "Add task", "添加任务", "新增工作"),
+            "alarm_add",
+            UiActionSpec::open_sheet("editor")
                 .with_set("editingId", "")
                 .with_set("draftSchedule", "0 * * * *")
                 .with_set("draftCommand", "")
                 .with_set("draftComment", "")
                 .with_set("draftEnabled", true),
-        })
+        ))
         .init_action("load")
         .refresh_action("load")
 }
@@ -657,36 +564,26 @@ mod guest {
             let mut children = vec![UiNode::row(
                 10.0,
                 vec![
-                    UiNode::Stat {
-                        label: pick_zh_tw(lang, "Enabled", "已启用", "已啟用").into(),
-                        value: active.to_string(),
-                        value_key: None,
-                        delta: None,
-                        delta_key: None,
-                        tone: Some(UiTone::Success),
-                    },
-                    UiNode::Stat {
-                        label: pick_zh_tw(lang, "Total", "总计", "總計").into(),
-                        value: tasks.len().to_string(),
-                        value_key: None,
-                        delta: None,
-                        delta_key: None,
-                        tone: Some(UiTone::Neutral),
-                    },
+                    UiNode::stat(pick_zh_tw(lang, "Enabled", "已启用", "已啟用"))
+                        .value(active.to_string())
+                        .tone(UiTone::Success)
+                        .build(),
+                    UiNode::stat(pick_zh_tw(lang, "Total", "总计", "總計"))
+                        .value(tasks.len().to_string())
+                        .tone(UiTone::Neutral)
+                        .build(),
                 ],
             )];
             if let Some(next) = soonest {
-                children.push(UiNode::Banner {
-                    icon: Some("alarm".into()),
-                    label: pick_zh_tw(lang, "Next run", "下次运行", "下次執行").into(),
-                    title: format!("{} · {}", next.schedule, next.command),
-                    title_key: None,
-                    trailing: Some(next.next_run.clone()),
-                    trailing_key: None,
-                    monospace: true,
-                    tone: Some(UiTone::Primary),
-                    action: None,
-                });
+                children.push(
+                    UiNode::banner(pick_zh_tw(lang, "Next run", "下次运行", "下次執行"))
+                        .icon("alarm")
+                        .title(format!("{} · {}", next.schedule, next.command))
+                        .trailing(next.next_run.clone())
+                        .monospace(true)
+                        .tone(UiTone::Primary)
+                        .build(),
+                );
             }
             let node = UiNode::column(8.0, children);
             serde_json::to_string(&node).map_err(|e| Error::Internal(e.to_string()))

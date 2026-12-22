@@ -385,7 +385,8 @@ class ScpFileBackend implements FileBackend {
         );
         forward
           ..onPause = sub.pause
-          ..onResume = sub.resume;
+          ..onResume = sub.resume
+          ..onCancel = sub.cancel;
         void cancel() {
           unawaited(sub.cancel());
           if (!forward.isClosed) {
@@ -402,6 +403,7 @@ class ScpFileBackend implements FileBackend {
           await sink.addStream(forward.stream);
         } finally {
           _spooling.remove(cancel);
+          unawaited(sub.cancel());
         }
         await sink.close();
       } catch (_) {

@@ -32,7 +32,7 @@ class FileTransferStatus {
     this.completer,
     @visibleForTesting
     Future<bool> Function(Spi spi)? probeMonitorAccess,
-    @visibleForTesting this.backendFactory,
+    this.backendFactory,
     @visibleForTesting this.startWorker = true,
     this.autoStart = true,
   }) : id = _nextId++,
@@ -129,6 +129,8 @@ class FileTransferStatus {
   /// and the transfer is reported as it actually ended.
   bool _committing = false;
   bool _cancelRequested = false;
+  bool _inlineIoActive = false;
+  bool _disposeAfterInline = false;
 
   String get fileName => job.name;
 
@@ -151,6 +153,9 @@ class FileTransferStatus {
   /// Completes once this transfer has ended (finished, failed, or cancelled)
   /// and released its resources.
   Future<void> get settled => _settled.future;
+
+  /// Whether [settled] has already completed.
+  bool get isSettled => _settled.isCompleted;
 
   /// Grants this committing transfer a scoped route for [account] so new
   /// connections during tree commit or rollback still resolve [account] after
@@ -200,7 +205,7 @@ class FileTransferStatus {
   }
 
   /// A cancellation waiting for a commit to end.
-  bool get cancelling => _cancelRequested && !_disposed;
+  bool get cancelling => _cancelRequested && _committing && !_disposed;
 
   void dispose() {
     if (_disposed) return;
@@ -209,6 +214,21 @@ class FileTransferStatus {
       _cancelRequested = true;
       return;
     }
+    if (_inlineIoActive) {
+      // Wait for `_runHereBody` to stop via `_cancelled` and close its source
+      // and destination backends before releasing routes/holds, completing
+      // `settled`, or touching `stagingPath`.
+      _cancelRequested = true;
+      _disposeAfterInline = true;
+      _trailingProgressTimer?.cancel();
+      _trailingProgressTimer = null;
+      return;
+    }
+    _finalizeDispose();
+  }
+
+  void _finalizeDispose() {
+    if (_disposed) return;
     _disposed = true;
     _trailingProgressTimer?.cancel();
     _trailingProgressTimer = null;
@@ -230,7 +250,8 @@ class FileTransferStatus {
   /// The isolate is stopped by killing it; a copy running here has to be
   /// asked. Without this, cancelling a local copy removed the row and left the
   /// copy running.
-  bool get _cancelled => _disposed || (_cancelRequested && !_committing);
+  bool get _cancelled =>
+      _disposed || _disposeAfterInline || (_cancelRequested && !_committing);
 
   /// Answers [TransferAside]: a tree is moved aside only while this transfer
   /// is still wanted, and once it is, cancelling waits for it to settle.
@@ -355,10 +376,18 @@ class FileTransferStatus {
   ///
   /// The same events an isolate would send, so nothing downstream can tell the
   /// difference — including the list, which shows one row either way.
-  Future<void> _runHere() => runZoned(
-    _runHereBody,
-    zoneValues: {tailscaleScopedRouteZoneKey: _committingRouteRef},
-  );
+  Future<void> _runHere() {
+    return runZoned(
+      _runHereBody,
+      zoneValues: {tailscaleScopedRouteZoneKey: _committingRouteRef},
+    ).whenComplete(() {
+      _inlineIoActive = false;
+      if (_disposeAfterInline || _cancelRequested) {
+        _disposeAfterInline = false;
+        _finalizeDispose();
+      }
+    });
+  }
 
   Future<void> _runHereBody() async {
     final active = _activeJob;
@@ -374,6 +403,7 @@ class FileTransferStatus {
         : _backendFor(active.to);
     Duration? spentTime;
     Object? error;
+    _inlineIoActive = true;
     try {
       onNotify(FileTransferStage.preparing);
       final watch = Stopwatch()..start();
@@ -460,8 +490,14 @@ class FileTransferStatus {
       // this transfer and lets go of its hold.
       await _close(source);
       if (!identical(dest, source)) await _close(dest);
+      _inlineIoActive = false;
     }
 
+    if (_disposeAfterInline) {
+      _disposeAfterInline = false;
+      _finalizeDispose();
+      return;
+    }
     if (error != null) {
       onNotify(error);
     }
@@ -649,7 +685,7 @@ class FileTransferStatus {
     // already sent, so a cancelled transfer could still be handed a progress
     // update or a stage — and would publish it, moving a row that is no longer
     // in the list and completing a completer that has already been answered.
-    if (_disposed) return;
+    if (_disposed || _disposeAfterInline) return;
 
     var shouldDispose = false;
     var shouldNotify = true;
@@ -678,7 +714,7 @@ class FileTransferStatus {
             _progressNotifyInterval - _progressClock.elapsed,
             () {
               _trailingProgressTimer = null;
-              if (_disposed) return;
+              if (_disposed || _disposeAfterInline) return;
               _progressClock
                 ..reset()
                 ..start();

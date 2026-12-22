@@ -50,71 +50,51 @@ pub fn build_spec(lang: Lang) -> UiSpec {
     let root = UiNode::column(
         10.0,
         vec![
-            UiNode::TimeSeriesChart {
-                title: Some(pick_zh_tw(lang, "Battery Charge", "电池电量", "電池電量").into()),
-                series: vec![UiChartSeries {
-                    label: pick_zh_tw(lang, "Charge", "电量", "電量").into(),
-                    values: Vec::new(),
-                    values_key: None,
-                    metric_key: Some("plugin.serverbox.battery.percent".into()),
-                    labels: Vec::new(),
-                    tone: Some(UiTone::Success),
-                }],
-                window_secs: Some(3600),
-                unit: Some("%".into()),
-                y_max: Some(100.0),
-                height: Some(150.0),
-                area_fill: true,
-            },
-            UiNode::SectionHeader {
-                label: pick_zh_tw(lang, "Batteries", "电池", "電池").into(),
-                count_key: Some("rowCount".into()),
-            },
-            UiNode::ItemList {
-                id: "battery_list".into(),
-                items_key: "rows".into(),
-                item_key: "id".into(),
-                title_field: "title".into(),
-                subtitle_field: Some("subtitle".into()),
-                subtitle_prefix: None,
-                subtitle_monospace: true,
-                badge_field: Some("badge".into()),
-                tag_field: Some("tag".into()),
-                meta_field: Some("meta".into()),
-                enabled_field: None,
-                toggle_action: None,
-                row_action: None,
-                menu_actions: Vec::new(),
-                empty_text: Some(
-                    pick_zh_tw(
-                        lang,
-                        "No batteries detected on this host",
-                        "此主机未检测到电池",
-                        "此主機未偵測到電池",
-                    )
-                    .into(),
-                ),
-                empty_icon: Some("battery_full".into()),
-            },
+            UiNode::time_series_chart_builder(vec![
+                UiChartSeries::metric(
+                    pick_zh_tw(lang, "Charge", "电量", "電量"),
+                    "plugin.serverbox.battery.percent",
+                )
+                .with_tone(UiTone::Success),
+            ])
+            .title(pick_zh_tw(lang, "Battery Charge", "电池电量", "電池電量"))
+            .window_secs(3600)
+            .unit("%")
+            .y_max(100.0)
+            .height(150.0)
+            .build(),
+            UiNode::section_header_bound(
+                pick_zh_tw(lang, "Batteries", "电池", "電池"),
+                "rowCount",
+            ),
+            UiNode::item_list("battery_list", "rows", "id", "title")
+                .subtitle_field("subtitle")
+                .subtitle_monospace(true)
+                .badge_field("badge")
+                .tag_field("tag")
+                .meta_field("meta")
+                .empty_text(pick_zh_tw(
+                    lang,
+                    "No batteries detected on this host",
+                    "此主机未检测到电池",
+                    "此主機未偵測到電池",
+                ))
+                .empty_icon("battery_full")
+                .build(),
         ],
     );
 
-    let mut spec = UiSpec::new(root);
-    spec.init_action = Some("refresh".into());
-    spec.refresh_action = Some("refresh".into());
-    spec.header_actions = vec![UiHeaderAction {
-        id: "refresh".into(),
-        icon: "refresh".into(),
-        label: pick_zh_tw(lang, "Refresh", "刷新", "重新整理").into(),
-        action: UiActionSpec::remote("refresh"),
-    }];
-    spec.initial_state.insert("rows".into(), json!([]));
-    spec.derived = vec![UiDerived {
-        id: "rowCount".into(),
-        source: "rows".into(),
-        ops: vec![UiDerivedOp::Count],
-    }];
-    spec
+    UiSpec::new(root)
+        .init_action("refresh")
+        .refresh_action("refresh")
+        .header_action(UiHeaderAction::new(
+            "refresh",
+            pick_zh_tw(lang, "Refresh", "刷新", "重新整理"),
+            "refresh",
+            UiActionSpec::remote("refresh"),
+        ))
+        .state("rows", json!([]))
+        .derived(UiDerived::new("rowCount", "rows").op(UiDerivedOp::count()))
 }
 
 pub fn battery_tone(pct: Option<f64>, status: Option<BatteryStatus>) -> UiTone {
@@ -179,18 +159,18 @@ pub fn build_card_node(
     lang: Lang,
 ) -> UiNode {
     if count == 0 {
-        return UiNode::Hidden;
+        return UiNode::hidden();
     }
     let status = state_label.map(|s| BatteryStatus::parse_linux(Some(s)));
     let localized_state = status.map(|st| battery_status_label(st, lang));
     let mut row = Vec::new();
     if let Some(p) = percent.filter(|v| v.is_finite()) {
-        row.push(UiNode::Badge {
-            text: format!("{p:.0}%"),
-            text_key: None,
-            icon: Some("battery_full".into()),
-            tone: Some(battery_tone(Some(p), status)),
-        });
+        row.push(
+            UiNode::badge(format!("{p:.0}%"))
+                .icon("battery_full")
+                .tone(battery_tone(Some(p), status))
+                .build(),
+        );
     }
     let caption = match (count, localized_state) {
         (1, Some(st)) if !st.is_empty() => st.to_string(),
@@ -206,27 +186,18 @@ pub fn build_card_node(
             _ => format!("{n} batteries"),
         },
     };
-    row.push(UiNode::Text {
-        text: caption,
-        text_key: None,
-        style: Some("caption".into()),
-        monospace: false,
-        tone: None,
-    });
+    row.push(UiNode::text(caption).style("caption").build());
     UiNode::column(
         6.0,
         vec![
             UiNode::row(8.0, row),
-            UiNode::Sparkline {
-                label: Some(pick_zh_tw(lang, "Charge", "电量", "電量").into()),
-                values: Vec::new(),
-                values_key: None,
-                metric_key: Some("plugin.serverbox.battery.percent".into()),
-                labels: Vec::new(),
-                window_secs: Some(3600),
-                tone: Some(battery_tone(percent, status)),
-                height: Some(28.0),
-            },
+            UiNode::sparkline_builder()
+                .label(pick_zh_tw(lang, "Charge", "电量", "電量"))
+                .metric_key("plugin.serverbox.battery.percent")
+                .window_secs(3600)
+                .tone(battery_tone(percent, status))
+                .height(28.0)
+                .build(),
         ],
     )
 }
@@ -370,7 +341,7 @@ mod guest {
                 });
                 if let Some((count, batch_ts)) = count_sample {
                     if count == 0 {
-                        return serde_json::to_string(&UiNode::Hidden)
+                        return serde_json::to_string(&UiNode::hidden())
                             .map_err(|e| Error::Internal(e.to_string()));
                     }
                     let mut percent: Option<f64> = None;
@@ -398,7 +369,7 @@ mod guest {
             }
 
             let Ok(bats) = probe_live_batteries() else {
-                return serde_json::to_string(&UiNode::Hidden)
+                return serde_json::to_string(&UiNode::hidden())
                     .map_err(|e| Error::Internal(e.to_string()));
             };
             let _ = publish_batteries(&bats);
@@ -487,8 +458,8 @@ mod tests {
         let json_str = build_spec(Lang::En).to_json().expect("spec json");
         let parsed: Value = serde_json::from_str(&json_str).expect("valid json");
         assert_eq!(parsed["initAction"], "refresh");
-        assert_eq!(build_card_node(0, Some(80.0), Some("Charging"), Lang::En), UiNode::Hidden);
-        assert_ne!(build_card_node(1, Some(80.0), Some("Charging"), Lang::En), UiNode::Hidden);
+        assert_eq!(build_card_node(0, Some(80.0), Some("Charging"), Lang::En), UiNode::hidden());
+        assert_ne!(build_card_node(1, Some(80.0), Some("Charging"), Lang::En), UiNode::hidden());
         assert!(build_spec(Lang::Zh).to_json().expect("zh spec").contains("电池电量"));
         assert!(build_spec(Lang::ZhTw).to_json().expect("zh-tw spec").contains("電池電量"));
     }

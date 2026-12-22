@@ -465,7 +465,7 @@ async fn providers_and_their_keys_need_their_permission() {
     }))
     .unwrap();
     let (srv, state) = server_and_state(db).await;
-    config::store(&state.db, &state.sealer, &settings).await.unwrap();
+    config::store(&state.db, &state.sealer, &settings).await.unwrap().unwrap();
     installed_backend(&srv, &[]).await;
     let r = call_fn(&srv, "providers", json!(null)).await;
     assert_eq!((r.status, r.json.clone()), (403, json!({ "error": "permissionDenied", "message": "providers" })));

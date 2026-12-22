@@ -60,19 +60,19 @@ Do not duplicate `app.wit` by hand; pass both the shared WIT directory and your 
 
 ### 3. Build native declarative UI with `sbm_plugin_sdk`
 
-Depend on `sbm_plugin_sdk` (zero host crate dependencies) so the plugin renders natively with Flutter (`fl_lib` cards / full-page slivers) and Monitor's `desk/lk` UI:
+Depend on `sbm_plugin_sdk` (`0.2+`, zero host crate dependencies) so the plugin renders natively with Flutter (`fl_lib` cards / full-page slivers) and Monitor's `desk/lk` UI. All public protocol structs, enums, and struct variants in `sbm_plugin_sdk` are `#[non_exhaustive]` — construct them via the typed constructors and fluent builders instead of struct literals:
 
-- **`ui.spec()` -> `UiSpec` JSON**: declares `initial_state`, `derived` (0 ms client-side `Search`/`FilterEq`/`Sort`/`Count`/`Sum`/`FindBy` DAG), `root` (`UiNode` tree), named `sheets`, `pages`, `header_actions`, `fab`, `init_action`, `refresh_action`, and optional `poll` (`UiPollSpec { interval_ms, action }`).
-- **`ui.action(action_id, payload)` -> `UiActionResult` JSON**: executes remote server/store mutations and returns a sparse `patch` + optional `effects` (`Toast`, `OpenSheet`, `CloseSheet`, `PushPage`, `PopPage`, `Copy`, `Trigger`, `RunJob`).
-- **`ui.card()` -> `UiNode` JSON**: compact summary shown on `ServerDetailPage` (return `UiNode::Hidden` when the server lacks the relevant hardware/tool so no empty card flashes).
+- **`ui.spec()` -> `UiSpec` JSON**: build with `UiSpec::new(root)` and `.state(...)`, `.derived(UiDerived::new(...).op(...))` (0 ms client-side `UiDerivedOp::search`/`filter_eq`/`sort`/`count`/`sum`/`find_by` DAG), `.sheet(id, UiSheetSpec::new(...))`, `.page(id, UiPageSpec::new(...))`, `.header_action(UiHeaderAction::new(...))`, `.fab(UiFabSpec::new(...))`, `.init_action(...)`, `.refresh_action(...)`, and optional `.poll(interval_ms, action)`.
+- **`ui.action(action_id, payload)` -> `UiActionResult` JSON**: parse JSON and wrap in `Payload(&val)` (`str`, `opt_str`, `required_str`, `bool_loose`, `i64_loose`, `u64_loose`, `f64_loose`, `str_vec`), then return `UiActionResult::new().set(...).toast(...)` (sparse `patch` + `UiEffect` helpers: `toast`, `open_sheet`, `close_sheet`, `push_page`, `pop_page`, `copy`, `trigger`, `run_job`).
+- **`ui.card()` -> `UiNode` JSON**: compact summary shown on `ServerDetailPage` (return `UiNode::hidden()` when the server lacks the relevant hardware/tool so no empty card flashes).
 
 Critical UI rules enforced by the runtime (`crates/sbm_app_runtime/src/ui.rs`):
 
 - **Never duplicate derived IDs in `initial_state`**: any key produced by `UiSpec.derived` must NOT also appear in `initial_state` (the validator rejects collisions).
 - **Respect the 64-key state cap** (`MAX_STORE_KEYS = 64`): encode related tri-state flags (e.g. `"loading" | "ready" | "readonly" | "missing"`) in one state key instead of multiple booleans.
-- **Blocking states use centered `UiNode::Empty`**: for missing tools, unsupported platforms, or `Root required` unlock prompts, render a trailing `UiNode::Empty` with `subtitle` + `action_label` + `action` (renders vertically centered via `SliverFillRemaining`), not a top `UiNode::Banner`.
-- **Use `UiNode::ItemList` / `UiNode::DataTable` for long lists**: the App automatically virtualizes them into full-page slivers (`SliverCard` + `SliverList`/`SliverFixedExtentList`) with zero nested scroll caps.
-- **Single-select filter bars**: use `UiNode::ChipGroup` (`multi: false`), which maps to `fl_lib` `SegmentedTabs`.
+- **Blocking states use centered `UiNode::Empty`**: for missing tools, unsupported platforms, or `Root required` unlock prompts, render a trailing `UiNode::empty_builder(title).subtitle(...).action(label, action).build()` (renders vertically centered via `SliverFillRemaining`), not a top `UiNode::Banner`.
+- **Use `UiNode::item_list(...)` / `UiNode::data_table(...)` for long lists**: the App automatically virtualizes them into full-page slivers (`SliverCard` + `SliverList`/`SliverFixedExtentList`) with zero nested scroll caps.
+- **Single-select filter bars**: use `UiNode::chip_group(id, options)` (`multi(false)`, default), which maps to `fl_lib` `SegmentedTabs`.
 - **Keep `spec()` fast and non-blocking**: return a lightweight initial shell immediately and load remote shell/tool data via `.init_action("refresh")` (and `.refresh_action("refresh")` for pull-to-refresh) so opening the sub-page never stalls navigation.
 - **Persistent state**: use `sbm_plugin_sdk::define_store!` over `sbm:app/store` (bucketed persistent KV isolated per plugin/server — SQLite on Monitor, per-plugin/server JSON files on App, isolated from host secrets). Never cache secrets in store or UI state.
 - **Zero-fork shell scripts**: prefer `sbm:app/probes` (`read-files`) or pure POSIX `sh` (`PATH="$PATH:/usr/sbin:/sbin"`) over assuming optional binaries exist; always check exit status and handle missing tools gracefully.

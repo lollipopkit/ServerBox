@@ -249,16 +249,32 @@ void main() {
   );
 
   test(
-    'an interrupted download fails instead of accepting a partial file',
+    'an interrupted download fails and invalidates the pooled route lease',
     () async {
+      var logins = 0;
+      var reads = 0;
       final server = await _serve((request) async {
         if (request.uri.path.endsWith('/login')) {
-          return _json(request.response, {'token': 'token'});
+          logins++;
+          return _json(request.response, {'token': 'token-$logins'});
         }
-        final socket = await request.response.detachSocket(writeHeaders: false);
-        socket.write('HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc');
-        await socket.flush();
-        socket.destroy();
+        if (request.uri.path == '/api/v1/fs/read') {
+          reads++;
+          if (reads == 1) {
+            final socket = await request.response.detachSocket(
+              writeHeaders: false,
+            );
+            socket.write('HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc');
+            await socket.flush();
+            socket.destroy();
+            return;
+          }
+          request.response.add(utf8.encode('recovered'));
+          await request.response.close();
+          return;
+        }
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
       });
       final backend = _backend(server);
       try {
@@ -266,6 +282,90 @@ void main() {
           backend.read('/srv/file').drain<void>(),
           throwsA(anything),
         );
+        final recovered = await backend
+            .read('/srv/file')
+            .fold<List<int>>([], (all, chunk) => all..addAll(chunk));
+        expect(utf8.decode(recovered), 'recovered');
+        // Mid-stream transport failure invalidated the pooled lease, forcing a
+        // fresh dial/login instead of reusing the broken connection.
+        expect(logins, 2);
+      } finally {
+        await backend.close();
+        await server.close(force: true);
+      }
+    },
+  );
+
+  test(
+    'cancelling a read subscription aborts only that read and keeps backend usable',
+    () async {
+      var reads = 0;
+      final server = await _serve((request) async {
+        if (request.uri.path.endsWith('/login')) {
+          return _json(request.response, {'token': 'token'});
+        }
+        if (request.uri.path == '/api/v1/fs/read') {
+          reads++;
+          if (reads == 1) {
+            request.response.add(List.filled(1 << 16, 0x61));
+            await request.response.flush();
+            return;
+          }
+          request.response.add(utf8.encode('second'));
+          await request.response.close();
+          return;
+        }
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+      });
+      final backend = _backend(server);
+      try {
+        final firstChunk = await backend.read('/srv/a.txt').first;
+        expect(firstChunk, isNotEmpty);
+        final second = await backend
+            .read('/srv/b.txt')
+            .fold<List<int>>([], (all, chunk) => all..addAll(chunk));
+        expect(utf8.decode(second), 'second');
+      } finally {
+        await backend.close();
+        await server.close(force: true);
+      }
+    },
+  );
+
+  test(
+    'cancelling a read subscription while awaiting headers aborts the pending request promptly',
+    () async {
+      final reached = Completer<void>();
+      var reads = 0;
+      final server = await _serve((request) async {
+        if (request.uri.path.endsWith('/login')) {
+          return _json(request.response, {'token': 'token'});
+        }
+        if (request.uri.path == '/api/v1/fs/read') {
+          reads++;
+          if (reads == 1) {
+            if (!reached.isCompleted) reached.complete();
+            // Never sends response headers: only request cancellation ends it.
+            return;
+          }
+          request.response.add(utf8.encode('ok-after-cancel'));
+          await request.response.close();
+          return;
+        }
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+      });
+      final backend = _backend(server);
+      try {
+        final sub = backend.read('/srv/stalled.bin').listen((_) {});
+        await reached.future.timeout(const Duration(seconds: 5));
+        await sub.cancel().timeout(const Duration(seconds: 2));
+
+        final body = await backend
+            .read('/srv/next.bin')
+            .fold<List<int>>([], (all, chunk) => all..addAll(chunk));
+        expect(utf8.decode(body), 'ok-after-cancel');
       } finally {
         await backend.close();
         await server.close(force: true);

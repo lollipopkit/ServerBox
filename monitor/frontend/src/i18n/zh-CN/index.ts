@@ -1529,6 +1529,7 @@ const zh_CN = {
 	settingsAgentModelsCount: '{n} 个模型',
 	settingsAgentEndpointIncomplete: '请填写名称和基础 URL。',
 	settingsAgentModelsRequired: '此 API 不提供模型列表，请至少填写一个。',
+	settingsAgentCredentialRequired: '修改 API、Base URL 或明文 HTTP 设置后，请重新输入 API 密钥。',
 	settingsAgentMemory: '记忆',
 	settingsAgentMemorySub: 'Agent 在你的各个任务之间记住的内容',
 	settingsAgentMcp: 'MCP 服务器',

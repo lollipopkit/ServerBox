@@ -83,13 +83,13 @@ Packages containing `hosts` or `cardSlot` require **Monitor >= 0.6.0** (older re
 
 ## Declarative native UI (`sbm_plugin_sdk`)
 
-Depend on `crates/sbm_plugin_sdk` (zero host dependencies) to return typed `UiSpec`, `UiActionResult`, and `UiNode` JSON:
+Depend on `crates/sbm_plugin_sdk` (`0.2+`, zero host dependencies) to return typed `UiSpec`, `UiActionResult`, and `UiNode` JSON. All public protocol structs, enums, and struct variants in `sbm_plugin_sdk` are `#[non_exhaustive]` so future optional fields and primitives remain source-compatible across minor releases — construct nodes and specs with the typed builders instead of struct literals:
 
-- **`ui.spec()`** returns a `UiSpec` with `initial_state` (`MAX_STORE_KEYS = 64`), `derived` (0 ms client-side `Search`/`FilterEq`/`Sort`/`Count`/`Sum`/`FindBy` DAG — derived IDs must not collide with `initial_state` keys), `root`, `sheets`, `pages`, `header_actions`, `fab`, `init_action`, `refresh_action`, and optional `poll` (`UiPollSpec { interval_ms, action }`).
-- **`ui.action(action_id, payload)`** executes remote work and returns a sparse state `patch` plus `effects` (`Toast`, `OpenSheet`, `CloseSheet`, `PushPage`, `PopPage`, `Copy`, `Trigger`, `RunJob`).
-- **`ui.card()`** returns a compact `UiNode` summary for `ServerDetailPage` (return `UiNode::Hidden` when unsupported or empty).
-- Use `UiNode::ItemList` or `UiNode::DataTable` for long lists — the Flutter App virtualizes them directly into full-page slivers without nested scroll caps.
-- Use trailing `UiNode::Empty` (with `subtitle`, `action_label`, and `action`) for blocking states such as missing tools or `Root required` prompts so the host centers them cleanly.
+- **`ui.spec()`** returns a `UiSpec::new(root)` with `.state(...)` (`MAX_STORE_KEYS = 64`), `.derived(UiDerived::new(...).op(...))` (0 ms client-side `UiDerivedOp::search`/`filter_eq`/`sort`/`count`/`sum`/`find_by` DAG — derived IDs must not collide with `initial_state` keys), `.sheet(id, UiSheetSpec::new(...))`, `.page(id, UiPageSpec::new(...))`, `.header_action(UiHeaderAction::new(...))`, `.fab(UiFabSpec::new(...))`, `.init_action(...)`, `.refresh_action(...)`, and optional `.poll(interval_ms, action)`.
+- **`ui.action(action_id, payload)`** executes remote work (parse `payload` with `serde_json::from_str` and wrap it in `Payload(&val)` for `str`, `opt_str`, `required_str`, `bool_loose`, `i64_loose`, `u64_loose`, `f64_loose`, `str_vec`) and returns `UiActionResult::new().set(...).toast(...)` (sparse state `patch` plus `UiEffect` helpers: `toast`, `open_sheet`, `close_sheet`, `push_page`, `pop_page`, `copy`, `trigger`, `run_job`).
+- **`ui.card()`** returns a compact `UiNode` summary for `ServerDetailPage` (return `UiNode::hidden()` when unsupported or empty).
+- Use `UiNode::item_list(...)` or `UiNode::data_table(...)` for long lists — the Flutter App virtualizes them directly into full-page slivers without nested scroll caps.
+- Use trailing `UiNode::empty_builder(title).subtitle(...).action(label, action).build()` for blocking states such as missing tools or `Root required` prompts so the host centers them cleanly.
 - Use `sbm_plugin_sdk::define_store!` for typed default-bucket and named-bucket access over `sbm:app/store`.
 
 ## Build, test, package, and hot reload

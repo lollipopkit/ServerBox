@@ -330,23 +330,27 @@ fn steps_of(script: &str, ctx: &SnippetContext) -> Result<Vec<Step>, PlanError> 
         // whatever case the operator spelled them in.
         let name = m.name.to_lowercase();
 
-        if let Some(rest) = name.strip_prefix("sleep") {
+        if let Some(rest) = name.strip_prefix("sleep")
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+        {
             if let Some(seconds) = argument(rest).and_then(|n| n.parse::<u64>().ok()) {
                 steps.push(Step::Sleep {
                     seconds: seconds.min(MAX_SLEEP_SECONDS),
                 });
             }
-            // An unreadable argument is the Dart code's no-op rather than an error:
+            // An unreadable argument is a no-op rather than an error:
             // the macro is a pause, and a pause of nothing is what "no number"
             // means.
             continue;
         }
-        if let Some(rest) = name.strip_prefix("enter") {
+        if let Some(rest) = name.strip_prefix("enter")
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+        {
             let times = argument(rest)
                 .and_then(|n| n.parse::<i64>().ok())
                 .map(|n| n.clamp(0, i64::from(u32::MAX)) as u32)
-                // The Dart code's default when there is no number, and the same for
-                // one that cannot be read at all.
+                // Default when there is no number, and the same for an
+                // unreadable macro argument after whitespace.
                 .unwrap_or(1);
             if times > 0 {
                 steps.push(Step::Enter {
@@ -359,13 +363,12 @@ fn steps_of(script: &str, ctx: &SnippetContext) -> Result<Vec<Step>, PlanError> 
             .strip_prefix("ctrl")
             .map(|r| (true, r))
             .or_else(|| name.strip_prefix("alt").map(|r| (false, r)))
+            && let Some(combo) = combo_of(ctrl, rest)
         {
-            // `${ctrl+ad}` → Ctrl+A, then `d`. A combination with no `+` is the
-            // app's early return: nothing is typed, and the placeholder is not
-            // literal text either.
-            if let Some(combo) = combo_of(ctrl, rest) {
-                steps.push(combo);
-            }
+            // `${ctrl+ad}` → Ctrl+A, then `d`. Only a valid `ctrl+<key>` /
+            // `alt+<key>` combo is consumed; shell variables such as
+            // `${ALT_DIR}`, `${CTRL_HOST}`, or `${ctrl}` fall through intact.
+            steps.push(combo);
             continue;
         }
         // Anything else is text the operator wrote, typed as written — the
@@ -483,37 +486,46 @@ mod tests {
         );
     }
 
-    /// The Dart code read the argument as the text after the name and one separator,
-    /// so a missing separator is an argument that cannot be read.
+    /// Macros require whitespace (or end of name) after `sleep`/`enter` so
+    /// ordinary shell variables sharing those prefixes stay intact.
     #[test]
     fn an_unreadable_argument_is_the_apps_default() {
-        // No number at all: a pause of nothing, and one Enter.
+        // No number after whitespace separator: a pause of nothing, and one Enter.
         assert_eq!(
             plan("${sleep abc}x${enter abc}", &ctx()).unwrap(),
             vec![text("x"), Step::Enter { times: 1 }]
         );
-        // No separator: the same.
+        // No separator: ordinary shell variables, preserved verbatim.
         assert_eq!(
             plan("${sleep2}x${enter3}", &ctx()).unwrap(),
-            vec![text("x"), Step::Enter { times: 1 }]
+            vec![text("${sleep2}x${enter3}")]
+        );
+        // Shell variables with macro prefixes must never be eaten or turned into Enter.
+        assert_eq!(
+            plan(
+                "rm -rf /tmp/${ENTER_DIR} ${ENTERPRISE_KEY} ${ALT_DIR} ${SLEEP_TIME} ${CTRL_HOST}",
+                &ctx()
+            )
+            .unwrap(),
+            vec![text(
+                "rm -rf /tmp/${ENTER_DIR} ${ENTERPRISE_KEY} ${ALT_DIR} ${SLEEP_TIME} ${CTRL_HOST}"
+            )]
         );
         // A negative count presses nothing, as the Dart code's loop does.
         assert_eq!(plan("${enter -1}x", &ctx()).unwrap(), vec![text("x")]);
-        // A macro with no argument at all — the Dart code threw a `RangeError` here,
-        // slicing from one past the end of the match it already has. One Enter
-        // is what `${enter}` says; a pause of nothing is what `${sleep}` says.
+        // Bare `${sleep}` and `${enter}` still act as macros.
         assert_eq!(
             plan("${sleep}${enter}", &ctx()).unwrap(),
             vec![Step::Enter { times: 1 }]
         );
     }
 
-    /// A combination with no `+`, or with nothing after it, types nothing —
-    /// not the literal placeholder.
+    /// A placeholder without a `+key` combo is left as literal text so shell
+    /// variables like `${ctrl}` or `${alt}` are not silently stripped.
     #[test]
-    fn a_broken_combination_types_nothing() {
-        assert_eq!(plan("a${ctrl}b", &ctx()).unwrap(), vec![text("ab")]);
-        assert_eq!(plan("a${ctrl+}b", &ctx()).unwrap(), vec![text("ab")]);
+    fn non_combo_placeholders_stay_literal() {
+        assert_eq!(plan("a${ctrl}b", &ctx()).unwrap(), vec![text("a${ctrl}b")]);
+        assert_eq!(plan("a${ctrl+}b", &ctx()).unwrap(), vec![text("a${ctrl+}b")]);
     }
 
     #[test]

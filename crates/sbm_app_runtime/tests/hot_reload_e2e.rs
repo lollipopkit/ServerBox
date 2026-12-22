@@ -1142,7 +1142,7 @@ async fn bundled_lk_firewall_plugin_runs_end_to_end_in_wasmtime() {
     assert_eq!(propose_res.patch["planKeepOpen"], json!(true));
     assert!(propose_res.effects.iter().any(|e| matches!(
         e,
-        sbm_app_runtime::ui::UiEffect::OpenSheet { sheet } if sheet == "confirm_plan"
+        sbm_app_runtime::ui::UiEffect::OpenSheet { sheet, .. } if sheet == "confirm_plan"
     )));
 
     // 5. Stale fingerprint must NOT execute

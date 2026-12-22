@@ -317,6 +317,105 @@ fn delete_a_volume_another_guest_has_or_is_made_on_stays() {
 }
 
 #[test]
+fn delete_keeps_disk_shared_across_file_and_volume_refs() {
+    // Guest A (`ODD`) mounts `sda` as `file` `/var/lib/libvirt/images/extra.qcow2`,
+    // while another guest mounts the exact same file via `volume` `images/extra.qcow2`.
+    let mut r = read(&fixture("script_storage.txt"));
+    r.storage.disks.push(virt::VirtDiskUse {
+        domain: ODD.into(),
+        kind: "file".into(),
+        device: "disk".into(),
+        target: "sda".into(),
+        source: Some("/var/lib/libvirt/images/extra.qcow2".into()),
+    });
+    r.storage.disks.push(virt::VirtDiskUse {
+        domain: "other-vm".into(),
+        kind: "volume".into(),
+        device: "disk".into(),
+        target: "vda".into(),
+        source: Some("images/extra.qcow2".into()),
+    });
+    let p = plan(&r, &[], None);
+    assert!(!p.targets.contains(&"sda".to_string()), "file disk shared via volume ref must stay: {:?}", p.targets);
+    assert!(p.kept.iter().any(|k| k.contains("extra.qcow2")));
+
+    // Reverse direction: Guest A mounts `sda` as `volume` `images/extra.qcow2`,
+    // while another guest mounts the same path as `file`.
+    let mut r2 = read(&fixture("script_storage.txt"));
+    r2.storage.disks.push(virt::VirtDiskUse {
+        domain: ODD.into(),
+        kind: "volume".into(),
+        device: "disk".into(),
+        target: "sda".into(),
+        source: Some("images/extra.qcow2".into()),
+    });
+    r2.storage.disks.push(virt::VirtDiskUse {
+        domain: "other-vm".into(),
+        kind: "file".into(),
+        device: "disk".into(),
+        target: "vda".into(),
+        source: Some("/var/lib/libvirt/images/extra.qcow2".into()),
+    });
+    let p2 = plan(&r2, &[], None);
+    assert!(!p2.targets.contains(&"sda".to_string()), "volume disk shared via file ref must stay: {:?}", p2.targets);
+    assert!(p2.kept.iter().any(|k| k.contains("images/extra.qcow2")));
+}
+
+#[test]
+fn delete_keeps_snapshot_files_when_another_domain_mounts_snapshot_layer() {
+    let mut r = read(&fixture("script_storage.txt"));
+    let snapshots: Vec<_> = virt::parse_snapshots(&fixture("script_snapshots_external.txt")).unwrap().iter().map(host::snapshot_of).collect();
+    let chain = parse_snap_chain(&fixture("script_snap_chain_overlay.txt").replace("dev='vda'", "dev='vdb'")).unwrap();
+    // Another domain directly mounts the base snapshot layer `/var/lib/libvirt/images/sbxe2e-f1.qcow2`.
+    r.storage.disks.push(virt::VirtDiskUse {
+        domain: "other-vm".into(),
+        kind: "file".into(),
+        device: "disk".into(),
+        target: "vda".into(),
+        source: Some("/var/lib/libvirt/images/sbxe2e-f1.qcow2".into()),
+    });
+    let p = plan(&r, &snapshots, Some(&chain));
+    assert!(p.files.is_empty(), "snapshot layer mounted by another domain must stay: {:?}", p.files);
+    assert!(p.kept.iter().any(|k| k.contains("sbxe2e-f1.qcow2")));
+}
+
+#[test]
+fn delete_keeps_snapshot_files_needed_by_a_kept_shared_disk_of_the_same_domain() {
+    let mut r = read(&fixture("script_storage.txt"));
+    let snapshots: Vec<_> = virt::parse_snapshots(&fixture("script_snapshots_external.txt")).unwrap().iter().map(host::snapshot_of).collect();
+    let chain = parse_snap_chain(&fixture("script_snap_chain_overlay.txt").replace("dev='vda'", "dev='vdb'")).unwrap();
+    // Guest A (`ODD`) has `sda` shared with another domain (so `sda` stays),
+    // and `sda`'s volume is backed by `vdb`'s snapshot base layer `sbxe2e-f1.qcow2`.
+    r.storage.disks.push(virt::VirtDiskUse {
+        domain: ODD.into(),
+        kind: "file".into(),
+        device: "disk".into(),
+        target: "sda".into(),
+        source: Some("/var/lib/libvirt/images/extra.qcow2".into()),
+    });
+    r.storage.disks.push(virt::VirtDiskUse {
+        domain: "other-vm".into(),
+        kind: "file".into(),
+        device: "disk".into(),
+        target: "vda".into(),
+        source: Some("/var/lib/libvirt/images/extra.qcow2".into()),
+    });
+    for (pool, vols) in &mut r.volumes {
+        if pool == "images" {
+            for v in vols {
+                if v.path.as_deref() == Some("/var/lib/libvirt/images/extra.qcow2") {
+                    v.backing = Some("/var/lib/libvirt/images/sbxe2e-f1.qcow2".into());
+                }
+            }
+        }
+    }
+    let p = plan(&r, &snapshots, Some(&chain));
+    assert!(!p.targets.contains(&"sda".to_string()));
+    assert!(p.files.is_empty(), "snapshot layer backing a kept disk must stay: {:?}", p.files);
+    assert!(p.kept.iter().any(|k| k.contains("sbxe2e-f1.qcow2")));
+}
+
+#[test]
 fn delete_the_files_external_snapshots_left_down_to_the_disk_the_first_was_taken_of() {
     let r = read(&fixture("script_storage.txt"));
     let snapshots: Vec<_> = virt::parse_snapshots(&fixture("script_snapshots_external.txt")).unwrap().iter().map(host::snapshot_of).collect();

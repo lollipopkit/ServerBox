@@ -364,20 +364,20 @@ fn check_node_image_permissions(
 
 fn validate_action<'a>(action: &'a UiActionSpec, state: &mut ValidationState<'a>) -> Result<(), String> {
     match action {
-        UiActionSpec::Set { key, value } => {
+        UiActionSpec::Set { key, value, .. } => {
             if !valid_ident(key) {
                 return Err(format!("invalid action key: {key}"));
             }
             state.account_text(key)?;
             validate_json_value(value, 0, MAX_UI_TEXT_BYTES, MAX_OPTIONS, &mut state.text_bytes)?;
         }
-        UiActionSpec::Toggle { key } => {
+        UiActionSpec::Toggle { key, .. } => {
             if !valid_ident(key) {
                 return Err(format!("invalid toggle key: {key}"));
             }
             state.account_text(key)?;
         }
-        UiActionSpec::OpenSheet { sheet, set, from_row } => {
+        UiActionSpec::OpenSheet { sheet, set, from_row, .. } => {
             if !valid_ident(sheet) {
                 return Err(format!("invalid sheet id: {sheet}"));
             }
@@ -409,7 +409,7 @@ fn validate_action<'a>(action: &'a UiActionSpec, state: &mut ValidationState<'a>
             }
         }
         UiActionSpec::CloseSheet | UiActionSpec::PopPage => {}
-        UiActionSpec::PushPage { page, set, from_row } => {
+        UiActionSpec::PushPage { page, set, from_row, .. } => {
             if !valid_ident(page) {
                 return Err(format!("invalid page id: {page}"));
             }
@@ -440,8 +440,8 @@ fn validate_action<'a>(action: &'a UiActionSpec, state: &mut ValidationState<'a>
                 state.account_text(f)?;
             }
         }
-        UiActionSpec::Copy { text } => state.account_text(text)?,
-        UiActionSpec::Remote { action, send_keys, args, from_row, confirm } => {
+        UiActionSpec::Copy { text, .. } => state.account_text(text)?,
+        UiActionSpec::Remote { action, send_keys, args, from_row, confirm, .. } => {
             if !valid_ident(action) {
                 return Err(format!("invalid remote action name: {action}"));
             }
@@ -481,6 +481,7 @@ fn validate_action<'a>(action: &'a UiActionSpec, state: &mut ValidationState<'a>
                 state.account_opt(&c.confirm_label)?;
             }
         }
+        _ => return Err("unsupported UI action kind".into()),
     }
     Ok(())
 }
@@ -494,13 +495,13 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
         return Err(format!("UI tree exceeds max node count {MAX_UI_NODES}"));
     }
     match node {
-        UiNode::Column { spacing, children } => {
+        UiNode::Column { spacing, children, .. } => {
             check_spacing(*spacing)?;
             for child in children {
                 validate_node(child, depth + 1, state)?;
             }
         }
-        UiNode::Row { spacing, justify, children } => {
+        UiNode::Row { spacing, justify, children, .. } => {
             check_spacing(*spacing)?;
             if let Some(j) = justify
                 && !matches!(j.as_str(), "start" | "between" | "end")
@@ -512,7 +513,7 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
                 validate_node(child, depth + 1, state)?;
             }
         }
-        UiNode::Grid { columns, spacing, children } => {
+        UiNode::Grid { columns, spacing, children, .. } => {
             if *columns == 0 || *columns > MAX_GRID_COLS {
                 return Err(format!("grid columns must be 1..={MAX_GRID_COLS}"));
             }
@@ -521,14 +522,14 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
                 validate_node(child, depth + 1, state)?;
             }
         }
-        UiNode::Card { title, subtitle, children } => {
+        UiNode::Card { title, subtitle, children, .. } => {
             state.account_opt(title)?;
             state.account_opt(subtitle)?;
             for child in children {
                 validate_node(child, depth + 1, state)?;
             }
         }
-        UiNode::SettingsGroup { title, children } => {
+        UiNode::SettingsGroup { title, children, .. } => {
             state.account_opt(title)?;
             for child in children {
                 validate_node(child, depth + 1, state)?;
@@ -542,6 +543,7 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
             trailing_text,
             action_id,
             action,
+            ..
         } => {
             state.account_text(title)?;
             state.account_opt(subtitle)?;
@@ -578,8 +580,8 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
             state.account_opt_ident("text.textKey", text_key)?;
             state.account_opt(style)?;
         }
-        UiNode::Markdown { data } => state.account_text(data)?,
-        UiNode::LogView { lines, lines_key } => {
+        UiNode::Markdown { data, .. } => state.account_text(data)?,
+        UiNode::LogView { lines, lines_key, .. } => {
             if lines.len() > MAX_LOG_LINES {
                 return Err(format!("logView exceeds max lines {MAX_LOG_LINES}"));
             }
@@ -588,7 +590,7 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
             }
             state.account_opt_ident("logView.linesKey", lines_key)?;
         }
-        UiNode::Progress { value, value_key, label } => {
+        UiNode::Progress { value, value_key, label, .. } => {
             if let Some(v) = value
                 && !v.is_finite()
             {
@@ -628,7 +630,7 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
                 validate_action(a, state)?;
             }
         }
-        UiNode::Table { columns, rows } => {
+        UiNode::Table { columns, rows, .. } => {
             if columns.is_empty() || columns.len() > MAX_TABLE_COLS {
                 return Err(format!("table column count must be 1..={MAX_TABLE_COLS}"));
             }
@@ -651,7 +653,7 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
                 }
             }
         }
-        UiNode::Tabs { id, selected, bind, options, action } => {
+        UiNode::Tabs { id, selected, bind, options, action, .. } => {
             state.account_text(id)?;
             state.account_text(selected)?;
             state.account_opt_ident("tabs.bind", bind)?;
@@ -660,7 +662,7 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
                 validate_action(a, state)?;
             }
         }
-        UiNode::Select { id, label, value, bind, options, action } => {
+        UiNode::Select { id, label, value, bind, options, action, .. } => {
             state.account_text(id)?;
             state.account_opt(label)?;
             state.account_text(value)?;
@@ -670,7 +672,7 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
                 validate_action(a, state)?;
             }
         }
-        UiNode::ChipGroup { id, selected, bind, multi, options, action } => {
+        UiNode::ChipGroup { id, selected, bind, multi, options, action, .. } => {
             state.account_text(id)?;
             state.account_opt_ident("chipGroup.bind", bind)?;
             validate_options(options, state)?;
@@ -695,7 +697,7 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
                 validate_action(a, state)?;
             }
         }
-        UiNode::SearchBar { id, bind, placeholder } => {
+        UiNode::SearchBar { id, bind, placeholder, .. } => {
             if !state.input_ids.insert(id.as_str()) {
                 return Err(format!("duplicate input id: {id}"));
             }
@@ -786,7 +788,7 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
                 validate_node(child, depth + 1, state)?;
             }
         }
-        UiNode::SectionHeader { label, count_key } => {
+        UiNode::SectionHeader { label, count_key, .. } => {
             state.account_text(label)?;
             state.account_opt_ident("sectionHeader.countKey", count_key)?;
         }
@@ -810,7 +812,7 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
                 validate_action(a, state)?;
             }
         }
-        UiNode::Expand { title, subtitle, subtitle_key, icon, children } => {
+        UiNode::Expand { title, subtitle, subtitle_key, icon, children, .. } => {
             state.account_text(title)?;
             state.account_opt(subtitle)?;
             state.account_opt_ident("expand.subtitleKey", subtitle_key)?;
@@ -965,6 +967,7 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
             metric_prefix,
             max_value,
             columns,
+            ..
         } => {
             state.account_opt(title)?;
             if cells.len() > MAX_HEAT_CELLS {
@@ -1040,6 +1043,7 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
             icon,
             action_label,
             action,
+            ..
         } => {
             state.account_text(title)?;
             state.account_opt(subtitle)?;
@@ -1050,6 +1054,7 @@ fn validate_node<'a>(node: &'a UiNode, depth: usize, state: &mut ValidationState
                 validate_action(a, state)?;
             }
         }
+        _ => return Err("unsupported UI node type".into()),
     }
     Ok(())
 }
@@ -1267,7 +1272,7 @@ fn validate_derived_dag(spec: &UiSpec) -> Result<(), String> {
         }
         for op in &d.ops {
             match op {
-                UiDerivedOp::Search { query_key, fields } => {
+                UiDerivedOp::Search { query_key, fields, .. } => {
                     if !valid_ident(query_key)
                         || fields.is_empty()
                         || fields.len() > MAX_TABLE_COLS
@@ -1310,16 +1315,17 @@ fn validate_derived_dag(spec: &UiSpec) -> Result<(), String> {
                     }
                 }
                 UiDerivedOp::Count => {}
-                UiDerivedOp::Sum { field } => {
+                UiDerivedOp::Sum { field, .. } => {
                     if !valid_ident(field) {
                         return Err(format!("invalid sum field in derived `{}`", d.id));
                     }
                 }
-                UiDerivedOp::FindBy { field, value_key } => {
+                UiDerivedOp::FindBy { field, value_key, .. } => {
                     if !valid_ident(field) || !valid_ident(value_key) {
                         return Err(format!("invalid findBy in derived `{}`", d.id));
                     }
                 }
+                _ => return Err(format!("unsupported derived op in `{}`", d.id)),
             }
         }
     }
@@ -1396,27 +1402,27 @@ pub fn validate_action_result(res: &UiActionResult) -> Result<(), String> {
                     return Err("toast message exceeds 1024 bytes".into());
                 }
             }
-            UiEffect::OpenSheet { sheet } => {
+            UiEffect::OpenSheet { sheet, .. } => {
                 if !valid_ident(sheet) {
                     return Err(format!("invalid openSheet target: {sheet}"));
                 }
             }
-            UiEffect::PushPage { page } => {
+            UiEffect::PushPage { page, .. } => {
                 if !valid_ident(page) {
                     return Err(format!("invalid pushPage target: {page}"));
                 }
             }
-            UiEffect::Copy { text } => {
+            UiEffect::Copy { text, .. } => {
                 if text.len() > MAX_UI_TEXT_BYTES {
                     return Err("copy payload too large".into());
                 }
             }
-            UiEffect::Trigger { action } => {
+            UiEffect::Trigger { action, .. } => {
                 if !valid_ident(action) {
                     return Err(format!("invalid trigger action: {action}"));
                 }
             }
-            UiEffect::RunJob { method, args, title } => {
+            UiEffect::RunJob { method, args, title, .. } => {
                 if !valid_ident(method) {
                     return Err(format!("invalid runJob method: {method}"));
                 }
@@ -1434,6 +1440,7 @@ pub fn validate_action_result(res: &UiActionResult) -> Result<(), String> {
                 }
             }
             UiEffect::CloseSheet | UiEffect::PopPage => {}
+            _ => return Err("unsupported UI effect".into()),
         }
     }
     Ok(())
@@ -1536,15 +1543,9 @@ mod tests {
 
     #[test]
     fn rejects_excessive_depth_and_ignores_unknown_optional_fields() {
-        let mut node = UiNode::Text {
-            text: "leaf".into(),
-            text_key: None,
-            style: None,
-            monospace: false,
-            tone: None,
-        };
+        let mut node = UiNode::text("leaf").build();
         for _ in 0..=MAX_UI_DEPTH {
-            node = UiNode::Column { spacing: None, children: vec![node] };
+            node = UiNode::column_builder(vec![node]).build();
         }
         assert!(validate_tree(&node).is_err());
 
@@ -1618,56 +1619,43 @@ mod tests {
             10.0,
             vec![
                 UiNode::search_bar("q", "query", "Search"),
-                UiNode::DataTable {
-                    id: "procs".into(),
-                    items_key: "visibleRows".into(),
-                    item_key: "pid".into(),
-                    columns: vec![
+                UiNode::data_table(
+                    "procs",
+                    "visibleRows",
+                    "pid",
+                    vec![
                         UiDataColumn::new("pid", "PID").monospace().sortable(),
                         UiDataColumn::new("cpu", "CPU").progress().numeric().sortable(),
                     ],
-                    sort_key_bind: Some("sortKey".into()),
-                    sort_desc_bind: Some("sortDesc".into()),
-                    row_action: Some(
-                        UiActionSpec::open_sheet("detail").with_from_row("selectedPid", "pid"),
-                    ),
-                    empty_text: Some("Empty".into()),
-                    dense: true,
-                },
+                )
+                .sort_key_bind("sortKey")
+                .sort_desc_bind("sortDesc")
+                .row_action(UiActionSpec::open_sheet("detail").with_from_row("selectedPid", "pid"))
+                .empty_text("Empty")
+                .dense(true)
+                .build(),
             ],
         ))
         .state("query", "")
         .state("sortKey", "cpu")
         .state("sortDesc", true)
         .state("rows", json!([]))
-        .derived(UiDerived {
-            id: "visibleRows".into(),
-            source: "rows".into(),
-            ops: vec![
-                UiDerivedOp::Search { query_key: "query".into(), fields: vec!["pid".into()] },
-                UiDerivedOp::Sort {
-                    field: None,
-                    field_key: Some("sortKey".into()),
-                    desc: None,
-                    desc_key: Some("sortDesc".into()),
-                    numeric: true,
-                },
-            ],
-        })
-        .derived(UiDerived {
-            id: "visibleCount".into(),
-            source: "visibleRows".into(),
-            ops: vec![UiDerivedOp::Count],
-        })
+        .derived(
+            UiDerived::new("visibleRows", "rows")
+                .op(UiDerivedOp::search("query", ["pid"]))
+                .op(
+                    UiDerivedOp::sort()
+                        .with_field_key("sortKey")
+                        .with_desc_key("sortDesc")
+                        .with_numeric(true),
+                ),
+        )
+        .derived(UiDerived::new("visibleCount", "visibleRows").op(UiDerivedOp::count()))
         .sheet(
             "detail",
-            UiSheetSpec {
-                title: "Detail".into(),
-                body: UiNode::kv_bound("PID", "selectedPid", true),
-                submit_label: Some("Kill".into()),
-                submit_action: Some(UiActionSpec::remote("kill").with_send_keys(["selectedPid"])),
-                destructive: true,
-            },
+            UiSheetSpec::new("Detail", UiNode::kv_bound("PID", "selectedPid", true))
+                .submit("Kill", UiActionSpec::remote("kill").with_send_keys(["selectedPid"]))
+                .destructive(true),
         )
         .poll(2000, "refresh");
 
@@ -1675,10 +1663,7 @@ mod tests {
 
         // Cycle in derived DAG must be rejected.
         let mut cyclic = spec.clone();
-        cyclic.derived = vec![
-            UiDerived { id: "a".into(), source: "b".into(), ops: vec![] },
-            UiDerived { id: "b".into(), source: "a".into(), ops: vec![] },
-        ];
+        cyclic.derived = vec![UiDerived::new("a", "b"), UiDerived::new("b", "a")];
         assert!(validate_spec(&cyclic).unwrap_err().contains("cycle"));
 
         // Unknown sheet reference must be rejected.
@@ -1688,7 +1673,7 @@ mod tests {
 
         // Too-fast poll interval rejected.
         let mut fast_poll = spec.clone();
-        fast_poll.poll = Some(UiPollSpec { interval_ms: 200, action: "refresh".into() });
+        fast_poll.poll = Some(UiPollSpec::new(200, "refresh"));
         assert!(validate_spec(&fast_poll).is_err());
 
         // Nested oversized array in patch rejected.
@@ -1709,16 +1694,14 @@ mod tests {
         let tree = UiNode::column(
             12.0,
             vec![
-                UiNode::Sparkline {
-                    metric_key: Some("core.cpu.total".into()),
-                    labels: vec![],
-                    window_secs: Some(300),
-                    values: vec![12.0, 24.5, 31.0],
-                    values_key: None,
-                    tone: Some(UiTone::Primary),
-                    height: Some(28.0),
-                    label: Some("CPU".into()),
-                },
+                UiNode::sparkline_builder()
+                    .metric_key("core.cpu.total")
+                    .window_secs(300)
+                    .values(vec![12.0, 24.5, 31.0])
+                    .tone(UiTone::Primary)
+                    .height(28.0)
+                    .label("CPU")
+                    .build(),
                 UiNode::time_series_chart(
                     Some("Throughput"),
                     vec![
@@ -1727,14 +1710,13 @@ mod tests {
                     ],
                     Some("B/s"),
                 ),
-                UiNode::HeatGrid {
-                    title: Some("Disks".into()),
-                    cells: vec![UiHeatCell::new("/", 0.45).with_display("45%")],
-                    cells_key: None,
-                    metric_prefix: Some("core.disk.usage".into()),
-                    max_value: Some(1.0),
-                    columns: Some(4),
-                },
+                UiNode::heat_grid_builder()
+                    .title("Disks")
+                    .cells(vec![UiHeatCell::new("/", 0.45).with_display("45%")])
+                    .metric_prefix("core.disk.usage")
+                    .max_value(1.0)
+                    .columns(4)
+                    .build(),
             ],
         );
         let raw = serde_json::to_string(&tree).unwrap();
@@ -1768,14 +1750,7 @@ mod tests {
         // Permission check rejects core.* and broad plugin. prefix without `status`.
         assert!(validate_tree_metric_permissions(&parsed, "acme.demo", false).is_err());
         assert!(validate_tree_metric_permissions(&parsed, "acme.demo", true).is_ok());
-        let broad_heat = UiNode::HeatGrid {
-            title: None,
-            cells: vec![],
-            cells_key: None,
-            metric_prefix: Some("plugin.".into()),
-            max_value: None,
-            columns: None,
-        };
+        let broad_heat = UiNode::heat_grid_builder().metric_prefix("plugin.").build();
         assert!(validate_tree_metric_permissions(&broad_heat, "acme.demo", false).is_err());
         let own_spark = UiNode::sparkline("plugin.acme.demo.latency");
         assert!(validate_tree_metric_permissions(&own_spark, "acme.demo", false).is_ok());
@@ -1783,15 +1758,15 @@ mod tests {
 
     #[test]
     fn validates_sort_primitive_bounds() {
-        let node = UiNode::Sort {
-            id: "proc_sort".into(),
-            bind: Some("sortField".into()),
-            desc_bind: Some("sortDesc".into()),
-            value: Some("cpu".into()),
-            descending: true,
-            options: vec![UiSortOption::desc("cpu", "CPU"), UiSortOption::asc("name", "Name")],
-            action: None,
-        };
+        let node = UiNode::sort(
+            "proc_sort",
+            vec![UiSortOption::desc("cpu", "CPU"), UiSortOption::asc("name", "Name")],
+        )
+        .bind("sortField")
+        .desc_bind("sortDesc")
+        .value("cpu")
+        .descending(true)
+        .build();
         let raw = serde_json::to_string(&node).unwrap();
         assert_eq!(parse_ui_tree_str(&raw).unwrap(), node);
 

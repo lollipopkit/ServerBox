@@ -7605,6 +7605,18 @@ class AppLocalizationsFr extends AppLocalizations {
   String get connectionTimeout => 'Délai de connexion';
 
   @override
+  String get shareOmittedProxyCommand =>
+      'Les routes ProxyCommand locales, qui ne peuvent pas être partagées pour des raisons de sécurité.';
+
+  @override
+  String get shareOmittedLocalDevice =>
+      'La route de l’appareil local, qui ne peut pas être partagée vers un autre appareil.';
+
+  @override
+  String get shareUnsafe =>
+      'Ce partage contient une commande locale ou une route locale et ne peut pas être importé pour des raisons de sécurité.';
+
+  @override
   String workspaceSyncBarPartial(int ready, int total) {
     return 'Saisie synchronisée : $ready/$total terminaux prêts';
   }

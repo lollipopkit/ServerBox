@@ -456,17 +456,19 @@ pub fn unpack(archive: &Path, dir: &Path) -> Result<Unpacked, Invalid> {
         if !seen.insert(name.clone()) {
             return Err(bad("an entry twice"));
         }
-        inflated += entry.size();
-        if inflated > MAX_INFLATED {
+        let remaining = MAX_INFLATED.checked_sub(inflated).ok_or_else(|| bad("too large"))?;
+        let size = entry.size();
+        if size > remaining {
             return Err(bad("too large"));
         }
+        inflated += size;
         // Files go to disk as they are read; only the small ones are held.
         let small = |entry: &mut tar::Entry<'_, _>| -> Result<Vec<u8>, Invalid> {
-            if entry.size() > MAX_SMALL {
+            if size > MAX_SMALL {
                 return Err(bad("too large"));
             }
             let mut bytes = Vec::new();
-            entry.take(MAX_SMALL).read_to_end(&mut bytes)?;
+            entry.take(size).read_to_end(&mut bytes)?;
             Ok(bytes)
         };
         match name.as_str() {
@@ -474,14 +476,14 @@ pub fn unpack(archive: &Path, dir: &Path) -> Result<Unpacked, Invalid> {
             CONFIG => config = Some(small(&mut entry)?),
             DATABASE => {
                 let path = dir.join(DATABASE);
-                std::io::copy(&mut (&mut entry).take(MAX_INFLATED), &mut std::fs::File::create(&path)?)?;
+                std::io::copy(&mut (&mut entry).take(size), &mut std::fs::File::create(&path)?)?;
                 database = Some(path);
             }
             other => {
                 let sha = other.strip_prefix("blobs/").filter(|s| is_sha(s)).ok_or_else(|| bad("an unknown entry"))?;
                 let path = dir.join(format!("blob-{sha}"));
                 let mut out = Hashing(std::fs::File::create(&path)?, Sha256::new());
-                std::io::copy(&mut (&mut entry).take(MAX_INFLATED), &mut out)?;
+                std::io::copy(&mut (&mut entry).take(size), &mut out)?;
                 if hex::encode(out.1.finalize()) != sha {
                     return Err(bad("a file that does not match its name"));
                 }
@@ -813,6 +815,52 @@ mod tests {
         tar.into_inner().unwrap().finish().unwrap();
         assert!(matches!(unpack(&archive, dir.path()), Err(Invalid::Format(_))));
         assert!(!dir.path().join("run.sh").exists());
+    }
+
+    #[test]
+    fn an_archive_exceeding_remaining_or_u64_bounds_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let make_archive = |name: &str, entry2_size: u64| {
+            let archive = dir.path().join(name);
+            let mut raw = Vec::new();
+            let mut h1 = tar::Header::new_gnu();
+            h1.set_path(CONFIG).unwrap();
+            h1.set_entry_type(tar::EntryType::Regular);
+            h1.set_size(2048);
+            h1.set_mode(0o644);
+            h1.set_cksum();
+            raw.extend_from_slice(h1.as_bytes());
+            let mut body = [b' '; 2048];
+            body[..6].copy_from_slice(b"x = 1\n");
+            raw.extend_from_slice(&body);
+
+            let mut h2 = tar::Header::new_gnu();
+            h2.set_path(DATABASE).unwrap();
+            h2.set_entry_type(tar::EntryType::Regular);
+            h2.set_size(entry2_size);
+            h2.set_mode(0o644);
+            h2.set_cksum();
+            raw.extend_from_slice(h2.as_bytes());
+            raw.extend_from_slice(&[0u8; 1024]);
+
+            let mut gz = flate2::write::GzEncoder::new(std::fs::File::create(&archive).unwrap(), flate2::Compression::default());
+            gz.write_all(&raw).unwrap();
+            gz.finish().unwrap();
+            archive
+        };
+
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+
+        // Entry 2 alone fits `MAX_INFLATED`, but cumulative size exceeds remaining budget.
+        let over_remaining = make_archive("over_remaining.tar.gz", MAX_INFLATED);
+        assert!(matches!(unpack(&over_remaining, &out), Err(Invalid::Format(ref why)) if why == "too large"));
+        assert!(!out.join(DATABASE).exists());
+
+        // Hostile u64::MAX-near header never panics or writes database.
+        let near_max = make_archive("near_max.tar.gz", u64::MAX - 1024);
+        assert!(matches!(unpack(&near_max, &out), Err(Invalid::Format(_))));
+        assert!(!out.join(DATABASE).exists());
     }
 
     #[test]

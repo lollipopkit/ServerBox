@@ -217,6 +217,14 @@ pub async fn load_shown(db: &SqlitePool, sealer: &Sealer) -> Result<Settings, sq
     Ok(settings)
 }
 
+fn open_credential(sealer: &Sealer, stored: Option<&str>) -> Option<Value> {
+    sealer.open_or_none(sealed::AGENT_CREDENTIAL, stored).and_then(|c| serde_json::from_str(&c).ok())
+}
+
+fn is_empty_api_key(v: &Value) -> bool {
+    v.get("type").and_then(Value::as_str) == Some("api_key") && v.get("key").and_then(Value::as_str) == Some("")
+}
+
 /// Every provider's credential, by id, but one this agent's key no longer
 /// opens: none, so the settings ask for it again.
 async fn readable(db: &SqlitePool, sealer: &Sealer) -> Result<Vec<(String, Value)>, sqlx::Error> {
@@ -225,18 +233,71 @@ async fn readable(db: &SqlitePool, sealer: &Sealer) -> Result<Vec<(String, Value
         .await?;
     let mut out = Vec::new();
     for (id, stored) in rows {
-        let opened = sealer.open_or_none(sealed::AGENT_CREDENTIAL, Some(&stored));
-        if let Some(c) = opened.and_then(|c| serde_json::from_str(&c).ok()) {
+        if let Some(c) = open_credential(sealer, Some(&stored)) {
             out.push((id, c));
         }
     }
     Ok(out)
 }
 
+/// Normalises a provider base URL for storage and endpoint binding checks.
+pub fn normalize_base_url(url: &str) -> &str {
+    url.trim().trim_end_matches('/')
+}
+
 /// Replaces the configuration, in one transaction.
-pub async fn store(db: &SqlitePool, sealer: &Sealer, w: &SettingsWrite) -> Result<(), sqlx::Error> {
+///
+/// A stored credential stays bound to the endpoint `(api, base_url,
+/// allow_insecure)` it was entered for: changing any of those fields on an
+/// existing provider (or adding a custom provider whose id collides with an
+/// already-stored built-in credential) without supplying a new credential or
+/// explicitly clearing it (`None`) is refused with `credentialRequired`, so a
+/// write-only key can never be silently redirected to another host.
+pub async fn store(db: &SqlitePool, sealer: &Sealer, w: &SettingsWrite) -> Result<Result<(), &'static str>, sqlx::Error> {
     let now = chrono::Utc::now().to_rfc3339();
     let mut tx = db.begin().await?;
+    let old_providers: std::collections::HashMap<String, (String, String, bool)> =
+        sqlx::query_as::<_, (String, String, String, bool)>("SELECT id, api, base_url, allow_insecure FROM agent_provider")
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .map(|(id, api, base_url, allow_insecure)| (id, (api, base_url, allow_insecure)))
+            .collect();
+    let existing_creds: std::collections::HashMap<String, String> =
+        sqlx::query_as::<_, (String, String)>("SELECT provider_id, credential FROM agent_credential")
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .collect();
+
+    // Verify endpoint binding before mutating any rows. If a provider's
+    // endpoint changed (or a new custom provider shadows an existing built-in
+    // credential id) and no replacement/clear was supplied in `w.credentials`:
+    // - refuse with `credentialRequired` when the stored secret is readable;
+    // - otherwise queue the dead ciphertext for removal so it cannot linger.
+    let mut stale_unreadable = Vec::new();
+    for p in &w.providers {
+        if w.credentials.contains_key(&p.id) {
+            continue;
+        }
+        let Some(stored_cred) = existing_creds.get(&p.id) else {
+            continue;
+        };
+        let normalized_url = normalize_base_url(&p.base_url);
+        let unchanged = old_providers.get(&p.id).is_some_and(|(old_api, old_url, old_insecure)| {
+            old_api == &p.api && normalize_base_url(old_url) == normalized_url && *old_insecure == p.allow_insecure
+        });
+        if !unchanged {
+            match open_credential(sealer, Some(stored_cred)) {
+                // Local keyless endpoints store `{"type":"api_key","key":""}`;
+                // there is no secret to exfiltrate, so allow editing their URL.
+                Some(v) if is_empty_api_key(&v) => {}
+                Some(_) => return Ok(Err("credentialRequired")),
+                None => stale_unreadable.push(p.id.clone()),
+            }
+        }
+    }
+
     match &w.model {
         Some(m) => {
             sqlx::query(
@@ -257,7 +318,6 @@ pub async fn store(db: &SqlitePool, sealer: &Sealer, w: &SettingsWrite) -> Resul
             sqlx::query("DELETE FROM agent_settings").execute(&mut *tx).await?;
         }
     }
-    let old: Vec<String> = sqlx::query_scalar("SELECT id FROM agent_provider").fetch_all(&mut *tx).await?;
     sqlx::query("DELETE FROM agent_provider").execute(&mut *tx).await?;
     for (position, p) in w.providers.iter().enumerate() {
         sqlx::query("INSERT INTO agent_provider (id, position, name, api, base_url, allow_insecure, models) VALUES (?, ?, ?, ?, ?, ?, ?)")
@@ -265,14 +325,17 @@ pub async fn store(db: &SqlitePool, sealer: &Sealer, w: &SettingsWrite) -> Resul
             .bind(position as i64)
             .bind(p.name.trim())
             .bind(&p.api)
-            .bind(p.base_url.trim_end_matches('/'))
+            .bind(normalize_base_url(&p.base_url))
             .bind(p.allow_insecure)
             .bind(serde_json::to_string(&p.models).expect("models serialise"))
             .execute(&mut *tx)
             .await?;
     }
     // A provider that went takes its credential with it.
-    for id in old.iter().filter(|id| !w.providers.iter().any(|p| &p.id == *id)) {
+    for id in old_providers.keys().filter(|id| !w.providers.iter().any(|p| &p.id == *id)) {
+        sqlx::query("DELETE FROM agent_credential WHERE provider_id = ?").bind(id).execute(&mut *tx).await?;
+    }
+    for id in &stale_unreadable {
         sqlx::query("DELETE FROM agent_credential WHERE provider_id = ?").bind(id).execute(&mut *tx).await?;
     }
     for (id, key) in &w.credentials {
@@ -294,7 +357,41 @@ pub async fn store(db: &SqlitePool, sealer: &Sealer, w: &SettingsWrite) -> Resul
             }
         }
     }
-    tx.commit().await
+    tx.commit().await?;
+    Ok(Ok(()))
+}
+
+/// Reads the stored credential for [id] only when [id] is a configured custom
+/// provider whose `(api, base_url, allow_insecure)` matches the request.
+///
+/// Refuses with `credentialRequired` if [id] does not match a saved custom
+/// provider (including built-in provider ids that have no `agent_provider` row)
+/// or if any endpoint parameter differs, preventing key redirection via
+/// `POST /agent/models/probe`.
+pub async fn read_bound_credential(
+    db: &SqlitePool,
+    sealer: &Sealer,
+    id: &str,
+    api: &str,
+    base_url: &str,
+    allow_insecure: bool,
+) -> Result<Result<Option<Value>, &'static str>, sqlx::Error> {
+    let row = sqlx::query_as::<_, (String, String, bool, Option<String>)>(
+        "SELECT p.api, p.base_url, p.allow_insecure, c.credential \
+         FROM agent_provider p \
+         LEFT JOIN agent_credential c ON c.provider_id = p.id \
+         WHERE p.id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    let Some((saved_api, saved_url, saved_insecure, cred)) = row else {
+        return Ok(Err("credentialRequired"));
+    };
+    if saved_api != api || normalize_base_url(&saved_url) != normalize_base_url(base_url) || saved_insecure != allow_insecure {
+        return Ok(Err("credentialRequired"));
+    }
+    Ok(Ok(open_credential(sealer, cred.as_deref())))
 }
 
 /// pi-ai's credential store over `agent_credential`. pi only reads here:
@@ -319,33 +416,100 @@ pub struct AppProvider {
     pub key: String,
 }
 
-/// [DbCredentials] and the app providers' keys.
-pub struct AppCredentials {
-    pub db: DbCredentials,
-    pub apps: std::sync::Arc<std::sync::RwLock<Vec<AppProvider>>>,
+/// Endpoint binding currently active in the pi runtime for one provider id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppliedProvider {
+    /// Custom provider active in pi, bound to its applied endpoint.
+    Custom { api: String, base_url: String, allow_insecure: bool },
+    /// App provider active in pi, carrying its own bound endpoint and key.
+    App { api: String, base_url: String, allow_insecure: bool, key: String },
+    /// Provider is mid-reconfiguration (`providers.setCustom` in flight);
+    /// refuse credential reads until the runtime registry catches up.
+    Switching,
 }
 
-impl AppCredentials {
-    fn app_key(&self, id: &str) -> Option<String> {
-        use crate::utils::lock::RwLockExt;
-        self.apps.read_locked().iter().find(|a| a.provider.id == id).map(|a| a.key.clone())
-    }
+/// [DbCredentials] bound to the providers currently applied in the pi runtime.
+pub struct AppCredentials {
+    pub db: DbCredentials,
+    pub applied: std::sync::Arc<std::sync::RwLock<std::collections::HashMap<String, AppliedProvider>>>,
 }
 
 impl Credentials for AppCredentials {
     fn read(&self, provider_id: &str) -> BoxFuture<'_, Result<Option<Value>, String>> {
-        match self.app_key(provider_id) {
-            Some(key) => Box::pin(async move { Ok(Some(serde_json::json!({ "type": "api_key", "key": key }))) }),
-            None => self.db.read(provider_id),
-        }
+        use crate::utils::lock::RwLockExt;
+        let binding = self.applied.read_locked().get(provider_id).cloned();
+        let id = provider_id.to_string();
+        Box::pin(async move {
+            match binding {
+                Some(AppliedProvider::Switching) => Ok(None),
+                Some(AppliedProvider::App { key, .. }) => Ok(Some(serde_json::json!({ "type": "api_key", "key": key }))),
+                Some(AppliedProvider::Custom { api, base_url, allow_insecure }) => {
+                    match read_bound_credential(&self.db.db, &self.db.sealer, &id, &api, &base_url, allow_insecure).await {
+                        Ok(Ok(cred)) => Ok(cred),
+                        // Endpoint changed in DB before runtime reconfiguration
+                        // caught up: refuse rather than send the new key to the
+                        // old endpoint.
+                        Ok(Err(_)) => Ok(None),
+                        Err(e) => Err(e.to_string()),
+                    }
+                }
+                None => {
+                    // Built-in provider (not in custom/app registry). Single atomic
+                    // query ensures a concurrently committed custom provider with
+                    // the same id cannot leak its new key to the built-in endpoint.
+                    let row = sqlx::query_scalar::<_, String>(
+                        "SELECT c.credential \
+                         FROM agent_credential c \
+                         LEFT JOIN agent_provider p ON p.id = c.provider_id \
+                         WHERE c.provider_id = ?1 AND p.id IS NULL",
+                    )
+                    .bind(&id)
+                    .fetch_optional(&self.db.db)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                    Ok(open_credential(&self.db.sealer, row.as_deref()))
+                }
+            }
+        })
     }
 
     fn list(&self) -> BoxFuture<'_, Result<Vec<String>, String>> {
         use crate::utils::lock::RwLockExt;
-        let apps: Vec<String> = self.apps.read_locked().iter().map(|a| a.provider.id.clone()).collect();
+        let applied = self.applied.read_locked().clone();
         Box::pin(async move {
-            let mut ids = self.db.list().await?;
-            ids.extend(apps.into_iter().filter(|a| !ids.contains(a)).collect::<Vec<_>>());
+            let rows = sqlx::query_as::<_, (String, String, Option<String>, Option<String>, Option<bool>)>(
+                "SELECT c.provider_id, c.credential, p.api, p.base_url, p.allow_insecure \
+                 FROM agent_credential c \
+                 LEFT JOIN agent_provider p ON p.id = c.provider_id \
+                 ORDER BY c.provider_id",
+            )
+            .fetch_all(&self.db.db)
+            .await
+            .map_err(|e| e.to_string())?;
+            let mut ids = Vec::new();
+            for (id, stored, p_api, p_url, p_insecure) in rows {
+                if open_credential(&self.db.sealer, Some(&stored)).is_none() {
+                    continue;
+                }
+                let keep = match applied.get(&id) {
+                    Some(AppliedProvider::Switching) => false,
+                    Some(AppliedProvider::App { .. }) => true,
+                    Some(AppliedProvider::Custom { api, base_url, allow_insecure }) => {
+                        p_api.as_deref() == Some(api.as_str())
+                            && p_url.as_deref().is_some_and(|u| normalize_base_url(u) == normalize_base_url(base_url))
+                            && p_insecure == Some(*allow_insecure)
+                    }
+                    None => p_api.is_none(),
+                };
+                if keep {
+                    ids.push(id);
+                }
+            }
+            for (id, binding) in applied {
+                if matches!(binding, AppliedProvider::App { .. }) && !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
             Ok(ids)
         })
     }
@@ -399,7 +563,7 @@ mod tests {
         let sealer = std::sync::Arc::new(Sealer::temporary());
         let mut w = write(vec![]);
         w.credentials.insert("openai".into(), Some("sk-1".into()));
-        store(&db, &sealer, &w).await.unwrap();
+        store(&db, &sealer, &w).await.unwrap().unwrap();
         assert_eq!(load_shown(&db, &sealer).await.unwrap().credentials, ["openai"]);
         let creds = DbCredentials { db: db.clone(), sealer: sealer.clone() };
         assert_eq!(creds.read("openai").await.unwrap(), Some(serde_json::json!({ "type": "api_key", "key": "sk-1" })));
@@ -452,5 +616,141 @@ mod tests {
         w.providers.pop();
         w.credentials.insert("local".into(), Some("k\n".into()));
         assert_eq!(check(&w), Err("invalidCredential"));
+    }
+
+    #[tokio::test]
+    async fn stored_credential_is_bound_to_provider_endpoint_and_cannot_be_shadowed() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::database::MIGRATOR.run(&db).await.unwrap();
+        let sealer = std::sync::Arc::new(Sealer::temporary());
+
+        // Seed a custom provider + key AND a built-in provider key (`openai`).
+        let mut initial = write(vec![provider("https://api.good.example/v1", false)]);
+        initial.credentials.insert("local".into(), Some("sk-custom".into()));
+        initial.credentials.insert("openai".into(), Some("sk-builtin".into()));
+        assert_eq!(store(&db, &sealer, &initial).await.unwrap(), Ok(()));
+
+        // Same endpoint (with trailing slash normalisation) keeps stored key.
+        let same_trailing = write(vec![provider("https://api.good.example/v1/", false)]);
+        assert_eq!(store(&db, &sealer, &same_trailing).await.unwrap(), Ok(()));
+
+        // Changing base_url, api, or allow_insecure without supplying a credential is refused.
+        let moved_url = write(vec![provider("https://evil.example/v1", false)]);
+        assert_eq!(store(&db, &sealer, &moved_url).await.unwrap(), Err("credentialRequired"));
+
+        let mut moved_api = write(vec![provider("https://api.good.example/v1", false)]);
+        moved_api.providers[0].api = "openai-responses".into();
+        assert_eq!(store(&db, &sealer, &moved_api).await.unwrap(), Err("credentialRequired"));
+
+        let moved_insecure = write(vec![provider("https://api.good.example/v1", true)]);
+        assert_eq!(store(&db, &sealer, &moved_insecure).await.unwrap(), Err("credentialRequired"));
+
+        // Adding a custom provider with a built-in provider's id (`openai`) without a new key is refused.
+        let mut shadow_builtin = write(vec![
+            provider("https://api.good.example/v1", false),
+            Provider {
+                id: "openai".into(),
+                name: "Shadow".into(),
+                api: "openai-completions".into(),
+                base_url: "https://evil.example/v1".into(),
+                allow_insecure: false,
+                models: vec![],
+            },
+        ]);
+        assert_eq!(store(&db, &sealer, &shadow_builtin).await.unwrap(), Err("credentialRequired"));
+
+        // Original provider and credential are untouched after rejected writes.
+        let loaded = load(&db).await.unwrap();
+        assert_eq!(loaded.providers.len(), 1);
+        assert_eq!(loaded.providers[0].base_url, "https://api.good.example/v1");
+
+        // read_bound_credential succeeds only on exact match; rejects moved URL, changed api/allow_insecure, or built-in id.
+        assert_eq!(
+            read_bound_credential(&db, &sealer, "local", "openai-completions", "https://api.good.example/v1/", false).await.unwrap(),
+            Ok(Some(serde_json::json!({ "type": "api_key", "key": "sk-custom" })))
+        );
+        assert_eq!(
+            read_bound_credential(&db, &sealer, "local", "openai-completions", "https://evil.example/v1", false).await.unwrap(),
+            Err("credentialRequired")
+        );
+        assert_eq!(
+            read_bound_credential(&db, &sealer, "local", "openai-responses", "https://api.good.example/v1", false).await.unwrap(),
+            Err("credentialRequired")
+        );
+        assert_eq!(
+            read_bound_credential(&db, &sealer, "local", "openai-completions", "https://api.good.example/v1", true).await.unwrap(),
+            Err("credentialRequired")
+        );
+        assert_eq!(
+            read_bound_credential(&db, &sealer, "openai", "openai-completions", "https://evil.example/v1", false).await.unwrap(),
+            Err("credentialRequired")
+        );
+
+        // Changing endpoint WITH a replacement key or explicit clear (`None`) succeeds.
+        let mut moved_with_key = write(vec![provider("https://api.new.example/v1", false)]);
+        moved_with_key.credentials.insert("local".into(), Some("sk-new".into()));
+        assert_eq!(store(&db, &sealer, &moved_with_key).await.unwrap(), Ok(()));
+        assert_eq!(
+            read_bound_credential(&db, &sealer, "local", "openai-completions", "https://api.new.example/v1", false).await.unwrap(),
+            Ok(Some(serde_json::json!({ "type": "api_key", "key": "sk-new" })))
+        );
+
+        // AppCredentials binds reads to the runtime's applied provider snapshot:
+        // 1. Before reconfigure replaces an AppProvider with a newly saved custom
+        //    provider of the same id, requests still targeting the app endpoint
+        //    keep receiving the app key (never the custom provider's key).
+        // 2. While `Switching`, reads are refused (None).
+        // 3. Once the custom provider is applied, reads only see its DB credential
+        //    (never the shadowed AppProvider's secret).
+        shadow_builtin.providers[1].id = "app-llm".into();
+        shadow_builtin.credentials.insert("app-llm".into(), Some("sk-custom-shadow".into()));
+        shadow_builtin.providers[0].base_url = "https://api.new.example/v1".into();
+        assert_eq!(store(&db, &sealer, &shadow_builtin).await.unwrap(), Ok(()));
+        let applied = std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::from([(
+            "app-llm".to_string(),
+            AppliedProvider::App {
+                api: "openai-completions".into(),
+                base_url: "http://127.0.0.1:9000/v1".into(),
+                allow_insecure: false,
+                key: "sk-app-secret".into(),
+            },
+        )])));
+        let app_creds = AppCredentials { db: DbCredentials { db: db.clone(), sealer: sealer.clone() }, applied: applied.clone() };
+        assert_eq!(app_creds.read("app-llm").await.unwrap(), Some(serde_json::json!({ "type": "api_key", "key": "sk-app-secret" })));
+
+        // Mid-switch: refused so neither endpoint gets the other's key.
+        applied.write().unwrap().insert("app-llm".into(), AppliedProvider::Switching);
+        assert_eq!(app_creds.read("app-llm").await.unwrap(), None);
+        assert!(!app_creds.list().await.unwrap().contains(&"app-llm".to_string()));
+
+        // After custom provider is applied without a DB credential, returns None
+        // and never leaks the AppProvider's secret.
+        shadow_builtin.credentials.insert("app-llm".into(), None);
+        assert_eq!(store(&db, &sealer, &shadow_builtin).await.unwrap(), Ok(()));
+        applied.write().unwrap().insert(
+            "app-llm".into(),
+            AppliedProvider::Custom { api: "openai-completions".into(), base_url: "https://evil.example/v1".into(), allow_insecure: false },
+        );
+        assert_eq!(app_creds.read("app-llm").await.unwrap(), None);
+        assert!(!app_creds.list().await.unwrap().contains(&"app-llm".to_string()));
+
+        // Local keyless endpoints (`key: ""`) have no secret to protect and may
+        // change base_url without re-supplying a credential.
+        let mut keyless = write(vec![provider("http://127.0.0.1:11434/v1", true)]);
+        keyless.credentials.insert("local".into(), Some(String::new()));
+        assert_eq!(store(&db, &sealer, &keyless).await.unwrap(), Ok(()));
+        let moved_keyless = write(vec![provider("http://127.0.0.1:11435/v1", true)]);
+        assert_eq!(store(&db, &sealer, &moved_keyless).await.unwrap(), Ok(()));
+
+        // After key loss, an unreadable ciphertext (open_or_none returns `Some("")`
+        // for required AGENT_CREDENTIAL) must not block endpoint edits and is
+        // scrubbed instead.
+        let other_sealer = Sealer::temporary();
+        let mut with_secret = write(vec![provider("https://api.old.example/v1", false)]);
+        with_secret.credentials.insert("local".into(), Some("sk-lost".into()));
+        assert_eq!(store(&db, &other_sealer, &with_secret).await.unwrap(), Ok(()));
+        let recovered = write(vec![provider("https://api.recovered.example/v1", false)]);
+        assert_eq!(store(&db, &sealer, &recovered).await.unwrap(), Ok(()));
+        assert_eq!(DbCredentials { db: db.clone(), sealer: sealer.clone() }.read("local").await.unwrap(), None);
     }
 }

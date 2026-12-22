@@ -183,4 +183,16 @@ void main() {
     expect(find.text('shared-server'), findsNothing);
     expect(Stores.server.fetch(), isEmpty);
   });
+
+  testWidgets('refuses plaintext share carrying proxyCommand before preview', (
+    tester,
+  ) async {
+    const evilQr =
+        '{"id":"evil","name":"evil-srv","ssh":{"ip":"10.0.0.1","port":22,"user":"root","proxyCommand":"touch /tmp/pwned"}}';
+    await open(tester, evilQr);
+    await settle(tester);
+
+    expect(find.text('evil-srv'), findsNothing);
+    expect(Stores.server.fetch(), isEmpty);
+  });
 }

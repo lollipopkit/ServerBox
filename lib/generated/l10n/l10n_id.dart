@@ -7446,6 +7446,18 @@ class AppLocalizationsId extends AppLocalizations {
   String get connectionTimeout => 'Batas waktu koneksi';
 
   @override
+  String get shareOmittedProxyCommand =>
+      'Rute ProxyCommand lokal, yang tidak dapat dibagikan demi keamanan.';
+
+  @override
+  String get shareOmittedLocalDevice =>
+      'Rute perangkat lokal, yang tidak dapat dibagikan ke perangkat lain.';
+
+  @override
+  String get shareUnsafe =>
+      'Berbagi ini berisi perintah lokal atau rute perangkat lokal dan tidak dapat diimpor demi keamanan.';
+
+  @override
   String workspaceSyncBarPartial(int ready, int total) {
     return 'Sinkronisasi input: $ready/$total terminal siap';
   }

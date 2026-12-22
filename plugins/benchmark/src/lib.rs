@@ -13,8 +13,6 @@ use model::{
 };
 #[cfg(target_arch = "wasm32")]
 use model::{GeekbenchVersion, estimate, format_bytes};
-#[cfg(target_arch = "wasm32")]
-use sbm_plugin_sdk::UiEffect;
 use sbm_plugin_sdk::{
     UiActionResult, UiActionSpec, UiConfirmSpec, UiDerived, UiDerivedOp, UiFabSpec,
     UiHeaderAction, UiItemMenuAction, UiNode, UiOption, UiSheetSpec, UiSpec, UiTone,
@@ -33,261 +31,203 @@ pub fn build_spec(lang: Lang) -> UiSpec {
     let root = UiNode::column(
         10.0,
         vec![
-            UiNode::Grid {
-                columns: 3,
-                spacing: Some(8.0),
-                children: vec![
-                    UiNode::Stat {
-                        label: pick_zh_tw(lang, "Status", "状态", "狀態").into(),
-                        value: String::new(),
-                        value_key: Some("statusText".into()),
-                        delta: None,
-                        delta_key: Some("statusSubText".into()),
-                        tone: None,
-                    },
-                    UiNode::Stat {
-                        label: pick_zh_tw(lang, "Runs", "运行次数", "執行次數").into(),
-                        value: String::new(),
-                        value_key: Some("runsCountText".into()),
-                        delta: None,
-                        delta_key: Some("completedDeltaText".into()),
-                        tone: None,
-                    },
-                    UiNode::Stat {
-                        label: pick_zh_tw(lang, "Latest", "最新", "最新").into(),
-                        value: String::new(),
-                        value_key: Some("latestMetricText".into()),
-                        delta: None,
-                        delta_key: Some("latestSubText".into()),
-                        tone: None,
-                    },
+            UiNode::grid(
+                3,
+                8.0,
+                vec![
+                    UiNode::stat(pick_zh_tw(lang, "Status", "状态", "狀態"))
+                        .value_key("statusText")
+                        .delta_key("statusSubText")
+                        .build(),
+                    UiNode::stat(pick_zh_tw(lang, "Runs", "运行次数", "執行次數"))
+                        .value_key("runsCountText")
+                        .delta_key("completedDeltaText")
+                        .build(),
+                    UiNode::stat(pick_zh_tw(lang, "Latest", "最新", "最新"))
+                        .value_key("latestMetricText")
+                        .delta_key("latestSubText")
+                        .build(),
                 ],
-            },
-            UiNode::Cond {
-                key: "isRunning".into(),
-                equals: None,
-                truthy: Some(true),
-                then: vec![UiNode::Card {
-                    title: Some(pick_zh_tw(lang, "Active Benchmark", "正在运行的测试", "執行中的測試").into()),
-                    subtitle: Some(pick_zh_tw(lang, "Detached YABS run (polling every 5s)", "YABS 后台运行中（每 5 秒轮询）", "YABS 背景執行中（每 5 秒輪詢）").into()),
-                    children: vec![
+            ),
+            UiNode::cond("isRunning")
+                .truthy(true)
+                .then(vec![
+                    UiNode::card_builder(vec![
                         UiNode::kv_bound(pick_zh_tw(lang, "Run ID", "运行 ID", "執行 ID"), "activeRunId", true),
                         UiNode::kv_bound(pick_zh_tw(lang, "Options", "选项", "選項"), "activeOptionsText", false),
                         UiNode::kv_bound(pick_zh_tw(lang, "Processes", "进程", "處理程序"), "activeProcessesText", true),
-                        UiNode::LogView {
-                            lines: Vec::new(),
-                            lines_key: Some("activeLogLines".into()),
-                        },
+                        UiNode::log_view_bound("activeLogLines"),
                         UiNode::row(
                             8.0,
                             vec![
-                                UiNode::Button {
-                                    id: "poll_now_btn".into(),
-                                    label: pick_zh_tw(lang, "Poll Now", "立即刷新", "立即更新").into(),
-                                    icon: Some("refresh".into()),
-                                    primary: false,
-                                    destructive: false,
-                                    disabled: false,
-                                    disabled_key: Some("busy".into()),
-                                    action: Some(UiActionSpec::remote("poll")),
-                                },
-                                UiNode::Button {
-                                    id: "cancel_run_btn".into(),
-                                    label: pick_zh_tw(lang, "Stop Benchmark", "停止测试", "停止測試").into(),
-                                    icon: Some("stop".into()),
-                                    primary: false,
-                                    destructive: true,
-                                    disabled: false,
-                                    disabled_key: Some("busy".into()),
-                                    action: Some(
-                                        UiActionSpec::remote("cancel").with_confirm(
-                                            UiConfirmSpec {
-                                                title: pick_zh_tw(lang, "Stop Benchmark", "停止测试", "停止測試").into(),
-                                                message: pick_zh_tw(
-                                                    lang,
-                                                    "Stop the running benchmark and discard incomplete results?",
-                                                    "停止正在运行的基准测试并丢弃未完成的结果？",
-                                                    "停止執行中的基準測試並捨棄未完成的結果？",
-                                                ).into(),
-                                                confirm_label: Some(pick_zh_tw(lang, "Stop", "停止", "停止").into()),
-                                                destructive: true,
-                                            },
-                                        ),
+                                UiNode::button(
+                                    "poll_now_btn",
+                                    pick_zh_tw(lang, "Poll Now", "立即刷新", "立即更新"),
+                                )
+                                .icon("refresh")
+                                .disabled_key("busy")
+                                .action(UiActionSpec::remote("poll"))
+                                .build(),
+                                UiNode::button(
+                                    "cancel_run_btn",
+                                    pick_zh_tw(lang, "Stop Benchmark", "停止测试", "停止測試"),
+                                )
+                                .icon("stop")
+                                .destructive(true)
+                                .disabled_key("busy")
+                                .action(
+                                    UiActionSpec::remote("cancel").with_confirm(
+                                        UiConfirmSpec::new(
+                                            pick_zh_tw(lang, "Stop Benchmark", "停止测试", "停止測試"),
+                                            pick_zh_tw(
+                                                lang,
+                                                "Stop the running benchmark and discard incomplete results?",
+                                                "停止正在运行的基准测试并丢弃未完成的结果？",
+                                                "停止執行中的基準測試並捨棄未完成的結果？",
+                                            ),
+                                        )
+                                        .confirm_label(pick_zh_tw(lang, "Stop", "停止", "停止"))
+                                        .destructive(true),
                                     ),
-                                },
+                                )
+                                .build(),
                             ],
                         ),
-                    ],
-                }],
-                otherwise: Vec::new(),
-            },
-            UiNode::SearchBar {
-                id: "bench_search".into(),
-                bind: "query".into(),
-                placeholder: Some(pick_zh_tw(lang, "Filter history by date, status, CPU, or metric...", "按日期、状态、CPU 或指标筛选历史...", "依日期、狀態、CPU 或指標篩選歷史...").into()),
-            },
-            UiNode::ChipGroup {
-                id: "bench_filter".into(),
-                selected: vec!["all".into()],
-                bind: Some("statusFilter".into()),
-                multi: false,
-                options: vec![
+                    ])
+                    .title(pick_zh_tw(lang, "Active Benchmark", "正在运行的测试", "執行中的測試"))
+                    .subtitle(pick_zh_tw(lang, "Detached YABS run (polling every 5s)", "YABS 后台运行中（每 5 秒轮询）", "YABS 背景執行中（每 5 秒輪詢）"))
+                    .build(),
+                ])
+                .build(),
+            UiNode::search_bar(
+                "bench_search",
+                "query",
+                pick_zh_tw(lang, "Filter history by date, status, CPU, or metric...", "按日期、状态、CPU 或指标筛选历史...", "依日期、狀態、CPU 或指標篩選歷史..."),
+            ),
+            UiNode::chip_group(
+                "bench_filter",
+                vec![
                     UiOption::new("all", pick_zh_tw(lang, "All", "全部", "全部")),
                     UiOption::new("completed", pick_zh_tw(lang, "Completed", "已完成", "已完成")),
                     UiOption::new("failed", pick_zh_tw(lang, "Failed", "失败", "失敗")),
                     UiOption::new("cancelled", pick_zh_tw(lang, "Cancelled", "已取消", "已取消")),
                 ],
-                action: None,
-            },
-            UiNode::SectionHeader {
-                label: pick_zh_tw(lang, "History", "历史记录", "歷史紀錄").into(),
-                count_key: Some("filteredCount".into()),
-            },
-            UiNode::ItemList {
-                id: "bench_runs_list".into(),
-                items_key: "filteredRuns".into(),
-                item_key: "id".into(),
-                title_field: "title".into(),
-                subtitle_field: Some("subtitle".into()),
-                subtitle_prefix: None,
-                subtitle_monospace: false,
-                badge_field: Some("badge".into()),
-                tag_field: Some("trailing".into()),
-                meta_field: Some("meta".into()),
-                enabled_field: None,
-                toggle_action: None,
-                row_action: Some(
-                    UiActionSpec::remote("open_detail").with_from_row("id", "id"),
-                ),
-                menu_actions: vec![
-                    UiItemMenuAction {
-                        label: pick_zh_tw(lang, "Details", "详情", "詳情").into(),
-                        icon: Some("info".into()),
-                        destructive: false,
-                        action: UiActionSpec::remote("open_detail").with_from_row("id", "id"),
-                    },
-                    UiItemMenuAction {
-                        label: pick_zh_tw(lang, "Copy Markdown", "复制 Markdown", "複製 Markdown").into(),
-                        icon: Some("copy".into()),
-                        destructive: false,
-                        action: UiActionSpec::remote("copy_markdown").with_from_row("id", "id"),
-                    },
-                    UiItemMenuAction {
-                        label: pick_zh_tw(lang, "Delete", "删除", "刪除").into(),
-                        icon: Some("delete".into()),
-                        destructive: true,
-                        action: UiActionSpec::remote("delete_run")
+            )
+            .selected(["all"])
+            .bind("statusFilter")
+            .build(),
+            UiNode::section_header_bound(
+                pick_zh_tw(lang, "History", "历史记录", "歷史紀錄"),
+                "filteredCount",
+            ),
+            UiNode::item_list("bench_runs_list", "filteredRuns", "id", "title")
+                .subtitle_field("subtitle")
+                .badge_field("badge")
+                .tag_field("trailing")
+                .meta_field("meta")
+                .row_action(UiActionSpec::remote("open_detail").with_from_row("id", "id"))
+                .menu_actions(vec![
+                    UiItemMenuAction::new(
+                        pick_zh_tw(lang, "Details", "详情", "詳情"),
+                        UiActionSpec::remote("open_detail").with_from_row("id", "id"),
+                    )
+                    .icon("info"),
+                    UiItemMenuAction::new(
+                        pick_zh_tw(lang, "Copy Markdown", "复制 Markdown", "複製 Markdown"),
+                        UiActionSpec::remote("copy_markdown").with_from_row("id", "id"),
+                    )
+                    .icon("copy"),
+                    UiItemMenuAction::new(
+                        pick_zh_tw(lang, "Delete", "删除", "刪除"),
+                        UiActionSpec::remote("delete_run")
                             .with_from_row("id", "id")
-                            .with_confirm(UiConfirmSpec {
-                                title: pick_zh_tw(lang, "Delete Run", "删除记录", "刪除紀錄").into(),
-                                message: pick_zh_tw(lang, "Delete this benchmark run from history?", "从历史记录中删除此次基准测试？", "從歷史紀錄中刪除此基準測試？").into(),
-                                confirm_label: Some(pick_zh_tw(lang, "Delete", "删除", "刪除").into()),
-                                destructive: true,
-                            }),
-                    },
-                ],
-                empty_text: Some(
-                    pick_zh_tw(
-                        lang,
-                        "No benchmark runs yet. Tap New Run to start a detached YABS benchmark.",
-                        "暂无基准测试记录，点击新建运行开始后台 YABS 测试。",
-                        "尚無基準測試紀錄，點選新增執行開始背景 YABS 測試。",
-                    ).into(),
-                ),
-                empty_icon: Some("speed".into()),
-            },
+                            .with_confirm(
+                                UiConfirmSpec::new(
+                                    pick_zh_tw(lang, "Delete Run", "删除记录", "刪除紀錄"),
+                                    pick_zh_tw(lang, "Delete this benchmark run from history?", "从历史记录中删除此次基准测试？", "從歷史紀錄中刪除此基準測試？"),
+                                )
+                                .confirm_label(pick_zh_tw(lang, "Delete", "删除", "刪除"))
+                                .destructive(true),
+                            ),
+                    )
+                    .icon("delete")
+                    .destructive(true),
+                ])
+                .empty_text(pick_zh_tw(
+                    lang,
+                    "No benchmark runs yet. Tap New Run to start a detached YABS benchmark.",
+                    "暂无基准测试记录，点击新建运行开始后台 YABS 测试。",
+                    "尚無基準測試紀錄，點選新增執行開始背景 YABS 測試。",
+                ))
+                .empty_icon("speed")
+                .build(),
         ],
     );
 
-    let start_sheet = UiSheetSpec {
-        title: pick_zh_tw(lang, "New Benchmark Run", "新建基准测试", "新增基準測試").into(),
-        body: UiNode::column(
+    let start_sheet = UiSheetSpec::new(
+        pick_zh_tw(lang, "New Benchmark Run", "新建基准测试", "新增基準測試"),
+        UiNode::column(
             10.0,
             vec![
-                UiNode::Switch {
-                    id: "opt_disk".into(),
-                    label: pick_zh_tw(lang, "Disk performance (fio)", "磁盘性能 (fio)", "磁碟效能 (fio)").into(),
-                    subtitle: Some(pick_zh_tw(lang, "4k/64k/512k/1m mixed read/write, requires ~2 GB free", "4k/64k/512k/1m 混合读写，约需 2 GB 可用空间", "4k/64k/512k/1m 混合讀寫，約需 2 GB 可用空間").into()),
-                    value: true,
-                    bind: Some("optDisk".into()),
-                    action: None,
-                },
-                UiNode::Switch {
-                    id: "opt_network".into(),
-                    label: pick_zh_tw(lang, "Network speed (iperf3)", "网络速度 (iperf3)", "網路速度 (iperf3)").into(),
-                    subtitle: Some(pick_zh_tw(lang, "Bandwidth tests against public iperf3 servers", "对公共 iperf3 节点进行带宽测试", "對公共 iperf3 節點進行頻寬測試").into()),
-                    value: true,
-                    bind: Some("optNetwork".into()),
-                    action: None,
-                },
-                UiNode::Switch {
-                    id: "opt_reduced".into(),
-                    label: pick_zh_tw(lang, "Reduced network (3 locations)", "精简网络测试（3 个节点）", "精簡網路測試（3 個節點）").into(),
-                    subtitle: Some(pick_zh_tw(lang, "Tests 3 locations instead of 7 to save egress traffic", "仅测试 3 个节点（而非 7 个）以节省流量", "僅測試 3 個節點（而非 7 個）以節省流量").into()),
-                    value: true,
-                    bind: Some("optReducedNetwork".into()),
-                    action: None,
-                },
-                UiNode::Switch {
-                    id: "opt_cpu".into(),
-                    label: pick_zh_tw(lang, "CPU Geekbench", "CPU Geekbench", "CPU Geekbench").into(),
-                    subtitle: Some(pick_zh_tw(lang, "Downloads proprietary binary and publishes to browser.geekbench.com", "下载闭源测试程序并发布结果至 browser.geekbench.com", "下載閉源測試程式並發布結果至 browser.geekbench.com").into()),
-                    value: false,
-                    bind: Some("optCpu".into()),
-                    action: None,
-                },
-                UiNode::Select {
-                    id: "opt_gb_ver".into(),
-                    label: Some(pick_zh_tw(lang, "Geekbench version", "Geekbench 版本", "Geekbench 版本").into()),
-                    value: "v6".into(),
-                    bind: Some("optGbVersion".into()),
-                    options: vec![
+                UiNode::switch("opt_disk", pick_zh_tw(lang, "Disk performance (fio)", "磁盘性能 (fio)", "磁碟效能 (fio)"))
+                    .subtitle(pick_zh_tw(lang, "4k/64k/512k/1m mixed read/write, requires ~2 GB free", "4k/64k/512k/1m 混合读写，约需 2 GB 可用空间", "4k/64k/512k/1m 混合讀寫，約需 2 GB 可用空間"))
+                    .value(true)
+                    .bind("optDisk")
+                    .build(),
+                UiNode::switch("opt_network", pick_zh_tw(lang, "Network speed (iperf3)", "网络速度 (iperf3)", "網路速度 (iperf3)"))
+                    .subtitle(pick_zh_tw(lang, "Bandwidth tests against public iperf3 servers", "对公共 iperf3 节点进行带宽测试", "對公共 iperf3 節點進行頻寬測試"))
+                    .value(true)
+                    .bind("optNetwork")
+                    .build(),
+                UiNode::switch("opt_reduced", pick_zh_tw(lang, "Reduced network (3 locations)", "精简网络测试（3 个节点）", "精簡網路測試（3 個節點）"))
+                    .subtitle(pick_zh_tw(lang, "Tests 3 locations instead of 7 to save egress traffic", "仅测试 3 个节点（而非 7 个）以节省流量", "僅測試 3 個節點（而非 7 個）以節省流量"))
+                    .value(true)
+                    .bind("optReducedNetwork")
+                    .build(),
+                UiNode::switch("opt_cpu", pick_zh_tw(lang, "CPU Geekbench", "CPU Geekbench", "CPU Geekbench"))
+                    .subtitle(pick_zh_tw(lang, "Downloads proprietary binary and publishes to browser.geekbench.com", "下载闭源测试程序并发布结果至 browser.geekbench.com", "下載閉源測試程式並發布結果至 browser.geekbench.com"))
+                    .bind("optCpu")
+                    .build(),
+                UiNode::select(
+                    "opt_gb_ver",
+                    vec![
                         UiOption::new("v6", "Geekbench 6"),
                         UiOption::new("v5", "Geekbench 5"),
                         UiOption::new("v4", "Geekbench 4"),
                         UiOption::new("v7", "Geekbench 7"),
                     ],
-                    action: None,
-                },
-                UiNode::Switch {
-                    id: "opt_ip_info".into(),
-                    label: pick_zh_tw(lang, "IP lookup (ip-api.com)", "IP 查询 (ip-api.com)", "IP 查詢 (ip-api.com)").into(),
-                    subtitle: Some(pick_zh_tw(lang, "Sends host public IP over plaintext HTTP", "通过明文 HTTP 发送主机公网 IP", "透過明文 HTTP 傳送主機公網 IP").into()),
-                    value: false,
-                    bind: Some("optIpInfo".into()),
-                    action: None,
-                },
-                UiNode::Switch {
-                    id: "opt_precompiled".into(),
-                    label: pick_zh_tw(lang, "Prefer precompiled binaries (-b)", "优先使用预编译程序 (-b)", "優先使用預編譯程式 (-b)").into(),
-                    subtitle: Some(pick_zh_tw(lang, "Fetch fio/iperf3 binaries from GitHub instead of system packages", "从 GitHub 获取 fio/iperf3 而非系统软件包", "從 GitHub 取得 fio/iperf3 而非系統套件").into()),
-                    value: false,
-                    bind: Some("optPrecompiled".into()),
-                    action: None,
-                },
-                UiNode::Input {
-                    id: "opt_work_dir".into(),
-                    label: Some(pick_zh_tw(lang, "Working directory (optional)", "工作目录（可选）", "工作目錄（選填）").into()),
-                    placeholder: Some(pick_zh_tw(lang, "$HOME (or e.g. /mnt/data to test another disk)", "$HOME（或如 /mnt/data 以测试其他磁盘）", "$HOME（或如 /mnt/data 以測試其他磁碟）").into()),
-                    value: String::new(),
-                    bind: Some("optWorkDir".into()),
-                    obscure: false,
-                },
-                UiNode::Text {
-                    text: match lang {
-                        Lang::Zh => format!("内置 YABS {UPSTREAM_VERSION} ({UPSTREAM_URL})。通过 setsid 后台运行，关闭页面不会中断。"),
-                        Lang::ZhTw => format!("內建 YABS {UPSTREAM_VERSION} ({UPSTREAM_URL})。透過 setsid 背景執行，關閉頁面不會中斷。"),
-                        _ => format!("Vendored YABS {UPSTREAM_VERSION} ({UPSTREAM_URL}). Runs detached via setsid so closing this page will not interrupt it."),
-                    },
-                    text_key: None,
-                    style: Some("caption".into()),
-                    monospace: false,
-                    tone: Some(UiTone::Neutral),
-                },
+                )
+                .label(pick_zh_tw(lang, "Geekbench version", "Geekbench 版本", "Geekbench 版本"))
+                .value("v6")
+                .bind("optGbVersion")
+                .build(),
+                UiNode::switch("opt_ip_info", pick_zh_tw(lang, "IP lookup (ip-api.com)", "IP 查询 (ip-api.com)", "IP 查詢 (ip-api.com)"))
+                    .subtitle(pick_zh_tw(lang, "Sends host public IP over plaintext HTTP", "通过明文 HTTP 发送主机公网 IP", "透過明文 HTTP 傳送主機公網 IP"))
+                    .bind("optIpInfo")
+                    .build(),
+                UiNode::switch("opt_precompiled", pick_zh_tw(lang, "Prefer precompiled binaries (-b)", "优先使用预编译程序 (-b)", "優先使用預編譯程式 (-b)"))
+                    .subtitle(pick_zh_tw(lang, "Fetch fio/iperf3 binaries from GitHub instead of system packages", "从 GitHub 获取 fio/iperf3 而非系统软件包", "從 GitHub 取得 fio/iperf3 而非系統套件"))
+                    .bind("optPrecompiled")
+                    .build(),
+                UiNode::input("opt_work_dir")
+                    .label(pick_zh_tw(lang, "Working directory (optional)", "工作目录（可选）", "工作目錄（選填）"))
+                    .placeholder(pick_zh_tw(lang, "$HOME (or e.g. /mnt/data to test another disk)", "$HOME（或如 /mnt/data 以测试其他磁盘）", "$HOME（或如 /mnt/data 以測試其他磁碟）"))
+                    .bind("optWorkDir")
+                    .build(),
+                UiNode::text(match lang {
+                    Lang::Zh => format!("内置 YABS {UPSTREAM_VERSION} ({UPSTREAM_URL})。通过 setsid 后台运行，关闭页面不会中断。"),
+                    Lang::ZhTw => format!("內建 YABS {UPSTREAM_VERSION} ({UPSTREAM_URL})。透過 setsid 背景執行，關閉頁面不會中斷。"),
+                    _ => format!("Vendored YABS {UPSTREAM_VERSION} ({UPSTREAM_URL}). Runs detached via setsid so closing this page will not interrupt it."),
+                })
+                .style("caption")
+                .tone(UiTone::Neutral)
+                .build(),
             ],
         ),
-        submit_label: Some(pick_zh_tw(lang, "Start YABS", "启动 YABS", "啟動 YABS").into()),
-        submit_action: Some(UiActionSpec::remote("start").with_send_keys([
+    )
+    .submit(
+        pick_zh_tw(lang, "Start YABS", "启动 YABS", "啟動 YABS"),
+        UiActionSpec::remote("start").with_send_keys([
             "optDisk",
             "optNetwork",
             "optReducedNetwork",
@@ -296,93 +236,68 @@ pub fn build_spec(lang: Lang) -> UiSpec {
             "optIpInfo",
             "optPrecompiled",
             "optWorkDir",
-        ])),
-        destructive: false,
-    };
+        ]),
+    );
 
-    let detail_sheet = UiSheetSpec {
-        title: pick_zh_tw(lang, "Benchmark Result", "测试结果", "測試結果").into(),
-        body: UiNode::column(
+    let detail_sheet = UiSheetSpec::new(
+        pick_zh_tw(lang, "Benchmark Result", "测试结果", "測試結果"),
+        UiNode::column(
             10.0,
             vec![
                 UiNode::kv_bound(pick_zh_tw(lang, "Run ID", "运行 ID", "執行 ID"), "detailId", true),
                 UiNode::kv_bound(pick_zh_tw(lang, "Status", "状态", "狀態"), "detailStatus", false),
                 UiNode::kv_bound(pick_zh_tw(lang, "Started", "开始时间", "開始時間"), "detailStarted", false),
                 UiNode::kv_bound(pick_zh_tw(lang, "System", "系统", "系統"), "detailSystem", false),
-                UiNode::Text {
-                    text: String::new(),
-                    text_key: Some("detailMarkdown".into()),
-                    style: Some("body".into()),
-                    monospace: true,
-                    tone: None,
-                },
+                UiNode::text_bound("detailMarkdown")
+                    .style("body")
+                    .monospace(true)
+                    .build(),
                 UiNode::row(
                     8.0,
                     vec![
-                        UiNode::Button {
-                            id: "copy_md_btn".into(),
-                            label: pick_zh_tw(lang, "Copy Markdown", "复制 Markdown", "複製 Markdown").into(),
-                            icon: Some("copy".into()),
-                            primary: false,
-                            destructive: false,
-                            disabled: false,
-                            disabled_key: None,
-                            action: Some(UiActionSpec::copy("{{detailMarkdown}}")),
-                        },
-                        UiNode::Button {
-                            id: "copy_json_btn".into(),
-                            label: pick_zh_tw(lang, "Copy JSON", "复制 JSON", "複製 JSON").into(),
-                            icon: Some("code".into()),
-                            primary: false,
-                            destructive: false,
-                            disabled: false,
-                            disabled_key: None,
-                            action: Some(
-                                UiActionSpec::remote("copy_detail_json")
-                                    .with_send_keys(["detailJson"]),
-                            ),
-                        },
+                        UiNode::button(
+                            "copy_md_btn",
+                            pick_zh_tw(lang, "Copy Markdown", "复制 Markdown", "複製 Markdown"),
+                        )
+                        .icon("copy")
+                        .action(UiActionSpec::copy("{{detailMarkdown}}"))
+                        .build(),
+                        UiNode::button(
+                            "copy_json_btn",
+                            pick_zh_tw(lang, "Copy JSON", "复制 JSON", "複製 JSON"),
+                        )
+                        .icon("code")
+                        .action(
+                            UiActionSpec::remote("copy_detail_json")
+                                .with_send_keys(["detailJson"]),
+                        )
+                        .build(),
                     ],
                 ),
-                UiNode::LogView {
-                    lines: Vec::new(),
-                    lines_key: Some("detailLogLines".into()),
-                },
+                UiNode::log_view_bound("detailLogLines"),
             ],
         ),
-        submit_label: None,
-        submit_action: None,
-        destructive: false,
-    };
+    );
 
-    let compare_sheet = UiSheetSpec {
-        title: pick_zh_tw(lang, "Compare Runs", "结果对比", "結果對比").into(),
-        body: UiNode::column(
+    let compare_sheet = UiSheetSpec::new(
+        pick_zh_tw(lang, "Compare Runs", "结果对比", "結果對比"),
+        UiNode::column(
             10.0,
             vec![
-                UiNode::Text {
-                    text: String::new(),
-                    text_key: Some("compareMarkdown".into()),
-                    style: Some("body".into()),
-                    monospace: true,
-                    tone: None,
-                },
-                UiNode::Button {
-                    id: "copy_cmp_btn".into(),
-                    label: pick_zh_tw(lang, "Copy Comparison", "复制对比结果", "複製對比結果").into(),
-                    icon: Some("copy".into()),
-                    primary: false,
-                    destructive: false,
-                    disabled: false,
-                    disabled_key: None,
-                    action: Some(UiActionSpec::copy("{{compareMarkdown}}")),
-                },
+                UiNode::text_bound("compareMarkdown")
+                    .style("body")
+                    .monospace(true)
+                    .build(),
+                UiNode::button(
+                    "copy_cmp_btn",
+                    pick_zh_tw(lang, "Copy Comparison", "复制对比结果", "複製對比結果"),
+                )
+                .icon("copy")
+                .action(UiActionSpec::copy("{{compareMarkdown}}"))
+                .build(),
             ],
         ),
-        submit_label: None,
-        submit_action: None,
-        destructive: false,
-    };
+    );
 
     UiSpec::new(root)
         .state("runs", json!([]))
@@ -430,53 +345,39 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 "請至少完成兩次基準測試後再進行對比。",
             )),
         )
-        .derived(UiDerived {
-            id: "filteredRuns".into(),
-            source: "runs".into(),
-            ops: vec![
-                UiDerivedOp::FilterEq {
-                    field: "status".into(),
-                    value: None,
-                    value_key: Some("statusFilter".into()),
-                    ignore_values: vec!["all".into()],
-                },
-                UiDerivedOp::Search {
-                    query_key: "query".into(),
-                    fields: vec![
-                        "title".into(),
-                        "subtitle".into(),
-                        "badge".into(),
-                        "meta".into(),
-                        "searchText".into(),
-                    ],
-                },
-            ],
-        })
-        .derived(UiDerived {
-            id: "filteredCount".into(),
-            source: "filteredRuns".into(),
-            ops: vec![UiDerivedOp::Count],
-        })
+        .derived(
+            UiDerived::new("filteredRuns", "runs")
+                .op(
+                    UiDerivedOp::filter_eq("status")
+                        .with_value_key("statusFilter")
+                        .with_ignore_values(["all"]),
+                )
+                .op(UiDerivedOp::search(
+                    "query",
+                    ["title", "subtitle", "badge", "meta", "searchText"],
+                )),
+        )
+        .derived(UiDerived::new("filteredCount", "filteredRuns").op(UiDerivedOp::count()))
         .sheet("start_sheet", start_sheet)
         .sheet("detail_sheet", detail_sheet)
         .sheet("compare_sheet", compare_sheet)
-        .header_action(UiHeaderAction {
-            id: "compare".into(),
-            label: pick_zh_tw(lang, "Compare Latest Two", "对比最近两次", "對比最近兩次").into(),
-            icon: "compare".into(),
-            action: UiActionSpec::remote("open_compare"),
-        })
-        .header_action(UiHeaderAction {
-            id: "refresh".into(),
-            label: pick_zh_tw(lang, "Refresh", "刷新", "重新整理").into(),
-            icon: "refresh".into(),
-            action: UiActionSpec::remote("load"),
-        })
-        .fab(UiFabSpec {
-            label: pick_zh_tw(lang, "New Run", "新建运行", "新增執行").into(),
-            icon: "add".into(),
-            action: UiActionSpec::remote("open_start"),
-        })
+        .header_action(UiHeaderAction::new(
+            "compare",
+            pick_zh_tw(lang, "Compare Latest Two", "对比最近两次", "對比最近兩次"),
+            "compare",
+            UiActionSpec::remote("open_compare"),
+        ))
+        .header_action(UiHeaderAction::new(
+            "refresh",
+            pick_zh_tw(lang, "Refresh", "刷新", "重新整理"),
+            "refresh",
+            UiActionSpec::remote("load"),
+        ))
+        .fab(UiFabSpec::new(
+            pick_zh_tw(lang, "New Run", "新建运行", "新增執行"),
+            "add",
+            UiActionSpec::remote("open_start"),
+        ))
         .init_action("load")
         .refresh_action("load")
         .poll(5_000, "poll")
@@ -853,9 +754,7 @@ mod wasm {
             "detailJson": run.result_json.as_deref().unwrap_or(""),
             "detailLogLines": log_lines,
         }))
-        .effect(UiEffect::OpenSheet {
-            sheet: "detail_sheet".into(),
-        })
+        .open_sheet("detail_sheet")
     }
 
     impl api::Guest for BenchmarkPlugin {
@@ -909,9 +808,7 @@ mod wasm {
                             ),
                         )
                     } else {
-                        UiActionResult::new().effect(UiEffect::OpenSheet {
-                            sheet: "start_sheet".into(),
-                        })
+                        UiActionResult::new().open_sheet("start_sheet")
                     }
                 }
                 "start" => {
@@ -1102,7 +999,7 @@ mod wasm {
                         .ok_or_else(|| Error::NotFound(format!("Run '{id}' not found")))?;
                     let md = cap_log(&run_markdown(run, lang), MAX_COPY_BYTES);
                     UiActionResult::new()
-                        .effect(UiEffect::Copy { text: md })
+                        .copy(md)
                         .toast(
                             UiTone::Success,
                             pick_zh_tw(
@@ -1127,9 +1024,7 @@ mod wasm {
                         )
                     } else {
                         UiActionResult::new()
-                            .effect(UiEffect::Copy {
-                                text: cap_log(raw, MAX_COPY_BYTES),
-                            })
+                            .copy(cap_log(raw, MAX_COPY_BYTES))
                             .toast(
                                 UiTone::Success,
                                 pick_zh_tw(
@@ -1192,9 +1087,7 @@ mod wasm {
                         let a = completed[1];
                         let b = completed[0];
                         let md = build_compare_markdown(a, b, lang);
-                        patch_from(json!({ "compareMarkdown": md })).effect(UiEffect::OpenSheet {
-                            sheet: "compare_sheet".into(),
-                        })
+                        patch_from(json!({ "compareMarkdown": md })).open_sheet("compare_sheet")
                     }
                 }
                 other => return Err(Error::InvalidArgument(format!("unknown action '{other}'"))),
@@ -1233,7 +1126,7 @@ mod wasm {
                     },
                 )
             } else {
-                return serde_json::to_string(&UiNode::Hidden)
+                return serde_json::to_string(&UiNode::hidden())
                     .map_err(|e| Error::Internal(e.to_string()));
             };
 
@@ -1243,28 +1136,17 @@ mod wasm {
                     UiNode::row(
                         8.0,
                         vec![
-                            UiNode::Badge {
-                                text: badge,
-                                text_key: None,
-                                icon: Some("speed".into()),
-                                tone: Some(tone),
-                            },
-                            UiNode::Text {
-                                text: format!("YABS {UPSTREAM_VERSION}"),
-                                text_key: None,
-                                style: Some("caption".into()),
-                                monospace: true,
-                                tone: None,
-                            },
+                            UiNode::badge(badge)
+                                .icon("speed")
+                                .tone(tone)
+                                .build(),
+                            UiNode::text(format!("YABS {UPSTREAM_VERSION}"))
+                                .style("caption")
+                                .monospace(true)
+                                .build(),
                         ],
                     ),
-                    UiNode::Text {
-                        text: detail,
-                        text_key: None,
-                        style: Some("caption".into()),
-                        monospace: false,
-                        tone: None,
-                    },
+                    UiNode::text(detail).style("caption").build(),
                 ],
             );
             serde_json::to_string(&node).map_err(|e| Error::Internal(e.to_string()))

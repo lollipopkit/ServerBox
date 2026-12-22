@@ -13,8 +13,6 @@ use model::{
     parse_client_input,
 };
 use model::{Connections, Shares};
-#[cfg(target_arch = "wasm32")]
-use sbm_plugin_sdk::UiEffect;
 use sbm_plugin_sdk::{
     UiActionResult, UiActionSpec, UiConfirmSpec, UiDerived, UiDerivedOp, UiHeaderAction,
     UiItemMenuAction, UiNode, UiOption, UiSheetSpec, UiSpec, UiTone,
@@ -32,223 +30,265 @@ pub fn build_spec(lang: Lang) -> UiSpec {
     let smb_tab = UiNode::column(
         10.0,
         vec![
-            UiNode::Cond {
-                key: "hasSmb".into(),
-                equals: Some(json!("missing")),
-                truthy: None,
-                then: vec![UiNode::Empty {
-                    title: pick_zh_tw(lang, "Samba not installed", "未安装 Samba", "未安裝 Samba").into(),
-                    subtitle: Some(pick_zh_tw(lang, "Samba (smbd) is not installed on this host.", "此主机未安装 Samba (smbd)。", "此主機未安裝 Samba (smbd)。").into()),
-                    subtitle_key: None,
-                    icon: Some("folder".into()),
-                    action_label: Some(pick_zh_tw(lang, "Install", "安装", "安裝").into()),
-                    action: Some(UiActionSpec::remote("install").with_arg("nfs", false)),
-                }],
-                otherwise: vec![
-                    UiNode::Cond {
-                        key: "hasSmb".into(),
-                        equals: Some(json!("ready")),
-                        truthy: None,
-                        then: vec![UiNode::row(
+            UiNode::cond("hasSmb")
+                .equals(json!("missing"))
+                .then(vec![
+                    UiNode::empty_builder(pick_zh_tw(
+                        lang,
+                        "Samba not installed",
+                        "未安装 Samba",
+                        "未安裝 Samba",
+                    ))
+                    .subtitle(pick_zh_tw(
+                        lang,
+                        "Samba (smbd) is not installed on this host.",
+                        "此主机未安装 Samba (smbd)。",
+                        "此主機未安裝 Samba (smbd)。",
+                    ))
+                    .icon("folder")
+                    .action(
+                        pick_zh_tw(lang, "Install", "安装", "安裝"),
+                        UiActionSpec::remote("install").with_arg("nfs", false),
+                    )
+                    .build(),
+                ])
+                .otherwise(vec![
+                    UiNode::cond("hasSmb")
+                        .equals(json!("ready"))
+                        .then(vec![UiNode::row(
                             8.0,
                             vec![
-                                UiNode::Button {
-                                    id: "smb_add_btn".into(),
-                                    label: pick_zh_tw(lang, "Add SMB share", "添加 SMB 共享", "新增 SMB 共用").into(),
-                                    icon: Some("add".into()),
-                                    primary: true,
-                                    destructive: false,
-                                    disabled: false,
-                                    disabled_key: None,
-                                    action: Some(
-                                        UiActionSpec::remote("open_smb_editor")
-                                            .with_arg("isNew", true)
-                                            .with_send_keys(["sharesJson"]),
+                                UiNode::button(
+                                    "smb_add_btn",
+                                    pick_zh_tw(
+                                        lang,
+                                        "Add SMB share",
+                                        "添加 SMB 共享",
+                                        "新增 SMB 共用",
                                     ),
-                                },
-                                UiNode::Button {
-                                    id: "smb_pw_btn".into(),
-                                    label: pick_zh_tw(lang, "Samba password", "Samba 密码", "Samba 密碼").into(),
-                                    icon: Some("key".into()),
-                                    primary: false,
-                                    destructive: false,
-                                    disabled: false,
-                                    disabled_key: None,
-                                    action: Some(
-                                        UiActionSpec::remote("open_smb_password")
-                                            .with_send_keys(["sharesJson"]),
+                                )
+                                .icon("add")
+                                .primary(true)
+                                .action(
+                                    UiActionSpec::remote("open_smb_editor")
+                                        .with_arg("isNew", true)
+                                        .with_send_keys(["sharesJson"]),
+                                )
+                                .build(),
+                                UiNode::button(
+                                    "smb_pw_btn",
+                                    pick_zh_tw(
+                                        lang,
+                                        "Samba password",
+                                        "Samba 密码",
+                                        "Samba 密碼",
                                     ),
-                                },
+                                )
+                                .icon("key")
+                                .action(
+                                    UiActionSpec::remote("open_smb_password")
+                                        .with_send_keys(["sharesJson"]),
+                                )
+                                .build(),
                             ],
-                        )],
-                        otherwise: vec![],
-                    },
-                    UiNode::SearchBar {
-                        id: "smb_search".into(),
-                        bind: "query".into(),
-                        placeholder: Some(pick_zh_tw(lang, "Filter SMB shares by name or path...", "按名称或路径筛选 SMB 共享...", "依名稱或路徑篩選 SMB 共用...").into()),
-                    },
-                    UiNode::SectionHeader {
-                        label: pick_zh_tw(lang, "SMB Shares", "SMB 共享", "SMB 共用").into(),
-                        count_key: Some("filteredSmbCount".into()),
-                    },
-                    UiNode::ItemList {
-                        id: "smb_list".into(),
-                        items_key: "filteredSmb".into(),
-                        item_key: "name".into(),
-                        title_field: "name".into(),
-                        subtitle_field: Some("subtitle".into()),
-                        subtitle_prefix: None,
-                        subtitle_monospace: true,
-                        badge_field: Some("badge".into()),
-                        tag_field: Some("tag".into()),
-                        meta_field: Some("meta".into()),
-                        enabled_field: None,
-                        toggle_action: None,
-                        row_action: Some(
+                        )])
+                        .build(),
+                    UiNode::search_bar(
+                        "smb_search",
+                        "query",
+                        pick_zh_tw(
+                            lang,
+                            "Filter SMB shares by name or path...",
+                            "按名称或路径筛选 SMB 共享...",
+                            "依名稱或路徑篩選 SMB 共用...",
+                        ),
+                    ),
+                    UiNode::section_header_bound(
+                        pick_zh_tw(lang, "SMB Shares", "SMB 共享", "SMB 共用"),
+                        "filteredSmbCount",
+                    ),
+                    UiNode::item_list("smb_list", "filteredSmb", "name", "name")
+                        .subtitle_field("subtitle")
+                        .subtitle_monospace(true)
+                        .badge_field("badge")
+                        .tag_field("tag")
+                        .meta_field("meta")
+                        .row_action(
                             UiActionSpec::remote("open_smb_editor")
                                 .with_arg("isNew", false)
                                 .with_from_row("name", "name")
                                 .with_send_keys(["sharesJson"]),
-                        ),
-                        menu_actions: vec![
-                            UiItemMenuAction {
-                                label: pick_zh_tw(lang, "Edit / Inspect", "编辑 / 详情", "編輯 / 詳情").into(),
-                                icon: Some("edit".into()),
-                                destructive: false,
-                                action: UiActionSpec::remote("open_smb_editor")
+                        )
+                        .menu_actions(vec![
+                            UiItemMenuAction::new(
+                                pick_zh_tw(lang, "Edit / Inspect", "编辑 / 详情", "編輯 / 詳情"),
+                                UiActionSpec::remote("open_smb_editor")
                                     .with_arg("isNew", false)
                                     .with_from_row("name", "name")
                                     .with_send_keys(["sharesJson"]),
-                            },
-                            UiItemMenuAction {
-                                label: pick_zh_tw(lang, "Delete", "删除", "刪除").into(),
-                                icon: Some("delete".into()),
-                                destructive: true,
-                                action: UiActionSpec::remote("delete_smb")
+                            )
+                            .icon("edit"),
+                            UiItemMenuAction::new(
+                                pick_zh_tw(lang, "Delete", "删除", "刪除"),
+                                UiActionSpec::remote("delete_smb")
                                     .with_from_row("name", "name")
-                                    .with_confirm(UiConfirmSpec {
-                                        title: pick_zh_tw(lang, "Delete SMB share?", "删除 SMB 共享？", "刪除 SMB 共用？").into(),
-                                        message: pick_zh_tw(
-                                            lang,
-                                            "Removes this ServerBox-managed Samba share and reloads smbd. Files on disk are not deleted.",
-                                            "移除此由 ServerBox 管理的 Samba 共享并重载 smbd，不会删除磁盘上的文件。",
-                                            "移除此由 ServerBox 管理的 Samba 共用並重載 smbd，不會刪除磁碟上的檔案。",
-                                        ).into(),
-                                        confirm_label: Some(pick_zh_tw(lang, "Delete", "删除", "刪除").into()),
-                                        destructive: true,
-                                    }),
-                            },
-                        ],
-                        empty_text: Some(pick_zh_tw(lang, "No SMB shares configured", "尚未配置 SMB 共享", "尚未設定 SMB 共用").into()),
-                        empty_icon: Some("folder".into()),
-                    },
-                ],
-            },
+                                    .with_confirm(
+                                        UiConfirmSpec::new(
+                                            pick_zh_tw(
+                                                lang,
+                                                "Delete SMB share?",
+                                                "删除 SMB 共享？",
+                                                "刪除 SMB 共用？",
+                                            ),
+                                            pick_zh_tw(
+                                                lang,
+                                                "Removes this ServerBox-managed Samba share and reloads smbd. Files on disk are not deleted.",
+                                                "移除此由 ServerBox 管理的 Samba 共享并重载 smbd，不会删除磁盘上的文件。",
+                                                "移除此由 ServerBox 管理的 Samba 共用並重載 smbd，不會刪除磁碟上的檔案。",
+                                            ),
+                                        )
+                                        .confirm_label(pick_zh_tw(lang, "Delete", "删除", "刪除"))
+                                        .destructive(true),
+                                    ),
+                            )
+                            .icon("delete")
+                            .destructive(true),
+                        ])
+                        .empty_text(pick_zh_tw(
+                            lang,
+                            "No SMB shares configured",
+                            "尚未配置 SMB 共享",
+                            "尚未設定 SMB 共用",
+                        ))
+                        .empty_icon("folder")
+                        .build(),
+                ])
+                .build(),
         ],
     );
 
     let nfs_tab = UiNode::column(
         10.0,
         vec![
-            UiNode::Cond {
-                key: "hasNfs".into(),
-                equals: Some(json!("missing")),
-                truthy: None,
-                then: vec![UiNode::Empty {
-                    title: pick_zh_tw(lang, "NFS server not installed", "未安装 NFS 服务端", "未安裝 NFS 伺服端").into(),
-                    subtitle: Some(pick_zh_tw(lang, "NFS server (exportfs) is not installed on this host.", "此主机未安装 NFS 服务端 (exportfs)。", "此主機未安裝 NFS 伺服端 (exportfs)。").into()),
-                    subtitle_key: None,
-                    icon: Some("folder".into()),
-                    action_label: Some(pick_zh_tw(lang, "Install", "安装", "安裝").into()),
-                    action: Some(UiActionSpec::remote("install").with_arg("nfs", true)),
-                }],
-                otherwise: vec![
-                    UiNode::Cond {
-                        key: "hasNfs".into(),
-                        equals: Some(json!("ready")),
-                        truthy: None,
-                        then: vec![UiNode::row(
+            UiNode::cond("hasNfs")
+                .equals(json!("missing"))
+                .then(vec![
+                    UiNode::empty_builder(pick_zh_tw(
+                        lang,
+                        "NFS server not installed",
+                        "未安装 NFS 服务端",
+                        "未安裝 NFS 伺服端",
+                    ))
+                    .subtitle(pick_zh_tw(
+                        lang,
+                        "NFS server (exportfs) is not installed on this host.",
+                        "此主机未安装 NFS 服务端 (exportfs)。",
+                        "此主機未安裝 NFS 伺服端 (exportfs)。",
+                    ))
+                    .icon("folder")
+                    .action(
+                        pick_zh_tw(lang, "Install", "安装", "安裝"),
+                        UiActionSpec::remote("install").with_arg("nfs", true),
+                    )
+                    .build(),
+                ])
+                .otherwise(vec![
+                    UiNode::cond("hasNfs")
+                        .equals(json!("ready"))
+                        .then(vec![UiNode::row(
                             8.0,
-                            vec![UiNode::Button {
-                                id: "nfs_add_btn".into(),
-                                label: pick_zh_tw(lang, "Add NFS export", "添加 NFS 导出", "新增 NFS 匯出").into(),
-                                icon: Some("add".into()),
-                                primary: true,
-                                destructive: false,
-                                disabled: false,
-                                disabled_key: None,
-                                action: Some(
+                            vec![
+                                UiNode::button(
+                                    "nfs_add_btn",
+                                    pick_zh_tw(
+                                        lang,
+                                        "Add NFS export",
+                                        "添加 NFS 导出",
+                                        "新增 NFS 匯出",
+                                    ),
+                                )
+                                .icon("add")
+                                .primary(true)
+                                .action(
                                     UiActionSpec::remote("open_nfs_editor")
                                         .with_arg("isNew", true)
                                         .with_send_keys(["sharesJson"]),
-                                ),
-                            }],
-                        )],
-                        otherwise: vec![],
-                    },
-                    UiNode::SearchBar {
-                        id: "nfs_search".into(),
-                        bind: "query".into(),
-                        placeholder: Some(pick_zh_tw(lang, "Filter NFS exports by path or client...", "按路径或客户端筛选 NFS 导出...", "依路徑或用戶端篩選 NFS 匯出...").into()),
-                    },
-                    UiNode::SectionHeader {
-                        label: pick_zh_tw(lang, "NFS Exports", "NFS 导出", "NFS 匯出").into(),
-                        count_key: Some("filteredNfsCount".into()),
-                    },
-                    UiNode::ItemList {
-                        id: "nfs_list".into(),
-                        items_key: "filteredNfs".into(),
-                        item_key: "path".into(),
-                        title_field: "path".into(),
-                        subtitle_field: Some("subtitle".into()),
-                        subtitle_prefix: None,
-                        subtitle_monospace: true,
-                        badge_field: Some("badge".into()),
-                        tag_field: Some("tag".into()),
-                        meta_field: Some("meta".into()),
-                        enabled_field: None,
-                        toggle_action: None,
-                        row_action: Some(
+                                )
+                                .build(),
+                            ],
+                        )])
+                        .build(),
+                    UiNode::search_bar(
+                        "nfs_search",
+                        "query",
+                        pick_zh_tw(
+                            lang,
+                            "Filter NFS exports by path or client...",
+                            "按路径或客户端筛选 NFS 导出...",
+                            "依路徑或用戶端篩選 NFS 匯出...",
+                        ),
+                    ),
+                    UiNode::section_header_bound(
+                        pick_zh_tw(lang, "NFS Exports", "NFS 导出", "NFS 匯出"),
+                        "filteredNfsCount",
+                    ),
+                    UiNode::item_list("nfs_list", "filteredNfs", "path", "path")
+                        .subtitle_field("subtitle")
+                        .subtitle_monospace(true)
+                        .badge_field("badge")
+                        .tag_field("tag")
+                        .meta_field("meta")
+                        .row_action(
                             UiActionSpec::remote("open_nfs_editor")
                                 .with_arg("isNew", false)
                                 .with_from_row("path", "path")
                                 .with_send_keys(["sharesJson"]),
-                        ),
-                        menu_actions: vec![
-                            UiItemMenuAction {
-                                label: pick_zh_tw(lang, "Edit / Inspect", "编辑 / 详情", "編輯 / 詳情").into(),
-                                icon: Some("edit".into()),
-                                destructive: false,
-                                action: UiActionSpec::remote("open_nfs_editor")
+                        )
+                        .menu_actions(vec![
+                            UiItemMenuAction::new(
+                                pick_zh_tw(lang, "Edit / Inspect", "编辑 / 详情", "編輯 / 詳情"),
+                                UiActionSpec::remote("open_nfs_editor")
                                     .with_arg("isNew", false)
                                     .with_from_row("path", "path")
                                     .with_send_keys(["sharesJson"]),
-                            },
-                            UiItemMenuAction {
-                                label: pick_zh_tw(lang, "Delete", "删除", "刪除").into(),
-                                icon: Some("delete".into()),
-                                destructive: true,
-                                action: UiActionSpec::remote("delete_nfs")
+                            )
+                            .icon("edit"),
+                            UiItemMenuAction::new(
+                                pick_zh_tw(lang, "Delete", "删除", "刪除"),
+                                UiActionSpec::remote("delete_nfs")
                                     .with_from_row("path", "path")
-                                    .with_confirm(UiConfirmSpec {
-                                        title: pick_zh_tw(lang, "Delete NFS export?", "删除 NFS 导出？", "刪除 NFS 匯出？").into(),
-                                        message: pick_zh_tw(
-                                            lang,
-                                            "Removes this ServerBox-managed NFS export and runs exportfs -ra. Files on disk are not deleted.",
-                                            "移除此由 ServerBox 管理的 NFS 导出并运行 exportfs -ra，不会删除磁盘上的文件。",
-                                            "移除此由 ServerBox 管理的 NFS 匯出並執行 exportfs -ra，不會刪除磁碟上的檔案。",
-                                        ).into(),
-                                        confirm_label: Some(pick_zh_tw(lang, "Delete", "删除", "刪除").into()),
-                                        destructive: true,
-                                    }),
-                            },
-                        ],
-                        empty_text: Some(pick_zh_tw(lang, "No NFS exports configured", "尚未配置 NFS 导出", "尚未設定 NFS 匯出").into()),
-                        empty_icon: Some("folder".into()),
-                    },
-                ],
-            },
+                                    .with_confirm(
+                                        UiConfirmSpec::new(
+                                            pick_zh_tw(
+                                                lang,
+                                                "Delete NFS export?",
+                                                "删除 NFS 导出？",
+                                                "刪除 NFS 匯出？",
+                                            ),
+                                            pick_zh_tw(
+                                                lang,
+                                                "Removes this ServerBox-managed NFS export and runs exportfs -ra. Files on disk are not deleted.",
+                                                "移除此由 ServerBox 管理的 NFS 导出并运行 exportfs -ra，不会删除磁盘上的文件。",
+                                                "移除此由 ServerBox 管理的 NFS 匯出並執行 exportfs -ra，不會刪除磁碟上的檔案。",
+                                            ),
+                                        )
+                                        .confirm_label(pick_zh_tw(lang, "Delete", "删除", "刪除"))
+                                        .destructive(true),
+                                    ),
+                            )
+                            .icon("delete")
+                            .destructive(true),
+                        ])
+                        .empty_text(pick_zh_tw(
+                            lang,
+                            "No NFS exports configured",
+                            "尚未配置 NFS 导出",
+                            "尚未設定 NFS 匯出",
+                        ))
+                        .empty_icon("folder")
+                        .build(),
+                ])
+                .build(),
         ],
     );
 
@@ -257,293 +297,239 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         vec![
             UiNode::row(
                 8.0,
-                vec![UiNode::Button {
-                    id: "load_conn_btn".into(),
-                    label: pick_zh_tw(lang, "Refresh connections (root)", "刷新连接 (root)", "重新整理連線 (root)").into(),
-                    icon: Some("refresh".into()),
-                    primary: false,
-                    destructive: false,
-                    disabled: false,
-                    disabled_key: None,
-                    action: Some(UiActionSpec::remote("load_connections")),
-                }],
+                vec![
+                    UiNode::button(
+                        "load_conn_btn",
+                        pick_zh_tw(
+                            lang,
+                            "Refresh connections (root)",
+                            "刷新连接 (root)",
+                            "重新整理連線 (root)",
+                        ),
+                    )
+                    .icon("refresh")
+                    .action(UiActionSpec::remote("load_connections"))
+                    .build(),
+                ],
             ),
-            UiNode::SectionHeader {
-                label: pick_zh_tw(lang, "SMB Sessions", "SMB 会话", "SMB 工作階段").into(),
-                count_key: Some("smbConnCount".into()),
-            },
-            UiNode::ItemList {
-                id: "smb_conn_list".into(),
-                items_key: "smbConnections".into(),
-                item_key: "key".into(),
-                title_field: "share".into(),
-                subtitle_field: Some("subtitle".into()),
-                subtitle_prefix: None,
-                subtitle_monospace: true,
-                badge_field: Some("user".into()),
-                tag_field: None,
-                meta_field: Some("since".into()),
-                enabled_field: None,
-                toggle_action: None,
-                row_action: None,
-                menu_actions: vec![],
-                empty_text: Some(pick_zh_tw(lang, "No active SMB sessions", "暂无活跃 SMB 会话", "暫無作用中 SMB 工作階段").into()),
-                empty_icon: Some("folder".into()),
-            },
-            UiNode::SectionHeader {
-                label: pick_zh_tw(lang, "NFS Clients", "NFS 客户端", "NFS 用戶端").into(),
-                count_key: Some("nfsConnCount".into()),
-            },
-            UiNode::ItemList {
-                id: "nfs_conn_list".into(),
-                items_key: "nfsConnections".into(),
-                item_key: "host".into(),
-                title_field: "host".into(),
-                subtitle_field: None,
-                subtitle_prefix: None,
-                subtitle_monospace: true,
-                badge_field: Some("badge".into()),
-                tag_field: None,
-                meta_field: None,
-                enabled_field: None,
-                toggle_action: None,
-                row_action: None,
-                menu_actions: vec![],
-                empty_text: Some(pick_zh_tw(lang, "No active NFS clients", "暂无活跃 NFS 客户端", "暫無作用中 NFS 用戶端").into()),
-                empty_icon: Some("network".into()),
-            },
+            UiNode::section_header_bound(
+                pick_zh_tw(lang, "SMB Sessions", "SMB 会话", "SMB 工作階段"),
+                "smbConnCount",
+            ),
+            UiNode::item_list("smb_conn_list", "smbConnections", "key", "share")
+                .subtitle_field("subtitle")
+                .subtitle_monospace(true)
+                .badge_field("user")
+                .meta_field("since")
+                .empty_text(pick_zh_tw(
+                    lang,
+                    "No active SMB sessions",
+                    "暂无活跃 SMB 会话",
+                    "暫無作用中 SMB 工作階段",
+                ))
+                .empty_icon("folder")
+                .build(),
+            UiNode::section_header_bound(
+                pick_zh_tw(lang, "NFS Clients", "NFS 客户端", "NFS 用戶端"),
+                "nfsConnCount",
+            ),
+            UiNode::item_list("nfs_conn_list", "nfsConnections", "host", "host")
+                .subtitle_monospace(true)
+                .badge_field("badge")
+                .empty_text(pick_zh_tw(
+                    lang,
+                    "No active NFS clients",
+                    "暂无活跃 NFS 客户端",
+                    "暫無作用中 NFS 用戶端",
+                ))
+                .empty_icon("network")
+                .build(),
         ],
     );
 
     let root = UiNode::column(
         12.0,
         vec![
-            UiNode::Grid {
-                columns: 3,
-                spacing: Some(8.0),
-                children: vec![
-                    UiNode::Stat {
-                        label: "SMB".into(),
-                        value: String::new(),
-                        value_key: Some("smbCountText".into()),
-                        delta: None,
-                        delta_key: Some("smbStatusText".into()),
-                        tone: None,
-                    },
-                    UiNode::Stat {
-                        label: "NFS".into(),
-                        value: String::new(),
-                        value_key: Some("nfsCountText".into()),
-                        delta: None,
-                        delta_key: Some("nfsStatusText".into()),
-                        tone: None,
-                    },
-                    UiNode::Stat {
-                        label: pick_zh_tw(lang, "Connections", "连接", "連線").into(),
-                        value: String::new(),
-                        value_key: Some("connCountText".into()),
-                        delta: None,
-                        delta_key: Some("connDeltaText".into()),
-                        tone: None,
-                    },
+            UiNode::grid(
+                3,
+                8.0,
+                vec![
+                    UiNode::stat("SMB")
+                        .value_key("smbCountText")
+                        .delta_key("smbStatusText")
+                        .build(),
+                    UiNode::stat("NFS")
+                        .value_key("nfsCountText")
+                        .delta_key("nfsStatusText")
+                        .build(),
+                    UiNode::stat(pick_zh_tw(lang, "Connections", "连接", "連線"))
+                        .value_key("connCountText")
+                        .delta_key("connDeltaText")
+                        .build(),
                 ],
-            },
-            UiNode::Cond {
-                key: "unsupportedText".into(),
-                equals: None,
-                truthy: Some(true),
-                then: vec![UiNode::Empty {
-                    title: pick_zh_tw(lang, "Unavailable", "不可用", "無法使用").into(),
-                    subtitle: None,
-                    subtitle_key: Some("unsupportedText".into()),
-                    icon: Some("folder".into()),
-                    action_label: None,
-                    action: None,
-                }],
-                otherwise: vec![
-                    UiNode::Tabs {
-                        id: "shares_tabs".into(),
-                        selected: "smb".into(),
-                        bind: Some("tab".into()),
-                        options: vec![
+            ),
+            UiNode::cond("unsupportedText")
+                .truthy(true)
+                .then(vec![
+                    UiNode::empty_builder(pick_zh_tw(lang, "Unavailable", "不可用", "無法使用"))
+                        .subtitle_key("unsupportedText")
+                        .icon("folder")
+                        .build(),
+                ])
+                .otherwise(vec![
+                    UiNode::tabs(
+                        "shares_tabs",
+                        vec![
                             UiOption::new("smb", "SMB"),
                             UiOption::new("nfs", "NFS"),
-                            UiOption::new("connections", pick_zh_tw(lang, "Connections", "连接", "連線")),
+                            UiOption::new(
+                                "connections",
+                                pick_zh_tw(lang, "Connections", "连接", "連線"),
+                            ),
                         ],
-                        action: None,
-                    },
-                    UiNode::Cond {
-                        key: "tab".into(),
-                        equals: Some(json!("smb")),
-                        truthy: None,
-                        then: vec![smb_tab],
-                        otherwise: vec![],
-                    },
-                    UiNode::Cond {
-                        key: "tab".into(),
-                        equals: Some(json!("nfs")),
-                        truthy: None,
-                        then: vec![nfs_tab],
-                        otherwise: vec![],
-                    },
-                    UiNode::Cond {
-                        key: "tab".into(),
-                        equals: Some(json!("connections")),
-                        truthy: None,
-                        then: vec![connections_tab],
-                        otherwise: vec![],
-                    },
-                ],
-            },
+                    )
+                    .selected("smb")
+                    .bind("tab")
+                    .build(),
+                    UiNode::cond("tab")
+                        .equals(json!("smb"))
+                        .then(vec![smb_tab])
+                        .build(),
+                    UiNode::cond("tab")
+                        .equals(json!("nfs"))
+                        .then(vec![nfs_tab])
+                        .build(),
+                    UiNode::cond("tab")
+                        .equals(json!("connections"))
+                        .then(vec![connections_tab])
+                        .build(),
+                ])
+                .build(),
         ],
     );
 
-    let smb_editor_sheet = UiSheetSpec {
-        title: "{{editorTitle}}".into(),
-        body: UiNode::column(
+    let smb_editor_sheet = UiSheetSpec::new(
+        "{{editorTitle}}",
+        UiNode::column(
             10.0,
             vec![
-                UiNode::Cond {
-                    key: "editorReadOnly".into(),
-                    equals: None,
-                    truthy: Some(true),
-                    then: vec![UiNode::Banner {
-                        icon: Some("info".into()),
-                        label: pick_zh_tw(lang, "EXTERNAL", "外部", "外部").into(),
-                        title: pick_zh_tw(
-                            lang,
-                            "Defined outside /etc/samba/serverbox.conf (read-only)",
-                            "定义于 /etc/samba/serverbox.conf 之外（只读）",
-                            "定義於 /etc/samba/serverbox.conf 之外（唯讀）",
-                        )
-                        .into(),
-                        title_key: None,
-                        trailing: None,
-                        trailing_key: None,
-                        monospace: false,
-                        tone: Some(UiTone::Neutral),
-                        action: None,
-                    }],
-                    otherwise: vec![],
-                },
-                UiNode::Input {
-                    id: "smb_name_in".into(),
-                    label: Some(pick_zh_tw(lang, "Share name", "共享名称", "共用名稱").into()),
-                    placeholder: Some(pick_zh_tw(lang, "e.g. media", "例如 media", "例如 media").into()),
-                    value: String::new(),
-                    bind: Some("smbName".into()),
-                    obscure: false,
-                },
-                UiNode::Input {
-                    id: "smb_path_in".into(),
-                    label: Some(pick_zh_tw(lang, "Folder path", "目录路径", "資料夾路徑").into()),
-                    placeholder: Some("/mnt/data".into()),
-                    value: String::new(),
-                    bind: Some("smbPath".into()),
-                    obscure: false,
-                },
-                UiNode::Cond {
-                    key: "foldersHint".into(),
-                    equals: None,
-                    truthy: Some(true),
-                    then: vec![UiNode::Text {
-                        text: String::new(),
-                        text_key: Some("foldersHint".into()),
-                        style: Some("caption".into()),
-                        monospace: true,
-                        tone: None,
-                    }],
-                    otherwise: vec![],
-                },
-                UiNode::Input {
-                    id: "smb_comment_in".into(),
-                    label: Some(pick_zh_tw(lang, "Description (optional)", "描述（可选）", "說明（選填）").into()),
-                    placeholder: Some(pick_zh_tw(lang, "Short description", "简短描述", "簡短說明").into()),
-                    value: String::new(),
-                    bind: Some("smbComment".into()),
-                    obscure: false,
-                },
-                UiNode::Switch {
-                    id: "smb_ro_sw".into(),
-                    label: pick_zh_tw(lang, "Read-only", "只读", "唯讀").into(),
-                    subtitle: None,
-                    value: false,
-                    bind: Some("smbReadOnly".into()),
-                    action: None,
-                },
-                UiNode::Switch {
-                    id: "smb_guest_sw".into(),
-                    label: pick_zh_tw(lang, "Allow guest access", "允许访客访问", "允許訪客存取").into(),
-                    subtitle: None,
-                    value: false,
-                    bind: Some("smbGuest".into()),
-                    action: None,
-                },
-                UiNode::Input {
-                    id: "smb_users_in".into(),
-                    label: Some(
-                        pick_zh_tw(
-                            lang,
-                            "Allowed users (space/comma separated, blank = all)",
-                            "允许的用户（空格或逗号分隔，留空表示全部）",
-                            "允許的使用者（空格或逗號分隔，留空表示全部）",
-                        )
-                        .into(),
+                UiNode::cond("editorReadOnly")
+                    .truthy(true)
+                    .then(vec![
+                        UiNode::banner(pick_zh_tw(lang, "EXTERNAL", "外部", "外部"))
+                            .icon("info")
+                            .title(pick_zh_tw(
+                                lang,
+                                "Defined outside /etc/samba/serverbox.conf (read-only)",
+                                "定义于 /etc/samba/serverbox.conf 之外（只读）",
+                                "定義於 /etc/samba/serverbox.conf 之外（唯讀）",
+                            ))
+                            .tone(UiTone::Neutral)
+                            .build(),
+                    ])
+                    .build(),
+                UiNode::input("smb_name_in")
+                    .label(pick_zh_tw(lang, "Share name", "共享名称", "共用名稱"))
+                    .placeholder(pick_zh_tw(lang, "e.g. media", "例如 media", "例如 media"))
+                    .bind("smbName")
+                    .build(),
+                UiNode::input("smb_path_in")
+                    .label(pick_zh_tw(lang, "Folder path", "目录路径", "資料夾路徑"))
+                    .placeholder("/mnt/data")
+                    .bind("smbPath")
+                    .build(),
+                UiNode::cond("foldersHint")
+                    .truthy(true)
+                    .then(vec![
+                        UiNode::text_bound("foldersHint")
+                            .style("caption")
+                            .monospace(true)
+                            .build(),
+                    ])
+                    .build(),
+                UiNode::input("smb_comment_in")
+                    .label(pick_zh_tw(
+                        lang,
+                        "Description (optional)",
+                        "描述（可选）",
+                        "說明（選填）",
+                    ))
+                    .placeholder(pick_zh_tw(
+                        lang,
+                        "Short description",
+                        "简短描述",
+                        "簡短說明",
+                    ))
+                    .bind("smbComment")
+                    .build(),
+                UiNode::switch("smb_ro_sw", pick_zh_tw(lang, "Read-only", "只读", "唯讀"))
+                    .bind("smbReadOnly")
+                    .build(),
+                UiNode::switch(
+                    "smb_guest_sw",
+                    pick_zh_tw(lang, "Allow guest access", "允许访客访问", "允許訪客存取"),
+                )
+                .bind("smbGuest")
+                .build(),
+                UiNode::input("smb_users_in")
+                    .label(pick_zh_tw(
+                        lang,
+                        "Allowed users (space/comma separated, blank = all)",
+                        "允许的用户（空格或逗号分隔，留空表示全部）",
+                        "允許的使用者（空格或逗號分隔，留空表示全部）",
+                    ))
+                    .placeholder(pick_zh_tw(
+                        lang,
+                        "e.g. alice bob",
+                        "例如 alice bob",
+                        "例如 alice bob",
+                    ))
+                    .bind("smbUsers")
+                    .build(),
+                UiNode::cond("accountsHint")
+                    .truthy(true)
+                    .then(vec![
+                        UiNode::text_bound("accountsHint")
+                            .style("caption")
+                            .monospace(true)
+                            .build(),
+                    ])
+                    .build(),
+                UiNode::switch(
+                    "smb_tm_sw",
+                    pick_zh_tw(lang, "Time Machine (macOS)", "时间机器 (macOS)", "時光機 (macOS)"),
+                )
+                .subtitle(pick_zh_tw(
+                    lang,
+                    "Enables Samba fruit VFS modules",
+                    "启用 Samba fruit VFS 模块",
+                    "啟用 Samba fruit VFS 模組",
+                ))
+                .bind("smbTimeMachine")
+                .build(),
+                UiNode::switch(
+                    "smb_recycle_sw",
+                    pick_zh_tw(
+                        lang,
+                        "Recycle bin (.recycle)",
+                        "回收站 (.recycle)",
+                        "資源回收筒 (.recycle)",
                     ),
-                    placeholder: Some(pick_zh_tw(lang, "e.g. alice bob", "例如 alice bob", "例如 alice bob").into()),
-                    value: String::new(),
-                    bind: Some("smbUsers".into()),
-                    obscure: false,
-                },
-                UiNode::Cond {
-                    key: "accountsHint".into(),
-                    equals: None,
-                    truthy: Some(true),
-                    then: vec![UiNode::Text {
-                        text: String::new(),
-                        text_key: Some("accountsHint".into()),
-                        style: Some("caption".into()),
-                        monospace: true,
-                        tone: None,
-                    }],
-                    otherwise: vec![],
-                },
-                UiNode::Switch {
-                    id: "smb_tm_sw".into(),
-                    label: pick_zh_tw(lang, "Time Machine (macOS)", "时间机器 (macOS)", "時光機 (macOS)").into(),
-                    subtitle: Some(
-                        pick_zh_tw(
-                            lang,
-                            "Enables Samba fruit VFS modules",
-                            "启用 Samba fruit VFS 模块",
-                            "啟用 Samba fruit VFS 模組",
-                        )
-                        .into(),
-                    ),
-                    value: false,
-                    bind: Some("smbTimeMachine".into()),
-                    action: None,
-                },
-                UiNode::Switch {
-                    id: "smb_recycle_sw".into(),
-                    label: pick_zh_tw(lang, "Recycle bin (.recycle)", "回收站 (.recycle)", "資源回收筒 (.recycle)").into(),
-                    subtitle: Some(
-                        pick_zh_tw(
-                            lang,
-                            "Moves deleted files into .recycle",
-                            "将删除的文件移入 .recycle",
-                            "將刪除的檔案移入 .recycle",
-                        )
-                        .into(),
-                    ),
-                    value: false,
-                    bind: Some("smbRecycle".into()),
-                    action: None,
-                },
+                )
+                .subtitle(pick_zh_tw(
+                    lang,
+                    "Moves deleted files into .recycle",
+                    "将删除的文件移入 .recycle",
+                    "將刪除的檔案移入 .recycle",
+                ))
+                .bind("smbRecycle")
+                .build(),
             ],
         ),
-        submit_label: Some(pick_zh_tw(lang, "Save SMB share", "保存 SMB 共享", "儲存 SMB 共用").into()),
-        submit_action: Some(UiActionSpec::remote("save_smb").with_send_keys([
+    )
+    .submit(
+        pick_zh_tw(lang, "Save SMB share", "保存 SMB 共享", "儲存 SMB 共用"),
+        UiActionSpec::remote("save_smb").with_send_keys([
             "editorReadOnly",
             "editorOriginalKey",
             "smbName",
@@ -555,116 +541,100 @@ pub fn build_spec(lang: Lang) -> UiSpec {
             "smbTimeMachine",
             "smbRecycle",
             "sharesJson",
-        ])),
-        destructive: false,
-    };
+        ]),
+    );
 
-    let nfs_editor_sheet = UiSheetSpec {
-        title: "{{editorTitle}}".into(),
-        body: UiNode::column(
+    let nfs_editor_sheet = UiSheetSpec::new(
+        "{{editorTitle}}",
+        UiNode::column(
             10.0,
             vec![
-                UiNode::Cond {
-                    key: "editorReadOnly".into(),
-                    equals: None,
-                    truthy: Some(true),
-                    then: vec![UiNode::Banner {
-                        icon: Some("info".into()),
-                        label: pick_zh_tw(lang, "EXTERNAL", "外部", "外部").into(),
-                        title: pick_zh_tw(
-                            lang,
-                            "Defined outside /etc/exports.d/serverbox.exports (read-only)",
-                            "定义于 /etc/exports.d/serverbox.exports 之外（只读）",
-                            "定義於 /etc/exports.d/serverbox.exports 之外（唯讀）",
-                        )
-                        .into(),
-                        title_key: None,
-                        trailing: None,
-                        trailing_key: None,
-                        monospace: false,
-                        tone: Some(UiTone::Neutral),
-                        action: None,
-                    }],
-                    otherwise: vec![],
-                },
-                UiNode::Input {
-                    id: "nfs_path_in".into(),
-                    label: Some(pick_zh_tw(lang, "Export folder path", "导出目录路径", "匯出資料夾路徑").into()),
-                    placeholder: Some("/mnt/data".into()),
-                    value: String::new(),
-                    bind: Some("nfsPath".into()),
-                    obscure: false,
-                },
-                UiNode::Cond {
-                    key: "foldersHint".into(),
-                    equals: None,
-                    truthy: Some(true),
-                    then: vec![UiNode::Text {
-                        text: String::new(),
-                        text_key: Some("foldersHint".into()),
-                        style: Some("caption".into()),
-                        monospace: true,
-                        tone: None,
-                    }],
-                    otherwise: vec![],
-                },
-                UiNode::Input {
-                    id: "nfs_clients_in".into(),
-                    label: Some(
-                        pick_zh_tw(
-                            lang,
-                            "Clients (space-separated: host or host(rw,root))",
-                            "客户端（空格分隔：host 或 host(rw,root)）",
-                            "用戶端（空格分隔：host 或 host(rw,root)）",
-                        )
-                        .into(),
-                    ),
-                    placeholder: Some("192.168.1.0/24(rw,root) *(ro,all)".into()),
-                    value: String::new(),
-                    bind: Some("nfsClients".into()),
-                    obscure: false,
-                },
-                UiNode::Switch {
-                    id: "nfs_ro_sw".into(),
-                    label: pick_zh_tw(
+                UiNode::cond("editorReadOnly")
+                    .truthy(true)
+                    .then(vec![
+                        UiNode::banner(pick_zh_tw(lang, "EXTERNAL", "外部", "外部"))
+                            .icon("info")
+                            .title(pick_zh_tw(
+                                lang,
+                                "Defined outside /etc/exports.d/serverbox.exports (read-only)",
+                                "定义于 /etc/exports.d/serverbox.exports 之外（只读）",
+                                "定義於 /etc/exports.d/serverbox.exports 之外（唯讀）",
+                            ))
+                            .tone(UiTone::Neutral)
+                            .build(),
+                    ])
+                    .build(),
+                UiNode::input("nfs_path_in")
+                    .label(pick_zh_tw(
+                        lang,
+                        "Export folder path",
+                        "导出目录路径",
+                        "匯出資料夾路徑",
+                    ))
+                    .placeholder("/mnt/data")
+                    .bind("nfsPath")
+                    .build(),
+                UiNode::cond("foldersHint")
+                    .truthy(true)
+                    .then(vec![
+                        UiNode::text_bound("foldersHint")
+                            .style("caption")
+                            .monospace(true)
+                            .build(),
+                    ])
+                    .build(),
+                UiNode::input("nfs_clients_in")
+                    .label(pick_zh_tw(
+                        lang,
+                        "Clients (space-separated: host or host(rw,root))",
+                        "客户端（空格分隔：host 或 host(rw,root)）",
+                        "用戶端（空格分隔：host 或 host(rw,root)）",
+                    ))
+                    .placeholder("192.168.1.0/24(rw,root) *(ro,all)")
+                    .bind("nfsClients")
+                    .build(),
+                UiNode::switch(
+                    "nfs_ro_sw",
+                    pick_zh_tw(
                         lang,
                         "Default read-only (for plain hosts)",
                         "默认只读（用于无选项主机）",
                         "預設唯讀（用於無選項主機）",
-                    )
-                    .into(),
-                    subtitle: None,
-                    value: false,
-                    bind: Some("nfsDefaultRo".into()),
-                    action: None,
-                },
-                UiNode::Select {
-                    id: "nfs_squash_sel".into(),
-                    label: Some(
-                        pick_zh_tw(
-                            lang,
-                            "Default squash (for plain hosts)",
-                            "默认 Squash（用于无选项主机）",
-                            "預設 Squash（用於無選項主機）",
-                        )
-                        .into(),
                     ),
-                    value: "root".into(),
-                    bind: Some("nfsDefaultSquash".into()),
-                    options: vec![
+                )
+                .bind("nfsDefaultRo")
+                .build(),
+                UiNode::select(
+                    "nfs_squash_sel",
+                    vec![
                         UiOption::new(
                             "root",
-                            pick_zh_tw(lang, "root_squash (default)", "root_squash（默认）", "root_squash（預設）"),
+                            pick_zh_tw(
+                                lang,
+                                "root_squash (default)",
+                                "root_squash（默认）",
+                                "root_squash（預設）",
+                            ),
                         ),
                         UiOption::new("all", "all_squash"),
                         UiOption::new("none", "no_root_squash"),
                     ],
-                    action: None,
-                },
+                )
+                .label(pick_zh_tw(
+                    lang,
+                    "Default squash (for plain hosts)",
+                    "默认 Squash（用于无选项主机）",
+                    "預設 Squash（用於無選項主機）",
+                ))
+                .value("root")
+                .bind("nfsDefaultSquash")
+                .build(),
             ],
         ),
-        submit_label: Some(pick_zh_tw(lang, "Save NFS export", "保存 NFS 导出", "儲存 NFS 匯出").into()),
-        submit_action: Some(UiActionSpec::remote("save_nfs").with_send_keys([
+    )
+    .submit(
+        pick_zh_tw(lang, "Save NFS export", "保存 NFS 导出", "儲存 NFS 匯出"),
+        UiActionSpec::remote("save_nfs").with_send_keys([
             "editorReadOnly",
             "editorOriginalKey",
             "nfsPath",
@@ -672,64 +642,61 @@ pub fn build_spec(lang: Lang) -> UiSpec {
             "nfsDefaultRo",
             "nfsDefaultSquash",
             "sharesJson",
-        ])),
-        destructive: false,
-    };
+        ]),
+    );
 
-    let smb_password_sheet = UiSheetSpec {
-        title: pick_zh_tw(lang, "Set Samba Password", "设置 Samba 密码", "設定 Samba 密碼").into(),
-        body: UiNode::column(
+    let smb_password_sheet = UiSheetSpec::new(
+        pick_zh_tw(lang, "Set Samba Password", "设置 Samba 密码", "設定 Samba 密碼"),
+        UiNode::column(
             10.0,
             vec![
-                UiNode::Input {
-                    id: "pw_user_in".into(),
-                    label: Some(pick_zh_tw(lang, "Linux account", "Linux 账号", "Linux 帳號").into()),
-                    placeholder: Some(pick_zh_tw(lang, "e.g. alice", "例如 alice", "例如 alice").into()),
-                    value: String::new(),
-                    bind: Some("pwUser".into()),
-                    obscure: false,
-                },
-                UiNode::Cond {
-                    key: "accountsHint".into(),
-                    equals: None,
-                    truthy: Some(true),
-                    then: vec![UiNode::Text {
-                        text: String::new(),
-                        text_key: Some("accountsHint".into()),
-                        style: Some("caption".into()),
-                        monospace: true,
-                        tone: None,
-                    }],
-                    otherwise: vec![],
-                },
-                UiNode::Input {
-                    id: "pw_pass_in".into(),
-                    label: Some(pick_zh_tw(lang, "New Samba password", "新 Samba 密码", "新 Samba 密碼").into()),
-                    placeholder: Some(pick_zh_tw(lang, "Enter password", "输入密码", "輸入密碼").into()),
-                    value: String::new(),
-                    bind: Some("pwPass".into()),
-                    obscure: true,
-                },
-                UiNode::Input {
-                    id: "pw_confirm_in".into(),
-                    label: Some(pick_zh_tw(lang, "Confirm password", "确认密码", "確認密碼").into()),
-                    placeholder: Some(pick_zh_tw(lang, "Re-enter password", "再次输入密码", "再次輸入密碼").into()),
-                    value: String::new(),
-                    bind: Some("pwConfirm".into()),
-                    obscure: true,
-                },
+                UiNode::input("pw_user_in")
+                    .label(pick_zh_tw(lang, "Linux account", "Linux 账号", "Linux 帳號"))
+                    .placeholder(pick_zh_tw(lang, "e.g. alice", "例如 alice", "例如 alice"))
+                    .bind("pwUser")
+                    .build(),
+                UiNode::cond("accountsHint")
+                    .truthy(true)
+                    .then(vec![
+                        UiNode::text_bound("accountsHint")
+                            .style("caption")
+                            .monospace(true)
+                            .build(),
+                    ])
+                    .build(),
+                UiNode::input("pw_pass_in")
+                    .label(pick_zh_tw(
+                        lang,
+                        "New Samba password",
+                        "新 Samba 密码",
+                        "新 Samba 密碼",
+                    ))
+                    .placeholder(pick_zh_tw(lang, "Enter password", "输入密码", "輸入密碼"))
+                    .bind("pwPass")
+                    .obscure(true)
+                    .build(),
+                UiNode::input("pw_confirm_in")
+                    .label(pick_zh_tw(lang, "Confirm password", "确认密码", "確認密碼"))
+                    .placeholder(pick_zh_tw(
+                        lang,
+                        "Re-enter password",
+                        "再次输入密码",
+                        "再次輸入密碼",
+                    ))
+                    .bind("pwConfirm")
+                    .obscure(true)
+                    .build(),
             ],
         ),
-        submit_label: Some(pick_zh_tw(lang, "Set password", "设置密码", "設定密碼").into()),
-        submit_action: Some(
-            UiActionSpec::remote("set_smb_password").with_send_keys([
-                "pwUser",
-                "pwPass",
-                "pwConfirm",
-            ]),
-        ),
-        destructive: false,
-    };
+    )
+    .submit(
+        pick_zh_tw(lang, "Set password", "设置密码", "設定密碼"),
+        UiActionSpec::remote("set_smb_password").with_send_keys([
+            "pwUser",
+            "pwPass",
+            "pwConfirm",
+        ]),
+    );
 
     UiSpec::new(root)
         .state("tab", json!("smb"))
@@ -768,51 +735,27 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .state("pwUser", json!(""))
         .state("pwPass", json!(""))
         .state("pwConfirm", json!(""))
-        .derived(UiDerived {
-            id: "filteredSmb".into(),
-            source: "smbShares".into(),
-            ops: vec![UiDerivedOp::Search {
-                query_key: "query".into(),
-                fields: vec!["name".into(), "subtitle".into(), "tag".into()],
-            }],
-        })
-        .derived(UiDerived {
-            id: "filteredSmbCount".into(),
-            source: "filteredSmb".into(),
-            ops: vec![UiDerivedOp::Count],
-        })
-        .derived(UiDerived {
-            id: "filteredNfs".into(),
-            source: "nfsExports".into(),
-            ops: vec![UiDerivedOp::Search {
-                query_key: "query".into(),
-                fields: vec!["path".into(), "subtitle".into()],
-            }],
-        })
-        .derived(UiDerived {
-            id: "filteredNfsCount".into(),
-            source: "filteredNfs".into(),
-            ops: vec![UiDerivedOp::Count],
-        })
-        .derived(UiDerived {
-            id: "smbConnCount".into(),
-            source: "smbConnections".into(),
-            ops: vec![UiDerivedOp::Count],
-        })
-        .derived(UiDerived {
-            id: "nfsConnCount".into(),
-            source: "nfsConnections".into(),
-            ops: vec![UiDerivedOp::Count],
-        })
+        .derived(
+            UiDerived::new("filteredSmb", "smbShares")
+                .op(UiDerivedOp::search("query", ["name", "subtitle", "tag"])),
+        )
+        .derived(UiDerived::new("filteredSmbCount", "filteredSmb").op(UiDerivedOp::count()))
+        .derived(
+            UiDerived::new("filteredNfs", "nfsExports")
+                .op(UiDerivedOp::search("query", ["path", "subtitle"])),
+        )
+        .derived(UiDerived::new("filteredNfsCount", "filteredNfs").op(UiDerivedOp::count()))
+        .derived(UiDerived::new("smbConnCount", "smbConnections").op(UiDerivedOp::count()))
+        .derived(UiDerived::new("nfsConnCount", "nfsConnections").op(UiDerivedOp::count()))
         .sheet("smb_editor", smb_editor_sheet)
         .sheet("nfs_editor", nfs_editor_sheet)
         .sheet("smb_password", smb_password_sheet)
-        .header_action(UiHeaderAction {
-            id: "refresh".into(),
-            label: pick_zh_tw(lang, "Refresh", "刷新", "重新整理").into(),
-            icon: "refresh".into(),
-            action: UiActionSpec::remote("load"),
-        })
+        .header_action(UiHeaderAction::new(
+            "refresh",
+            pick_zh_tw(lang, "Refresh", "刷新", "重新整理"),
+            "refresh",
+            UiActionSpec::remote("load"),
+        ))
         .init_action("load")
         .refresh_action("load")
 }
@@ -1144,7 +1087,7 @@ mod wasm_entry {
         }
         let mut res = load_full_ui(lang)?;
         if close_sheet {
-            res = res.effect(UiEffect::CloseSheet);
+            res = res.close_sheet();
         }
         Ok(res.toast(UiTone::Success, ok_msg))
     }
@@ -1265,9 +1208,7 @@ mod wasm_entry {
                             "smbTimeMachine": false,
                             "smbRecycle": false,
                         }))
-                        .effect(UiEffect::OpenSheet {
-                            sheet: "smb_editor".into(),
-                        })
+                        .open_sheet("smb_editor")
                     } else {
                         let name = str_field(&payload, "name");
                         let Some(s) = shares.smb.iter().find(|x| x.name == name) else {
@@ -1296,9 +1237,7 @@ mod wasm_entry {
                             "smbTimeMachine": s.time_machine,
                             "smbRecycle": s.recycle,
                         }))
-                        .effect(UiEffect::OpenSheet {
-                            sheet: "smb_editor".into(),
-                        })
+                        .open_sheet("smb_editor")
                     }
                 }
                 "save_smb" => {
@@ -1476,9 +1415,7 @@ mod wasm_entry {
                             "nfsDefaultRo": false,
                             "nfsDefaultSquash": "root",
                         }))
-                        .effect(UiEffect::OpenSheet {
-                            sheet: "nfs_editor".into(),
-                        })
+                        .open_sheet("nfs_editor")
                     } else {
                         let path = str_field(&payload, "path");
                         let Some(e) = shares.nfs.iter().find(|x| x.path == path) else {
@@ -1503,9 +1440,7 @@ mod wasm_entry {
                             "nfsDefaultRo": e.clients.first().is_some_and(|c| c.read_only),
                             "nfsDefaultSquash": e.clients.first().map(|c| c.squash.as_str()).unwrap_or("root"),
                         }))
-                        .effect(UiEffect::OpenSheet {
-                            sheet: "nfs_editor".into(),
-                        })
+                        .open_sheet("nfs_editor")
                     }
                 }
                 "save_nfs" => {
@@ -1623,9 +1558,7 @@ mod wasm_entry {
                         "pwPass": "",
                         "pwConfirm": "",
                     }))
-                    .effect(UiEffect::OpenSheet {
-                        sheet: "smb_password".into(),
-                    })
+                    .open_sheet("smb_password")
                 }
                 "set_smb_password" => {
                     let user = str_field(&payload, "pwUser").trim();
@@ -1696,31 +1629,25 @@ mod wasm_entry {
                     UiNode::row(
                         8.0,
                         vec![
-                            UiNode::Badge {
-                                text: format!("{} SMB · {} NFS", s.smb.len(), s.nfs.len()),
-                                text_key: None,
-                                icon: Some("folder".into()),
-                                tone: Some(if s.smb_active || s.nfs_active {
+                            UiNode::badge(format!("{} SMB · {} NFS", s.smb.len(), s.nfs.len()))
+                                .icon("folder")
+                                .tone(if s.smb_active || s.nfs_active {
                                     UiTone::Success
                                 } else {
                                     UiTone::Neutral
-                                }),
-                            },
-                            UiNode::Text {
-                                text: format!(
-                                    "SMB {} · NFS {}",
-                                    if s.smb_active { on } else { off },
-                                    if s.nfs_active { on } else { off }
-                                ),
-                                text_key: None,
-                                style: Some("caption".into()),
-                                monospace: false,
-                                tone: None,
-                            },
+                                })
+                                .build(),
+                            UiNode::text(format!(
+                                "SMB {} · NFS {}",
+                                if s.smb_active { on } else { off },
+                                if s.nfs_active { on } else { off }
+                            ))
+                            .style("caption")
+                            .build(),
                         ],
                     )
                 }
-                ProbeOutcome::Ready(_) | ProbeOutcome::UnsupportedOs(_) => UiNode::Hidden,
+                ProbeOutcome::Ready(_) | ProbeOutcome::UnsupportedOs(_) => UiNode::hidden(),
             };
             serde_json::to_string(&node).map_err(|e| Error::Internal(e.to_string()))
         }

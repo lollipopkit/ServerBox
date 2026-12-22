@@ -7593,6 +7593,18 @@ class AppLocalizationsDe extends AppLocalizations {
   String get connectionTimeout => 'Verbindungszeitüberschreitung';
 
   @override
+  String get shareOmittedProxyCommand =>
+      'Lokale ProxyCommand-Routen, die aus Sicherheitsgründen nicht geteilt werden können.';
+
+  @override
+  String get shareOmittedLocalDevice =>
+      'Die lokale Geräte-Route, die nicht auf ein anderes Gerät übertragen werden kann.';
+
+  @override
+  String get shareUnsafe =>
+      'Diese Freigabe enthält einen lokalen Befehl oder eine lokale Geräte-Route und kann aus Sicherheitsgründen nicht importiert werden.';
+
+  @override
   String workspaceSyncBarPartial(int ready, int total) {
     return 'Eingabesynchronisierung: $ready/$total Terminals bereit';
   }

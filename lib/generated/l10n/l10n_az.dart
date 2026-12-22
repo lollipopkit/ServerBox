@@ -7453,6 +7453,18 @@ class AppLocalizationsAz extends AppLocalizations {
   String get connectionTimeout => 'Bağlantı vaxt aşımı';
 
   @override
+  String get shareOmittedProxyCommand =>
+      'Təhlükəsizlik səbəbilə paylaşıla bilməyən yerli ProxyCommand marşrutları.';
+
+  @override
+  String get shareOmittedLocalDevice =>
+      'Başqa cihaza paylaşıla bilməyən yerli cihaz marşrutu.';
+
+  @override
+  String get shareUnsafe =>
+      'Bu paylaşım yerli əmr və ya yerli cihaz marşrutu ehtiva edir və təhlükəsizlik səbəbilə idxal edilə bilməz.';
+
+  @override
   String workspaceSyncBarPartial(int ready, int total) {
     return 'Giriş sinxronlaşdırması: $ready/$total terminal hazırdır';
   }

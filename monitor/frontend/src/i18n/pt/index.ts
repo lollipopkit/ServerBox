@@ -1530,6 +1530,7 @@ const pt = {
 	settingsAgentModelsCount: '{n} modelos',
 	settingsAgentEndpointIncomplete: 'Informe um nome e uma URL base.',
 	settingsAgentModelsRequired: 'Esta API não lista seus modelos: adicione pelo menos um.',
+	settingsAgentCredentialRequired: 'Insira novamente a chave de API após alterar a API, a URL base ou a opção de HTTP sem criptografia.',
 	settingsAgentMemory: 'Memória',
 	settingsAgentMemorySub: 'O que o agente lembra entre as suas tarefas',
 	settingsAgentMcp: 'Servidores MCP',

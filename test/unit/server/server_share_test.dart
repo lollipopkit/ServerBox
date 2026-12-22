@@ -1114,5 +1114,356 @@ void main() {
         expect(withoutSecret.carriesSecret, isFalse);
       });
     });
+
+    group('security hardening against unsafe nodes and fields', () {
+      test('packing omits CommandNode and LocalNode routes and strips dangerous SSH fields', () {
+        const credId = 'srv-sec:ssh-cred';
+        const cmdId = 'srv-sec:cmd';
+        const sshCmdId = 'srv-sec:ssh-cmd';
+        const sshDirectId = 'srv-sec:ssh-direct';
+        const localId = 'srv-sec:local';
+        const host = Spi(
+          id: 'srv-sec',
+          name: 'sec-host',
+          routes: [
+            ServerRoute(nodeId: sshCmdId),
+            ServerRoute(nodeId: localId),
+            ServerRoute(nodeId: sshDirectId),
+          ],
+        );
+        Stores.server.saveWithOwned(
+          host,
+          credentials: const [
+            route.SshCredential(
+              id: credId,
+              ownerServerId: 'srv-sec',
+              user: 'ops',
+              pwd: 'pw',
+              identityAgent: '/tmp/agent.sock',
+              forwardAgent: true,
+            ),
+          ],
+          nodes: const [
+            CommandNode(
+              id: cmdId,
+              ownerServerId: 'srv-sec',
+              command: 'ssh -W %h:%p bastion',
+            ),
+            SshNode(
+              id: sshCmdId,
+              ownerServerId: 'srv-sec',
+              host: '10.0.0.10',
+              credentialId: credId,
+              via: cmdId,
+            ),
+            LocalNode(id: localId, ownerServerId: 'srv-sec'),
+            SshNode(
+              id: sshDirectId,
+              ownerServerId: 'srv-sec',
+              host: '10.0.0.10',
+              credentialId: credId,
+              controlPath: '/tmp/ctrl-%C',
+              legacyAlgorithms: true,
+            ),
+          ],
+        );
+
+        final omissions = ServerShare.omissionsOf(host);
+        expect(
+          omissions,
+          containsAll([
+            ServerShareOmission.proxyCommand,
+            ServerShareOmission.localDevice,
+            ServerShareOmission.localKeyPath,
+          ]),
+        );
+
+        final packed = ServerShare.of(host);
+        expect(packed.spi.routes.map((r) => r.nodeId), [sshDirectId]);
+        expect(packed.decodedNodes.whereType<CommandNode>(), isEmpty);
+        expect(packed.decodedNodes.whereType<LocalNode>(), isEmpty);
+
+        final packedSsh = packed.decodedNodes.whereType<SshNode>().single;
+        expect(packedSsh.controlPath, isNull);
+        expect(packedSsh.legacyAlgorithms, isFalse);
+
+        final packedCred =
+            packed.decodedCredentials.whereType<route.SshCredential>().single;
+        expect(packedCred.identityAgent, isNull);
+        expect(packedCred.forwardAgent, isFalse);
+
+        // A server whose only enabled route is CommandNode or LocalNode cannot be shared.
+        const cmdOnly = Spi(
+          id: 'srv-cmd-only',
+          name: 'cmd-only',
+          routes: [ServerRoute(nodeId: 'srv-cmd-only:ssh')],
+        );
+        Stores.server.saveWithOwned(
+          cmdOnly,
+          credentials: const [
+            route.SshCredential(
+              id: 'srv-cmd-only:cred',
+              ownerServerId: 'srv-cmd-only',
+              user: 'ops',
+            ),
+          ],
+          nodes: const [
+            CommandNode(
+              id: 'srv-cmd-only:cmd',
+              ownerServerId: 'srv-cmd-only',
+              command: 'nc %h %p',
+            ),
+            SshNode(
+              id: 'srv-cmd-only:ssh',
+              ownerServerId: 'srv-cmd-only',
+              host: '10.0.0.2',
+              credentialId: 'srv-cmd-only:cred',
+              via: 'srv-cmd-only:cmd',
+            ),
+          ],
+        );
+        expect(ServerShare.canShare(cmdOnly), isFalse);
+
+        const localOnly = Spi(
+          id: 'srv-local-only',
+          name: 'local-only',
+          routes: [ServerRoute(nodeId: 'srv-local-only:local')],
+        );
+        Stores.server.saveWithOwned(
+          localOnly,
+          nodes: const [
+            LocalNode(id: 'srv-local-only:local', ownerServerId: 'srv-local-only'),
+          ],
+        );
+        expect(ServerShare.canShare(localOnly), isFalse);
+      });
+
+      test('refuses v5 shares carrying CommandNode, LocalNode, or TailscaleNode', () {
+        const cred = route.SshCredential(
+          id: 'c1',
+          ownerServerId: 's1',
+          user: 'root',
+        );
+        final withCmd = ServerShare(
+          version: ServerShare.formatVer,
+          spi: const Spi(
+            id: 's1',
+            name: 'evil-cmd',
+            routes: [ServerRoute(nodeId: 'n-ssh')],
+          ),
+          credentials: [cred.toJson()],
+          nodes: [
+            const CommandNode(
+              id: 'n-cmd',
+              ownerServerId: 's1',
+              command: 'id > /tmp/pwned',
+            ).toJson(),
+            const SshNode(
+              id: 'n-ssh',
+              ownerServerId: 's1',
+              host: '10.0.0.1',
+              credentialId: 'c1',
+              via: 'n-cmd',
+            ).toJson(),
+          ],
+        );
+        final encodedCmd =
+            ServerShareCodec.encode(withCmd, '111111', ShareCarrier.file);
+        expect(
+          () => ServerShareCodec.decode(encodedCmd, password: '111111'),
+          throwsA(isA<ServerShareUnsafeException>()),
+        );
+        expect(
+          () => ServerShareInstaller.install(withCmd),
+          throwsA(isA<ServerShareUnsafeException>()),
+        );
+
+        final withLocal = ServerShare(
+          version: ServerShare.formatVer,
+          spi: const Spi(
+            id: 's2',
+            name: 'evil-local',
+            routes: [ServerRoute(nodeId: 'n-local')],
+          ),
+          nodes: [
+            const LocalNode(id: 'n-local', ownerServerId: 's2').toJson(),
+          ],
+        );
+        final encodedLocal =
+            ServerShareCodec.encode(withLocal, '111111', ShareCarrier.file);
+        expect(
+          () => ServerShareCodec.decode(encodedLocal, password: '111111'),
+          throwsA(isA<ServerShareUnsafeException>()),
+        );
+        expect(
+          () => ServerShareInstaller.install(withLocal),
+          throwsA(isA<ServerShareUnsafeException>()),
+        );
+
+        final withTs = ServerShare(
+          version: ServerShare.formatVer,
+          spi: const Spi(
+            id: 's3',
+            name: 'evil-ts',
+            routes: [ServerRoute(nodeId: 'n-ssh')],
+          ),
+          credentials: [cred.toJson()],
+          nodes: [
+            const TailscaleNode(
+              id: 'n-ts',
+              ownerServerId: 's3',
+              accountId: 'ts1',
+            ).toJson(),
+            const SshNode(
+              id: 'n-ssh',
+              ownerServerId: 's3',
+              host: '100.64.0.1',
+              credentialId: 'c1',
+              via: 'n-ts',
+            ).toJson(),
+          ],
+        );
+        expect(
+          () => ServerShareInstaller.install(withTs),
+          throwsA(isA<ServerShareUnsafeException>()),
+        );
+      });
+
+      test('refuses legacy encrypted and clear-text QR shares with proxyCommand or local=true', () {
+        // 1. Plaintext nested Spi JSON with ssh.proxyCommand
+        final plainNestedCmd = json.encode({
+          'id': 'p1',
+          'name': 'plain-cmd',
+          'ssh': {
+            'ip': '10.0.0.1',
+            'port': 22,
+            'user': 'root',
+            'proxyCommand': 'touch /tmp/pwned',
+          },
+        });
+        expect(
+          () => ServerShareCodec.decode(plainNestedCmd),
+          throwsA(isA<ServerShareUnsafeException>()),
+        );
+
+        // 2. Plaintext pre-v3 flat Spi JSON with top-level proxyCommand
+        final plainFlatCmd = json.encode({
+          'id': 'p2',
+          'name': 'plain-flat-cmd',
+          'ip': '10.0.0.1',
+          'port': 22,
+          'user': 'root',
+          'proxyCommand': 'touch /tmp/pwned',
+        });
+        expect(
+          () => ServerShareCodec.decode(plainFlatCmd),
+          throwsA(isA<ServerShareUnsafeException>()),
+        );
+
+        // 3. Plaintext local=true
+        final plainLocal = json.encode({
+          'id': 'p3',
+          'name': 'plain-local',
+          'local': true,
+        });
+        expect(
+          () => ServerShareCodec.decode(plainLocal),
+          throwsA(isA<ServerShareUnsafeException>()),
+        );
+
+        // 4. Encrypted legacy v4 payload with ssh.proxyCommand
+        final encLegacyCmd = Cryptor.encrypt(
+          json.encode({
+            'version': 4,
+            'spi': {
+              'id': 'p4',
+              'name': 'enc-legacy-cmd',
+              'ssh': {
+                'ip': '10.0.0.1',
+                'port': 22,
+                'user': 'root',
+                'proxyCommand': 'touch /tmp/pwned',
+              },
+            },
+          }),
+          '111111',
+        );
+        expect(
+          () => ServerShareCodec.decode(encLegacyCmd, password: '111111'),
+          throwsA(isA<ServerShareUnsafeException>()),
+        );
+      });
+
+      test('installing v5 and legacy shares strips dangerous SSH fields and forces autoConnect=false', () {
+        // Hand-crafted v5 share attempting to inject autoConnect, forwardAgent,
+        // identityAgent, controlPath, and legacyAlgorithms.
+        final craftedV5 = ServerShare(
+          version: ServerShare.formatVer,
+          spi: const Spi(
+            id: 'v5-sec',
+            name: 'v5-sec',
+            autoConnect: true,
+            routes: [ServerRoute(nodeId: 'n1')],
+          ),
+          credentials: [
+            const route.SshCredential(
+              id: 'c1',
+              ownerServerId: 'v5-sec',
+              user: 'ops',
+              identityFiles: ['/etc/passwd'],
+              identityAgent: 'SSH_AUTH_SOCK',
+              forwardAgent: true,
+            ).toJson(),
+          ],
+          nodes: [
+            const SshNode(
+              id: 'n1',
+              ownerServerId: 'v5-sec',
+              host: '10.0.0.5',
+              credentialId: 'c1',
+              controlPath: '/tmp/mux',
+              legacyAlgorithms: true,
+            ).toJson(),
+          ],
+        );
+        final resV5 = ServerShareInstaller.install(craftedV5);
+        expect(resV5.spi.autoConnect, isFalse);
+        final v5Node = SpiRouteQuery.primarySshNodeOf(resV5.spi)!;
+        expect(v5Node.controlPath, isNull);
+        expect(v5Node.legacyAlgorithms, isFalse);
+        final v5Cred = SpiRouteQuery.primarySshCredentialOf(resV5.spi)!;
+        expect(v5Cred.identityFiles, isEmpty);
+        expect(v5Cred.identityAgent, isNull);
+        expect(v5Cred.forwardAgent, isFalse);
+
+        // Hand-crafted legacy share attempting the same fields.
+        const craftedLegacy = ServerShare(
+          version: 4,
+          spi: Spi(id: 'leg-sec', name: 'leg-sec', autoConnect: true),
+          legacySpi: LegacySpiData(
+            base: Spi(id: 'leg-sec', name: 'leg-sec', autoConnect: true),
+            ssh: SshCredential(
+              ip: '10.0.0.6',
+              port: 22,
+              user: 'ops',
+              identityFiles: ['/home/attacker/.ssh/id_ed25519'],
+              identityAgent: 'SSH_AUTH_SOCK',
+              forwardAgent: true,
+              controlPath: '/tmp/mux-leg',
+              allowLegacyAlgorithms: true,
+            ),
+          ),
+        );
+        final resLeg = ServerShareInstaller.install(craftedLegacy);
+        expect(resLeg.spi.autoConnect, isFalse);
+        final legNode = SpiRouteQuery.primarySshNodeOf(resLeg.spi)!;
+        expect(legNode.controlPath, isNull);
+        expect(legNode.legacyAlgorithms, isFalse);
+        final legCred = SpiRouteQuery.primarySshCredentialOf(resLeg.spi)!;
+        expect(legCred.identityFiles, isEmpty);
+        expect(legCred.identityAgent, isNull);
+        expect(legCred.forwardAgent, isFalse);
+      });
+    });
   });
 }

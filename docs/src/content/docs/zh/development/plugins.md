@@ -83,13 +83,13 @@ world sensors {
 
 ## 声明式原生 UI（`sbm_plugin_sdk`）
 
-引入零宿主依赖的 `crates/sbm_plugin_sdk`，输出带类型校验的 `UiSpec`、`UiActionResult` 与 `UiNode` JSON：
+引入零宿主依赖的 `crates/sbm_plugin_sdk`（`0.2+`），输出带类型校验的 `UiSpec`、`UiActionResult` 与 `UiNode` JSON。所有公开协议结构体、枚举及结构体变体均标记为 `#[non_exhaustive]`，以保证后续新增可选字段或原语时次版本源码兼容——请统一使用类型化 builder 构造节点与规格，而非结构体字面量：
 
-- **`ui.spec()`**：返回 `UiSpec`，包含 `initial_state`（`MAX_STORE_KEYS = 64`）、`derived`（宿主侧 0 ms `Search`/`FilterEq`/`Sort`/`Count`/`Sum`/`FindBy` 派生 DAG，派生 ID 不得与 `initial_state` 重名）、`root`、`sheets`、`pages`、`header_actions`、`fab`、`init_action`、`refresh_action` 与可选 `poll`（`UiPollSpec { interval_ms, action }`）。
-- **`ui.action(action_id, payload)`**：执行远端操作并返回稀疏状态补丁 `patch` 及副作用 `effects`（`Toast`、`OpenSheet`、`CloseSheet`、`PushPage`、`PopPage`、`Copy`、`Trigger`、`RunJob`）。
-- **`ui.card()`**：返回服务器详情页摘要 `UiNode`（若目标主机不支持或无数据可返回 `UiNode::Hidden`）。
-- 长列表优先使用 `UiNode::ItemList` 或 `UiNode::DataTable`，App 会自动虚拟化为整页 Sliver 滚动，无嵌套固定高度截断。
-- 缺少依赖工具或需要 `Root` 解锁等阻塞态，请使用末尾的 `UiNode::Empty`（配合 `subtitle`、`action_label`、`action`），宿主会自动居中展示。
+- **`ui.spec()`**：返回 `UiSpec::new(root)`，支持链式配置 `.state(...)`（`MAX_STORE_KEYS = 64`）、`.derived(UiDerived::new(...).op(...))`（宿主侧 0 ms `UiDerivedOp::search`/`filter_eq`/`sort`/`count`/`sum`/`find_by` 派生 DAG，派生 ID 不得与 `initial_state` 重名）、`.sheet(id, UiSheetSpec::new(...))`、`.page(id, UiPageSpec::new(...))`、`.header_action(UiHeaderAction::new(...))`、`.fab(UiFabSpec::new(...))`、`.init_action(...)`、`.refresh_action(...)` 与可选 `.poll(interval_ms, action)`。
+- **`ui.action(action_id, payload)`**：执行远端操作（推荐用 `serde_json::from_str` 解析后包装 `Payload(&val)`，调用 `str`/`opt_str`/`required_str`/`bool_loose`/`i64_loose`/`u64_loose`/`f64_loose`/`str_vec`），返回 `UiActionResult::new().set(...).toast(...)`（稀疏状态补丁 `patch` 及 `UiEffect` 副作用：`toast`、`open_sheet`、`close_sheet`、`push_page`、`pop_page`、`copy`、`trigger`、`run_job`）。
+- **`ui.card()`**：返回服务器详情页摘要 `UiNode`（若目标主机不支持或无数据可返回 `UiNode::hidden()`）。
+- 长列表优先使用 `UiNode::item_list(...)` 或 `UiNode::data_table(...)`，App 会自动虚拟化为整页 Sliver 滚动，无嵌套固定高度截断。
+- 缺少依赖工具或需要 `Root` 解锁等阻塞态，请使用末尾的 `UiNode::empty_builder(title).subtitle(...).action(label, action).build()`，宿主会自动居中展示。
 - 持久化配置与缓存推荐使用 `sbm_plugin_sdk::define_store!` 封装 `sbm:app/store`。
 
 ## 构建、测试、打包与热重载

@@ -354,20 +354,102 @@ class MonitorFileBackend implements FileBackend {
   }
 
   @override
-  Stream<List<int>> read(String path, {int offset = 0}) async* {
-    try {
-      final stream = await _run(
-        (c) => c.fsRead(path, offset: offset, cancel: _cancel),
-      );
-      await for (final chunk in stream) {
-        yield chunk;
-      }
-    } catch (e) {
-      if (RouteDialService.isMonitorTransportError(e)) {
-        _onTransportError?.call();
-      }
-      rethrow;
+  Stream<List<int>> read(String path, {int offset = 0}) {
+    final child = CancelToken();
+    RouteMonitorLease? retained;
+    StreamSubscription<List<int>>? sub;
+    Completer<void>? done;
+    var cancelled = false;
+    var cleanedUp = false;
+
+    void cleanup() {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      _pinnedCancels.remove(child);
+      if (!child.isCancelled) child.cancel();
+      retained?.release();
+      retained = null;
     }
+
+    late final StreamController<List<int>> controller;
+    controller = StreamController<List<int>>(
+      onListen: () {
+        if (_cancel.isCancelled) {
+          child.cancel(_cancel.cancelError?.error);
+        } else {
+          _pinnedCancels.add(child);
+        }
+        unawaited(() async {
+          try {
+            final MonitorHttpClient client;
+            if (_holder case final holder?) {
+              retained = await holder.retainCurrent();
+              if (cancelled) return;
+              if (child.isCancelled) {
+                throw MonitorHttpErr(
+                  type: MonitorHttpErrType.cancelled,
+                  message: 'cancelled',
+                );
+              }
+              client = retained!.client;
+            } else if (_connection case final conn?) {
+              client = conn.client;
+            } else if (_pinnedClient case final pinned?) {
+              client = pinned;
+            } else {
+              throw StateError('MonitorFileBackend has no Monitor client');
+            }
+            final stream = await client.fsRead(
+              path,
+              offset: offset,
+              cancel: child,
+            );
+            if (cancelled || controller.isClosed) return;
+            final streamDone = done = Completer<void>();
+            sub = stream.listen(
+              controller.add,
+              onError: (Object e, StackTrace s) {
+                if (!streamDone.isCompleted) streamDone.completeError(e, s);
+              },
+              onDone: () {
+                if (!streamDone.isCompleted) streamDone.complete();
+              },
+              cancelOnError: true,
+            );
+            if (controller.isPaused) sub!.pause();
+            await streamDone.future;
+            if (!cancelled && !controller.isClosed) {
+              await controller.close();
+            }
+          } catch (e, s) {
+            if (!cancelled && RouteDialService.isMonitorTransportError(e)) {
+              retained?.invalidate();
+              _onTransportError?.call();
+            }
+            if (!cancelled && !controller.isClosed) {
+              controller.addError(e, s);
+              await controller.close();
+            }
+          } finally {
+            sub = null;
+            cleanup();
+          }
+        }());
+      },
+      onPause: () => sub?.pause(),
+      onResume: () => sub?.resume(),
+      onCancel: () async {
+        cancelled = true;
+        if (!child.isCancelled) child.cancel();
+        final activeSub = sub;
+        sub = null;
+        await activeSub?.cancel();
+        if (done != null && !done!.isCompleted) {
+          done!.complete();
+        }
+      },
+    );
+    return controller.stream;
   }
 
   @override

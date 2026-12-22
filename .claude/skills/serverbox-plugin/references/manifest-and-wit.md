@@ -79,13 +79,16 @@ Security guarantees:
 
 ## 4. `sbm_plugin_sdk` Declarative UI Highlights
 
-- **`UiSpec`**: `initial_state` (`MAX_STORE_KEYS = 64`), `derived` (`UiDerivedOp`: `Search`, `FilterEq`, `Sort`, `Count`, `Sum`, `FindBy` — IDs must not collide with `initial_state`), `root`, `sheets`, `pages`, `header_actions`, `fab`, `init_action`, `refresh_action`, `poll` (`UiPollSpec { interval_ms, action }`, `1_000..=3_600_000` ms).
+All public protocol structs, enums, and struct variants in `sbm_plugin_sdk` (`0.2+`) are `#[non_exhaustive]` — always construct them through the SDK constructors and fluent builders (e.g. `UiNode::item_list(...)`, `UiSpec::new(...)`, `UiDerived::new(...)`, `UiActionSpec::remote(...)`, `UiActionResult::new()`).
+
+- **`UiSpec`**: `initial_state` (`MAX_STORE_KEYS = 64`), `derived` (`UiDerivedOp`: `search`, `filter_eq`, `sort`, `count`, `sum`, `find_by` — IDs must not collide with `initial_state`), `root`, `sheets`, `pages`, `header_actions`, `fab`, `init_action`, `refresh_action`, `poll` (`UiPollSpec::new(interval_ms, action)`, `1_000..=3_600_000` ms).
 - **Key `UiNode` primitives**:
   - Layout: `Column`, `Row`, `Grid`, `Card`, `SettingsGroup`, `Tabs`, `Expand`, `Cond`, `Divider`, `SectionHeader`, `Hidden`.
-  - Display: `Text`, `Badge`, `Stat`, `KvRow`, `ListTile`, `ItemList` (sliver-virtualized), `DataTable` (sliver-virtualized), `Table`, `Sparkline`, `TimeSeriesChart`, `HeatGrid`, `Progress`, `Markdown`, `LogView`, `Banner`, `Empty` (supports `subtitle`, `subtitle_key`, `action_label`, `action`; auto-centers when trailing).
-  - Input: `Button`, `Input`, `Switch`, `Select`, `ChipGroup` (`multi: false` renders `SegmentedTabs`), `SearchBar`.
-- **`UiActionSpec`**: local 0 ms (`Set`, `Toggle`, `OpenSheet`, `CloseSheet`, `PushPage`, `PopPage`, `Copy`) and remote (`Remote` with `send_keys`, `args`, `from_row`, `confirm`).
-- **`UiEffect`** (returned in `UiActionResult.effects`): `Toast`, `OpenSheet`, `CloseSheet`, `PushPage`, `PopPage`, `Copy`, `Trigger`, `RunJob`.
+  - Display: `Text`, `Badge`, `Stat`, `KvRow`, `ListTile`, `ItemList` (sliver-virtualized), `DataTable` (sliver-virtualized), `Table`, `Sparkline`, `TimeSeriesChart`, `HeatGrid`, `Image`, `Progress`, `Markdown`, `LogView`, `Banner`, `Empty` (supports `subtitle`, `subtitle_key`, `action_label`, `action`; auto-centers when trailing).
+  - Input: `Button`, `Input`, `Switch`, `Select`, `ChipGroup` (`multi: false` renders `SegmentedTabs`), `SearchBar`, `Sort`.
+- **`UiActionSpec`**: local 0 ms (`set`, `toggle`, `open_sheet`, `close_sheet`, `push_page`, `pop_page`, `copy`) and remote (`remote` with `with_send_keys`, `with_arg`, `with_from_row`, `with_confirm`).
+- **`UiEffect`** (returned in `UiActionResult.effects`): `toast`, `open_sheet`, `close_sheet`, `push_page`, `pop_page`, `copy`, `trigger`, `run_job`.
+- **`Payload`**: typed payload accessor constructed as `Payload(&val)` with `str`, `opt_str`, `required_str`, `bool`, `bool_loose`, `i64`, `i64_loose`, `u64`, `u64_loose`, `f64`, `f64_loose`, `str_vec`.
 - **`define_store!`**: macro in `sbm_plugin_sdk::store` providing typed default-bucket `get`/`set`/`delete` + bucketed helpers over `sbm:app/store`.
 
 ## 5. `scripts/plugin-dev.py` Commands

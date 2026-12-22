@@ -170,12 +170,62 @@ impl<'a> Payload<'a> {
         self.0.get(key).and_then(Value::as_bool).unwrap_or(false)
     }
 
+    /// Parses booleans loosely (`true`, `"true"`, `"1"`, `"yes"`, `"on"`, or non-zero numbers).
+    pub fn bool_loose(&self, key: &str) -> bool {
+        match self.0.get(key) {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::Number(n)) => {
+                n.as_i64().is_some_and(|v| v != 0)
+                    || n.as_u64().is_some_and(|v| v != 0)
+                    || n.as_f64().is_some_and(|v| v.is_finite() && v != 0.0)
+            }
+            Some(Value::String(s)) => matches!(
+                s.trim().to_ascii_lowercase().as_str(),
+                "true" | "1" | "yes" | "on"
+            ),
+            _ => false,
+        }
+    }
+
     pub fn i64(&self, key: &str) -> Option<i64> {
         self.0.get(key).and_then(Value::as_i64)
     }
 
+    pub fn i64_loose(&self, key: &str) -> Option<i64> {
+        match self.0.get(key) {
+            Some(Value::Number(n)) => n.as_i64(),
+            Some(Value::String(s)) => s.trim().parse::<i64>().ok(),
+            _ => None,
+        }
+    }
+
     pub fn u64(&self, key: &str) -> Option<u64> {
         self.0.get(key).and_then(Value::as_u64)
+    }
+
+    pub fn u64_loose(&self, key: &str) -> Option<u64> {
+        match self.0.get(key) {
+            Some(Value::Number(n)) => n.as_u64(),
+            Some(Value::String(s)) => s.trim().parse::<u64>().ok(),
+            _ => None,
+        }
+    }
+
+    pub fn f64(&self, key: &str) -> Option<f64> {
+        self.0.get(key).and_then(Value::as_f64).filter(|v| v.is_finite())
+    }
+
+    pub fn f64_loose(&self, key: &str) -> Option<f64> {
+        match self.0.get(key) {
+            Some(Value::Number(n)) => n.as_f64().filter(|v| v.is_finite()),
+            Some(Value::String(s)) => s.trim().parse::<f64>().ok().filter(|v| v.is_finite()),
+            _ => None,
+        }
+    }
+
+    /// Returns a trimmed non-empty string or an error naming the missing key.
+    pub fn required_str(&self, key: &str) -> Result<&'a str, String> {
+        self.opt_str(key).ok_or_else(|| format!("missing required field `{key}`"))
     }
 
     pub fn str_vec(&self, key: &str) -> Vec<String> {
@@ -241,17 +291,57 @@ mod tests {
 
     #[test]
     fn payload_extractors_work() {
+        let big_u64 = (i64::MAX as u64) + 1;
         let v = json!({
             "name": " nginx ",
+            "empty": "   ",
             "flag": true,
+            "flagStr": "  YES ",
+            "flagOn": "ON",
+            "flagFalse": "false",
+            "flagNum": 1,
+            "flagZero": 0,
+            "flagNeg": -3,
+            "flagBigU64": big_u64,
+            "flagMaxU64": u64::MAX,
+            "flagFloat": 1.0,
+            "flagFloatZero": 0.0,
             "count": 42,
+            "countStr": " -7 ",
+            "uStr": " 100 ",
+            "uNeg": "-5",
+            "ratio": 0.75,
+            "ratioStr": "1.5",
+            "ratioNan": "NaN",
+            "ratioInf": "inf",
             "tags": ["a", "b"]
         });
         let p = Payload(&v);
         assert_eq!(p.str("name"), " nginx ");
         assert_eq!(p.opt_str("name"), Some("nginx"));
+        assert_eq!(p.required_str("name").unwrap(), "nginx");
+        assert!(p.required_str("empty").is_err());
+        assert!(p.required_str("missing").is_err());
         assert!(p.bool("flag"));
+        assert!(p.bool_loose("flagStr"));
+        assert!(p.bool_loose("flagOn"));
+        assert!(!p.bool_loose("flagFalse"));
+        assert!(p.bool_loose("flagNum"));
+        assert!(!p.bool_loose("flagZero"));
+        assert!(p.bool_loose("flagNeg"));
+        assert!(p.bool_loose("flagBigU64"));
+        assert!(p.bool_loose("flagMaxU64"));
+        assert!(p.bool_loose("flagFloat"));
+        assert!(!p.bool_loose("flagFloatZero"));
+        assert!(!p.bool_loose("empty"));
         assert_eq!(p.u64("count"), Some(42));
+        assert_eq!(p.i64_loose("countStr"), Some(-7));
+        assert_eq!(p.u64_loose("uStr"), Some(100));
+        assert_eq!(p.u64_loose("uNeg"), None);
+        assert_eq!(p.f64("ratio"), Some(0.75));
+        assert_eq!(p.f64_loose("ratioStr"), Some(1.5));
+        assert_eq!(p.f64_loose("ratioNan"), None);
+        assert_eq!(p.f64_loose("ratioInf"), None);
         assert_eq!(p.str_vec("tags"), vec!["a", "b"]);
     }
 }

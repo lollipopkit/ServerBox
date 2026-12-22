@@ -1529,6 +1529,7 @@ const en = {
 	settingsAgentModelsCount: '{n} models',
 	settingsAgentEndpointIncomplete: 'Enter a name and a Base URL.',
 	settingsAgentModelsRequired: 'This API does not list its models: add at least one.',
+	settingsAgentCredentialRequired: 'Re-enter the API key after changing the API, Base URL, or plain HTTP setting.',
 	settingsAgentMemory: 'Memory',
 	settingsAgentMemorySub: 'What the agent remembers across your tasks',
 	settingsAgentMcp: 'MCP servers',

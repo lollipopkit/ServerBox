@@ -1530,6 +1530,7 @@ const nl = {
 	settingsAgentModelsCount: '{n} modellen',
 	settingsAgentEndpointIncomplete: 'Vul een naam en een basis-URL in.',
 	settingsAgentModelsRequired: 'Deze API geeft geen modellen: voeg er minstens één toe.',
+	settingsAgentCredentialRequired: 'Voer de API-sleutel opnieuw in nadat je de API, basis-URL of HTTP zonder versleuteling hebt gewijzigd.',
 	settingsAgentMemory: 'Geheugen',
 	settingsAgentMemorySub: 'Wat de agent over je taken heen onthoudt',
 	settingsAgentMcp: 'MCP-servers',

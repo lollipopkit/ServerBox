@@ -7081,6 +7081,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectionTimeout => '连接超时';
 
   @override
+  String get shareOmittedProxyCommand => '本地 ProxyCommand 路由（出于安全原因不会随分享导出）。';
+
+  @override
+  String get shareOmittedLocalDevice => '本机路由（无法分享到其他设备）。';
+
+  @override
+  String get shareUnsafe => '该分享包含本地命令或本机路由，出于安全原因已拒绝导入。';
+
+  @override
   String workspaceSyncBarPartial(int ready, int total) {
     return '同步输入：$ready/$total 个终端已就绪';
   }
@@ -14226,6 +14235,15 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get connectionTimeout => '連線逾時';
+
+  @override
+  String get shareOmittedProxyCommand => '本機 ProxyCommand 路由（基於安全原因不會隨分享匯出）。';
+
+  @override
+  String get shareOmittedLocalDevice => '本機路由（無法分享到其他裝置）。';
+
+  @override
+  String get shareUnsafe => '此分享包含本機命令或本機路由，基於安全原因已拒絕匯入。';
 
   @override
   String workspaceSyncBarPartial(int ready, int total) {

@@ -27,87 +27,81 @@ pub use sbm_plugin_sdk::text::truncate_utf8_unicode_ellipsis as truncate_utf8;
 
 fn unit_menu_actions(lang: Lang) -> Vec<UiItemMenuAction> {
     vec![
-        UiItemMenuAction {
-            label: pick_zh_tw(lang, "Details", "详情", "詳情").into(),
-            icon: Some("visibility".into()),
-            destructive: false,
-            action: UiActionSpec::remote("inspect_unit").with_from_row("key", "key"),
-        },
-        UiItemMenuAction {
-            label: pick_zh_tw(lang, "Start", "启动", "啟動").into(),
-            icon: Some("play_arrow".into()),
-            destructive: false,
-            action: UiActionSpec::remote("unit_action")
+        UiItemMenuAction::new(
+            pick_zh_tw(lang, "Details", "详情", "詳情"),
+            UiActionSpec::remote("inspect_unit").with_from_row("key", "key"),
+        )
+        .icon("visibility"),
+        UiItemMenuAction::new(
+            pick_zh_tw(lang, "Start", "启动", "啟動"),
+            UiActionSpec::remote("unit_action")
                 .with_arg("op", "start")
                 .with_from_row("key", "key"),
-        },
-        UiItemMenuAction {
-            label: pick_zh_tw(lang, "Restart", "重启", "重新啟動").into(),
-            icon: Some("refresh".into()),
-            destructive: false,
-            action: UiActionSpec::remote("unit_action")
+        )
+        .icon("play_arrow"),
+        UiItemMenuAction::new(
+            pick_zh_tw(lang, "Restart", "重启", "重新啟動"),
+            UiActionSpec::remote("unit_action")
                 .with_arg("op", "restart")
                 .with_from_row("key", "key")
-                .with_confirm(UiConfirmSpec {
-                    title: pick_zh_tw(lang, "Restart service", "重启服务", "重新啟動服務").into(),
-                    message: pick_zh_tw(lang, "Restart `{{fullName}}`?", "要重启 `{{fullName}}` 吗？", "要重新啟動 `{{fullName}}` 嗎？").into(),
-                    confirm_label: Some(pick_zh_tw(lang, "Restart", "重启", "重新啟動").into()),
-                    destructive: true,
-                }),
-        },
-        UiItemMenuAction {
-            label: pick_zh_tw(lang, "Stop", "停止", "停止").into(),
-            icon: Some("stop".into()),
-            destructive: true,
-            action: UiActionSpec::remote("unit_action")
+                .with_confirm(
+                    UiConfirmSpec::new(
+                        pick_zh_tw(lang, "Restart service", "重启服务", "重新啟動服務"),
+                        pick_zh_tw(
+                            lang,
+                            "Restart `{{fullName}}`?",
+                            "要重启 `{{fullName}}` 吗？",
+                            "要重新啟動 `{{fullName}}` 嗎？",
+                        ),
+                    )
+                    .confirm_label(pick_zh_tw(lang, "Restart", "重启", "重新啟動"))
+                    .destructive(true),
+                ),
+        )
+        .icon("refresh"),
+        UiItemMenuAction::new(
+            pick_zh_tw(lang, "Stop", "停止", "停止"),
+            UiActionSpec::remote("unit_action")
                 .with_arg("op", "stop")
                 .with_from_row("key", "key")
-                .with_confirm(UiConfirmSpec {
-                    title: pick_zh_tw(lang, "Stop service", "停止服务", "停止服務").into(),
-                    message: pick_zh_tw(
-                        lang,
-                        "Stop `{{fullName}}`? Active connections or dependent services may be interrupted.",
-                        "要停止 `{{fullName}}` 吗？活跃连接或依赖服务可能会中断。",
-                        "要停止 `{{fullName}}` 嗎？作用中連線或相依服務可能會中斷。",
-                    ).into(),
-                    confirm_label: Some(pick_zh_tw(lang, "Stop", "停止", "停止").into()),
-                    destructive: true,
-                }),
-        },
-        UiItemMenuAction {
-            label: pick_zh_tw(lang, "Status", "状态", "狀態").into(),
-            icon: Some("info".into()),
-            destructive: false,
-            action: UiActionSpec::remote("view_status").with_from_row("key", "key"),
-        },
-        UiItemMenuAction {
-            label: pick_zh_tw(lang, "Unit file", "单元文件", "單元檔案").into(),
-            icon: Some("description".into()),
-            destructive: false,
-            action: UiActionSpec::remote("view_definition").with_from_row("key", "key"),
-        },
+                .with_confirm(
+                    UiConfirmSpec::new(
+                        pick_zh_tw(lang, "Stop service", "停止服务", "停止服務"),
+                        pick_zh_tw(
+                            lang,
+                            "Stop `{{fullName}}`? Active connections or dependent services may be interrupted.",
+                            "要停止 `{{fullName}}` 吗？活跃连接或依赖服务可能会中断。",
+                            "要停止 `{{fullName}}` 嗎？作用中連線或相依服務可能會中斷。",
+                        ),
+                    )
+                    .confirm_label(pick_zh_tw(lang, "Stop", "停止", "停止"))
+                    .destructive(true),
+                ),
+        )
+        .icon("stop")
+        .destructive(true),
+        UiItemMenuAction::new(
+            pick_zh_tw(lang, "Status", "状态", "狀態"),
+            UiActionSpec::remote("view_status").with_from_row("key", "key"),
+        )
+        .icon("info"),
+        UiItemMenuAction::new(
+            pick_zh_tw(lang, "Unit file", "单元文件", "單元檔案"),
+            UiActionSpec::remote("view_definition").with_from_row("key", "key"),
+        )
+        .icon("description"),
     ]
 }
 
 fn build_unit_list(id: &str, items_key: &str, lang: Lang) -> UiNode {
-    UiNode::ItemList {
-        id: id.into(),
-        items_key: items_key.into(),
-        item_key: "key".into(),
-        title_field: "name".into(),
-        subtitle_field: Some("subtitle".into()),
-        subtitle_prefix: None,
-        subtitle_monospace: false,
-        badge_field: Some("stateBadge".into()),
-        tag_field: Some("tag".into()),
-        meta_field: Some("meta".into()),
-        enabled_field: None,
-        toggle_action: None,
-        row_action: Some(UiActionSpec::remote("inspect_unit").with_from_row("key", "key")),
-        menu_actions: unit_menu_actions(lang),
-        empty_text: None,
-        empty_icon: None,
-    }
+    UiNode::item_list(id, items_key, "key", "name")
+        .subtitle_field("subtitle")
+        .badge_field("stateBadge")
+        .tag_field("tag")
+        .meta_field("meta")
+        .row_action(UiActionSpec::remote("inspect_unit").with_from_row("key", "key"))
+        .menu_actions(unit_menu_actions(lang))
+        .build()
 }
 
 fn detail_action_button(
@@ -126,16 +120,12 @@ fn detail_action_button(
     if let Some(c) = confirm {
         act = act.with_confirm(c);
     }
-    UiNode::Button {
-        id: id.into(),
-        label: label.into(),
-        icon: Some(icon.into()),
-        primary,
-        destructive,
-        disabled: false,
-        disabled_key: None,
-        action: Some(act),
-    }
+    UiNode::button(id, label)
+        .icon(icon)
+        .primary(primary)
+        .destructive(destructive)
+        .action(act)
+        .build()
 }
 
 pub fn build_spec(lang: Lang) -> UiSpec {
@@ -145,190 +135,154 @@ pub fn build_spec(lang: Lang) -> UiSpec {
             UiNode::row_between(
                 8.0,
                 vec![
-                    UiNode::Badge {
-                        text: String::new(),
-                        text_key: Some("managerLabel".into()),
-                        icon: Some("settings_applications".into()),
-                        tone: Some(UiTone::Primary),
-                    },
-                    UiNode::Text {
-                        text: String::new(),
-                        text_key: Some("summaryText".into()),
-                        style: Some("caption".into()),
-                        monospace: false,
-                        tone: None,
-                    },
+                    UiNode::badge_bound("managerLabel")
+                        .icon("settings_applications")
+                        .tone(UiTone::Primary)
+                        .build(),
+                    UiNode::text_bound("summaryText").style("caption").build(),
                 ],
             ),
-            UiNode::Cond {
-                key: "unsupportedText".into(),
-                equals: None,
-                truthy: Some(true),
-                then: vec![UiNode::Empty {
-                    title: pick_zh_tw(lang, "Service manager unsupported", "不支持的服务管理器", "不支援的服務管理程式").into(),
-                    subtitle: None,
-                    subtitle_key: Some("unsupportedText".into()),
-                    icon: Some("settings_applications".into()),
-                    action_label: None,
-                    action: None,
-                }],
-                otherwise: vec![
-                    UiNode::Cond {
-                        key: "noticeTitle".into(),
-                        equals: None,
-                        truthy: Some(true),
-                        then: vec![UiNode::Banner {
-                            icon: Some("info".into()),
-                            label: pick_zh_tw(lang, "Notice", "提示", "提示").into(),
-                            title: String::new(),
-                            title_key: Some("noticeTitle".into()),
-                            trailing: None,
-                            trailing_key: Some("noticeDetail".into()),
-                            monospace: false,
-                            tone: Some(UiTone::Info),
-                            action: None,
-                        }],
-                        otherwise: Vec::new(),
-                    },
-                    UiNode::Cond {
-                        key: "hasUserScope".into(),
-                        equals: Some(json!(true)),
-                        truthy: None,
-                        then: vec![UiNode::Tabs {
-                            id: "scope_tabs".into(),
-                            selected: "all".into(),
-                            bind: Some("scopeFilter".into()),
-                            options: vec![
-                                UiOption::new("all", pick_zh_tw(lang, "All", "全部", "全部")),
-                                UiOption::new("system", pick_zh_tw(lang, "System", "系统", "系統")),
-                                UiOption::new("user", pick_zh_tw(lang, "User", "用户", "使用者")),
-                            ],
-                            action: None,
-                        }],
-                        otherwise: Vec::new(),
-                    },
-                    UiNode::search_bar("search", "search", pick_zh_tw(lang, "Filter services...", "筛选服务...", "篩選服務...")),
-                    UiNode::ChipGroup {
-                        id: "status_filter".into(),
-                        selected: vec!["all".into()],
-                        bind: Some("statusFilter".into()),
-                        multi: false,
-                        options: vec![
+            UiNode::cond("unsupportedText")
+                .truthy(true)
+                .then(vec![
+                    UiNode::empty_builder(pick_zh_tw(
+                        lang,
+                        "Service manager unsupported",
+                        "不支持的服务管理器",
+                        "不支援的服務管理程式",
+                    ))
+                    .subtitle_key("unsupportedText")
+                    .icon("settings_applications")
+                    .build(),
+                ])
+                .otherwise(vec![
+                    UiNode::cond("noticeTitle")
+                        .truthy(true)
+                        .then(vec![
+                            UiNode::banner(pick_zh_tw(lang, "Notice", "提示", "提示"))
+                                .icon("info")
+                                .title_key("noticeTitle")
+                                .trailing_key("noticeDetail")
+                                .tone(UiTone::Info)
+                                .build(),
+                        ])
+                        .build(),
+                    UiNode::cond("hasUserScope")
+                        .equals(json!(true))
+                        .then(vec![
+                            UiNode::tabs(
+                                "scope_tabs",
+                                vec![
+                                    UiOption::new("all", pick_zh_tw(lang, "All", "全部", "全部")),
+                                    UiOption::new(
+                                        "system",
+                                        pick_zh_tw(lang, "System", "系统", "系統"),
+                                    ),
+                                    UiOption::new(
+                                        "user",
+                                        pick_zh_tw(lang, "User", "用户", "使用者"),
+                                    ),
+                                ],
+                            )
+                            .selected("all")
+                            .bind("scopeFilter")
+                            .build(),
+                        ])
+                        .build(),
+                    UiNode::search_bar(
+                        "search",
+                        "search",
+                        pick_zh_tw(lang, "Filter services...", "筛选服务...", "篩選服務..."),
+                    ),
+                    UiNode::chip_group(
+                        "status_filter",
+                        vec![
                             UiOption::new("all", pick_zh_tw(lang, "All", "全部", "全部")),
                             UiOption::new("failed", pick_zh_tw(lang, "Failed", "失败", "失敗")),
                             UiOption::new("running", pick_zh_tw(lang, "Running", "运行中", "執行中")),
                             UiOption::new("stopped", pick_zh_tw(lang, "Stopped", "已停止", "已停止")),
                             UiOption::new("disabled", pick_zh_tw(lang, "Disabled", "已禁用", "已停用")),
                         ],
-                        action: None,
-                    },
-                    UiNode::Cond {
-                        key: "visibleCount".into(),
-                        equals: None,
-                        truthy: Some(false),
-                        then: vec![UiNode::empty(
+                    )
+                    .selected(["all"])
+                    .bind("statusFilter")
+                    .build(),
+                    UiNode::cond("visibleCount")
+                        .truthy(false)
+                        .then(vec![UiNode::empty(
                             pick_zh_tw(lang, "No matching services", "无匹配服务", "無符合的服務"),
                             Some("settings_applications"),
-                        )],
-                        otherwise: Vec::new(),
-                    },
-                    UiNode::Cond {
-                        key: "attentionCount".into(),
-                        equals: None,
-                        truthy: Some(true),
-                        then: vec![
-                            UiNode::SectionHeader {
-                                label: pick_zh_tw(lang, "Needs attention", "需要关注", "需要關注").into(),
-                                count_key: Some("attentionCount".into()),
-                            },
+                        )])
+                        .build(),
+                    UiNode::cond("attentionCount")
+                        .truthy(true)
+                        .then(vec![
+                            UiNode::section_header_bound(
+                                pick_zh_tw(lang, "Needs attention", "需要关注", "需要關注"),
+                                "attentionCount",
+                            ),
                             build_unit_list("attention_units", "attentionUnits", lang),
-                        ],
-                        otherwise: Vec::new(),
-                    },
-                    UiNode::Cond {
-                        key: "normalCount".into(),
-                        equals: None,
-                        truthy: Some(true),
-                        then: vec![
-                            UiNode::SectionHeader {
-                                label: pick_zh_tw(lang, "Services", "服务", "服務").into(),
-                                count_key: Some("normalCount".into()),
-                            },
+                        ])
+                        .build(),
+                    UiNode::cond("normalCount")
+                        .truthy(true)
+                        .then(vec![
+                            UiNode::section_header_bound(
+                                pick_zh_tw(lang, "Services", "服务", "服務"),
+                                "normalCount",
+                            ),
                             build_unit_list("normal_units", "normalUnits", lang),
-                        ],
-                        otherwise: Vec::new(),
-                    },
-                ],
-            },
+                        ])
+                        .build(),
+                ])
+                .build(),
         ],
     );
 
-    let detail_page = UiPageSpec {
-        title: pick_zh_tw(lang, "Service", "服务", "服務").into(),
-        body: UiNode::column(
+    let detail_page = UiPageSpec::new(
+        pick_zh_tw(lang, "Service", "服务", "服務"),
+        UiNode::column(
             12.0,
             vec![
-                UiNode::Card {
-                    title: None,
-                    subtitle: None,
-                    children: vec![UiNode::column(
-                        6.0,
-                        vec![
-                            UiNode::Text {
-                                text: String::new(),
-                                text_key: Some("detailFullName".into()),
-                                style: Some("title".into()),
-                                monospace: true,
-                                tone: None,
-                            },
-                            UiNode::Cond {
-                                key: "detailDescription".into(),
-                                equals: None,
-                                truthy: Some(true),
-                                then: vec![UiNode::Text {
-                                    text: String::new(),
-                                    text_key: Some("detailDescription".into()),
-                                    style: Some("caption".into()),
-                                    monospace: false,
-                                    tone: None,
-                                }],
-                                otherwise: Vec::new(),
-                            },
-                            UiNode::Text {
-                                text: String::new(),
-                                text_key: Some("detailStateLine".into()),
-                                style: Some("caption".into()),
-                                monospace: false,
-                                tone: Some(UiTone::Primary),
-                            },
-                        ],
-                    )],
-                },
-                UiNode::Cond {
-                    key: "detailProblem".into(),
-                    equals: None,
-                    truthy: Some(true),
-                    then: vec![UiNode::Banner {
-                        icon: Some("error".into()),
-                        label: pick_zh_tw(lang, "Failed", "失败", "失敗").into(),
-                        title: String::new(),
-                        title_key: Some("detailProblem".into()),
-                        trailing: None,
-                        trailing_key: Some("detailSince".into()),
-                        monospace: false,
-                        tone: Some(UiTone::Danger),
-                        action: None,
-                    }],
-                    otherwise: Vec::new(),
-                },
+                UiNode::card_builder(vec![UiNode::column(
+                    6.0,
+                    vec![
+                        UiNode::text_bound("detailFullName")
+                            .style("title")
+                            .monospace(true)
+                            .build(),
+                        UiNode::cond("detailDescription")
+                            .truthy(true)
+                            .then(vec![
+                                UiNode::text_bound("detailDescription")
+                                    .style("caption")
+                                    .build(),
+                            ])
+                            .build(),
+                        UiNode::text_bound("detailStateLine")
+                            .style("caption")
+                            .tone(UiTone::Primary)
+                            .build(),
+                    ],
+                )])
+                .build(),
+                UiNode::cond("detailProblem")
+                    .truthy(true)
+                    .then(vec![
+                        UiNode::banner(pick_zh_tw(lang, "Failed", "失败", "失敗"))
+                            .icon("error")
+                            .title_key("detailProblem")
+                            .trailing_key("detailSince")
+                            .tone(UiTone::Danger)
+                            .build(),
+                    ])
+                    .build(),
                 UiNode::row(
                     8.0,
                     vec![
-                        UiNode::Cond {
-                            key: "detailCanStart".into(),
-                            equals: Some(json!(true)),
-                            truthy: None,
-                            then: vec![detail_action_button(
+                        UiNode::cond("detailCanStart")
+                            .equals(json!(true))
+                            .then(vec![detail_action_button(
                                 "btn_start",
                                 pick_zh_tw(lang, "Start", "启动", "啟動"),
                                 "play_arrow",
@@ -336,59 +290,69 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                                 true,
                                 false,
                                 None,
-                            )],
-                            otherwise: Vec::new(),
-                        },
-                        UiNode::Cond {
-                            key: "detailCanRestart".into(),
-                            equals: Some(json!(true)),
-                            truthy: None,
-                            then: vec![detail_action_button(
+                            )])
+                            .build(),
+                        UiNode::cond("detailCanRestart")
+                            .equals(json!(true))
+                            .then(vec![detail_action_button(
                                 "btn_restart",
                                 pick_zh_tw(lang, "Restart", "重启", "重新啟動"),
                                 "refresh",
                                 "restart",
                                 true,
                                 false,
-                                Some(UiConfirmSpec {
-                                    title: pick_zh_tw(lang, "Restart service", "重启服务", "重新啟動服務").into(),
-                                    message: pick_zh_tw(lang, "Restart this service now?", "立即重启此服务？", "立即重新啟動此服務？").into(),
-                                    confirm_label: Some(pick_zh_tw(lang, "Restart", "重启", "重新啟動").into()),
-                                    destructive: true,
-                                }),
-                            )],
-                            otherwise: Vec::new(),
-                        },
-                        UiNode::Cond {
-                            key: "detailCanStop".into(),
-                            equals: Some(json!(true)),
-                            truthy: None,
-                            then: vec![detail_action_button(
+                                Some(
+                                    UiConfirmSpec::new(
+                                        pick_zh_tw(
+                                            lang,
+                                            "Restart service",
+                                            "重启服务",
+                                            "重新啟動服務",
+                                        ),
+                                        pick_zh_tw(
+                                            lang,
+                                            "Restart this service now?",
+                                            "立即重启此服务？",
+                                            "立即重新啟動此服務？",
+                                        ),
+                                    )
+                                    .confirm_label(pick_zh_tw(
+                                        lang,
+                                        "Restart",
+                                        "重启",
+                                        "重新啟動",
+                                    ))
+                                    .destructive(true),
+                                ),
+                            )])
+                            .build(),
+                        UiNode::cond("detailCanStop")
+                            .equals(json!(true))
+                            .then(vec![detail_action_button(
                                 "btn_stop",
                                 pick_zh_tw(lang, "Stop", "停止", "停止"),
                                 "stop",
                                 "stop",
                                 false,
                                 true,
-                                Some(UiConfirmSpec {
-                                    title: pick_zh_tw(lang, "Stop service", "停止服务", "停止服務").into(),
-                                    message: pick_zh_tw(
-                                        lang,
-                                        "Stop this service? Dependent services or active connections may be interrupted.",
-                                        "停止此服务？依赖服务或活跃连接可能会中断。",
-                                        "停止此服務？相依服務或作用中連線可能會中斷。",
-                                    ).into(),
-                                    confirm_label: Some(pick_zh_tw(lang, "Stop", "停止", "停止").into()),
-                                    destructive: true,
-                                }),
-                            )],
-                            otherwise: Vec::new(),
-                        },
-                        UiNode::Cond {
-                            key: "detailCanEnable".into(),
-                            equals: Some(json!(true)),
-                            truthy: None,
-                            then: vec![detail_action_button(
+                                Some(
+                                    UiConfirmSpec::new(
+                                        pick_zh_tw(lang, "Stop service", "停止服务", "停止服務"),
+                                        pick_zh_tw(
+                                            lang,
+                                            "Stop this service? Dependent services or active connections may be interrupted.",
+                                            "停止此服务？依赖服务或活跃连接可能会中断。",
+                                            "停止此服務？相依服務或作用中連線可能會中斷。",
+                                        ),
+                                    )
+                                    .confirm_label(pick_zh_tw(lang, "Stop", "停止", "停止"))
+                                    .destructive(true),
+                                ),
+                            )])
+                            .build(),
+                        UiNode::cond("detailCanEnable")
+                            .equals(json!(true))
+                            .then(vec![detail_action_button(
                                 "btn_enable",
                                 pick_zh_tw(lang, "Enable", "启用", "啟用"),
                                 "check_circle",
@@ -396,170 +360,171 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                                 false,
                                 false,
                                 None,
-                            )],
-                            otherwise: Vec::new(),
-                        },
-                        UiNode::Cond {
-                            key: "detailCanDisable".into(),
-                            equals: Some(json!(true)),
-                            truthy: None,
-                            then: vec![detail_action_button(
+                            )])
+                            .build(),
+                        UiNode::cond("detailCanDisable")
+                            .equals(json!(true))
+                            .then(vec![detail_action_button(
                                 "btn_disable",
                                 pick_zh_tw(lang, "Disable", "禁用", "停用"),
                                 "power_settings_new",
                                 "disable",
                                 false,
                                 true,
-                                Some(UiConfirmSpec {
-                                    title: pick_zh_tw(lang, "Disable service", "禁用服务", "停用服務").into(),
-                                    message: pick_zh_tw(lang, "Disable automatic startup for this service?", "禁用此服务的开机自启？", "停用此服務的開機自啟？").into(),
-                                    confirm_label: Some(pick_zh_tw(lang, "Disable", "禁用", "停用").into()),
-                                    destructive: true,
-                                }),
-                            )],
-                            otherwise: Vec::new(),
-                        },
+                                Some(
+                                    UiConfirmSpec::new(
+                                        pick_zh_tw(
+                                            lang,
+                                            "Disable service",
+                                            "禁用服务",
+                                            "停用服務",
+                                        ),
+                                        pick_zh_tw(
+                                            lang,
+                                            "Disable automatic startup for this service?",
+                                            "禁用此服务的开机自启？",
+                                            "停用此服務的開機自啟？",
+                                        ),
+                                    )
+                                    .confirm_label(pick_zh_tw(lang, "Disable", "禁用", "停用"))
+                                    .destructive(true),
+                                ),
+                            )])
+                            .build(),
                     ],
                 ),
-                UiNode::Card {
-                    title: None,
-                    subtitle: None,
-                    children: vec![
-                        UiNode::kv_bound(pick_zh_tw(lang, "Startup", "启动方式", "啟動方式"), "detailStartup", true),
-                        UiNode::Divider,
-                        UiNode::kv_bound(pick_zh_tw(lang, "Type", "类型", "類型"), "detailUnitType", true),
-                        UiNode::Divider,
-                        UiNode::kv_bound(pick_zh_tw(lang, "Scope", "范围", "範圍"), "detailScope", true),
-                        UiNode::Divider,
-                        UiNode::kv_bound(pick_zh_tw(lang, "Memory", "内存", "記憶體"), "detailMemory", true),
-                        UiNode::Cond {
-                            key: "detailNextElapse".into(),
-                            equals: None,
-                            truthy: Some(true),
-                            then: vec![
-                                UiNode::Divider,
-                                UiNode::kv_bound(pick_zh_tw(lang, "Next run", "下次运行", "下次執行"), "detailNextElapse", true),
-                            ],
-                            otherwise: Vec::new(),
-                        },
-                    ],
-                },
+                UiNode::card_builder(vec![
+                    UiNode::kv_bound(
+                        pick_zh_tw(lang, "Startup", "启动方式", "啟動方式"),
+                        "detailStartup",
+                        true,
+                    ),
+                    UiNode::divider(),
+                    UiNode::kv_bound(
+                        pick_zh_tw(lang, "Type", "类型", "類型"),
+                        "detailUnitType",
+                        true,
+                    ),
+                    UiNode::divider(),
+                    UiNode::kv_bound(
+                        pick_zh_tw(lang, "Scope", "范围", "範圍"),
+                        "detailScope",
+                        true,
+                    ),
+                    UiNode::divider(),
+                    UiNode::kv_bound(
+                        pick_zh_tw(lang, "Memory", "内存", "記憶體"),
+                        "detailMemory",
+                        true,
+                    ),
+                    UiNode::cond("detailNextElapse")
+                        .truthy(true)
+                        .then(vec![
+                            UiNode::divider(),
+                            UiNode::kv_bound(
+                                pick_zh_tw(lang, "Next run", "下次运行", "下次執行"),
+                                "detailNextElapse",
+                                true,
+                            ),
+                        ])
+                        .build(),
+                ])
+                .build(),
                 UiNode::row(
                     8.0,
                     vec![
-                        UiNode::Button {
-                            id: "btn_view_status".into(),
-                            label: pick_zh_tw(lang, "Status", "状态", "狀態").into(),
-                            icon: Some("info".into()),
-                            primary: false,
-                            destructive: false,
-                            disabled: false,
-                            disabled_key: None,
-                            action: Some(
-                                UiActionSpec::remote("view_status").with_send_keys(["detailKey"]),
-                            ),
-                        },
-                        UiNode::Button {
-                            id: "btn_view_def".into(),
-                            label: pick_zh_tw(lang, "Unit file", "单元文件", "單元檔案").into(),
-                            icon: Some("description".into()),
-                            primary: false,
-                            destructive: false,
-                            disabled: false,
-                            disabled_key: None,
-                            action: Some(
-                                UiActionSpec::remote("view_definition")
-                                    .with_send_keys(["detailKey"]),
-                            ),
-                        },
-                        UiNode::Cond {
-                            key: "detailHasLogs".into(),
-                            equals: Some(json!(true)),
-                            truthy: None,
-                            then: vec![UiNode::Button {
-                                id: "btn_stream_logs".into(),
-                                label: pick_zh_tw(lang, "Live logs", "实时日志", "即時日誌").into(),
-                                icon: Some("terminal".into()),
-                                primary: false,
-                                destructive: false,
-                                disabled: false,
-                                disabled_key: None,
-                                action: Some(
+                        UiNode::button(
+                            "btn_view_status",
+                            pick_zh_tw(lang, "Status", "状态", "狀態"),
+                        )
+                        .icon("info")
+                        .action(
+                            UiActionSpec::remote("view_status").with_send_keys(["detailKey"]),
+                        )
+                        .build(),
+                        UiNode::button(
+                            "btn_view_def",
+                            pick_zh_tw(lang, "Unit file", "单元文件", "單元檔案"),
+                        )
+                        .icon("description")
+                        .action(
+                            UiActionSpec::remote("view_definition").with_send_keys(["detailKey"]),
+                        )
+                        .build(),
+                        UiNode::cond("detailHasLogs")
+                            .equals(json!(true))
+                            .then(vec![
+                                UiNode::button(
+                                    "btn_stream_logs",
+                                    pick_zh_tw(lang, "Live logs", "实时日志", "即時日誌"),
+                                )
+                                .icon("terminal")
+                                .action(
                                     UiActionSpec::remote("stream_logs")
                                         .with_send_keys(["detailKey"]),
-                                ),
-                            }],
-                            otherwise: Vec::new(),
-                        },
+                                )
+                                .build(),
+                            ])
+                            .build(),
                     ],
                 ),
-                UiNode::Cond {
-                    key: "detailHasLogs".into(),
-                    equals: Some(json!(true)),
-                    truthy: None,
-                    then: vec![
-                        UiNode::SectionHeader {
-                            label: pick_zh_tw(lang, "Recent logs", "最近日志", "最近日誌").into(),
-                            count_key: None,
-                        },
-                        UiNode::Cond {
-                            key: "detailLogNotice".into(),
-                            equals: None,
-                            truthy: Some(true),
-                            then: vec![UiNode::Banner {
-                                icon: Some("warning".into()),
-                                label: pick_zh_tw(lang, "Log access", "日志权限", "日誌權限").into(),
-                                title: String::new(),
-                                title_key: Some("detailLogNotice".into()),
-                                trailing: None,
-                                trailing_key: None,
-                                monospace: false,
-                                tone: Some(UiTone::Warning),
-                                action: None,
-                            }],
-                            otherwise: Vec::new(),
-                        },
-                        UiNode::Cond {
-                            key: "detailLogLines".into(),
-                            equals: None,
-                            truthy: Some(true),
-                            then: vec![UiNode::LogView {
-                                lines: Vec::new(),
-                                lines_key: Some("detailLogLines".into()),
-                            }],
-                            otherwise: vec![UiNode::Cond {
-                                key: "detailLogEmpty".into(),
-                                equals: Some(json!(true)),
-                                truthy: None,
-                                then: vec![UiNode::empty(
-                                    pick_zh_tw(lang, "No recent log entries", "暂无最近日志", "尚無最近日誌"),
-                                    Some("notes"),
-                                )],
-                                otherwise: Vec::new(),
-                            }],
-                        },
-                    ],
-                    otherwise: Vec::new(),
-                },
+                UiNode::cond("detailHasLogs")
+                    .equals(json!(true))
+                    .then(vec![
+                        UiNode::section_header(pick_zh_tw(
+                            lang,
+                            "Recent logs",
+                            "最近日志",
+                            "最近日誌",
+                        )),
+                        UiNode::cond("detailLogNotice")
+                            .truthy(true)
+                            .then(vec![
+                                UiNode::banner(pick_zh_tw(
+                                    lang,
+                                    "Log access",
+                                    "日志权限",
+                                    "日誌權限",
+                                ))
+                                .icon("warning")
+                                .title_key("detailLogNotice")
+                                .tone(UiTone::Warning)
+                                .build(),
+                            ])
+                            .build(),
+                        UiNode::cond("detailLogLines")
+                            .truthy(true)
+                            .then(vec![UiNode::log_view_bound("detailLogLines")])
+                            .otherwise(vec![
+                                UiNode::cond("detailLogEmpty")
+                                    .equals(json!(true))
+                                    .then(vec![UiNode::empty(
+                                        pick_zh_tw(
+                                            lang,
+                                            "No recent log entries",
+                                            "暂无最近日志",
+                                            "尚無最近日誌",
+                                        ),
+                                        Some("notes"),
+                                    )])
+                                    .build(),
+                            ])
+                            .build(),
+                    ])
+                    .build(),
             ],
         ),
-    };
+    );
 
-    let status_sheet = UiSheetSpec {
-        title: pick_zh_tw(lang, "Unit status", "单元状态", "單元狀態").into(),
-        body: UiNode::LogView { lines: Vec::new(), lines_key: Some("previewLines".into()) },
-        submit_label: None,
-        submit_action: None,
-        destructive: false,
-    };
+    let status_sheet = UiSheetSpec::new(
+        pick_zh_tw(lang, "Unit status", "单元状态", "單元狀態"),
+        UiNode::log_view_bound("previewLines"),
+    );
 
-    let definition_sheet = UiSheetSpec {
-        title: pick_zh_tw(lang, "Unit file", "单元文件", "單元檔案").into(),
-        body: UiNode::LogView { lines: Vec::new(), lines_key: Some("previewLines".into()) },
-        submit_label: None,
-        submit_action: None,
-        destructive: false,
-    };
+    let definition_sheet = UiSheetSpec::new(
+        pick_zh_tw(lang, "Unit file", "单元文件", "單元檔案"),
+        UiNode::log_view_bound("previewLines"),
+    );
 
     UiSpec::new(root)
         .state("managerLabel", pick_zh_tw(lang, "Services", "服务", "服務"))
@@ -593,89 +558,44 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .state("detailLogEmpty", true)
         .state("detailLogLines", json!([]))
         .state("previewLines", json!([]))
-        .derived(UiDerived {
-            id: "scopedUnits".into(),
-            source: "units".into(),
-            ops: vec![UiDerivedOp::FilterEq {
-                field: "scope".into(),
-                value: None,
-                value_key: Some("scopeFilter".into()),
-                ignore_values: vec!["all".into()],
-            }],
-        })
-        .derived(UiDerived {
-            id: "searchedUnits".into(),
-            source: "scopedUnits".into(),
-            ops: vec![UiDerivedOp::Search {
-                query_key: "search".into(),
-                fields: vec![
-                    "name".into(),
-                    "fullName".into(),
-                    "subtitle".into(),
-                    "startup".into(),
-                ],
-            }],
-        })
-        .derived(UiDerived {
-            id: "stateFilteredUnits".into(),
-            source: "searchedUnits".into(),
-            ops: vec![UiDerivedOp::FilterEq {
-                field: "state".into(),
-                value: None,
-                value_key: Some("statusFilter".into()),
-                ignore_values: vec!["all".into(), "disabled".into()],
-            }],
-        })
-        .derived(UiDerived {
-            id: "visibleUnits".into(),
-            source: "stateFilteredUnits".into(),
-            ops: vec![UiDerivedOp::FilterEq {
-                field: "disabledFilter".into(),
-                value: None,
-                value_key: Some("statusFilter".into()),
-                ignore_values: vec![
-                    "all".into(),
-                    "failed".into(),
-                    "running".into(),
-                    "stopped".into(),
-                ],
-            }],
-        })
-        .derived(UiDerived {
-            id: "attentionUnits".into(),
-            source: "visibleUnits".into(),
-            ops: vec![UiDerivedOp::FilterEq {
-                field: "needsAttention".into(),
-                value: Some("true".into()),
-                value_key: None,
-                ignore_values: Vec::new(),
-            }],
-        })
-        .derived(UiDerived {
-            id: "normalUnits".into(),
-            source: "visibleUnits".into(),
-            ops: vec![UiDerivedOp::FilterEq {
-                field: "needsAttention".into(),
-                value: Some("false".into()),
-                value_key: None,
-                ignore_values: Vec::new(),
-            }],
-        })
-        .derived(UiDerived {
-            id: "attentionCount".into(),
-            source: "attentionUnits".into(),
-            ops: vec![UiDerivedOp::Count],
-        })
-        .derived(UiDerived {
-            id: "normalCount".into(),
-            source: "normalUnits".into(),
-            ops: vec![UiDerivedOp::Count],
-        })
-        .derived(UiDerived {
-            id: "visibleCount".into(),
-            source: "visibleUnits".into(),
-            ops: vec![UiDerivedOp::Count],
-        })
+        .derived(
+            UiDerived::new("scopedUnits", "units").op(
+                UiDerivedOp::filter_eq("scope")
+                    .with_value_key("scopeFilter")
+                    .with_ignore_values(["all"]),
+            ),
+        )
+        .derived(
+            UiDerived::new("searchedUnits", "scopedUnits").op(UiDerivedOp::search(
+                "search",
+                ["name", "fullName", "subtitle", "startup"],
+            )),
+        )
+        .derived(
+            UiDerived::new("stateFilteredUnits", "searchedUnits").op(
+                UiDerivedOp::filter_eq("state")
+                    .with_value_key("statusFilter")
+                    .with_ignore_values(["all", "disabled"]),
+            ),
+        )
+        .derived(
+            UiDerived::new("visibleUnits", "stateFilteredUnits").op(
+                UiDerivedOp::filter_eq("disabledFilter")
+                    .with_value_key("statusFilter")
+                    .with_ignore_values(["all", "failed", "running", "stopped"]),
+            ),
+        )
+        .derived(
+            UiDerived::new("attentionUnits", "visibleUnits")
+                .op(UiDerivedOp::filter_eq("needsAttention").with_value("true")),
+        )
+        .derived(
+            UiDerived::new("normalUnits", "visibleUnits")
+                .op(UiDerivedOp::filter_eq("needsAttention").with_value("false")),
+        )
+        .derived(UiDerived::new("attentionCount", "attentionUnits").op(UiDerivedOp::count()))
+        .derived(UiDerived::new("normalCount", "normalUnits").op(UiDerivedOp::count()))
+        .derived(UiDerived::new("visibleCount", "visibleUnits").op(UiDerivedOp::count()))
         .page("service_detail", detail_page)
         .sheet("unit_status", status_sheet)
         .sheet("unit_file", definition_sheet)
@@ -1028,7 +948,6 @@ pub fn apply_detail_patch(
 #[cfg(target_arch = "wasm32")]
 mod guest {
     use super::*;
-    use sbm_plugin_sdk::UiEffect;
     use model::{
         CommandOutput, DETECT_SCRIPT, OPENRC_CATALOG_SCRIPT, OPENRC_STARTUP_COMMAND,
         OPENRC_STATUS_COMMAND, OpenRcOutputs, PROCD_CATALOG_SCRIPT, PROCD_STATUS_COMMAND,
@@ -1356,7 +1275,7 @@ mod guest {
                         log_err.as_deref(),
                         lang,
                     )
-                    .effect(UiEffect::PushPage { page: "service_detail".into() })
+                    .push_page("service_detail")
                 }
                 "unit_action" => {
                     let key = arg_key(&args);
@@ -1396,9 +1315,9 @@ mod guest {
                     let ok_msg = format!("{} {}", action_past_label(op, lang), unit.full_name);
                     let mut res = UiActionResult::new()
                         .toast(UiTone::Success, truncate_utf8(&ok_msg, 512))
-                        .effect(UiEffect::Trigger { action: "load".into() });
+                        .trigger("load");
                     if from_detail {
-                        res = res.effect(UiEffect::PopPage);
+                        res = res.pop_page();
                     }
                     res
                 }
@@ -1438,7 +1357,7 @@ mod guest {
                     let sheet = if is_def { "unit_file" } else { "unit_status" };
                     UiActionResult::new()
                         .set("previewLines", json!(lines))
-                        .effect(UiEffect::OpenSheet { sheet: sheet.into() })
+                        .open_sheet(sheet)
                 }
                 "stream_logs" => {
                     let key = arg_key(&args);
@@ -1473,7 +1392,7 @@ mod guest {
             let lang = Lang::from_tag(&sbm::app::host::locale());
             let (_, loaded) = load_supported()?;
             let Some((_, listing)) = loaded else {
-                return serde_json::to_string(&UiNode::Hidden)
+                return serde_json::to_string(&UiNode::hidden())
                     .map_err(|e| Error::Internal(e.to_string()));
             };
             let running = listing.units.iter().filter(|u| u.state == ServiceState::Running).count();
@@ -1485,48 +1404,35 @@ mod guest {
             let mut children = vec![UiNode::row(
                 10.0,
                 vec![
-                    UiNode::Stat {
-                        label: pick_zh_tw(lang, "Running", "运行中", "執行中").into(),
-                        value: running.to_string(),
-                        value_key: None,
-                        delta: None,
-                        delta_key: None,
-                        tone: Some(UiTone::Success),
-                    },
-                    UiNode::Stat {
-                        label: pick_zh_tw(lang, "Failed", "失败", "失敗").into(),
-                        value: failed_units.len().to_string(),
-                        value_key: None,
-                        delta: None,
-                        delta_key: None,
-                        tone: Some(if failed_units.is_empty() {
+                    UiNode::stat(pick_zh_tw(lang, "Running", "运行中", "執行中"))
+                        .value(running.to_string())
+                        .tone(UiTone::Success)
+                        .build(),
+                    UiNode::stat(pick_zh_tw(lang, "Failed", "失败", "失敗"))
+                        .value(failed_units.len().to_string())
+                        .tone(if failed_units.is_empty() {
                             UiTone::Neutral
                         } else {
                             UiTone::Danger
-                        }),
-                    },
-                    UiNode::Stat {
-                        label: pick_zh_tw(lang, "Total", "总计", "總計").into(),
-                        value: listing.units.len().to_string(),
-                        value_key: None,
-                        delta: None,
-                        delta_key: None,
-                        tone: Some(UiTone::Neutral),
-                    },
+                        })
+                        .build(),
+                    UiNode::stat(pick_zh_tw(lang, "Total", "总计", "總計"))
+                        .value(listing.units.len().to_string())
+                        .tone(UiTone::Neutral)
+                        .build(),
                 ],
             )];
             if let Some(first_failed) = failed_units.first() {
-                children.push(UiNode::Banner {
-                    icon: Some("error".into()),
-                    label: pick_zh_tw(lang, "Failed unit", "失败单元", "失敗單元").into(),
-                    title: first_failed.full_name.clone(),
-                    title_key: None,
-                    trailing: problem_line_localized(first_failed, lang),
-                    trailing_key: None,
-                    monospace: true,
-                    tone: Some(UiTone::Danger),
-                    action: None,
-                });
+                let mut banner =
+                    UiNode::banner(pick_zh_tw(lang, "Failed unit", "失败单元", "失敗單元"))
+                        .icon("error")
+                        .title(first_failed.full_name.clone())
+                        .monospace(true)
+                        .tone(UiTone::Danger);
+                if let Some(trailing) = problem_line_localized(first_failed, lang) {
+                    banner = banner.trailing(trailing);
+                }
+                children.push(banner.build());
             }
             let node = UiNode::column(8.0, children);
             serde_json::to_string(&node).map_err(|e| Error::Internal(e.to_string()))

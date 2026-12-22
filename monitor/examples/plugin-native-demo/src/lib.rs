@@ -81,16 +81,16 @@ fn build_reactive_spec() -> Result<String, Error> {
     let spec = UiSpec::new(UiNode::column(
         12.0,
         vec![
-            UiNode::Tabs {
-                id: "tab".into(),
-                selected: "overview".into(),
-                bind: Some("tab".into()),
-                options: vec![
+            UiNode::tabs(
+                "tab",
+                vec![
                     UiOption::new("overview", "Overview"),
                     UiOption::new("metrics", "Metrics"),
                 ],
-                action: None,
-            },
+            )
+            .selected("overview")
+            .bind("tab")
+            .build(),
             UiNode::row(
                 8.0,
                 vec![
@@ -99,113 +99,93 @@ fn build_reactive_spec() -> Result<String, Error> {
                     UiNode::stat_bound("Visible", "visibleCount", Some(UiTone::Info)),
                 ],
             ),
-            UiNode::Cond {
-                key: "tab".into(),
-                equals: Some(json!("overview")),
-                truthy: None,
-                then: vec![UiNode::card(
+            UiNode::cond("tab")
+                .equals(json!("overview"))
+                .then(vec![UiNode::card(
                     Some("Host Summary"),
                     vec![
                         UiNode::kv_bound("Host", "hostName", true),
                         UiNode::kv_bound("Uptime", "uptime", true),
-                        UiNode::Sparkline {
-                            metric_key: Some("core.cpu.total".into()),
-                            labels: vec![],
-                            window_secs: Some(300),
-                            values: vec![14.0, 22.0, 19.5, 31.0, cpu_num.clamp(0.0, 100.0)],
-                            values_key: None,
-                            tone: Some(UiTone::Primary),
-                            height: Some(28.0),
-                            label: Some("CPU Trend".into()),
-                        },
-                        UiNode::Divider,
-                        UiNode::Input {
-                            id: "note".into(),
-                            label: Some("Note".into()),
-                            placeholder: Some("Saved in plugin KV".into()),
-                            value: String::new(),
-                            bind: Some("note".into()),
-                            obscure: false,
-                        },
+                        UiNode::sparkline_builder()
+                            .metric_key("core.cpu.total")
+                            .window_secs(300)
+                            .values(vec![14.0, 22.0, 19.5, 31.0, cpu_num.clamp(0.0, 100.0)])
+                            .tone(UiTone::Primary)
+                            .height(28.0)
+                            .label("CPU Trend")
+                            .build(),
+                        UiNode::divider(),
+                        UiNode::input("note")
+                            .label("Note")
+                            .placeholder("Saved in plugin KV")
+                            .bind("note")
+                            .build(),
                         UiNode::row(
                             8.0,
                             vec![
-                                UiNode::Button {
-                                    id: "save".into(),
-                                    label: "Save".into(),
-                                    icon: Some("check".into()),
-                                    primary: true,
-                                    destructive: false,
-                                    disabled: false,
-                                    disabled_key: None,
-                                    action: Some(
-                                        UiActionSpec::remote("save").with_send_keys(["note"]),
-                                    ),
-                                },
-                                UiNode::Button {
-                                    id: "bump".into(),
-                                    label: "Refresh".into(),
-                                    icon: Some("refresh".into()),
-                                    primary: false,
-                                    destructive: false,
-                                    disabled: false,
-                                    disabled_key: None,
-                                    action: Some(UiActionSpec::remote("bump")),
-                                },
+                                UiNode::button("save", "Save")
+                                    .icon("check")
+                                    .primary(true)
+                                    .action(UiActionSpec::remote("save").with_send_keys(["note"]))
+                                    .build(),
+                                UiNode::button("bump", "Refresh")
+                                    .icon("refresh")
+                                    .action(UiActionSpec::remote("bump"))
+                                    .build(),
                             ],
                         ),
                     ],
-                )],
-                otherwise: vec![UiNode::column(
+                )])
+                .otherwise(vec![UiNode::column(
                     10.0,
                     vec![
-                        UiNode::TimeSeriesChart {
-                            title: Some("CPU Usage (%)".into()),
-                            series: vec![UiChartSeries::metric("CPU", "core.cpu.total")
+                        UiNode::time_series_chart_builder(vec![
+                            UiChartSeries::metric("CPU", "core.cpu.total")
                                 .with_tone(UiTone::Primary)
-                                .with_fallback(vec![12.0, 18.5, 25.0, cpu_num.clamp(0.0, 100.0)])],
-                            window_secs: Some(300),
-                            unit: Some("%".into()),
-                            y_max: Some(100.0),
-                            height: Some(150.0),
-                            area_fill: true,
-                        },
-                        UiNode::HeatGrid {
-                            title: Some("Storage Utilization".into()),
-                            cells: vec![
+                                .with_fallback(vec![12.0, 18.5, 25.0, cpu_num.clamp(0.0, 100.0)]),
+                        ])
+                        .title("CPU Usage (%)")
+                        .window_secs(300)
+                        .unit("%")
+                        .y_max(100.0)
+                        .height(150.0)
+                        .area_fill(true)
+                        .build(),
+                        UiNode::heat_grid_builder()
+                            .title("Storage Utilization")
+                            .cells(vec![
                                 UiHeatCell::new("/", 0.42).with_display("42%"),
                                 UiHeatCell::new("/var", 0.68).with_display("68%"),
-                            ],
-                            cells_key: None,
-                            metric_prefix: Some("core.disk.usage".into()),
-                            max_value: Some(1.0),
-                            columns: Some(3),
-                        },
+                            ])
+                            .metric_prefix("core.disk.usage")
+                            .max_value(1.0)
+                            .columns(3)
+                            .build(),
                         UiNode::search_bar("search", "query", "Filter metrics (0ms local)"),
-                        UiNode::DataTable {
-                            id: "metrics_table".into(),
-                            items_key: "visibleRows".into(),
-                            item_key: "id".into(),
-                            columns: vec![
+                        UiNode::data_table(
+                            "metrics_table",
+                            "visibleRows",
+                            "id",
+                            vec![
                                 UiDataColumn::new("name", "Metric").flex(2).sortable(),
                                 UiDataColumn::new("group", "Group").badge().hide_on_narrow(),
                                 UiDataColumn::new("value", "Value").flex(2).monospace().sortable(),
                                 UiDataColumn::new("load", "Load").progress().numeric().sortable(),
                             ],
-                            sort_key_bind: Some("sortKey".into()),
-                            sort_desc_bind: Some("sortDesc".into()),
-                            row_action: Some(
-                                UiActionSpec::open_sheet("metricDetail")
-                                    .with_from_row("selectedName", "name")
-                                    .with_from_row("selectedValue", "value")
-                                    .with_from_row("selectedGroup", "group"),
-                            ),
-                            empty_text: Some("No matching metrics".into()),
-                            dense: false,
-                        },
+                        )
+                        .sort_key_bind("sortKey")
+                        .sort_desc_bind("sortDesc")
+                        .row_action(
+                            UiActionSpec::open_sheet("metricDetail")
+                                .with_from_row("selectedName", "name")
+                                .with_from_row("selectedValue", "value")
+                                .with_from_row("selectedGroup", "group"),
+                        )
+                        .empty_text("No matching metrics")
+                        .build(),
                     ],
-                )],
-            },
+                )])
+                .build(),
         ],
     ))
     .state("tab", "overview")
@@ -221,33 +201,21 @@ fn build_reactive_spec() -> Result<String, Error> {
     .state("selectedValue", "")
     .state("selectedGroup", "")
     .state("rows", snapshot_rows(&host_name, &uptime, cpu_num, &last_server, count))
-    .derived(UiDerived {
-        id: "visibleRows".into(),
-        source: "rows".into(),
-        ops: vec![
-            UiDerivedOp::Search {
-                query_key: "query".into(),
-                fields: vec!["name".into(), "group".into(), "value".into()],
-            },
-            UiDerivedOp::Sort {
-                field: None,
-                field_key: Some("sortKey".into()),
-                desc: None,
-                desc_key: Some("sortDesc".into()),
-                numeric: false,
-            },
-        ],
-    })
-    .derived(UiDerived {
-        id: "visibleCount".into(),
-        source: "visibleRows".into(),
-        ops: vec![UiDerivedOp::Count],
-    })
+    .derived(
+        UiDerived::new("visibleRows", "rows")
+            .op(UiDerivedOp::search("query", ["name", "group", "value"]))
+            .op(
+                UiDerivedOp::sort()
+                    .with_field_key("sortKey")
+                    .with_desc_key("sortDesc"),
+            ),
+    )
+    .derived(UiDerived::new("visibleCount", "visibleRows").op(UiDerivedOp::count()))
     .sheet(
         "metricDetail",
-        UiSheetSpec {
-            title: "Metric Detail".into(),
-            body: UiNode::column(
+        UiSheetSpec::new(
+            "Metric Detail",
+            UiNode::column(
                 8.0,
                 vec![
                     UiNode::kv_bound("Metric", "selectedName", false),
@@ -255,15 +223,16 @@ fn build_reactive_spec() -> Result<String, Error> {
                     UiNode::kv_bound("Value", "selectedValue", true),
                 ],
             ),
-            submit_label: Some("Reset Counter".into()),
-            submit_action: Some(UiActionSpec::remote("reset").with_confirm(UiConfirmSpec {
-                title: "Reset counter?".into(),
-                message: "Reset refresh count back to 0?".into(),
-                confirm_label: Some("Reset".into()),
-                destructive: true,
-            })),
-            destructive: true,
-        },
+        )
+        .submit(
+            "Reset Counter",
+            UiActionSpec::remote("reset").with_confirm(
+                UiConfirmSpec::new("Reset counter?", "Reset refresh count back to 0?")
+                    .confirm_label("Reset")
+                    .destructive(true),
+            ),
+        )
+        .destructive(true),
     )
     .refresh_action("bump");
 
@@ -313,30 +282,12 @@ fn build_card_tree() -> Result<String, Error> {
     let tree = UiNode::row(
         8.0,
         vec![
-            UiNode::Stat {
-                label: "CPU".into(),
-                value: cpu,
-                value_key: None,
-                delta: None,
-                delta_key: None,
-                tone: Some(UiTone::Primary),
-            },
-            UiNode::Stat {
-                label: "Uptime".into(),
-                value: uptime,
-                value_key: None,
-                delta: None,
-                delta_key: None,
-                tone: Some(UiTone::Info),
-            },
-            UiNode::Stat {
-                label: "Refreshes".into(),
-                value: count.to_string(),
-                value_key: None,
-                delta: None,
-                delta_key: None,
-                tone: Some(UiTone::Success),
-            },
+            UiNode::stat("CPU").value(cpu).tone(UiTone::Primary).build(),
+            UiNode::stat("Uptime").value(uptime).tone(UiTone::Info).build(),
+            UiNode::stat("Refreshes")
+                .value(count.to_string())
+                .tone(UiTone::Success)
+                .build(),
         ],
     );
     serde_json::to_string(&tree).map_err(|e| Error::Internal(e.to_string()))
