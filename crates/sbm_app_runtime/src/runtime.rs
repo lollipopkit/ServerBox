@@ -345,6 +345,18 @@ pub trait AppHost: Send + Sync + 'static {
         &[]
     }
 
+    /// Optional outbound HTTP host/network allowlist (`manifest.httpAllow`).
+    fn http_allow(&self) -> &[String] {
+        &[]
+    }
+
+    /// Whether this host implicitly allows loopback HTTP requests (used only
+    /// for first-party signed Monitor apps that already hold host execution
+    /// permissions, e.g. `serverbox.inference`).
+    fn allow_implicit_loopback(&self) -> bool {
+        false
+    }
+
     async fn exec(&self, _script: String, _stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
         Err(AppError::PermissionDenied("process".into()))
     }
@@ -682,6 +694,13 @@ impl wit::sbm::app::http::Host for StoreState {
         request: wit::sbm::app::http::Request,
     ) -> Result<wit::sbm::app::http::Response, AppError> {
         self.require("network")?;
+        let policy = crate::net::HttpPolicy::new(
+            self.host.http_allow(),
+            self.host.allow_implicit_loopback(),
+        );
+        policy
+            .check_request(&request.method, &request.url, &request.headers)
+            .map_err(AppError::PermissionDenied)?;
         self.host.http_fetch(request).await
     }
 }
@@ -770,6 +789,13 @@ impl wit::sbm::monitor::http::Host for StoreState {
         if self.open_http_lines >= MAX_HTTP_LINES {
             return Err(AppError::ResourceExhausted("tooManyStreams".into()));
         }
+        let policy = crate::net::HttpPolicy::new(
+            self.host.http_allow(),
+            self.host.allow_implicit_loopback(),
+        );
+        policy
+            .check_request(&request.method, &request.url, &request.headers)
+            .map_err(AppError::PermissionDenied)?;
         let (status, lines) = self.host.http_fetch_lines(request).await?;
         let res = self
             .table
@@ -781,6 +807,11 @@ impl wit::sbm::monitor::http::Host for StoreState {
 
     async fn download(&mut self, url: String, sha256: String, name: String) -> Result<String, AppError> {
         self.require("network")?;
+        let policy = crate::net::HttpPolicy::new(
+            self.host.http_allow(),
+            self.host.allow_implicit_loopback(),
+        );
+        policy.check_url(&url).map_err(AppError::PermissionDenied)?;
         self.host.http_download(url, sha256, name).await
     }
 }

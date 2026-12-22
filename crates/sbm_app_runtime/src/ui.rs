@@ -1535,7 +1535,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_excessive_depth_and_unknown_fields() {
+    fn rejects_excessive_depth_and_ignores_unknown_optional_fields() {
         let mut node = UiNode::Text {
             text: "leaf".into(),
             text_key: None,
@@ -1548,12 +1548,19 @@ mod tests {
         }
         assert!(validate_tree(&node).is_err());
 
-        let unknown = json!({
+        // Forward compatibility: unknown optional fields added by newer SDKs are
+        // ignored at runtime while valid required fields still decode cleanly.
+        let with_future_field = json!({
             "type": "listTile",
-            "title": "Bad",
-            "leading_icon": "wrong_case"
+            "title": "Forward Compat",
+            "futureHint": "ignored-by-older-host"
         });
-        assert!(parse_ui_tree(&unknown).is_err());
+        let parsed = parse_ui_tree(&with_future_field).unwrap();
+        assert!(matches!(parsed, UiNode::ListTile { ref title, .. } if title == "Forward Compat"));
+
+        // Unknown node types and missing required fields are still rejected.
+        assert!(parse_ui_tree(&json!({ "type": "futureWidgetV99" })).is_err());
+        assert!(parse_ui_tree(&json!({ "type": "listTile" })).is_err());
     }
 
     #[test]

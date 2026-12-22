@@ -595,6 +595,7 @@ async fn cron_pilot_plugin_reactive_ui_crud_and_streaming_job() {
 
 struct MockUsersHost {
     root_scripts: std::sync::Mutex<Vec<String>>,
+    root_stdin_calls: std::sync::Mutex<Vec<(String, Vec<u8>)>>,
 }
 
 #[async_trait]
@@ -646,6 +647,11 @@ impl AppHost for MockUsersHost {
         self.root_scripts.lock().unwrap().push(script);
         Ok(ExecOutput { status: 0, stdout: Vec::new(), stderr: Vec::new() })
     }
+
+    async fn exec_root_stdin(&self, script: String, stdin: Vec<u8>) -> Result<ExecOutput, AppError> {
+        self.root_stdin_calls.lock().unwrap().push((script, stdin));
+        Ok(ExecOutput { status: 0, stdout: Vec::new(), stderr: Vec::new() })
+    }
 }
 
 #[tokio::test]
@@ -668,7 +674,10 @@ async fn lk_users_plugin_reactive_spec_inspect_and_root_mutations_e2e() {
     assert!(snap.has_native_ui);
     assert!(snap.has_server_card);
 
-    let host = Arc::new(MockUsersHost { root_scripts: std::sync::Mutex::new(Vec::new()) });
+    let host = Arc::new(MockUsersHost {
+        root_scripts: std::sync::Mutex::new(Vec::new()),
+        root_stdin_calls: std::sync::Mutex::new(Vec::new()),
+    });
 
     // 1. Validate reactive UiSpec
     let spec_val = mgr.invoke("serverbox.users", ExportKind::Ui, "spec", &json!({}), host.clone()).await.unwrap();
@@ -737,7 +746,11 @@ async fn lk_users_plugin_reactive_spec_inspect_and_root_mutations_e2e() {
         let scripts = host.root_scripts.lock().unwrap();
         assert_eq!(scripts.len(), 1);
         assert!(scripts[0].contains("useradd -m"));
-        assert!(scripts[0].contains("chpasswd <<'SrvBoxUserPassword'"));
+        assert!(!scripts[0].contains("secret-pw"));
+        let stdin_calls = host.root_stdin_calls.lock().unwrap();
+        assert_eq!(stdin_calls.len(), 1);
+        assert_eq!(stdin_calls[0].0, "chpasswd");
+        assert_eq!(stdin_calls[0].1, b"deploy:secret-pw\n");
     }
 
     // 5. Refuses deleting root or current user
@@ -771,9 +784,9 @@ impl AppHost for MockServicesHost {
     async fn exec(&self, script: String, _stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
         let (status, stdout) = if script.contains("pid1=$(cat /proc/1/comm") {
             (0, "systemd\tDebian GNU/Linux 12".to_string())
-        } else if script.starts_with("systemctl --user list-unit-files") {
+        } else if script.contains("systemctl --user list-unit-files") {
             (0, String::new())
-        } else if script.starts_with("systemctl list-unit-files") {
+        } else if script.contains("systemctl list-unit-files") {
             (
                 0,
                 concat!(
@@ -783,9 +796,9 @@ impl AppHost for MockServicesHost {
                 )
                 .to_string(),
             )
-        } else if script.starts_with("systemctl --user list-units") {
+        } else if script.contains("systemctl --user list-units") {
             (0, "pipewire.service loaded active running PipeWire Multimedia Service\n".to_string())
-        } else if script.starts_with("systemctl list-units") {
+        } else if script.contains("systemctl list-units") {
             (
                 0,
                 concat!(

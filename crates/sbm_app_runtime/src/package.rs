@@ -93,6 +93,9 @@ pub fn validate_exec_program(program: &str) -> Result<(), String> {
     if program.contains("..") {
         return Err("execAllow entry must not contain `..`".into());
     }
+    if program.contains('\\') || program.contains(':') || program.contains("//") {
+        return Err("execAllow entry must not contain `\\`, `:`, or `//` (UNC/drive paths are forbidden)".into());
+    }
     if program.contains('/') && !program.starts_with('/') {
         return Err("execAllow relative paths with `/` are forbidden".into());
     }
@@ -184,7 +187,26 @@ pub fn supports_host(hosts: &[String], kind: &str, host: &str) -> bool {
     }
 }
 
-/// Supported package manifest compatible with Monitor's `.fsba` format.
+/// Desk window size dimensions declared in Monitor `manifest.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// File/directory opener declarations for Monitor Desk apps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestOpens {
+    #[serde(default)]
+    pub dirs: bool,
+    #[serde(default)]
+    pub ext: Vec<String>,
+}
+
+/// Unified `.fsba` package manifest shared by ServerBox App and Monitor.
+///
+/// Unknown optional fields are intentionally ignored at runtime so older hosts
+/// remain forward-compatible with manifests written for newer releases.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
     pub publisher: String,
@@ -205,6 +227,14 @@ pub struct Manifest {
     pub icon: Option<String>,
     #[serde(default)]
     pub permissions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instances: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<ManifestSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_size: Option<ManifestSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<ManifestOpens>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -216,6 +246,11 @@ pub struct Manifest {
     /// Allowlisted executables for `sbm:app/argv::exec` (`exec-argv` permission).
     #[serde(default, rename = "execAllow", skip_serializing_if = "Vec::is_empty")]
     pub exec_allow: Vec<String>,
+    /// Optional outbound HTTP host/network allowlist for `network` permission
+    /// (entries: `"public"`, `"loopback"`, `"private"`, exact host/IP, or `*.domain.tld`,
+    /// optionally with `:port`).
+    #[serde(default, rename = "httpAllow", skip_serializing_if = "Vec::is_empty")]
+    pub http_allow: Vec<String>,
 }
 
 impl Manifest {
@@ -225,6 +260,17 @@ impl Manifest {
 
     pub fn supports_host(&self, host: &str) -> bool {
         supports_host(&self.hosts, &self.kind, host)
+    }
+
+    /// Whether the manifest targets a machine matching any entry in [systems]
+    /// (matching `darwin` and `macos` interchangeably).
+    pub fn for_os(&self, systems: &[String]) -> bool {
+        self.os.is_empty()
+            || self.os.iter().any(|o| {
+                systems.contains(o)
+                    || (o == "darwin" && systems.iter().any(|s| s == "macos"))
+                    || (o == "macos" && systems.iter().any(|s| s == "darwin"))
+            })
     }
 
     pub fn title_for(&self, locale: &str) -> String {
@@ -242,7 +288,10 @@ impl Manifest {
         if self.publisher == "serverbox" && first_party_signer.is_none() {
             return Err(PackageError::ReservedPublisher);
         }
-        if self.version.trim().is_empty() || self.version.len() > 64 {
+        if self.version.trim().is_empty()
+            || self.version.len() > 64
+            || self.version.chars().any(char::is_control)
+        {
             return Err(PackageError::InvalidManifest("invalid version".into()));
         }
         if self.kind != "wasm" {
@@ -298,6 +347,7 @@ impl Manifest {
         }
         validate_hosts(&self.hosts).map_err(PackageError::InvalidManifest)?;
         validate_exec_allow(&self.exec_allow).map_err(PackageError::InvalidManifest)?;
+        crate::net::validate_http_allow(&self.http_allow).map_err(PackageError::InvalidManifest)?;
         if !self.supports_host("app") {
             return Err(PackageError::UnsupportedHost("app"));
         }
@@ -1280,6 +1330,9 @@ mod tests {
             "python3.12", "python_3.12", "sh.distrib", "coreutils", "expect", "socat",
             "pwsh.exe", "run.cmd", "setup.bat", "tool.com", "script.py", "env", "xargs",
             "sudo", "find", "awk", "sed", "a b", "../bin/ls", "bin/tool", "-c", "--help", "",
+            r"\\attacker.example\share\evil", "//attacker.example/share/evil",
+            r"sub\tool", r"C:\Windows\System32\ping.exe",
+            "C:tool",
         ] {
             assert!(validate_exec_allow(&[bad.into()]).is_err(), "expected reject for {bad:?}");
         }

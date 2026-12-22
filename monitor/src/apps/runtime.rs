@@ -27,7 +27,6 @@ use super::AppJob;
 use crate::agent_mode::command::{self, Spec, Stream};
 use crate::api::server::AppState;
 use crate::stacks::job::Job;
-use crate::utils::http::Clients;
 use crate::utils::lock::LockExt;
 
 pub use sbm_app_runtime::runtime::{AppError, CALL_WALL, MAX_MEMORY};
@@ -200,10 +199,16 @@ impl Backend {
         permissions: Vec<String>,
         state: Arc<AppState>,
         results: &[ProbeResult],
+        expected_epoch: u64,
+        cancel: Option<watch::Receiver<bool>>,
     ) -> Result<(), Failure> {
-        let host: Arc<dyn AppHost> = Arc::new(ProbeParseHost { app_id, state });
+        let host: Arc<dyn AppHost> = Arc::new(ProbeParseHost {
+            app_id,
+            state,
+            expected_epoch,
+        });
         self.inner
-            .probe_parse(results, permissions, host, None)
+            .probe_parse(results, permissions, host, cancel)
             .await
             .map_err(Failure::from)
     }
@@ -327,6 +332,16 @@ impl Backend {
 struct ProbeParseHost {
     app_id: String,
     state: Arc<AppState>,
+    expected_epoch: u64,
+}
+
+impl ProbeParseHost {
+    fn check_alive(&self) -> Result<(), AppError> {
+        if self.state.apps.probe_app_epoch(&self.app_id) != self.expected_epoch {
+            return Err(AppError::Cancelled);
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -353,6 +368,9 @@ impl AppHost for ProbeParseHost {
         expected_plugin_epoch: Option<u64>,
         samples: Vec<sbm_app_runtime::metrics::MetricSample>,
     ) {
+        if self.check_alive().is_err() {
+            return;
+        }
         persist_checked(&self.state, plugin_id, expected_plugin_epoch, &samples).await;
     }
 
@@ -377,6 +395,7 @@ impl AppHost for ProbeParseHost {
     }
 
     async fn store_get(&self, bucket: String, key: String) -> Result<Option<Vec<u8>>, AppError> {
+        self.check_alive()?;
         self.state.apps.stores.get(&self.app_id, &bucket, &key).await
     }
 
@@ -387,6 +406,7 @@ impl AppHost for ProbeParseHost {
         value: Vec<u8>,
         ttl_secs: Option<u32>,
     ) -> Result<(), AppError> {
+        self.check_alive()?;
         self.state
             .apps
             .stores
@@ -395,10 +415,12 @@ impl AppHost for ProbeParseHost {
     }
 
     async fn store_delete(&self, bucket: String, key: String) -> Result<(), AppError> {
+        self.check_alive()?;
         self.state.apps.stores.delete(&self.app_id, &bucket, &key).await
     }
 
     async fn store_clear_bucket(&self, bucket: String) -> Result<u64, AppError> {
+        self.check_alive()?;
         self.state.apps.stores.clear_bucket(&self.app_id, &bucket).await
     }
 
@@ -408,6 +430,7 @@ impl AppHost for ProbeParseHost {
         prefix: Option<String>,
         limit: u32,
     ) -> Result<Vec<sbm_app_runtime::runtime::StoreEntry>, AppError> {
+        self.check_alive()?;
         self.state
             .apps
             .stores
@@ -421,6 +444,7 @@ impl AppHost for ProbeParseHost {
         labels: Vec<(String, String)>,
         points: Vec<sbm_app_runtime::metrics::SeriesPoint>,
     ) -> Result<(), AppError> {
+        self.check_alive()?;
         self.state
             .apps
             .stores
@@ -436,6 +460,7 @@ impl AppHost for ProbeParseHost {
         to_ms: u64,
         max_points: u32,
     ) -> Result<Vec<sbm_app_runtime::metrics::SeriesPoint>, AppError> {
+        self.check_alive()?;
         self.state
             .apps
             .stores
@@ -451,10 +476,12 @@ impl AppHost for ProbeParseHost {
     }
 
     async fn series_delete(&self, series: String) -> Result<u64, AppError> {
+        self.check_alive()?;
         self.state.apps.stores.delete_series(&self.app_id, &series).await
     }
 
     async fn store_usage(&self) -> Result<sbm_app_runtime::runtime::StoreUsage, AppError> {
+        self.check_alive()?;
         self.state.apps.stores.usage(&self.app_id).await
     }
 }
@@ -517,20 +544,28 @@ pub async fn dispatch_plugin_notice(
 }
 
 pub(crate) fn exec_allow_from_manifest_json(raw: &str) -> Vec<String> {
+    manifest_string_list(raw, "execAllow")
+}
+
+pub(crate) fn http_allow_from_manifest_json(raw: &str) -> Vec<String> {
+    manifest_string_list(raw, "httpAllow")
+}
+
+fn manifest_string_list(raw: &str, field: &str) -> Vec<String> {
     let parsed: Value = match serde_json::from_str(raw) {
         Ok(v) => v,
         Err(e) => {
-            tracing::warn!("failed to parse desk app manifest JSON for execAllow: {e}");
+            tracing::warn!("failed to parse desk app manifest JSON for {field}: {e}");
             return Vec::new();
         }
     };
-    let Some(val) = parsed.get("execAllow") else {
+    let Some(val) = parsed.get(field) else {
         return Vec::new();
     };
     match serde_json::from_value::<Vec<String>>(val.clone()) {
         Ok(list) => list,
         Err(e) => {
-            tracing::warn!("invalid execAllow field in desk app manifest JSON: {e}");
+            tracing::warn!("invalid {field} field in desk app manifest JSON: {e}");
             Vec::new()
         }
     }
@@ -925,6 +960,10 @@ pub struct Grant {
     pub permissions: Vec<String>,
     /// Allowlisted executables for `sbm:app/argv::exec` (`manifest.execAllow`).
     pub exec_allow: Vec<String>,
+    /// Optional outbound HTTP allowlist (`manifest.httpAllow`).
+    pub http_allow: Vec<String>,
+    /// Whether this package carries a verified first-party signature.
+    pub first_party: bool,
     /// Whether the machine may be acted on over the link the call came by
     /// (`Caller::check`), and why not.
     pub reach: Result<(), String>,
@@ -1068,17 +1107,25 @@ async fn streamed(
     Ok(f.exit_code.unwrap_or(-1))
 }
 
+/// Idle read timeout per chunk on streaming `http.fetch-lines` calls so a
+/// stalled peer cannot pin a Monitor job slot indefinitely when `timeout_secs == 0`.
+const FETCH_LINES_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
 /// A response's body as `http.lines` reads it.
 struct ReqwestLines {
     response: reqwest::Response,
     buf: Vec<u8>,
     done: bool,
+    cancel: fl_pi_llm::host::Cancel,
 }
 
 #[async_trait]
 impl HttpLineStream for ReqwestLines {
     async fn next_line(&mut self) -> Result<Option<String>, AppError> {
         loop {
+            if self.cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
             if let Some(end) = self.buf.iter().position(|b| *b == b'\n') {
                 if end > MAX_LINE {
                     self.buf.clear();
@@ -1099,7 +1146,14 @@ impl HttpLineStream for ReqwestLines {
                 }
                 return Ok(Some(String::from_utf8_lossy(&std::mem::take(&mut self.buf)).into_owned()));
             }
-            match self.response.chunk().await.map_err(|e| AppError::Unavailable(e.without_url().to_string()))? {
+            let next_chunk = tokio::select! {
+                _ = self.cancel.cancelled() => return Err(AppError::Cancelled),
+                res = tokio::time::timeout(FETCH_LINES_IDLE_TIMEOUT, self.response.chunk()) => {
+                    res.map_err(|_| AppError::DeadlineExceeded)?
+                        .map_err(|e| AppError::Unavailable(e.without_url().to_string()))?
+                }
+            };
+            match next_chunk {
                 Some(chunk) => {
                     let first_nl = chunk.iter().position(|b| *b == b'\n');
                     let line_len = self.buf.len().saturating_add(first_nl.unwrap_or(chunk.len()));
@@ -1116,39 +1170,142 @@ impl HttpLineStream for ReqwestLines {
     }
 }
 
-/// The clients a backend's requests go out on (`utils::http`: loopback
-/// directly). No redirect is followed for it: [`download`] follows them by
-/// hand, each hop on the client its own address picks.
-fn http_clients() -> Result<&'static Clients, AppError> {
-    static CLIENTS: OnceLock<Clients> = OnceLock::new();
-    if let Some(c) = CLIENTS.get() {
-        return Ok(c);
+/// DNS resolver enforcing [`sbm_app_runtime::net::HttpPolicy`] on every
+/// resolved IP right before TCP connect, preventing DNS rebinding and redirect
+/// SSRF to loopback, private networks, or cloud metadata endpoints.
+struct PolicyDnsResolver {
+    policy: Arc<sbm_app_runtime::net::HttpPolicy>,
+    port: u16,
+}
+
+impl reqwest::dns::Resolve for PolicyDnsResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let policy = self.policy.clone();
+        let host = name.as_str().to_string();
+        let port = self.port;
+        Box::pin(async move {
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
+                .await
+                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { Box::new(e) })?
+                .collect();
+            if addrs.is_empty() {
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("DNS returned no addresses for {host}"),
+                )) as Box<dyn std::error::Error + Send + Sync>);
+            }
+            for addr in &addrs {
+                if let Err(msg) = policy.check_resolved_ip(&host, port, addr.ip()) {
+                    return Err(Box::new(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        msg,
+                    )) as Box<dyn std::error::Error + Send + Sync>);
+                }
+            }
+            let iter: reqwest::dns::Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
     }
-    let c = Clients::build(|| {
-        reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .user_agent(concat!("ServerBox-Monitor/", env!("CARGO_PKG_VERSION")))
-    })
-    .map_err(|e| AppError::Internal(e.to_string()))?;
-    Ok(CLIENTS.get_or_init(|| c))
+}
+
+fn build_policy_client(policy: Arc<sbm_app_runtime::net::HttpPolicy>, port: u16) -> Result<reqwest::Client, AppError> {
+    crate::utils::http::install_crypto();
+    // Always disable ambient system proxies on plugin egress so an IP proxy
+    // cannot bypass `PolicyDnsResolver` (SSRF) and a private proxy hostname
+    // cannot be rejected by `PolicyDnsResolver`.
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .dns_resolver(Arc::new(PolicyDnsResolver { policy, port }))
+        .user_agent(concat!("ServerBox-Monitor/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| AppError::Internal(e.to_string()))
+}
+
+fn http_client_for(
+    http_allow: &[String],
+    allow_loopback_implicit: bool,
+    port: u16,
+) -> Result<reqwest::Client, AppError> {
+    if http_allow.is_empty() {
+        if allow_loopback_implicit {
+            static FIRST_PARTY_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+            if let Some(c) = FIRST_PARTY_CLIENT.get() {
+                return Ok(c.clone());
+            }
+            let policy = Arc::new(sbm_app_runtime::net::HttpPolicy::new(&[], true));
+            let c = build_policy_client(policy, 0)?;
+            return Ok(FIRST_PARTY_CLIENT.get_or_init(|| c).clone());
+        }
+        static STRICT_PUBLIC_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+        if let Some(c) = STRICT_PUBLIC_CLIENT.get() {
+            return Ok(c.clone());
+        }
+        let policy = Arc::new(sbm_app_runtime::net::HttpPolicy::new(&[], false));
+        let c = build_policy_client(policy, 0)?;
+        return Ok(STRICT_PUBLIC_CLIENT.get_or_init(|| c).clone());
+    }
+    type CacheKey = (Vec<String>, bool, u16);
+    static CUSTOM_CLIENTS: OnceLock<Mutex<Vec<(CacheKey, reqwest::Client)>>> = OnceLock::new();
+    let cache = CUSTOM_CLIENTS.get_or_init(|| Mutex::new(Vec::new()));
+    let key: CacheKey = (http_allow.to_vec(), allow_loopback_implicit, port);
+    {
+        let mut entries = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = entries.iter().position(|(k, _)| *k == key) {
+            let entry = entries.remove(pos);
+            let client = entry.1.clone();
+            entries.push(entry);
+            return Ok(client);
+        }
+    }
+    let policy = Arc::new(sbm_app_runtime::net::HttpPolicy::new(http_allow, allow_loopback_implicit));
+    let client = build_policy_client(policy, port)?;
+    let mut entries = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if !entries.iter().any(|(k, _)| *k == key) {
+        if entries.len() >= 16 {
+            entries.remove(0);
+        }
+        entries.push((key, client.clone()));
+    }
+    Ok(client)
 }
 
 /// A GET of [url], following up to five redirects without https -> http
-/// downgrade, within [limit].
-async fn download(mut url: reqwest::Url, limit: Duration) -> Result<reqwest::Response, AppError> {
+/// downgrade, re-checking SSRF and `httpAllow` policy on every hop, within [limit].
+async fn download(
+    mut url: reqwest::Url,
+    limit: Duration,
+    http_allow: &[String],
+    allow_loopback_implicit: bool,
+    cancel: &fl_pi_llm::host::Cancel,
+) -> Result<reqwest::Response, AppError> {
+    let policy = sbm_app_runtime::net::HttpPolicy::new(http_allow, allow_loopback_implicit);
     let deadline = Instant::now() + limit;
     for _ in 0..=5 {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        policy.check_url(url.as_str()).map_err(AppError::PermissionDenied)?;
         let was_https = url.scheme() == "https";
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(AppError::DeadlineExceeded);
         }
-        let response = http_clients()?.for_url(&url).get(url.clone()).timeout(left).send().await.map_err(send_error)?;
+        let port = url.port_or_known_default().unwrap_or(0);
+        let client = http_client_for(http_allow, allow_loopback_implicit, port)?;
+        let response = tokio::select! {
+            _ = cancel.cancelled() => return Err(AppError::Cancelled),
+            res = client.get(url.clone()).timeout(left).send() => res.map_err(send_error)?,
+        };
         let next = response.headers().get(reqwest::header::LOCATION).and_then(|l| l.to_str().ok());
         match next {
             Some(location) if response.status().is_redirection() => {
-                let target = url.join(location).ok().and_then(|u| http_url(u.as_str()).ok()).ok_or_else(|| AppError::Unavailable("redirect".into()))?;
+                let target = url
+                    .join(location)
+                    .ok()
+                    .and_then(|u| policy.check_url(u.as_str()).ok())
+                    .ok_or_else(|| AppError::PermissionDenied("redirectBlocked".into()))?;
                 if was_https && target.scheme() != "https" {
                     return Err(AppError::Unavailable("redirectDowngrade".into()));
                 }
@@ -1161,22 +1318,42 @@ async fn download(mut url: reqwest::Url, limit: Duration) -> Result<reqwest::Res
 }
 
 fn send_error(e: reqwest::Error) -> AppError {
-    if e.is_timeout() { AppError::DeadlineExceeded } else { AppError::Unavailable(e.without_url().to_string()) }
-}
-
-fn http_url(url: &str) -> Result<reqwest::Url, AppError> {
-    let u = reqwest::Url::parse(url).map_err(|_| AppError::InvalidArgument("url".into()))?;
-    if !matches!(u.scheme(), "http" | "https") || u.host().is_none() {
-        return Err(AppError::InvalidArgument("url".into()));
+    if e.is_timeout() {
+        return AppError::DeadlineExceeded;
     }
-    Ok(u)
+    // Surface SSRF policy blocks from `PolicyDnsResolver` as `PermissionDenied`.
+    let mut source = std::error::Error::source(&e);
+    while let Some(err) = source {
+        if let Some(io) = err.downcast_ref::<std::io::Error>()
+            && io.kind() == std::io::ErrorKind::PermissionDenied
+        {
+            return AppError::PermissionDenied(io.to_string());
+        }
+        source = err.source();
+    }
+    AppError::Unavailable(e.without_url().to_string())
 }
 
-/// [r] sent, unless it is not one a backend may send.
-async fn send(r: wit_http::Request, default_timeout: Option<Duration>) -> Result<reqwest::Response, AppError> {
-    let url = http_url(&r.url)?;
-    let method = reqwest::Method::from_bytes(r.method.to_ascii_uppercase().as_bytes()).map_err(|_| AppError::InvalidArgument("method".into()))?;
-    let mut req = http_clients()?.for_url(&url).request(method, url);
+/// [r] sent under the SSRF / `httpAllow` policy, unless refused or cancelled.
+async fn send(
+    r: wit_http::Request,
+    default_timeout: Option<Duration>,
+    http_allow: &[String],
+    allow_loopback_implicit: bool,
+    cancel: &fl_pi_llm::host::Cancel,
+) -> Result<reqwest::Response, AppError> {
+    if cancel.is_cancelled() {
+        return Err(AppError::Cancelled);
+    }
+    let policy = sbm_app_runtime::net::HttpPolicy::new(http_allow, allow_loopback_implicit);
+    let url = policy
+        .check_request(&r.method, &r.url, &r.headers)
+        .map_err(AppError::PermissionDenied)?;
+    let method = reqwest::Method::from_bytes(r.method.trim().to_ascii_uppercase().as_bytes())
+        .map_err(|_| AppError::InvalidArgument("method".into()))?;
+    let port = url.port_or_known_default().unwrap_or(0);
+    let client = http_client_for(http_allow, allow_loopback_implicit, port)?;
+    let mut req = client.request(method, url);
     for (k, v) in &r.headers {
         let name = reqwest::header::HeaderName::from_bytes(k.as_bytes()).map_err(|_| AppError::InvalidArgument("header".into()))?;
         let value = reqwest::header::HeaderValue::from_str(v).map_err(|_| AppError::InvalidArgument("header".into()))?;
@@ -1190,13 +1367,25 @@ async fn send(r: wit_http::Request, default_timeout: Option<Duration>) -> Result
         (0, None) => {}
         (n, _) => req = req.timeout(Duration::from_secs(n.into())),
     }
-    req.send().await.map_err(send_error)
+    tokio::select! {
+        _ = cancel.cancelled() => Err(AppError::Cancelled),
+        res = req.send() => res.map_err(send_error),
+    }
 }
 
-/// [response]'s body, at most [max] bytes.
-async fn body(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, AppError> {
+/// [response]'s body, at most [max] bytes, responsive to [cancel].
+async fn body(
+    mut response: reqwest::Response,
+    max: usize,
+    cancel: &fl_pi_llm::host::Cancel,
+) -> Result<Vec<u8>, AppError> {
     let mut out = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(send_error)? {
+    loop {
+        let chunk = tokio::select! {
+            _ = cancel.cancelled() => return Err(AppError::Cancelled),
+            res = response.chunk() => res.map_err(send_error)?,
+        };
+        let Some(chunk) = chunk else { break };
         if out.len().saturating_add(chunk.len()) > max {
             return Err(AppError::Unavailable("tooLarge".into()));
         }
@@ -1532,16 +1721,48 @@ impl AppHost for Ctx {
         dir.map(|d| d.to_string_lossy().into_owned()).ok_or(AppError::Cancelled)
     }
 
+    fn http_allow(&self) -> &[String] {
+        &self.grant.http_allow
+    }
+
+    fn allow_implicit_loopback(&self) -> bool {
+        self.grant.http_allow.is_empty()
+            && self.grant.first_party
+            && self
+                .grant
+                .permissions
+                .iter()
+                .any(|p| p == "process" || p == "root")
+    }
+
     async fn http_fetch(&self, request: wit_http::Request) -> Result<wit_http::Response, AppError> {
-        let response = send(request, Some(FETCH_TIMEOUT)).await?;
+        self.check_alive()?;
+        let cancel = self.cancel();
+        let response = send(
+            request,
+            Some(FETCH_TIMEOUT),
+            &self.grant.http_allow,
+            self.allow_implicit_loopback(),
+            &cancel,
+        )
+        .await?;
         let status = response.status().as_u16();
-        Ok(wit_http::Response { status, body: body(response, MAX_FETCH).await? })
+        Ok(wit_http::Response { status, body: body(response, MAX_FETCH, &cancel).await? })
     }
 
     async fn http_fetch_lines(&self, request: wit_http::Request) -> Result<(u16, HttpLines), AppError> {
-        let response = send(request, None).await?;
+        self.check_alive()?;
+        let cancel = self.cancel();
+        let response = send(
+            request,
+            None,
+            &self.grant.http_allow,
+            self.allow_implicit_loopback(),
+            &cancel,
+        )
+        .await?;
         let status = response.status().as_u16();
-        Ok((status, HttpLines::new(ReqwestLines { response, buf: Vec::new(), done: false })))
+        Ok((status, HttpLines::new(ReqwestLines { response, buf: Vec::new(), done: false, cancel })))
     }
 
     async fn http_download(&self, url: String, sha256: String, name: String) -> Result<String, AppError> {
@@ -1559,7 +1780,20 @@ impl AppHost for Ctx {
         // The file lands in, and its path names, the app's own folder.
         self.grant.knows_machine()?;
         self.check_alive()?;
-        let mut response = download(http_url(&url)?, Duration::from_secs(600)).await?;
+        let cancel = self.cancel();
+        let policy = sbm_app_runtime::net::HttpPolicy::new(
+            &self.grant.http_allow,
+            self.allow_implicit_loopback(),
+        );
+        let parsed_url = policy.check_url(&url).map_err(AppError::PermissionDenied)?;
+        let mut response = download(
+            parsed_url,
+            Duration::from_secs(600),
+            &self.grant.http_allow,
+            self.allow_implicit_loopback(),
+            &cancel,
+        )
+        .await?;
         if !response.status().is_success() {
             return Err(AppError::Unavailable(format!("HTTP {}", response.status().as_u16())));
         }
@@ -1597,7 +1831,12 @@ impl AppHost for Ctx {
         let mut file = opts.open(&part).await.map_err(|e| AppError::Internal(e.to_string()))?;
         let mut hasher = Sha256::new();
         let mut written: usize = 0;
-        while let Some(chunk) = response.chunk().await.map_err(send_error)? {
+        loop {
+            let chunk = tokio::select! {
+                _ = cancel.cancelled() => return Err(AppError::Cancelled),
+                res = response.chunk() => res.map_err(send_error)?,
+            };
+            let Some(chunk) = chunk else { break };
             written = written.saturating_add(chunk.len());
             if written > MAX_DOWNLOAD {
                 return Err(AppError::Unavailable("tooLarge".into()));

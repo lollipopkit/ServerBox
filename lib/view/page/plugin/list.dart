@@ -439,9 +439,10 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       final notifier = ref.read(pluginsProvider.notifier);
       for (final entry in entries) {
         if (!mounted) break;
-        final expectedSigner = entry.isOfficial
-            ? (entry.signedBy ?? PluginCatalog.trustedFirstPartyKeys.first)
-            : entry.signedBy;
+        final requireFirstParty =
+            entry.isOfficial ||
+            (entry.signedBy != null &&
+                PluginCatalog.trustedFirstPartyKeys.contains(entry.signedBy));
         try {
           final bytes = await PluginCatalog.downloadAndVerify(svc, entry);
           if (!mounted) break;
@@ -453,7 +454,11 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
               actual: preview.id,
             );
           }
-          if (expectedSigner != null && preview.signer != expectedSigner) {
+          if (requireFirstParty &&
+              (preview.signer == null ||
+                  !PluginCatalog.trustedFirstPartyKeys.contains(
+                    preview.signer,
+                  ))) {
             throw const ffi.PluginBridgeError.badSignature();
           }
           final liveExisting = ref
@@ -528,7 +533,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     BuildContext context,
     List<int> bytes, {
     String? expectedId,
-    String? expectedSigner,
+    bool requireFirstPartySigner = false,
   }) async {
     final notifier = ref.read(pluginsProvider.notifier);
     final preview = await notifier.inspectFsba(bytes);
@@ -539,7 +544,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         actual: preview.id,
       );
     }
-    if (expectedSigner != null && preview.signer != expectedSigner) {
+    if (requireFirstPartySigner &&
+        (preview.signer == null ||
+            !PluginCatalog.trustedFirstPartyKeys.contains(preview.signer))) {
       throw const ffi.PluginBridgeError.badSignature();
     }
     final confirmed = await showPluginPermissionSheet(
@@ -824,9 +831,10 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     PluginCatalogEntry entry,
   ) async {
     if (_busy) return;
-    final expectedSigner = entry.isOfficial
-        ? (entry.signedBy ?? PluginCatalog.trustedFirstPartyKeys.first)
-        : entry.signedBy;
+    final requireFirstParty =
+        entry.isOfficial ||
+        (entry.signedBy != null &&
+            PluginCatalog.trustedFirstPartyKeys.contains(entry.signedBy));
     setState(() => _installing = true);
     try {
       final svc = ref.read(pluginServiceProvider);
@@ -836,7 +844,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         this.context,
         bytes,
         expectedId: entry.id,
-        expectedSigner: expectedSigner,
+        requireFirstPartySigner: requireFirstParty,
       );
     } on ffi.PluginBridgeError catch (e) {
       Toast.error(formatPluginBridgeError(e));

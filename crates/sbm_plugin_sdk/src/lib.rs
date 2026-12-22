@@ -14,14 +14,14 @@ pub mod helpers;
 pub mod i18n;
 pub mod store;
 
-pub use helpers::{Payload, is_monitor_sudo_denied, shell, text};
+pub use helpers::{Payload, is_monitor_sudo_denied, secret, shell, text};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Single option used by `tabs`, `select`, and `chipGroup` primitives.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UiOption {
     pub value: String,
     pub label: String,
@@ -35,7 +35,7 @@ impl UiOption {
 
 /// Single sort option used by `UiNode::Sort`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UiSortOption {
     pub value: String,
     pub label: String,
@@ -92,7 +92,7 @@ pub enum UiImageFit {
 
 /// Native confirmation prompt displayed by the host before executing a remote action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UiConfirmSpec {
     pub title: String,
     pub message: String,
@@ -108,8 +108,7 @@ pub struct UiConfirmSpec {
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
+    rename_all_fields = "camelCase"
 )]
 pub enum UiActionSpec {
     /// Local 0ms store key assignment.
@@ -248,7 +247,7 @@ fn default_true() -> bool {
 /// Single series bound to a `MetricStore` key (zero-copy) or inline/store values
 /// inside [`UiNode::TimeSeriesChart`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UiChartSeries {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -304,7 +303,7 @@ impl UiChartSeries {
 
 /// One cell in [`UiNode::HeatGrid`] with normalized intensity (`0.0..=1.0`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UiHeatCell {
     pub label: String,
     pub value: f64,
@@ -337,7 +336,7 @@ impl UiHeatCell {
 
 /// Column definition for a virtualized, sortable, responsive `DataTable`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UiDataColumn {
     pub key: String,
     pub label: String,
@@ -410,7 +409,7 @@ impl UiDataColumn {
 
 /// Menu action rendered inside an `ItemList` row's native overflow menu.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UiItemMenuAction {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -422,7 +421,7 @@ pub struct UiItemMenuAction {
 
 /// Top-bar icon action registered by a plugin on the native page AppBar.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UiHeaderAction {
     pub id: String,
     pub label: String,
@@ -432,7 +431,7 @@ pub struct UiHeaderAction {
 
 /// Primary floating action button (narrow) / toolbar button (wide) for a plugin page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UiFabSpec {
     pub label: String,
     pub icon: String,
@@ -445,8 +444,7 @@ pub struct UiFabSpec {
 #[serde(
     tag = "type",
     rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
+    rename_all_fields = "camelCase"
 )]
 pub enum UiNode {
     Column {
@@ -853,8 +851,7 @@ pub enum UiNode {
 #[serde(
     tag = "op",
     rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
+    rename_all_fields = "camelCase"
 )]
 pub enum UiDerivedOp {
     /// Case-insensitive substring search across `fields` using `store[query_key]`.
@@ -892,7 +889,7 @@ pub enum UiDerivedOp {
 
 /// Reactive derived state node evaluated natively in the host DAG (Riverpod / Svelte 5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UiDerived {
     pub id: String,
     pub source: String,
@@ -902,7 +899,7 @@ pub struct UiDerived {
 
 /// Named modal sheet bound to the reactive host store.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UiSheetSpec {
     pub title: String,
     pub body: UiNode,
@@ -916,7 +913,7 @@ pub struct UiSheetSpec {
 
 /// Named sub-page pushed onto the native navigation stack.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UiPageSpec {
     pub title: String,
     pub body: UiNode,
@@ -924,7 +921,7 @@ pub struct UiPageSpec {
 
 /// Managed periodic polling schedule owned by the host (single-flight).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UiPollSpec {
     pub interval_ms: u32,
     pub action: String,
@@ -932,7 +929,7 @@ pub struct UiPollSpec {
 
 /// Top-level reactive specification returned once on mount / hot reload by `ui.spec`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UiSpec {
     #[serde(default = "default_spec_version")]
     pub version: u8,
@@ -966,8 +963,7 @@ fn default_spec_version() -> u8 {
 #[serde(
     tag = "type",
     rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
+    rename_all_fields = "camelCase"
 )]
 pub enum UiEffect {
     Toast {
@@ -993,7 +989,7 @@ pub enum UiEffect {
 
 /// Response envelope returned by `ui.action`: sparse state patch + UI side effects.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UiActionResult {
     #[serde(default)]
     pub patch: BTreeMap<String, Value>,

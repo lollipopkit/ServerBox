@@ -5996,6 +5996,7 @@ dependencies = [
  "p256",
  "p384",
  "p521",
+ "reqwest",
  "rustls",
  "sbm_app_runtime",
  "sbm_cloudflare",

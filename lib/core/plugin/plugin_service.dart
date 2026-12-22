@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_tty/fl_tty.dart' show LocalExec;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -516,6 +517,7 @@ final class PluginService {
 
   final PluginFfiAdapter _ffi;
   final Dio _dio;
+  final Dio _pluginHttpDio;
   final bool _ownsDio;
   final BundledAssetLoader _bundledLoader;
   final List<BundledPluginDef> _bundledDefs;
@@ -531,6 +533,218 @@ final class PluginService {
   Future<void>? _initFuture;
   final PluginDiagnostics diagnostics = PluginDiagnostics();
 
+  static const _allowedHttpMethods = <String>{
+    'GET',
+    'HEAD',
+    'POST',
+    'PUT',
+    'PATCH',
+    'DELETE',
+    'OPTIONS',
+  };
+
+  static const _forbiddenHttpHeaders = <String>{
+    'host',
+    'proxy-authorization',
+    'proxy-connection',
+    'connection',
+    'keep-alive',
+    'transfer-encoding',
+    'te',
+    'trailer',
+    'upgrade',
+    'content-length',
+    'expect',
+  };
+
+  static final _httpHeaderTokenRe = RegExp(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$");
+
+  /// Returns true for unconditionally blocked egress IPs (cloud IMDS /
+  /// link-local, unspecified, multicast, broadcast) including IPv4-mapped,
+  /// NAT64 (`64:ff9b::/96`), SIIT (`::ffff:0:0/96`), and deprecated
+  /// IPv4-compatible IPv6 addresses.
+  static bool _isAlwaysBlockedIp(InternetAddress addr) {
+    final raw = addr.rawAddress;
+    if (addr.type == InternetAddressType.IPv4 && raw.length == 4) {
+      final a = raw[0];
+      final b = raw[1];
+      final c = raw[2];
+      final d = raw[3];
+      if (a == 0) return true; // 0.0.0.0/8
+      if (a == 169 && b == 254) return true; // 169.254.0.0/16 IMDS / link-local
+      if (a == 100 && b == 100 && c == 100 && d == 200) {
+        return true; // Alibaba Cloud IMDS
+      }
+      if (a == 192 && b == 0 && (c == 0 || c == 2)) return true;
+      if (a == 192 && b == 88 && c == 99) return true; // 6to4 relay
+      if (a == 198 && (b == 18 || b == 19)) return true;
+      if (a == 198 && b == 51 && c == 100) return true;
+      if (a == 203 && b == 0 && c == 113) return true;
+      if (a >= 224) return true; // multicast + reserved/broadcast
+      return false;
+    }
+    if (addr.type == InternetAddressType.IPv6 && raw.length == 16) {
+      final isV4Mapped =
+          raw[0] == 0 &&
+          raw[1] == 0 &&
+          raw[2] == 0 &&
+          raw[3] == 0 &&
+          raw[4] == 0 &&
+          raw[5] == 0 &&
+          raw[6] == 0 &&
+          raw[7] == 0 &&
+          raw[8] == 0 &&
+          raw[9] == 0 &&
+          raw[10] == 0xff &&
+          raw[11] == 0xff;
+      final isNat64WellKnown =
+          raw[0] == 0x00 &&
+          raw[1] == 0x64 &&
+          raw[2] == 0xff &&
+          raw[3] == 0x9b &&
+          raw[4] == 0 &&
+          raw[5] == 0 &&
+          raw[6] == 0 &&
+          raw[7] == 0 &&
+          raw[8] == 0 &&
+          raw[9] == 0 &&
+          raw[10] == 0 &&
+          raw[11] == 0;
+      final isSiit =
+          raw[0] == 0 &&
+          raw[1] == 0 &&
+          raw[2] == 0 &&
+          raw[3] == 0 &&
+          raw[4] == 0 &&
+          raw[5] == 0 &&
+          raw[6] == 0 &&
+          raw[7] == 0 &&
+          raw[8] == 0xff &&
+          raw[9] == 0xff &&
+          raw[10] == 0 &&
+          raw[11] == 0;
+      final allZero = raw.every((byte) => byte == 0);
+      final isLoopbackV6 =
+          raw.sublist(0, 15).every((byte) => byte == 0) && raw[15] == 1;
+      final isV4Compat =
+          !allZero &&
+          !isLoopbackV6 &&
+          raw.sublist(0, 12).every((byte) => byte == 0);
+      if (isV4Mapped || isNat64WellKnown || isSiit || isV4Compat) {
+        return _isAlwaysBlockedIp(
+          InternetAddress.fromRawAddress(Uint8List.sublistView(raw, 12, 16)),
+        );
+      }
+      if (allZero) return true; // ::
+      if (raw[0] == 0xff) return true; // multicast ff00::/8
+      if (raw[0] == 0xfe && (raw[1] & 0xc0) == 0x80) return true; // fe80::/10
+      if (raw[0] == 0xfe && (raw[1] & 0xc0) == 0xc0) return true; // fec0::/10
+      // 64:ff9b:1::/48 NAT64 local-use
+      if (raw[0] == 0x00 &&
+          raw[1] == 0x64 &&
+          raw[2] == 0xff &&
+          raw[3] == 0x9b &&
+          raw[4] == 0x00 &&
+          raw[5] == 0x01) {
+        return true;
+      }
+      // 2002::/16 6to4
+      if (raw[0] == 0x20 && raw[1] == 0x02) return true;
+      // 2001:0000::/32 Teredo & 2001:0db8::/32 documentation
+      if (raw[0] == 0x20 &&
+          raw[1] == 0x01 &&
+          ((raw[2] == 0x00 && raw[3] == 0x00) ||
+              (raw[2] == 0x0d && raw[3] == 0xb8))) {
+        return true;
+      }
+      // 100::/64 discard
+      if (raw[0] == 0x01 &&
+          raw[1] == 0x00 &&
+          raw[2] == 0 &&
+          raw[3] == 0 &&
+          raw[4] == 0 &&
+          raw[5] == 0 &&
+          raw[6] == 0 &&
+          raw[7] == 0) {
+        return true;
+      }
+      // AWS EC2 IPv6 IMDS fd00:ec2::254
+      if (raw[0] == 0xfd &&
+          raw[1] == 0x00 &&
+          raw[2] == 0x0e &&
+          raw[3] == 0xc2 &&
+          raw[4] == 0 &&
+          raw[5] == 0 &&
+          raw[6] == 0 &&
+          raw[7] == 0 &&
+          raw[8] == 0 &&
+          raw[9] == 0 &&
+          raw[10] == 0 &&
+          raw[11] == 0 &&
+          raw[12] == 0 &&
+          raw[13] == 0 &&
+          raw[14] == 0x02 &&
+          raw[15] == 0x54) {
+        return true;
+      }
+      return false;
+    }
+    return true;
+  }
+
+  static Dio _buildPluginHttpDio() {
+    final dio = Dio();
+    dio.httpClientAdapter = IOHttpClientAdapter(
+      createHttpClient: () {
+        final client = HttpClient();
+        // Disable ambient system proxies so plugin egress cannot bypass SSRF.
+        client.findProxy = (_) => 'DIRECT';
+        client.connectionFactory = (uri, proxyHost, proxyPort) async {
+          final targetHost = uri.host;
+          final targetPort = uri.port;
+          final literal = InternetAddress.tryParse(targetHost);
+          final addrs = literal != null
+              ? <InternetAddress>[literal]
+              : await InternetAddress.lookup(targetHost);
+          if (addrs.isEmpty) {
+            throw SocketException('No address resolved for $targetHost');
+          }
+          for (final addr in addrs) {
+            if (_isAlwaysBlockedIp(addr)) {
+              throw SocketException(
+                'Blocked address ${addr.address} by SSRF policy',
+              );
+            }
+          }
+          // Try each validated address in order with a bounded per-attempt
+          // timeout so a blackholed IPv6 AAAA record falls back to IPv4 promptly.
+          if (addrs.length == 1) {
+            return Socket.startConnect(addrs.first, targetPort);
+          }
+          const perAttemptTimeout = Duration(seconds: 5);
+          Object? lastError;
+          for (final addr in addrs) {
+            ConnectionTask<Socket>? task;
+            try {
+              task = await Socket.startConnect(addr, targetPort);
+              await task.socket.timeout(perAttemptTimeout);
+              return task;
+            } catch (e) {
+              if (task != null) {
+                task.cancel();
+                unawaited(task.socket.then((s) => s.destroy(), onError: (_) {}));
+              }
+              lastError = e;
+            }
+          }
+          throw lastError ?? SocketException('Failed to connect to $targetHost');
+        };
+        return client;
+      },
+    );
+    return dio;
+  }
+
   PluginService({
     PluginFfiAdapter? ffiAdapter,
     Dio? dio,
@@ -538,6 +752,7 @@ final class PluginService {
     List<BundledPluginDef>? bundledDefs,
   }) : _ffi = ffiAdapter ?? const _RealPluginFfiAdapter(),
        _dio = dio ?? Dio(),
+       _pluginHttpDio = dio ?? _buildPluginHttpDio(),
        _ownsDio = dio == null,
        _bundledLoader = bundledLoader ?? defaultBundledAssetLoader,
        _bundledDefs = bundledDefs ?? kBundledPlugins;
@@ -550,6 +765,7 @@ final class PluginService {
     }
     if (_ownsDio) {
       _dio.close(force: true);
+      _pluginHttpDio.close(force: true);
     }
   }
 
@@ -1420,7 +1636,8 @@ final class PluginService {
     final initial = Uri.tryParse(url.trim());
     if (initial == null ||
         (initial.scheme != 'http' && initial.scheme != 'https') ||
-        initial.host.isEmpty) {
+        initial.host.isEmpty ||
+        initial.userInfo.isNotEmpty) {
       throw const FormatException('Invalid HTTP(S) URL');
     }
     var current = initial;
@@ -2854,16 +3071,49 @@ final class PluginService {
     if (cancel?.isCancelled == true) {
       return const ffi.PluginHostReply.cancelled();
     }
+    final normalizedMethod = method.trim().toUpperCase();
+    if (!_allowedHttpMethods.contains(normalizedMethod)) {
+      return const ffi.PluginHostReply.permissionDenied(
+        detail: 'Unsupported HTTP method',
+      );
+    }
     final uri = Uri.tryParse(url);
     if (uri == null ||
         (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty) {
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
       return const ffi.PluginHostReply.invalidArgument(detail: 'Invalid URL');
+    }
+    final literal = InternetAddress.tryParse(uri.host);
+    if (literal != null && _isAlwaysBlockedIp(literal)) {
+      return const ffi.PluginHostReply.permissionDenied(
+        detail: 'Blocked by SSRF policy',
+      );
+    }
+    final headerMap = <String, List<String>>{};
+    for (final (k, v) in headers) {
+      if (!_httpHeaderTokenRe.hasMatch(k)) {
+        return const ffi.PluginHostReply.invalidArgument(
+          detail: 'Invalid HTTP header name',
+        );
+      }
+      if (_forbiddenHttpHeaders.contains(k.toLowerCase())) {
+        return ffi.PluginHostReply.permissionDenied(
+          detail: 'Forbidden HTTP header: $k',
+        );
+      }
+      if (v.codeUnits.any((c) => (c < 0x20 && c != 0x09) || c == 0x7f)) {
+        return const ffi.PluginHostReply.invalidArgument(
+          detail: 'Invalid HTTP header value',
+        );
+      }
+      headerMap.putIfAbsent(k, () => <String>[]).add(v);
     }
     final clampedSecs = timeoutSecs <= 0
         ? _defaultHttpTimeoutSecs
         : timeoutSecs.clamp(1, _maxHttpTimeoutSecs);
     final timeout = Duration(seconds: clampedSecs);
+    final deadline = DateTime.now().add(timeout);
     final cancelToken = CancelToken();
     if (cancel != null) {
       unawaited(cancel.onCancel.then((_) {
@@ -2871,16 +3121,13 @@ final class PluginService {
       }));
     }
     try {
-      final headerMap = <String, Object>{
-        for (final (k, v) in headers) k: v,
-      };
-      final resp = await _dio
+      final resp = await _pluginHttpDio
           .request<ResponseBody>(
             url,
             data: body,
             cancelToken: cancelToken,
             options: Options(
-              method: method.toUpperCase(),
+              method: normalizedMethod,
               headers: headerMap,
               responseType: ResponseType.stream,
               followRedirects: false,
@@ -2897,7 +3144,7 @@ final class PluginService {
       }
       final status = resp.statusCode ?? 0;
       final bodyless =
-          method.toUpperCase() == 'HEAD' ||
+          normalizedMethod == 'HEAD' ||
           (status >= 100 && status < 200) ||
           status == 204 ||
           status == 304;
@@ -2918,7 +3165,6 @@ final class PluginService {
       }
       final builder = BytesBuilder(copy: false);
       final iterator = StreamIterator<Uint8List>(stream);
-      final deadline = DateTime.now().add(timeout);
       try {
         while (true) {
           if (cancel?.isCancelled == true) {
@@ -2928,7 +3174,7 @@ final class PluginService {
           final remaining = deadline.difference(DateTime.now());
           if (remaining <= Duration.zero) {
             cancelToken.cancel('timeout');
-            return const ffi.PluginHostReply.unavailable(detail: 'timeout');
+            return const ffi.PluginHostReply.deadlineExceeded();
           }
           if (!await iterator.moveNext().timeout(remaining)) break;
           final chunk = iterator.current;
@@ -2947,10 +3193,15 @@ final class PluginService {
       );
     } on TimeoutException {
       cancelToken.cancel('timeout');
-      return const ffi.PluginHostReply.unavailable(detail: 'timeout');
+      return const ffi.PluginHostReply.deadlineExceeded();
     } on DioException catch (e) {
       if (cancel?.isCancelled == true || e.type == DioExceptionType.cancel) {
         return const ffi.PluginHostReply.cancelled();
+      }
+      if (e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.sendTimeout ||
+          e.type == DioExceptionType.receiveTimeout) {
+        return const ffi.PluginHostReply.deadlineExceeded();
       }
       return ffi.PluginHostReply.unavailable(detail: e.type.name);
     } catch (e) {

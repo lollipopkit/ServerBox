@@ -131,6 +131,24 @@ pub fn is_monitor_sudo_denied(detail: &str) -> bool {
     matches!(detail, "sudo" | "root" | "sudoNeedsPassword")
 }
 
+pub mod secret {
+    /// Best-effort volatile zeroization for sensitive byte buffers before drop.
+    pub fn wipe_bytes(buf: &mut [u8]) {
+        for b in buf {
+            // SAFETY: `b` points to an initialized `u8` inside an exclusive slice.
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Best-effort volatile zeroization for sensitive strings before clearing.
+    pub fn wipe_string(s: &mut String) {
+        // SAFETY: zeroing initialized UTF-8 bytes with valid UTF-8 NUL bytes before clear.
+        wipe_bytes(unsafe { s.as_bytes_mut() });
+        s.clear();
+    }
+}
+
 /// Lightweight typed accessor over a JSON action payload object.
 #[derive(Debug, Clone, Copy)]
 pub struct Payload<'a>(pub &'a Value);

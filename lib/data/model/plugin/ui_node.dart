@@ -344,13 +344,10 @@ sealed class PluginUiNode {
       'listTile' => PluginUiListTile(
         title: _str(map, 'title'),
         subtitle: _optStr(map, 'subtitle'),
-        // TODO: remove legacy snake_case fallback once old external plugins are retired.
-        leadingIcon: _optStr(map, 'leading_icon') ?? _optStr(map, 'leadingIcon'),
-        leadingImage:
-            _optStr(map, 'leadingImage') ?? _optStr(map, 'leading_image'),
-        trailingText:
-            _optStr(map, 'trailing_text') ?? _optStr(map, 'trailingText'),
-        actionId: _optStr(map, 'action_id') ?? _optStr(map, 'actionId'),
+        leadingIcon: _optStr(map, 'leadingIcon'),
+        leadingImage: _optStr(map, 'leadingImage'),
+        trailingText: _optStr(map, 'trailingText'),
+        actionId: _optStr(map, 'actionId'),
         action: PluginUiActionSpec.tryParse(map['action']),
       ),
       'kvRow' => PluginUiKvRow(

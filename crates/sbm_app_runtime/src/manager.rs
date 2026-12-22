@@ -124,7 +124,7 @@ pub enum PluginSource {
     DevDir { dir: PathBuf },
 }
 
-const CACHED_META_SCHEMA_VERSION: u32 = 3;
+const CACHED_META_SCHEMA_VERSION: u32 = 4;
 const CACHED_META_RUNTIME_ABI: &str = concat!(env!("CARGO_PKG_VERSION"), ":wit-app-0.1.0");
 const HOOK_RETRY_BASE_BACKOFF: Duration = Duration::from_secs(30);
 const HOOK_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(300);
@@ -1528,12 +1528,13 @@ impl PluginManager {
             check_expected_state(&st, &id, expected_state)?;
             let prev = st.plugins.get(&id);
             Self::check_publisher_replacement(&st, &id, &pkg.signer)?;
-            let (generation, enabled, prev_approved, prev_exec_allow) = match prev {
+            let (generation, enabled, prev_approved, prev_exec_allow, prev_http_allow) = match prev {
                 Some(p) => (
                     p.generation + 1,
                     p.enabled,
                     p.approved_permissions.clone(),
                     Some(p.manifest.exec_allow.as_slice()),
+                    Some(p.manifest.http_allow.as_slice()),
                 ),
                 None => match st.unresolved.get(&id) {
                     Some(u) => (
@@ -1551,6 +1552,13 @@ impl PluginManager {
                                 .map(|m| m.manifest.exec_allow.as_slice())
                                 .unwrap_or(&[]),
                         ),
+                        Some(
+                            u.record
+                                .cached_meta
+                                .as_ref()
+                                .map(|m| m.manifest.http_allow.as_slice())
+                                .unwrap_or(&[]),
+                        ),
                     ),
                     None => (
                         1,
@@ -1558,6 +1566,7 @@ impl PluginManager {
                         pre_approved_permissions
                             .map(|grants| grants.to_vec())
                             .unwrap_or_default(),
+                        None,
                         None,
                     ),
                 },
@@ -1570,6 +1579,8 @@ impl PluginManager {
                     &pkg.manifest.permissions,
                     prev_exec_allow,
                     &pkg.manifest.exec_allow,
+                    prev_http_allow,
+                    &pkg.manifest.http_allow,
                 )
             };
             let mut by_id: BTreeMap<String, RegistryRecord> = st
@@ -1773,12 +1784,14 @@ impl PluginManager {
             }
             Self::check_publisher_replacement(&st, id, &pkg.signer)?;
 
-            // Never silently escalate permissions or `execAllow` during a reload.
+            // Never silently escalate permissions, `execAllow`, or `httpAllow` during a reload.
             let approved_permissions = filter_retained_permissions(
                 prev.approved_permissions.iter().cloned(),
                 &pkg.manifest.permissions,
                 Some(prev.manifest.exec_allow.as_slice()),
                 &pkg.manifest.exec_allow,
+                Some(prev.manifest.http_allow.as_slice()),
+                &pkg.manifest.http_allow,
             );
             let mut records = st.records();
             if let Some(rec) = records.iter_mut().find(|r| r.id == id) {
@@ -2077,6 +2090,15 @@ impl PluginManager {
         st.plugins
             .get(id)
             .map(|p| p.manifest.exec_allow.clone())
+            .unwrap_or_default()
+    }
+
+    /// Returns the manifest `httpAllow` list for [id], if loaded.
+    pub fn http_allow(&self, id: &str) -> Vec<String> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.plugins
+            .get(id)
+            .map(|p| p.manifest.http_allow.clone())
             .unwrap_or_default()
     }
 
@@ -2653,11 +2675,29 @@ fn filter_retained_permissions(
     declared: &[String],
     prev_exec_allow: Option<&[String]>,
     next_exec_allow: &[String],
+    prev_http_allow: Option<&[String]>,
+    next_http_allow: &[String],
 ) -> Vec<String> {
     let declared_set: BTreeSet<&str> = declared.iter().map(String::as_str).collect();
     let exec_allow_widened = prev_exec_allow.is_some_and(|prev| {
         let prev_set: BTreeSet<&str> = prev.iter().map(String::as_str).collect();
         next_exec_allow.iter().any(|entry| !prev_set.contains(entry.as_str()))
+    });
+    // Widening `httpAllow` — including adding any explicit entry (e.g. `loopback` or
+    // `private`) over a previously empty public-only policy, or dropping an explicit
+    // restriction back to empty (unrestricted public egress) — revokes `network` so
+    // the user reviews and re-approves the expanded outbound scope.
+    let http_allow_widened = prev_http_allow.is_some_and(|prev| {
+        if prev.is_empty() {
+            !next_http_allow.is_empty()
+        } else if next_http_allow.is_empty() {
+            true
+        } else {
+            let prev_set: BTreeSet<String> = prev.iter().map(|s| s.to_ascii_lowercase()).collect();
+            next_http_allow
+                .iter()
+                .any(|entry| !prev_set.contains(&entry.to_ascii_lowercase()))
+        }
     });
     let mut seen = BTreeSet::new();
     prev_approved
@@ -2665,6 +2705,7 @@ fn filter_retained_permissions(
         .filter(|p| {
             declared_set.contains(p.as_str())
                 && !(exec_allow_widened && p == "exec-argv")
+                && !(http_allow_widened && p == "network")
                 && seen.insert(p.clone())
         })
         .collect()
@@ -2842,6 +2883,8 @@ mod archive_safety_tests {
             &declared,
             Some(&prev_allow),
             &["df".to_string()],
+            Some(&[]),
+            &[],
         );
         assert_eq!(kept_same, vec!["exec-argv", "status"]);
 
@@ -2851,6 +2894,8 @@ mod archive_safety_tests {
             &declared,
             None,
             &["uname".to_string(), "lsblk".to_string()],
+            None,
+            &[],
         );
         assert_eq!(kept_fresh, vec!["exec-argv", "status"]);
 
@@ -2860,9 +2905,23 @@ mod archive_safety_tests {
             &declared,
             Some(&prev_allow),
             &["uname".to_string(), "lsblk".to_string()],
+            Some(&[]),
+            &[],
         );
         assert_eq!(dropped, vec!["status"]);
-        assert_eq!(CACHED_META_SCHEMA_VERSION, 3);
+
+        // Widening `httpAllow` (e.g. adding `loopback`) revokes `network`.
+        let net_declared = vec!["network".to_string(), "status".to_string()];
+        let net_dropped = filter_retained_permissions(
+            net_declared.clone(),
+            &net_declared,
+            Some(&[]),
+            &[],
+            Some(&[]),
+            &["loopback".to_string()],
+        );
+        assert_eq!(net_dropped, vec!["status"]);
+        assert_eq!(CACHED_META_SCHEMA_VERSION, 4);
     }
 
     #[test]

@@ -36,9 +36,23 @@ pub fn is_first_party_key(key_id: &str) -> bool {
 }
 
 /// Whether a package signed by [replacement] may replace an installed package
-/// originally signed by [installed]: same signer or one-way `unsigned -> signed`.
+/// originally signed by [installed]:
+/// - unsigned -> unsigned or signed (`installed.is_none()`),
+/// - identical signer key ID, or
+/// - key rotation across trusted first-party keys (`serverbox.*` publisher group).
 pub fn replaces(installed: Option<&str>, replacement: Option<&str>) -> bool {
-    installed.is_none_or(|prev| replacement == Some(prev))
+    replaces_with(installed, replacement, is_first_party_key)
+}
+
+fn replaces_with(
+    installed: Option<&str>,
+    replacement: Option<&str>,
+    is_first_party: impl Fn(&str) -> bool,
+) -> bool {
+    installed.is_none_or(|prev| {
+        replacement == Some(prev)
+            || (is_first_party(prev) && replacement.is_some_and(&is_first_party))
+    })
 }
 
 /// Canonical listing covered by a package signature.
@@ -118,11 +132,29 @@ mod tests {
     }
 
     #[test]
-    fn replaces_preserves_same_signer_and_allows_unsigned_upgrade() {
+    fn replaces_preserves_same_signer_and_allows_unsigned_upgrade_and_first_party_rotation() {
         assert!(replaces(None, None));
         assert!(replaces(None, Some(TEST_KEY_ID)));
         assert!(replaces(Some(TEST_KEY_ID), Some(TEST_KEY_ID)));
         assert!(!replaces(Some(TEST_KEY_ID), None));
         assert!(!replaces(Some(TEST_KEY_ID), Some("other-key")));
+
+        // Simulated multi-year first-party key rotation within the same trust group.
+        let is_fp = |k: &str| matches!(k, "serverbox-plugin-mldsa87-2026" | "serverbox-plugin-mldsa87-2027");
+        assert!(replaces_with(
+            Some("serverbox-plugin-mldsa87-2026"),
+            Some("serverbox-plugin-mldsa87-2027"),
+            is_fp,
+        ));
+        assert!(!replaces_with(
+            Some("serverbox-plugin-mldsa87-2026"),
+            Some("third-party-key"),
+            is_fp,
+        ));
+        assert!(!replaces_with(
+            Some("serverbox-plugin-mldsa87-2026"),
+            None,
+            is_fp,
+        ));
     }
 }

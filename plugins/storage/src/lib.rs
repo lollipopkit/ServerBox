@@ -3885,11 +3885,7 @@ mod wasm_entry {
     fn exec_root_shell_stdin(cmd: &str, stdin: &[u8]) -> Result<CmdOut, Error> {
         let mut buf = stdin.to_vec();
         let res = root::exec_stdin(cmd, &buf);
-        // SAFETY: overwrite initialized bytes before releasing the buffer.
-        for b in &mut buf {
-            unsafe { std::ptr::write_volatile(b, 0) };
-        }
-        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+        sbm_plugin_sdk::secret::wipe_bytes(&mut buf);
         let out = res?;
         Ok(CmdOut {
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),

@@ -1041,6 +1041,19 @@ mod wasm_entry {
         })
     }
 
+    fn exec_root_shell_stdin(cmd: &str, stdin: &mut String) -> Result<CmdOut, Error> {
+        let mut buf = stdin.as_bytes().to_vec();
+        sbm_plugin_sdk::secret::wipe_string(stdin);
+        let res = root::exec_stdin(cmd, &buf);
+        sbm_plugin_sdk::secret::wipe_bytes(&mut buf);
+        let out = res?;
+        Ok(CmdOut {
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            code: out.status,
+        })
+    }
+
     fn is_monitor_sudo_error(err: &Error) -> bool {
         matches!(err, Error::PermissionDenied(m) if sbm_plugin_sdk::is_monitor_sudo_denied(m))
     }
@@ -1071,7 +1084,21 @@ mod wasm_entry {
         close_sheet: bool,
         lang: Lang,
     ) -> Result<UiActionResult, Error> {
-        let out = match exec_root_shell(script) {
+        run_write_script_with_stdin(script, None, ok_msg, close_sheet, lang)
+    }
+
+    fn run_write_script_with_stdin(
+        script: &str,
+        mut stdin: Option<&mut String>,
+        ok_msg: &str,
+        close_sheet: bool,
+        lang: Lang,
+    ) -> Result<UiActionResult, Error> {
+        let out = match stdin.take() {
+            Some(s) => exec_root_shell_stdin(script, s),
+            None => exec_root_shell(script),
+        };
+        let out = match out {
             Ok(o) => o,
             Err(err) if is_monitor_sudo_error(&err) => return Err(err),
             Err(err) => {
@@ -1618,18 +1645,28 @@ mod wasm_entry {
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     }
-                    match model::smb_password_script(user, p1) {
-                        Ok(script) => {
-                            let ok = match lang {
-                                Lang::Zh => format!("已更新 {user} 的 Samba 密码"),
-                                Lang::ZhTw => format!("已更新 {user} 的 Samba 密碼"),
-                                _ => format!("Updated Samba password for {user}"),
-                            };
-                            let mut res = run_write_script(&script, &ok, true, lang)?;
-                            res.patch.insert("pwPass".into(), json!(""));
-                            res.patch.insert("pwConfirm".into(), json!(""));
-                            res
-                        }
+                    match model::smb_password_script(user) {
+                        Ok(script) => match model::smb_password_stdin(p1) {
+                            Ok(mut stdin_payload) => {
+                                let ok = match lang {
+                                    Lang::Zh => format!("已更新 {user} 的 Samba 密码"),
+                                    Lang::ZhTw => format!("已更新 {user} 的 Samba 密碼"),
+                                    _ => format!("Updated Samba password for {user}"),
+                                };
+                                let mut res = run_write_script_with_stdin(
+                                    &script,
+                                    Some(&mut stdin_payload),
+                                    &ok,
+                                    true,
+                                    lang,
+                                )?;
+                                res.patch.insert("pwPass".into(), json!(""));
+                                res.patch.insert("pwConfirm".into(), json!(""));
+                                res
+                            }
+                            Err(e) => patch_from(json!({ "pwPass": "", "pwConfirm": "" }))
+                                .toast(UiTone::Danger, e.message()),
+                        },
                         Err(e) => patch_from(json!({ "pwPass": "", "pwConfirm": "" }))
                             .toast(UiTone::Danger, e.message()),
                     }

@@ -717,7 +717,7 @@ pub fn create_command(draft: &UserDraft) -> Result<String, UserError> {
     }
     args.push(single_quote(&draft.name));
 
-    Ok(with_password(&args.join(" "), &draft.name, draft.password.as_deref()))
+    Ok(args.join(" "))
 }
 
 pub fn edit_command(original: &SystemUser, draft: &UserDraft) -> Result<String, UserError> {
@@ -761,8 +761,19 @@ pub fn edit_command(original: &SystemUser, draft: &UserDraft) -> Result<String, 
         args.push(single_quote(&original.name));
     }
 
-    let command = if args.len() == 1 { ":".to_string() } else { args.join(" ") };
-    Ok(with_password(&command, &original.name, draft.password.as_deref()))
+    Ok(if args.len() == 1 { ":".to_string() } else { args.join(" ") })
+}
+
+/// Builds the stdin payload (`<user>:<password>\n`) for `root::exec_stdin("chpasswd", ...)`
+/// so plaintext passwords never appear in shell scripts, argv, or audit logs.
+pub fn chpasswd_stdin(user: &str, password: &str) -> Result<String, UserError> {
+    if !valid_name(user) {
+        return Err(UserError::InvalidName);
+    }
+    if has_line_break(password) {
+        return Err(UserError::PasswordLineBreak);
+    }
+    Ok(format!("{user}:{password}\n"))
 }
 
 pub fn delete_command(user: &SystemUser, remove_home: bool) -> Result<String, UserError> {
@@ -958,15 +969,6 @@ fn sorted_members(members: &[String]) -> Vec<String> {
     list
 }
 
-fn with_password(command: &str, user: &str, password: Option<&str>) -> String {
-    match password {
-        None | Some("") => command.to_string(),
-        Some(password) => format!(
-            "set -e\n{command}\nchpasswd <<'SrvBoxUserPassword'\n{user}:{password}\nSrvBoxUserPassword"
-        ),
-    }
-}
-
 fn has_line_break(value: &str) -> bool {
     value.contains('\n') || value.contains('\r') || value.contains('\0')
 }
@@ -1049,7 +1051,7 @@ bob:x:1001:
     }
 
     #[test]
-    fn edit_command_diffs_fields_and_sets_password_via_heredoc() {
+    fn edit_command_diffs_fields_and_builds_chpasswd_stdin_separately() {
         let cat = parse_list(SAMPLE_LIST).unwrap();
         let bob = cat.find("bob").unwrap();
         let draft = UserDraft {
@@ -1065,8 +1067,10 @@ bob:x:1001:
             password: Some("s3cr3t!".into()),
         };
         let cmd = edit_command(bob, &draft).unwrap();
-        assert!(cmd.contains("usermod -c 'Bob Smith' -s '/bin/bash' -G 'sudo' 'bob'"));
-        assert!(cmd.contains("chpasswd <<'SrvBoxUserPassword'\nbob:s3cr3t!\nSrvBoxUserPassword"));
+        assert_eq!(cmd, "usermod -c 'Bob Smith' -s '/bin/bash' -G 'sudo' 'bob'");
+        assert!(!cmd.contains("s3cr3t!"));
+        assert_eq!(chpasswd_stdin("bob", "s3cr3t!").unwrap(), "bob:s3cr3t!\n");
+        assert_eq!(chpasswd_stdin("bob", "a\nroot:hacked"), Err(UserError::PasswordLineBreak));
 
         let bad_pw = UserDraft { password: Some("a\nroot:hacked".into()), ..draft.clone() };
         assert_eq!(edit_command(bob, &bad_pw), Err(UserError::PasswordLineBreak));

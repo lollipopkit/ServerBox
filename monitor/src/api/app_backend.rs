@@ -120,22 +120,27 @@ fn failure(f: Failure) -> (u16, Refusal) {
     }
 }
 
-/// An approved `wasm` app's backend digest, approved permissions, and `execAllow` list.
+/// An approved `wasm` app's backend digest, approved permissions, `execAllow`,
+/// `httpAllow`, and whether it carries a verified first-party signature.
 async fn approved(
     state: &AppState,
     id: &str,
-) -> Result<Option<(String, Vec<String>, Vec<String>)>, sqlx::Error> {
-    let row: Option<(Option<String>, String, String)> = sqlx::query_as(
-        "SELECT p.approved_permissions, p.manifest, f.sha256 FROM desk_app_package p \
+) -> Result<Option<(String, Vec<String>, Vec<String>, Vec<String>, bool)>, sqlx::Error> {
+    let row: Option<(Option<String>, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT p.approved_permissions, p.manifest, f.sha256, p.signed_by FROM desk_app_package p \
          JOIN desk_app_file f ON f.app_id = p.app_id AND f.path = 'backend.wasm' WHERE p.app_id = ?",
     )
     .bind(id)
     .fetch_optional(&state.db)
     .await?;
-    Ok(row.and_then(|(approved, manifest_json, sha)| {
+    Ok(row.and_then(|(approved, manifest_json, sha, signed_by)| {
         let perms = serde_json::from_str(&approved?).unwrap_or_default();
         let exec_allow = crate::apps::runtime::exec_allow_from_manifest_json(&manifest_json);
-        Some((sha, perms, exec_allow))
+        let http_allow = crate::apps::runtime::http_allow_from_manifest_json(&manifest_json);
+        let first_party = signed_by
+            .as_deref()
+            .is_some_and(sbm_app_runtime::sign::is_first_party_key);
+        Some((sha, perms, exec_allow, http_allow, first_party))
     }))
 }
 
@@ -167,7 +172,7 @@ async fn prepare(
     // Capture lifecycle epoch before loading DB state so concurrent removal
     // invalidates this invocation before it touches plugin storage or dirs.
     let epoch = state.apps.probe_app_epoch(id);
-    let (sha, permissions, exec_allow) = match approved(state, id).await {
+    let (sha, permissions, exec_allow, http_allow, first_party) = match approved(state, id).await {
         Ok(Some(v)) => v,
         Ok(None) => return Err(refusal(404, "notFound", "")),
         Err(e) => return Err(super::respond::internal(&e)),
@@ -203,7 +208,16 @@ async fn prepare(
     if state.apps.probe_app_epoch(id) != epoch {
         return Err(refusal(404, "notFound", ""));
     }
-    let grant = Grant { state: state.clone(), app: id.to_string(), user: caller.id, permissions, exec_allow, reach };
+    let grant = Grant {
+        state: state.clone(),
+        app: id.to_string(),
+        user: caller.id,
+        permissions,
+        exec_allow,
+        http_allow,
+        first_party,
+        reach,
+    };
     Ok((backend, Ctx::new(grant, password, None, epoch)))
 }
 
@@ -338,6 +352,9 @@ pub async fn start_job(
     body: Json<CallBody, Max<MAX_REQUEST>>,
     state: Arc<AppState>,
 ) -> Result<HttpResponse, WebError> {
+    // Symmetric with `cancel_job`: starting a long-running job consumes a host
+    // job slot and acts on the machine, so enforce transport security up front.
+    require!(authz::acting_caller(&req, &state).await);
     let mut body = body.into_inner();
     let sudo = body.sudo.is_some();
     let (backend, ctx) = match prepare(&req, &state, &id, &mut body, Kind::Job).await {
@@ -570,7 +587,7 @@ pub struct SetScheduleBody {
 }
 
 async fn require_background_app(state: &AppState, id: &str) -> Result<(), HttpResponse> {
-    let (_, permissions, _) = match approved(state, id).await {
+    let (_, permissions, _, _, _) = match approved(state, id).await {
         Ok(Some(v)) => v,
         Ok(None) => return Err(refusal(404, "notFound", "")),
         Err(e) => return Err(super::respond::internal(&e)),

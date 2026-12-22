@@ -10,6 +10,7 @@ pub mod hooks;
 pub mod image;
 pub mod manager;
 pub mod metrics;
+pub mod net;
 pub mod package;
 pub mod probes;
 pub mod runtime;

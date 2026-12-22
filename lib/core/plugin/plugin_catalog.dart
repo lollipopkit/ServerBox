@@ -77,10 +77,14 @@ final class PluginCatalogEntry {
     String locale = 'en',
     String? sourceUrl,
     bool isOfficial = false,
+    bool allowFirstPartyIds = false,
   }) {
     final id = raw['id'];
     final version = raw['version'];
     if (id is! String || !_idPattern.hasMatch(id)) return null;
+    if (!isOfficial && !allowFirstPartyIds && id.startsWith('serverbox.')) {
+      return null;
+    }
     if (version is! String || version.trim().isEmpty) return null;
 
     final rawSha = raw['sha256'];
@@ -114,7 +118,8 @@ final class PluginCatalogEntry {
       return null;
     }
     if ((resolvedUrl.scheme != 'http' && resolvedUrl.scheme != 'https') ||
-        resolvedUrl.host.isEmpty) {
+        resolvedUrl.host.isEmpty ||
+        resolvedUrl.userInfo.isNotEmpty) {
       return null;
     }
     if (baseUri.scheme == 'https' && resolvedUrl.scheme != 'https') {
@@ -583,6 +588,7 @@ final class PluginCatalog {
         locale: locale,
         sourceUrl: sourceUrl,
         isOfficial: isOfficial,
+        allowFirstPartyIds: isOfficial || requireOfficialSignature,
       );
       if (entry == null) continue;
       if (requireOfficialSignature &&
@@ -666,7 +672,9 @@ final class PluginCatalog {
         !trustedFirstPartyKeys.contains(installed.signer)) {
       return false;
     }
-    if (preview.id != installed.id || preview.signer != installed.signer) {
+    if (preview.id != installed.id ||
+        preview.signer == null ||
+        !trustedFirstPartyKeys.contains(preview.signer)) {
       return false;
     }
     if (!isUpdateAvailable(preview.version, installed.version)) {

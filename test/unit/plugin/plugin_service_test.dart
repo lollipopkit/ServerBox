@@ -804,6 +804,10 @@ void main() {
         throwsFormatException,
       );
       await expectLater(
+        svc.downloadFsba('https://user:pass@example.com/plugin.fsba'),
+        throwsFormatException,
+      );
+      await expectLater(
         svc.downloadFsba('$base/huge.fsba'),
         throwsA(isA<ffi.PluginBridgeError_PackageTooLarge>()),
       );
@@ -1265,6 +1269,23 @@ void main() {
         ],
       }));
       expect(() => PluginCatalog.parseBytes(invalidOnly, base), throwsFormatException);
+
+      // Third-party catalog sources must not claim reserved `serverbox.*` IDs
+      // or embed credentials in download URLs.
+      final thirdPartyMixed = utf8.encode(jsonEncode({
+        'plugins': [
+          {'id': 'serverbox.spoof', 'version': '9.9.9'},
+          {
+            'id': 'acme.creds',
+            'version': '1.0.0',
+            'url': 'https://user:secret@plugins.example.com/acme.creds.fsba',
+          },
+          {'id': 'acme.ok', 'version': '1.0.0', 'signedBy': 'community-key-1'},
+        ],
+      }));
+      final filtered = PluginCatalog.parseBytes(thirdPartyMixed, base);
+      expect(filtered.map((e) => e.id).toList(), ['acme.ok']);
+      expect(filtered.single.signedBy, 'community-key-1');
     });
 
     test('parses glyph/tone/os/size, survives cross-origin 302, enforces official signing, and falls back across mirrors', () async {
