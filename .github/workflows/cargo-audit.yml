@@ -54,7 +54,6 @@ jobs:
             monitor/tests/apps/probe/Cargo.lock
           )
 
-          fetched=0
           failed=0
           for lock in "${required_lockfiles[@]}"; do
             if [[ ! -f "$lock" ]]; then
@@ -63,16 +62,8 @@ jobs:
               continue
             fi
             echo "::group::cargo audit ($lock)"
-            args=(--file "$lock")
-            if [[ "$fetched" -eq 1 ]]; then
-              args=(--no-fetch "${args[@]}")
-            fi
-            if ! cargo audit "${args[@]}"; then
+            if ! cargo audit --file "$lock"; then
               failed=1
-            fi
-            # Reuse the local advisory DB checkout once it exists to avoid redundant fetches.
-            if [[ -d "${CARGO_HOME:-$HOME/.cargo}/advisory-db" ]]; then
-              fetched=1
             fi
             echo "::endgroup::"
           done
