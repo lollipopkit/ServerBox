@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   badgeToneOf,
+  collectImageSrcKeys,
   computeUniqueRowKeys,
   createNullRecord,
   evalDerivedMap,
@@ -219,5 +220,26 @@ describe('shared UiNode golden JSON contract', () => {
         '<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur stdDeviation="2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><rect width="8" height="8"/></svg>',
       ),
     ).toBe(true)
+
+    const sampleSpec: UiSpec = {
+      version: 1,
+      initialState: { hero: 'asset://assets/v2.png', q: '', preview: 'https://a.test/1.png' },
+      root: {
+        type: 'column',
+        children: [
+          { type: 'image', srcKey: 'hero' },
+          { type: 'searchBar', id: 's', bind: 'q' },
+          { type: 'image', srcKey: 'preview' },
+        ],
+      },
+      sheets: {
+        detail: {
+          title: 'Detail',
+          body: { type: 'image', srcKey: 'sheetImg' },
+        },
+      },
+    }
+    const imageSrcKeys = collectImageSrcKeys(sampleSpec)
+    expect([...imageSrcKeys].sort()).toEqual(['hero', 'preview', 'sheetImg'])
   })
 })

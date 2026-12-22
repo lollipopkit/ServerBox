@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
+import 'package:server_box/data/provider/plugin/plugin_store.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/widget/plugin_glyph.dart';
@@ -504,6 +505,59 @@ void main() {
 
         expect(find.byType(SvgPicture), findsOneWidget);
         expect(find.byIcon(Icons.extension_rounded), findsNothing);
+      },
+    );
+
+    test(
+      'PluginStoreNotifier.mountSpec refreshes image srcKey defaults while preserving user edits',
+      () {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final notifier = container.read(
+          pluginStoreProvider('img-hot-reload').notifier,
+        );
+
+        final specV1 = PluginUiSpec(
+          initialState: {
+            'hero': 'asset://assets/v1.png',
+            'qr': '',
+            'query': '',
+            'editableImg': 'https://cdn.example.com/v1.png',
+          },
+          root: const PluginUiColumn(
+            children: [
+              PluginUiImage(srcKey: 'hero'),
+              PluginUiImage(srcKey: 'qr'),
+              PluginUiSearchBar(id: 'q', bind: 'query'),
+              PluginUiInput(id: 'img', value: '', bind: 'editableImg'),
+              PluginUiImage(srcKey: 'editableImg'),
+            ],
+          ),
+        );
+        notifier.mountSpec(specV1, preserveState: false);
+        notifier.setLocal('query', 'nginx');
+        notifier.setLocal('qr', 'data:image/png;base64,abc');
+        notifier.setLocal('editableImg', 'https://cdn.example.com/custom.png');
+
+        final specV2 = PluginUiSpec(
+          initialState: {
+            'hero': 'asset://assets/v2.png',
+            'qr': '',
+            'query': '',
+            'editableImg': 'https://cdn.example.com/v2.png',
+          },
+          root: specV1.root,
+        );
+        notifier.mountSpec(specV2, preserveState: true);
+
+        final state = container.read(pluginStoreProvider('img-hot-reload'));
+        expect(state.valueOf('hero'), 'asset://assets/v2.png');
+        expect(state.valueOf('qr'), 'data:image/png;base64,abc');
+        expect(state.valueOf('query'), 'nginx');
+        expect(
+          state.valueOf('editableImg'),
+          'https://cdn.example.com/custom.png',
+        );
       },
     );
   });

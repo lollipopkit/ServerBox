@@ -267,11 +267,11 @@
 
   async function handleToolbarRefresh() {
     resetAssetCache()
-    if (spec && reactiveView) {
+    if (spec && reactiveView && !error) {
       await reactiveView.refresh()
       return
     }
-    await load()
+    await load(true)
   }
 
   async function handleReactiveAction(

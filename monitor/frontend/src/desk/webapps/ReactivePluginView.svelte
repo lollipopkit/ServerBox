@@ -8,6 +8,7 @@
   import ReactivePluginNode from './ReactivePluginNode.svelte'
   import {
     MAX_STORE_KEYS,
+    collectImageSrcKeys,
     createNullRecord,
     evalDerivedMap,
     getOwn,
@@ -60,10 +61,10 @@
   $effect(() => {
     const incoming = spec
     if (incoming === lastSpecRef) return
-    const preserve = lastSpecRef !== null
+    const prevSpec = lastSpecRef
     lastSpecRef = incoming
     untrack(() => {
-      if (!preserve) {
+      if (!prevSpec) {
         const next: Record<string, unknown> = {}
         let count = 0
         for (const [k, v] of Object.entries(incoming.initialState)) {
@@ -74,12 +75,21 @@
         }
         store = next
       } else {
+        const imageSrcKeys = collectImageSrcKeys(incoming)
         let count = Object.keys(store).length
         for (const [k, v] of Object.entries(incoming.initialState)) {
           if (!isSafeKey(k)) continue
-          if (!Object.hasOwn(store, k) && count < MAX_STORE_KEYS) {
+          if (!Object.hasOwn(store, k)) {
+            if (count < MAX_STORE_KEYS) {
+              store[k] = v
+              count += 1
+            }
+          } else if (
+            imageSrcKeys.has(k) &&
+            Object.hasOwn(prevSpec.initialState, k) &&
+            store[k] === getOwn(prevSpec.initialState, k)
+          ) {
             store[k] = v
-            count += 1
           }
         }
       }

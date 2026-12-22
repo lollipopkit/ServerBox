@@ -148,13 +148,94 @@ class PluginStoreNotifier extends Notifier<PluginStoreState> {
   @override
   PluginStoreState build() => const PluginStoreState();
 
+  static Set<String> _collectImageSrcKeys(PluginUiSpec spec) {
+    final imageSrcKeys = <String>{};
+    void visit(PluginUiNode node) {
+      switch (node) {
+        case PluginUiImage(:final srcKey):
+          if (srcKey != null && srcKey.isNotEmpty) imageSrcKeys.add(srcKey);
+        case PluginUiColumn(:final children):
+          for (final c in children) {
+            visit(c);
+          }
+        case PluginUiRow(:final children):
+          for (final c in children) {
+            visit(c);
+          }
+        case PluginUiGrid(:final children):
+          for (final c in children) {
+            visit(c);
+          }
+        case PluginUiCard(:final children):
+          for (final c in children) {
+            visit(c);
+          }
+        case PluginUiSettingsGroup(:final children):
+          for (final c in children) {
+            visit(c);
+          }
+        case PluginUiExpand(:final children):
+          for (final c in children) {
+            visit(c);
+          }
+        case PluginUiCond(:final then, :final otherwise):
+          for (final c in then) {
+            visit(c);
+          }
+          for (final c in otherwise) {
+            visit(c);
+          }
+        case PluginUiInput() ||
+            PluginUiSwitch() ||
+            PluginUiTabs() ||
+            PluginUiSelect() ||
+            PluginUiChipGroup() ||
+            PluginUiSearchBar() ||
+            PluginUiSort() ||
+            PluginUiDataTable() ||
+            PluginUiListTile() ||
+            PluginUiKvRow() ||
+            PluginUiStat() ||
+            PluginUiBadge() ||
+            PluginUiText() ||
+            PluginUiMarkdown() ||
+            PluginUiLogView() ||
+            PluginUiProgress() ||
+            PluginUiButton() ||
+            PluginUiTable() ||
+            PluginUiSectionHeader() ||
+            PluginUiBanner() ||
+            PluginUiItemList() ||
+            PluginUiSparkline() ||
+            PluginUiTimeSeriesChart() ||
+            PluginUiHeatGrid() ||
+            PluginUiDivider() ||
+            PluginUiHidden() ||
+            PluginUiEmpty():
+          break;
+      }
+    }
+
+    visit(spec.root);
+    for (final page in spec.pages.values) {
+      visit(page.body);
+    }
+    for (final sheet in spec.sheets.values) {
+      visit(sheet.body);
+    }
+    return imageSrcKeys;
+  }
+
   /// Mounts or hot-reloads [spec]. When [preserveState] is true (e.g. during
   /// Stateful Hot Reload), existing user values (search query, tab, fetched
-  /// rows) are preserved while enforcing [kPluginMaxStoreKeys].
+  /// rows) are preserved while enforcing [kPluginMaxStoreKeys], and unchanged
+  /// image `srcKey` defaults refresh to the updated spec's initial values.
   void mountSpec(PluginUiSpec spec, {bool preserveState = false}) {
     final prev = state.slots;
+    final prevSpec = state.spec;
     final next = <String, PluginKeySlot>{};
     if (preserveState) {
+      final imageSrcKeys = _collectImageSrcKeys(spec);
       // Prioritize keys declared in the new spec so stale keys from an older
       // spec are evicted first when the session hits kPluginMaxStoreKeys.
       for (final e in prev.entries) {
@@ -163,6 +244,17 @@ class PluginStoreNotifier extends Notifier<PluginStoreState> {
           if (next.length >= kPluginMaxStoreKeys) {
             _log.warning(
               'Dropping store key "${e.key}" in $sessionId: limit $kPluginMaxStoreKeys reached',
+            );
+            continue;
+          }
+          if (imageSrcKeys.contains(e.key) &&
+              prevSpec != null &&
+              prevSpec.initialState.containsKey(e.key) &&
+              e.value.value == prevSpec.initialState[e.key]) {
+            final nextVal = spec.initialState[e.key];
+            next[e.key] = PluginKeySlot(
+              nextVal,
+              nextVal == e.value.value ? e.value.rev : e.value.rev + 1,
             );
             continue;
           }

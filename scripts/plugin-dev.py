@@ -1209,8 +1209,12 @@ def _strict_filter_attrs(el: ET.Element) -> tuple[str | None, str | None, str | 
     return (in1, in2, result)
 
 
+def _svg_child_elements(el: ET.Element) -> list[ET.Element]:
+    return [c for c in el if isinstance(c.tag, str)]
+
+
 def _is_bounded_svg_filter(filter_el: ET.Element) -> bool:
-    children = list(filter_el)
+    children = _svg_child_elements(filter_el)
     if len(children) > _MAX_SVG_FILTER_PRIMITIVES:
         return False
     declared_results: set[str] = set()
@@ -1218,7 +1222,7 @@ def _is_bounded_svg_filter(filter_el: ET.Element) -> bool:
     for child in children:
         tag = _svg_local_name(child.tag)
         if tag in _FILTER_META_CHILDREN:
-            if len(child) > 0:
+            if _svg_child_elements(child):
                 return False
             continue
         if not tag.startswith("fe"):
@@ -1247,7 +1251,7 @@ def _is_bounded_svg_filter(filter_el: ET.Element) -> bool:
         return None
 
     for child, tag, (in1_ref, in2_ref, res) in parsed:
-        sub_elements = list(child)
+        sub_elements = _svg_child_elements(child)
         if tag == "femerge":
             if len(sub_elements) > _MAX_SVG_FILTER_LAYERS:
                 return False
@@ -1256,7 +1260,7 @@ def _is_bounded_svg_filter(filter_el: ET.Element) -> bool:
             else:
                 total = 0
                 for mnode in sub_elements:
-                    if _svg_local_name(mnode.tag) != "femergenode" or len(mnode) > 0:
+                    if _svg_local_name(mnode.tag) != "femergenode" or _svg_child_elements(mnode):
                         return False
                     m_attrs = _strict_filter_attrs(mnode)
                     if m_attrs is None:
@@ -1271,11 +1275,11 @@ def _is_bounded_svg_filter(filter_el: ET.Element) -> bool:
         else:
             if tag == "fecomponenttransfer":
                 for sub in sub_elements:
-                    if _svg_local_name(sub.tag) not in _COMPONENT_TRANSFER_CHILDREN or len(sub) > 0:
+                    if _svg_local_name(sub.tag) not in _COMPONENT_TRANSFER_CHILDREN or _svg_child_elements(sub):
                         return False
             elif tag in ("fediffuselighting", "fespecularlighting"):
                 for sub in sub_elements:
-                    if _svg_local_name(sub.tag) not in _LIGHTING_CHILDREN or len(sub) > 0:
+                    if _svg_local_name(sub.tag) not in _LIGHTING_CHILDREN or _svg_child_elements(sub):
                         return False
             elif sub_elements:
                 return False
@@ -1320,21 +1324,54 @@ def _validate_icon_bytes(plugin_id: str, norm_icon: str, ext: str, data: bytes) 
             raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains disallowed DTD/PI")
         if re.search(r"<\?(?!xml[\s?])", lower_raw):
             raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains disallowed processing instruction")
+        class _SvgTreeBuilder(ET.TreeBuilder):
+            def __init__(self) -> None:
+                super().__init__(insert_comments=True)
+                self._depth = 0
+                self.outside_comments = 0
+
+            def start(self, tag: str, attrs: dict[str, str]) -> ET.Element:
+                self._depth += 1
+                return super().start(tag, attrs)
+
+            def end(self, tag: str) -> ET.Element:
+                self._depth -= 1
+                return super().end(tag)
+
+            def comment(self, data: str) -> ET.Element:
+                if self._depth == 0:
+                    self.outside_comments += 1
+                return super().comment(data)
+
+        builder = _SvgTreeBuilder()
         try:
             # DTD, entities, and processing instructions are rejected above.
-            root = ET.fromstring(text)  # noqa: S314
+            root = ET.fromstring(text, parser=ET.XMLParser(target=builder))  # noqa: S314
         except ET.ParseError as e:
             raise RuntimeError(f"{plugin_id}: `{norm_icon}` invalid SVG XML: {e}") from e
-        if _svg_local_name(root.tag) != "svg":
+        if not isinstance(root.tag, str) or _svg_local_name(root.tag) != "svg":
             raise RuntimeError(f"{plugin_id}: `{norm_icon}` root element must be <svg>")
-        count = 0
+        # Start at 1 for the XML Document node plus any top-level comments outside <svg>
+        # so the count matches roxmltree/DOMParser/package:xml.
+        count = 1 + builder.outside_comments
+        if count > 4096:
+            raise RuntimeError(f"{plugin_id}: `{norm_icon}` exceeds max SVG node count")
         filter_count = 0
         stack: list[tuple[ET.Element, int, bool]] = [(root, 0, False)]
         while stack:
             el, filter_attr_depth, in_filter = stack.pop()
             count += 1
+            is_comment = el.tag is ET.Comment
+            if not is_comment and el.text:
+                count += 1
+            if el is not root and el.tail:
+                count += 1
             if count > 4096:
                 raise RuntimeError(f"{plugin_id}: `{norm_icon}` exceeds max SVG node count")
+            if is_comment:
+                continue
+            if not isinstance(el.tag, str):
+                raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains unsupported XML node")
             tag = _svg_local_name(el.tag)
             if tag not in _ALLOWED_SVG_TAGS:
                 raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains disallowed SVG element <{tag}>")
