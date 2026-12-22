@@ -38,6 +38,23 @@ import 'package:xterm_plus/ui.dart' hide TerminalThemes;
 bool isPreLaunchExecRefusal(Object error) =>
     error is SSHChannelOpenError || error is SSHChannelRequestError;
 
+final _ptyMultiOrControlRe = RegExp(r'[\x00-\x08\x0A-\x1F\x7F]');
+
+/// Whether typing [snippet] into a PTY submits a single non-macro command line
+/// whose OSC 133 start/finish marks unambiguously correspond to the whole step.
+///
+/// Snippets with control macros (`${enter}`, `${sleep}`, `${ctrl+...}`) or
+/// embedded newlines/control characters can queue multiple commands or feed
+/// stdin to an interactive program, so an early OSC 133 finish mark cannot
+/// prove the entire snippet succeeded.
+@visibleForTesting
+bool canObserveSinglePtyCommand(Snippet snippet, Spi spi) {
+  if (snippet.hasControlMacros) return false;
+  final expanded = snippet.fmtWithSpi(spi);
+  if (expanded.trim().isEmpty) return false;
+  return !_ptyMultiOrControlRe.hasMatch(expanded);
+}
+
 /// Bounded wait for a remote shell to emit an OSC 133 start/finish mark after
 /// input is written to a PTY.
 ///
@@ -57,8 +74,14 @@ final class Osc133StepWaitPolicy {
       hasShellIntegration ? knownStartGrace : probeStartGrace;
 }
 
-/// Observes OSC 133 shell-integration marks on [shellStatus] around an
-/// interactive PTY step [sendInput].
+/// Observes OSC 133 shell-integration marks on [shellStatus] around a PTY
+/// step [sendInput].
+///
+/// When [expectSingleCommand] is false (interactive macros or multi-line PTY
+/// input) or another command is already running in [shellStatus] when the step
+/// begins, returns [BatchStepOutcome.sentUnconfirmed] once [sendInput]
+/// completes so an earlier command's finish mark can never be mistaken for
+/// completion of the final command.
 @visibleForTesting
 Future<({BatchStepOutcome outcome, int? exitCode})> observeOsc133PtyStep({
   required ProgramStatusRecords shellStatus,
@@ -66,16 +89,9 @@ Future<({BatchStepOutcome outcome, int? exitCode})> observeOsc133PtyStep({
   required Future<void> shellDone,
   required Future<void> cancelled,
   required bool Function() isAlive,
+  bool expectSingleCommand = true,
   Osc133StepWaitPolicy policy = const Osc133StepWaitPolicy(),
 }) async {
-  var lastCommand = shellStatus.command;
-  var hasShellIntegration = lastCommand != null;
-  var inputDone = false;
-  var commandRunning = false;
-  var sawFinishedBeforeInputDone = false;
-  var sawFinishedAfterInputDone = false;
-  int? lastExitCode;
-
   var aborted = false;
   final abortCompleter = Completer<void>();
   void markAborted() {
@@ -90,6 +106,27 @@ Future<({BatchStepOutcome outcome, int? exitCode})> observeOsc133PtyStep({
     cancelled.then((_) => markAborted(), onError: (_, _) => markAborted()),
   );
 
+  bool stillAlive() => !aborted && isAlive();
+
+  var lastCommand = shellStatus.command;
+  final priorCommandRunning = lastCommand?.running ?? false;
+
+  // Multi-command / macro snippets or a shell already busy running a prior
+  // command cannot safely map the next OSC 133;D mark to completion of the
+  // final command written by [sendInput].
+  if (!expectSingleCommand || priorCommandRunning) {
+    await Future.any([sendInput(), abortCompleter.future]);
+    if (!stillAlive()) {
+      return (outcome: BatchStepOutcome.failed, exitCode: null);
+    }
+    return (outcome: BatchStepOutcome.sentUnconfirmed, exitCode: null);
+  }
+
+  var hasShellIntegration = lastCommand != null;
+  var commandRunning = false;
+  var sawFinished = false;
+  int? lastExitCode;
+
   Completer<void>? startWaiter;
   Completer<void>? finishWaiter;
 
@@ -101,7 +138,7 @@ Future<({BatchStepOutcome outcome, int? exitCode})> observeOsc133PtyStep({
     hasShellIntegration = true;
     if (cmd.running) {
       commandRunning = true;
-      sawFinishedAfterInputDone = false;
+      sawFinished = false;
       if (startWaiter != null && !startWaiter.isCompleted) {
         startWaiter.complete();
       }
@@ -109,32 +146,25 @@ Future<({BatchStepOutcome outcome, int? exitCode})> observeOsc133PtyStep({
       // Only accept 133;D after observing a 133;C start mark for this step so
       // stray initial-prompt or prior-step finish marks are never misattributed.
       commandRunning = false;
+      sawFinished = true;
       lastExitCode = cmd.exitCode;
-      if (inputDone) {
-        sawFinishedAfterInputDone = true;
-        if (finishWaiter != null && !finishWaiter.isCompleted) {
-          finishWaiter.complete();
-        }
-      } else {
-        sawFinishedBeforeInputDone = true;
+      if (finishWaiter != null && !finishWaiter.isCompleted) {
+        finishWaiter.complete();
       }
     }
   }
 
-  bool stillAlive() => !aborted && isAlive();
-
   shellStatus.addListener(onShellStatus);
   try {
     await Future.any([sendInput(), abortCompleter.future]);
-    inputDone = true;
     if (!stillAlive()) {
       return (outcome: BatchStepOutcome.failed, exitCode: null);
     }
 
-    // Remote shells emit OSC 133;C only after receiving the final Enter over
-    // the network. Wait up to the policy bound before assuming no new command
-    // started (this also catches the final sub-command after `${sleep}` macros).
-    if (!commandRunning && !sawFinishedAfterInputDone) {
+    // Remote shells emit OSC 133;C only after receiving Enter over the
+    // network. Wait up to the bounded grace window before assuming the shell
+    // has no OSC 133 integration.
+    if (!commandRunning && !sawFinished) {
       final waiter = startWaiter = Completer<void>();
       final graceTimedOut = Completer<void>();
       final startTimer = Timer(
@@ -172,7 +202,7 @@ Future<({BatchStepOutcome outcome, int? exitCode})> observeOsc133PtyStep({
       }
     }
 
-    if (sawFinishedAfterInputDone || sawFinishedBeforeInputDone) {
+    if (sawFinished) {
       final code = lastExitCode;
       if (code == null) {
         return (outcome: BatchStepOutcome.sentUnconfirmed, exitCode: null);
@@ -1243,6 +1273,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     };
     session.addOutputListener(onOutput);
     try {
+      final singleCommand = canObserveSinglePtyCommand(snippet, run.spi);
       return await observeOsc133PtyStep(
         shellStatus: session.status.shell,
         sendInput: () => snippet.runInTerm(
@@ -1257,6 +1288,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
             isActive() &&
             !cancelled.isCompleted &&
             identical(session.foreground, shell),
+        expectSingleCommand: singleCommand,
       );
     } finally {
       run.cancelActiveStep = null;

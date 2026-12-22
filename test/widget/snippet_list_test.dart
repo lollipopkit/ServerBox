@@ -434,29 +434,61 @@ void main() {
     expect(res.exitCode, isNull);
   });
 
-  test('observeOsc133PtyStep tracks final command after macro sleep and ignores stray 133;D', () async {
+  test('canObserveSinglePtyCommand only accepts single non-macro command lines', () {
+    final spi = seedSshServer(id: 'srv-1', name: 'web-1', host: '10.0.0.1');
+    expect(
+      canObserveSinglePtyCommand(
+        const Snippet(id: 's1', name: 'single', script: r'echo ${host} && uname'),
+        spi,
+      ),
+      isTrue,
+    );
+    expect(
+      canObserveSinglePtyCommand(
+        const Snippet(
+          id: 's2',
+          name: 'macro',
+          script: r'sleep 10${enter}${sleep 2}false',
+        ),
+        spi,
+      ),
+      isFalse,
+    );
+    expect(
+      canObserveSinglePtyCommand(
+        const Snippet(id: 's3', name: 'multiline', script: 'sleep 10\nfalse'),
+        spi,
+      ),
+      isFalse,
+    );
+    expect(
+      canObserveSinglePtyCommand(
+        const Snippet(id: 's4', name: 'blank', script: '   '),
+        spi,
+      ),
+      isFalse,
+    );
+  });
+
+  test('observeOsc133PtyStep keeps macro/multi-command and busy-shell steps sentUnconfirmed', () async {
     final status = ProgramStatusRecords();
     final shellDone = Completer<void>();
     final cancelled = Completer<void>();
 
-    // Simulate a macro snippet with an earlier sub-command finishing during
-    // sleep and a final sub-command failing after sendInput returns.
+    // Simulate `sleep 10${enter}${sleep 2}false`: an earlier command starts
+    // running during sendInput and finishes with exit 0 right after sendInput
+    // returns while the queued `false` has not finished yet. Because
+    // expectSingleCommand is false, the step must stay sentUnconfirmed rather
+    // than reporting ok from the earlier command's 133;D;0.
     final macroRes = await observeOsc133PtyStep(
       shellStatus: status,
+      expectSingleCommand: false,
       sendInput: () async {
-        // Stray initial-prompt 133;D before any 133;C must be ignored.
-        status.apply(const ShellMark(ShellMarkKind.commandFinished));
         status.apply(const ShellMark(ShellMarkKind.commandExecuted));
-        status.apply(
-          const ShellMark(ShellMarkKind.commandFinished, exitCode: 0),
-        );
         await Future<void>.delayed(const Duration(milliseconds: 10));
-        Timer(const Duration(milliseconds: 20), () {
-          status.apply(const ShellMark(ShellMarkKind.commandExecuted));
-        });
-        Timer(const Duration(milliseconds: 45), () {
+        Timer(const Duration(milliseconds: 15), () {
           status.apply(
-            const ShellMark(ShellMarkKind.commandFinished, exitCode: 7),
+            const ShellMark(ShellMarkKind.commandFinished, exitCode: 0),
           );
         });
       },
@@ -468,18 +500,22 @@ void main() {
         knownStartGrace: Duration(milliseconds: 300),
       ),
     );
-    expect(macroRes.outcome, BatchStepOutcome.failed);
-    expect(macroRes.exitCode, 7);
+    expect(macroRes.outcome, BatchStepOutcome.sentUnconfirmed);
+    expect(macroRes.exitCode, isNull);
+    await Future<void>.delayed(const Duration(milliseconds: 25));
 
-    // 133;D without an exit code maps to sentUnconfirmed rather than failed.
+    // Stray initial-prompt 133;D before 133;C is ignored on single-command
+    // steps, and 133;D without an exit code maps to sentUnconfirmed.
+    final cleanStatus = ProgramStatusRecords();
     final noCodeRes = await observeOsc133PtyStep(
-      shellStatus: status,
+      shellStatus: cleanStatus,
       sendInput: () async {
+        cleanStatus.apply(const ShellMark(ShellMarkKind.commandFinished));
         Timer(const Duration(milliseconds: 10), () {
-          status.apply(const ShellMark(ShellMarkKind.commandExecuted));
+          cleanStatus.apply(const ShellMark(ShellMarkKind.commandExecuted));
         });
         Timer(const Duration(milliseconds: 25), () {
-          status.apply(const ShellMark(ShellMarkKind.commandFinished));
+          cleanStatus.apply(const ShellMark(ShellMarkKind.commandFinished));
         });
       },
       shellDone: shellDone.future,
@@ -493,8 +529,9 @@ void main() {
     expect(noCodeRes.outcome, BatchStepOutcome.sentUnconfirmed);
     expect(noCodeRes.exitCode, isNull);
 
-    // Non-OSC-133 notifications (e.g. OSC 9;4 progress) while a prior command
-    // is still running must not misattribute the prior command's 133;D.
+    // If a prior command is already running when the step starts, even with
+    // non-OSC-133 notifications (OSC 9;4 progress) followed by the prior
+    // command's 133;D;0, the step must stay sentUnconfirmed.
     final busyStatus = ProgramStatusRecords()
       ..apply(const ShellMark(ShellMarkKind.commandExecuted));
     final busyRes = await observeOsc133PtyStep(
@@ -521,12 +558,13 @@ void main() {
     );
     expect(busyRes.outcome, BatchStepOutcome.sentUnconfirmed);
     expect(busyRes.exitCode, isNull);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
 
     // Shell exit aborts even if caller's isAlive has not updated yet.
     final doneAbort = Completer<void>();
     Timer(const Duration(milliseconds: 15), doneAbort.complete);
     final abortedRes = await observeOsc133PtyStep(
-      shellStatus: status,
+      shellStatus: cleanStatus,
       sendInput: () async {},
       shellDone: doneAbort.future,
       cancelled: cancelled.future,
