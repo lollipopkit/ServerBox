@@ -194,6 +194,7 @@ abstract interface class PluginFfiAdapter {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -204,6 +205,7 @@ abstract interface class PluginFfiAdapter {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
   });
   Future<ffi.PluginInfo> reload(String id, String locale);
   Future<ffi.PluginInfo> approvePermissions(
@@ -211,6 +213,7 @@ abstract interface class PluginFfiAdapter {
     String locale, {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
+    List<String>? expectedHttpAllow,
   });
   Future<void> setEnabled(String id, bool enabled);
   Future<void> remove(String id);
@@ -294,6 +297,7 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -303,6 +307,7 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     approvePermissions: approvePermissions,
     reviewedPermissions: reviewedPermissions,
     reviewedExecAllow: reviewedExecAllow,
+    reviewedHttpAllow: reviewedHttpAllow,
     preApprovedPermissions: preApprovedPermissions,
     initialEnabled: initialEnabled,
     expectedState: expectedState,
@@ -315,12 +320,14 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
   }) => ffi.pluginMountDevDir(
     dir: dir,
     locale: locale,
     approvePermissions: approvePermissions,
     reviewedPermissions: reviewedPermissions,
     reviewedExecAllow: reviewedExecAllow,
+    reviewedHttpAllow: reviewedHttpAllow,
   );
 
   @override
@@ -333,11 +340,13 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     String locale, {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
+    List<String>? expectedHttpAllow,
   }) => ffi.pluginApprovePermissions(
     id: id,
     locale: locale,
     expectedPermissions: expectedPermissions,
     expectedExecAllow: expectedExecAllow,
+    expectedHttpAllow: expectedHttpAllow,
   );
 
   @override
@@ -862,6 +871,7 @@ final class PluginService {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -872,6 +882,7 @@ final class PluginService {
       approvePermissions: approvePermissions,
       reviewedPermissions: reviewedPermissions,
       reviewedExecAllow: reviewedExecAllow,
+      reviewedHttpAllow: reviewedHttpAllow,
       preApprovedPermissions: preApprovedPermissions,
       initialEnabled: initialEnabled,
       expectedState: expectedState,
@@ -1066,12 +1077,14 @@ final class PluginService {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
   }) => _ffi.mountDevDir(
     dir,
     locale,
     approvePermissions: approvePermissions,
     reviewedPermissions: reviewedPermissions,
     reviewedExecAllow: reviewedExecAllow,
+    reviewedHttpAllow: reviewedHttpAllow,
   );
 
   Future<ffi.PluginInfo> reload(String id, {String locale = 'en'}) =>
@@ -1082,11 +1095,13 @@ final class PluginService {
     String locale = 'en',
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
+    List<String>? expectedHttpAllow,
   }) => _ffi.approvePermissions(
     id,
     locale,
     expectedPermissions: expectedPermissions,
     expectedExecAllow: expectedExecAllow,
+    expectedHttpAllow: expectedHttpAllow,
   );
 
   Future<void> setEnabled(
@@ -1944,7 +1959,8 @@ final class PluginService {
     ffi.PluginHostCall_ExecArgv() => 'argv',
     ffi.PluginHostCall_ExecRoot() || ffi.PluginHostCall_ExecRootStdin() => 'root',
     ffi.PluginHostCall_JobRun() || ffi.PluginHostCall_JobRunRoot() => 'job',
-    ffi.PluginHostCall_HttpFetch() => 'http',
+    ffi.PluginHostCall_HttpFetch() ||
+    ffi.PluginHostCall_CheckServerScope() => 'http',
     ffi.PluginHostCall_ScheduleList() ||
     ffi.PluginHostCall_ScheduleSet() ||
     ffi.PluginHostCall_ScheduleRunNow() => 'schedule',
@@ -2191,6 +2207,11 @@ final class PluginService {
           timeoutSecs,
           cancel: cancel,
         );
+
+      case ffi.PluginHostCall_CheckServerScope():
+        // The live `isServerAllowed(pluginId, serverId)` check at the top of
+        // `handleHostCall` already rejected revoked server scopes.
+        return const ffi.PluginHostReply.unit();
 
       case ffi.PluginHostCall_ScheduleList():
         return _handleSchedule(

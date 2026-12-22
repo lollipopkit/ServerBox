@@ -700,7 +700,7 @@ impl wit::sbm::app::http::Host for StoreState {
         );
         policy
             .check_request(&request.method, &request.url, &request.headers)
-            .map_err(AppError::PermissionDenied)?;
+            .map_err(AppError::from)?;
         self.host.http_fetch(request).await
     }
 }
@@ -795,7 +795,7 @@ impl wit::sbm::monitor::http::Host for StoreState {
         );
         policy
             .check_request(&request.method, &request.url, &request.headers)
-            .map_err(AppError::PermissionDenied)?;
+            .map_err(AppError::from)?;
         let (status, lines) = self.host.http_fetch_lines(request).await?;
         let res = self
             .table
@@ -811,7 +811,7 @@ impl wit::sbm::monitor::http::Host for StoreState {
             self.host.http_allow(),
             self.host.allow_implicit_loopback(),
         );
-        policy.check_url(&url).map_err(AppError::PermissionDenied)?;
+        policy.check_url(&url).map_err(AppError::from)?;
         self.host.http_download(url, sha256, name).await
     }
 }

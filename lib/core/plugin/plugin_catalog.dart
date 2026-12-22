@@ -688,6 +688,20 @@ final class PluginCatalog {
     if (!existingExecAllow.containsAll(preview.execAllow)) {
       return false;
     }
+    final existingHttpAllow = {
+      for (final e in installed.httpAllow) e.trim().toLowerCase(),
+    };
+    final nextHttpAllow = {
+      for (final e in preview.httpAllow) e.trim().toLowerCase(),
+    };
+    // Empty `httpAllow` means unrestricted public hosts; widening from an
+    // explicit allowlist to empty (or adding any new entry) requires re-review.
+    if (nextHttpAllow.isEmpty && existingHttpAllow.isNotEmpty) {
+      return false;
+    }
+    if (!existingHttpAllow.containsAll(nextHttpAllow)) {
+      return false;
+    }
     return true;
   }
 }

@@ -1286,7 +1286,7 @@ async fn download(
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        policy.check_url(url.as_str()).map_err(AppError::PermissionDenied)?;
+        policy.check_url(url.as_str()).map_err(AppError::from)?;
         let was_https = url.scheme() == "https";
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -1348,7 +1348,7 @@ async fn send(
     let policy = sbm_app_runtime::net::HttpPolicy::new(http_allow, allow_loopback_implicit);
     let url = policy
         .check_request(&r.method, &r.url, &r.headers)
-        .map_err(AppError::PermissionDenied)?;
+        .map_err(AppError::from)?;
     let method = reqwest::Method::from_bytes(r.method.trim().to_ascii_uppercase().as_bytes())
         .map_err(|_| AppError::InvalidArgument("method".into()))?;
     let port = url.port_or_known_default().unwrap_or(0);
@@ -1785,7 +1785,7 @@ impl AppHost for Ctx {
             &self.grant.http_allow,
             self.allow_implicit_loopback(),
         );
-        let parsed_url = policy.check_url(&url).map_err(AppError::PermissionDenied)?;
+        let parsed_url = policy.check_url(&url).map_err(AppError::from)?;
         let mut response = download(
             parsed_url,
             Duration::from_secs(600),

@@ -1728,36 +1728,36 @@ mod guest {
                         }
                         account_changed = true;
                     }
-                    if let Some(mut stdin_payload) = pw_stdin.take() {
-                        if let Err(err) = run_root_script_stdin("chpasswd", &mut stdin_payload) {
-                            if account_changed && !is_edit {
-                                // Account was already created; do not let Monitor replay
-                                // `save_user` (which would re-run `useradd`). Refresh and
-                                // close the create sheet so the user can set the password
-                                // from the account detail view.
-                                let detail = error_detail(err);
-                                let warn_msg = match lang {
-                                    Lang::Zh => format!("已创建账号 '{}'，但设置密码失败: {detail}", draft.name),
-                                    Lang::ZhTw => format!("已建立帳號 '{}'，但設定密碼失敗: {detail}", draft.name),
-                                    _ => format!("Created account '{}', but setting password failed: {detail}", draft.name),
-                                };
-                                let mut out = load_snapshot(lang).unwrap_or_else(|_| UiActionResult::new());
-                                out = out
-                                    .set("draftUserPassword", "")
-                                    .close_sheet()
-                                    .toast(UiTone::Warning, warn_msg);
-                                return out.to_json().map_err(|e| Error::Internal(e.to_string()));
-                            }
-                            if is_monitor_sudo_error(&err) {
-                                return Err(err);
-                            }
+                    if let Some(mut stdin_payload) = pw_stdin.take()
+                        && let Err(err) = run_root_script_stdin("chpasswd", &mut stdin_payload)
+                    {
+                        if account_changed && !is_edit {
+                            // Account was already created; do not let Monitor replay
+                            // `save_user` (which would re-run `useradd`). Refresh and
+                            // close the create sheet so the user can set the password
+                            // from the account detail view.
                             let detail = error_detail(err);
-                            return UiActionResult::new()
+                            let warn_msg = match lang {
+                                Lang::Zh => format!("已创建账号 '{}'，但设置密码失败: {detail}", draft.name),
+                                Lang::ZhTw => format!("已建立帳號 '{}'，但設定密碼失敗: {detail}", draft.name),
+                                _ => format!("Created account '{}', but setting password failed: {detail}", draft.name),
+                            };
+                            let mut out = load_snapshot(lang).unwrap_or_else(|_| UiActionResult::new());
+                            out = out
                                 .set("draftUserPassword", "")
-                                .toast(UiTone::Danger, detail)
-                                .to_json()
-                                .map_err(|e| Error::Internal(e.to_string()));
+                                .close_sheet()
+                                .toast(UiTone::Warning, warn_msg);
+                            return out.to_json().map_err(|e| Error::Internal(e.to_string()));
                         }
+                        if is_monitor_sudo_error(&err) {
+                            return Err(err);
+                        }
+                        let detail = error_detail(err);
+                        return UiActionResult::new()
+                            .set("draftUserPassword", "")
+                            .toast(UiTone::Danger, detail)
+                            .to_json()
+                            .map_err(|e| Error::Internal(e.to_string()));
                     }
                     let msg = if is_edit {
                         match lang {

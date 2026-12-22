@@ -262,6 +262,7 @@ void main() {
         iconMime: 'image/svg+xml',
         permissions: const [],
         execAllow: const [],
+        httpAllow: const [],
         os: const [],
         hasWebUi: false,
       );
@@ -286,6 +287,7 @@ void main() {
         iconMime: 'image/svg+xml',
         permissions: const [],
         execAllow: const [],
+        httpAllow: const [],
         os: const [],
         hasWebUi: false,
       );

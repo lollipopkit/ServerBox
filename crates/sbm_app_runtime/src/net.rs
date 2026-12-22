@@ -332,6 +332,34 @@ pub fn validate_http_allow(allow: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Failure returned by [`HttpPolicy::check_request`] / [`HttpPolicy::check_url`],
+/// distinguishing malformed input (`InvalidArgument`) from SSRF or `httpAllow`
+/// policy rejections (`PermissionDenied`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HttpPolicyError {
+    InvalidArgument(String),
+    PermissionDenied(String),
+}
+
+impl std::fmt::Display for HttpPolicyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidArgument(msg) | Self::PermissionDenied(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl std::error::Error for HttpPolicyError {}
+
+impl From<HttpPolicyError> for crate::runtime::AppError {
+    fn from(err: HttpPolicyError) -> Self {
+        match err {
+            HttpPolicyError::InvalidArgument(msg) => Self::InvalidArgument(msg),
+            HttpPolicyError::PermissionDenied(msg) => Self::PermissionDenied(msg),
+        }
+    }
+}
+
 /// Outbound HTTP policy enforced on every plugin request and redirect hop.
 #[derive(Debug, Clone)]
 pub struct HttpPolicy {
@@ -356,46 +384,57 @@ impl HttpPolicy {
         method: &str,
         raw_url: &str,
         headers: &[(String, String)],
-    ) -> Result<Url, String> {
-        validate_http_method(method)?;
-        validate_request_headers(headers)?;
+    ) -> Result<Url, HttpPolicyError> {
+        validate_http_method(method).map_err(HttpPolicyError::InvalidArgument)?;
+        validate_request_headers(headers).map_err(HttpPolicyError::InvalidArgument)?;
         self.check_url(raw_url)
     }
 
     /// Validates URL syntax, scheme, absence of `userinfo`, and pre-DNS host rules.
-    pub fn check_url(&self, raw_url: &str) -> Result<Url, String> {
-        let url = Url::parse(raw_url).map_err(|_| "invalid HTTP(S) URL".to_string())?;
+    pub fn check_url(&self, raw_url: &str) -> Result<Url, HttpPolicyError> {
+        let url = Url::parse(raw_url)
+            .map_err(|_| HttpPolicyError::InvalidArgument("invalid HTTP(S) URL".to_string()))?;
         if !matches!(url.scheme(), "http" | "https") {
-            return Err("only http and https URLs are allowed".into());
+            return Err(HttpPolicyError::InvalidArgument(
+                "only http and https URLs are allowed".into(),
+            ));
         }
         if !url.username().is_empty() || url.password().is_some() {
-            return Err("URLs with embedded credentials are forbidden".into());
+            return Err(HttpPolicyError::InvalidArgument(
+                "URLs with embedded credentials are forbidden".into(),
+            ));
         }
         let Some(host) = url.host() else {
-            return Err("URL is missing a host".into());
+            return Err(HttpPolicyError::InvalidArgument("URL is missing a host".into()));
         };
-        let Some(port) = url.port_or_known_default() else {
-            return Err("URL is missing a port".into());
+        let Some(port) = url.port_or_known_default().filter(|&p| p > 0) else {
+            return Err(HttpPolicyError::InvalidArgument("URL is missing a valid port".into()));
         };
         match host {
             Host::Ipv4(v4) => {
                 let ip = IpAddr::V4(v4);
-                self.check_resolved_ip(&v4.to_string(), port, ip)?;
+                self.check_resolved_ip(&v4.to_string(), port, ip)
+                    .map_err(HttpPolicyError::PermissionDenied)?;
             }
             Host::Ipv6(v6) => {
                 let ip = IpAddr::V6(v6);
-                self.check_resolved_ip(&v6.to_string(), port, ip)?;
+                self.check_resolved_ip(&v6.to_string(), port, ip)
+                    .map_err(HttpPolicyError::PermissionDenied)?;
             }
             Host::Domain(domain) => {
                 let norm = domain.trim_end_matches('.').to_ascii_lowercase();
                 if norm.is_empty() {
-                    return Err("URL is missing a host".into());
+                    return Err(HttpPolicyError::InvalidArgument("URL is missing a host".into()));
                 }
                 if is_localhost_name(&norm) && !self.allows_loopback_target(&norm, port) {
-                    return Err(format!("loopback host `{norm}` is blocked by SSRF policy"));
+                    return Err(HttpPolicyError::PermissionDenied(format!(
+                        "loopback host `{norm}` is blocked by SSRF policy"
+                    )));
                 }
                 if !self.rules.is_empty() && !self.domain_could_match_rules(&norm, port) {
-                    return Err(format!("host `{norm}` is not in manifest httpAllow"));
+                    return Err(HttpPolicyError::PermissionDenied(format!(
+                        "host `{norm}` is not in manifest httpAllow"
+                    )));
                 }
             }
         }
@@ -411,8 +450,9 @@ impl HttpPolicy {
             AllowRule::Host { host: h, port: p } => h == host && p.is_none_or(|rp| rp == port),
             AllowRule::Ip { ip, port: p } => {
                 is_loopback_ip(*ip)
-                    && host.parse::<IpAddr>().ok().map(canonical_ip) == Some(*ip)
                     && p.is_none_or(|rp| rp == port)
+                    && (is_localhost_name(host)
+                        || host.parse::<IpAddr>().ok().map(canonical_ip) == Some(*ip))
             }
             _ => false,
         })
@@ -428,7 +468,7 @@ impl HttpPolicy {
                     && norm_domain.as_bytes()[norm_domain.len() - suffix.len() - 1] == b'.'
                     && p.is_none_or(|rp| rp == port)
             }
-            AllowRule::Ip { .. } => false,
+            AllowRule::Ip { port: p, .. } => p.is_none_or(|rp| rp == port),
         })
     }
 
@@ -566,9 +606,22 @@ mod tests {
     fn default_policy_blocks_loopback_private_cgnat_imds_and_mapped_v6() {
         let policy = HttpPolicy::new(&[], false);
         assert!(policy.check_url("https://example.com/api").is_ok());
-        assert!(policy.check_url("https://user:pass@example.com/").is_err());
-        assert!(policy.check_url("file:///etc/passwd").is_err());
-        assert!(policy.check_url("http://localhost:8080/").is_err());
+        assert!(matches!(
+            policy.check_url("https://user:pass@example.com/"),
+            Err(HttpPolicyError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            policy.check_url("file:///etc/passwd"),
+            Err(HttpPolicyError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            policy.check_url("http://127.0.0.1:0/"),
+            Err(HttpPolicyError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            policy.check_url("http://localhost:8080/"),
+            Err(HttpPolicyError::PermissionDenied(_))
+        ));
         assert!(policy.check_url("http://foo.localhost/").is_err());
         assert!(policy.check_url("http://127.0.0.1:11434/").is_err());
         assert!(policy.check_url("http://[::1]:11434/").is_err());
@@ -642,6 +695,23 @@ mod tests {
         let localhost_policy = HttpPolicy::new(&["localhost:11434".into()], false);
         assert!(localhost_policy.check_resolved_ip("localhost", 11434, "127.0.0.1".parse().unwrap()).is_ok());
         assert!(localhost_policy.check_resolved_ip("localhost", 8080, "127.0.0.1".parse().unwrap()).is_err());
+
+        // Literal IP rules allow hostnames through pre-DNS check when port matches,
+        // and enforce the exact resolved IP after DNS lookup.
+        let ip_only = HttpPolicy::new(&["10.0.0.5:8080".into(), "127.0.0.1:11434".into()], false);
+        assert!(ip_only.check_url("http://nas.internal:8080/").is_ok());
+        assert!(ip_only.check_url("http://nas.internal:9090/").is_err());
+        assert!(ip_only.check_resolved_ip("nas.internal", 8080, "10.0.0.5".parse().unwrap()).is_ok());
+        assert!(ip_only.check_resolved_ip("nas.internal", 8080, "10.0.0.6".parse().unwrap()).is_err());
+        assert!(ip_only.check_resolved_ip("nas.internal", 8080, "1.1.1.1".parse().unwrap()).is_err());
+        assert!(ip_only.check_url("http://localhost:11434/api/tags").is_ok());
+        assert!(ip_only.check_url("http://localhost:8080/").is_err());
+        assert!(matches!(
+            ip_only.check_url("http://127.0.0.1:0/"),
+            Err(HttpPolicyError::InvalidArgument(_))
+        ));
+        assert!(ip_only.check_resolved_ip("localhost", 11434, "127.0.0.1".parse().unwrap()).is_ok());
+        assert!(ip_only.check_resolved_ip("localhost", 11434, "::1".parse().unwrap()).is_err());
     }
 
     #[test]

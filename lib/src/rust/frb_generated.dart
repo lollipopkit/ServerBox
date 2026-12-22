@@ -1323,6 +1323,7 @@ abstract class RustLibApi extends BaseApi {
     required String locale,
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
+    List<String>? expectedHttpAllow,
   });
 
   PluginCancelToken crateApiPluginPluginCancelToken();
@@ -1369,6 +1370,7 @@ abstract class RustLibApi extends BaseApi {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     PluginExpectedInstall? expectedState,
@@ -1418,6 +1420,7 @@ abstract class RustLibApi extends BaseApi {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
   });
 
   Future<PluginProbeBatch?> crateApiPluginPluginPlanSshProbes({
@@ -11777,6 +11780,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String locale,
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
+    List<String>? expectedHttpAllow,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -11786,6 +11790,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(locale, serializer);
           sse_encode_opt_list_String(expectedPermissions, serializer);
           sse_encode_opt_list_String(expectedExecAllow, serializer);
+          sse_encode_opt_list_String(expectedHttpAllow, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -11798,7 +11803,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_plugin_bridge_error,
         ),
         constMeta: kCrateApiPluginPluginApprovePermissionsConstMeta,
-        argValues: [id, locale, expectedPermissions, expectedExecAllow],
+        argValues: [
+          id,
+          locale,
+          expectedPermissions,
+          expectedExecAllow,
+          expectedHttpAllow,
+        ],
         apiImpl: this,
       ),
     );
@@ -11807,7 +11818,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiPluginPluginApprovePermissionsConstMeta =>
       const TaskConstMeta(
         debugName: "plugin_approve_permissions",
-        argNames: ["id", "locale", "expectedPermissions", "expectedExecAllow"],
+        argNames: [
+          "id",
+          "locale",
+          "expectedPermissions",
+          "expectedExecAllow",
+          "expectedHttpAllow",
+        ],
       );
 
   @override
@@ -12135,6 +12152,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     PluginExpectedInstall? expectedState,
@@ -12148,6 +12166,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_bool(approvePermissions, serializer);
           sse_encode_opt_list_String(reviewedPermissions, serializer);
           sse_encode_opt_list_String(reviewedExecAllow, serializer);
+          sse_encode_opt_list_String(reviewedHttpAllow, serializer);
           sse_encode_opt_list_String(preApprovedPermissions, serializer);
           sse_encode_opt_box_autoadd_bool(initialEnabled, serializer);
           sse_encode_opt_box_autoadd_plugin_expected_install(
@@ -12172,6 +12191,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           approvePermissions,
           reviewedPermissions,
           reviewedExecAllow,
+          reviewedHttpAllow,
           preApprovedPermissions,
           initialEnabled,
           expectedState,
@@ -12190,6 +12210,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "approvePermissions",
           "reviewedPermissions",
           "reviewedExecAllow",
+          "reviewedHttpAllow",
           "preApprovedPermissions",
           "initialEnabled",
           "expectedState",
@@ -12509,6 +12530,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -12519,6 +12541,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_bool(approvePermissions, serializer);
           sse_encode_opt_list_String(reviewedPermissions, serializer);
           sse_encode_opt_list_String(reviewedExecAllow, serializer);
+          sse_encode_opt_list_String(reviewedHttpAllow, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -12537,6 +12560,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           approvePermissions,
           reviewedPermissions,
           reviewedExecAllow,
+          reviewedHttpAllow,
         ],
         apiImpl: this,
       ),
@@ -12552,6 +12576,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "approvePermissions",
           "reviewedPermissions",
           "reviewedExecAllow",
+          "reviewedHttpAllow",
         ],
       );
 
@@ -22312,13 +22337,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           timeoutSecs: dco_decode_u_32(raw[5]),
         );
       case 15:
-        return PluginHostCall_ScheduleList();
+        return PluginHostCall_CheckServerScope();
       case 16:
+        return PluginHostCall_ScheduleList();
+      case 17:
         return PluginHostCall_ScheduleSet(
           taskId: dco_decode_String(raw[1]),
           cadence: dco_decode_opt_box_autoadd_plugin_schedule_cadence(raw[2]),
         );
-      case 17:
+      case 18:
         return PluginHostCall_ScheduleRunNow(taskId: dco_decode_String(raw[1]));
       default:
         throw Exception("unreachable");
@@ -22396,8 +22423,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PluginInfo dco_decode_plugin_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 26)
-      throw Exception('unexpected arr length: expect 26 but see ${arr.length}');
+    if (arr.length != 27)
+      throw Exception('unexpected arr length: expect 27 but see ${arr.length}');
     return PluginInfo(
       id: dco_decode_String(arr[0]),
       version: dco_decode_String(arr[1]),
@@ -22408,23 +22435,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       icon: dco_decode_opt_String(arr[6]),
       permissions: dco_decode_list_String(arr[7]),
       execAllow: dco_decode_list_String(arr[8]),
-      os: dco_decode_list_String(arr[9]),
-      cardSlot: dco_decode_opt_String(arr[10]),
-      approvedPermissions: dco_decode_list_String(arr[11]),
-      pendingPermissions: dco_decode_list_String(arr[12]),
-      signer: dco_decode_opt_String(arr[13]),
-      wasmDigest: dco_decode_String(arr[14]),
-      generation: dco_decode_u_64(arr[15]),
-      enabled: dco_decode_bool(arr[16]),
-      isDev: dco_decode_bool(arr[17]),
-      hasNativeUi: dco_decode_bool(arr[18]),
-      hasServerCard: dco_decode_bool(arr[19]),
-      hasProbes: dco_decode_bool(arr[20]),
-      hasHooks: dco_decode_bool(arr[21]),
-      subscribedHooks: dco_decode_list_plugin_hook_kind(arr[22]),
-      hasWebUi: dco_decode_bool(arr[23]),
-      methods: dco_decode_list_plugin_method_info(arr[24]),
-      sourcePath: dco_decode_String(arr[25]),
+      httpAllow: dco_decode_list_String(arr[9]),
+      os: dco_decode_list_String(arr[10]),
+      cardSlot: dco_decode_opt_String(arr[11]),
+      approvedPermissions: dco_decode_list_String(arr[12]),
+      pendingPermissions: dco_decode_list_String(arr[13]),
+      signer: dco_decode_opt_String(arr[14]),
+      wasmDigest: dco_decode_String(arr[15]),
+      generation: dco_decode_u_64(arr[16]),
+      enabled: dco_decode_bool(arr[17]),
+      isDev: dco_decode_bool(arr[18]),
+      hasNativeUi: dco_decode_bool(arr[19]),
+      hasServerCard: dco_decode_bool(arr[20]),
+      hasProbes: dco_decode_bool(arr[21]),
+      hasHooks: dco_decode_bool(arr[22]),
+      subscribedHooks: dco_decode_list_plugin_hook_kind(arr[23]),
+      hasWebUi: dco_decode_bool(arr[24]),
+      methods: dco_decode_list_plugin_method_info(arr[25]),
+      sourcePath: dco_decode_String(arr[26]),
     );
   }
 
@@ -22502,8 +22530,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PluginPreview dco_decode_plugin_preview(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 15)
-      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return PluginPreview(
       id: dco_decode_String(arr[0]),
       version: dco_decode_String(arr[1]),
@@ -22516,10 +22544,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       iconMime: dco_decode_opt_String(arr[8]),
       permissions: dco_decode_list_String(arr[9]),
       execAllow: dco_decode_list_String(arr[10]),
-      os: dco_decode_list_String(arr[11]),
-      cardSlot: dco_decode_opt_String(arr[12]),
-      signer: dco_decode_opt_String(arr[13]),
-      hasWebUi: dco_decode_bool(arr[14]),
+      httpAllow: dco_decode_list_String(arr[11]),
+      os: dco_decode_list_String(arr[12]),
+      cardSlot: dco_decode_opt_String(arr[13]),
+      signer: dco_decode_opt_String(arr[14]),
+      hasWebUi: dco_decode_bool(arr[15]),
     );
   }
 
@@ -30774,8 +30803,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           timeoutSecs: var_timeoutSecs,
         );
       case 15:
-        return PluginHostCall_ScheduleList();
+        return PluginHostCall_CheckServerScope();
       case 16:
+        return PluginHostCall_ScheduleList();
+      case 17:
         var var_taskId = sse_decode_String(deserializer);
         var var_cadence = sse_decode_opt_box_autoadd_plugin_schedule_cadence(
           deserializer,
@@ -30784,7 +30815,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           taskId: var_taskId,
           cadence: var_cadence,
         );
-      case 17:
+      case 18:
         var var_taskId = sse_decode_String(deserializer);
         return PluginHostCall_ScheduleRunNow(taskId: var_taskId);
       default:
@@ -30877,6 +30908,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_icon = sse_decode_opt_String(deserializer);
     var var_permissions = sse_decode_list_String(deserializer);
     var var_execAllow = sse_decode_list_String(deserializer);
+    var var_httpAllow = sse_decode_list_String(deserializer);
     var var_os = sse_decode_list_String(deserializer);
     var var_cardSlot = sse_decode_opt_String(deserializer);
     var var_approvedPermissions = sse_decode_list_String(deserializer);
@@ -30904,6 +30936,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       icon: var_icon,
       permissions: var_permissions,
       execAllow: var_execAllow,
+      httpAllow: var_httpAllow,
       os: var_os,
       cardSlot: var_cardSlot,
       approvedPermissions: var_approvedPermissions,
@@ -31024,6 +31057,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_iconMime = sse_decode_opt_String(deserializer);
     var var_permissions = sse_decode_list_String(deserializer);
     var var_execAllow = sse_decode_list_String(deserializer);
+    var var_httpAllow = sse_decode_list_String(deserializer);
     var var_os = sse_decode_list_String(deserializer);
     var var_cardSlot = sse_decode_opt_String(deserializer);
     var var_signer = sse_decode_opt_String(deserializer);
@@ -31040,6 +31074,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       iconMime: var_iconMime,
       permissions: var_permissions,
       execAllow: var_execAllow,
+      httpAllow: var_httpAllow,
       os: var_os,
       cardSlot: var_cardSlot,
       signer: var_signer,
@@ -39288,17 +39323,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_list_record_string_string(headers, serializer);
         sse_encode_opt_list_prim_u_8_strict(body, serializer);
         sse_encode_u_32(timeoutSecs, serializer);
-      case PluginHostCall_ScheduleList():
+      case PluginHostCall_CheckServerScope():
         sse_encode_i_32(15, serializer);
+      case PluginHostCall_ScheduleList():
+        sse_encode_i_32(16, serializer);
       case PluginHostCall_ScheduleSet(
         taskId: final taskId,
         cadence: final cadence,
       ):
-        sse_encode_i_32(16, serializer);
+        sse_encode_i_32(17, serializer);
         sse_encode_String(taskId, serializer);
         sse_encode_opt_box_autoadd_plugin_schedule_cadence(cadence, serializer);
       case PluginHostCall_ScheduleRunNow(taskId: final taskId):
-        sse_encode_i_32(17, serializer);
+        sse_encode_i_32(18, serializer);
         sse_encode_String(taskId, serializer);
     }
   }
@@ -39387,6 +39424,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.icon, serializer);
     sse_encode_list_String(self.permissions, serializer);
     sse_encode_list_String(self.execAllow, serializer);
+    sse_encode_list_String(self.httpAllow, serializer);
     sse_encode_list_String(self.os, serializer);
     sse_encode_opt_String(self.cardSlot, serializer);
     sse_encode_list_String(self.approvedPermissions, serializer);
@@ -39493,6 +39531,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.iconMime, serializer);
     sse_encode_list_String(self.permissions, serializer);
     sse_encode_list_String(self.execAllow, serializer);
+    sse_encode_list_String(self.httpAllow, serializer);
     sse_encode_list_String(self.os, serializer);
     sse_encode_opt_String(self.cardSlot, serializer);
     sse_encode_opt_String(self.signer, serializer);

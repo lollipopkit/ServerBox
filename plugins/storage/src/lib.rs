@@ -4225,11 +4225,14 @@ mod wasm_entry {
                     _ => format!("Command exited with code {}", out.code),
                 }
             };
-            return Ok(patch_from(json!({
-                "secretPass": "",
-                "secretPassConfirm": "",
-            }))
-            .toast(UiTone::Danger, truncate_utf8(&msg, 512)));
+            // Multi-step mutations (e.g. `DeleteRaid` stopping the array before
+            // a member superblock wipe fails) may have already changed device
+            // state; reload the view while preserving the error toast even if
+            // the refresh fails.
+            let mut res = load_full_ui(lang).unwrap_or_else(|_| UiActionResult::new());
+            res.patch.insert("secretPass".into(), json!(""));
+            res.patch.insert("secretPassConfirm".into(), json!(""));
+            return Ok(res.toast(UiTone::Danger, truncate_utf8(&msg, 512)));
         }
 
         let mut res = load_full_ui(lang)?;

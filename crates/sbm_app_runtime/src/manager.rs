@@ -228,6 +228,8 @@ pub struct PackagePreview {
     pub permissions: Vec<String>,
     /// Allowlisted executables declared for `exec-argv` (`manifest.execAllow`).
     pub exec_allow: Vec<String>,
+    /// Allowlisted HTTP targets declared for `network` (`manifest.httpAllow`).
+    pub http_allow: Vec<String>,
     /// Target OS families declared by the manifest (empty = all OSes).
     pub os: Vec<String>,
     pub card_slot: Option<String>,
@@ -250,6 +252,8 @@ pub struct PluginSnapshot {
     pub permissions: Vec<String>,
     /// Allowlisted executables declared for `exec-argv` (`manifest.execAllow`).
     pub exec_allow: Vec<String>,
+    /// Allowlisted HTTP targets declared for `network` (`manifest.httpAllow`).
+    pub http_allow: Vec<String>,
     /// Target OS families declared by the manifest (empty = all OSes).
     pub os: Vec<String>,
     /// Optional host card slot declared by the manifest (`compute`, `storage`,
@@ -554,6 +558,7 @@ impl LivePlugin {
             icon: self.manifest.icon.clone(),
             permissions: self.manifest.permissions.clone(),
             exec_allow: self.manifest.exec_allow.clone(),
+            http_allow: self.manifest.http_allow.clone(),
             os: self.manifest.os.clone(),
             card_slot: self.manifest.card_slot.clone(),
             approved_permissions: self.effective_permissions(),
@@ -1189,6 +1194,7 @@ impl PluginManager {
             None,
             None,
             None,
+            None,
         )
     }
 
@@ -1205,6 +1211,7 @@ impl PluginManager {
         approve_permissions: bool,
         reviewed_permissions: Option<&[String]>,
         reviewed_exec_allow: Option<&[String]>,
+        reviewed_http_allow: Option<&[String]>,
         pre_approved_permissions: Option<&[String]>,
         initial_enabled: Option<bool>,
         expected_state: Option<&ExpectedInstallState>,
@@ -1218,6 +1225,11 @@ impl PluginManager {
             }
             if let Some(reviewed_allow) = reviewed_exec_allow
                 && !permission_sets_equal(&pkg.manifest.exec_allow, reviewed_allow)
+            {
+                return Err(ManagerError::PermissionsChanged);
+            }
+            if let Some(reviewed_http) = reviewed_http_allow
+                && !permission_sets_equal(&pkg.manifest.http_allow, reviewed_http)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
@@ -1277,7 +1289,7 @@ impl PluginManager {
         locale: &str,
         approve_permissions: bool,
     ) -> Result<PluginSnapshot, ManagerError> {
-        self.mount_dev_dir_checked(dir, locale, approve_permissions, None, None)
+        self.mount_dev_dir_checked(dir, locale, approve_permissions, None, None, None)
     }
 
     pub fn mount_dev_dir_checked(
@@ -1287,6 +1299,7 @@ impl PluginManager {
         approve_permissions: bool,
         reviewed_permissions: Option<&[String]>,
         reviewed_exec_allow: Option<&[String]>,
+        reviewed_http_allow: Option<&[String]>,
     ) -> Result<PluginSnapshot, ManagerError> {
         let pkg = load_dev_dir(&dir)?;
         if approve_permissions {
@@ -1297,6 +1310,11 @@ impl PluginManager {
             }
             if let Some(reviewed_allow) = reviewed_exec_allow
                 && !permission_sets_equal(&pkg.manifest.exec_allow, reviewed_allow)
+            {
+                return Err(ManagerError::PermissionsChanged);
+            }
+            if let Some(reviewed_http) = reviewed_http_allow
+                && !permission_sets_equal(&pkg.manifest.http_allow, reviewed_http)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
@@ -1406,7 +1424,7 @@ impl PluginManager {
     /// the user reviewed it. Persistence failures roll back the approval and
     /// return an error.
     pub fn approve_permissions(&self, id: &str, locale: &str) -> Result<PluginSnapshot, ManagerError> {
-        self.approve_permissions_checked(id, None, None, locale)
+        self.approve_permissions_checked(id, None, None, None, locale)
     }
 
     pub fn approve_permissions_checked(
@@ -1414,6 +1432,7 @@ impl PluginManager {
         id: &str,
         expected_permissions: Option<&[String]>,
         expected_exec_allow: Option<&[String]>,
+        expected_http_allow: Option<&[String]>,
         locale: &str,
     ) -> Result<PluginSnapshot, ManagerError> {
         let _commit_guard = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -1430,6 +1449,11 @@ impl PluginManager {
             }
             if let Some(expected_allow) = expected_exec_allow
                 && !permission_sets_equal(&entry.manifest.exec_allow, expected_allow)
+            {
+                return Err(ManagerError::PermissionsChanged);
+            }
+            if let Some(expected_http) = expected_http_allow
+                && !permission_sets_equal(&entry.manifest.http_allow, expected_http)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
@@ -2137,7 +2161,29 @@ impl PluginManager {
         host: Arc<dyn AppHost>,
         caller_cancel: Option<watch::Receiver<bool>>,
     ) -> Result<Value, InvokeFailure> {
-        let (lazy_backend, permissions, scope_rx) = {
+        let (val, _) = self
+            .invoke_cancellable_with_host(id, kind, method, args, |_, _| host, caller_cancel)
+            .await?;
+        Ok(val)
+    }
+
+    /// Invokes an exported method after capturing `backend`, effective
+    /// permissions, `execAllow`, `httpAllow`, and cancellation scope from a
+    /// single registration snapshot so concurrent hot-reloads can never mix
+    /// policy from one generation with code from another.
+    pub async fn invoke_cancellable_with_host<F>(
+        &self,
+        id: &str,
+        kind: ExportKind,
+        method: &str,
+        args: &Value,
+        make_host: F,
+        caller_cancel: Option<watch::Receiver<bool>>,
+    ) -> Result<(Value, InvocationPolicy), InvokeFailure>
+    where
+        F: FnOnce(&InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
+    {
+        let (lazy_backend, policy, scope_rx) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let entry = st
                 .plugins
@@ -2148,19 +2194,25 @@ impl PluginManager {
             }
             (
                 entry.backend.clone(),
-                entry.effective_permissions(),
+                InvocationPolicy {
+                    permissions: entry.effective_permissions(),
+                    exec_allow: entry.manifest.exec_allow.clone(),
+                    http_allow: entry.manifest.http_allow.clone(),
+                },
                 entry.scope_cancel.subscribe(),
             )
         };
 
         let (cancel_rx, _merge_guard) = merge_cancel_receivers(scope_rx.clone(), caller_cancel);
+        let host = make_host(&policy, cancel_rx.clone());
         let backend =
             Self::resolve_backend_cancellable(lazy_backend, scope_rx, cancel_rx.clone()).await?;
 
-        backend
-            .invoke(kind, method, args, permissions, host, Some(cancel_rx))
+        let val = backend
+            .invoke(kind, method, args, policy.permissions.clone(), host, Some(cancel_rx))
             .await
-            .map_err(InvokeFailure::Invoke)
+            .map_err(InvokeFailure::Invoke)?;
+        Ok((val, policy))
     }
 
     /// Maps a `hooks.subscribed()` error to either a deterministic cached empty
@@ -2305,6 +2357,22 @@ impl PluginManager {
     where
         F: FnMut(&str) -> Arc<dyn AppHost>,
     {
+        self.dispatch_hook_filtered_with_policy(event, excluded_ids, |id, _, _| host_for(id))
+            .await
+    }
+
+    /// Same as [`dispatch_hook_filtered`], passing each candidate plugin's
+    /// locked [`InvocationPolicy`] and cancellation receiver to [host_for] so
+    /// the host bridge is bound to the exact registration running the hook.
+    pub async fn dispatch_hook_filtered_with_policy<F>(
+        &self,
+        event: &HookEvent,
+        excluded_ids: Option<&BTreeSet<String>>,
+        mut host_for: F,
+    ) -> Vec<(String, Result<(), InvokeFailure>)>
+    where
+        F: FnMut(&str, &InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
+    {
         let kind = event.kind();
         let candidates: Vec<_> = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2325,7 +2393,11 @@ impl PluginManager {
                         p.reg_id,
                         p.generation,
                         p.backend.clone(),
-                        p.effective_permissions(),
+                        InvocationPolicy {
+                            permissions: p.effective_permissions(),
+                            exec_allow: p.manifest.exec_allow.clone(),
+                            http_allow: p.manifest.http_allow.clone(),
+                        },
                         p.subscribed_hooks.clone(),
                         p.scope_cancel.subscribe(),
                     ))
@@ -2336,10 +2408,11 @@ impl PluginManager {
             return Vec::new();
         }
         let mut join_set = tokio::task::JoinSet::new();
-        for (idx, (id, reg_id, generation, lazy_backend, perms, cached, cancel_rx)) in
+        for (idx, (id, reg_id, generation, lazy_backend, policy, cached, cancel_rx)) in
             candidates.into_iter().enumerate()
         {
-            let host = host_for(&id);
+            let host = host_for(&id, &policy, cancel_rx.clone());
+            let perms = policy.permissions;
             let ev = event.clone();
             join_set.spawn(async move {
                 let backend = match Self::resolve_backend(lazy_backend, cancel_rx.clone()).await {
@@ -2724,10 +2797,26 @@ fn preview_of(pkg: &LoadedPackage, locale: &str) -> PackagePreview {
         icon_mime: pkg.icon_mime.clone(),
         permissions: pkg.manifest.permissions.clone(),
         exec_allow: pkg.manifest.exec_allow.clone(),
+        http_allow: pkg.manifest.http_allow.clone(),
         os: pkg.manifest.os.clone(),
         card_slot: pkg.manifest.card_slot.clone(),
         signer: pkg.signer.clone(),
         has_web_ui: pkg.has_web_ui,
+    }
+}
+
+/// Effective permissions and allowlists snapshotted under the same registration
+/// lock as the component backend and cancellation scope for a single call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvocationPolicy {
+    pub permissions: Vec<String>,
+    pub exec_allow: Vec<String>,
+    pub http_allow: Vec<String>,
+}
+
+impl InvocationPolicy {
+    pub fn has_permission(&self, permission: &str) -> bool {
+        self.permissions.iter().any(|p| p == permission)
     }
 }
 

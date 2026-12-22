@@ -360,33 +360,52 @@ async fn checked_permissions_guard_and_unresolved_registry_preservation() {
     let snap = mgr.install_fsba_checked(&fsba, "en", false, None).unwrap();
     assert!(!snap.pending_permissions.is_empty());
     let wrong_approve =
-        mgr.approve_permissions_checked("example.native_demo", Some(&[]), None, "en");
+        mgr.approve_permissions_checked("example.native_demo", Some(&[]), None, None, "en");
     assert!(matches!(wrong_approve, Err(ManagerError::PermissionsChanged)));
 
-    // 3. Approving with stale exec_allow fails; exact reviewed list succeeds.
+    // 3. Approving with stale exec_allow or http_allow fails; exact reviewed lists succeed.
     let wrong_allow = mgr.approve_permissions_checked(
         "example.native_demo",
         Some(&snap.permissions),
         Some(&["lsblk".to_string()]),
+        Some(&snap.http_allow),
         "en",
     );
     assert!(matches!(wrong_allow, Err(ManagerError::PermissionsChanged)));
+    let wrong_http_allow = mgr.approve_permissions_checked(
+        "example.native_demo",
+        Some(&snap.permissions),
+        Some(&snap.exec_allow),
+        Some(&["public".to_string()]),
+        "en",
+    );
+    assert!(matches!(wrong_http_allow, Err(ManagerError::PermissionsChanged)));
     let approved = mgr
         .approve_permissions_checked(
             "example.native_demo",
             Some(&snap.permissions),
             Some(&snap.exec_allow),
+            Some(&snap.http_allow),
             "en",
         )
         .unwrap();
     assert!(approved.pending_permissions.is_empty());
 
-    // 4. Mount a dev dir with mismatched reviewed permissions -> rejected.
+    // 4. Mount a dev dir with mismatched reviewed permissions or http_allow -> rejected.
     let dev = tempdir().unwrap();
     std::fs::write(dev.path().join("manifest.json"), manifest).unwrap();
     std::fs::write(dev.path().join("backend.wasm"), &wasm).unwrap();
-    let bad_dev = mgr.mount_dev_dir_checked(dev.path().to_path_buf(), "en", true, Some(&[]), None);
+    let bad_dev = mgr.mount_dev_dir_checked(dev.path().to_path_buf(), "en", true, Some(&[]), None, None);
     assert!(matches!(bad_dev, Err(ManagerError::PermissionsChanged)));
+    let bad_dev_http = mgr.mount_dev_dir_checked(
+        dev.path().to_path_buf(),
+        "en",
+        true,
+        Some(&snap.permissions),
+        Some(&snap.exec_allow),
+        Some(&["public".to_string()]),
+    );
+    assert!(matches!(bad_dev_http, Err(ManagerError::PermissionsChanged)));
 
     // 5. Unresolved record preservation: inject a temporarily missing dev dir
     //    record into registry.json, reload manager, toggle existing plugin,
@@ -2029,7 +2048,7 @@ fn install_fsba_with_grants_honors_only_fresh_installs() {
     // and honors `initial_enabled`.
     let grants = vec!["status".to_string(), "root".to_string(), "status".to_string()];
     let snap1 = mgr
-        .install_fsba_with_grants(&fsba, "en", false, None, None, Some(&grants), Some(false), None)
+        .install_fsba_with_grants(&fsba, "en", false, None, None, None, Some(&grants), Some(false), None)
         .unwrap();
     assert_eq!(snap1.approved_permissions, vec!["status".to_string()]);
     assert_eq!(snap1.pending_permissions, vec!["process".to_string()]);
@@ -2038,7 +2057,7 @@ fn install_fsba_with_grants_honors_only_fresh_installs() {
     // Existing live record must ignore `pre_approved_permissions` and `initial_enabled`.
     let wider = vec!["status".to_string(), "process".to_string()];
     let snap2 = mgr
-        .install_fsba_with_grants(&fsba, "en", false, None, None, Some(&wider), Some(true), None)
+        .install_fsba_with_grants(&fsba, "en", false, None, None, None, Some(&wider), Some(true), None)
         .unwrap();
     assert_eq!(snap2.approved_permissions, vec!["status".to_string()]);
     assert_eq!(snap2.pending_permissions, vec!["process".to_string()]);
@@ -2064,7 +2083,7 @@ fn install_fsba_with_grants_honors_only_fresh_installs() {
     .unwrap();
     let mgr_unresolved = PluginManager::new(root2).unwrap();
     let snap3 = mgr_unresolved
-        .install_fsba_with_grants(&fsba, "en", false, None, None, Some(&wider), Some(true), None)
+        .install_fsba_with_grants(&fsba, "en", false, None, None, None, Some(&wider), Some(true), None)
         .unwrap();
     assert!(snap3.approved_permissions.is_empty());
     assert!(!snap3.enabled);
@@ -2097,7 +2116,7 @@ fn install_fsba_with_grants_enforces_expected_state_precondition() {
     let v3 = make_pkg("3.0.0");
 
     let snap1 = mgr
-        .install_fsba_with_grants(&v1, "en", true, None, None, None, None, None)
+        .install_fsba_with_grants(&v1, "en", true, None, None, None, None, None, None)
         .unwrap();
     let expected_v1 = ExpectedInstallState {
         generation: snap1.generation,
@@ -2107,13 +2126,13 @@ fn install_fsba_with_grants_enforces_expected_state_precondition() {
 
     // Matching expected state upgrades cleanly.
     let snap2 = mgr
-        .install_fsba_with_grants(&v2, "en", false, None, None, None, None, Some(&expected_v1))
+        .install_fsba_with_grants(&v2, "en", false, None, None, None, None, None, Some(&expected_v1))
         .unwrap();
     assert_eq!(snap2.version, "2.0.0");
 
     // Stale generation is refused without changing the installed version.
     let err = mgr
-        .install_fsba_with_grants(&v1, "en", false, None, None, None, None, Some(&expected_v1))
+        .install_fsba_with_grants(&v1, "en", false, None, None, None, None, None, Some(&expected_v1))
         .unwrap_err();
     assert!(matches!(err, ManagerError::Superseded(id) if id == "lk.expected_guard"));
     assert_eq!(mgr.get("lk.expected_guard", "en").unwrap().version, "2.0.0");
@@ -2121,18 +2140,18 @@ fn install_fsba_with_grants_enforces_expected_state_precondition() {
     // Removed plugin cannot be resurrected when expected_state is provided.
     mgr.remove("lk.expected_guard").unwrap();
     let err = mgr
-        .install_fsba_with_grants(&v2, "en", false, None, None, None, None, Some(&expected_v1))
+        .install_fsba_with_grants(&v2, "en", false, None, None, None, None, None, Some(&expected_v1))
         .unwrap_err();
     assert!(matches!(err, ManagerError::Superseded(id) if id == "lk.expected_guard"));
     assert!(mgr.get("lk.expected_guard", "en").is_none());
 
     // Reinstalled plugin with reset generation == 1 but newer version is not downgraded.
     let snap3 = mgr
-        .install_fsba_with_grants(&v3, "en", true, None, None, None, None, None)
+        .install_fsba_with_grants(&v3, "en", true, None, None, None, None, None, None)
         .unwrap();
     assert_eq!(snap3.generation, snap1.generation);
     let err = mgr
-        .install_fsba_with_grants(&v2, "en", false, None, None, None, None, Some(&expected_v1))
+        .install_fsba_with_grants(&v2, "en", false, None, None, None, None, None, Some(&expected_v1))
         .unwrap_err();
     assert!(matches!(err, ManagerError::Superseded(id) if id == "lk.expected_guard"));
     assert_eq!(mgr.get("lk.expected_guard", "en").unwrap().version, "3.0.0");
@@ -2148,6 +2167,7 @@ fn install_fsba_with_grants_enforces_expected_state_precondition() {
             &v2,
             "en",
             false,
+            None,
             None,
             None,
             None,

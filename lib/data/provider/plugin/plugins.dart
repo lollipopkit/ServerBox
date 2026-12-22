@@ -667,6 +667,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
   }) async {
     final svc = ref.read(pluginServiceProvider);
     await svc.init();
@@ -676,6 +677,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       approvePermissions: approvePermissions,
       reviewedPermissions: reviewedPermissions,
       reviewedExecAllow: reviewedExecAllow,
+      reviewedHttpAllow: reviewedHttpAllow,
     );
     PluginImageCache.evictPlugin(info.id);
     syncPluginInstallOrder([info.id]);
@@ -688,6 +690,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
   }) async {
     final svc = ref.read(pluginServiceProvider);
     await svc.init();
@@ -697,6 +700,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       approvePermissions: approvePermissions,
       reviewedPermissions: reviewedPermissions,
       reviewedExecAllow: reviewedExecAllow,
+      reviewedHttpAllow: reviewedHttpAllow,
     );
     PluginImageCache.evictPlugin(info.id);
     syncPluginInstallOrder([info.id]);
@@ -716,6 +720,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     String id, {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
+    List<String>? expectedHttpAllow,
   }) async {
     final svc = ref.read(pluginServiceProvider);
     final info = await svc.approvePermissions(
@@ -723,6 +728,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       locale: _locale,
       expectedPermissions: expectedPermissions,
       expectedExecAllow: expectedExecAllow,
+      expectedHttpAllow: expectedHttpAllow,
     );
     if (!_disposed) await _reloadList(svc);
     return info;

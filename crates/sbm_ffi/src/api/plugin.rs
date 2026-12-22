@@ -216,6 +216,7 @@ pub struct PluginPreview {
     pub icon_mime: Option<String>,
     pub permissions: Vec<String>,
     pub exec_allow: Vec<String>,
+    pub http_allow: Vec<String>,
     pub os: Vec<String>,
     pub card_slot: Option<String>,
     pub signer: Option<String>,
@@ -236,6 +237,7 @@ impl From<PackagePreview> for PluginPreview {
             icon_mime: p.icon_mime,
             permissions: p.permissions,
             exec_allow: p.exec_allow,
+            http_allow: p.http_allow,
             os: p.os,
             card_slot: p.card_slot,
             signer: p.signer,
@@ -304,6 +306,7 @@ pub struct PluginInfo {
     pub icon: Option<String>,
     pub permissions: Vec<String>,
     pub exec_allow: Vec<String>,
+    pub http_allow: Vec<String>,
     pub os: Vec<String>,
     pub card_slot: Option<String>,
     pub approved_permissions: Vec<String>,
@@ -335,6 +338,7 @@ impl From<PluginSnapshot> for PluginInfo {
             icon: s.icon,
             permissions: s.permissions,
             exec_allow: s.exec_allow,
+            http_allow: s.http_allow,
             os: s.os,
             card_slot: s.card_slot,
             approved_permissions: s.approved_permissions,
@@ -493,6 +497,7 @@ pub enum PluginHostCall {
         body: Option<Vec<u8>>,
         timeout_secs: u32,
     },
+    CheckServerScope,
     ScheduleList,
     ScheduleSet {
         task_id: String,
@@ -878,7 +883,7 @@ impl AppHost for DartHostBridge {
         let policy = sbm_app_runtime::net::HttpPolicy::new(&self.http_allow, false);
         let url = policy
             .check_request(&req.method, &req.url, &req.headers)
-            .map_err(AppError::PermissionDenied)?;
+            .map_err(AppError::from)?;
         let method = reqwest::Method::from_bytes(req.method.trim().to_ascii_uppercase().as_bytes())
             .map_err(|_| AppError::InvalidArgument("method".into()))?;
         let timeout_secs = if req.timeout_secs == 0 {
@@ -901,6 +906,25 @@ impl AppHost for DartHostBridge {
         }
         if let Some(body) = req.body {
             builder = builder.body(body);
+        }
+
+        // Enforce live server-scope revocation before sending the native HTTP
+        // request so removing a server from `pluginAllowedServers` takes effect
+        // immediately for running invocations.
+        if self.target_id.as_deref().is_some_and(|s| !s.is_empty()) {
+            let scope_fut = (self.callback)(PluginHostCall::CheckServerScope);
+            let scope_reply = if let Some(rx) = cancel_rx.as_mut() {
+                tokio::select! {
+                    _ = wait_cancel_signal(rx) => return Err(AppError::Cancelled),
+                    reply = scope_fut => reply,
+                }
+            } else {
+                scope_fut.await
+            };
+            match scope_reply {
+                PluginHostReply::Unit => {}
+                other => return Err(reply_err(other)),
+            }
         }
 
         let send_fut = builder.send();
@@ -1070,6 +1094,7 @@ pub async fn plugin_install_fsba(
     approve_permissions: bool,
     reviewed_permissions: Option<Vec<String>>,
     reviewed_exec_allow: Option<Vec<String>>,
+    reviewed_http_allow: Option<Vec<String>>,
     pre_approved_permissions: Option<Vec<String>>,
     initial_enabled: Option<bool>,
     expected_state: Option<PluginExpectedInstall>,
@@ -1085,6 +1110,7 @@ pub async fn plugin_install_fsba(
             approve_permissions,
             reviewed_permissions.as_deref(),
             reviewed_exec_allow.as_deref(),
+            reviewed_http_allow.as_deref(),
             pre_approved_permissions.as_deref(),
             initial_enabled,
             expected.as_ref(),
@@ -1109,6 +1135,7 @@ pub async fn plugin_mount_dev_dir(
     approve_permissions: bool,
     reviewed_permissions: Option<Vec<String>>,
     reviewed_exec_allow: Option<Vec<String>>,
+    reviewed_http_allow: Option<Vec<String>>,
 ) -> Result<PluginInfo, PluginBridgeError> {
     let mgr = get_manager().await?;
     let mgr_mount = mgr.clone();
@@ -1120,6 +1147,7 @@ pub async fn plugin_mount_dev_dir(
             approve_permissions,
             reviewed_permissions.as_deref(),
             reviewed_exec_allow.as_deref(),
+            reviewed_http_allow.as_deref(),
         )
     })
     .await
@@ -1158,6 +1186,7 @@ pub async fn plugin_approve_permissions(
     locale: String,
     expected_permissions: Option<Vec<String>>,
     expected_exec_allow: Option<Vec<String>>,
+    expected_http_allow: Option<Vec<String>>,
 ) -> Result<PluginInfo, PluginBridgeError> {
     let mgr = get_manager().await?;
     let snap = tokio::task::spawn_blocking(move || {
@@ -1165,6 +1194,7 @@ pub async fn plugin_approve_permissions(
             &id,
             expected_permissions.as_deref(),
             expected_exec_allow.as_deref(),
+            expected_http_allow.as_deref(),
             &locale,
         )
     })
@@ -1226,21 +1256,32 @@ async fn invoke_inner(
         serde_json::from_str(&req.args_json)
             .map_err(|e| PluginBridgeError::InvalidArguments { detail: e.to_string() })?
     };
-    let exec_allow = mgr.exec_allow(&req.plugin_id);
-    let http_allow = mgr.http_allow(&req.plugin_id);
-    let host: Arc<dyn AppHost> = Arc::new(DartHostBridge {
-        callback: Arc::new(host_call),
-        plugin_id: req.plugin_id.clone(),
-        scope: req.scope.clone(),
-        target_id: req.target_id.clone(),
-        locale: req.locale.clone(),
-        exec_allow,
-        http_allow,
-        cancel: cancel.clone(),
-        metrics: mgr.metrics(),
-    });
-    let val = mgr
-        .invoke_cancellable(&req.plugin_id, req.kind.into(), &req.method, &args, host, cancel)
+    let plugin_id = req.plugin_id.clone();
+    let scope = req.scope.clone();
+    let target_id = req.target_id.clone();
+    let locale = req.locale.clone();
+    let metrics = mgr.metrics();
+    let (val, policy) = mgr
+        .invoke_cancellable_with_host(
+            &req.plugin_id,
+            req.kind.into(),
+            &req.method,
+            &args,
+            move |policy, effective_cancel| {
+                Arc::new(DartHostBridge {
+                    callback: Arc::new(host_call),
+                    plugin_id,
+                    scope,
+                    target_id,
+                    locale,
+                    exec_allow: policy.exec_allow.clone(),
+                    http_allow: policy.http_allow.clone(),
+                    cancel: Some(effective_cancel),
+                    metrics,
+                })
+            },
+            cancel,
+        )
         .await
         .map_err(|err| match err {
             InvokeFailure::Invoke(InvokeError::UnknownMethod) => {
@@ -1249,8 +1290,8 @@ async fn invoke_inner(
             other => other.into(),
         })?;
     if req.kind == PluginExportKind::Ui {
-        let has_status = mgr.has_approved_permission(&req.plugin_id, "status");
-        let has_network = mgr.has_approved_permission(&req.plugin_id, "network");
+        let has_status = policy.has_permission("status");
+        let has_network = policy.has_permission("network");
         let canonical = match req.method.as_str() {
             "spec" => {
                 let spec = match &val {
@@ -1332,24 +1373,26 @@ pub async fn plugin_dispatch_hook(
     let metrics = mgr.metrics();
     let excluded_set = excluded_plugins.map(|v| v.into_iter().collect::<std::collections::BTreeSet<_>>());
     let results = mgr
-        .dispatch_hook_filtered(&hook_event, excluded_set.as_ref(), |plugin_id| {
-            let pid = plugin_id.to_string();
-            let cb = shared_cb.clone();
-            let cb_pid = pid.clone();
-            let exec_allow = mgr.exec_allow(&pid);
-            let http_allow = mgr.http_allow(&pid);
-            Arc::new(DartHostBridge {
-                callback: Arc::new(move |call| cb(cb_pid.clone(), call)),
-                plugin_id: pid,
-                scope: target_id.as_ref().map(|t| format!("hook:{t}")),
-                target_id: target_id.clone(),
-                locale: locale.clone(),
-                exec_allow,
-                http_allow,
-                cancel: None,
-                metrics: metrics.clone(),
-            })
-        })
+        .dispatch_hook_filtered_with_policy(
+            &hook_event,
+            excluded_set.as_ref(),
+            |plugin_id, policy, scope_cancel| {
+                let pid = plugin_id.to_string();
+                let cb = shared_cb.clone();
+                let cb_pid = pid.clone();
+                Arc::new(DartHostBridge {
+                    callback: Arc::new(move |call| cb(cb_pid.clone(), call)),
+                    plugin_id: pid,
+                    scope: target_id.as_ref().map(|t| format!("hook:{t}")),
+                    target_id: target_id.clone(),
+                    locale: locale.clone(),
+                    exec_allow: policy.exec_allow.clone(),
+                    http_allow: policy.http_allow.clone(),
+                    cancel: Some(scope_cancel),
+                    metrics: metrics.clone(),
+                })
+            },
+        )
         .await;
     Ok(results
         .into_iter()
