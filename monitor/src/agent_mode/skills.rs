@@ -9,13 +9,15 @@
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use fl_pi_llm::host::skills::{self as pi_skills, FoundSkill, GitHubSource, Skill, SkillTool, Skills};
 use fl_pi_llm::host::{Fetch, FetchRequest, Tool};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
+
+use crate::utils::lock::LockExt;
 
 /// What a source's archive may be, downloaded and unpacked.
 const MAX_DOWNLOAD: usize = 50 << 20;
@@ -179,16 +181,26 @@ pub async fn install(db: &SqlitePool, root: &Path, fetch: &dyn Fetch, input: &st
     Ok(dirs)
 }
 
+/// Serializes on-disk skill staging, swap, and stale-dir sweep within this
+/// process (always acquired inside `spawn_blocking`, never on an async worker)
+/// so concurrent installs never race on `target` or sweep an in-flight backup.
+static INSTALL_IO_LOCK: Mutex<()> = Mutex::new(());
+
 /// Stages [files] into a fresh unique directory beneath [root] and swaps it into
 /// `root/<dir>` on a blocking worker thread so cancellation never races `rename`
 /// with cleanup and recursive removal never runs on the async handler thread.
+///
+/// Uses fixed-length `.skill-new.<hex>` / `.skill-old.<hex>` names (27 bytes)
+/// so even maximum-length 255-byte skill directory names never exceed filesystem
+/// component limits.
 fn write_staged_skill(root: &Path, dir: &str, files: &BTreeMap<String, Vec<u8>>) -> std::io::Result<()> {
+    let _io_guard = INSTALL_IO_LOCK.locked();
     std::fs::create_dir_all(root)?;
-    sweep_stale_staging(root, dir);
+    sweep_stale_staging(root);
     let mut nonce = [0u8; 8];
     getrandom::fill(&mut nonce).map_err(|e| std::io::Error::other(e.to_string()))?;
     let suffix = hex::encode(nonce);
-    let staged = root.join(format!(".{dir}.new.{suffix}"));
+    let staged = root.join(format!(".skill-new.{suffix}"));
     // `create_dir` fails if a symlink or directory already exists at `staged`;
     // arm the guard only after this call owns the newly created directory.
     std::fs::create_dir(&staged)?;
@@ -208,7 +220,7 @@ fn write_staged_skill(root: &Path, dir: &str, files: &BTreeMap<String, Vec<u8>>)
     }
 
     let target = root.join(dir);
-    let backup = root.join(format!(".{dir}.old.{suffix}"));
+    let backup = root.join(format!(".skill-old.{suffix}"));
     let mut moved_old = false;
     if let Ok(meta) = std::fs::symlink_metadata(&target) {
         let ft = meta.file_type();
@@ -259,17 +271,16 @@ impl Drop for StagedGuard {
     }
 }
 
-/// Reclaims abandoned `.<dir>.new.*` / `.<dir>.old.*` directories older than
-/// 10 minutes left behind by a killed process, ignoring symlinks and active installs.
-fn sweep_stale_staging(root: &Path, dir: &str) {
-    let new_prefix = format!(".{dir}.new.");
-    let old_prefix = format!(".{dir}.old.");
+/// Reclaims abandoned `.skill-new.*` / `.skill-old.*` directories older than
+/// 10 minutes left behind by a killed process, ignoring symlinks. Called under
+/// [`INSTALL_IO_LOCK`], so no other in-process install owns a live backup.
+fn sweep_stale_staging(root: &Path) {
     let Ok(entries) = std::fs::read_dir(root) else { return };
     let stale = std::time::Duration::from_secs(600);
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name_str) = name.to_str() else { continue };
-        if !name_str.starts_with(&new_prefix) && !name_str.starts_with(&old_prefix) {
+        if !name_str.starts_with(".skill-new.") && !name_str.starts_with(".skill-old.") {
             continue;
         }
         let path = entry.path();
@@ -473,7 +484,6 @@ mod tests {
     use fl_pi_llm::host::{BoxFuture, FetchResponse};
 
     use super::*;
-    use crate::utils::lock::LockExt;
 
     fn raw_tar_gz(entries: &[(&[u8], &[u8])]) -> Vec<u8> {
         let mut builder = tar::Builder::new(Vec::new());
@@ -705,7 +715,7 @@ mod tests {
         std::fs::write(&sentinel, b"untouched").unwrap();
         let root = root(dir.path());
         std::fs::create_dir_all(&root).unwrap();
-        std::os::unix::fs::symlink(outside.path(), root.join(".safe-skill.new")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join(".skill-new.stale")).unwrap();
         std::os::unix::fs::symlink(outside.path(), root.join("safe-skill")).unwrap();
 
         let md = b"---\nname: Safe Skill\ndescription: Safe.\n---\nbody\n";
@@ -714,5 +724,21 @@ mod tests {
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"untouched");
         assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 1);
         assert!(std::fs::symlink_metadata(root.join("safe-skill")).unwrap().file_type().is_dir());
+    }
+
+    #[tokio::test]
+    async fn install_supports_max_length_255_char_skill_name() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = root(dir.path());
+        let long_name = "a".repeat(255);
+        let md = format!("---\nname: {long_name}\ndescription: Max length.\n---\nbody\n");
+        let fetch = Archive(raw_tar_gz(&[(b"repo-main/skills/long/SKILL.md", md.as_bytes())]), Default::default());
+        assert_eq!(install(&db, &root, &fetch, "acme/ops").await.unwrap(), [long_name.as_str()]);
+        // Re-install exercises the `.skill-old.<hex>` backup path for a 255-byte name too.
+        assert_eq!(install(&db, &root, &fetch, "acme/ops").await.unwrap(), [long_name.as_str()]);
+        assert_eq!(Skills::new(&root).files_of(&long_name), ["SKILL.md"]);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
     }
 }
