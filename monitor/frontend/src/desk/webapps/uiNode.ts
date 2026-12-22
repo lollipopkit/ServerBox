@@ -1124,8 +1124,6 @@ export function resolveSafeImageSrc(
   return null
 }
 
-const NODE_TYPE_IMAGE = 'IMAGE'.toLowerCase()
-
 /// Collects all store keys referenced by `UiNode::Image.srcKey` across
 /// `spec.root`, `spec.pages`, and `spec.sheets` via exact `UiNode` AST
 /// traversal so spec hot-reloads can refresh unchanged image defaults without
@@ -1134,14 +1132,16 @@ export function collectImageSrcKeys(spec: UiSpec): Set<string> {
   const imageSrcKeys = new Set<string>()
   const visit = (node: UiNode | null | undefined) => {
     if (!node) return
-    if (node.type === NODE_TYPE_IMAGE) {
+    if ('srcKey' in node) {
       if (typeof node.srcKey === 'string' && node.srcKey.length > 0 && isSafeKey(node.srcKey)) {
         imageSrcKeys.add(node.srcKey)
       }
       return
     }
     if (node.type === 'cond') {
-      for (const c of node.then) visit(c)
+      if (node.then) {
+        for (const c of node.then) visit(c)
+      }
       if (node.otherwise) {
         for (const c of node.otherwise) visit(c)
       }
