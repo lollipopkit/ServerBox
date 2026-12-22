@@ -317,6 +317,187 @@ fn validate_css_urls_fragment_only(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+const MAX_SVG_FILTERS: usize = 16;
+const MAX_SVG_FILTER_PRIMITIVES: usize = 32;
+const MAX_SVG_FILTER_LAYERS: usize = 64;
+const MAX_SVG_FILTER_NESTING: usize = 1;
+const BUILTIN_SVG_FILTER_INPUTS: &[&str] = &[
+    "SourceGraphic",
+    "SourceAlpha",
+    "BackgroundImage",
+    "BackgroundAlpha",
+    "FillPaint",
+    "StrokePaint",
+];
+
+struct FilterAttrs<'a> {
+    in1: Option<&'a str>,
+    in2: Option<&'a str>,
+    result: Option<&'a str>,
+}
+
+fn validate_filter_attr_set<'a>(node: roxmltree::Node<'a, 'a>) -> Result<FilterAttrs<'a>, String> {
+    let mut in1: Option<&'a str> = None;
+    let mut in2: Option<&'a str> = None;
+    let mut result: Option<&'a str> = None;
+    for attr in node.attributes() {
+        let local = attr.name();
+        let lower = local.to_ascii_lowercase();
+        if !matches!(lower.as_str(), "in" | "in2" | "result") {
+            continue;
+        }
+        // Reject namespaced (e.g. x:in) or non-lowercase (e.g. IN) shadowing attributes.
+        if attr.namespace().is_some() || local != lower {
+            return Err(format!("SVG filter contains disallowed attribute `{local}`"));
+        }
+        let raw = attr.value();
+        if raw.is_empty() || raw.chars().any(char::is_whitespace) {
+            return Err(format!("SVG filter attribute `{local}` must be a non-empty token"));
+        }
+        let slot = match lower.as_str() {
+            "in" => &mut in1,
+            "in2" => &mut in2,
+            _ => &mut result,
+        };
+        if slot.is_some() {
+            return Err(format!("SVG filter contains duplicate `{local}` attribute"));
+        }
+        *slot = Some(raw);
+    }
+    Ok(FilterAttrs { in1, in2, result })
+}
+
+fn validate_svg_filter_bounds(filter_node: roxmltree::Node<'_, '_>) -> Result<(), String> {
+    use std::collections::{HashMap, HashSet};
+
+    let children: Vec<_> = filter_node.children().filter(|n| n.is_element()).collect();
+    if children.len() > MAX_SVG_FILTER_PRIMITIVES {
+        return Err("SVG filter exceeds maximum primitive count".into());
+    }
+    let mut declared_results: HashSet<&str> = HashSet::new();
+    let mut parsed_children = Vec::with_capacity(children.len());
+    for child in children {
+        let tag = child.tag_name().name().to_ascii_lowercase();
+        if matches!(tag.as_str(), "title" | "desc" | "metadata") {
+            if child.children().any(|n| n.is_element()) {
+                return Err("SVG filter metadata element cannot contain child elements".into());
+            }
+            continue;
+        }
+        if !tag.starts_with("fe") {
+            return Err(format!("SVG filter contains disallowed child `<{tag}>`"));
+        }
+        let attrs = validate_filter_attr_set(child)?;
+        if let Some(r) = attrs.result
+            && !declared_results.insert(r)
+        {
+            return Err("SVG filter contains duplicate result identifier".into());
+        }
+        parsed_children.push((child, tag, attrs));
+    }
+
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    let mut prev_count: usize = 1;
+    let mut total_layers: usize = 0;
+
+    let resolve_input = |reference: Option<&str>,
+                         prev: usize,
+                         counts: &HashMap<&str, usize>|
+     -> Result<usize, String> {
+        match reference {
+            None => Ok(prev),
+            Some(r) => {
+                if let Some(&c) = counts.get(r) {
+                    Ok(c)
+                } else if BUILTIN_SVG_FILTER_INPUTS.contains(&r) {
+                    Ok(1)
+                } else {
+                    Err(format!("SVG filter references unknown or forward input `{r}`"))
+                }
+            }
+        }
+    };
+
+    for (child, tag, attrs) in parsed_children {
+        let sub_elements: Vec<_> = child.children().filter(|n| n.is_element()).collect();
+        let layer_count = if tag == "femerge" {
+            if sub_elements.len() > MAX_SVG_FILTER_LAYERS {
+                return Err("SVG feMerge exceeds layer budget".into());
+            }
+            if sub_elements.is_empty() {
+                1
+            } else {
+                let mut sum: usize = 0;
+                for mnode in sub_elements {
+                    if !mnode.tag_name().name().eq_ignore_ascii_case("femergenode") {
+                        return Err("SVG feMerge may only contain feMergeNode children".into());
+                    }
+                    if mnode.children().any(|n| n.is_element()) {
+                        return Err("SVG feMergeNode cannot contain child elements".into());
+                    }
+                    let m_attrs = validate_filter_attr_set(mnode)?;
+                    let c = resolve_input(m_attrs.in1, prev_count, &counts)?;
+                    sum = sum.saturating_add(c);
+                    if sum > MAX_SVG_FILTER_LAYERS {
+                        return Err("SVG filter expansion exceeds layer budget".into());
+                    }
+                }
+                sum
+            }
+        } else {
+            // Enforce strict child allowlist per primitive so nested `fe*` cannot hide inside subtrees.
+            match tag.as_str() {
+                "fecomponenttransfer" => {
+                    for sub in sub_elements {
+                        let stag = sub.tag_name().name().to_ascii_lowercase();
+                        if !matches!(stag.as_str(), "fefuncr" | "fefuncg" | "fefuncb" | "fefunca")
+                            || sub.children().any(|n| n.is_element())
+                        {
+                            return Err("SVG feComponentTransfer contains disallowed child".into());
+                        }
+                    }
+                }
+                "fediffuselighting" | "fespecularlighting" => {
+                    for sub in sub_elements {
+                        let stag = sub.tag_name().name().to_ascii_lowercase();
+                        if !matches!(stag.as_str(), "fedistantlight" | "fepointlight" | "fespotlight")
+                            || sub.children().any(|n| n.is_element())
+                        {
+                            return Err("SVG lighting primitive contains disallowed child".into());
+                        }
+                    }
+                }
+                _ => {
+                    if !sub_elements.is_empty() {
+                        return Err(format!("SVG filter primitive `<{tag}>` cannot contain child elements"));
+                    }
+                }
+            }
+            let in1 = resolve_input(attrs.in1, prev_count, &counts)?;
+            let is_binary = matches!(tag.as_str(), "feblend" | "fecomposite" | "fedisplacementmap");
+            let count = if is_binary || attrs.in2.is_some() {
+                let in2 = resolve_input(attrs.in2, prev_count, &counts)?;
+                in1.saturating_add(in2)
+            } else {
+                in1
+            };
+            if count > MAX_SVG_FILTER_LAYERS {
+                return Err("SVG filter expansion exceeds layer budget".into());
+            }
+            count
+        };
+        total_layers = total_layers.saturating_add(layer_count);
+        if total_layers > MAX_SVG_FILTER_LAYERS {
+            return Err("SVG filter total expanded layers exceed budget".into());
+        }
+        prev_count = layer_count;
+        if let Some(r) = attrs.result {
+            counts.insert(r, layer_count);
+        }
+    }
+    Ok(())
+}
+
 /// Parses SVG via a strict XML parser (`roxmltree`, DTD disabled) and enforces
 /// a static SVG element allowlist plus decoded attribute validation so
 /// namespace-prefixed tags, XML entity tricks, processing instructions, active
@@ -338,7 +519,11 @@ pub fn validate_svg_safe(bytes: &[u8]) -> Result<(), String> {
     if !root.tag_name().name().eq_ignore_ascii_case("svg") {
         return Err("SVG root element must be <svg>".into());
     }
-    for node in doc.descendants() {
+    let mut filter_count: usize = 0;
+    let mut stack: Vec<(roxmltree::Node<'_, '_>, usize, bool)> = vec![(doc.root(), 0, false)];
+    while let Some((node, filter_attr_depth, in_filter)) = stack.pop() {
+        let mut next_depth = filter_attr_depth;
+        let mut next_in_filter = in_filter;
         match node.node_type() {
             roxmltree::NodeType::PI => {
                 return Err("SVG processing instructions are not allowed".into());
@@ -348,6 +533,20 @@ pub fn validate_svg_safe(bytes: &[u8]) -> Result<(), String> {
                 if !ALLOWED_SVG_TAGS.contains(&tag.as_str()) {
                     return Err(format!("SVG contains disallowed element `<{tag}>`"));
                 }
+                if tag == "filter" {
+                    if in_filter {
+                        return Err("SVG nested filter elements are not allowed".into());
+                    }
+                    filter_count += 1;
+                    if filter_count > MAX_SVG_FILTERS {
+                        return Err("SVG exceeds maximum filter count".into());
+                    }
+                    validate_svg_filter_bounds(node)?;
+                    next_in_filter = true;
+                } else if tag.starts_with("fe") && !in_filter {
+                    return Err(format!("SVG filter primitive `<{tag}>` must appear inside <filter>"));
+                }
+                let mut applies_filter = false;
                 for attr in node.attributes() {
                     let name = attr.name().to_ascii_lowercase();
                     if name.starts_with("on")
@@ -370,6 +569,9 @@ pub fn validate_svg_safe(bytes: &[u8]) -> Result<(), String> {
                     {
                         return Err("SVG attribute contains forbidden URI scheme".into());
                     }
+                    if name == "filter" && !compact.is_empty() && compact != "none" {
+                        applies_filter = true;
+                    }
                     if name == "href" {
                         let t = val.trim();
                         if !t.is_empty() && !t.starts_with('#') {
@@ -383,6 +585,9 @@ pub fn validate_svg_safe(bytes: &[u8]) -> Result<(), String> {
                         {
                             return Err("SVG style attribute contains disallowed CSS construct".into());
                         }
+                        if compact.contains("filter:") {
+                            applies_filter = true;
+                        }
                         validate_css_urls_fragment_only(val)?;
                     } else if val.contains('\\') && compact.contains('(') {
                         return Err("SVG attribute contains escaped CSS function".into());
@@ -390,8 +595,17 @@ pub fn validate_svg_safe(bytes: &[u8]) -> Result<(), String> {
                         validate_css_urls_fragment_only(val)?;
                     }
                 }
+                if applies_filter {
+                    next_depth += 1;
+                    if next_depth > MAX_SVG_FILTER_NESTING {
+                        return Err("SVG nested filter application is not allowed".into());
+                    }
+                }
             }
             _ => {}
+        }
+        for child in node.children() {
+            stack.push((child, next_depth, next_in_filter));
         }
     }
     Ok(())
@@ -525,8 +739,41 @@ mod tests {
 
     #[test]
     fn svg_sanitizer_allows_static_and_blocks_active_or_external() {
-        let safe = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="g"/></defs><rect fill="url(#g)" width="24" height="24"/><use href="#g"/></svg>"##;
+        let safe = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="g"/><filter id="f"><feGaussianBlur stdDeviation="2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><rect fill="url(#g)" filter="url(#f)" width="24" height="24"/><use href="#g"/></svg>"##;
         assert!(validate_svg_safe(safe).is_ok());
+
+        // Exponential feMerge DAG (2^30 expanded layers) must be rejected before parsing/compiling.
+        let mut fe_bomb = String::from(
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="b"><feGaussianBlur result="r0"/>"#,
+        );
+        for i in 1..=30 {
+            fe_bomb.push_str(&format!(
+                r#"<feMerge result="r{i}"><feMergeNode in="r{}"/><feMergeNode in="r{}"/></feMerge>"#,
+                i - 1,
+                i - 1
+            ));
+        }
+        fe_bomb.push_str(r#"</filter></defs><rect filter="url(#b)" width="10" height="10"/></svg>"#);
+        assert!(validate_svg_safe(fe_bomb.as_bytes()).is_err());
+
+        // Forward/cyclic filter references, duplicate result names, nested fe* primitives,
+        // shadowed/spaced filter attributes, unknown/implicit inputs, unbounded binary chains,
+        // and nested filtered elements must all be rejected.
+        for bad_filter in [
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feMerge result="a"><feMergeNode in="b"/></feMerge><feGaussianBlur result="b"/></filter></defs></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur result="a"/><feGaussianBlur result="a"/></filter></defs></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur result="r0"><feMerge result="r1"><feMergeNode in="r0"/></feMerge></feGaussianBlur></filter></defs></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur result="r0"/><feMerge><feMergeNode IN="SourceGraphic" in="r0"/></feMerge></filter></defs></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur result=" "/><feMerge><feMergeNode in=" "/></feMerge></filter></defs></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur/><feMerge><feMergeNode in="implicit_result_0"/></feMerge></filter></defs></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur/><feBlend/><feBlend/><feBlend/><feBlend/><feBlend/><feBlend/><feBlend/></filter></defs></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur/></filter></defs><g filter="url(#f)"><g filter="url(#f)"><rect width="4" height="4"/></g></g></svg>"#,
+        ] {
+            assert!(
+                validate_svg_safe(bad_filter.as_bytes()).is_err(),
+                "expected filter reject for {bad_filter}"
+            );
+        }
 
         for bad in [
             br#"<svg><script>alert(1)</script></svg>"#.as_slice(),

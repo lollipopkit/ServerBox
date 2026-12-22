@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -7,12 +8,27 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
+import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/widget/plugin_glyph.dart';
 import 'package:server_box/view/widget/plugin_image.dart';
 import 'package:server_box/view/widget/plugin_reactive_view.dart';
 import 'package:server_box/view/widget/plugin_ui.dart';
+
+final class _FakeAssetFfiAdapter implements PluginFfiAdapter {
+  final Future<ffi.PluginAsset> Function(String pluginId, String path) onReadAsset;
+  _FakeAssetFfiAdapter(this.onReadAsset);
+
+  @override
+  Future<ffi.PluginAsset> readAsset(String pluginId, String path) =>
+      onReadAsset(pluginId, path);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
 
 const _safeSvg =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
@@ -125,6 +141,50 @@ void main() {
       final xssSvgUri =
           'data:image/svg+xml;base64,${base64Encode(utf8.encode('<svg onload="alert(1)"><script>x()</script></svg>'))}';
       expect(parsePluginUiImageSrc(xssSvgUri, allowNetwork: true), isNull);
+
+      // Exponential feMerge DAG (2^30 expanded layers) must be rejected before
+      // vector_graphics_compiler runs, while a normal small filter is accepted.
+      final bombBuf = StringBuffer(
+        '<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="b"><feGaussianBlur result="r0"/>',
+      );
+      for (var i = 1; i <= 30; i++) {
+        bombBuf.write(
+          '<feMerge result="r$i"><feMergeNode in="r${i - 1}"/><feMergeNode in="r${i - 1}"/></feMerge>',
+        );
+      }
+      bombBuf.write('</filter></defs><rect filter="url(#b)" width="10" height="10"/></svg>');
+      expect(
+        isSafePluginSvg(Uint8List.fromList(utf8.encode(bombBuf.toString()))),
+        isFalse,
+      );
+      expect(
+        isSafePluginSvg(
+          Uint8List.fromList(
+            utf8.encode(
+              '<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f">'
+              '<feGaussianBlur stdDeviation="2" result="b"/>'
+              '<feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>'
+              '</filter></defs><rect filter="url(#f)" width="10" height="10"/></svg>',
+            ),
+          ),
+        ),
+        isTrue,
+      );
+
+      for (final badFilter in const [
+        '<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur result="r0"><feMerge result="r1"><feMergeNode in="r0"/></feMerge></feGaussianBlur></filter></defs></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur result="r0"/><feMerge><feMergeNode IN="SourceGraphic" in="r0"/></feMerge></filter></defs></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur result=" "/><feMerge><feMergeNode in=" "/></feMerge></filter></defs></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur/><feMerge><feMergeNode in="implicit_result_0"/></feMerge></filter></defs></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur/><feBlend/><feBlend/><feBlend/><feBlend/><feBlend/><feBlend/><feBlend/></filter></defs></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur/></filter></defs><g filter="url(#f)"><g filter="url(#f)"><rect width="4" height="4"/></g></g></svg>',
+      ]) {
+        expect(
+          isSafePluginSvg(Uint8List.fromList(utf8.encode(badFilter))),
+          isFalse,
+          reason: 'Expected filter reject for: $badFilter',
+        );
+      }
 
       // Namespaced active tags, XML processing instructions, CSS escapes, and
       // non-SVG root with fake comment must all be rejected by the XML DOM sanitizer.
@@ -374,5 +434,77 @@ void main() {
       final afterEvict = PluginImageCache.assetKey('acme.demo', BigInt.one, 'assets/icon.svg');
       expect(afterEvict, isNot(equals(beforeEvict)));
     });
+
+    testWidgets(
+      'mounted PluginImageWidget recovers after double eviction without parent rebuild',
+      (tester) async {
+        final reads = <Completer<ffi.PluginAsset>>[];
+        final fakeSvc = PluginService(
+          ffiAdapter: _FakeAssetFfiAdapter((pluginId, path) {
+            final c = Completer<ffi.PluginAsset>();
+            reads.add(c);
+            return c.future;
+          }),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [pluginServiceProvider.overrideWithValue(fakeSvc)],
+            child: MaterialApp(
+              home: Scaffold(
+                body: PluginImageWidget(
+                  src: 'asset://assets/icon.svg',
+                  pluginId: 'acme.reload',
+                  pluginGeneration: BigInt.one,
+                  width: 32,
+                  height: 32,
+                  fallback: const Icon(Icons.extension_rounded),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        // Initial mount starts read #0.
+        expect(reads.length, 1);
+        reads[0].complete(
+          ffi.PluginAsset(
+            bytes: Uint8List.fromList(utf8.encode(_safeSvg)),
+            mime: 'image/svg+xml',
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(SvgPicture), findsOneWidget);
+
+        // First eviction (e.g. reloadPlugin) starts read #1 without rebuilding parent.
+        PluginImageCache.evictPlugin('acme.reload');
+        await tester.pump();
+        expect(reads.length, 2);
+
+        // Second eviction (e.g. Reloaded event) arrives while read #1 is still in flight.
+        PluginImageCache.evictPlugin('acme.reload');
+        await tester.pump();
+        expect(reads.length, 3);
+
+        // Stale read #1 completes first (returns null due to epoch bump), then read #2 succeeds.
+        reads[1].complete(
+          ffi.PluginAsset(
+            bytes: Uint8List.fromList(utf8.encode(_safeSvg)),
+            mime: 'image/svg+xml',
+          ),
+        );
+        await tester.pump();
+        reads[2].complete(
+          ffi.PluginAsset(
+            bytes: Uint8List.fromList(utf8.encode(_safeSvg)),
+            mime: 'image/svg+xml',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SvgPicture), findsOneWidget);
+        expect(find.byIcon(Icons.extension_rounded), findsNothing);
+      },
+    );
   });
 }

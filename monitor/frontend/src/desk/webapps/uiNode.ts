@@ -655,6 +655,146 @@ function hasControlChar(val: string): boolean {
   return false
 }
 
+const MAX_SVG_FILTERS = 16
+const MAX_SVG_FILTER_PRIMITIVES = 32
+const MAX_SVG_FILTER_LAYERS = 64
+const MAX_SVG_FILTER_NESTING = 1
+const TAG_FILTER = 'FILTER'.toLowerCase()
+const TAG_FEMERGE = 'FEMERGE'.toLowerCase()
+const TAG_FEMERGENODE = 'FEMERGENODE'.toLowerCase()
+const TAG_FECOMPONENTTRANSFER = 'FECOMPONENTTRANSFER'.toLowerCase()
+const TAG_FEDIFFUSELIGHTING = 'FEDIFFUSELIGHTING'.toLowerCase()
+const TAG_FESPECULARLIGHTING = 'FESPECULARLIGHTING'.toLowerCase()
+const BUILTIN_SVG_FILTER_INPUTS = new Set(
+  'SourceGraphic SourceAlpha BackgroundImage BackgroundAlpha FillPaint StrokePaint'.split(' '),
+)
+const BINARY_FILTER_PRIMITIVES = new Set('feblend fecomposite fedisplacementmap'.split(' '))
+const COMPONENT_TRANSFER_CHILDREN = new Set('fefuncr fefuncg fefuncb fefunca'.split(' '))
+const LIGHTING_CHILDREN = new Set('fedistantlight fepointlight fespotlight'.split(' '))
+const FILTER_META_CHILDREN = new Set('title desc metadata'.split(' '))
+const FILTER_ATTR_NAMES = new Set('in in2 result'.split(' '))
+
+interface StrictFilterAttrs {
+  in1: string | null
+  in2: string | null
+  result: string | null
+}
+
+function strictFilterAttrs(el: Element): StrictFilterAttrs | null {
+  let in1: string | null = null
+  let in2: string | null = null
+  let result: string | null = null
+  for (const attr of Array.from(el.attributes)) {
+    const local = attr.localName
+    const lower = local.toLowerCase()
+    if (!FILTER_ATTR_NAMES.has(lower)) continue
+    if (attr.prefix !== null || local !== lower) return null
+    const raw = attr.value
+    if (!raw || /\s/.test(raw)) return null
+    if (lower === 'in') {
+      if (in1 !== null) return null
+      in1 = raw
+    } else if (lower === 'in2') {
+      if (in2 !== null) return null
+      in2 = raw
+    } else {
+      if (result !== null) return null
+      result = raw
+    }
+  }
+  return { in1, in2, result }
+}
+
+function isBoundedSvgFilter(filterEl: Element): boolean {
+  const children = Array.from(filterEl.children)
+  if (children.length > MAX_SVG_FILTER_PRIMITIVES) return false
+
+  const declaredResults = new Set<string>()
+  const parsed: Array<{ el: Element; tag: string; attrs: StrictFilterAttrs }> = []
+  for (const child of children) {
+    const tag = child.localName.toLowerCase()
+    if (FILTER_META_CHILDREN.has(tag)) {
+      if (child.children.length > 0) return false
+      continue
+    }
+    if (!tag.startsWith('fe')) return false
+    const attrs = strictFilterAttrs(child)
+    if (!attrs) return false
+    if (attrs.result !== null) {
+      if (declaredResults.has(attrs.result)) return false
+      declaredResults.add(attrs.result)
+    }
+    parsed.push({ el: child, tag, attrs })
+  }
+
+  const counts = new Map<string, number>()
+  let prevCount = 1
+  let totalLayers = 0
+
+  const resolveInput = (ref: string | null): number | null => {
+    if (ref === null) return prevCount
+    const existing = counts.get(ref)
+    if (existing !== undefined) return existing
+    if (BUILTIN_SVG_FILTER_INPUTS.has(ref)) return 1
+    return null
+  }
+
+  for (const { el: child, tag, attrs } of parsed) {
+    const subElements = Array.from(child.children)
+    let layerCount: number
+    if (tag === TAG_FEMERGE) {
+      if (subElements.length > MAX_SVG_FILTER_LAYERS) return false
+      if (subElements.length === 0) {
+        layerCount = 1
+      } else {
+        let sum = 0
+        for (const mnode of subElements) {
+          if (mnode.localName.toLowerCase() !== TAG_FEMERGENODE) return false
+          if (mnode.children.length > 0) return false
+          const mAttrs = strictFilterAttrs(mnode)
+          if (!mAttrs) return false
+          const c = resolveInput(mAttrs.in1)
+          if (c === null) return false
+          sum += c
+          if (sum > MAX_SVG_FILTER_LAYERS) return false
+        }
+        layerCount = sum
+      }
+    } else {
+      if (tag === TAG_FECOMPONENTTRANSFER) {
+        for (const sub of subElements) {
+          if (!COMPONENT_TRANSFER_CHILDREN.has(sub.localName.toLowerCase()) || sub.children.length > 0) {
+            return false
+          }
+        }
+      } else if (tag === TAG_FEDIFFUSELIGHTING || tag === TAG_FESPECULARLIGHTING) {
+        for (const sub of subElements) {
+          if (!LIGHTING_CHILDREN.has(sub.localName.toLowerCase()) || sub.children.length > 0) {
+            return false
+          }
+        }
+      } else if (subElements.length > 0) {
+        return false
+      }
+      const in1 = resolveInput(attrs.in1)
+      if (in1 === null) return false
+      if (BINARY_FILTER_PRIMITIVES.has(tag) || attrs.in2 !== null) {
+        const in2 = resolveInput(attrs.in2)
+        if (in2 === null) return false
+        layerCount = in1 + in2
+      } else {
+        layerCount = in1
+      }
+      if (layerCount > MAX_SVG_FILTER_LAYERS) return false
+    }
+    totalLayers += layerCount
+    if (totalLayers > MAX_SVG_FILTER_LAYERS) return false
+    prevCount = layerCount
+    if (attrs.result !== null) counts.set(attrs.result, layerCount)
+  }
+  return true
+}
+
 export function isSafeSvgText(svgText: string): boolean {
   if (!svgText || svgText.includes('\0')) return false
   const trimmed = svgText.replace(/^\uFEFF/, '').trim()
@@ -672,15 +812,29 @@ export function isSafeSvgText(svgText: string): boolean {
   if (doc.getElementsByTagName('parsererror').length > 0) return false
 
   let count = 0
-  const stack: Node[] = [doc]
+  let filterCount = 0
+  const stack: Array<{ node: Node; filterAttrDepth: number; inFilter: boolean }> = [
+    { node: doc, filterAttrDepth: 0, inFilter: false },
+  ]
   while (stack.length > 0) {
-    const node = stack.pop()!
+    const { node, filterAttrDepth, inFilter } = stack.pop()!
     if (++count > MAX_SVG_NODES) return false
     if (node.nodeType === Node.PROCESSING_INSTRUCTION_NODE) return false
+    let nextDepth = filterAttrDepth
+    let nextInFilter = inFilter
     if (node.nodeType === Node.ELEMENT_NODE) {
       const el = node as Element
       const localTag = el.localName.toLowerCase()
       if (localTag === 'parsererror' || !ALLOWED_SVG_TAGS.has(localTag)) return false
+      if (localTag === TAG_FILTER) {
+        if (inFilter) return false
+        if (++filterCount > MAX_SVG_FILTERS) return false
+        if (!isBoundedSvgFilter(el)) return false
+        nextInFilter = true
+      } else if (localTag.startsWith('fe') && !inFilter) {
+        return false
+      }
+      let appliesFilter = false
       for (const attr of Array.from(el.attributes)) {
         const attrLocal = attr.localName.toLowerCase()
         if (attrLocal.startsWith('on') || DISALLOWED_SVG_ATTRS.has(attrLocal)) return false
@@ -693,6 +847,9 @@ export function isSafeSvgText(svgText: string): boolean {
         ) {
           return false
         }
+        if (attrLocal === TAG_FILTER && compact.length > 0 && compact !== 'none') {
+          appliesFilter = true
+        }
         if (attrLocal === 'href') {
           const t = val.trim()
           if (t.length > 0 && !t.startsWith('#')) return false
@@ -701,6 +858,9 @@ export function isSafeSvgText(svgText: string): boolean {
           if (val.includes('\\') || compact.includes('@import') || compact.includes('expression(')) {
             return false
           }
+          if (compact.includes(`${TAG_FILTER}:`)) {
+            appliesFilter = true
+          }
           if (!hasOnlyFragmentCssUrls(val)) return false
         } else if (val.includes('\\') && compact.includes('(')) {
           return false
@@ -708,9 +868,13 @@ export function isSafeSvgText(svgText: string): boolean {
           return false
         }
       }
+      if (appliesFilter) {
+        nextDepth += 1
+        if (nextDepth > MAX_SVG_FILTER_NESTING) return false
+      }
     }
     for (let child = node.firstChild; child; child = child.nextSibling) {
-      stack.push(child)
+      stack.push({ node: child, filterAttrDepth: nextDepth, inFilter: nextInFilter })
     }
   }
   return true

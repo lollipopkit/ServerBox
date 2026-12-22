@@ -206,5 +206,18 @@ describe('shared UiNode golden JSON contract', () => {
     const bombPngUri = `data:image/png;base64,${btoa(String.fromCharCode(...bombPng))}`
     expect(resolveSafeImageSrc(bombPngUri, true)).toBeNull()
     expect(isSafeSvgText('<svg><defs><g id="a"/></defs><use href="#a"/></svg>')).toBe(true)
+    // Exponential feMerge filter DAG (2^30 expanded layers) must be rejected, while
+    // a small drop-shadow/merge filter remains allowed.
+    let feBomb = '<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="b"><feGaussianBlur result="r0"/>'
+    for (let i = 1; i <= 30; i++) {
+      feBomb += `<feMerge result="r${i}"><feMergeNode in="r${i - 1}"/><feMergeNode in="r${i - 1}"/></feMerge>`
+    }
+    feBomb += '</filter></defs><rect filter="url(#b)" width="10" height="10"/></svg>'
+    expect(isSafeSvgText(feBomb)).toBe(false)
+    expect(
+      isSafeSvgText(
+        '<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur stdDeviation="2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><rect width="8" height="8"/></svg>',
+      ),
+    ).toBe(true)
   })
 })

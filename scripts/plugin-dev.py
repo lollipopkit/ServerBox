@@ -1162,6 +1162,144 @@ def _parse_raster_dimensions(ext: str, data: bytes) -> tuple[int, int] | None:
     return None
 
 
+_MAX_SVG_FILTERS = 16
+_MAX_SVG_FILTER_PRIMITIVES = 32
+_MAX_SVG_FILTER_LAYERS = 64
+_MAX_SVG_FILTER_NESTING = 1
+_BUILTIN_SVG_FILTER_INPUTS = frozenset({
+    "SourceGraphic",
+    "SourceAlpha",
+    "BackgroundImage",
+    "BackgroundAlpha",
+    "FillPaint",
+    "StrokePaint",
+})
+_BINARY_FILTER_PRIMITIVES = frozenset({"feblend", "fecomposite", "fedisplacementmap"})
+_COMPONENT_TRANSFER_CHILDREN = frozenset({"fefuncr", "fefuncg", "fefuncb", "fefunca"})
+_LIGHTING_CHILDREN = frozenset({"fedistantlight", "fepointlight", "fespotlight"})
+_FILTER_META_CHILDREN = frozenset({"title", "desc", "metadata"})
+
+
+def _strict_filter_attrs(el: ET.Element) -> tuple[str | None, str | None, str | None] | None:
+    in1: str | None = None
+    in2: str | None = None
+    result: str | None = None
+    for k, v in el.attrib.items():
+        has_ns = "}" in k
+        local = k.split("}", 1)[1] if has_ns else k
+        lower = local.lower()
+        if lower not in ("in", "in2", "result"):
+            continue
+        if has_ns or local != lower:
+            return None
+        if not v or any(ch.isspace() for ch in v):
+            return None
+        if lower == "in":
+            if in1 is not None:
+                return None
+            in1 = v
+        elif lower == "in2":
+            if in2 is not None:
+                return None
+            in2 = v
+        else:
+            if result is not None:
+                return None
+            result = v
+    return (in1, in2, result)
+
+
+def _is_bounded_svg_filter(filter_el: ET.Element) -> bool:
+    children = list(filter_el)
+    if len(children) > _MAX_SVG_FILTER_PRIMITIVES:
+        return False
+    declared_results: set[str] = set()
+    parsed: list[tuple[ET.Element, str, tuple[str | None, str | None, str | None]]] = []
+    for child in children:
+        tag = _svg_local_name(child.tag)
+        if tag in _FILTER_META_CHILDREN:
+            if len(child) > 0:
+                return False
+            continue
+        if not tag.startswith("fe"):
+            return False
+        attrs = _strict_filter_attrs(child)
+        if attrs is None:
+            return False
+        res = attrs[2]
+        if res is not None:
+            if res in declared_results:
+                return False
+            declared_results.add(res)
+        parsed.append((child, tag, attrs))
+
+    counts: dict[str, int] = {}
+    prev_count = 1
+    total_layers = 0
+
+    def resolve_input(ref: str | None) -> int | None:
+        if ref is None:
+            return prev_count
+        if ref in counts:
+            return counts[ref]
+        if ref in _BUILTIN_SVG_FILTER_INPUTS:
+            return 1
+        return None
+
+    for child, tag, (in1_ref, in2_ref, res) in parsed:
+        sub_elements = list(child)
+        if tag == "femerge":
+            if len(sub_elements) > _MAX_SVG_FILTER_LAYERS:
+                return False
+            if not sub_elements:
+                layer_count = 1
+            else:
+                total = 0
+                for mnode in sub_elements:
+                    if _svg_local_name(mnode.tag) != "femergenode" or len(mnode) > 0:
+                        return False
+                    m_attrs = _strict_filter_attrs(mnode)
+                    if m_attrs is None:
+                        return False
+                    c = resolve_input(m_attrs[0])
+                    if c is None:
+                        return False
+                    total += c
+                    if total > _MAX_SVG_FILTER_LAYERS:
+                        return False
+                layer_count = total
+        else:
+            if tag == "fecomponenttransfer":
+                for sub in sub_elements:
+                    if _svg_local_name(sub.tag) not in _COMPONENT_TRANSFER_CHILDREN or len(sub) > 0:
+                        return False
+            elif tag in ("fediffuselighting", "fespecularlighting"):
+                for sub in sub_elements:
+                    if _svg_local_name(sub.tag) not in _LIGHTING_CHILDREN or len(sub) > 0:
+                        return False
+            elif sub_elements:
+                return False
+            in1 = resolve_input(in1_ref)
+            if in1 is None:
+                return False
+            if tag in _BINARY_FILTER_PRIMITIVES or in2_ref is not None:
+                in2 = resolve_input(in2_ref)
+                if in2 is None:
+                    return False
+                layer_count = in1 + in2
+            else:
+                layer_count = in1
+            if layer_count > _MAX_SVG_FILTER_LAYERS:
+                return False
+        total_layers += layer_count
+        if total_layers > _MAX_SVG_FILTER_LAYERS:
+            return False
+        prev_count = layer_count
+        if res is not None:
+            counts[res] = layer_count
+    return True
+
+
 def _validate_icon_bytes(plugin_id: str, norm_icon: str, ext: str, data: bytes) -> None:
     if ext in (".png", ".webp", ".jpg", ".jpeg", ".gif"):
         dims = _parse_raster_dimensions(ext, data)
@@ -1190,13 +1328,28 @@ def _validate_icon_bytes(plugin_id: str, norm_icon: str, ext: str, data: bytes) 
         if _svg_local_name(root.tag) != "svg":
             raise RuntimeError(f"{plugin_id}: `{norm_icon}` root element must be <svg>")
         count = 0
-        for el in root.iter():
+        filter_count = 0
+        stack: list[tuple[ET.Element, int, bool]] = [(root, 0, False)]
+        while stack:
+            el, filter_attr_depth, in_filter = stack.pop()
             count += 1
             if count > 4096:
                 raise RuntimeError(f"{plugin_id}: `{norm_icon}` exceeds max SVG node count")
             tag = _svg_local_name(el.tag)
             if tag not in _ALLOWED_SVG_TAGS:
                 raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains disallowed SVG element <{tag}>")
+            next_depth = filter_attr_depth
+            next_in_filter = in_filter
+            if tag == "filter":
+                if in_filter:
+                    raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains nested <filter>")
+                filter_count += 1
+                if filter_count > _MAX_SVG_FILTERS or not _is_bounded_svg_filter(el):
+                    raise RuntimeError(f"{plugin_id}: `{norm_icon}` exceeds SVG filter layer budget")
+                next_in_filter = True
+            elif tag.startswith("fe") and not in_filter:
+                raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains <{tag}> outside <filter>")
+            applies_filter = False
             for k, v in el.attrib.items():
                 name = _svg_local_name(k)
                 if name.startswith("on") or name in _DISALLOWED_SVG_ATTRS:
@@ -1204,15 +1357,25 @@ def _validate_icon_bytes(plugin_id: str, norm_icon: str, ext: str, data: bytes) 
                 compact = re.sub(r"[\x00-\x20\x7f]+", "", v).lower()
                 if "javascript:" in compact or "vbscript:" in compact or "data:" in compact:
                     raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains forbidden URI scheme")
+                if name == "filter" and compact and compact != "none":
+                    applies_filter = True
                 if name == "href" and v.strip() and not v.strip().startswith("#"):
                     raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains external href")
                 if name == "style":
                     if "\\" in v or "@import" in compact or "expression(" in compact or not _has_only_fragment_css_urls(v):
                         raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains disallowed CSS in style")
+                    if "filter:" in compact:
+                        applies_filter = True
                 elif "\\" in v and "(" in compact:
                     raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains escaped CSS function")
                 elif "url(" in compact and not _has_only_fragment_css_urls(v):
                     raise RuntimeError(f"{plugin_id}: `{norm_icon}` contains external CSS url()")
+            if applies_filter:
+                next_depth += 1
+                if next_depth > _MAX_SVG_FILTER_NESTING:
+                    raise RuntimeError(f"{plugin_id}: `{norm_icon}` nests filtered elements")
+            for child in el:
+                stack.append((child, next_depth, next_in_filter))
 
 
 def _collect_package_files(

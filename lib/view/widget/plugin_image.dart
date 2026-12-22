@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:extended_image/extended_image.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
@@ -52,6 +53,157 @@ const _allowedSvgTags = <String>{
 };
 const _disallowedSvgAttrs = <String>{'src', 'action', 'formaction', 'data', 'ping'};
 const _maxSvgNodes = 4096;
+const _maxSvgFilters = 16;
+const _maxSvgFilterPrimitives = 32;
+const _maxSvgFilterLayers = 64;
+const _maxSvgFilterNesting = 1;
+const _builtinSvgFilterInputs = <String>{
+  'SourceGraphic',
+  'SourceAlpha',
+  'BackgroundImage',
+  'BackgroundAlpha',
+  'FillPaint',
+  'StrokePaint',
+};
+const _binaryFilterPrimitives = <String>{
+  'feblend',
+  'fecomposite',
+  'fedisplacementmap',
+};
+const _componentTransferChildren = <String>{
+  'fefuncr',
+  'fefuncg',
+  'fefuncb',
+  'fefunca',
+};
+const _lightingChildren = <String>{
+  'fedistantlight',
+  'fepointlight',
+  'fespotlight',
+};
+
+({String? in1, String? in2, String? result})? _strictFilterAttrs(XmlElement el) {
+  String? in1;
+  String? in2;
+  String? result;
+  for (final attr in el.attributes) {
+    final local = attr.name.local;
+    final lower = local.toLowerCase();
+    if (lower != 'in' && lower != 'in2' && lower != 'result') continue;
+    // Reject prefixed (e.g. x:in) or non-lowercase (e.g. IN) shadowing attributes.
+    if (attr.name.prefix != null || local != lower) return null;
+    final raw = attr.value;
+    if (raw.isEmpty || RegExp(r'\s').hasMatch(raw)) return null;
+    if (lower == 'in') {
+      if (in1 != null) return null;
+      in1 = raw;
+    } else if (lower == 'in2') {
+      if (in2 != null) return null;
+      in2 = raw;
+    } else {
+      if (result != null) return null;
+      result = raw;
+    }
+  }
+  return (in1: in1, in2: in2, result: result);
+}
+
+/// Rejects `<filter>` graphs whose expanded layer count exceeds
+/// [_maxSvgFilterLayers], or which use nested `fe*` subtrees, shadowed/spaced
+/// filter identifiers, duplicate/unknown/forward `result` references, or
+/// unbounded binary primitive chains.
+bool _isBoundedSvgFilter(XmlElement filterEl) {
+  final children = filterEl.childElements.toList();
+  if (children.length > _maxSvgFilterPrimitives) return false;
+
+  final declaredResults = <String>{};
+  final parsed = <(XmlElement, String, ({String? in1, String? in2, String? result}))>[];
+  for (final child in children) {
+    final tag = child.name.local.toLowerCase();
+    if (tag == 'title' || tag == 'desc' || tag == 'metadata') {
+      if (child.childElements.isNotEmpty) return false;
+      continue;
+    }
+    if (!tag.startsWith('fe')) return false;
+    final attrs = _strictFilterAttrs(child);
+    if (attrs == null) return false;
+    if (attrs.result != null && !declaredResults.add(attrs.result!)) {
+      return false;
+    }
+    parsed.add((child, tag, attrs));
+  }
+
+  final counts = <String, int>{};
+  var prevCount = 1;
+  var totalLayers = 0;
+
+  int? resolveInput(String? ref) {
+    if (ref == null) return prevCount;
+    final resolved = counts[ref];
+    if (resolved != null) return resolved;
+    if (_builtinSvgFilterInputs.contains(ref)) return 1;
+    return null;
+  }
+
+  for (final (child, tag, attrs) in parsed) {
+    final subElements = child.childElements.toList();
+    int layerCount;
+    if (tag == 'femerge') {
+      if (subElements.length > _maxSvgFilterLayers) return false;
+      if (subElements.isEmpty) {
+        layerCount = 1;
+      } else {
+        var sum = 0;
+        for (final node in subElements) {
+          if (node.name.local.toLowerCase() != 'femergenode') return false;
+          if (node.childElements.isNotEmpty) return false;
+          final mAttrs = _strictFilterAttrs(node);
+          if (mAttrs == null) return false;
+          final c = resolveInput(mAttrs.in1);
+          if (c == null) return false;
+          sum += c;
+          if (sum > _maxSvgFilterLayers) return false;
+        }
+        layerCount = sum;
+      }
+    } else {
+      if (tag == 'fecomponenttransfer') {
+        for (final sub in subElements) {
+          if (!_componentTransferChildren.contains(sub.name.local.toLowerCase()) ||
+              sub.childElements.isNotEmpty) {
+            return false;
+          }
+        }
+      } else if (tag == 'fediffuselighting' || tag == 'fespecularlighting') {
+        for (final sub in subElements) {
+          if (!_lightingChildren.contains(sub.name.local.toLowerCase()) ||
+              sub.childElements.isNotEmpty) {
+            return false;
+          }
+        }
+      } else if (subElements.isNotEmpty) {
+        return false;
+      }
+      final in1 = resolveInput(attrs.in1);
+      if (in1 == null) return false;
+      if (_binaryFilterPrimitives.contains(tag) || attrs.in2 != null) {
+        final in2 = resolveInput(attrs.in2);
+        if (in2 == null) return false;
+        layerCount = in1 + in2;
+      } else {
+        layerCount = in1;
+      }
+      if (layerCount > _maxSvgFilterLayers) return false;
+    }
+    totalLayers += layerCount;
+    if (totalLayers > _maxSvgFilterLayers) return false;
+    prevCount = layerCount;
+    if (attrs.result != null) {
+      counts[attrs.result!] = layerCount;
+    }
+  }
+  return true;
+}
 
 bool _hasOnlyFragmentCssUrls(String value) {
   final lower = value.toLowerCase();
@@ -98,12 +250,26 @@ bool isSafePluginSvg(Uint8List bytes) {
   if (root.name.local.toLowerCase() != 'svg') return false;
 
   var count = 0;
-  for (final node in doc.descendants) {
+  var filterCount = 0;
+  final stack = <(XmlNode, int, bool)>[(doc, 0, false)];
+  while (stack.isNotEmpty) {
+    final (node, filterAttrDepth, inFilter) = stack.removeLast();
     if (++count > _maxSvgNodes) return false;
     if (node is XmlDoctype || node is XmlProcessing) return false;
+    var nextDepth = filterAttrDepth;
+    var nextInFilter = inFilter;
     if (node is XmlElement) {
       final tag = node.name.local.toLowerCase();
       if (!_allowedSvgTags.contains(tag)) return false;
+      if (tag == 'filter') {
+        if (inFilter) return false;
+        if (++filterCount > _maxSvgFilters) return false;
+        if (!_isBoundedSvgFilter(node)) return false;
+        nextInFilter = true;
+      } else if (tag.startsWith('fe') && !inFilter) {
+        return false;
+      }
+      var appliesFilter = false;
       for (final attr in node.attributes) {
         final name = attr.name.local.toLowerCase();
         if (name.startsWith('on') || _disallowedSvgAttrs.contains(name)) {
@@ -118,6 +284,9 @@ bool isSafePluginSvg(Uint8List bytes) {
             compact.contains('data:')) {
           return false;
         }
+        if (name == 'filter' && compact.isNotEmpty && compact != 'none') {
+          appliesFilter = true;
+        }
         if (name == 'href') {
           final t = val.trim();
           if (t.isNotEmpty && !t.startsWith('#')) return false;
@@ -128,6 +297,9 @@ bool isSafePluginSvg(Uint8List bytes) {
               compact.contains('expression(')) {
             return false;
           }
+          if (compact.contains('filter:')) {
+            appliesFilter = true;
+          }
           if (!_hasOnlyFragmentCssUrls(val)) return false;
         } else if (val.contains(r'\') && compact.contains('(')) {
           return false;
@@ -135,6 +307,13 @@ bool isSafePluginSvg(Uint8List bytes) {
           return false;
         }
       }
+      if (appliesFilter) {
+        nextDepth += 1;
+        if (nextDepth > _maxSvgFilterNesting) return false;
+      }
+    }
+    for (final child in node.children) {
+      stack.add((child, nextDepth, nextInFilter));
     }
   }
   return true;
@@ -395,8 +574,20 @@ abstract final class PluginImageCache {
   static final Map<String, DateTime> _negativeExpiry = {};
   static final Map<String, Future<CachedPluginImage?>> _inFlight = {};
   static final Map<String, int> _pluginEpochs = {};
+  static final Map<String, Set<VoidCallback>> _pluginListeners = {};
   static int _epochBase = 0;
   static int _totalBytes = 0;
+
+  static void addPluginListener(String pluginId, VoidCallback listener) {
+    (_pluginListeners[pluginId] ??= <VoidCallback>{}).add(listener);
+  }
+
+  static void removePluginListener(String pluginId, VoidCallback listener) {
+    final set = _pluginListeners[pluginId];
+    if (set == null) return;
+    set.remove(listener);
+    if (set.isEmpty) _pluginListeners.remove(pluginId);
+  }
 
   @visibleForTesting
   static Future<Uint8List?> Function(Uri uri, int maxBytes)? remoteFetcherOverride;
@@ -462,6 +653,12 @@ abstract final class PluginImageCache {
       if (removed != null) _totalBytes -= removed.bytes.length;
     }
     _inFlight.removeWhere((k, _) => k.startsWith(prefix));
+    final listeners = _pluginListeners[pluginId];
+    if (listeners != null && listeners.isNotEmpty) {
+      for (final listener in List<VoidCallback>.of(listeners)) {
+        listener();
+      }
+    }
   }
 
   static String assetKey(String pluginId, BigInt? generation, String relPath) =>
@@ -704,12 +901,45 @@ class PluginImageWidget extends ConsumerStatefulWidget {
 class _PluginImageWidgetState extends ConsumerState<PluginImageWidget> {
   CachedPluginImage? _loaded;
   String? _activeKey;
+  String? _listenedPluginId;
   int _reqSeq = 0;
 
   @override
   void initState() {
     super.initState();
     _syncSource();
+  }
+
+  @override
+  void dispose() {
+    _bindEvictionListener(null);
+    super.dispose();
+  }
+
+  void _bindEvictionListener(String? pluginId) {
+    if (_listenedPluginId == pluginId) return;
+    if (_listenedPluginId != null) {
+      PluginImageCache.removePluginListener(
+        _listenedPluginId!,
+        _onPluginCacheEvicted,
+      );
+    }
+    _listenedPluginId = pluginId;
+    if (pluginId != null) {
+      PluginImageCache.addPluginListener(pluginId, _onPluginCacheEvicted);
+    }
+  }
+
+  void _onPluginCacheEvicted() {
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(_syncSource);
+      });
+      return;
+    }
+    setState(_syncSource);
   }
 
   @override
@@ -753,6 +983,7 @@ class _PluginImageWidgetState extends ConsumerState<PluginImageWidget> {
     final seq = ++_reqSeq;
     final directBytes = widget.bytes;
     if (directBytes != null && directBytes.isNotEmpty) {
+      _bindEvictionListener(null);
       final resolvedMime =
           widget.mime ?? sniffPluginImageMime(directBytes, maxBytes: kMaxPluginAssetBytes);
       if (resolvedMime != null &&
@@ -772,18 +1003,22 @@ class _PluginImageWidgetState extends ConsumerState<PluginImageWidget> {
     );
     switch (parsed) {
       case null:
+        _bindEvictionListener(null);
         _activeKey = null;
         _loaded = null;
       case ParsedPluginBytesSrc(:final bytes, :final mime):
+        _bindEvictionListener(null);
         _activeKey = null;
         _loaded = CachedPluginImage(bytes, mime);
       case ParsedPluginAssetSrc(:final relPath):
         final pid = widget.pluginId;
         if (pid == null || pid.isEmpty) {
+          _bindEvictionListener(null);
           _activeKey = null;
           _loaded = null;
           return;
         }
+        _bindEvictionListener(pid);
         final key = PluginImageCache.assetKey(pid, widget.pluginGeneration, relPath);
         if (PluginImageCache.hasCached(key)) {
           _activeKey = key;
@@ -805,6 +1040,7 @@ class _PluginImageWidgetState extends ConsumerState<PluginImageWidget> {
           }),
         );
       case ParsedPluginHttpsSrc(:final uri):
+        _bindEvictionListener(null);
         final key = PluginImageCache.remoteKey(
           uri.toString(),
           widget.expectedSha256,

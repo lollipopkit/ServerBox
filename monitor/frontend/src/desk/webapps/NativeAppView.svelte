@@ -2,7 +2,7 @@
   /// Native desk window host for `wasm` apps implementing `sbm:app/ui` (`spec` + `action`).
   /// Reuses `AppSudoDialog` when an interactive user action requires `root`.
 
-  import { onDestroy, onMount } from 'svelte'
+  import { onDestroy, onMount, tick, untrack } from 'svelte'
   import { LL } from '../../i18n/i18n-svelte'
   import { ApiError } from '../../lib/api'
   import type { SudoAsk } from '../../../../sdk/serverbox-desk/src/protocol'
@@ -33,24 +33,40 @@
   let error = $state<string | null>(null)
   let seq = 0
   let destroyed = false
+  let assetEpoch = $state(0)
+  let lastAppSpec: ReturnType<typeof app> = undefined
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal promise/blob-URL bookkeeping, never rendered from
   const assetUrlCache = new Map<string, Promise<string | null>>()
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal promise/blob-URL bookkeeping, never rendered from
   const ownedObjectUrls = new Set<string>()
 
-  let allowNetwork = $derived(app(win.appId)?.permissions?.includes('network') ?? false)
+  let registeredApp = $derived(app(win.appId))
+  let allowNetwork = $derived(registeredApp?.permissions?.includes('network') ?? false)
 
-  function resolvePluginAsset(relPath: string): Promise<string | null> {
+  function resetAssetCache() {
+    assetEpoch += 1
+    assetUrlCache.clear()
+    if (ownedObjectUrls.size > 0) {
+      const stale = [...ownedObjectUrls]
+      ownedObjectUrls.clear()
+      void tick().then(() => {
+        for (const url of stale) URL.revokeObjectURL(url)
+      })
+    }
+  }
+
+  function resolvePluginAssetForEpoch(relPath: string, epoch: number): Promise<string | null> {
+    if (epoch !== assetEpoch) return Promise.resolve(null)
     const cached = assetUrlCache.get(relPath)
     if (cached) return cached
     const promise = deskApi
       .appAssetUrl(desk.entry, win.appId, relPath)
       .then((url) => {
         if (!url) {
-          assetUrlCache.delete(relPath)
+          if (epoch === assetEpoch) assetUrlCache.delete(relPath)
           return null
         }
-        if (destroyed) {
+        if (destroyed || epoch !== assetEpoch) {
           if (url.startsWith('blob:')) URL.revokeObjectURL(url)
           return null
         }
@@ -58,12 +74,36 @@
         return url
       })
       .catch(() => {
-        assetUrlCache.delete(relPath)
+        if (epoch === assetEpoch) assetUrlCache.delete(relPath)
         return null
       })
     assetUrlCache.set(relPath, promise)
     return promise
   }
+
+  let resolvePluginAsset = $derived.by(() => {
+    const epoch = assetEpoch
+    return (relPath: string) => resolvePluginAssetForEpoch(relPath, epoch)
+  })
+
+  // When WebApps.#reload() replaces the registered AppSpec (package sha256 or
+  // permissions changed), drop cached blob URLs and reload the spec so open
+  // native app windows display updated assets immediately.
+  $effect(() => {
+    const current = registeredApp
+    if (!current) return
+    if (lastAppSpec === undefined) {
+      lastAppSpec = current
+      return
+    }
+    if (current !== lastAppSpec) {
+      lastAppSpec = current
+      untrack(() => {
+        resetAssetCache()
+        void load(true)
+      })
+    }
+  })
   let activeJob = $state<{
     title: string
     lines: string[]
@@ -208,24 +248,25 @@
     }
   }
 
-  async function load() {
-    if (loading) return
+  async function load(force = false) {
+    if (destroyed || (loading && !force)) return
     const reqSeq = ++seq
     loading = true
     error = null
     try {
       const res = await deskApi.appUiSpec(desk.entry, win.appId, {})
-      if (reqSeq !== seq) return
+      if (destroyed || reqSeq !== seq) return
       spec = res.spec as UiSpec
     } catch (e) {
-      if (reqSeq !== seq) return
+      if (destroyed || reqSeq !== seq) return
       error = e instanceof Error ? e.message : String(e)
     } finally {
-      if (reqSeq === seq) loading = false
+      if (!destroyed && reqSeq === seq) loading = false
     }
   }
 
   async function handleToolbarRefresh() {
+    resetAssetCache()
     if (spec && reactiveView) {
       await reactiveView.refresh()
       return
@@ -396,6 +437,7 @@
 
   onDestroy(() => {
     destroyed = true
+    seq += 1
     stopJobPoll()
     clearSudoPrompt()
     for (const url of ownedObjectUrls) {
