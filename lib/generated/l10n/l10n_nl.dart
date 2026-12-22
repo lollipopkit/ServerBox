@@ -7636,4 +7636,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get snippetBatchSkipped => 'Overgeslagen';
+
+  @override
+  String get snippetBatchSent => 'Verzonden';
 }

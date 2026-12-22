@@ -379,6 +379,7 @@ class _WorkspaceTabState extends ConsumerState<WorkspaceTabPage>
   /// workspace so synchronized input actually reaches all of them.
   void _wakeAllTerminals() {
     if (!mounted) return;
+    _mirror.unpinAll();
     final ws = _state.current;
     var builtAny = false;
     final failedStates = <SSHPageState>[];
@@ -420,6 +421,7 @@ class _WorkspaceTabState extends ConsumerState<WorkspaceTabPage>
     final ws = _state.current;
     final liveTab = ws.tabs.firstWhereOrNull((t) => t.id == target.tab.id);
     if (liveTab == null) return;
+    _mirror.includeTab(liveTab.id);
     final rt = _runtimeOf(liveTab);
     var builtNow = false;
     if (!rt.built) {

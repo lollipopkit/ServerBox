@@ -26,11 +26,18 @@ final class WsSyncTarget {
     required this.paneId,
     required this.tab,
     required this.state,
+    this.synced = true,
   });
 
   final String paneId;
   final WsTab tab;
   final WsTermSyncState state;
+
+  /// Whether this terminal is included in the current sync scope.
+  ///
+  /// False when the user chose "Sync connected only" and this tab was not yet
+  /// connected at that time (even if the user later opens/connects it).
+  final bool synced;
 }
 
 final class WsSyncSnapshot {
@@ -42,8 +49,14 @@ final class WsSyncSnapshot {
 
   int get total => targets.length;
 
+  /// Terminals that are currently connected (regardless of sync pin scope).
   int get connected =>
       targets.where((t) => t.state == WsTermSyncState.connected).length;
+
+  /// Terminals that are both connected and included in the active sync scope.
+  int get syncedConnected => targets
+      .where((t) => t.synced && t.state == WsTermSyncState.connected)
+      .length;
 
   int get connecting =>
       targets.where((t) => t.state == WsTermSyncState.connecting).length;
@@ -67,21 +80,40 @@ final class WsSyncSnapshot {
 
   int get notReady => unopened + asleep + wakeableFailed;
 
-  bool get allConnected => total > 0 && connected == total;
+  /// Terminals that can be woken or added to the current sync scope.
+  int get wakeOrJoinCount => targets
+      .where(
+        (t) =>
+            t.state == WsTermSyncState.unopened ||
+            t.state == WsTermSyncState.asleep ||
+            t.state == WsTermSyncState.failed ||
+            (!t.synced && t.state == WsTermSyncState.connected),
+      )
+      .length;
 
-  WsTermSyncState? stateOf(String tabId) {
+  bool get allConnected => total > 0 && syncedConnected == total;
+
+  WsSyncTarget? targetOf(String tabId) {
     for (final t in targets) {
-      if (t.tab.id == tabId) return t.state;
+      if (t.tab.id == tabId) return t;
     }
     return null;
   }
+
+  WsTermSyncState? stateOf(String tabId) => targetOf(tabId)?.state;
+
+  bool isSynced(String tabId) => targetOf(tabId)?.synced ?? false;
 
   bool sameAs(WsSyncSnapshot other) {
     if (targets.length != other.targets.length) return false;
     for (var i = 0; i < targets.length; i++) {
       final a = targets[i];
       final b = other.targets[i];
-      if (a.paneId != b.paneId || a.tab.id != b.tab.id || a.state != b.state) {
+      if (a.paneId != b.paneId ||
+          a.tab.id != b.tab.id ||
+          a.tab.serverId != b.tab.serverId ||
+          a.state != b.state ||
+          a.synced != b.synced) {
         return false;
       }
     }
@@ -90,7 +122,7 @@ final class WsSyncSnapshot {
 }
 
 /// Synchronized input: what is typed in one terminal of the workspace on
-/// screen goes to every other connected terminal in it.
+/// screen goes to every other synced, connected terminal in it.
 ///
 /// Mirrors keystrokes rather than commands, as tmux's `synchronize-panes`
 /// does — so an editor, a pager, a half-typed line all stay in step, and
@@ -117,9 +149,39 @@ final class _Mirror {
   /// Sessions currently watched for foreground bind/unbind transitions.
   final _watchedSessions = <TerminalSession>{};
 
+  /// When non-null ("Sync connected only"), only tabs in this set participate
+  /// in input mirroring so terminals that connect later do not silently start
+  /// receiving keystrokes.
+  Set<String>? _pinnedTabIds;
+
   Workspace? _ws;
 
+  /// Restricts mirroring to the terminals currently connected in [ws].
+  void pinConnectedOnly(Workspace ws) {
+    final snap = inspect(ws);
+    _pinnedTabIds = {
+      for (final t in snap.targets)
+        if (t.state == WsTermSyncState.connected) t.tab.id,
+    };
+    _apply();
+  }
+
+  /// Clears any pinned subset so every terminal in the workspace participates.
+  void unpinAll() {
+    if (_pinnedTabIds == null) return;
+    _pinnedTabIds = null;
+    _apply();
+  }
+
+  /// Adds [tabId] into the pinned subset (no-op when syncing all terminals).
+  void includeTab(String tabId) {
+    final pinned = _pinnedTabIds;
+    if (pinned == null) return;
+    if (pinned.add(tabId)) _apply();
+  }
+
   WsSyncSnapshot inspect(Workspace ws) {
+    final pinned = ws.sync ? _pinnedTabIds : null;
     final targets = <WsSyncTarget>[];
     for (final paneId in ws.order) {
       final pane = ws.panes[paneId];
@@ -127,7 +189,12 @@ final class _Mirror {
       for (final tab in pane.tabs) {
         if (tab.view != WorkspaceView.term) continue;
         targets.add(
-          WsSyncTarget(paneId: paneId, tab: tab, state: _stateOf(tab)),
+          WsSyncTarget(
+            paneId: paneId,
+            tab: tab,
+            state: _stateOf(tab),
+            synced: pinned == null || pinned.contains(tab.id),
+          ),
         );
       }
     }
@@ -151,6 +218,9 @@ final class _Mirror {
   }
 
   void update(Workspace ws) {
+    if (_ws?.id != ws.id || !ws.sync) {
+      _pinnedTabIds = null;
+    }
     _ws = ws;
     final now = <WsTabRuntime>{
       for (final t in ws.tabs)
@@ -192,11 +262,19 @@ final class _Mirror {
       ..clear()
       ..addAll(liveSessions);
 
-    _sessions = [
-      if (ws != null && ws.sync)
-        for (final s in liveSessions)
-          if (s.foreground != null) s,
-    ];
+    final pinned = _pinnedTabIds;
+    final syncedSessions = <TerminalSession>[];
+    if (ws != null && ws.sync) {
+      for (final tab in ws.tabs) {
+        if (tab.view != WorkspaceView.term) continue;
+        if (pinned != null && !pinned.contains(tab.id)) continue;
+        final s = host._runtimes[tab.id]?.session.value;
+        if (s != null && !s.isClosed && s.foreground != null) {
+          syncedSessions.add(s);
+        }
+      }
+    }
+    _sessions = syncedSessions;
     for (final s in [..._hooked.keys]) {
       if (!_sessions.contains(s)) s.removeTypedListener(_hooked.remove(s)!);
     }

@@ -7153,6 +7153,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get snippetBatchSkipped => '已跳过';
+
+  @override
+  String get snippetBatchSent => '已发送';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14309,4 +14312,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get snippetBatchSkipped => '已略過';
+
+  @override
+  String get snippetBatchSent => '已傳送';
 }

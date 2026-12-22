@@ -7529,4 +7529,7 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get snippetBatchSkipped => 'Keçildi';
+
+  @override
+  String get snippetBatchSent => 'Göndərildi';
 }

@@ -7594,7 +7594,23 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String snippetBatchConfirmTitle(int snippets, int servers) {
-    return '$snippets сніпетів × $servers серверів';
+    String _temp0 = intl.Intl.pluralLogic(
+      snippets,
+      locale: localeName,
+      other: '$snippets сніпетів',
+      many: '$snippets сніпетів',
+      few: '$snippets сніпети',
+      one: '$snippets сніпет',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      servers,
+      locale: localeName,
+      other: '$servers серверів',
+      many: '$servers серверів',
+      few: '$servers сервери',
+      one: '$servers сервер',
+    );
+    return '$_temp0 × $_temp1';
   }
 
   @override
@@ -7611,4 +7627,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get snippetBatchSkipped => 'Пропущено';
+
+  @override
+  String get snippetBatchSent => 'Надіслано';
 }

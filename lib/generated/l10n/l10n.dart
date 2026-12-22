@@ -12844,6 +12844,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Skipped'**
   String get snippetBatchSkipped;
+
+  /// Status for an interactive PTY snippet step whose keystrokes were sent without an observable exit code.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent'**
+  String get snippetBatchSent;
 }
 
 class _AppLocalizationsDelegate

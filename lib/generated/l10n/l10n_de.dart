@@ -7668,4 +7668,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get snippetBatchSkipped => 'Übersprungen';
+
+  @override
+  String get snippetBatchSent => 'Gesendet';
 }

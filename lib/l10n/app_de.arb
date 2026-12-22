@@ -2117,5 +2117,6 @@
   "snippetBatchStopOnError": "Weitere Skripte bei Fehler stoppen",
   "snippetBatchRetryFailed": "Fehlgeschlagene wiederholen",
   "snippetBatchQueued": "Warteschlange",
-  "snippetBatchSkipped": "Übersprungen"
+  "snippetBatchSkipped": "Übersprungen",
+  "snippetBatchSent": "Gesendet"
 }

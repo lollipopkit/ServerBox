@@ -2117,5 +2117,6 @@
   "snippetBatchStopOnError": "Parar scripts restantes ao falhar",
   "snippetBatchRetryFailed": "Tentar falhas novamente",
   "snippetBatchQueued": "Na fila",
-  "snippetBatchSkipped": "Ignorado"
+  "snippetBatchSkipped": "Ignorado",
+  "snippetBatchSent": "Enviado"
 }

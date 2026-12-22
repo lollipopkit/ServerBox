@@ -7682,4 +7682,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get snippetBatchSkipped => 'Ignoré';
+
+  @override
+  String get snippetBatchSent => 'Envoyé';
 }

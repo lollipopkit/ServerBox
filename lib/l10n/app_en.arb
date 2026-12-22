@@ -9033,5 +9033,9 @@
   "snippetBatchSkipped": "Skipped",
   "@snippetBatchSkipped": {
     "description": "Status for a snippet step skipped after an earlier step failed."
+  },
+  "snippetBatchSent": "Sent",
+  "@snippetBatchSent": {
+    "description": "Status for an interactive PTY snippet step whose keystrokes were sent without an observable exit code."
   }
 }

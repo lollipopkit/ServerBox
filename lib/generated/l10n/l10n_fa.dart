@@ -7593,4 +7593,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get snippetBatchSkipped => 'رد شد';
+
+  @override
+  String get snippetBatchSent => 'ارسال شد';
 }

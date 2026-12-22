@@ -2117,5 +2117,6 @@
   "snippetBatchStopOnError": "Hata olduğunda kalan betikleri durdur",
   "snippetBatchRetryFailed": "Başarısızları yeniden dene",
   "snippetBatchQueued": "Sırada",
-  "snippetBatchSkipped": "Atlandı"
+  "snippetBatchSkipped": "Atlandı",
+  "snippetBatchSent": "Gönderildi"
 }

@@ -7528,4 +7528,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get snippetBatchSkipped => 'Atlandı';
+
+  @override
+  String get snippetBatchSent => 'Gönderildi';
 }

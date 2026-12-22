@@ -2117,5 +2117,6 @@
   "snippetBatchStopOnError": "單一指令失敗時停止該機後續指令",
   "snippetBatchRetryFailed": "重試失敗",
   "snippetBatchQueued": "排隊中",
-  "snippetBatchSkipped": "已略過"
+  "snippetBatchSkipped": "已略過",
+  "snippetBatchSent": "已傳送"
 }

@@ -7263,4 +7263,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get snippetBatchSkipped => '건너뜀';
+
+  @override
+  String get snippetBatchSent => '전송됨';
 }

@@ -2117,5 +2117,6 @@
   "snippetBatchStopOnError": "Hentikan skrip berikutnya saat terjadi error",
   "snippetBatchRetryFailed": "Coba ulang yang gagal",
   "snippetBatchQueued": "Dalam antrean",
-  "snippetBatchSkipped": "Dilewati"
+  "snippetBatchSkipped": "Dilewati",
+  "snippetBatchSent": "Terkirim"
 }

@@ -2117,5 +2117,6 @@
   "snippetBatchStopOnError": "单条出错时停止该机后续脚本",
   "snippetBatchRetryFailed": "重试失败",
   "snippetBatchQueued": "排队中",
-  "snippetBatchSkipped": "已跳过"
+  "snippetBatchSkipped": "已跳过",
+  "snippetBatchSent": "已发送"
 }

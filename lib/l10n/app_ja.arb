@@ -2117,5 +2117,6 @@
   "snippetBatchStopOnError": "エラー時に残りのスクリプトを停止",
   "snippetBatchRetryFailed": "失敗分を再試行",
   "snippetBatchQueued": "待機中",
-  "snippetBatchSkipped": "スキップ"
+  "snippetBatchSkipped": "スキップ",
+  "snippetBatchSent": "送信済み"
 }

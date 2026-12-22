@@ -2128,5 +2128,6 @@
   "snippetBatchStopOnError": "توقف اسکریپت‌های بعدی در صورت خطا",
   "snippetBatchRetryFailed": "تلاش مجدد ناموفق‌ها",
   "snippetBatchQueued": "در صف",
-  "snippetBatchSkipped": "رد شد"
+  "snippetBatchSkipped": "رد شد",
+  "snippetBatchSent": "ارسال شد"
 }

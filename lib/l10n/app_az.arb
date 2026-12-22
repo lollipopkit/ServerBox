@@ -2117,5 +2117,6 @@
   "snippetBatchStopOnError": "Xəta olduqda qalan skriptləri dayandır",
   "snippetBatchRetryFailed": "Uğursuzları yenidən sına",
   "snippetBatchQueued": "Növbədə",
-  "snippetBatchSkipped": "Keçildi"
+  "snippetBatchSkipped": "Keçildi",
+  "snippetBatchSent": "Göndərildi"
 }

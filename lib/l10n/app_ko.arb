@@ -2117,5 +2117,6 @@
   "snippetBatchStopOnError": "오류 시 남은 스크립트 중지",
   "snippetBatchRetryFailed": "실패 항목 재시도",
   "snippetBatchQueued": "대기 중",
-  "snippetBatchSkipped": "건너뜀"
+  "snippetBatchSkipped": "건너뜀",
+  "snippetBatchSent": "전송됨"
 }

@@ -322,7 +322,7 @@ extension _Sheets on _WorkspaceTabState {
                   l10n.workspaceSyncWakeSummary(
                     snap.connected,
                     snap.total,
-                    snap.notReady,
+                    snap.total - snap.connected,
                   ),
                   style: UIs.text13Grey,
                 ),
@@ -369,10 +369,12 @@ extension _Sheets on _WorkspaceTabState {
     if (_state.current.id != ws.id) return;
     switch (action) {
       case _SyncWakeChoice.wakeAll:
+        _mirror.unpinAll();
         _wakeAllTerminals();
         _ws.setSync(true);
         Toast.show(l10n.workspaceSyncOnToast);
       case _SyncWakeChoice.readyOnly:
+        _mirror.pinConnectedOnly(_state.current);
         _ws.setSync(true);
         Toast.show(l10n.workspaceSyncOnToast);
     }
@@ -403,7 +405,9 @@ extension _Sheets on _WorkspaceTabState {
                       final canWake =
                           target.state == WsTermSyncState.unopened ||
                           target.state == WsTermSyncState.asleep ||
-                          target.state == WsTermSyncState.failed;
+                          target.state == WsTermSyncState.failed ||
+                          (!target.synced &&
+                              target.state == WsTermSyncState.connected);
                       return _SyncTargetRow(
                         target: target,
                         spi: servers[target.tab.serverId],
@@ -430,14 +434,16 @@ extension _Sheets on _WorkspaceTabState {
           ),
           ValueListenableBuilder<WsSyncSnapshot>(
             valueListenable: _mirror.status,
-            builder: (_, snap, _) => snap.notReady > 0
+            builder: (_, snap, _) => snap.wakeOrJoinCount > 0
                 ? FilledButton(
                     onPressed: () {
                       if (!mounted) return;
                       _wakeAllTerminals();
                       context.popSheet();
                     },
-                    child: Text(l10n.workspaceSyncWakeMore(snap.notReady)),
+                    child: Text(
+                      l10n.workspaceSyncWakeMore(snap.wakeOrJoinCount),
+                    ),
                   )
                 : Btn.text(
                     text: libL10n.close,
@@ -474,9 +480,13 @@ class _SyncTargetRow extends StatelessWidget {
     final name = spi?.name ?? target.tab.serverId;
     final addr = spi == null ? '' : SpiRouteQuery.displayAddrOf(spi!);
     final (label, color) = switch (target.state) {
-      WsTermSyncState.connected => (
+      WsTermSyncState.connected when target.synced => (
         l10n.workspaceSyncStateReady,
         dark ? const Color(0xFF4ADE80) : const Color(0xFF15803D),
+      ),
+      WsTermSyncState.connected => (
+        l10n.tailscaleStateConnected,
+        scheme.onSurfaceVariant,
       ),
       WsTermSyncState.connecting => (l10n.connecting, scheme.primary),
       WsTermSyncState.unopened => (
@@ -550,9 +560,11 @@ class _SyncTargetRow extends StatelessWidget {
           if (onWake != null) ...[
             const SizedBox(width: 4),
             Btn.text(
-              text: target.state == WsTermSyncState.failed
-                  ? libL10n.retry
-                  : l10n.connect,
+              text: switch (target.state) {
+                WsTermSyncState.failed => libL10n.retry,
+                WsTermSyncState.connected => libL10n.add,
+                _ => l10n.connect,
+              },
               onTap: onWake,
             ),
           ],

@@ -262,7 +262,7 @@ class _SyncBar extends StatelessWidget {
         final total = snap.total > 0
             ? snap.total
             : ws.tabs.where((t) => t.view == WorkspaceView.term).length;
-        final ready = snap.connected;
+        final ready = snap.syncedConnected;
         final partial = total > 0 && ready < total;
         final bg = partial
             ? Colors.amber.withValues(alpha: dark ? 0.16 : 0.14)
@@ -299,10 +299,10 @@ class _SyncBar extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (snap.notReady > 0) ...[
+                  if (snap.wakeOrJoinCount > 0) ...[
                     const SizedBox(width: 6),
                     _SyncBarChip(
-                      label: l10n.workspaceSyncWakeMore(snap.notReady),
+                      label: l10n.workspaceSyncWakeMore(snap.wakeOrJoinCount),
                       fg: fg,
                       onTap: host._wakeAllTerminals,
                     ),
@@ -842,8 +842,15 @@ class _StripTabState extends ConsumerState<_StripTab> {
             ValueListenableBuilder<WsSyncSnapshot>(
               valueListenable: pane.host._mirror.status,
               builder: (_, snap, _) {
-                final st = snap.stateOf(tab.id);
-                final color = switch (st) {
+                final target = snap.targetOf(tab.id);
+                if (target != null && !target.synced) {
+                  return Icon(
+                    Icons.sync_disabled,
+                    size: 15,
+                    color: fg.withValues(alpha: fg.a * 0.45),
+                  );
+                }
+                final color = switch (target?.state) {
                   WsTermSyncState.connected => scheme.primary,
                   WsTermSyncState.failed ||
                   WsTermSyncState.unavailable => scheme.error,

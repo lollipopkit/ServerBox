@@ -7523,4 +7523,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get snippetBatchSkipped => 'Dilewati';
+
+  @override
+  String get snippetBatchSent => 'Terkirim';
 }

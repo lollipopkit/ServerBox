@@ -325,7 +325,7 @@ void main() {
     );
   });
 
-  test('validateSnippetBatchMatrix flags servers missing placeholders', () {
+  test('validateSnippetBatchMatrix reports failing step index per server', () {
     final s1 = seedSshServer(
       id: 'srv-1',
       name: 'web-1',
@@ -334,10 +334,14 @@ void main() {
     );
     final s2 = seedSshServer(id: 'srv-2', name: 'web-2', host: '10.0.0.2');
     final errs = validateSnippetBatchMatrix(
-      const [Snippet(id: 'sn-1', name: 'sudo', script: r'echo ${pwd}')],
+      const [
+        Snippet(id: 'sn-1', name: 'ready', script: 'echo ready'),
+        Snippet(id: 'sn-2', name: 'sudo', script: r'echo ${pwd}'),
+      ],
       [s1, s2],
     );
     expect(errs.containsKey('srv-1'), isFalse);
-    expect(errs.containsKey('srv-2'), isTrue);
+    expect(errs['srv-2']?.stepIndex, 1);
+    expect(errs['srv-2']?.message, isNotEmpty);
   });
 }

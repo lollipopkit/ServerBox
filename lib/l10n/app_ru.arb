@@ -2112,10 +2112,11 @@
   "workspaceSyncStateUnopened": "Не открыт",
   "snippetBatchSelect": "Пакетный запуск",
   "snippetBatchRunServers": "Выбрать серверы ({count})",
-  "snippetBatchConfirmTitle": "{snippets} сниппетов × {servers} серверов",
+  "snippetBatchConfirmTitle": "{snippets, plural, one{{snippets} сниппет} few{{snippets} сниппета} many{{snippets} сниппетов} other{{snippets} сниппетов}} × {servers, plural, one{{servers} сервер} few{{servers} сервера} many{{servers} серверов} other{{servers} серверов}}",
   "snippetBatchOrder": "Порядок выполнения",
   "snippetBatchStopOnError": "Остановить оставшиеся скрипты при ошибке",
   "snippetBatchRetryFailed": "Повторить неудачные",
   "snippetBatchQueued": "В очереди",
-  "snippetBatchSkipped": "Пропущено"
+  "snippetBatchSkipped": "Пропущено",
+  "snippetBatchSent": "Отправлено"
 }

@@ -2117,5 +2117,6 @@
   "snippetBatchStopOnError": "Overige scripts stoppen bij fout",
   "snippetBatchRetryFailed": "Mislukte opnieuw proberen",
   "snippetBatchQueued": "In wachtrij",
-  "snippetBatchSkipped": "Overgeslagen"
+  "snippetBatchSkipped": "Overgeslagen",
+  "snippetBatchSent": "Verzonden"
 }
