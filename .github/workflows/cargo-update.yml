@@ -1,0 +1,82 @@
+name: Cargo Update
+
+on:
+  schedule:
+    # Replaces Dependabot's Cargo updater, which cannot resolve workspaces with
+    # git submodule path dependencies.
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    name: Update Rust workspace Cargo.lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+
+      - uses: ./.github/actions/setup-rust-pinned
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-audit
+
+      - name: Update Cargo.lock
+        id: update
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo update
+          if git diff --quiet Cargo.lock; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Cargo.lock is already up to date."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --stat Cargo.lock
+          fi
+
+      - name: Run cargo audit on updated lockfile
+        if: steps.update.outputs.changed == 'true'
+        shell: bash
+        run: cargo audit
+
+      - name: Open pull request
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch="chore/cargo-update-$(date -u +%Y%m%d-%H%M%S)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -b "$branch"
+          git add Cargo.lock
+          git commit -m "chore(deps): update Rust workspace Cargo.lock"
+          git push -u origin "$branch"
+
+          pr_url="$(gh pr create \
+            --base main \
+            --head "$branch" \
+            --title "chore(deps): update Rust workspace Cargo.lock" \
+            --body "Automated weekly \`cargo update\` for the Rust workspace (replaces Dependabot Cargo updates, which cannot resolve git submodule workspace members). Passes \`cargo audit\`. Note: close and reopen this PR to trigger full CI if created with \`GITHUB_TOKEN\`.")"
+
+          # Supersede any older open automated cargo-update PRs without force-pushing.
+          old_prs="$(gh pr list --base main --state open --author "app/github-actions" --json number,headRefName,isCrossRepository \
+            --jq ".[] | select((.isCrossRepository | not) and (.headRefName | startswith(\"chore/cargo-update-\")) and .headRefName != \"$branch\") | .number")"
+          while IFS= read -r num; do
+            [[ -n "$num" ]] || continue
+            gh pr close "$num" --delete-branch --comment "Superseded by $pr_url."
+          done <<< "$old_prs"
