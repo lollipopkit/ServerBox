@@ -115,6 +115,7 @@ export class AgentStore {
     try {
       const list = await agentApi.list(this.entry)
       this.flows = list.flows
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity
       const activeIds = new Set(
         list.flows
           .filter((f) => f.status === 'running' || f.status === 'queued' || f.status === 'waiting')
