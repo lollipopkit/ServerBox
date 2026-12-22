@@ -364,18 +364,24 @@ impl From<HttpPolicyError> for crate::runtime::AppError {
 #[derive(Debug, Clone)]
 pub struct HttpPolicy {
     rules: Vec<AllowRule>,
+    has_allowlist: bool,
     allow_loopback_implicit: bool,
 }
 
 impl HttpPolicy {
     /// Builds a policy from manifest `httpAllow` entries. Invalid entries are
-    /// ignored (fail-closed) when constructed at runtime after validation.
+    /// ignored (fail-closed: a non-empty `allow` with no valid rules denies
+    /// all targets rather than falling back to unrestricted public access).
     pub fn new(allow: &[String], allow_loopback_implicit: bool) -> Self {
         let rules = allow
             .iter()
             .filter_map(|e| parse_allow_rule(e).ok())
             .collect();
-        Self { rules, allow_loopback_implicit }
+        Self {
+            rules,
+            has_allowlist: !allow.is_empty(),
+            allow_loopback_implicit,
+        }
     }
 
     /// Validates HTTP method, headers, and URL syntax + pre-DNS SSRF/allowlist rules.
@@ -431,7 +437,7 @@ impl HttpPolicy {
                         "loopback host `{norm}` is blocked by SSRF policy"
                     )));
                 }
-                if !self.rules.is_empty() && !self.domain_could_match_rules(&norm, port) {
+                if self.has_allowlist && !self.domain_could_match_rules(&norm, port) {
                     return Err(HttpPolicyError::PermissionDenied(format!(
                         "host `{norm}` is not in manifest httpAllow"
                     )));
@@ -551,7 +557,7 @@ impl HttpPolicy {
         }
 
         // Publicly routable address.
-        if self.rules.is_empty() {
+        if !self.has_allowlist {
             return Ok(());
         }
         let allowed = self.rules.iter().any(|r| matches!(r, AllowRule::Public))
@@ -712,6 +718,15 @@ mod tests {
         ));
         assert!(ip_only.check_resolved_ip("localhost", 11434, "127.0.0.1".parse().unwrap()).is_ok());
         assert!(ip_only.check_resolved_ip("localhost", 11434, "::1".parse().unwrap()).is_err());
+
+        // Non-empty httpAllow containing only invalid/unrecognized entries must
+        // fail closed rather than falling back to unrestricted public access.
+        let invalid_only = HttpPolicy::new(&["169.254.169.254".into()], false);
+        assert!(matches!(
+            invalid_only.check_url("https://example.com/"),
+            Err(HttpPolicyError::PermissionDenied(_))
+        ));
+        assert!(invalid_only.check_resolved_ip("example.com", 443, "1.1.1.1".parse().unwrap()).is_err());
     }
 
     #[test]

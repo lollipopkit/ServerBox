@@ -104,6 +104,7 @@ class PluginReactiveView extends ConsumerStatefulWidget {
   final String? pluginId;
   final BigInt? pluginGeneration;
   final bool allowNetwork;
+  final List<String> httpAllow;
   final PluginRemoteActionExecutor onRemoteAction;
   final PluginRunJobExecutor? onRunJob;
   final PluginReactiveController? controller;
@@ -125,6 +126,7 @@ class PluginReactiveView extends ConsumerStatefulWidget {
     this.pluginId,
     this.pluginGeneration,
     this.allowNetwork = false,
+    this.httpAllow = const [],
     required this.onRemoteAction,
     this.onRunJob,
     this.controller,
@@ -623,6 +625,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
                 pluginId: widget.pluginId,
                 pluginGeneration: widget.pluginGeneration,
                 allowNetwork: widget.allowNetwork,
+                httpAllow: widget.httpAllow,
                 child: _ReactiveNode(
                   sessionId: sid,
                   node: sheet.body,
@@ -678,6 +681,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
               pluginId: widget.pluginId,
               pluginGeneration: widget.pluginGeneration,
               allowNetwork: widget.allowNetwork,
+              httpAllow: widget.httpAllow,
               child: _buildCenteredSliverScrollView(
                 padding: const EdgeInsets.fromLTRB(13, 12, 13, 24),
                 buildSliver: (bottomSpacing) => _ReactiveSliverNode(
@@ -730,6 +734,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
         pluginId: widget.pluginId,
         pluginGeneration: widget.pluginGeneration,
         allowNetwork: widget.allowNetwork,
+        httpAllow: widget.httpAllow,
         child: AnimatedSwitcher(
           duration: fadeDuration,
           layoutBuilder: (currentChild, previousChildren) => Stack(
@@ -767,6 +772,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
         pluginId: widget.pluginId,
         pluginGeneration: widget.pluginGeneration,
         allowNetwork: widget.allowNetwork,
+        httpAllow: widget.httpAllow,
         child: widget.onRefresh == null
             ? scrollView
             : RefreshIndicator(
@@ -812,6 +818,7 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
       pluginId: widget.pluginId,
       pluginGeneration: widget.pluginGeneration,
       allowNetwork: widget.allowNetwork,
+      httpAllow: widget.httpAllow,
       child: body,
     );
   }
@@ -1045,12 +1052,14 @@ final class _PluginTargetScope extends InheritedWidget {
   final String? pluginId;
   final BigInt? pluginGeneration;
   final bool allowNetwork;
+  final List<String> httpAllow;
 
   const _PluginTargetScope({
     required this.serverId,
     this.pluginId,
     this.pluginGeneration,
     this.allowNetwork = false,
+    this.httpAllow = const [],
     required super.child,
   });
 
@@ -1064,7 +1073,8 @@ final class _PluginTargetScope extends InheritedWidget {
       serverId != oldWidget.serverId ||
       pluginId != oldWidget.pluginId ||
       pluginGeneration != oldWidget.pluginGeneration ||
-      allowNetwork != oldWidget.allowNetwork;
+      allowNetwork != oldWidget.allowNetwork ||
+      !listEquals(httpAllow, oldWidget.httpAllow);
 }
 
 /// Signals that descendant form controls (`Input`, `InputDropdown`) already sit
@@ -1279,9 +1289,14 @@ final class _ReactiveNode extends StatelessWidget {
       () {
         final scope = _PluginTargetScope.scopeOf(context);
         final allowNetwork = scope?.allowNetwork ?? false;
+        final httpAllow = scope?.httpAllow ?? const <String>[];
         final hasValidLeadingImage =
             leadingImage != null &&
-            parsePluginUiImageSrc(leadingImage, allowNetwork: allowNetwork) !=
+            parsePluginUiImageSrc(
+                  leadingImage,
+                  allowNetwork: allowNetwork,
+                  httpAllow: httpAllow,
+                ) !=
                 null;
         return ListTile(
           leading: hasValidLeadingImage
@@ -1290,6 +1305,7 @@ final class _ReactiveNode extends StatelessWidget {
                   pluginId: scope?.pluginId,
                   pluginGeneration: scope?.pluginGeneration,
                   allowNetwork: allowNetwork,
+                  httpAllow: httpAllow,
                   alt: title,
                   width: 28,
                   height: 28,
@@ -3509,6 +3525,7 @@ final class _BoundImage extends ConsumerWidget {
       pluginId: scope?.pluginId,
       pluginGeneration: scope?.pluginGeneration,
       allowNetwork: scope?.allowNetwork ?? false,
+      httpAllow: scope?.httpAllow ?? const [],
       alt: node.alt,
       width: node.width,
       height: node.height,

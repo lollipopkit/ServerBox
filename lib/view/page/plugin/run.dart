@@ -1354,6 +1354,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         pluginId: plugin.id,
         pluginGeneration: plugin.generation,
         allowNetwork: plugin.approvedPermissions.contains('network'),
+        httpAllow: plugin.httpAllow,
         controller: _reactiveController,
         scrollable: true,
         headerSlivers: headers,

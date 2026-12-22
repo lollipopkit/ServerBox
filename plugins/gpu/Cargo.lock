@@ -122,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-gpu"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "roxmltree",
  "sbm_plugin_sdk",

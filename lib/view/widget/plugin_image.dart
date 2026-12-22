@@ -6,10 +6,12 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:extended_image/extended_image.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/core/plugin/plugin_http_policy.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
@@ -497,10 +499,12 @@ final class ParsedPluginHttpsSrc extends ParsedPluginImageSrc {
 }
 
 /// Validates and parses a declarative UI image source (`asset://`,
-/// `data:image/*;base64,`, or `https://` gated on [allowNetwork]).
+/// `data:image/*;base64,`, or `https://` gated on [allowNetwork] and
+/// [httpAllow]).
 ParsedPluginImageSrc? parsePluginUiImageSrc(
   String? raw, {
   required bool allowNetwork,
+  List<String> httpAllow = const [],
 }) {
   if (raw == null || raw.isEmpty) return null;
   for (var i = 0; i < raw.length; i++) {
@@ -543,9 +547,7 @@ ParsedPluginImageSrc? parsePluginUiImageSrc(
     if (RegExp(r'\s').hasMatch(raw)) return null;
     final uri = Uri.tryParse(raw);
     if (uri == null ||
-        uri.scheme != 'https' ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty) {
+        !PluginHttpPolicy(httpAllow).checkUri(uri, httpsOnly: true)) {
       return null;
     }
     return ParsedPluginHttpsSrc(uri);
@@ -664,8 +666,17 @@ abstract final class PluginImageCache {
   static String assetKey(String pluginId, BigInt? generation, String relPath) =>
       'asset:$pluginId:${_epochFor(pluginId)}:${generation ?? BigInt.zero}:$relPath';
 
-  static String remoteKey(String url, String? expectedSha256, int maxBytes) =>
-      'https:$url:${expectedSha256 ?? ''}:$maxBytes';
+  static String remoteKey(
+    String url,
+    String? expectedSha256,
+    int maxBytes, {
+    List<String> httpAllow = const [],
+  }) {
+    final fp = PluginHttpPolicy.cacheFingerprint(httpAllow);
+    return fp.isEmpty
+        ? 'https:$url:${expectedSha256 ?? ''}:$maxBytes'
+        : 'https:$url:${expectedSha256 ?? ''}:$maxBytes:allow=$fp';
+  }
 
   static Future<CachedPluginImage?> loadAsset(
     PluginService service, {
@@ -712,17 +723,24 @@ abstract final class PluginImageCache {
     Uri uri, {
     String? expectedSha256,
     int maxBytes = kMaxPluginAssetBytes,
+    List<String> httpAllow = const [],
   }) {
-    if (uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+    final policy = PluginHttpPolicy(httpAllow);
+    if (!policy.checkUri(uri, httpsOnly: true)) {
       return Future.value(null);
     }
-    final key = remoteKey(uri.toString(), expectedSha256, maxBytes);
+    final key = remoteKey(
+      uri.toString(),
+      expectedSha256,
+      maxBytes,
+      httpAllow: httpAllow,
+    );
     if (hasCached(key)) {
       return Future.value(peek(key, maxBytes: maxBytes));
     }
     return _inFlight.putIfAbsent(key, () async {
       try {
-        final outcome = await _fetchHttpsBounded(uri, maxBytes);
+        final outcome = await _fetchHttpsBounded(uri, maxBytes, policy);
         if (outcome.deterministicFailure) {
           _put(key, null, negativeTtl: _negativeTtl);
           return null;
@@ -755,7 +773,7 @@ abstract final class PluginImageCache {
   }
 
   static Future<({Uint8List? bytes, bool deterministicFailure})>
-  _fetchHttpsBounded(Uri uri, int maxBytes) async {
+  _fetchHttpsBounded(Uri uri, int maxBytes, PluginHttpPolicy policy) async {
     final override = remoteFetcherOverride;
     if (override != null) {
       final bytes = await override(uri, maxBytes);
@@ -767,10 +785,16 @@ abstract final class PluginImageCache {
       return left.isNegative ? Duration.zero : left;
     }
 
-    final client = HttpClient()..connectionTimeout = _httpTimeout;
+    final client = PluginHttpPolicy.createPinnedHttpClient(
+      policy,
+      connectionTimeout: _httpTimeout,
+    );
     try {
       var current = uri;
       for (var hop = 0; hop <= _maxRedirects; hop++) {
+        if (!policy.checkUri(current, httpsOnly: true)) {
+          return (bytes: null, deterministicFailure: true);
+        }
         final rem = remaining();
         if (rem == Duration.zero) {
           return (bytes: null, deterministicFailure: false);
@@ -789,10 +813,8 @@ abstract final class PluginImageCache {
             return (bytes: null, deterministicFailure: true);
           }
           final next = current.resolve(loc);
-          if (next.scheme != 'https' ||
-              next.host.isEmpty ||
-              next.userInfo.isNotEmpty ||
-              next.toString().length > kMaxUiImageUrlBytes) {
+          if (next.toString().length > kMaxUiImageUrlBytes ||
+              !policy.checkUri(next, httpsOnly: true)) {
             return (bytes: null, deterministicFailure: true);
           }
           current = next;
@@ -868,6 +890,7 @@ class PluginImageWidget extends ConsumerStatefulWidget {
   final BigInt? pluginGeneration;
   final String? expectedSha256;
   final bool allowNetwork;
+  final List<String> httpAllow;
   final int maxRemoteBytes;
   final String? alt;
   final double? width;
@@ -885,6 +908,7 @@ class PluginImageWidget extends ConsumerStatefulWidget {
     this.pluginGeneration,
     this.expectedSha256,
     this.allowNetwork = false,
+    this.httpAllow = const [],
     this.maxRemoteBytes = kMaxPluginAssetBytes,
     this.alt,
     this.width,
@@ -956,6 +980,7 @@ class _PluginImageWidgetState extends ConsumerState<PluginImageWidget> {
         oldWidget.pluginGeneration != widget.pluginGeneration ||
         oldWidget.expectedSha256 != widget.expectedSha256 ||
         oldWidget.allowNetwork != widget.allowNetwork ||
+        !listEquals(oldWidget.httpAllow, widget.httpAllow) ||
         oldWidget.maxRemoteBytes != widget.maxRemoteBytes) {
       _syncSource();
     }
@@ -968,6 +993,7 @@ class _PluginImageWidgetState extends ConsumerState<PluginImageWidget> {
     final parsed = parsePluginUiImageSrc(
       widget.src,
       allowNetwork: widget.allowNetwork,
+      httpAllow: widget.httpAllow,
     );
     if (parsed is ParsedPluginAssetSrc) {
       return PluginImageCache.assetKey(
@@ -1000,6 +1026,7 @@ class _PluginImageWidgetState extends ConsumerState<PluginImageWidget> {
     final parsed = parsePluginUiImageSrc(
       widget.src,
       allowNetwork: widget.allowNetwork,
+      httpAllow: widget.httpAllow,
     );
     switch (parsed) {
       case null:
@@ -1045,6 +1072,7 @@ class _PluginImageWidgetState extends ConsumerState<PluginImageWidget> {
           uri.toString(),
           widget.expectedSha256,
           widget.maxRemoteBytes,
+          httpAllow: widget.httpAllow,
         );
         if (PluginImageCache.hasCached(key)) {
           _activeKey = key;
@@ -1058,6 +1086,7 @@ class _PluginImageWidgetState extends ConsumerState<PluginImageWidget> {
             uri,
             expectedSha256: widget.expectedSha256,
             maxBytes: widget.maxRemoteBytes,
+            httpAllow: widget.httpAllow,
           ).then((res) {
             if (!mounted || seq != _reqSeq || _activeKey != key) return;
             setState(() => _loaded = res);

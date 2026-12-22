@@ -896,7 +896,7 @@ impl AppHost for DartHostBridge {
 
         let port = url.port_or_known_default().unwrap_or(0);
         let client = app_http_client(&self.http_allow, port)?;
-        let mut builder = client.request(method, url).timeout(timeout);
+        let mut builder = client.request(method, url);
         for (k, v) in &req.headers {
             let name = reqwest::header::HeaderName::from_bytes(k.as_bytes())
                 .map_err(|_| AppError::InvalidArgument("header".into()))?;
@@ -910,16 +910,23 @@ impl AppHost for DartHostBridge {
 
         // Enforce live server-scope revocation before sending the native HTTP
         // request so removing a server from `pluginAllowedServers` takes effect
-        // immediately for running invocations.
+        // immediately for running invocations, bounded by the request deadline.
         if self.target_id.as_deref().is_some_and(|s| !s.is_empty()) {
-            let scope_fut = (self.callback)(PluginHostCall::CheckServerScope);
+            let Some(scope_remaining) = deadline.checked_duration_since(tokio::time::Instant::now())
+            else {
+                return Err(AppError::DeadlineExceeded);
+            };
+            let scope_fut = tokio::time::timeout(
+                scope_remaining,
+                (self.callback)(PluginHostCall::CheckServerScope),
+            );
             let scope_reply = if let Some(rx) = cancel_rx.as_mut() {
                 tokio::select! {
                     _ = wait_cancel_signal(rx) => return Err(AppError::Cancelled),
-                    reply = scope_fut => reply,
+                    reply = scope_fut => reply.map_err(|_| AppError::DeadlineExceeded)?,
                 }
             } else {
-                scope_fut.await
+                scope_fut.await.map_err(|_| AppError::DeadlineExceeded)?
             };
             match scope_reply {
                 PluginHostReply::Unit => {}
@@ -927,7 +934,11 @@ impl AppHost for DartHostBridge {
             }
         }
 
-        let send_fut = builder.send();
+        let Some(send_remaining) = deadline.checked_duration_since(tokio::time::Instant::now())
+        else {
+            return Err(AppError::DeadlineExceeded);
+        };
+        let send_fut = builder.timeout(send_remaining).send();
         let mut response = if let Some(rx) = cancel_rx.as_mut() {
             tokio::select! {
                 _ = wait_cancel_signal(rx) => return Err(AppError::Cancelled),
