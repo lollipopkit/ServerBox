@@ -120,5 +120,6 @@ scripts/.local/
 
 # Standalone Wasm plugin build outputs and packaged bundles.
 *.fsba
+/plugins/target/
 /plugins/*/target/
 /plugins/*/backend.wasm

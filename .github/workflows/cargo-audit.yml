@@ -44,24 +44,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          shopt -s nullglob
 
-          # Note: `monitor/apps/*/Cargo.lock` are pinned to signed `SIGNATURE` bundles;
-          # include them here once those desk app bundles are rebuilt and re-signed.
           required_lockfiles=(
             Cargo.lock
+            monitor/apps/Cargo.lock
+            plugins/Cargo.lock
             packages/fl_lib/rust/Cargo.lock
             packages/fl_pi_llm/fl_pi_llm/rust/Cargo.lock
             monitor/tests/apps/probe/Cargo.lock
           )
-          plugin_lockfiles=(plugins/*/Cargo.lock)
 
           fetched=0
           failed=0
-          audit_lockfile() {
-            local lock="$1"
+          for lock in "${required_lockfiles[@]}"; do
+            if [[ ! -f "$lock" ]]; then
+              echo "::error::Missing required lockfile: $lock"
+              failed=1
+              continue
+            fi
             echo "::group::cargo audit ($lock)"
-            local args=(--file "$lock")
+            args=(--file "$lock")
             if [[ "$fetched" -eq 1 ]]; then
               args=(--no-fetch "${args[@]}")
             fi
@@ -73,22 +75,5 @@ jobs:
               fetched=1
             fi
             echo "::endgroup::"
-          }
-
-          for lock in "${required_lockfiles[@]}"; do
-            if [[ ! -f "$lock" ]]; then
-              echo "::error::Missing required lockfile: $lock"
-              failed=1
-              continue
-            fi
-            audit_lockfile "$lock"
-          done
-
-          if [[ ${#plugin_lockfiles[@]} -eq 0 ]]; then
-            echo "::error::No plugin Cargo.lock files matched plugins/*/Cargo.lock"
-            failed=1
-          fi
-          for lock in "${plugin_lockfiles[@]}"; do
-            audit_lockfile "$lock"
           done
           exit "$failed"

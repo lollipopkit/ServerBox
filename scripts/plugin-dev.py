@@ -186,23 +186,29 @@ def _reproducible_stage(repo_root: Path, plugin_dir: Path):
 
     parts = rel_plugin.parts
     if len(parts) == 2 and parts[0] == "plugins":
-        shared_rels = (
+        # Bundled plugins share a single workspace at `plugins/Cargo.toml`, so Cargo
+        # needs the workspace manifest, lockfile, and every member manifest staged.
+        stage_rels = (
             Path("crates/sbm_plugin_sdk"),
             Path("crates/sbm_app_runtime/wit"),
             Path("crates/sbm_app_runtime/wit-monitor"),
+            Path("plugins"),
         )
     elif len(parts) == 3 and parts[0] == "monitor" and parts[1] == "apps":
-        shared_rels = (
+        # Desk apps share a single workspace at `monitor/apps/Cargo.toml`, so Cargo
+        # needs the workspace manifest, lockfile, and every member manifest staged.
+        stage_rels = (
             Path("crates/sbm_parser"),
             Path("crates/sbm_plugin_sdk"),
             Path("monitor/wit"),
             Path("monitor/wit-monitor"),
+            Path("monitor/apps"),
         )
     else:
         yield repo_resolved, plugin_resolved
         return
 
-    for rel in (*shared_rels, rel_plugin):
+    for rel in stage_rels:
         _check_no_symlink_components(repo_resolved, rel)
         if not (repo_resolved / rel).resolve().is_relative_to(repo_resolved):
             raise RuntimeError(f"reproducible build input escapes repo root: {rel}")
@@ -256,7 +262,7 @@ def _reproducible_stage(repo_root: Path, plugin_dir: Path):
         REPRODUCIBLE_STAGE_ROOT.mkdir(mode=0o700)
         created_st = os.lstat(REPRODUCIBLE_STAGE_ROOT)
         try:
-            for rel in (*shared_rels, rel_plugin):
+            for rel in stage_rels:
                 _copy_stage_tree(repo_resolved / rel, REPRODUCIBLE_STAGE_ROOT / rel)
             yield REPRODUCIBLE_STAGE_ROOT, REPRODUCIBLE_STAGE_ROOT / rel_plugin
         finally:
@@ -315,7 +321,10 @@ def build_wasm(
         # Never expose the first-party signing key to cargo build scripts or proc-macros.
         env.pop("SBM_APP_SIGNING_KEY", None)
         if build_plugin_dir != plugin_dir and not env.get("CARGO_TARGET_DIR"):
-            env["CARGO_TARGET_DIR"] = str(plugin_dir / "target")
+            workspace_root = (
+                plugin_dir.parent if (plugin_dir.parent / "Cargo.toml").is_file() else plugin_dir
+            )
+            env["CARGO_TARGET_DIR"] = str(workspace_root / "target")
         if reproducible:
             cargo_home = Path(env.get("CARGO_HOME", str(Path.home() / ".cargo"))).resolve()
             rustup_home = Path(env.get("RUSTUP_HOME", str(Path.home() / ".rustup"))).resolve()
@@ -826,7 +835,7 @@ def _run_build_desk_ui_in_docker(
         "mkdir -p /tmp/sb-desk-ui/monitor/frontend /tmp/sb-desk-ui/monitor/sdk /tmp/sb-desk-ui/monitor/apps",
         "tar -C /src/monitor/frontend --exclude=node_modules --exclude=dist -cf - . | tar -C /tmp/sb-desk-ui/monitor/frontend -xf -",
         "tar -C /src/monitor/sdk -cf - serverbox-desk | tar -C /tmp/sb-desk-ui/monitor/sdk -xf -",
-        "tar -C /src/monitor/apps --exclude='*/target' -cf - . | tar -C /tmp/sb-desk-ui/monitor/apps -xf -",
+        "tar -C /src/monitor/apps --exclude='./target' --exclude='*/target' -cf - . | tar -C /tmp/sb-desk-ui/monitor/apps -xf -",
         f"cd /tmp/sb-desk-ui/monitor/frontend && {npm_cmd}",
         f"for app in {q_apps}; do "
         "SBM_APP=\"$app\" npx vite build -c vite.app.config.ts; "

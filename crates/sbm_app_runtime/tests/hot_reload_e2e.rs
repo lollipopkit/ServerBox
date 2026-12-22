@@ -460,7 +460,7 @@ fn find_cron_fsba() -> Option<Vec<u8>> {
     if let Ok(bytes) = std::fs::read(&bundled) {
         return Some(bytes);
     }
-    let wasm = base.join("plugins/cron/target/wasm32-wasip2/release/sbm_plugin_cron.wasm");
+    let wasm = base.join("plugins/target/wasm32-wasip2/release/sbm_plugin_cron.wasm");
     let manifest = base.join("plugins/cron/manifest.json");
     if let (Ok(w), Ok(m)) = (std::fs::read(&wasm), std::fs::read(&manifest)) {
         return Some(make_fsba(&m, &w));

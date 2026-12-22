@@ -40,12 +40,9 @@ rustup target add --toolchain "$rust_toolchain" "${rust_targets[@]}" wasm32-wasi
 rustup run "$rust_toolchain" cargo fetch \
   --locked \
   --manifest-path crates/sbm_ffi/Cargo.toml
-for plugin_manifest in plugins/*/Cargo.toml; do
-  [ -f "$plugin_manifest" ] || continue
-  rustup run "$rust_toolchain" cargo fetch \
-    --locked \
-    --manifest-path "$plugin_manifest"
-done
+rustup run "$rust_toolchain" cargo fetch \
+  --locked \
+  --manifest-path plugins/Cargo.toml
 # Prefetch the Go modules for `native/tailscale` into $HOME/go/pkg/mod so the
 # offline build hook compiles `libserverbox_tsnet.so` without network access.
 (cd native/tailscale && GOTOOLCHAIN=local go mod download)
