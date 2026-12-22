@@ -1,13 +1,13 @@
 version: 2
 
-# One group per language, not per directory: `rust`, `flutter`, `web`, `go`. What a
+# One group per language, not per directory: `flutter`, `web`, `go`. What a
 # review of a dependency bump needs is everything that moves together, and for
 # this repository that boundary is the toolchain — four npm directories are one
 # JavaScript upgrade, three of them linked to each other by `file:`.
 #
 # A group can only span the directories of a single `updates` entry, and an
-# entry is one ecosystem. So cargo, pub and npm are three entries and cannot be
-# fewer; `directories` is what lets the npm one cover all four at once.
+# entry is one ecosystem. `directories` is what lets the npm one cover all four
+# JavaScript packages at once.
 #
 # `cooldown: default-days: 7` on each of them is the same week that
 # `minimumReleaseAge = 604800` in the maintainer's bunfig applies locally: a
@@ -19,29 +19,11 @@ version: 2
 # security updates, which is the right way round: a fix for a known advisory
 # should not sit for a week, and those PRs keep arriving the day they exist.
 updates:
-  # Rust: the workspace root, not the member directories. Cargo.lock lives here
-  # and nowhere else, so a run scoped to a member can only widen that member's
-  # manifest and leaves the lock pinning the old version. It also covers every
-  # member without listing them — sbm_native was a member for months that no
-  # listing here ever named.
-  - package-ecosystem: cargo
-    directory: "/"
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      rust:
-        patterns:
-          - "*"
-    ignore:
-      # 0.2.190 stopped exporting the `_dyld_*` functions for iOS, and
-      # backtrace 0.3.76 — in the iOS build through the FFI crate — calls them:
-      # the iOS build fails to compile. Only this version: the next one is
-      # proposed as usual, and the iOS job says whether it is fixed.
-      # TODO: drop once a libc or backtrace release builds for iOS again.
-      - dependency-name: libc
-        versions: ["0.2.190"]
+  # Rust (`Cargo.lock`) is updated by `.github/workflows/cargo-update.yml` and
+  # audited by `.github/workflows/cargo-audit.yml` instead of Dependabot, because
+  # Dependabot's Cargo updater does not initialize git submodules referenced by
+  # the workspace (`packages/cmd_rules`, `packages/mosh.rs`, `packages/fl_lib`,
+  # `packages/fl_pi_llm`, `third_party/ironrdp`).
 
   - package-ecosystem: pub
     directory: "/"

@@ -112,7 +112,127 @@ dependencies = [
 ]
 
 [[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
+name = "sbm-plugin-battery"
+version = "0.2.2"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "sbm-plugin-benchmark"
+version = "0.2.1"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "sbm-plugin-cron"
+version = "0.2.3"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "sbm-plugin-firewall"
+version = "0.2.2"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "sbm-plugin-gpu"
+version = "0.2.3"
+dependencies = [
+ "roxmltree",
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "sbm-plugin-iperf"
+version = "0.2.3"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "sbm-plugin-process"
+version = "0.2.2"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "sbm-plugin-sensors"
+version = "0.2.4"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "sbm-plugin-services"
+version = "0.2.4"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "sbm-plugin-shares"
+version = "0.2.3"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
 name = "sbm-plugin-storage"
+version = "0.2.3"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "sbm-plugin-users"
 version = "0.2.3"
 dependencies = [
  "sbm_plugin_sdk",

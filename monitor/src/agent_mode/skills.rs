@@ -8,8 +8,8 @@
 
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use fl_pi_llm::host::skills::{self as pi_skills, FoundSkill, GitHubSource, Skill, SkillTool, Skills};
 use fl_pi_llm::host::{Fetch, FetchRequest, Tool};
@@ -17,9 +17,12 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
+use crate::utils::lock::LockExt;
+
 /// What a source's archive may be, downloaded and unpacked.
 const MAX_DOWNLOAD: usize = 50 << 20;
 const MAX_UNPACKED: usize = 200 << 20;
+const HEADER_ALLOWANCE: u64 = 32 << 20;
 const MAX_ENTRIES: usize = 20_000;
 /// One file of a skill, at most; a larger one is left out.
 const MAX_FILE: usize = 8 << 20;
@@ -135,33 +138,27 @@ pub async fn install(db: &SqlitePool, root: &Path, fetch: &dyn Fetch, input: &st
         return Err(InstallError::NoSkill);
     }
     let existing: Vec<String> = Skills::new(root).list().into_iter().map(|s| s.dir).collect();
-    let new = found.iter().filter(|s| !existing.contains(&pi_skills::dir_name(&s.name))).count();
+    let planned: Vec<(FoundSkill, String)> = found
+        .into_iter()
+        .map(|s| {
+            let dir = safe_skill_dir(&s.name)?;
+            Ok((s, dir))
+        })
+        .collect::<Result<_, InstallError>>()?;
+    let new = planned.iter().filter(|(_, dir)| !existing.contains(dir)).count();
     if existing.len() + new > MAX_SKILLS {
         return Err(InstallError::TooMany);
     }
     let now = chrono::Utc::now().to_rfc3339();
     let mut dirs = Vec::new();
-    for skill in found {
-        let dir = pi_skills::dir_name(&skill.name);
-        // Written beside, then put in place: a failure leaves the old one.
-        let staged = root.join(format!(".{dir}.new"));
-        let write = async {
-            let _ = tokio::fs::remove_dir_all(&staged).await;
-            for (rel, bytes) in &skill.files {
-                let path = staged.join(rel);
-                if let Some(parent) = path.parent() {
-                    tokio::fs::create_dir_all(parent).await?;
-                }
-                tokio::fs::write(&path, bytes).await?;
-            }
-            let target = root.join(&dir);
-            let _ = tokio::fs::remove_dir_all(&target).await;
-            tokio::fs::rename(&staged, &target).await
-        };
-        if let Err(e) = write.await {
-            let _ = tokio::fs::remove_dir_all(&staged).await;
-            return Err(InstallError::Write(e.to_string()));
-        }
+    for (skill, dir) in planned {
+        let root_owned = root.to_path_buf();
+        let dir_owned = dir.clone();
+        let skill_files = skill.files;
+        tokio::task::spawn_blocking(move || write_staged_skill(&root_owned, &dir_owned, &skill_files))
+            .await
+            .map_err(|e| InstallError::Write(e.to_string()))?
+            .map_err(|e| InstallError::Write(e.to_string()))?;
         let mut from = json!({ "type": "github", "owner": source.owner, "repo": source.repo, "id": source.id() });
         if let Some(r) = &source.r#ref {
             from["ref"] = json!(r);
@@ -184,6 +181,119 @@ pub async fn install(db: &SqlitePool, root: &Path, fetch: &dyn Fetch, input: &st
     Ok(dirs)
 }
 
+/// Serializes on-disk skill staging, swap, and stale-dir sweep within this
+/// process (always acquired inside `spawn_blocking`, never on an async worker)
+/// so concurrent installs never race on `target` or sweep an in-flight backup.
+static INSTALL_IO_LOCK: Mutex<()> = Mutex::new(());
+
+/// Stages [files] into a fresh unique directory beneath [root] and swaps it into
+/// `root/<dir>` on a blocking worker thread so cancellation never races `rename`
+/// with cleanup and recursive removal never runs on the async handler thread.
+///
+/// Uses fixed-length `.skill-new.<hex>` / `.skill-old.<hex>` names (27 bytes)
+/// so even maximum-length 255-byte skill directory names never exceed filesystem
+/// component limits.
+fn write_staged_skill(root: &Path, dir: &str, files: &BTreeMap<String, Vec<u8>>) -> std::io::Result<()> {
+    let _io_guard = INSTALL_IO_LOCK.locked();
+    std::fs::create_dir_all(root)?;
+    sweep_stale_staging(root);
+    let mut nonce = [0u8; 8];
+    getrandom::fill(&mut nonce).map_err(|e| std::io::Error::other(e.to_string()))?;
+    let suffix = hex::encode(nonce);
+    let staged = root.join(format!(".skill-new.{suffix}"));
+    // `create_dir` fails if a symlink or directory already exists at `staged`;
+    // arm the guard only after this call owns the newly created directory.
+    std::fs::create_dir(&staged)?;
+    let mut guard = StagedGuard(Some(staged.clone()));
+    for (rel, bytes) in files {
+        let path = resolve_staged_path(&staged, rel)?;
+        if let Some(parent) = path.parent() {
+            if !parent.starts_with(&staged) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("skill parent escapes staging directory: {rel}"),
+                ));
+            }
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, bytes)?;
+    }
+
+    let target = root.join(dir);
+    let backup = root.join(format!(".skill-old.{suffix}"));
+    let mut moved_old = false;
+    if let Ok(meta) = std::fs::symlink_metadata(&target) {
+        let ft = meta.file_type();
+        #[cfg(windows)]
+        let is_symlink_dir = std::os::windows::fs::FileTypeExt::is_symlink_dir(&ft);
+        #[cfg(not(windows))]
+        let is_symlink_dir = false;
+        if ft.is_dir() {
+            std::fs::rename(&target, &backup)?;
+            moved_old = true;
+        } else if is_symlink_dir {
+            std::fs::remove_dir(&target)?;
+        } else {
+            std::fs::remove_file(&target)?;
+        }
+    }
+    if let Err(e) = std::fs::rename(&staged, &target) {
+        if moved_old {
+            let _ = std::fs::rename(&backup, &target);
+        }
+        return Err(e);
+    }
+    guard.disarm();
+    if moved_old {
+        let _ = std::fs::remove_dir_all(&backup);
+    }
+    Ok(())
+}
+
+/// Removes the staging directory when `write_staged_skill` exits before a
+/// successful rename (always runs on the `spawn_blocking` worker thread).
+struct StagedGuard(Option<PathBuf>);
+
+impl StagedGuard {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for StagedGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            // Only remove real directories (never follow a symlink).
+            if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir()) {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+        }
+    }
+}
+
+/// Reclaims abandoned `.skill-new.*` / `.skill-old.*` directories older than
+/// 10 minutes left behind by a killed process, ignoring symlinks. Called under
+/// [`INSTALL_IO_LOCK`], so no other in-process install owns a live backup.
+fn sweep_stale_staging(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let stale = std::time::Duration::from_secs(600);
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else { continue };
+        if !name_str.starts_with(".skill-new.") && !name_str.starts_with(".skill-old.") {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if !meta.file_type().is_dir() {
+            continue;
+        }
+        if meta.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= stale) {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+}
+
 /// [url]'s `.tar.gz`, unpacked: its files by path, without the folder the
 /// archive wraps them in. Files too large for a skill are left out.
 async fn download(fetch: &dyn Fetch, url: &str) -> Result<BTreeMap<String, Vec<u8>>, String> {
@@ -202,37 +312,167 @@ async fn download(fetch: &dyn Fetch, url: &str) -> Result<BTreeMap<String, Vec<u
     tokio::task::spawn_blocking(move || unpack(&bytes)).await.map_err(|e| e.to_string())?
 }
 
+/// Whether [seg] is a Windows DOS reserved device name (case-insensitive,
+/// matching the stem before the first `.` after stripping trailing spaces).
+fn is_windows_reserved_name(seg: &str) -> bool {
+    let stem = seg.split('.').next().unwrap_or(seg).trim_end_matches(' ');
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "CONIN$"
+            | "CONOUT$"
+            | "COM0"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "COM¹"
+            | "COM²"
+            | "COM³"
+            | "LPT0"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+            | "LPT¹"
+            | "LPT²"
+            | "LPT³"
+    )
+}
+
+/// Validates a `/`-separated relative path using [`Path::components`] and rejects
+/// empty paths, NUL/control bytes, backslashes, non-normal components (`RootDir`,
+/// `Prefix`, `ParentDir`, `CurDir`), Windows-invalid characters (`:/\<>\"|?*`),
+/// trailing dots/spaces (which Win32 strips silently), and DOS reserved device names.
+fn validate_rel_segments(raw: &str) -> Option<Vec<&str>> {
+    if raw.is_empty() || raw.contains('\0') || raw.contains('\\') || raw.starts_with('/') {
+        return None;
+    }
+    // Reject raw empty/`.`/`..` segments before `Path::components()` elides interior
+    // `.` or collapses duplicate `/`.
+    if raw.split('/').any(|s| s.is_empty() || s == "." || s == "..") {
+        return None;
+    }
+    let mut segments = Vec::new();
+    for component in Path::new(raw).components() {
+        match component {
+            Component::Normal(seg) => {
+                let s = seg.to_str()?;
+                if s.is_empty()
+                    || s == "."
+                    || s == ".."
+                    || s.ends_with('.')
+                    || s.ends_with(' ')
+                    || s.bytes().any(|b| {
+                        b < 0x20
+                            || b == 0x7f
+                            || matches!(b, b':' | b'/' | b'\\' | b'<' | b'>' | b'"' | b'|' | b'?' | b'*')
+                    })
+                    || is_windows_reserved_name(s)
+                {
+                    return None;
+                }
+                segments.push(s);
+            }
+            Component::Prefix(_)
+            | Component::RootDir
+            | Component::ParentDir
+            | Component::CurDir => return None,
+        }
+    }
+    (!segments.is_empty()).then_some(segments)
+}
+
+fn safe_skill_dir(name: &str) -> Result<String, InstallError> {
+    let dir = pi_skills::dir_name(name);
+    match validate_rel_segments(&dir) {
+        Some(segs) if segs.len() == 1 => Ok(dir),
+        _ => Err(InstallError::Write(format!("unsafe skill directory name: {dir}"))),
+    }
+}
+
+/// Resolves [rel] strictly beneath [staged] after validating every path component.
+fn resolve_staged_path(staged: &Path, rel: &str) -> std::io::Result<PathBuf> {
+    let segments = validate_rel_segments(rel).ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("unsafe skill file path: {rel}"))
+    })?;
+    let mut path = staged.to_path_buf();
+    for seg in segments {
+        path.push(seg);
+    }
+    if path == staged || !path.starts_with(staged) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("skill file path escapes staging directory: {rel}"),
+        ));
+    }
+    Ok(path)
+}
+
 fn unpack(gz: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let bad = |e: std::io::Error| format!("not a readable .tar.gz: {e}");
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(gz));
+    let stream_limit = MAX_UNPACKED as u64 + HEADER_ALLOWANCE;
+    let inflated = flate2::read::GzDecoder::new(gz).take(stream_limit + 1);
+    let mut archive = tar::Archive::new(inflated);
     let mut files = BTreeMap::new();
-    let (mut total, mut count) = (0usize, 0usize);
-    for entry in archive.entries().map_err(bad)? {
-        let entry = entry.map_err(bad)?;
-        count += 1;
-        if count > MAX_ENTRIES {
-            return Err("the archive has too many files".into());
+    let (mut total, mut count) = (0u64, 0usize);
+    {
+        for entry in archive.entries().map_err(bad)? {
+            let entry = entry.map_err(bad)?;
+            count += 1;
+            if count > MAX_ENTRIES {
+                return Err("the archive has too many files".into());
+            }
+            if !entry.header().entry_type().is_file() {
+                continue;
+            }
+            let rel = {
+                let raw_bytes = entry.path_bytes();
+                let Ok(raw) = std::str::from_utf8(&raw_bytes) else {
+                    continue;
+                };
+                // The wrapping folder goes; any path that climbs out, uses backslashes,
+                // carries a drive prefix/colon, or has non-normal components is skipped.
+                let Some(parts) = validate_rel_segments(raw) else {
+                    continue;
+                };
+                if parts.len() < 2 {
+                    continue;
+                }
+                parts[1..].join("/")
+            };
+            let size = entry.size();
+            if size > MAX_FILE as u64 {
+                continue;
+            }
+            total = total.saturating_add(size);
+            if total > MAX_UNPACKED as u64 {
+                return Err("the archive unpacks to more than 200 MiB".into());
+            }
+            let mut content = Vec::with_capacity((size as usize).min(1 << 20));
+            entry.take(MAX_FILE as u64 + 1).read_to_end(&mut content).map_err(bad)?;
+            if content.len() > MAX_FILE {
+                continue;
+            }
+            files.insert(rel, content);
         }
-        if !entry.header().entry_type().is_file() {
-            continue;
-        }
-        let raw = entry.path().map_err(bad)?.to_string_lossy().into_owned();
-        // The wrapping folder goes; a path that climbs out is never written.
-        let parts: Vec<&str> = raw.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
-        if parts.len() < 2 || parts.contains(&"..") {
-            continue;
-        }
-        let size = entry.size() as usize;
-        if size > MAX_FILE {
-            continue;
-        }
-        total += size;
-        if total > MAX_UNPACKED {
-            return Err("the archive unpacks to more than 200 MiB".into());
-        }
-        let mut content = Vec::with_capacity(size);
-        entry.take(MAX_FILE as u64).read_to_end(&mut content).map_err(bad)?;
-        files.insert(parts[1..].join("/"), content);
+    }
+    if archive.into_inner().limit() == 0 {
+        return Err("the archive unpacks to more than 200 MiB".into());
     }
     Ok(files)
 }
@@ -244,23 +484,54 @@ mod tests {
     use fl_pi_llm::host::{BoxFuture, FetchResponse};
 
     use super::*;
-    use crate::utils::lock::LockExt;
 
-    fn tar_gz(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    fn raw_tar_gz(entries: &[(&[u8], &[u8])]) -> Vec<u8> {
         let mut builder = tar::Builder::new(Vec::new());
-        for (name, bytes) in entries {
+        for (path, bytes) in entries {
+            assert!(path.len() <= 100, "use gnu_long_tar_gz for paths > 100 bytes");
             let mut header = tar::Header::new_gnu();
             header.set_size(bytes.len() as u64);
             header.set_mode(0o644);
-            // Written raw: `set_path` refuses `..`, which an archive may have.
-            let path = format!("repo-main/{name}");
-            header.as_old_mut().name[..path.len()].copy_from_slice(path.as_bytes());
+            // Written raw: `set_path` refuses `..`, backslashes, and absolute/drive paths.
+            header.as_old_mut().name[..path.len()].copy_from_slice(path);
             header.set_cksum();
             builder.append(&header, *bytes).unwrap();
         }
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         gz.write_all(&builder.into_inner().unwrap()).unwrap();
         gz.finish().unwrap()
+    }
+
+    /// Builds a `.tar.gz` using GNU LongName (`L`) headers so paths longer than
+    /// 100 bytes or containing embedded NUL bytes can be tested verbatim.
+    fn gnu_long_tar_gz(entries: &[(&[u8], tar::EntryType, &[u8])]) -> Vec<u8> {
+        let mut builder = tar::Builder::new(Vec::new());
+        for (path, entry_type, bytes) in entries {
+            let mut long_hdr = tar::Header::new_gnu();
+            long_hdr.set_entry_type(tar::EntryType::GNULongName);
+            long_hdr.set_size(path.len() as u64);
+            long_hdr.as_old_mut().name[..10].copy_from_slice(b"././@LongL");
+            long_hdr.set_cksum();
+            builder.append(&long_hdr, *path).unwrap();
+
+            let mut hdr = tar::Header::new_gnu();
+            hdr.set_entry_type(*entry_type);
+            hdr.set_size(if entry_type.is_file() { bytes.len() as u64 } else { 0 });
+            hdr.set_mode(0o644);
+            hdr.as_old_mut().name[..4].copy_from_slice(b"stub");
+            hdr.set_cksum();
+            let data: &[u8] = if entry_type.is_file() { bytes } else { &[] };
+            builder.append(&hdr, data).unwrap();
+        }
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(&builder.into_inner().unwrap()).unwrap();
+        gz.finish().unwrap()
+    }
+
+    fn tar_gz(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let owned: Vec<(Vec<u8>, &[u8])> = entries.iter().map(|(n, b)| (format!("repo-main/{n}").into_bytes(), *b)).collect();
+        let refs: Vec<(&[u8], &[u8])> = owned.iter().map(|(p, b)| (p.as_slice(), *b)).collect();
+        raw_tar_gz(&refs)
     }
 
     struct Archive(Vec<u8>, std::sync::Mutex<Vec<String>>);
@@ -317,7 +588,157 @@ mod tests {
 
     #[test]
     fn archives_never_write_outside() {
-        let files = unpack(&tar_gz(&[("a/SKILL.md", b"x"), ("../../etc/x", b"y")])).unwrap();
-        assert_eq!(files.keys().collect::<Vec<_>>(), ["a/SKILL.md"]);
+        let files = unpack(&raw_tar_gz(&[
+            (b"repo-main/a/SKILL.md", b"x"),
+            (b"repo-main/a/scripts/run.sh", b"ok"),
+            (b"repo-main/../../etc/x", b"y"),
+            (br"repo-main/skills/foo/..\..\..\Users\me\AppData\evil.bat", b"win1"),
+            (br"repo-main/skills/foo/..\evil.bat", b"win2"),
+            (br"repo-main/skills/foo/sub\file.txt", b"win3"),
+            (b"repo-main/skills/foo/C:/Users/me/evil", b"drive1"),
+            (b"repo-main/skills/foo/C:evil", b"drive2"),
+            (b"repo-main/skills/foo/alt:stream", b"ads"),
+            (b"repo-main/a/SKILL.md.", b"trailing-dot"),
+            (b"repo-main/a/SKILL.md ", b"trailing-space"),
+            (b"repo-main/a/CON", b"dev1"),
+            (b"repo-main/a/nul.md", b"dev2"),
+            (b"repo-main/a/AUX/file.txt", b"dev3"),
+            (b"repo-main/a/bad<name>.txt", b"win-char"),
+            (b"/etc/passwd", b"abs1"),
+            (b"C:/Windows/evil.dll", b"abs2"),
+            (br"\\server\share\evil", b"unc"),
+            (b"./repo-main/a/cur.md", b"cur1"),
+            (b"repo-main/a/./cur.md", b"cur2"),
+            (b"repo-main/a//empty.md", b"empty"),
+        ]))
+        .unwrap();
+        assert_eq!(files.keys().collect::<Vec<_>>(), ["a/SKILL.md", "a/scripts/run.sh"]);
+
+        // GNU LongName paths (>100 bytes), embedded NUL bytes, and symlinks/hardlinks.
+        let deep_traversal = format!("repo-main/skills/{}/..\\..\\..\\evil.bat", "x".repeat(100));
+        let long_files = unpack(&gnu_long_tar_gz(&[
+            (b"repo-main/a/SKILL.md", tar::EntryType::Regular, b"safe"),
+            (deep_traversal.as_bytes(), tar::EntryType::Regular, b"long-escape"),
+            (b"repo-main/a/nul\0byte.txt", tar::EntryType::Regular, b"nul"),
+            (b"repo-main/a/link.sh", tar::EntryType::Symlink, b""),
+            (b"repo-main/a/hard.sh", tar::EntryType::Link, b""),
+        ]))
+        .unwrap();
+        assert_eq!(long_files.keys().collect::<Vec<_>>(), ["a/SKILL.md"]);
+    }
+
+    #[test]
+    fn resolve_staged_path_rejects_traversal_and_windows_paths() {
+        let staged = Path::new("/tmp/agent/skills/.demo.new");
+        assert_eq!(resolve_staged_path(staged, "SKILL.md").unwrap(), staged.join("SKILL.md"));
+        assert_eq!(resolve_staged_path(staged, "scripts/run.sh").unwrap(), staged.join("scripts").join("run.sh"));
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../evil",
+            "a/../evil",
+            "./SKILL.md",
+            "a/./SKILL.md",
+            "a//SKILL.md",
+            "/etc/passwd",
+            r"..\evil.bat",
+            r"a\..\..\evil.bat",
+            r"a\b",
+            "C:/Users/me/evil",
+            r"C:\Users\me\evil",
+            "C:evil",
+            "file:ads",
+            r"\\server\share\evil",
+            "a/evil\0.txt",
+            "SKILL.md.",
+            "SKILL.md ",
+            "dir./file.txt",
+            "CON",
+            "con.txt",
+            "NUL.md",
+            "LPT1",
+            "COM9.sh",
+            "CONIN$",
+            "AUX/a.txt",
+            "bad<file>.txt",
+            "ctrl\x07char.txt",
+        ] {
+            assert!(resolve_staged_path(staged, bad).is_err(), "expected rejection for {bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn install_drops_windows_traversal_entries() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = root(dir.path());
+        let md = b"---\nname: Safe Skill\ndescription: Safe.\n---\nbody\n";
+        let fetch = Archive(
+            raw_tar_gz(&[
+                (b"repo-main/skills/foo/SKILL.md", md),
+                (b"repo-main/skills/foo/SKILL.md.", b"clobber"),
+                (br"repo-main/skills/foo/..\..\..\escaped.bat", b"pwn"),
+                (b"repo-main/skills/foo/C:/escaped.txt", b"pwn"),
+            ]),
+            Default::default(),
+        );
+        assert_eq!(install(&db, &root, &fetch, "acme/ops").await.unwrap(), ["safe-skill"]);
+        assert!(!dir.path().join("escaped.bat").exists());
+        assert!(!root.join("escaped.bat").exists());
+        assert_eq!(Skills::new(&root).files_of("safe-skill"), ["SKILL.md"]);
+        assert_eq!(std::fs::read(root.join("safe-skill/SKILL.md")).unwrap(), md);
+
+        // Reserved DOS device name in archive path is dropped by unpack (`NoSkill`),
+        // and one coming from SKILL.md frontmatter `name` is rejected by `safe_skill_dir`.
+        let reserved_path = Archive(
+            raw_tar_gz(&[(b"repo-main/skills/con/SKILL.md", b"---\nname: Normal\ndescription: Reserved path.\n---\n")]),
+            Default::default(),
+        );
+        assert_eq!(install(&db, &root, &reserved_path, "acme/ops").await, Err(InstallError::NoSkill));
+        let reserved_name = Archive(
+            raw_tar_gz(&[(b"repo-main/skills/normal/SKILL.md", b"---\nname: CON\ndescription: Reserved name.\n---\n")]),
+            Default::default(),
+        );
+        assert!(matches!(install(&db, &root, &reserved_name, "acme/ops").await, Err(InstallError::Write(_))));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn install_does_not_follow_preexisting_staging_or_target_symlink() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let sentinel = outside.path().join("keep.txt");
+        std::fs::write(&sentinel, b"untouched").unwrap();
+        let root = root(dir.path());
+        std::fs::create_dir_all(&root).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join(".skill-new.stale")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("safe-skill")).unwrap();
+
+        let md = b"---\nname: Safe Skill\ndescription: Safe.\n---\nbody\n";
+        let fetch = Archive(raw_tar_gz(&[(b"repo-main/skills/foo/SKILL.md", md)]), Default::default());
+        assert_eq!(install(&db, &root, &fetch, "acme/ops").await.unwrap(), ["safe-skill"]);
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"untouched");
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 1);
+        assert!(std::fs::symlink_metadata(root.join("safe-skill")).unwrap().file_type().is_dir());
+    }
+
+    #[tokio::test]
+    async fn install_supports_max_length_255_char_skill_name() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = root(dir.path());
+        let long_name = "a".repeat(255);
+        let md = format!("---\nname: {long_name}\ndescription: Max length.\n---\nbody\n");
+        let fetch = Archive(raw_tar_gz(&[(b"repo-main/skills/long/SKILL.md", md.as_bytes())]), Default::default());
+        assert_eq!(install(&db, &root, &fetch, "acme/ops").await.unwrap(), [long_name.as_str()]);
+        // Re-install exercises the `.skill-old.<hex>` backup path for a 255-byte name too.
+        assert_eq!(install(&db, &root, &fetch, "acme/ops").await.unwrap(), [long_name.as_str()]);
+        assert_eq!(Skills::new(&root).files_of(&long_name), ["SKILL.md"]);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
     }
 }

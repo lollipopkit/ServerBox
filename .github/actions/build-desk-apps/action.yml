@@ -17,7 +17,7 @@ runs:
           ${{ runner.temp }}/sb-docker-cargo-registry
           ${{ runner.temp }}/sb-docker-cargo-git
           ${{ runner.temp }}/sb-docker-npm
-        key: desk-deps-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'monitor/apps/*/Cargo.lock', 'monitor/frontend/package-lock.json') }}
+        key: desk-deps-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'monitor/apps/Cargo.lock', 'monitor/frontend/package-lock.json') }}
         restore-keys: |
           desk-deps-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml') }}-
           desk-deps-
@@ -27,7 +27,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/sb-docker-desk-target
-        key: desk-target-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'scripts/plugin-dev.py', 'monitor/apps/*/Cargo.lock') }}
+        key: desk-target-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'scripts/plugin-dev.py', 'monitor/apps/Cargo.lock') }}
 
     - name: Build desk apps (pinned containers)
       shell: bash
@@ -46,11 +46,11 @@ runs:
           ${{ runner.temp }}/sb-docker-cargo-registry
           ${{ runner.temp }}/sb-docker-cargo-git
           ${{ runner.temp }}/sb-docker-npm
-        key: desk-deps-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'monitor/apps/*/Cargo.lock', 'monitor/frontend/package-lock.json') }}
+        key: desk-deps-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'monitor/apps/Cargo.lock', 'monitor/frontend/package-lock.json') }}
 
     - name: Save desk app Docker target cache
       if: inputs.save-caches == 'true' && steps.desk_target_cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/sb-docker-desk-target
-        key: desk-target-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'scripts/plugin-dev.py', 'monitor/apps/*/Cargo.lock') }}
+        key: desk-target-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'scripts/plugin-dev.py', 'monitor/apps/Cargo.lock') }}

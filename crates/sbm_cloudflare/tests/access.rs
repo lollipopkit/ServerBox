@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use bytes::Bytes;
-use crypto_box::aead::Aead;
-use crypto_box::{PublicKey, SalsaBox, SecretKey};
+use crypto_secretbox::aead::Aead;
+use crypto_secretbox::{Kdf, KeyInit, XSalsa20Poly1305};
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::Full;
 use hyper::body::Incoming;
@@ -23,6 +23,7 @@ use sbm_cloudflare::{App, Auth, Client, Error, Url};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{Message, handshake::derive_accept_key, protocol::Role};
+use x25519_dalek::{PublicKey, StaticSecret};
 
 const GOOD: &str = "good-token";
 
@@ -293,12 +294,14 @@ fn transfer(fake: &Fake, public: &str) -> Response<Full<Bytes>> {
         }
     }
     let public: [u8; 32] = URL_SAFE.decode(public).unwrap().try_into().unwrap();
-    let service = SecretKey::from([7u8; 32]);
+    let service = StaticSecret::from([7u8; 32]);
     let nonce = [9u8; 24];
     let plain = serde_json::json!({ "app_token": GOOD, "org_token": "org" }).to_string();
+    let shared = service.diffie_hellman(&PublicKey::from(public));
+    let box_key = XSalsa20Poly1305::kdf(shared.as_bytes().into(), &Default::default());
     let mut sealed = nonce.to_vec();
     sealed.extend(
-        SalsaBox::new(&PublicKey::from(public), &service)
+        XSalsa20Poly1305::new(&box_key)
             .encrypt(&nonce.into(), plain.as_bytes())
             .unwrap(),
     );
@@ -306,7 +309,7 @@ fn transfer(fake: &Fake, public: &str) -> Response<Full<Bytes>> {
         .status(StatusCode::OK)
         .header(
             "service-public-key",
-            URL_SAFE.encode(service.public_key().as_bytes()),
+            URL_SAFE.encode(PublicKey::from(&service).as_bytes()),
         )
         .body(Full::new(Bytes::from(STANDARD.encode(sealed))))
         .unwrap()

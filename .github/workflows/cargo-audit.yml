@@ -1,0 +1,74 @@
+name: Cargo Audit
+
+on:
+  schedule:
+    # Weekly scan against RustSec so new advisories surface even when no PR touches Cargo.lock.
+    - cron: '0 3 * * 1'
+  push:
+    branches: [ "main" ]
+    paths:
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - 'packages/fl_lib'
+      - 'packages/fl_pi_llm'
+      - '.github/workflows/cargo-audit.yml'
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - 'packages/fl_lib'
+      - 'packages/fl_pi_llm'
+      - '.github/workflows/cargo-audit.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: RustSec audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: true
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-audit
+
+      - name: Audit Cargo lockfiles
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          required_lockfiles=(
+            Cargo.lock
+            monitor/apps/Cargo.lock
+            plugins/Cargo.lock
+            packages/fl_lib/rust/Cargo.lock
+            packages/fl_pi_llm/fl_pi_llm/rust/Cargo.lock
+            monitor/tests/apps/probe/Cargo.lock
+          )
+
+          failed=0
+          for lock in "${required_lockfiles[@]}"; do
+            if [[ ! -f "$lock" ]]; then
+              echo "::error::Missing required lockfile: $lock"
+              failed=1
+              continue
+            fi
+            echo "::group::cargo audit ($lock)"
+            if ! cargo audit --file "$lock"; then
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"

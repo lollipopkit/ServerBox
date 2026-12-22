@@ -64,7 +64,11 @@ const fn pulley_target_name() -> &'static str {
 /// Builds a fresh Wasmtime [`Engine`] configured for this platform.
 pub fn build_engine(force_pulley: bool) -> wasmtime::Result<Engine> {
     let mut cfg = Config::new();
-    cfg.wasm_component_model(true).epoch_interruption(true);
+    cfg.wasm_component_model(true)
+        .epoch_interruption(true)
+        .wasm_gc(false)
+        .gc_support(false)
+        .strategy(wasmtime::Strategy::Cranelift);
     let use_pulley = force_pulley || platform_requires_pulley();
     if use_pulley {
         #[cfg(feature = "pulley")]

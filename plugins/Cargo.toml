@@ -1,0 +1,37 @@
+# Dedicated Wasm workspace for first-party bundled plugins (`wasm32-wasip2`).
+# Kept separate from the root host workspace and `monitor/apps/` so bundled
+# plugins share a single lockfile and size-optimized release profile without
+# coupling host or desk-app bumps to signed `plugins/*/SIGNATURE` artifacts.
+[workspace]
+resolver = "2"
+members = [
+    "battery",
+    "benchmark",
+    "cron",
+    "firewall",
+    "gpu",
+    "iperf",
+    "process",
+    "sensors",
+    "services",
+    "shares",
+    "storage",
+    "users",
+]
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+sbm_plugin_sdk = { path = "../crates/sbm_plugin_sdk" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"
