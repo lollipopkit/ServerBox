@@ -113,5 +113,5 @@ a server there; it has no separate setting in ServerBox.
 ## Security
 
 - Prefer HTTPS.
-- To use plaintext HTTP with a non-loopback address, enable **Allow insecure HTTP** for that server in the App. Widget endpoints (`/api/v1/metrics`, `/api/v1/metrics/history`, and `/api/v1/watch-token`) have no Monitor-side switch. The Monitor's `allow_insecure` options apply to `[remote_access.terminal]` and `[remote_access.fs]` only.
+- To use plaintext HTTP with a non-loopback address, enable **Allow insecure HTTP** for that server in the App. Widget endpoints (`/api/v1/metrics`, `/api/v1/metrics/history`, and `/api/v1/watch-token`) have no Monitor-side switch; `[remote_access] allow_insecure` gates interactive and mutating remote-access endpoints instead.
 - Keep Monitor credentials and widget tokens out of public documentation and version control.

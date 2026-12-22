@@ -275,8 +275,9 @@ Everything beyond reading needs TLS, a loopback caller (including IPv4-mapped
 IPv6 `::ffff:127.0.0.0/104` on dual-stack listeners), or a peer matching
 `[server] trusted_proxies` forwarding `X-Forwarded-Proto: https` /
 `Forwarded: proto=https`, unless `[remote_access] allow_insecure = true`.
-For backward compatibility, `[remote_access.terminal] allow_insecure` and
-`[remote_access.fs] allow_insecure` are also accepted as aliases. A plaintext connection from
+Legacy per-endpoint `[remote_access.terminal] allow_insecure` and
+`[remote_access.fs] allow_insecure` keys are no longer accepted and warn at
+startup instead of silently widening plaintext access to every endpoint. A plaintext connection from
 the App also needs **Allow insecure HTTP** for that server. Without either,
 capabilities report `access` with `why: insecure_transport`, and the
 endpoints answer `forbidden`.

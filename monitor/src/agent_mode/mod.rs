@@ -268,6 +268,9 @@ struct Pending {
 #[serde(rename_all = "camelCase")]
 pub struct LiveOutput {
     pub tool_call_id: String,
+    /// Monotonic attempt counter per flow so retries reusing the same
+    /// `tool_call_id` (e.g. sudo password retry) never collide on stream offsets.
+    pub attempt: u64,
     /// `[stream, text]`: 1 stdout, 2 stderr.
     pub lines: Vec<(u8, String)>,
     pub omitted: usize,
@@ -278,6 +281,12 @@ pub struct LiveOutput {
 pub struct AgentEvent {
     pub user: i64,
     pub payload: Value,
+}
+
+#[derive(Default)]
+struct OutputState {
+    attempt: u64,
+    current: Option<LiveOutput>,
 }
 
 /// A task while it is active (queued, running or waiting).
@@ -293,7 +302,7 @@ pub(crate) struct Flow {
     replies: Mutex<VecDeque<(String, Option<Value>)>>,
     /// Commands a plan the account approved listed.
     approved: Mutex<HashSet<String>>,
-    output: Mutex<Option<LiveOutput>>,
+    output: Mutex<OutputState>,
     steps: Mutex<Vec<StepBrief>>,
     session: Mutex<Option<Arc<Session>>>,
     cancel: Mutex<Cancel>,
@@ -308,7 +317,13 @@ impl Flow {
         let mut v = self.view.locked().clone();
         v.waiting = self.pending.locked().as_ref().map(|p| p.view.kind);
         v.steps = self.steps.locked().clone();
-        v.tail = self.output.locked().as_ref().map(|o| o.lines[o.lines.len().saturating_sub(TAIL_LINES)..].to_vec()).unwrap_or_default();
+        v.tail = self
+            .output
+            .locked()
+            .current
+            .as_ref()
+            .map(|o| o.lines[o.lines.len().saturating_sub(TAIL_LINES)..].to_vec())
+            .unwrap_or_default();
         v
     }
 
@@ -816,7 +831,7 @@ impl AgentMode {
         let mut entries = self.entries(state, id, active.as_ref()).await?;
         entries.iter_mut().for_each(files::annotate_entry);
         let (pending, output) = match &active {
-            Some(f) => (f.pending.locked().as_ref().map(|p| p.view.clone()), f.output.locked().clone()),
+            Some(f) => (f.pending.locked().as_ref().map(|p| p.view.clone()), f.output.locked().current.clone()),
             None => (None, None),
         };
         Ok(Some(json!({ "flow": view, "entries": entries, "pending": pending, "output": output })))
@@ -919,7 +934,7 @@ impl AgentMode {
             pending: Mutex::new(None),
             replies: Mutex::new(VecDeque::new()),
             approved: Mutex::new(HashSet::new()),
-            output: Mutex::new(None),
+            output: Mutex::new(OutputState::default()),
             steps: Mutex::new(Vec::new()),
             session: Mutex::new(None),
             cancel: Mutex::new(Cancel::new()),
@@ -1053,7 +1068,7 @@ impl AgentMode {
             pending: Mutex::new(None),
             replies: Mutex::new(VecDeque::new()),
             approved: Mutex::new(HashSet::new()),
-            output: Mutex::new(None),
+            output: Mutex::new(OutputState::default()),
             steps: Mutex::new(Vec::new()),
             session: Mutex::new(None),
             cancel: Mutex::new(Cancel::new()),
@@ -1310,7 +1325,7 @@ impl AgentMode {
             }
         }
         drop(flow.pending.locked().take());
-        *flow.output.locked() = None;
+        flow.output.locked().current = None;
         self.persist(flow).await;
     }
 
@@ -1560,7 +1575,15 @@ impl AgentMode {
     }
 
     pub(crate) fn output_started(&self, flow: &Flow, tool_call_id: &str) {
-        *flow.output.locked() = Some(LiveOutput { tool_call_id: tool_call_id.to_string(), lines: Vec::new(), omitted: 0 });
+        let mut out = flow.output.locked();
+        out.attempt += 1;
+        let attempt = out.attempt;
+        out.current = Some(LiveOutput {
+            tool_call_id: tool_call_id.to_string(),
+            attempt,
+            lines: Vec::new(),
+            omitted: 0,
+        });
     }
 
     /// Lines of the running command: kept (the newest [`tools::LIVE_LINES`])
@@ -1569,9 +1592,13 @@ impl AgentMode {
         if lines.is_empty() {
             return;
         }
+        let mut attempt = None;
+        let mut offset = None;
         {
             let mut out = flow.output.locked();
-            if let Some(o) = out.as_mut().filter(|o| o.tool_call_id == tool_call_id) {
+            if let Some(o) = out.current.as_mut().filter(|o| o.tool_call_id == tool_call_id) {
+                attempt = Some(o.attempt);
+                offset = Some(o.omitted + o.lines.len());
                 o.lines.extend(lines.iter().cloned());
                 let over = o.lines.len().saturating_sub(tools::LIVE_LINES);
                 if over > 0 {
@@ -1580,11 +1607,18 @@ impl AgentMode {
                 }
             }
         }
-        self.emit(flow.user_id, json!({ "type": "output", "id": flow.id, "toolCallId": tool_call_id, "lines": lines }));
+        self.emit(flow.user_id, json!({
+            "type": "output",
+            "id": flow.id,
+            "toolCallId": tool_call_id,
+            "attempt": attempt,
+            "offset": offset,
+            "lines": lines,
+        }));
     }
 
     pub(crate) fn output_ended(&self, flow: &Flow) {
-        *flow.output.locked() = None;
+        flow.output.locked().current = None;
     }
 
     pub(crate) fn step_begin(&self, flow: &Flow, tool_call_id: &str, title: &str, area: &str) {
@@ -1811,5 +1845,64 @@ mod tests {
         assert_eq!(id.len(), 36);
         assert_eq!(&id[14..15], "4");
         assert_ne!(uuid_v4(), id);
+    }
+
+    #[tokio::test]
+    async fn sudo_retry_bumps_output_attempt_and_resets_offsets() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let agent = AgentMode::new(db, Arc::new(crate::db::sealed::Sealer::temporary()), None);
+        let mut rx = agent.subscribe();
+        let flow = Flow {
+            id: "f1".into(),
+            user_id: 1,
+            secure: Mutex::new(true),
+            view: Mutex::new(FlowView {
+                id: "f1".into(),
+                title: "t".into(),
+                status: Status::Running,
+                line: String::new(),
+                areas: Vec::new(),
+                mode: permissions::Mode::Auto,
+                model: None,
+                thinking_level: None,
+                created_at: String::new(),
+                updated_at: String::new(),
+                started_at: None,
+                finished_at: None,
+                waiting: None,
+                steps: Vec::new(),
+                tail: Vec::new(),
+            }),
+            pending: Mutex::new(None),
+            replies: Mutex::new(VecDeque::new()),
+            approved: Mutex::new(HashSet::new()),
+            output: Mutex::new(OutputState::default()),
+            steps: Mutex::new(Vec::new()),
+            session: Mutex::new(None),
+            cancel: Mutex::new(Cancel::new()),
+        };
+
+        // Attempt 1 (e.g. sudo rejected)
+        agent.output_started(&flow, "tc1");
+        agent.output_lines(&flow, "tc1", vec![(2, "Sorry, try again.".into())]);
+        let ev1 = rx.recv().await.unwrap().payload;
+        assert_eq!(ev1["attempt"], 1);
+        assert_eq!(ev1["offset"], 0);
+        assert_eq!(flow.output.locked().current.as_ref().unwrap().attempt, 1);
+
+        // Attempt 2 reuses the same tool_call_id with a higher attempt number.
+        agent.output_started(&flow, "tc1");
+        agent.output_lines(&flow, "tc1", vec![(1, "retry line 1".into())]);
+        agent.output_lines(&flow, "tc1", vec![(1, "retry line 2".into())]);
+        let ev2 = rx.recv().await.unwrap().payload;
+        let ev3 = rx.recv().await.unwrap().payload;
+        assert_eq!(ev2["attempt"], 2);
+        assert_eq!(ev2["offset"], 0);
+        assert_eq!(ev3["attempt"], 2);
+        assert_eq!(ev3["offset"], 1);
+        let snap = flow.output.locked().current.clone().unwrap();
+        assert_eq!(snap.attempt, 2);
+        assert_eq!(snap.omitted, 0);
+        assert_eq!(snap.lines.len(), 2);
     }
 }

@@ -143,7 +143,7 @@ MCP 通道不接收 `sudo` 密码：需要 root 的操作会返回 `sudo_rejecte
 
 ### 传输安全
 
-除只读查询外的所有操作均要求使用 TLS 加密、本机回环（loopback，含双栈监听下的 IPv4-mapped IPv6 `::ffff:127.0.0.0/104`）调用，或来自 `[server] trusted_proxies` 白名单且携带 `X-Forwarded-Proto: https` / `Forwarded: proto=https` 的反向代理，除非显式配置了 `[remote_access] allow_insecure = true`（为兼容旧版配置，`[remote_access.terminal] allow_insecure` 与 `[remote_access.fs] allow_insecure` 同样等效）。此外，当客户端通过明文 HTTP 连接时，还需在应用内为该服务器开启 **允许不安全 HTTP**。若未满足上述条件，`/capabilities` 接口返回的 `access` 会标记 `why: insecure_transport`，且相关写操作接口均会返回 `403 forbidden`。
+除只读查询外的所有操作均要求使用 TLS 加密、本机回环（loopback，含双栈监听下的 IPv4-mapped IPv6 `::ffff:127.0.0.0/104`）调用，或来自 `[server] trusted_proxies` 白名单且携带 `X-Forwarded-Proto: https` / `Forwarded: proto=https` 的反向代理，除非显式配置了 `[remote_access] allow_insecure = true`（旧版单端点 `[remote_access.terminal] allow_insecure` 与 `[remote_access.fs] allow_insecure` 已废弃，不再静默提升为全局明文放行，启动时会打印迁移告警）。此外，当客户端通过明文 HTTP 连接时，还需在应用内为该服务器开启 **允许不安全 HTTP**。若未满足上述条件，`/capabilities` 接口返回的 `access` 会标记 `why: insecure_transport`，且相关写操作接口均会返回 `403 forbidden`。
 
 ### Monitor 标签页 endpoint
 

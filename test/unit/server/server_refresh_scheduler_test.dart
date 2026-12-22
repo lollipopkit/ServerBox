@@ -104,4 +104,54 @@ void main() {
     await Future.wait([dialFuture, fastFuture]);
     expect(started, ['slow-1', 'fast-1', 'slow-2']);
   });
+
+  test('cancel drops queued jobs without disturbing running ones', () async {
+    final gate = Completer<void>();
+    final started = <String>[];
+    final scheduler = ServerRefreshScheduler(
+      maxConcurrent: 1,
+      refresh: (serverId) async {
+        started.add(serverId);
+        if (serverId == 'a') await gate.future;
+      },
+    );
+
+    final batch = scheduler.refresh(['a', 'b', 'c']);
+    await Future<void>.delayed(Duration.zero);
+    expect(started, ['a']);
+
+    // Cancel queued 'b' and already-running 'a' (no-op for 'a').
+    scheduler.cancel('b');
+    scheduler.cancel('a');
+    expect(scheduler.isInFlight('b'), isFalse);
+    expect(scheduler.isInFlight('a'), isTrue);
+
+    gate.complete();
+    await batch;
+    expect(started, ['a', 'c']);
+  });
+
+  test('dispose clears queued jobs and stops draining after active jobs finish', () async {
+    final gate = Completer<void>();
+    final started = <String>[];
+    final scheduler = ServerRefreshScheduler(
+      maxConcurrent: 1,
+      refresh: (serverId) async {
+        started.add(serverId);
+        if (serverId == 'a') await gate.future;
+      },
+    );
+
+    final batch = scheduler.refresh(['a', 'b', 'c']);
+    await Future<void>.delayed(Duration.zero);
+    expect(started, ['a']);
+
+    scheduler.dispose();
+    // Scheduling after dispose is a no-op.
+    await scheduler.refresh(['d']);
+
+    gate.complete();
+    await batch;
+    expect(started, ['a']);
+  });
 }

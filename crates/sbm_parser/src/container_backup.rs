@@ -16,9 +16,30 @@ pub const HELPER_IMAGE: &str = "docker.io/library/alpine:3";
 
 /// Host folders never archived or written back: restoring one would replace
 /// the system's own files.
-const SYSTEM_DIRS: &[&str] = &[
-    "/", "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/libx32", "/proc", "/root", "/run", "/sbin", "/sys",
-    "/usr", "/var", "/var/run", "/var/lib", "/var/lib/docker", "/var/lib/containers", "/home", "/tmp",
+///
+/// Exact-only roots: the directory itself is blocked, while user subpaths such
+/// as `/etc/nginx` or `/home/lk/photos` remain allowed.
+const SYSTEM_DIRS: &[&str] = &["/", "/etc", "/home", "/root", "/tmp", "/var", "/var/lib"];
+
+/// Host directories whose entire subtrees are virtual, runtime, device, or
+/// system-owned and must never be archived or restored (e.g. `/dev/dri`,
+/// `/var/run/docker.sock`, `/proc/*`, `/sys/*`).
+const SYSTEM_PREFIXES: &[&str] = &[
+    "/bin",
+    "/boot",
+    "/dev",
+    "/lib",
+    "/lib32",
+    "/lib64",
+    "/libx32",
+    "/proc",
+    "/run",
+    "/sbin",
+    "/sys",
+    "/usr",
+    "/var/run",
+    "/var/lib/docker",
+    "/var/lib/containers",
 ];
 
 /// One container, as the backup needs it.
@@ -57,13 +78,20 @@ impl Mount {
         }
     }
 
-    /// Whether this is a system folder of the host, never archived or
-    /// written back.
+    /// Whether this is a system folder (or inside a protected system subtree)
+    /// of the host, never archived or written back.
     pub fn is_system(&self) -> bool {
         match self {
             Mount::Bind { source, .. } => {
                 let trimmed = source.trim_end_matches('/');
-                SYSTEM_DIRS.contains(&if trimmed.is_empty() { "/" } else { trimmed })
+                let norm = if trimmed.is_empty() { "/" } else { trimmed };
+                SYSTEM_DIRS.contains(&norm)
+                    || SYSTEM_PREFIXES.iter().any(|prefix| {
+                        norm == *prefix
+                            || norm
+                                .strip_prefix(prefix)
+                                .is_some_and(|rest| rest.starts_with('/'))
+                    })
             }
             Mount::Volume { .. } => false,
         }
@@ -151,26 +179,35 @@ pub fn lifecycle_command(runtime: ContainerType, ids: &[String], start: bool) ->
     out
 }
 
-/// How many bytes [mount] holds (`du`, from inside a throwaway container,
-/// which reads what the caller's account cannot); the number first.
+/// How many bytes [mount] holds (`du -sb`, apparent size including sparse-file
+/// holes, supported by BusyBox >= 1.36 in `alpine:3`, from inside a throwaway
+/// container which reads what the caller's account cannot); the number first.
 pub fn size_command(runtime: ContainerType, mount: &Mount) -> String {
     format!("{} run --rm -v {}:/sbm-src:ro {HELPER_IMAGE} du -sb /sbm-src", runtime.name(), shell_quote_unix(mount.source()))
 }
 
 /// Archives [mount] into [dir]/[file] (a `.tar.gz`), read only.
+///
+/// Refuses non-directory sources (e.g. single files or sockets that slipped
+/// past host inspection) cleanly before invoking `tar -C`.
 pub fn archive_command(runtime: ContainerType, mount: &Mount, dir: &str, file: &str) -> String {
+    let script = format!("test -d /sbm-src && tar czf {} -C /sbm-src .", shell_quote_unix(&format!("/sbm-backup/{file}")));
     format!(
-        "{} run --rm -v {}:/sbm-src:ro -v {}:/sbm-backup {HELPER_IMAGE} tar czf {} -C /sbm-src .",
+        "{} run --rm -v {}:/sbm-src:ro -v {}:/sbm-backup {HELPER_IMAGE} sh -c {}",
         runtime.name(),
         shell_quote_unix(mount.source()),
         shell_quote_unix(dir),
-        shell_quote_unix(&format!("/sbm-backup/{file}")),
+        shell_quote_unix(&script),
     )
 }
 
 /// Replaces what [mount] holds with [dir]/[file]'s contents.
+///
+/// Verifies the archive is readable and intact with `tar tzf` before clearing
+/// `/sbm-dst` so a missing or corrupted archive never wipes existing data.
 pub fn restore_command(runtime: ContainerType, mount: &Mount, dir: &str, file: &str) -> String {
-    let script = format!("find /sbm-dst -mindepth 1 -delete && tar xzf {} -C /sbm-dst", shell_quote_unix(&format!("/sbm-backup/{file}")));
+    let archive = shell_quote_unix(&format!("/sbm-backup/{file}"));
+    let script = format!("tar tzf {archive} >/dev/null && find /sbm-dst -mindepth 1 -delete && tar xzf {archive} -C /sbm-dst");
     format!(
         "{} run --rm -v {}:/sbm-dst -v {}:/sbm-backup:ro {HELPER_IMAGE} sh -c {}",
         runtime.name(),
@@ -212,10 +249,23 @@ mod tests {
 
     #[test]
     fn system_folders_are_never_touched() {
-        for source in ["/", "/etc", "/etc/", "/var/run", "/home"] {
+        for source in [
+            "/",
+            "/etc",
+            "/etc/",
+            "/var/run",
+            "/var/run/docker.sock",
+            "/run/systemd",
+            "/dev/dri",
+            "/proc/1",
+            "/sys/fs/cgroup",
+            "/var/lib/docker/volumes",
+            "/usr/share/zoneinfo",
+            "/home",
+        ] {
             assert!(Mount::Bind { source: source.into(), destination: "/x".into() }.is_system(), "{source}");
         }
-        for source in ["/srv/photos", "/home/lk/photos", "/etc/nginx"] {
+        for source in ["/srv/photos", "/home/lk/photos", "/etc/nginx", "/developer", "/running"] {
             assert!(!Mount::Bind { source: source.into(), destination: "/x".into() }.is_system(), "{source}");
         }
         assert!(!Mount::Volume { name: "etc".into(), destination: "/etc".into() }.is_system());
@@ -225,12 +275,16 @@ mod tests {
     fn commands_quote_what_they_name() {
         let bind = Mount::Bind { source: "/srv/it's".into(), destination: "/data".into() };
         assert_eq!(
+            size_command(ContainerType::Docker, &bind),
+            "docker run --rm -v '/srv/it'\\''s':/sbm-src:ro docker.io/library/alpine:3 du -sb /sbm-src"
+        );
+        assert_eq!(
             archive_command(ContainerType::Docker, &bind, "/b/1", "m1.tar.gz"),
-            "docker run --rm -v '/srv/it'\\''s':/sbm-src:ro -v '/b/1':/sbm-backup docker.io/library/alpine:3 tar czf '/sbm-backup/m1.tar.gz' -C /sbm-src ."
+            "docker run --rm -v '/srv/it'\\''s':/sbm-src:ro -v '/b/1':/sbm-backup docker.io/library/alpine:3 sh -c 'test -d /sbm-src && tar czf '\\''/sbm-backup/m1.tar.gz'\\'' -C /sbm-src .'"
         );
         assert_eq!(
             restore_command(ContainerType::Podman, &Mount::Volume { name: "pg".into(), destination: "/d".into() }, "/b/1", "m1.tar.gz"),
-            "podman run --rm -v 'pg':/sbm-dst -v '/b/1':/sbm-backup:ro docker.io/library/alpine:3 sh -c 'find /sbm-dst -mindepth 1 -delete && tar xzf '\\''/sbm-backup/m1.tar.gz'\\'' -C /sbm-dst'"
+            "podman run --rm -v 'pg':/sbm-dst -v '/b/1':/sbm-backup:ro docker.io/library/alpine:3 sh -c 'tar tzf '\\''/sbm-backup/m1.tar.gz'\\'' >/dev/null && find /sbm-dst -mindepth 1 -delete && tar xzf '\\''/sbm-backup/m1.tar.gz'\\'' -C /sbm-dst'"
         );
         assert_eq!(lifecycle_command(ContainerType::Docker, &["a".into(), "b".into()], false), "docker stop 'a' 'b'");
         assert_eq!(

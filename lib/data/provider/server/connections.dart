@@ -58,8 +58,15 @@ final class ServerConnections {
         maxFastConcurrent: _maxFastConcurrentRefreshes,
         maxDialConcurrent: _maxDialConcurrentRefreshes,
         maxTotalConcurrent: _maxConcurrentRefreshes,
-        refresh: (serverId) =>
-            _ref.read(serverProvider(serverId).notifier).refresh(),
+        refresh: (serverId) async {
+          if (_disposed) return;
+          final serversState = _ref.read(serversProvider);
+          if (!serversState.servers.containsKey(serverId) ||
+              serversState.manualDisconnectedIds.contains(serverId)) {
+            return;
+          }
+          await _ref.read(serverProvider(serverId).notifier).refresh();
+        },
       );
 
   /// If [spi] is specified, refreshes only that server interactively.
@@ -238,6 +245,7 @@ final class ServerConnections {
 
   void closeOneServer(String id) {
     _disconnects[id] = (_disconnects[id] ?? 0) + 1;
+    _refreshScheduler?.cancel(id);
     final sessionId = TermSessionManager.statusSessionId(id);
     final spi = _ref.read(serversProvider).servers[id];
     if (spi == null) {
@@ -311,6 +319,7 @@ final class ServerConnections {
   void _dispose() {
     _disposed = true;
     stopAutoRefresh();
+    _refreshScheduler?.dispose();
   }
 }
 

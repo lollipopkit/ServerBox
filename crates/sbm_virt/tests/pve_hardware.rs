@@ -425,12 +425,35 @@ async fn cloud_init_write_the_options_with_the_digest_then_the_drive_written_aga
 #[tokio::test]
 async fn cloud_init_without_a_nic_leaves_the_address_alone() {
     let fake = Fake::new();
-    fake.route("GET /nodes/pve/qemu/950/config", |_| ok(json!({"ciuser": "ops", "cipassword": "**", "digest": "d1"})));
+    fake.route("GET /nodes/pve/qemu/950/config", |_| ok(json!({
+        "ciuser": "ops",
+        "cipassword": "**",
+        "scsi1": "local-lvm:vm-950-cloudinit,media=cdrom",
+        "digest": "d1",
+    })));
     fake.route("POST /nodes/pve/qemu/950/config", |_| ok(json!(UPID)));
     fake.route("PUT /nodes/pve/qemu/950/cloudinit", |_| ok(Value::Null));
     let ci = CloudInit { user: "ops".into(), address: Some("10.0.0.9/24".into()), ..CloudInit::default() };
     fake.client().set_cloud_init(&ci_vm(), &edit(ci, false, "d1")).await.unwrap();
     assert!(!fake.form("POST /nodes/pve/qemu/950/config").contains_key("ipconfig0"));
+}
+
+#[tokio::test]
+async fn cloud_init_without_drive_is_refused_before_writing_config() {
+    let fake = Fake::new();
+    fake.route("GET /nodes/pve/qemu/950/config", |_| ok(json!({
+        "ciuser": "ops",
+        "cipassword": "**",
+        "net0": "virtio=BC:24:11:00:00:01,bridge=vmbr0",
+        "digest": "d1",
+    })));
+    fake.route("POST /nodes/pve/qemu/950/config", |_| ok(json!(UPID)));
+    fake.route("PUT /nodes/pve/qemu/950/cloudinit", |_| ok(Value::Null));
+    let ci = CloudInit { user: "ops".into(), ..CloudInit::default() };
+    let e = err(fake.client().set_cloud_init(&ci_vm(), &edit(ci, false, "d1"))).await;
+    assert_eq!(e.kind, ErrorKind::Unsupported);
+    // Neither POST /config nor PUT /cloudinit may have been sent.
+    assert!(fake.paths().iter().all(|p| p.starts_with("GET ")), "{:?}", fake.paths());
 }
 
 #[tokio::test]

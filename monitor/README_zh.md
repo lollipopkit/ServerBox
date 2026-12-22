@@ -126,8 +126,8 @@ monitor 服务器不提供 SFTP：Monitor 的文件 API 传输的是文件内容
   `SBM_TRUSTED_PROXIES`，如 Docker 网桥反代配 `["172.17.0.0/16"]`）且携带
   `X-Forwarded-Proto: https`（或 `Forwarded: proto=https`）。在 HTTP 之外已具备
   传输加密的可信私有网络中（例如 Tailscale），运维人员可设置
-  `[remote_access] allow_insecure = true`（旧的 `terminal.allow_insecure` 和
-  `fs.allow_insecure` 与之等效）。App 还必须对该 Monitor 连接单独开启「允许不安全 HTTP」；
+  `[remote_access] allow_insecure = true`（旧版单端点 `terminal.allow_insecure` 和
+  `fs.allow_insecure` 已废弃，不再静默开启全局明文放行，启动时会打印迁移告警）。App 还必须对该 Monitor 连接单独开启「允许不安全 HTTP」；
   两端开关缺一不可。否则凭据、终端流量和文件内容会以明文传输，不应在普通局域网或不受控制
   的网络中使用。
 - 文件 API 从不提供 Monitor 自身的状态：数据库、`jwt.secret`、`config.toml`、`.env`、

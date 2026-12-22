@@ -21,7 +21,15 @@ mixin _Manage on _LibvirtCore, _Storage {
         VirtVolumeClone(:final pool) => pools.firstWhereOrNull((p) => p.id == pool.id),
         _ => null,
       };
-      final volumes = pool == null ? const <VirtVolume>[] : await this.volumes(pool);
+      final strictPeers = switch (change) {
+        VirtVolumeDelete() ||
+        VirtPoolDelete() ||
+        VirtPoolSetActive(active: false) => true,
+        _ => false,
+      };
+      final volumes = pool == null
+          ? const <VirtVolume>[]
+          : await _volumesWithPolicy(pool, strictPeers: strictPeers);
       final networks = network ? await this.networks() : const <VirtNetwork>[];
       final res.VirtResourceScript script;
       try {

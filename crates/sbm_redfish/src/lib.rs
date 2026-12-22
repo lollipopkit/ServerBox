@@ -175,14 +175,40 @@ pub struct Summary {
 async fn resolve_topology<T: Transport>(client: &T, known: Option<&Topology>) -> Result<Topology, Error> {
     match known {
         Some(known) => {
-            let mut topology = known.with_system(read_system(client, known).await?);
-            // A manager that could not be read at discovery is tried again:
-            // its logs and virtual media are reached through nothing else.
-            if topology.manager.is_none()
-                && let Some(path) = topology.manager_path.clone()
-                && let Ok(json) = client.get(&path).await
-            {
-                topology.manager = Some(RedfishManager::from_json(&json));
+            // A chassis or manager that could not be read at discovery is
+            // tried again so sensors, watts, logs, and virtual media recover
+            // once the BMC responds.
+            let chassis_retry = known
+                .chassis
+                .is_none()
+                .then_some(known.chassis_path.as_deref())
+                .flatten();
+            let manager_retry = known
+                .manager
+                .is_none()
+                .then_some(known.manager_path.as_deref())
+                .flatten();
+            let (system, chassis, manager) = tokio::join!(
+                read_system(client, known),
+                async {
+                    match chassis_retry {
+                        Some(path) => client.get(path).await.ok().map(|c| RedfishChassis::from_json(&c)),
+                        None => None,
+                    }
+                },
+                async {
+                    match manager_retry {
+                        Some(path) => client.get(path).await.ok().map(|m| RedfishManager::from_json(&m)),
+                        None => None,
+                    }
+                },
+            );
+            let mut topology = known.with_system(system?);
+            if let Some(chassis) = chassis {
+                topology.chassis = Some(chassis);
+            }
+            if let Some(manager) = manager {
+                topology.manager = Some(manager);
             }
             Ok(topology)
         }

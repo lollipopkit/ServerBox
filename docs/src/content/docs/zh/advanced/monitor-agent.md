@@ -274,7 +274,7 @@ Monitor 保存的外部凭据（BMC 与 Proxmox VE 密码、Agent 模式的模�
 
 除读取监控指标外，所有管理与交互功能均要求满足以下条件之一：Monitor 自身启用 HTTPS、由本机回环地址发起请求（同机反向代理转发到 `127.0.0.1` / `[::1]`），或反向代理来源 IP 命中 `[server] trusted_proxies`（环境变量 `SBM_TRUSTED_PROXIES`，例如反代或 Monitor 运行在 Docker 网桥时配置 `["172.17.0.0/16"]`）且携带 `X-Forwarded-Proto: https` 或 `Forwarded: proto=https`。未列入 `trusted_proxies` 的来源发送的 `X-Forwarded-Proto` 和 `Forwarded` 会被忽略。
 
-若在已加密的私有网络（如 Tailscale）中直接通过明文 HTTP 访问，需在配置文件中设置 `[remote_access] allow_insecure = true`，并在 App 中为该服务器开启**允许 HTTP**（两项均需开启）。旧版配置中的 `[remote_access.terminal] allow_insecure` 和 `[remote_access.fs] allow_insecure` 仍作为兼容别名生效。
+若在已加密的私有网络（如 Tailscale）中直接通过明文 HTTP 访问，需在配置文件中设置 `[remote_access] allow_insecure = true`，并在 App 中为该服务器开启**允许 HTTP**（两项均需开启）。旧版单端点 `[remote_access.terminal] allow_insecure` 和 `[remote_access.fs] allow_insecure` 已废弃，不会再自动开启全局明文放行，启动时会打印告警提示迁移。
 
 路径校验、接口行为与错误码说明详见[Monitor API 与访问模型](/docs/zh/development/monitor-agent/)。
 

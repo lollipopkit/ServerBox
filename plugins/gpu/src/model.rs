@@ -7,23 +7,75 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+macro_rules! linux_nvidia_cmd {
+    () => {
+        "if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi -q -x 2>/dev/null; elif [ -x /usr/lib/wsl/lib/nvidia-smi ]; then /usr/lib/wsl/lib/nvidia-smi -q -x 2>/dev/null; fi"
+    };
+}
+
+macro_rules! linux_drm_cmd {
+    () => {
+        r#"for card in /sys/class/drm/card[0-9]*; do card_name=${card##*/}; case "$card_name" in *-*) continue;; esac; device="$card/device"; [ -r "$device/vendor" ] || continue; vendor=$(cat "$device/vendor" 2>/dev/null); pci=$(basename "$(readlink -f "$device" 2>/dev/null)"); name=$(lspci -s "$pci" 2>/dev/null | sed 's/^[^ ]* [^:]*: //'); case "$vendor" in 0x1002) [ -n "$name" ] || name="AMD GPU"; printf '__SBM_GPU_BEGIN__\nvendor=amd\nid=%s\nname=%s\n' "$pci" "$name"; [ -r "$device/gpu_busy_percent" ] && printf 'usage=%s\n' "$(cat "$device/gpu_busy_percent" 2>/dev/null)"; for f in "$device"/hwmon/hwmon*/temp1_input; do [ -r "$f" ] && { printf 'temperature_millidegrees=%s\n' "$(cat "$f" 2>/dev/null)"; break; }; done; p=""; for f in "$device"/hwmon/hwmon*/power1_average "$device"/hwmon/hwmon*/power1_input; do [ -r "$f" ] && p=$(cat "$f" 2>/dev/null) && [ -n "$p" ] && { printf 'power_microwatts=%s\n' "$p"; break; }; done; for f in "$device"/hwmon/hwmon*/fan1_input; do [ -r "$f" ] && { printf 'fan_rpm=%s\n' "$(cat "$f" 2>/dev/null)"; break; }; done; [ -r "$device/mem_info_vram_used" ] && printf 'memory_used_bytes=%s\n' "$(cat "$device/mem_info_vram_used" 2>/dev/null)"; [ -r "$device/mem_info_vram_total" ] && printf 'memory_total_bytes=%s\n' "$(cat "$device/mem_info_vram_total" 2>/dev/null)"; printf '__SBM_GPU_END__\n';; 0x8086) command -v intel_gpu_top >/dev/null 2>&1 || continue; [ -n "$name" ] || name="Intel GPU"; printf '__SBM_GPU_BEGIN__\nvendor=intel\nid=%s\nname=%s\nsource=intel_gpu_top\n' "$pci" "$name"; timeout 3s intel_gpu_top -d "drm:/dev/dri/$card_name" -J -s 500 -o - 2>/dev/null || true; printf '\n__SBM_GPU_END__\n';; esac; done"#
+    };
+}
+
+macro_rules! windows_nvidia_ps {
+    () => {
+        "if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { nvidia-smi -q -x }"
+    };
+}
+
+macro_rules! windows_amd_ps {
+    () => {
+        "if (Get-Command amd-smi -ErrorAction SilentlyContinue) { Write-Output '__SBM_AMD_STATIC_BEGIN__'; amd-smi static --asic --json; Write-Output '__SBM_AMD_STATIC_END__'; Write-Output '__SBM_AMD_METRIC_BEGIN__'; amd-smi metric --json; Write-Output '__SBM_AMD_METRIC_END__' }"
+    };
+}
+
+macro_rules! windows_amd_standalone_ps {
+    () => {
+        // Uses Get-Variable/Set-Variable instead of `$` variables so the
+        // double-quoted `-Command` stays intact even when wrapped by POSIX `sh -c`.
+        "if (Get-Command amd-smi -ErrorAction SilentlyContinue) { Set-Variable ok 0; Write-Output '__SBM_AMD_STATIC_BEGIN__'; amd-smi static --asic --json; if ((Get-Variable LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue) -eq 0) { Set-Variable ok 1 }; Write-Output '__SBM_AMD_STATIC_END__'; Write-Output '__SBM_AMD_METRIC_BEGIN__'; amd-smi metric --json; if ((Get-Variable LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue) -eq 0) { Set-Variable ok 1 }; Write-Output '__SBM_AMD_METRIC_END__'; if ((Get-Variable ok -ValueOnly) -eq 0) { exit 1 } else { exit 0 } }"
+    };
+}
+
 /// Linux NVIDIA probe (supports both standard `PATH` and WSL2 `/usr/lib/wsl/lib/nvidia-smi`).
-pub const LINUX_NVIDIA_CMD: &str = "if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi -q -x 2>/dev/null; elif [ -x /usr/lib/wsl/lib/nvidia-smi ]; then /usr/lib/wsl/lib/nvidia-smi -q -x 2>/dev/null; fi";
+pub const LINUX_NVIDIA_CMD: &str = linux_nvidia_cmd!();
 
 /// Linux DRM probe for AMD sysfs and Intel `intel_gpu_top`.
-pub const LINUX_DRM_CMD: &str = r#"for card in /sys/class/drm/card[0-9]*; do card_name=${card##*/}; case "$card_name" in *-*) continue;; esac; device="$card/device"; [ -r "$device/vendor" ] || continue; vendor=$(cat "$device/vendor" 2>/dev/null); pci=$(basename "$(readlink -f "$device" 2>/dev/null)"); name=$(lspci -s "$pci" 2>/dev/null | sed 's/^[^ ]* [^:]*: //'); case "$vendor" in 0x1002) [ -n "$name" ] || name="AMD GPU"; printf '__SBM_GPU_BEGIN__\nvendor=amd\nid=%s\nname=%s\n' "$pci" "$name"; [ -r "$device/gpu_busy_percent" ] && printf 'usage=%s\n' "$(cat "$device/gpu_busy_percent" 2>/dev/null)"; for f in "$device"/hwmon/hwmon*/temp1_input; do [ -r "$f" ] && { printf 'temperature_millidegrees=%s\n' "$(cat "$f" 2>/dev/null)"; break; }; done; for f in "$device"/hwmon/hwmon*/power1_average; do [ -r "$f" ] && { printf 'power_microwatts=%s\n' "$(cat "$f" 2>/dev/null)"; break; }; done; for f in "$device"/hwmon/hwmon*/fan1_input; do [ -r "$f" ] && { printf 'fan_rpm=%s\n' "$(cat "$f" 2>/dev/null)"; break; }; done; [ -r "$device/mem_info_vram_used" ] && printf 'memory_used_bytes=%s\n' "$(cat "$device/mem_info_vram_used" 2>/dev/null)"; [ -r "$device/mem_info_vram_total" ] && printf 'memory_total_bytes=%s\n' "$(cat "$device/mem_info_vram_total" 2>/dev/null)"; printf '__SBM_GPU_END__\n';; 0x8086) command -v intel_gpu_top >/dev/null 2>&1 || continue; [ -n "$name" ] || name="Intel GPU"; printf '__SBM_GPU_BEGIN__\nvendor=intel\nid=%s\nname=%s\nsource=intel_gpu_top\n' "$pci" "$name"; timeout 3s intel_gpu_top -d "drm:/dev/dri/$card_name" -J -s 500 -o - 2>/dev/null || true; printf '\n__SBM_GPU_END__\n';; esac; done"#;
+pub const LINUX_DRM_CMD: &str = linux_drm_cmd!();
 
 /// Single-RTT combined Linux/WSL live refresh script.
-pub const LIVE_GPU_CMD: &str = r#"printf '__SBM_NV_BEGIN__\n'; if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi -q -x 2>/dev/null; elif [ -x /usr/lib/wsl/lib/nvidia-smi ]; then /usr/lib/wsl/lib/nvidia-smi -q -x 2>/dev/null; fi; printf '\n__SBM_NV_END__\n'; for card in /sys/class/drm/card[0-9]*; do card_name=${card##*/}; case "$card_name" in *-*) continue;; esac; device="$card/device"; [ -r "$device/vendor" ] || continue; vendor=$(cat "$device/vendor" 2>/dev/null); pci=$(basename "$(readlink -f "$device" 2>/dev/null)"); name=$(lspci -s "$pci" 2>/dev/null | sed 's/^[^ ]* [^:]*: //'); case "$vendor" in 0x1002) [ -n "$name" ] || name="AMD GPU"; printf '__SBM_GPU_BEGIN__\nvendor=amd\nid=%s\nname=%s\n' "$pci" "$name"; [ -r "$device/gpu_busy_percent" ] && printf 'usage=%s\n' "$(cat "$device/gpu_busy_percent" 2>/dev/null)"; for f in "$device"/hwmon/hwmon*/temp1_input; do [ -r "$f" ] && { printf 'temperature_millidegrees=%s\n' "$(cat "$f" 2>/dev/null)"; break; }; done; for f in "$device"/hwmon/hwmon*/power1_average; do [ -r "$f" ] && { printf 'power_microwatts=%s\n' "$(cat "$f" 2>/dev/null)"; break; }; done; for f in "$device"/hwmon/hwmon*/fan1_input; do [ -r "$f" ] && { printf 'fan_rpm=%s\n' "$(cat "$f" 2>/dev/null)"; break; }; done; [ -r "$device/mem_info_vram_used" ] && printf 'memory_used_bytes=%s\n' "$(cat "$device/mem_info_vram_used" 2>/dev/null)"; [ -r "$device/mem_info_vram_total" ] && printf 'memory_total_bytes=%s\n' "$(cat "$device/mem_info_vram_total" 2>/dev/null)"; printf '__SBM_GPU_END__\n';; 0x8086) command -v intel_gpu_top >/dev/null 2>&1 || continue; [ -n "$name" ] || name="Intel GPU"; printf '__SBM_GPU_BEGIN__\nvendor=intel\nid=%s\nname=%s\nsource=intel_gpu_top\n' "$pci" "$name"; timeout 3s intel_gpu_top -d "drm:/dev/dri/$card_name" -J -s 500 -o - 2>/dev/null || true; printf '\n__SBM_GPU_END__\n';; esac; done"#;
+pub const LIVE_GPU_CMD: &str = concat!(
+    "printf '__SBM_NV_BEGIN__\\n'; ",
+    linux_nvidia_cmd!(),
+    "; printf '\\n__SBM_NV_END__\\n'; ",
+    linux_drm_cmd!(),
+);
 
 /// Windows NVIDIA probe (wrapped in PowerShell so Monitor `cmd /C` executes cleanly).
-pub const WINDOWS_NVIDIA_CMD: &str = r#"powershell -NoProfile -NonInteractive -Command "if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { nvidia-smi -q -x }""#;
+pub const WINDOWS_NVIDIA_CMD: &str = concat!(
+    "powershell -NoProfile -NonInteractive -Command \"",
+    windows_nvidia_ps!(),
+    "\"",
+);
 
-/// Windows AMD probe (`amd-smi list --json`).
-pub const WINDOWS_AMD_CMD: &str = r#"powershell -NoProfile -NonInteractive -Command "if (Get-Command amd-smi -ErrorAction SilentlyContinue) { amd-smi list --json }""#;
+/// Windows AMD probe (`amd-smi static --asic --json` for static names + `amd-smi metric --json` for live metrics).
+/// Exits nonzero only when both `amd-smi` queries fail so the probe runner withholds publication on total failure.
+pub const WINDOWS_AMD_CMD: &str = concat!(
+    "powershell -NoProfile -NonInteractive -Command \"",
+    windows_amd_standalone_ps!(),
+    "\"",
+);
 
 /// Single-RTT combined Windows PowerShell live refresh command (NVIDIA + AMD).
-pub const WINDOWS_LIVE_GPU_CMD: &str = r#"powershell -NoProfile -NonInteractive -Command "Write-Output '__SBM_NV_BEGIN__'; if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { nvidia-smi -q -x }; Write-Output '__SBM_NV_END__'; Write-Output '__SBM_AMD_BEGIN__'; if (Get-Command amd-smi -ErrorAction SilentlyContinue) { amd-smi list --json }; Write-Output '__SBM_AMD_END__'""#;
+pub const WINDOWS_LIVE_GPU_CMD: &str = concat!(
+    "powershell -NoProfile -NonInteractive -Command \"Write-Output '__SBM_NV_BEGIN__'; ",
+    windows_nvidia_ps!(),
+    "; Write-Output '__SBM_NV_END__'; Write-Output '__SBM_AMD_BEGIN__'; ",
+    windows_amd_ps!(),
+    "; Write-Output '__SBM_AMD_END__'\"",
+);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -191,79 +243,229 @@ pub fn parse_nvidia_xml(raw: &str) -> Vec<GpuItem> {
         .collect()
 }
 
-/// Parses `amd-smi list --json` / `rocm-smi` JSON array output.
-pub fn parse_amd_json(raw: &str) -> Vec<GpuItem> {
-    let Ok(Value::Array(gpus)) = serde_json::from_str::<Value>(raw.trim()) else {
+fn amd_entries(raw: &str) -> Vec<Value> {
+    let Ok(val) = serde_json::from_str::<Value>(raw.trim()) else {
         return Vec::new();
     };
-    gpus.iter()
-        .enumerate()
-        .map(|(index, gpu)| {
-            let pick = |keys: &[&str]| keys.iter().find_map(|k| gpu.get(*k)).cloned();
-            let name = pick(&["name", "card_model", "device_name"])
-                .and_then(|v| v.as_str().map(str::to_string))
-                .unwrap_or_else(|| "Unknown AMD GPU".to_string());
-            let temp = amd_int(pick(&["temperature", "temp", "gpu_temp"]).as_ref());
-            let power_draw = amd_int(pick(&["power_draw", "current_power"]).as_ref());
-            let power_cap = amd_int(pick(&["power_cap", "power_limit", "max_power"]).as_ref());
-            let power = match (power_draw, power_cap) {
-                (None, None) => None,
-                (Some(d), None) => Some(format!("{d}W")),
-                (draw, cap) => Some(format!(
-                    "{}W / {}W",
-                    draw.map_or_else(|| "N/A".to_string(), |v| v.to_string()),
-                    cap.map_or_else(|| "N/A".to_string(), |v| v.to_string()),
-                )),
-            };
-            let mem = pick(&["memory", "vram"]).unwrap_or_else(|| Value::Object(Default::default()));
-            let memory = match (
-                amd_int(mem.get("total").or_else(|| mem.get("total_memory"))),
-                amd_int(mem.get("used").or_else(|| mem.get("used_memory"))),
-            ) {
-                (Some(total), Some(used)) => Some(GpuMem {
-                    total,
-                    used,
-                    unit: mem.get("unit").and_then(|v| v.as_str()).unwrap_or("MB").to_string(),
-                    processes: mem
-                        .get("processes")
-                        .and_then(|v| v.as_array())
-                        .map(|list| {
-                            list.iter()
-                                .filter_map(|proc| {
-                                    let pid = amd_int(proc.get("pid"))?;
-                                    let memory = amd_int(
-                                        proc.get("memory").or_else(|| proc.get("used_memory")),
-                                    )?;
-                                    Some(GpuProcess {
-                                        pid,
-                                        name: proc
-                                            .get("name")
-                                            .or_else(|| proc.get("process_name"))
-                                            .and_then(|v| v.as_str())
-                                            .unwrap_or("Unknown")
-                                            .to_string(),
-                                        memory,
-                                    })
-                                })
-                                .collect()
+    match val {
+        Value::Array(arr) => arr,
+        Value::Object(mut map) => match map.remove("gpu_data") {
+            Some(Value::Array(arr)) => arr,
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
+fn amd_gpu_key(entry: &Value, fallback: usize) -> usize {
+    amd_int(entry.get("gpu"))
+        .and_then(|v| usize::try_from(v).ok())
+        .unwrap_or(fallback)
+}
+
+fn amd_name(entry: &Value) -> Option<String> {
+    let direct = ["name", "card_model", "device_name", "product_name"]
+        .iter()
+        .find_map(|k| entry.get(*k)?.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("N/A"));
+    if let Some(n) = direct {
+        return Some(n.to_string());
+    }
+    entry.get("asic").and_then(|asic| {
+        ["market_name", "product_name", "name"]
+            .iter()
+            .find_map(|k| asic.get(*k)?.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("N/A"))
+            .map(str::to_string)
+    })
+}
+
+fn amd_item_from(index: usize, info: Option<&Value>, metric: Option<&Value>) -> GpuItem {
+    let pick_in = |v: Option<&Value>, keys: &[&str]| -> Option<Value> {
+        let obj = v?;
+        keys.iter().find_map(|k| obj.get(*k)).cloned()
+    };
+    let pick = |keys: &[&str]| pick_in(metric, keys).or_else(|| pick_in(info, keys));
+
+    let name = info
+        .and_then(amd_name)
+        .or_else(|| metric.and_then(amd_name))
+        .unwrap_or_else(|| "Unknown AMD GPU".to_string());
+
+    let temp_raw = pick(&["temperature", "temp", "gpu_temp"]);
+    let temp = amd_int(temp_raw.as_ref()).or_else(|| {
+        let obj = temp_raw.as_ref()?.as_object()?;
+        ["edge", "hotspot", "junction", "current", "mem"]
+            .iter()
+            .find_map(|k| amd_int(obj.get(*k)))
+    });
+
+    let power_obj = pick(&["power"]);
+    let power_draw = amd_int(pick(&["power_draw", "current_power"]).as_ref()).or_else(|| {
+        let obj = power_obj.as_ref()?.as_object()?;
+        ["average_socket_power", "current_socket_power", "socket_power", "power_draw"]
+            .iter()
+            .find_map(|k| amd_int(obj.get(*k)))
+    });
+    let power_cap = amd_int(pick(&["power_cap", "power_limit", "max_power"]).as_ref()).or_else(|| {
+        let obj = power_obj.as_ref()?.as_object()?;
+        ["power_limit", "cap", "max_power"]
+            .iter()
+            .find_map(|k| amd_int(obj.get(*k)))
+    });
+    let power = match (power_draw, power_cap) {
+        (None, None) => None,
+        (Some(d), None) => Some(format!("{d}W")),
+        (None, Some(c)) => Some(format!("N/A / {c}W")),
+        (Some(d), Some(c)) => Some(format!("{d}W / {c}W")),
+    };
+
+    let mem_flat = pick(&["memory", "vram"]);
+    let mem_usage = pick(&["mem_usage"]);
+    let memory = if let Some(mem) = mem_flat.as_ref()
+        && let (Some(total), Some(used)) = (
+            amd_int(mem.get("total").or_else(|| mem.get("total_memory"))),
+            amd_int(mem.get("used").or_else(|| mem.get("used_memory"))),
+        )
+    {
+        Some(GpuMem {
+            total,
+            used,
+            unit: mem
+                .get("unit")
+                .and_then(|v| v.as_str())
+                .unwrap_or("MB")
+                .to_string(),
+            processes: mem
+                .get("processes")
+                .and_then(|v| v.as_array())
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|proc| {
+                            let pid = amd_int(proc.get("pid"))?;
+                            let memory = amd_int(
+                                proc.get("memory").or_else(|| proc.get("used_memory")),
+                            )?;
+                            Some(GpuProcess {
+                                pid,
+                                name: proc
+                                    .get("name")
+                                    .or_else(|| proc.get("process_name"))
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("Unknown")
+                                    .to_string(),
+                                memory,
+                            })
                         })
-                        .unwrap_or_default(),
-                }),
-                _ => None,
-            };
-            GpuItem {
-                id: format!("amd:{index}"),
-                vendor: "amd".to_string(),
-                name,
-                utilization: amd_int(pick(&["utilization", "gpu_util", "activity"]).as_ref())
-                    .map(|v| v as f64),
-                temperature: temp,
-                power,
-                memory,
-                fan_speed: amd_int(pick(&["fan_speed", "fan_rpm"]).as_ref()),
-                clock_speed: amd_int(pick(&["clock_speed", "gpu_clock", "sclk"]).as_ref()),
-            }
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
+    } else if let Some(mem) = mem_usage.as_ref()
+        && let (Some(total), Some(used)) = (
+            amd_int(mem.get("total_vram")),
+            amd_int(mem.get("used_vram")),
+        )
+    {
+        let unit = mem
+            .get("total_vram")
+            .and_then(|v| v.get("unit"))
+            .and_then(|v| v.as_str())
+            .or_else(|| mem.get("used_vram").and_then(|v| v.get("unit")).and_then(|v| v.as_str()))
+            .unwrap_or("MB")
+            .to_string();
+        Some(GpuMem {
+            total,
+            used,
+            unit,
+            processes: Vec::new(),
+        })
+    } else {
+        None
+    };
+
+    let utilization = amd_int(pick(&["utilization", "gpu_util", "activity"]).as_ref())
+        .or_else(|| {
+            let usage = pick(&["usage"])?;
+            amd_int(usage.get("gfx_activity"))
+        })
+        .map(|v| v as f64);
+
+    let fan_speed = amd_int(pick(&["fan_speed", "fan_rpm"]).as_ref()).or_else(|| {
+        let fan = pick(&["fan"])?;
+        amd_int(fan.get("rpm"))
+    });
+
+    let clock_speed = amd_int(pick(&["clock_speed", "gpu_clock", "sclk"]).as_ref()).or_else(|| {
+        let clock = pick(&["clock"])?;
+        ["gfx_0", "gfx", "sclk"]
+            .iter()
+            .find_map(|k| clock.get(*k).and_then(|c| amd_int(c.get("clk").or(Some(c)))))
+    });
+
+    GpuItem {
+        id: format!("amd:{index}"),
+        vendor: "amd".to_string(),
+        name,
+        utilization,
+        temperature: temp,
+        power,
+        memory,
+        fan_speed,
+        clock_speed,
+    }
+}
+
+/// Parses `amd-smi` (`static --asic --json` + `metric --json`) and `rocm-smi` JSON output.
+pub fn parse_amd_json(raw: &str) -> Vec<GpuItem> {
+    let has_markers = raw.contains("__SBM_AMD_STATIC_BEGIN__")
+        || raw.contains("__SBM_AMD_LIST_BEGIN__")
+        || raw.contains("__SBM_AMD_METRIC_BEGIN__");
+    if has_markers {
+        let info_body = raw
+            .split_once("__SBM_AMD_STATIC_BEGIN__")
+            .map(|(_, r)| r.split("__SBM_AMD_STATIC_END__").next().unwrap_or(""))
+            .or_else(|| {
+                raw.split_once("__SBM_AMD_LIST_BEGIN__")
+                    .map(|(_, r)| r.split("__SBM_AMD_LIST_END__").next().unwrap_or(""))
+            })
+            .unwrap_or("");
+        let metric_body = raw
+            .split_once("__SBM_AMD_METRIC_BEGIN__")
+            .map(|(_, r)| r.split("__SBM_AMD_METRIC_END__").next().unwrap_or(""))
+            .unwrap_or("");
+        let info_entries = amd_entries(info_body);
+        let metric_entries = amd_entries(metric_body);
+
+        let mut info_by_id: HashMap<usize, Value> = HashMap::new();
+        let mut order: Vec<usize> = Vec::new();
+        for (i, entry) in info_entries.into_iter().enumerate() {
+            let k = amd_gpu_key(&entry, i);
+            if !info_by_id.contains_key(&k) {
+                order.push(k);
+            }
+            info_by_id.insert(k, entry);
+        }
+        let mut metric_by_id: HashMap<usize, Value> = HashMap::new();
+        for (i, entry) in metric_entries.into_iter().enumerate() {
+            let k = amd_gpu_key(&entry, i);
+            if !info_by_id.contains_key(&k) && !metric_by_id.contains_key(&k) {
+                order.push(k);
+            }
+            metric_by_id.insert(k, entry);
+        }
+        return order
+            .into_iter()
+            .map(|k| amd_item_from(k, info_by_id.get(&k), metric_by_id.get(&k)))
+            .collect();
+    }
+
+    amd_entries(raw)
+        .iter()
+        .enumerate()
+        .map(|(index, gpu)| amd_item_from(amd_gpu_key(gpu, index), Some(gpu), Some(gpu)))
         .collect()
 }
 
@@ -281,6 +483,7 @@ fn finite_f64_to_i64(f: f64) -> Option<i64> {
 
 fn amd_int(value: Option<&Value>) -> Option<i64> {
     match value {
+        Some(Value::Object(map)) => amd_int(map.get("value")),
         Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().and_then(finite_f64_to_i64)),
         Some(Value::String(s)) => {
             let trimmed = s.trim();
@@ -659,5 +862,68 @@ __SBM_GPU_END__";
         assert_eq!(nv[0].name, "Tesla T4");
         assert_eq!(nv[0].temperature, None);
         assert_eq!(nv[0].utilization, Some(15.0));
+    }
+
+    #[test]
+    fn parses_amd_smi_static_and_metric_sections_and_power_cap_only() {
+        let combined = r#"
+__SBM_AMD_STATIC_BEGIN__
+[{"gpu": 0, "asic": {"market_name": "AMD Radeon RX 7900 XTX"}}]
+__SBM_AMD_STATIC_END__
+__SBM_AMD_METRIC_BEGIN__
+{
+  "gpu_data": [{
+    "gpu": 0,
+    "usage": {"gfx_activity": {"value": 73, "unit": "%"}},
+    "temperature": {"edge": {"value": 58, "unit": "C"}},
+    "power": {
+      "average_socket_power": {"value": "N/A", "unit": "W"},
+      "current_socket_power": {"value": 245, "unit": "W"},
+      "power_limit": {"value": 355, "unit": "W"}
+    },
+    "mem_usage": {
+      "total_vram": {"value": 24576, "unit": "MB"},
+      "used_vram": {"value": 6144, "unit": "MB"}
+    },
+    "fan": {"rpm": {"value": 1450, "unit": "RPM"}},
+    "clock": {"gfx_0": {"clk": {"value": 2480, "unit": "MHz"}}}
+  }]
+}
+__SBM_AMD_METRIC_END__
+"#;
+        let gpus = parse_amd_json(combined);
+        assert_eq!(gpus.len(), 1);
+        assert_eq!(gpus[0].id, "amd:0");
+        assert_eq!(gpus[0].name, "AMD Radeon RX 7900 XTX");
+        assert_eq!(gpus[0].utilization, Some(73.0));
+        assert_eq!(gpus[0].temperature, Some(58));
+        assert_eq!(gpus[0].power.as_deref(), Some("245W / 355W"));
+        assert_eq!(gpus[0].fan_speed, Some(1450));
+        assert_eq!(gpus[0].clock_speed, Some(2480));
+        let mem = gpus[0].memory.as_ref().unwrap();
+        assert_eq!((mem.used, mem.total, mem.unit.as_str()), (6144, 24576, "MB"));
+
+        // Fan percentage must NOT be misreported as RPM when rpm is N/A.
+        let fan_pct = parse_amd_json(r#"[{"name":"RX 7900","fan":{"rpm":{"value":"N/A"},"usage":{"value":45,"unit":"%"}}}]"#);
+        assert_eq!(fan_pct[0].fan_speed, None);
+
+        // Missing power_draw with present power_cap must not format as "N/AW / 355W".
+        let cap_only = parse_amd_json(r#"[{"name":"RX 7900","power_cap":355}]"#);
+        assert_eq!(cap_only[0].power.as_deref(), Some("N/A / 355W"));
+
+        // Linux DRM commands fall back from power1_average to power1_input (RDNA 3)
+        // and LIVE_GPU_CMD reuses LINUX_DRM_CMD verbatim.
+        assert!(LINUX_DRM_CMD.contains("power1_average"));
+        assert!(LINUX_DRM_CMD.contains("power1_input"));
+        assert!(LIVE_GPU_CMD.contains(LINUX_DRM_CMD));
+        assert!(WINDOWS_AMD_CMD.contains("amd-smi static --asic --json"));
+        assert!(WINDOWS_AMD_CMD.contains("amd-smi metric --json"));
+        assert!(WINDOWS_AMD_CMD.contains("Get-Variable LASTEXITCODE -ValueOnly"));
+        assert!(WINDOWS_AMD_CMD.contains("if ((Get-Variable ok -ValueOnly) -eq 0) { exit 1 } else { exit 0 }"));
+        assert!(!WINDOWS_AMD_CMD.contains('$'));
+        assert!(WINDOWS_LIVE_GPU_CMD.contains("amd-smi static --asic --json"));
+        assert!(WINDOWS_LIVE_GPU_CMD.contains("amd-smi metric --json"));
+        assert!(!WINDOWS_LIVE_GPU_CMD.contains("exit 1"));
+        assert!(!WINDOWS_LIVE_GPU_CMD.contains('$'));
     }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -48,15 +49,19 @@ final class _FakeLkcSync implements LkcSync {
   final missingVersions = <String>{};
   final uploaded = <String>[];
   final deleted = <String>[];
+  String? lastDownloadTo;
+  bool disposed = false;
 
   LkcSyncError? uploadError;
   Object? downloadVersionError;
 
   @override
-  bool get isDisposed => false;
+  bool get isDisposed => disposed;
 
   @override
-  void dispose() {}
+  void dispose() {
+    disposed = true;
+  }
 
   @override
   Future<List<LkcSyncFile>> list() async => [
@@ -88,6 +93,7 @@ final class _FakeLkcSync implements LkcSync {
     required String to,
     String? known,
   }) async {
+    lastDownloadTo = to;
     final entry = files[name];
     if (entry == null) {
       return const LkcFetched(missing: true, saved: false);
@@ -344,10 +350,117 @@ void main() {
 
     final data = await blobs.get('t1', 'blob-present.age');
     expect(utf8.decode(data), 'payload');
+    expect(sync.lastDownloadTo, endsWith('/blob'));
 
     await expectLater(
       blobs.get('t2', 'blob-missing.age'),
       throwsA(isA<ThemeBlobMissingException>()),
     );
+  });
+
+  test('get rejects path traversal and invalid blob names before touching disk or remote', () async {
+    for (final bad in [
+      '../escape',
+      'blob-../escape.age',
+      'blob-a/b.age',
+      r'blob-a\b.age',
+      'blob-.age',
+      'other.age',
+    ]) {
+      sync.lastDownloadTo = null;
+      await expectLater(
+        blobs.get('t1', bad),
+        throwsA(isA<FormatException>()),
+        reason: 'bad name $bad must be rejected',
+      );
+      expect(sync.lastDownloadTo, isNull);
+    }
+  });
+
+  test('reset and account switches dispose stale LkcSync and open a fresh one', () async {
+    String? currentUser = 'user-a';
+    final created = <_FakeLkcSync>[];
+    final scoped = LkcThemeBlobs.forTest(
+      syncFactory: () async {
+        final s = _FakeLkcSync();
+        s.files['blob-a.age'] = (
+          bytes: Uint8List.fromList(utf8.encode('from-${created.length}')),
+          updatedAt: now,
+        );
+        created.add(s);
+        return s;
+      },
+      keyProvider: ({bool create = true}) async => key,
+      userIdProvider: () => currentUser,
+      now: () => now,
+    );
+
+    expect(utf8.decode(await scoped.get('t1', 'blob-a.age')), 'from-0');
+    expect(created.length, 1);
+    expect(created[0].disposed, isFalse);
+
+    // Switching account disposes the old sync handle and creates a new one.
+    currentUser = 'user-b';
+    expect(utf8.decode(await scoped.get('t1', 'blob-a.age')), 'from-1');
+    expect(created.length, 2);
+    expect(created[0].disposed, isTrue);
+    expect(created[1].disposed, isFalse);
+
+    // Explicit reset disposes the active handle as well.
+    scoped.reset();
+    expect(created[1].disposed, isTrue);
+  });
+
+  test('concurrent opens coalesce to one LkcSync and in-flight reset disposes stale handle', () async {
+    var factoryCalls = 0;
+    final started1 = Completer<void>();
+    final started2 = Completer<void>();
+    final gate1 = Completer<_FakeLkcSync>();
+    final gate2 = Completer<_FakeLkcSync>();
+    final scoped = LkcThemeBlobs.forTest(
+      syncFactory: () {
+        factoryCalls++;
+        if (factoryCalls == 1) {
+          started1.complete();
+          return gate1.future;
+        }
+        started2.complete();
+        return gate2.future;
+      },
+      keyProvider: ({bool create = true}) async => key,
+      userIdProvider: () => 'user-a',
+      now: () => now,
+    );
+
+    // Two concurrent gets share a single _syncFactory() call.
+    final f1 = scoped.get('t1', 'blob-a.age');
+    final f2 = scoped.get('t2', 'blob-a.age');
+    await started1.future;
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(factoryCalls, 1);
+
+    final firstSync = _FakeLkcSync()
+      ..files['blob-a.age'] = (
+        bytes: Uint8List.fromList(utf8.encode('hello')),
+        updatedAt: now,
+      );
+    gate1.complete(firstSync);
+    final results = await Future.wait([f1, f2]);
+    expect(results.map(utf8.decode), ['hello', 'hello']);
+    expect(firstSync.disposed, isFalse);
+
+    // Resetting while a new open is in flight disposes the stale handle when it arrives.
+    scoped.reset();
+    expect(firstSync.disposed, isTrue);
+
+    final f3 = scoped.get('t3', 'blob-a.age');
+    await started2.future;
+    expect(factoryCalls, 2);
+    scoped.reset();
+
+    final staleSync = _FakeLkcSync();
+    gate2.complete(staleSync);
+    await expectLater(f3, throwsA(isA<StateError>()));
+    expect(staleSync.disposed, isTrue);
   });
 }

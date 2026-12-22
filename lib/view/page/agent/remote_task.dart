@@ -79,10 +79,146 @@ final class _RemoteTaskNotifier extends Notifier<_RemoteTaskState> {
   final RemoteTaskRef task;
   StreamSubscription<MonitorAgentEvent>? _events;
   int _loadSeq = 0;
-  int _eventSeq = 0;
+  int _inFlightLoadSeq = 0;
+  int _flowSeq = 0;
   int _pendingSeq = 0;
+  int _outputSeq = 0;
+  int _streamingSeq = 0;
+  bool _liveOutputReset = false;
+  String? _liveOutputToolCallId;
+  int? _liveOutputAttempt;
+  List<({int? offset, String line})> _liveOutput = const [];
+  String? _stateOutputToolCallId;
+  int? _stateOutputAttempt;
+  Map<String, LlmEntry> _liveEntries = const {};
 
   static const _outputLines = 40;
+
+  static List<String> _trimOutput(List<String> lines) => lines.length > _outputLines
+      ? lines.sublist(lines.length - _outputLines)
+      : lines;
+
+  static List<({int? offset, String line})> _trimLiveOutput(
+    List<({int? offset, String line})> lines,
+  ) => lines.length > _outputLines
+      ? lines.sublist(lines.length - _outputLines)
+      : lines;
+
+  /// Tail-prefix fallback for older Monitor agents that do not emit stream
+  /// offsets on SSE `output` frames.
+  static List<String> _mergeLegacyOverlap(List<String> base, List<String> added) {
+    if (added.isEmpty) return _trimOutput(base);
+    if (base.isEmpty) return _trimOutput(added);
+    final maxOverlap = base.length < added.length ? base.length : added.length;
+    var overlap = 0;
+    for (var k = maxOverlap; k > 0; k--) {
+      var match = true;
+      for (var i = 0; i < k; i++) {
+        if (base[base.length - k + i] != added[i]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        overlap = k;
+        break;
+      }
+    }
+    return _trimOutput([...base, ...added.sublist(overlap)]);
+  }
+
+  static String? _nonEmpty(String? s) => s != null && s.isNotEmpty ? s : null;
+
+  /// Merges [snap] with in-flight SSE output lines using stream-position
+  /// offsets (`MonitorAgentOutputEvent.offset`), monotonic `attempt`, and
+  /// `toolCallId` rather than text matching, so repeated lines such as `"ok"`
+  /// or `"."` are never dropped when they are genuinely new occurrences. Falls
+  /// back to tail-prefix overlap deduplication only for legacy Monitor agents
+  /// whose SSE events omit `offset`.
+  static ({List<String> lines, String? toolCallId, int? attempt})
+  _mergeOutputWithSnapshot(
+    MonitorAgentOutput? snap,
+    String? liveToolCallId,
+    int? liveAttempt,
+    List<({int? offset, String line})> live, {
+    required bool flowActive,
+    required List<LlmEntry> entries,
+  }) {
+    if (!flowActive) {
+      return (lines: const [], toolCallId: null, attempt: null);
+    }
+    final normLiveTool = _nonEmpty(liveToolCallId);
+    final liveLines = [for (final item in live) item.line];
+    if (snap == null) {
+      if (normLiveTool != null) {
+        final finished = entries.any(
+          (e) =>
+              e.message?.role == 'toolResult' &&
+              e.message?.json['toolCallId'] == normLiveTool,
+        );
+        if (finished) {
+          return (lines: const [], toolCallId: null, attempt: null);
+        }
+      }
+      return (
+        lines: _trimOutput(liveLines),
+        toolCallId: normLiveTool,
+        attempt: liveAttempt,
+      );
+    }
+    final normSnapTool = _nonEmpty(snap.toolCallId);
+    final snapAttempt = snap.attempt;
+    if (live.isEmpty) {
+      return (
+        lines: _trimOutput(snap.lines),
+        toolCallId: normSnapTool,
+        attempt: snapAttempt,
+      );
+    }
+    // Per-flow monotonic attempt takes precedence over toolCallId so a newer
+    // snapshot for tc2 (attempt=2) is never overwritten by stale SSE for tc1 (attempt=1).
+    if (snapAttempt != null &&
+        liveAttempt != null &&
+        liveAttempt != snapAttempt) {
+      return liveAttempt > snapAttempt
+          ? (
+              lines: _trimOutput(liveLines),
+              toolCallId: normLiveTool,
+              attempt: liveAttempt,
+            )
+          : (
+              lines: _trimOutput(snap.lines),
+              toolCallId: normSnapTool,
+              attempt: snapAttempt,
+            );
+    }
+    if (normLiveTool != null &&
+        normSnapTool != null &&
+        normLiveTool != normSnapTool) {
+      return (
+        lines: _trimOutput(liveLines),
+        toolCallId: normLiveTool,
+        attempt: liveAttempt,
+      );
+    }
+    final hasLegacy = live.any((item) => item.offset == null);
+    final List<String> lines;
+    if (hasLegacy) {
+      lines = _mergeLegacyOverlap(snap.lines, liveLines);
+    } else {
+      final snapEnd = snap.omitted + snap.lines.length;
+      final appended = <String>[
+        for (final item in live)
+          if (item.offset! >= snapEnd) item.line,
+      ];
+      lines = _trimOutput([...snap.lines, ...appended]);
+    }
+    return (
+      lines: lines,
+      toolCallId: normLiveTool ?? normSnapTool,
+      attempt: liveAttempt ?? snapAttempt,
+    );
+  }
 
   @override
   _RemoteTaskState build() {
@@ -103,8 +239,16 @@ final class _RemoteTaskNotifier extends Notifier<_RemoteTaskState> {
   Future<void> load() async {
     if (!RemoteAgentTasks.hasServer(task.serverId)) return;
     final loadSeq = ++_loadSeq;
-    final eventSeq = _eventSeq;
+    _inFlightLoadSeq = loadSeq;
+    final flowSeq = _flowSeq;
     final pendingSeq = _pendingSeq;
+    final outputSeq = _outputSeq;
+    final streamingSeq = _streamingSeq;
+    _liveOutputReset = false;
+    _liveOutputToolCallId = null;
+    _liveOutputAttempt = null;
+    _liveOutput = const [];
+    _liveEntries = const {};
     final expectedEndpoints = state.agentEndpoints;
     Set<String>? answeredEndpoints;
     try {
@@ -116,12 +260,53 @@ final class _RemoteTaskNotifier extends Notifier<_RemoteTaskState> {
         throwOnAgentSwitch: expectedEndpoints != null,
       );
       if (d == null || !ref.mounted || loadSeq != _loadSeq) return;
-      if (_eventSeq != eventSeq && !state.loading) return;
+      final effectiveFlow = _flowSeq == flowSeq ? d.flow : (state.flow ?? d.flow);
+      final List<LlmEntry> mergedEntries;
+      if (_liveEntries.isEmpty) {
+        mergedEntries = d.entries;
+      } else {
+        final byId = <String, LlmEntry>{
+          for (final e in d.entries) e.id: e,
+          ..._liveEntries,
+        };
+        mergedEntries = byId.values.toList()..sort((a, b) => a.seq.compareTo(b.seq));
+      }
+      final List<String> mergedOutput;
+      if (_outputSeq == outputSeq) {
+        mergedOutput = _trimOutput(d.output?.lines ?? const <String>[]);
+        _stateOutputToolCallId = _nonEmpty(d.output?.toolCallId);
+        _stateOutputAttempt = d.output?.attempt;
+      } else if (_liveOutputReset) {
+        if (!effectiveFlow.status.active) {
+          mergedOutput = const [];
+          _stateOutputToolCallId = null;
+          _stateOutputAttempt = null;
+        } else {
+          mergedOutput = _trimOutput([for (final item in _liveOutput) item.line]);
+          _stateOutputToolCallId = _nonEmpty(_liveOutputToolCallId);
+          _stateOutputAttempt = _liveOutputAttempt;
+        }
+      } else {
+        final merged = _mergeOutputWithSnapshot(
+          d.output,
+          _liveOutputToolCallId,
+          _liveOutputAttempt,
+          _liveOutput,
+          flowActive: effectiveFlow.status.active,
+          entries: mergedEntries,
+        );
+        mergedOutput = merged.lines;
+        _stateOutputToolCallId = merged.toolCallId;
+        _stateOutputAttempt = merged.attempt;
+      }
       state = state.copyWith(
-        flow: d.flow,
-        entries: d.entries,
+        flow: effectiveFlow,
+        entries: mergedEntries,
         pending: _pendingSeq == pendingSeq ? d.pending : _unset,
-        output: d.output?.lines ?? const [],
+        streaming: _streamingSeq == streamingSeq || !effectiveFlow.status.active
+            ? null
+            : _unset,
+        output: mergedOutput,
         error: null,
         loading: false,
         agentEndpoints: state.agentEndpoints ?? answeredEndpoints,
@@ -129,18 +314,43 @@ final class _RemoteTaskNotifier extends Notifier<_RemoteTaskState> {
     } catch (e) {
       if (!ref.mounted || loadSeq != _loadSeq) return;
       state = state.copyWith(error: e, loading: false);
+    } finally {
+      if (_inFlightLoadSeq == loadSeq) {
+        _inFlightLoadSeq = 0;
+        _liveOutputReset = false;
+        _liveOutputToolCallId = null;
+        _liveOutputAttempt = null;
+        _liveOutput = const [];
+        _liveEntries = const {};
+      }
     }
   }
 
   void clearPending() {
-    _eventSeq++;
     _pendingSeq++;
     state = state.copyWith(pending: null);
   }
 
+  void _clearLiveOutputState() {
+    _outputSeq++;
+    _stateOutputToolCallId = null;
+    _stateOutputAttempt = null;
+    if (_inFlightLoadSeq != 0) {
+      _liveOutputReset = true;
+      _liveOutputToolCallId = null;
+      _liveOutputAttempt = null;
+      _liveOutput = const [];
+    }
+  }
+
   void setFlow(MonitorAgentFlow flow) {
-    _eventSeq++;
-    state = state.copyWith(flow: flow);
+    _flowSeq++;
+    if (!flow.status.active) _clearLiveOutputState();
+    state = state.copyWith(
+      flow: flow,
+      streaming: !flow.status.active ? null : _unset,
+      output: !flow.status.active ? const [] : null,
+    );
   }
 
   void _onEvent(MonitorAgentEvent e) {
@@ -160,25 +370,78 @@ final class _RemoteTaskNotifier extends Notifier<_RemoteTaskState> {
     if (id != task.flowId) return;
     switch (e) {
       case MonitorAgentFlowEvent(:final flow):
-        _eventSeq++;
+        _flowSeq++;
+        if (!flow.status.active) _clearLiveOutputState();
         state = state.copyWith(
           flow: flow,
           streaming: !flow.status.active ? null : _unset,
+          output: !flow.status.active ? const [] : null,
         );
       case MonitorAgentPendingEvent(:final pending):
-        _eventSeq++;
         _pendingSeq++;
         state = state.copyWith(pending: pending);
-      case MonitorAgentOutputEvent(:final lines):
-        _eventSeq++;
-        final merged = [...state.output, ...lines];
+      case MonitorAgentOutputEvent(
+        :final toolCallId,
+        :final attempt,
+        :final offset,
+        :final lines,
+      ):
+        // Drop lagging SSE frames from an older attempt than already rendered.
+        if (attempt != null &&
+            ((_stateOutputAttempt != null && attempt < _stateOutputAttempt!) ||
+                (_inFlightLoadSeq != 0 &&
+                    _liveOutputAttempt != null &&
+                    attempt < _liveOutputAttempt!))) {
+          break;
+        }
+        _outputSeq++;
+        if (_inFlightLoadSeq != 0) {
+          final sameTool =
+              _liveOutputToolCallId == null ||
+              toolCallId.isEmpty ||
+              _liveOutputToolCallId == toolCallId;
+          final sameAttempt =
+              _liveOutputAttempt == null ||
+              attempt == null ||
+              _liveOutputAttempt == attempt;
+          final base = sameTool && sameAttempt
+              ? _liveOutput
+              : const <({int? offset, String line})>[];
+          if (!sameTool || !sameAttempt) {
+            _liveOutputToolCallId = _nonEmpty(toolCallId);
+            _liveOutputAttempt = attempt;
+          } else {
+            if (toolCallId.isNotEmpty) _liveOutputToolCallId = toolCallId;
+            if (attempt != null) _liveOutputAttempt = attempt;
+          }
+          _liveOutput = _trimLiveOutput([
+            ...base,
+            for (var i = 0; i < lines.length; i++)
+              (offset: offset == null ? null : offset + i, line: lines[i]),
+          ]);
+        }
+        final sameStateTool =
+            _stateOutputToolCallId == null ||
+            toolCallId.isEmpty ||
+            _stateOutputToolCallId == toolCallId;
+        final sameStateAttempt =
+            _stateOutputAttempt == null ||
+            attempt == null ||
+            _stateOutputAttempt == attempt;
+        final prevOut = sameStateTool && sameStateAttempt
+            ? state.output
+            : const <String>[];
+        if (!sameStateTool || !sameStateAttempt) {
+          _stateOutputToolCallId = _nonEmpty(toolCallId);
+          _stateOutputAttempt = attempt;
+        } else {
+          if (toolCallId.isNotEmpty) _stateOutputToolCallId = toolCallId;
+          if (attempt != null) _stateOutputAttempt = attempt;
+        }
         state = state.copyWith(
-          output: merged.length > _outputLines
-              ? merged.sublist(merged.length - _outputLines)
-              : merged,
+          output: _trimOutput([...prevOut, ...lines]),
         );
       case MonitorAgentPiEvent(:final event):
-        _eventSeq++;
         _onPiEvent(event);
       case MonitorAgentRemovedEvent() || MonitorAgentResyncEvent():
         break;
@@ -191,8 +454,10 @@ final class _RemoteTaskNotifier extends Notifier<_RemoteTaskState> {
   void _onPiEvent(Map<String, dynamic> e) {
     switch (e['type']) {
       case 'message_start' when _roleOf(e['message']) == 'assistant':
+        _streamingSeq++;
         state = state.copyWith(streaming: const StreamingReply());
       case 'message_update':
+        _streamingSeq++;
         final rawUpdate = e['event'];
         final u = rawUpdate is Map ? rawUpdate : const <Object?, Object?>{};
         final rawDelta = u['delta'];
@@ -205,16 +470,22 @@ final class _RemoteTaskNotifier extends Notifier<_RemoteTaskState> {
         };
         state = state.copyWith(streaming: next);
       case 'message_end':
+        _streamingSeq++;
         state = state.copyWith(streaming: null);
       case 'entry_added':
         if (e['entry'] case final Map<String, dynamic> raw when raw['id'] is String) {
           final entry = LlmEntry(raw);
+          if (_inFlightLoadSeq != 0) {
+            _liveEntries = {..._liveEntries, entry.id: entry};
+          }
           final entries = [...state.entries.where((x) => x.id != entry.id), entry]
             ..sort((a, b) => a.seq.compareTo(b.seq));
+          final clearOutput = entry.message?.role == 'toolResult';
+          if (clearOutput) _clearLiveOutputState();
           // A command's result is in: its live output is done with.
           state = state.copyWith(
             entries: entries,
-            output: entry.message?.role == 'toolResult' ? const [] : null,
+            output: clearOutput ? const [] : null,
           );
         }
     }
@@ -627,7 +898,7 @@ class _PendingCardState extends ConsumerState<_PendingCard> {
           ),
         ]);
       case MonitorAgentAsk.danger:
-        final confirm = p.confirmText ?? '';
+        final confirm = p.confirmText?.trim() ?? '';
         children.addAll([
           if (p.command case final c?) SelectableText(c, style: mono),
           for (final (i, a) in p.alternatives.indexed)
@@ -638,17 +909,18 @@ class _PendingCardState extends ConsumerState<_PendingCard> {
                 style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
               ),
             ),
-          Input(
-            controller: _typed,
-            label: context.l10n.agentRemoteTypeToRun(confirm),
-            onChanged: notifier.setTyped,
-          ),
+          if (confirm.isNotEmpty)
+            Input(
+              controller: _typed,
+              label: context.l10n.agentRemoteTypeToRun(confirm),
+              onChanged: notifier.setTyped,
+            ),
           Wrap(
             spacing: 7,
             children: [
               FilledButton(
                 style: FilledButton.styleFrom(backgroundColor: scheme.error, foregroundColor: scheme.onError),
-                onPressed: st.busy || st.typed.trim() != confirm
+                onPressed: st.busy || confirm.isEmpty || st.typed.trim() != confirm
                     ? null
                     : () => _go(MonitorAgentRunAnswer(confirm: st.typed.trim())),
                 child: Text(context.l10n.agentRemoteRunAnyway),

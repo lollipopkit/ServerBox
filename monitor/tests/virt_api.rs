@@ -144,7 +144,8 @@ fn handle(seen: &Mutex<Seen>, method: &str, path: &str, auth: Option<String>) ->
         }
         ("GET", "/nodes/pve/qemu/100/config") => respond(
             200,
-            json!({"scsi0": "local-lvm:vm-100-disk-0,size=8G", "net0": "virtio=BC:24:11:00:00:01,bridge=vmbr0", "ostype": "l26",
+            json!({"scsi0": "local-lvm:vm-100-disk-0,size=8G", "scsi1": "local-lvm:vm-100-cloudinit,media=cdrom",
+                   "net0": "virtio=BC:24:11:00:00:01,bridge=vmbr0", "ostype": "l26",
                    "cores": 2, "sockets": 1, "memory": "2048", "ciuser": "debian", "cipassword": "**********",
                    "ipconfig0": "ip=dhcp", "digest": "d1g35t"}),
         ),

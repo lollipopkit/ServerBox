@@ -43,7 +43,7 @@ class MonitorExec implements CommandExec {
     // be written into the command the agent records.
     final request = client.exec(
       entry ?? script,
-      stdin: entry == null ? stdin : '${stdin ?? ''}$script\n',
+      stdin: composeExecStdin(script: script, entry: entry, stdin: stdin),
       env: env,
     );
 

@@ -264,6 +264,26 @@ impl AppState {
                 retired.join(", ")
             );
         }
+        let retired_insecure = remote_access_config.retired_allow_insecure_keys();
+        if !retired_insecure.is_empty() {
+            // TODO: remove with `RemoteAccessConfig::retired_allow_insecure_keys`.
+            if remote_access_config.allow_insecure {
+                tracing::warn!(
+                    "[remote_access] {} are deprecated and ignored; remove them from config.toml \
+                     ([remote_access] allow_insecure = true is already set).",
+                    retired_insecure.join(", ")
+                );
+            } else {
+                tracing::warn!(
+                    "[remote_access] {} no longer enable plaintext access globally: per-endpoint \
+                     allow_insecure keys are not silently promoted to exec, terminal, fs, and \
+                     relay. Use TLS, a loopback/trusted reverse proxy, or set \
+                     [remote_access] allow_insecure = true explicitly if you intend to serve \
+                     every remote-access endpoint over plaintext.",
+                    retired_insecure.join(", ")
+                );
+            }
+        }
         let mut remote_access = remote_access_config.resolve(sbm_native::total_memory());
         remote_access.fs.roots = remote_access
             .fs

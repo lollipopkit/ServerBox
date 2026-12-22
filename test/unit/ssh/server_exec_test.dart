@@ -321,4 +321,29 @@ void main() {
       expect(command, isNot(contains('echo')));
     });
   });
+
+  group('composeExecStdin', () {
+    test('separates stdin without trailing newline from entry script', () {
+      expect(
+        composeExecStdin(script: 'echo hi', entry: null, stdin: 'raw'),
+        'raw',
+      );
+      expect(
+        composeExecStdin(script: 'echo hi', entry: 'sh', stdin: null),
+        'echo hi\n',
+      );
+      expect(
+        composeExecStdin(script: 'echo hi', entry: 'sh', stdin: 'pw\n'),
+        'pw\necho hi\n',
+      );
+      expect(
+        composeExecStdin(script: 'echo hi', entry: 'sh', stdin: 'pw'),
+        'pw\necho hi\n',
+      );
+      expect(
+        composeExecStdin(script: '', entry: 'sh', stdin: 'pw'),
+        'pw',
+      );
+    });
+  });
 }

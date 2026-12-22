@@ -173,21 +173,24 @@ fn validate(snippets: &[Snippet]) -> Result<(), Refusal> {
     let mut ids: HashSet<&str> = HashSet::new();
     let mut names: HashSet<&str> = HashSet::new();
     for (index, snippet) in snippets.iter().enumerate() {
-        if snippet.id.trim().is_empty() {
+        let id = snippet.id.trim();
+        if id.is_empty() {
             return Err(Refusal::InvalidId { index });
         }
-        if !ids.insert(&snippet.id) {
+        if !ids.insert(id) {
             return Err(Refusal::DuplicateId { index });
         }
-        if snippet.name.trim().is_empty() {
+        let name = snippet.name.trim();
+        if name.is_empty() {
             return Err(Refusal::InvalidName { index });
         }
-        if !names.insert(&snippet.name) {
+        if !names.insert(name) {
             return Err(Refusal::DuplicateName { index });
         }
         let mut tags: HashSet<&str> = HashSet::new();
-        for tag in &snippet.tags {
-            if tag.trim().is_empty() {
+        for raw_tag in &snippet.tags {
+            let tag = raw_tag.trim();
+            if tag.is_empty() {
                 return Err(Refusal::InvalidTag { index });
             }
             if !tags.insert(tag) {
@@ -199,16 +202,20 @@ fn validate(snippets: &[Snippet]) -> Result<(), Refusal> {
 }
 
 async fn load(db: &SqlitePool) -> Result<Vec<Snippet>, sqlx::Error> {
+    // Read both tables within one transaction so a concurrent `store()` commit
+    // in WAL mode cannot tear snippets from their tags.
+    let mut tx = db.begin().await?;
     let rows = sqlx::query_as::<_, (String, String, String, String)>(
         "SELECT id, name, script, note FROM snippet ORDER BY position",
     )
-    .fetch_all(db)
+    .fetch_all(&mut *tx)
     .await?;
     let tag_rows = sqlx::query_as::<_, (String, String)>(
         "SELECT snippet_id, tag FROM snippet_tag ORDER BY snippet_id, position",
     )
-    .fetch_all(db)
+    .fetch_all(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     let mut tags: std::collections::HashMap<String, Vec<String>> = Default::default();
     for (snippet_id, tag) in tag_rows {
@@ -310,6 +317,19 @@ mod tests {
         let mut first = snippet("a", "one");
         first.tags = vec!["ops".to_string(), "ops".to_string()];
         assert_eq!(validate(&[first]), Err(Refusal::DuplicateTag { index: 0 }));
+
+        // Trimmed duplicates are rejected consistently with the empty check.
+        assert_eq!(
+            validate(&[snippet("a", "one"), snippet(" a ", "two")]),
+            Err(Refusal::DuplicateId { index: 1 })
+        );
+        assert_eq!(
+            validate(&[snippet("a", "foo"), snippet("b", "foo ")]),
+            Err(Refusal::DuplicateName { index: 1 })
+        );
+        let mut trimmed_tag = snippet("a", "one");
+        trimmed_tag.tags = vec!["ops".to_string(), " ops ".to_string()];
+        assert_eq!(validate(&[trimmed_tag]), Err(Refusal::DuplicateTag { index: 0 }));
     }
 
     #[test]

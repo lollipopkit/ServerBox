@@ -74,6 +74,7 @@ export interface Pending {
 
 export interface LiveOutput {
   toolCallId: string
+  attempt?: number
   lines: OutLine[]
   omitted: number
 }

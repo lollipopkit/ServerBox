@@ -17,9 +17,11 @@
 //! in the file always wins.
 //!
 //! Keys of the model before (`full_access`, `listen_public`,
-//! `terminal.enabled`, `fs.enabled`, `fs.roots`) restrict nothing any more;
-//! they are read only to warn at startup that they no longer do, and the next
-//! save drops them. TODO: remove with [`RemoteAccessConfig::retired_keys`].
+//! `terminal.enabled`, `fs.enabled`, `fs.roots`) and per-endpoint
+//! `terminal.allow_insecure` / `fs.allow_insecure` no longer take effect;
+//! they are read only to warn at startup, and the next save drops them.
+//! TODO: remove with [`RemoteAccessConfig::retired_keys`] and
+//! [`RemoteAccessConfig::retired_allow_insecure_keys`].
 
 use std::time::Duration;
 
@@ -42,11 +44,9 @@ fn default_detached_timeout_secs() -> u64 {
 /// `[remote_access]` — what the section holds itself, plus one subsection per
 /// endpoint.
 ///
-/// Grouped by the endpoint a setting acts on rather than by a shared name
-/// prefix: `allow_insecure` lives under `terminal` because the terminal is the
-/// only thing it has ever gated, and a reader should not have to find that out
-/// from a doc comment. What stays at this level is what more than one endpoint
-/// reads.
+/// Settings shared across every remote-access endpoint (`ssh_addr`,
+/// `allow_insecure`) live at this level; endpoint-specific capacity bounds
+/// live under their respective subsections (`terminal`, `fs`, `exec`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemoteAccessConfig {
     #[serde(default = "default_ssh_addr")]
@@ -114,6 +114,21 @@ impl RemoteAccessConfig {
         .filter_map(|(set, key)| set.then_some(key))
         .collect()
     }
+
+    /// Retired per-endpoint `allow_insecure` keys that were set to `true` in
+    /// `config.toml`. They are intentionally NOT promoted to global
+    /// `allow_insecure` so an old config that only allowed plaintext for one
+    /// endpoint never silently exposes exec, terminal, fs, and relay over
+    /// plaintext. TODO: remove once no config.toml can still carry them.
+    pub fn retired_allow_insecure_keys(&self) -> Vec<&'static str> {
+        [
+            (self.terminal.allow_insecure == Some(true), "terminal.allow_insecure"),
+            (self.fs.allow_insecure == Some(true), "fs.allow_insecure"),
+        ]
+        .into_iter()
+        .filter_map(|(set, key)| set.then_some(key))
+        .collect()
+    }
 }
 
 /// `[remote_access.terminal]` — the terminal's capacities (the app's and the panel's).
@@ -133,10 +148,10 @@ pub struct TerminalConfig {
     #[serde(default = "default_detached_timeout_secs")]
     pub detached_timeout_secs: u64,
 
-    /// The key before `[remote_access] allow_insecure`, which it still counts
-    /// as. TODO: remove once no config.toml can still carry it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub allow_insecure: bool,
+    /// Retired, see [`RemoteAccessConfig::retired_allow_insecure_keys`].
+    /// TODO: remove once no config.toml can still carry it.
+    #[serde(default, skip_serializing)]
+    allow_insecure: Option<bool>,
 
     /// Retired, see [`RemoteAccessConfig::retired_keys`]. TODO: remove.
     #[serde(default, skip_serializing)]
@@ -149,7 +164,7 @@ impl Default for TerminalConfig {
             max_sessions: None,
             scrollback_bytes: None,
             detached_timeout_secs: default_detached_timeout_secs(),
-            allow_insecure: false,
+            allow_insecure: None,
             enabled: None,
         }
     }
@@ -158,10 +173,10 @@ impl Default for TerminalConfig {
 /// `[remote_access.fs]` — the file API, `/api/v1/fs/*`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FsConfig {
-    /// The key before `[remote_access] allow_insecure`, which it still counts
-    /// as. TODO: remove once no config.toml can still carry it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub allow_insecure: bool,
+    /// Retired, see [`RemoteAccessConfig::retired_allow_insecure_keys`].
+    /// TODO: remove once no config.toml can still carry it.
+    #[serde(default, skip_serializing)]
+    allow_insecure: Option<bool>,
 
     /// Largest single file the API will accept on a write. `None` = derive
     /// from physical memory.
@@ -263,9 +278,7 @@ impl RemoteAccessConfig {
 
         RemoteAccess {
             ssh_addr: self.ssh_addr.clone(),
-            allow_insecure: self.allow_insecure
-                || self.terminal.allow_insecure
-                || self.fs.allow_insecure,
+            allow_insecure: self.allow_insecure,
             terminal: Terminal {
                 max_sessions: self.terminal.max_sessions.filter(|&n| n > 0).unwrap_or(slots),
                 scrollback_bytes: self
@@ -470,19 +483,36 @@ mod tests {
     }
 
     #[test]
-    fn each_allow_insecure_key_allows_plaintext() {
-        // TODO: the two older keys go with their fields.
-        for config in [
-            "allow_insecure = true\n",
-            "[terminal]\nallow_insecure = true\n",
-            "[fs]\nallow_insecure = true\n",
+    fn only_top_level_allow_insecure_allows_plaintext() {
+        let top: RemoteAccessConfig = toml::from_str("allow_insecure = true\n").unwrap();
+        assert!(top.resolve(None).transport_ok(false));
+        assert!(top.retired_allow_insecure_keys().is_empty());
+        let saved_top: RemoteAccessConfig =
+            toml::from_str(&toml::to_string(&top).unwrap()).unwrap();
+        assert!(saved_top.resolve(None).transport_ok(false));
+
+        // Legacy per-endpoint keys must fail closed rather than silently
+        // widening plaintext access to every endpoint, and are dropped on save.
+        for (config, expected_key) in [
+            ("[terminal]\nallow_insecure = true\n", "terminal.allow_insecure"),
+            ("[fs]\nallow_insecure = true\n", "fs.allow_insecure"),
         ] {
             let parsed: RemoteAccessConfig = toml::from_str(config).unwrap();
-            assert!(parsed.resolve(None).transport_ok(false), "{config}");
-            // And kept on save.
-            let saved: RemoteAccessConfig = toml::from_str(&toml::to_string(&parsed).unwrap()).unwrap();
-            assert!(saved.resolve(None).transport_ok(false), "{config}");
+            assert!(!parsed.resolve(None).transport_ok(false), "{config}");
+            assert_eq!(parsed.retired_allow_insecure_keys(), [expected_key]);
+            let written = toml::to_string(&parsed).unwrap();
+            assert!(!written.contains("allow_insecure = true"), "{written}");
+            let saved: RemoteAccessConfig = toml::from_str(&written).unwrap();
+            assert!(!saved.resolve(None).transport_ok(false), "{config}");
+            assert!(saved.retired_allow_insecure_keys().is_empty());
         }
+
+        // Explicitly `false` legacy keys do not trigger migration warnings.
+        let false_legacy: RemoteAccessConfig =
+            toml::from_str("[terminal]\nallow_insecure = false\n[fs]\nallow_insecure = false\n")
+                .unwrap();
+        assert!(!false_legacy.resolve(None).transport_ok(false));
+        assert!(false_legacy.retired_allow_insecure_keys().is_empty());
     }
 
     #[test]
