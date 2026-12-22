@@ -6316,6 +6316,10 @@ type RootTranslation = {
 	 */
 	settingsAgentModelsRequired: string
 	/**
+	 * R​e​-​e​n​t​e​r​ ​t​h​e​ ​A​P​I​ ​k​e​y​ ​a​f​t​e​r​ ​c​h​a​n​g​i​n​g​ ​t​h​e​ ​A​P​I​,​ ​B​a​s​e​ ​U​R​L​,​ ​o​r​ ​p​l​a​i​n​ ​H​T​T​P​ ​s​e​t​t​i​n​g​.
+	 */
+	settingsAgentCredentialRequired: string
+	/**
 	 * M​e​m​o​r​y
 	 */
 	settingsAgentMemory: string
@@ -14534,6 +14538,10 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * This API does not list its models: add at least one.
 	 */
 	settingsAgentModelsRequired: () => LocalizedString
+	/**
+	 * Re-enter the API key after changing the API, Base URL, or plain HTTP setting.
+	 */
+	settingsAgentCredentialRequired: () => LocalizedString
 	/**
 	 * Memory
 	 */

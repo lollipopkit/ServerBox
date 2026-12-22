@@ -12724,6 +12724,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Connection timeout'**
   String get connectionTimeout;
+
+  /// Omission bullet shown when a shared server drops a local ProxyCommand route.
+  ///
+  /// In en, this message translates to:
+  /// **'Local ProxyCommand routes, which cannot be shared for security reasons.'**
+  String get shareOmittedProxyCommand;
+
+  /// Omission bullet shown when a shared server drops a local-device route.
+  ///
+  /// In en, this message translates to:
+  /// **'The local-device route, which cannot be shared to another device.'**
+  String get shareOmittedLocalDevice;
+
+  /// Error shown when an imported server share carries a local command or local-device route.
+  ///
+  /// In en, this message translates to:
+  /// **'This share contains a local command or local-device route and cannot be imported for security reasons.'**
+  String get shareUnsafe;
 }
 
 class _AppLocalizationsDelegate

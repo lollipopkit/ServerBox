@@ -720,13 +720,16 @@ impl AgentMode {
     }
 
     /// The models the endpoint [base_url] lists, before it is saved: with
-    /// [key], or the credential stored for [stored_for]. Only an
-    /// OpenAI-compatible endpoint lists its models.
+    /// [key], or the credential stored for [stored_for] when [stored_for]
+    /// matches a saved custom provider with the exact same `(api, base_url,
+    /// allow_insecure)`. Only an OpenAI-compatible endpoint lists its models.
     pub async fn probe(&self, api: &str, base_url: &str, allow_insecure: bool, key: Option<String>, stored_for: Option<&str>) -> Result<Value, FlowError> {
         config::check_endpoint(api, base_url, allow_insecure).map_err(FlowError::Invalid)?;
         let credential = match (key, stored_for) {
             (Some(k), _) if !k.trim().is_empty() => Some(json!({ "type": "api_key", "key": k.trim() })),
-            (_, Some(id)) => fl_pi_llm::host::Credentials::read(&config::DbCredentials { db: self.db.clone(), sealer: self.sealer.clone() }, id).await.map_err(|e| anyhow::anyhow!(e))?,
+            (_, Some(id)) => config::read_bound_credential(&self.db, &self.sealer, id, api, base_url, allow_insecure)
+                .await?
+                .map_err(FlowError::Invalid)?,
             _ => None,
         };
         let rt = self.runtime().await?;
@@ -734,7 +737,7 @@ impl AgentMode {
             id: "probe".into(),
             name: "probe".into(),
             api: api.into(),
-            base_url: base_url.trim_end_matches('/').into(),
+            base_url: config::normalize_base_url(base_url).into(),
             allow_insecure,
             models: Vec::new(),
         };
@@ -1398,12 +1401,24 @@ impl AgentMode {
     /// program at it (`api::agent_tools`). Built-in providers have no
     /// address of their own here.
     pub async fn endpoint(&self, provider: &str) -> Result<Option<(config::Provider, Option<String>)>, FlowError> {
-        let settings = config::load(&self.db).await?;
-        let Some(p) = self.providers(&settings).into_iter().find(|p| p.id == provider) else { return Ok(None) };
-        let creds = config::AppCredentials { db: config::DbCredentials { db: self.db.clone(), sealer: self.sealer.clone() }, apps: self.apps.clone() };
-        let key = fl_pi_llm::host::Credentials::read(&creds, provider).await.map_err(|e| anyhow::anyhow!(e))?;
-        let key = key.and_then(|v| v["key"].as_str().map(String::from));
-        Ok(Some((p, key)))
+        for _ in 0..2 {
+            let settings = config::load(&self.db).await?;
+            if let Some(p) = settings.providers.into_iter().find(|p| p.id == provider) {
+                match config::read_bound_credential(&self.db, &self.sealer, &p.id, &p.api, &p.base_url, p.allow_insecure).await? {
+                    Ok(cred) => {
+                        let key = cred.and_then(|v| v["key"].as_str().map(String::from));
+                        return Ok(Some((p, key)));
+                    }
+                    // Concurrent settings update changed the provider's endpoint
+                    // between `load` and credential lookup; reload once so endpoint
+                    // and credential always come from the same configuration.
+                    Err(_) => continue,
+                }
+            }
+            let app = self.apps.read_locked().iter().find(|a| a.provider.id == provider).cloned();
+            return Ok(app.map(|a| (a.provider, Some(a.key))));
+        }
+        Ok(None)
     }
 
     /// Whether [c] names a model a provider here has a key for, and a

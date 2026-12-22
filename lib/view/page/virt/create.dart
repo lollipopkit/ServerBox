@@ -311,11 +311,10 @@ class _VirtCreateViewState extends ConsumerState<VirtCreateView>
   final _ciDns = TextEditingController();
   final _ciSearch = TextEditingController();
 
-  Future<List<VirtStoragePool>>? _pools;
-  Future<List<VirtNetwork>>? _networks;
-  Future<VirtCreateOptions>? _options;
+  Future<List<Object>>? _initial;
 
-  /// Volumes per storage id, fetched once each.
+  /// Volumes per storage id, fetched once each (failed pools are evicted so
+  /// they can retry when revisited or reloaded).
   final _content = <String, Future<List<VirtVolume>>>{};
 
   /// The volumes of the storages the form offers now, by storage id, and
@@ -338,9 +337,11 @@ class _VirtCreateViewState extends ConsumerState<VirtCreateView>
     _content.clear();
     _volumes = null;
     _volumesOf = null;
-    _pools = _notifier.storagePools();
-    _networks = _notifier.networks();
-    _options = _notifier.createOptions();
+    _initial = Future.wait<Object>([
+      _notifier.storagePools(),
+      _notifier.networks(),
+      _notifier.createOptions(),
+    ]);
   }
 
   void _reload() {
@@ -400,7 +401,7 @@ class _VirtCreateViewState extends ConsumerState<VirtCreateView>
           SizedBox(height: 3, child: ui.busy ? const ProgressLine() : null),
           Expanded(
             child: FutureBuilder<List<Object>>(
-              future: Future.wait<Object>([?_pools, ?_networks, ?_options]),
+              future: _initial,
               builder: (context, snap) {
                 if (snap.error case final e?) {
                   return buildPaneError(e, onRetry: _reload);
@@ -637,7 +638,7 @@ class _VirtCreateViewState extends ConsumerState<VirtCreateView>
             buildVirtCreateStorageGroup(
               pane: this,
               kind: ui.kind,
-              isPve: st.kind == VirtHostKind.pve,
+              isPve: pve,
               disks: disks,
               storage: storage,
               diskIndex: ui.disk,
@@ -685,6 +686,11 @@ class _VirtCreateViewState extends ConsumerState<VirtCreateView>
 
   /// The volumes of [pools] by storage id, each storage fetched once; the
   /// same future for the same storages.
+  ///
+  /// Failures are isolated per pool (and evicted from [_content] so a later
+  /// revisit retries) so a single offline storage pool never blocks picking an
+  /// ISO or cloud image from healthy pools. Only when every requested pool
+  /// fails is the error surfaced.
   Future<Map<String, List<VirtVolume>>> _volumesFor(
     List<VirtStoragePool> pools,
   ) {
@@ -692,10 +698,34 @@ class _VirtCreateViewState extends ConsumerState<VirtCreateView>
     if (_volumes case final f? when _volumesOf == ids) return f;
     _volumesOf = ids;
     return _volumes = () async {
+      if (pools.isEmpty) return const <String, List<VirtVolume>>{};
+      Object? firstError;
+      StackTrace? firstStack;
+      var okCount = 0;
       final lists = await Future.wait([
         for (final p in pools)
-          _content.putIfAbsent(p.id, () => _notifier.volumes(p)),
+          () async {
+            final future = _content.putIfAbsent(p.id, () => _notifier.volumes(p));
+            try {
+              final result = await future;
+              okCount++;
+              return result;
+            } catch (e, s) {
+              // Evict failed future so switching nodes/types or retrying can
+              // re-fetch instead of sticking on a permanent error.
+              if (identical(_content[p.id], future)) {
+                final _ = _content.remove(p.id);
+              }
+              firstError ??= e;
+              firstStack ??= s;
+              Loggers.app.warning('Failed to load volumes for pool ${p.id}', e, s);
+              return const <VirtVolume>[];
+            }
+          }(),
       ]);
+      if (okCount == 0 && firstError != null) {
+        Error.throwWithStackTrace(firstError!, firstStack!);
+      }
       return {for (final (i, p) in pools.indexed) p.id: lists[i]};
     }();
   }

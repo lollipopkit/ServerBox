@@ -7444,4 +7444,16 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get connectionTimeout => 'Batas waktu koneksi';
+
+  @override
+  String get shareOmittedProxyCommand =>
+      'Rute ProxyCommand lokal, yang tidak dapat dibagikan demi keamanan.';
+
+  @override
+  String get shareOmittedLocalDevice =>
+      'Rute perangkat lokal, yang tidak dapat dibagikan ke perangkat lain.';
+
+  @override
+  String get shareUnsafe =>
+      'Berbagi ini berisi perintah lokal atau rute perangkat lokal dan tidak dapat diimpor demi keamanan.';
 }

@@ -2097,5 +2097,8 @@
   "autoCheckUpdate": "自动检查更新",
   "checkNow": "检查",
   "checkingUpdate": "检查中…",
-  "connectionTimeout": "连接超时"
+  "connectionTimeout": "连接超时",
+  "shareOmittedProxyCommand": "本地 ProxyCommand 路由（出于安全原因不会随分享导出）。",
+  "shareOmittedLocalDevice": "本机路由（无法分享到其他设备）。",
+  "shareUnsafe": "该分享包含本地命令或本机路由，出于安全原因已拒绝导入。"
 }

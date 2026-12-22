@@ -1530,6 +1530,7 @@ const ru = {
 	settingsAgentModelsCount: 'Моделей: {n}',
 	settingsAgentEndpointIncomplete: 'Укажите имя и базовый URL.',
 	settingsAgentModelsRequired: 'Этот API не отдаёт список моделей: укажите хотя бы одну.',
+	settingsAgentCredentialRequired: 'Повторно введите API-ключ после изменения API, базового URL или настройки обычного HTTP.',
 	settingsAgentMemory: 'Память',
 	settingsAgentMemorySub: 'Что агент запоминает между вашими задачами',
 	settingsAgentMcp: 'Серверы MCP',

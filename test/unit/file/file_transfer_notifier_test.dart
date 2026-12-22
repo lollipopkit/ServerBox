@@ -5,7 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/file/transfer_worker.dart';
+import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
+import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/file_transfer.dart';
 import 'package:server_box/data/store/stores.dart';
 
@@ -173,4 +178,161 @@ void main() {
     expect(status.speedBytesPerSecond, 1024);
     expect(container.read(fileTransferProvider).revision, greaterThan(revBefore));
   });
+
+  test(
+    'cancelled inline transfer keeps Tailscale account tracked until settled',
+    () async {
+      final tsAccount = TailscaleAccount(
+        id: 'ts-acct-1',
+        name: 'work',
+        controlUrl: 'https://control.example',
+        authKey: 'tskey-auth-1',
+      );
+      final tsNode = TailscaleNode(
+        id: 'ts-node-1',
+        name: 'work-ts',
+        accountId: tsAccount.id,
+      );
+      final monNode = MonitorNode(
+        id: 'mon-node-1',
+        name: 'mon',
+        url: Uri.parse('https://100.64.0.1:3770'),
+        credentialId: 'cred-1',
+        via: tsNode.id,
+      );
+      final spi = Spi(
+        id: 'srv-ts',
+        name: 'srv-ts',
+        routes: [ServerRoute(nodeId: monNode.id)],
+      );
+      final graph = RouteGraph(
+        serverId: spi.id,
+        serverName: spi.name,
+        routes: spi.routes,
+        nodes: {tsNode.id: tsNode, monNode.id: monNode},
+        credentials: const {},
+        tailscaleAccounts: {tsAccount.id: tsAccount},
+      );
+      final monRef = MonitorFileRef(
+        spi: spi,
+        path: '/remote/file.bin',
+        routeGraph: graph,
+      );
+
+      final writeEntered = Completer<void>();
+      final releaseClose = Completer<void>();
+      final srcClosed = Completer<void>();
+
+      final notifier = container.read(fileTransferProvider.notifier);
+      final done = Completer<bool>();
+      final id = notifier.add(
+        FileTransfer(
+          from: monRef,
+          to: LocalFileRef('${tempDir.path}/ts-dst.bin'),
+        ),
+        completer: done,
+        backendFactory: (ref) => _HeldCloseBackend(
+          isSource: ref is MonitorFileRef,
+          onWriteStart: () {
+            if (!writeEntered.isCompleted) writeEntered.complete();
+          },
+          onClose: () async {
+            await releaseClose.future;
+            if (ref is MonitorFileRef && !srcClosed.isCompleted) {
+              srcClosed.complete();
+            }
+          },
+        ),
+      );
+
+      await writeEntered.future.timeout(const Duration(seconds: 5));
+      expect(notifier.activeTailscaleAccountIds(), contains(tsAccount.id));
+
+      // User cancels the transfer while its backend is still closing.
+      notifier.cancel(id);
+      expect(notifier.get(id), isNull);
+      expect(notifier.activeTailscaleAccountIds(), contains(tsAccount.id));
+
+      var teardownDone = false;
+      final teardown = notifier
+          .cancelUsingTailscaleAccount(tsAccount.id, account: tsAccount)
+          .then((_) => teardownDone = true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(teardownDone, isFalse);
+
+      releaseClose.complete();
+      await teardown.timeout(const Duration(seconds: 5));
+      expect(teardownDone, isTrue);
+      expect(srcClosed.isCompleted, isTrue);
+      expect(await done.future.timeout(const Duration(seconds: 5)), isFalse);
+      expect(notifier.activeTailscaleAccountIds(), isEmpty);
+    },
+  );
+}
+
+final class _HeldCloseBackend implements FileBackend {
+  _HeldCloseBackend({
+    required this.isSource,
+    required this.onWriteStart,
+    required this.onClose,
+  });
+
+  final bool isSource;
+  final void Function() onWriteStart;
+  final Future<void> Function() onClose;
+
+  @override
+  FileBackendTraits get traits => const FileBackendTraits();
+
+  @override
+  Future<List<String>> reachableRoots() async => const [];
+
+  @override
+  Future<List<FileEntry>> list(String path) async => const [];
+
+  @override
+  Future<FileEntry?> stat(String path, {bool followLinks = false}) async =>
+      isSource
+      ? const FileEntry(name: 'file.bin', kind: FileKind.file, size: 4)
+      : null;
+
+  @override
+  Future<String> resolvePath(String path) async => path;
+
+  @override
+  FileBackend withoutEscalation() => this;
+
+  @override
+  Future<void> mkdir(String path) async {}
+
+  @override
+  Future<void> remove(String path, {bool recursive = false}) async {}
+
+  @override
+  Future<void> rename(String from, String to, {bool replace = true}) async {}
+
+  @override
+  Future<void> chmod(String path, int mode) async {}
+
+  @override
+  Stream<List<int>> read(String path, {int offset = 0}) =>
+      Stream.value(const [1, 2, 3, 4]);
+
+  @override
+  Future<void> write(
+    String path,
+    Stream<List<int>> Function() open, {
+    int? size,
+    void Function(String staging)? onStaging,
+    void Function(FileEntry entry)? onWrittenEntry,
+    bool replace = true,
+  }) async {
+    onWriteStart();
+    await for (final _ in open()) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+  }
+
+  @override
+  Future<void> close() => onClose();
 }

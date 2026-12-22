@@ -2097,5 +2097,8 @@
   "autoCheckUpdate": "Güncellemeleri otomatik denetle",
   "checkNow": "Denetle",
   "checkingUpdate": "Denetleniyor…",
-  "connectionTimeout": "Bağlantı zaman aşımı"
+  "connectionTimeout": "Bağlantı zaman aşımı",
+  "shareOmittedProxyCommand": "Güvenlik nedeniyle paylaşılamayan yerel ProxyCommand rotaları.",
+  "shareOmittedLocalDevice": "Başka bir cihazla paylaşılamayan yerel cihaz rotası.",
+  "shareUnsafe": "Bu paylaşım yerel bir komut veya yerel cihaz rotası içerdiğinden güvenlik nedeniyle içe aktarılamaz."
 }

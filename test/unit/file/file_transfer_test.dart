@@ -5,10 +5,12 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/file/backend/local.dart';
+import 'package:server_box/data/file/copy_tree.dart';
 import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/file/transfer_status.dart';
 import 'package:server_box/data/file/transfer_worker.dart';
 import 'package:server_box/data/model/app/error.dart';
+import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/server/capabilities.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
@@ -313,6 +315,82 @@ void main() {
         File('${tempDir.path}/dst/deep/two.txt').readAsStringSync(),
         'world',
       );
+    });
+
+    test('cancelling an inline transfer waits for backends to close before settling and cleaning up', () async {
+      final monSpi = seedMonitorServer(
+        id: 'mon-inline-cancel',
+        name: 'mon-inline-cancel',
+        url: 'https://10.0.0.99:3770',
+      );
+      final writeStarted = Completer<void>();
+      final allowWriteExit = Completer<void>();
+      final destClosed = Completer<void>();
+      final events = <String>[];
+      final stagingFile = File('${tempDir.path}/inline-cancel.sb-part-1');
+
+      final srcBackend = _BlockingCancelBackend(
+        statResult: const FileEntry(
+          name: 'src.bin',
+          kind: FileKind.file,
+          size: 4,
+        ),
+        onRead: (_) async* {
+          yield [1, 2, 3, 4];
+        },
+        onClose: () async {
+          events.add('source-close');
+        },
+      );
+      final dstBackend = _BlockingCancelBackend(
+        onWrite: (path, open, {onStaging}) async {
+          await stagingFile.writeAsBytes([1, 2, 3, 4]);
+          onStaging?.call(stagingFile.path);
+          writeStarted.complete();
+          await allowWriteExit.future;
+          events.add('write-exit');
+          throw const CopyCancelled();
+        },
+        onClose: () async {
+          events.add('dest-close');
+          destClosed.complete();
+        },
+      );
+
+      final done = Completer<bool>();
+      final status = FileTransferStatus(
+        job: FileTransfer(
+          from: MonitorFileRef.forServer(monSpi, '/src.bin'),
+          to: LocalFileRef('${tempDir.path}/dst.bin'),
+        ),
+        notifyListeners: () {},
+        completer: done,
+        backendFactory: (ref) =>
+            ref is MonitorFileRef ? srcBackend : dstBackend,
+      );
+
+      await writeStarted.future.timeout(const Duration(seconds: 5));
+      expect(status.cancel(), isTrue);
+
+      // While write() is still active, settled/completer must NOT complete and
+      // stagingFile must NOT be unlinked underneath the open writer.
+      await pumpEventQueue();
+      expect(status.isSettled, isFalse);
+      expect(done.isCompleted, isFalse);
+      expect(await stagingFile.exists(), isTrue);
+
+      // Let write() unwind; backends must close before settled completes.
+      allowWriteExit.complete();
+      await status.settled.timeout(const Duration(seconds: 5));
+      expect(await done.future.timeout(const Duration(seconds: 5)), isFalse);
+      expect(destClosed.isCompleted, isTrue);
+      expect(events, ['write-exit', 'source-close', 'dest-close']);
+
+      // Fallback _discardStaging runs after _finalizeDispose and removes stagingFile.
+      for (var i = 0; i < 40 && await stagingFile.exists(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(await stagingFile.exists(), isFalse);
     });
 
     test('a folder never takes the single-file fast path', () {
@@ -826,4 +904,77 @@ void main() {
       expect(MonitorAccess.fromJson(const {}).ok, isFalse);
     });
   });
+}
+
+final class _BlockingCancelBackend implements FileBackend {
+  _BlockingCancelBackend({
+    this.statResult,
+    this.onRead,
+    this.onWrite,
+    this.onClose,
+  });
+
+  final FileEntry? statResult;
+  final Stream<List<int>> Function(String path)? onRead;
+  final Future<void> Function(
+    String path,
+    Stream<List<int>> Function() open, {
+    void Function(String staging)? onStaging,
+  })?
+  onWrite;
+  final Future<void> Function()? onClose;
+
+  @override
+  FileBackendTraits get traits => const FileBackendTraits();
+
+  @override
+  Future<List<String>> reachableRoots() async => const [];
+
+  @override
+  Future<List<FileEntry>> list(String path) async => const [];
+
+  @override
+  Future<FileEntry?> stat(String path, {bool followLinks = false}) async =>
+      statResult;
+
+  @override
+  Future<String> resolvePath(String path) async => path;
+
+  @override
+  FileBackend withoutEscalation() => this;
+
+  @override
+  Future<void> mkdir(String path) async {}
+
+  @override
+  Future<void> remove(String path, {bool recursive = false}) async {}
+
+  @override
+  Future<void> rename(String from, String to, {bool replace = true}) async {}
+
+  @override
+  Future<void> chmod(String path, int mode) async {}
+
+  @override
+  Stream<List<int>> read(String path, {int offset = 0}) =>
+      onRead?.call(path) ?? const Stream.empty();
+
+  @override
+  Future<void> write(
+    String path,
+    Stream<List<int>> Function() open, {
+    int? size,
+    void Function(String staging)? onStaging,
+    void Function(FileEntry entry)? onWrittenEntry,
+    bool replace = true,
+  }) async {
+    if (onWrite != null) {
+      await onWrite!(path, open, onStaging: onStaging);
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    if (onClose != null) await onClose!();
+  }
 }

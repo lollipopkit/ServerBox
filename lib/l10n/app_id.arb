@@ -2097,5 +2097,8 @@
   "autoCheckUpdate": "Periksa pembaruan otomatis",
   "checkNow": "Periksa",
   "checkingUpdate": "Memeriksa…",
-  "connectionTimeout": "Batas waktu koneksi"
+  "connectionTimeout": "Batas waktu koneksi",
+  "shareOmittedProxyCommand": "Rute ProxyCommand lokal, yang tidak dapat dibagikan demi keamanan.",
+  "shareOmittedLocalDevice": "Rute perangkat lokal, yang tidak dapat dibagikan ke perangkat lain.",
+  "shareUnsafe": "Berbagi ini berisi perintah lokal atau rute perangkat lokal dan tidak dapat diimpor demi keamanan."
 }

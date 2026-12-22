@@ -46,6 +46,27 @@ enum ServerShareOmission {
   /// The server uses a userspace Tailscale account, which shares omit so
   /// device-local tailnet identities and credentials never leave this device.
   tailscale,
+
+  /// The route invokes a local shell `ProxyCommand` ([CommandNode]), which is
+  /// never carried across devices to prevent arbitrary command execution on
+  /// import.
+  proxyCommand,
+
+  /// The route points to this device itself ([LocalNode]), which cannot be
+  /// shared with another device.
+  localDevice,
+}
+
+/// Raised when a share payload carries a device-local node (such as
+/// [CommandNode], [LocalNode], [TailscaleNode], or a legacy `proxyCommand` /
+/// `local` flag) that must never be imported from a share.
+class ServerShareUnsafeException implements Exception {
+  const ServerShareUnsafeException(this.reason);
+
+  final String reason;
+
+  @override
+  String toString() => 'ServerShareUnsafeException($reason)';
 }
 
 /// Raised when a payload was written by a build that knows more than this one.
@@ -246,6 +267,16 @@ abstract class ServerShare with _$ServerShare {
           dropRoute = true;
           break;
         }
+        if (node is CommandNode) {
+          omissions.add(ServerShareOmission.proxyCommand);
+          dropRoute = true;
+          break;
+        }
+        if (node is LocalNode) {
+          omissions.add(ServerShareOmission.localDevice);
+          dropRoute = true;
+          break;
+        }
         if (node.isOwned && node.ownerServerId != spi.id) {
           omissions.add(ServerShareOmission.jumpServer);
           dropRoute = true;
@@ -282,14 +313,26 @@ abstract class ServerShare with _$ServerShare {
       keptRoutes.add(r);
 
       for (final node in chain) {
-        includedNodes[node.id] = node.withOwnership(
+        final ownedNode = node.withOwnership(
           name: null,
           ownerServerId: spi.id,
         );
+        includedNodes[node.id] = switch (ownedNode) {
+          // Strip device-local socket paths and legacy crypto downgrades so
+          // shares never carry them to another device.
+          SshNode() => ownedNode.copyWith(
+            controlPath: () => null,
+            legacyAlgorithms: false,
+          ),
+          _ => ownedNode,
+        };
         if (node.credentialId case final cid?) {
           final rawCred = credsById[cid]!;
           if (rawCred is route.SshCredential) {
-            if (rawCred.identityFiles.isNotEmpty) {
+            final hasIdentityAgent =
+                rawCred.identityAgent != null &&
+                rawCred.identityAgent!.trim().isNotEmpty;
+            if (rawCred.identityFiles.isNotEmpty || hasIdentityAgent) {
               omissions.add(ServerShareOmission.localKeyPath);
             }
             final keptKeyIds = <String>[];
@@ -307,6 +350,8 @@ abstract class ServerShare with _$ServerShare {
               ownerServerId: () => spi.id,
               keyIds: keptKeyIds,
               identityFiles: const [],
+              identityAgent: () => null,
+              forwardAgent: false,
             );
           } else {
             includedCreds[cid] = rawCred.withOwnership(
@@ -372,8 +417,30 @@ abstract class ServerShare with _$ServerShare {
     return (now ?? DateTime.now()).millisecondsSinceEpoch > at;
   }
 
-  /// Refuses a payload this build cannot read correctly.
+  /// Refuses a payload this build cannot read correctly or that carries
+  /// device-local nodes unsafe to import from another device.
   void validate() {
     if (version > formatVer) throw ServerShareTooNewException(version);
+    for (final node in decodedNodes) {
+      if (node is CommandNode) {
+        throw const ServerShareUnsafeException('commandNode');
+      }
+      if (node is LocalNode) {
+        throw const ServerShareUnsafeException('localNode');
+      }
+      if (node is TailscaleNode) {
+        throw const ServerShareUnsafeException('tailscaleNode');
+      }
+    }
+    final legacy = legacySpi;
+    if (legacy != null) {
+      if (legacy.local) {
+        throw const ServerShareUnsafeException('local');
+      }
+      final cmd = legacy.ssh?.proxyCommand?.trim();
+      if (cmd != null && cmd.isNotEmpty) {
+        throw const ServerShareUnsafeException('proxyCommand');
+      }
+    }
   }
 }

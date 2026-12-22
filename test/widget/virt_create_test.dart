@@ -555,6 +555,90 @@ void main() {
     expect(spec.node, 'pve2');
     expect(spec.media?.volume.id, 'local:vztmpl/debian-13_amd64.tar.zst');
   });
+
+  testWidgets('PVE: one offline storage pool does not block healthy pools and retries on revisit',
+      (tester) async {
+    _nodes = const [
+      VirtNode(name: 'pve', maxCpu: 8),
+      VirtNode(name: 'pve2', maxCpu: 8),
+    ];
+    _pools = const [
+      VirtStoragePool(
+        id: 'pve/local',
+        name: 'local',
+        node: 'pve',
+        type: 'dir',
+        content: ['iso', 'vztmpl'],
+      ),
+      VirtStoragePool(
+        id: 'pve/nfs-offline',
+        name: 'nfs-offline',
+        node: 'pve',
+        type: 'nfs',
+        content: ['iso', 'vztmpl'],
+      ),
+      VirtStoragePool(
+        id: 'pve/local-lvm',
+        name: 'local-lvm',
+        node: 'pve',
+        type: 'lvmthin',
+        content: ['images', 'rootdir'],
+        available: 100 << 30,
+      ),
+      VirtStoragePool(
+        id: 'pve2/local',
+        name: 'local',
+        node: 'pve2',
+        type: 'dir',
+        content: ['iso', 'vztmpl'],
+      ),
+      VirtStoragePool(
+        id: 'pve2/local-lvm',
+        name: 'local-lvm',
+        node: 'pve2',
+        type: 'lvmthin',
+        content: ['images', 'rootdir'],
+        available: 100 << 30,
+      ),
+    ];
+    var nfsCalls = 0;
+    var nfsOnline = false;
+    _volumesOf = (pool) async {
+      if (pool.id == 'pve/nfs-offline') {
+        nfsCalls++;
+        if (!nfsOnline) throw Exception('NFS unreachable');
+        return const [
+          VirtVolume(
+            id: 'nfs-offline:iso/recovered.iso',
+            name: 'recovered.iso',
+            content: 'iso',
+          ),
+        ];
+      }
+      if (pool.id == 'pve/local') {
+        return const [
+          VirtVolume(
+            id: 'local:iso/debian-13.iso',
+            name: 'debian-13.iso',
+            content: 'iso',
+          ),
+        ];
+      }
+      return const [];
+    };
+
+    await pump(tester);
+    // Healthy pool ISO is offered despite nfs-offline failing.
+    expect(text('debian-13.iso'), findsOneWidget);
+    expect(nfsCalls, 1);
+
+    // Bring NFS back online, switch to pve2 and back to pve: failed pool retries.
+    nfsOnline = true;
+    await tap(tester, seg('create:node', 'pve2'));
+    await tap(tester, seg('create:node', 'pve'));
+    expect(nfsCalls, 2);
+    expect(text('recovered.iso'), findsOneWidget);
+  });
 }
 
 Future<void> settle(WidgetTester tester) async {

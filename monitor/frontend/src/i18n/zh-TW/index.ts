@@ -1530,6 +1530,7 @@ const zh_TW = {
 	settingsAgentModelsCount: '{n} 個模型',
 	settingsAgentEndpointIncomplete: '請填寫名稱和基礎 URL。',
 	settingsAgentModelsRequired: '此 API 不提供模型清單，請至少填寫一個。',
+	settingsAgentCredentialRequired: '修改 API、Base URL 或明文 HTTP 設定後，請重新輸入 API 金鑰。',
 	settingsAgentMemory: '記憶',
 	settingsAgentMemorySub: 'Agent 在你的各個任務之間記住的內容',
 	settingsAgentMcp: 'MCP 伺服器',

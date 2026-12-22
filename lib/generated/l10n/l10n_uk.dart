@@ -7534,4 +7534,16 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get connectionTimeout => 'Тайм-аут підключення';
+
+  @override
+  String get shareOmittedProxyCommand =>
+      'Локальні маршрути ProxyCommand, які не можна передавати з міркувань безпеки.';
+
+  @override
+  String get shareOmittedLocalDevice =>
+      'Маршрут локального пристрою, який не можна передати на інший пристрій.';
+
+  @override
+  String get shareUnsafe =>
+      'Цей спільний ресурс містить локальну команду або маршрут локального пристрою і не може бути імпортований з міркувань безпеки.';
 }

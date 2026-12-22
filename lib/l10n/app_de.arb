@@ -2097,5 +2097,8 @@
   "autoCheckUpdate": "Automatisch nach Updates suchen",
   "checkNow": "Prüfen",
   "checkingUpdate": "Wird geprüft…",
-  "connectionTimeout": "Verbindungszeitüberschreitung"
+  "connectionTimeout": "Verbindungszeitüberschreitung",
+  "shareOmittedProxyCommand": "Lokale ProxyCommand-Routen, die aus Sicherheitsgründen nicht geteilt werden können.",
+  "shareOmittedLocalDevice": "Die lokale Geräte-Route, die nicht auf ein anderes Gerät übertragen werden kann.",
+  "shareUnsafe": "Diese Freigabe enthält einen lokalen Befehl oder eine lokale Geräte-Route und kann aus Sicherheitsgründen nicht importiert werden."
 }

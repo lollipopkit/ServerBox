@@ -2097,5 +2097,8 @@
   "autoCheckUpdate": "Verificar atualizações automaticamente",
   "checkNow": "Verificar",
   "checkingUpdate": "Verificando…",
-  "connectionTimeout": "Tempo limite de conexão"
+  "connectionTimeout": "Tempo limite de conexão",
+  "shareOmittedProxyCommand": "Rotas ProxyCommand locais, que não podem ser compartilhadas por motivos de segurança.",
+  "shareOmittedLocalDevice": "A rota do dispositivo local, que não pode ser compartilhada com outro dispositivo.",
+  "shareUnsafe": "Este compartilhamento contém um comando local ou uma rota de dispositivo local e não pode ser importado por motivos de segurança."
 }

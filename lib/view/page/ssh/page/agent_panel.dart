@@ -258,38 +258,89 @@ extension _SshAgentPanel on SSHPageState {
   ({String stdout, String stderr, bool truncated}) _limitAiCommandOutput(
     String stdout,
     String stderr,
-  ) {
-    const maxOutput = 32000;
-    final combinedLength = stdout.length + stderr.length;
-    if (combinedLength <= maxOutput) {
-      return (stdout: stdout, stderr: stderr, truncated: false);
-    }
-
-    const marker = '\n\n[... output truncated ...]\n\n';
-    final stdoutBudget = stderr.isEmpty ? maxOutput : 22000;
-    final stderrBudget = stderr.isEmpty ? 0 : maxOutput - stdoutBudget;
-
-    String limit(String value, int budget) {
-      if (value.length <= budget) return value;
-      if (budget <= marker.length) {
-        return value.substring(value.length - budget);
-      }
-      final side = (budget - marker.length) ~/ 2;
-      return '${value.substring(0, side)}$marker${value.substring(value.length - side)}';
-    }
-
-    return (
-      stdout: limit(stdout, stdoutBudget),
-      stderr: limit(stderr, stderrBudget),
-      truncated: true,
-    );
-  }
+  ) => limitAiCommandOutput(stdout, stderr);
 
   void _stopAiCommands() {
     for (final stop in _aiCommandStops) {
       if (!stop.isCompleted) stop.complete();
     }
   }
+}
+
+/// Bounds combined [stdout] and [stderr] length for AI tool responses without
+/// splitting UTF-16 surrogate pairs, redistributing unused budget between
+/// streams.
+@visibleForTesting
+({String stdout, String stderr, bool truncated}) limitAiCommandOutput(
+  String stdout,
+  String stderr, {
+  int maxOutput = 32000,
+  int defaultStderrBudget = 10000,
+}) {
+  final effectiveMax = maxOutput < 0 ? 0 : maxOutput;
+  final effectiveStderrBudget = defaultStderrBudget.clamp(0, effectiveMax);
+  final combinedLength = stdout.length + stderr.length;
+  if (combinedLength <= effectiveMax) {
+    return (stdout: stdout, stderr: stderr, truncated: false);
+  }
+
+  const marker = '\n\n[... output truncated ...]\n\n';
+  final defaultStdoutBudget = effectiveMax - effectiveStderrBudget;
+  final int stdoutBudget;
+  final int stderrBudget;
+  if (stderr.isEmpty) {
+    stdoutBudget = effectiveMax;
+    stderrBudget = 0;
+  } else if (stdout.length <= defaultStdoutBudget) {
+    stdoutBudget = stdout.length;
+    stderrBudget = effectiveMax - stdoutBudget;
+  } else if (stderr.length <= effectiveStderrBudget) {
+    stderrBudget = stderr.length;
+    stdoutBudget = effectiveMax - stderrBudget;
+  } else {
+    stdoutBudget = defaultStdoutBudget;
+    stderrBudget = effectiveStderrBudget;
+  }
+
+  bool isHighSurrogate(int cu) => (cu & 0xFC00) == 0xD800;
+  bool isLowSurrogate(int cu) => (cu & 0xFC00) == 0xDC00;
+
+  String safePrefix(String value, int end) {
+    var cut = end.clamp(0, value.length);
+    if (cut > 0 &&
+        cut < value.length &&
+        isHighSurrogate(value.codeUnitAt(cut - 1)) &&
+        isLowSurrogate(value.codeUnitAt(cut))) {
+      cut--;
+    }
+    return value.substring(0, cut);
+  }
+
+  String safeSuffix(String value, int start) {
+    var cut = start.clamp(0, value.length);
+    if (cut > 0 &&
+        cut < value.length &&
+        isLowSurrogate(value.codeUnitAt(cut)) &&
+        isHighSurrogate(value.codeUnitAt(cut - 1))) {
+      cut++;
+    }
+    return value.substring(cut);
+  }
+
+  String limit(String value, int budget) {
+    if (value.length <= budget) return value;
+    if (budget <= marker.length) {
+      return safeSuffix(value, value.length - budget);
+    }
+    final side = (budget - marker.length) ~/ 2;
+    return '${safePrefix(value, side)}$marker${safeSuffix(value, value.length - side)}';
+  }
+
+  return (
+    stdout: limit(stdout, stdoutBudget),
+    stderr: limit(stderr, stderrBudget),
+    truncated: true,
+  );
 }
 
 /// The Agent for one server, beside its terminal: that server's terminal

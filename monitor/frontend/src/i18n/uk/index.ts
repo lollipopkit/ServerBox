@@ -1530,6 +1530,7 @@ const uk = {
 	settingsAgentModelsCount: 'Моделей: {n}',
 	settingsAgentEndpointIncomplete: 'Вкажіть назву та базовий URL.',
 	settingsAgentModelsRequired: 'Цей API не надає список моделей: вкажіть хоча б одну.',
+	settingsAgentCredentialRequired: 'Повторно введіть ключ API після зміни API, базового URL або налаштування звичайного HTTP.',
 	settingsAgentMemory: 'Пам’ять',
 	settingsAgentMemorySub: 'Що агент запам’ятовує між вашими завданнями',
 	settingsAgentMcp: 'Сервери MCP',

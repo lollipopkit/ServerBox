@@ -2097,5 +2097,8 @@
   "autoCheckUpdate": "Vérifier les mises à jour automatiquement",
   "checkNow": "Vérifier",
   "checkingUpdate": "Vérification…",
-  "connectionTimeout": "Délai de connexion"
+  "connectionTimeout": "Délai de connexion",
+  "shareOmittedProxyCommand": "Les routes ProxyCommand locales, qui ne peuvent pas être partagées pour des raisons de sécurité.",
+  "shareOmittedLocalDevice": "La route de l’appareil local, qui ne peut pas être partagée vers un autre appareil.",
+  "shareUnsafe": "Ce partage contient une commande locale ou une route locale et ne peut pas être importé pour des raisons de sécurité."
 }

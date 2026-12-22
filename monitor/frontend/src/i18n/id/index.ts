@@ -1530,6 +1530,7 @@ const id = {
 	settingsAgentModelsCount: '{n} model',
 	settingsAgentEndpointIncomplete: 'Isi nama dan URL dasar.',
 	settingsAgentModelsRequired: 'API ini tidak mencantumkan modelnya: tambahkan minimal satu.',
+	settingsAgentCredentialRequired: 'Masukkan ulang kunci API setelah mengubah API, URL dasar, atau pengaturan HTTP biasa.',
 	settingsAgentMemory: 'Memori',
 	settingsAgentMemorySub: 'Yang diingat agen di antara tugas Anda',
 	settingsAgentMcp: 'Server MCP',

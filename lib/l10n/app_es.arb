@@ -2097,5 +2097,8 @@
   "autoCheckUpdate": "Buscar actualizaciones automáticamente",
   "checkNow": "Buscar",
   "checkingUpdate": "Buscando…",
-  "connectionTimeout": "Tiempo de espera de conexión"
+  "connectionTimeout": "Tiempo de espera de conexión",
+  "shareOmittedProxyCommand": "Rutas ProxyCommand locales, que no se pueden compartir por motivos de seguridad.",
+  "shareOmittedLocalDevice": "La ruta del dispositivo local, que no se puede compartir con otro dispositivo.",
+  "shareUnsafe": "Este archivo compartido contiene un comando local o una ruta local y no se puede importar por motivos de seguridad."
 }

@@ -281,32 +281,53 @@ pub fn delete_plan(i: DeleteInputs<'_>) -> DeletePlan {
             }
         }
     }
+    fn resolve_path<'a>(d: &'a VirtDiskUse, by_ref: &BTreeMap<String, &'a str>) -> Option<&'a str> {
+        let source = d.source.as_deref()?;
+        if d.kind == "volume" { by_ref.get(source).copied() } else { Some(source) }
+    }
     let tops: BTreeMap<&str, &str> = ours
         .iter()
-        .filter_map(|(target, d)| {
-            let source = d.source.as_deref()?;
-            let path = if d.kind == "volume" { by_ref.get(source).copied()? } else { source };
-            Some((*target, path))
-        })
+        .filter_map(|(target, d)| Some((*target, resolve_path(d, &by_ref)?)))
         .collect();
-    let top_paths: BTreeSet<&str> = tops.values().copied().collect();
-    let others_need = |path: &str| backers.get(path).is_some_and(|b| b.iter().any(|b| !top_paths.contains(b)));
-    targets.retain(|t| {
-        let use_ = ours.get(t.as_str());
-        let shared = use_.is_some_and(|u| others.iter().any(|o| o.kind == u.kind && o.source == u.source))
-            || tops.get(t.as_str()).is_some_and(|top| others_need(top));
-        if shared {
-            let what = use_.and_then(|u| u.source.clone()).unwrap_or_else(|| t.clone());
-            plan.kept.push(format!("{what} is another disk's too, it stays"));
+    let other_paths: BTreeSet<&str> = others.iter().filter_map(|o| resolve_path(o, &by_ref)).collect();
+    // Converge to a fixed point: keeping a shared or readonly disk means any
+    // other disk of this domain that backs it must also stay.
+    loop {
+        let deleting_paths: BTreeSet<&str> = targets
+            .iter()
+            .filter_map(|t| tops.get(t.as_str()).copied())
+            .collect();
+        let before = targets.len();
+        targets.retain(|t| {
+            let use_ = ours.get(t.as_str());
+            let shared = use_.is_some_and(|u| others.iter().any(|o| o.kind == u.kind && o.source == u.source))
+                || tops.get(t.as_str()).is_some_and(|top| {
+                    other_paths.contains(top)
+                        || backers.get(top).is_some_and(|b| b.iter().any(|b| !deleting_paths.contains(b)))
+                });
+            if shared {
+                let what = use_.and_then(|u| u.source.clone()).unwrap_or_else(|| t.clone());
+                plan.kept.push(format!("{what} is another disk's too, it stays"));
+            }
+            !shared
+        });
+        if targets.len() == before {
+            break;
         }
-        !shared
-    });
+    }
     let (pools, files) = snapshot_files(&i, &targets, &mut plan.kept);
-    let ours_all: BTreeSet<&str> = top_paths.iter().copied().chain(files.iter().map(String::as_str)).collect();
-    if let Some(needed) = files.iter().find(|f| backers.get(f.as_str()).is_some_and(|b| b.iter().any(|b| !ours_all.contains(b)))) {
-        // A layer something else is made on: the chain stays whole, since
-        // what that layer is made on would go from under it too.
-        plan.kept.push(format!("{needed} backs another volume, its snapshot files stay"));
+    let deleting_all: BTreeSet<&str> = targets
+        .iter()
+        .filter_map(|t| tops.get(t.as_str()).copied())
+        .chain(files.iter().map(String::as_str))
+        .collect();
+    if let Some(needed) = files.iter().find(|f| {
+        other_paths.contains(f.as_str())
+            || backers.get(f.as_str()).is_some_and(|b| b.iter().any(|b| !deleting_all.contains(b)))
+    }) {
+        // A layer something else is mounted on or made on: the chain stays
+        // whole, since what that layer is made on would go from under it too.
+        plan.kept.push(format!("{needed} is used by another domain or volume, its snapshot files stay"));
     } else {
         plan.pools = pools;
         plan.files = files;

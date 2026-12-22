@@ -47,6 +47,20 @@
   const builtin = $derived(catalog.find((p) => p.id === provider && !p.custom) ?? null)
   const kind = $derived(provider === 'new' ? 'pick' : provider === 'custom' || existing ? 'custom' : 'builtin')
   const keyed = $derived((settings?.credentials ?? []).includes(provider))
+  const endpointChanged = $derived(
+    !!existing &&
+      (existing.api !== api ||
+        existing.baseUrl.replace(/\/+$/, '') !== baseUrl.trim().replace(/\/+$/, '') ||
+        existing.allowInsecure !== (insecure(baseUrl) && allowInsecure)),
+  )
+
+  function formatAgentError(e: unknown): string {
+    if (e instanceof ApiError) {
+      if (e.body?.error === 'credentialRequired') return $LL.settingsAgentCredentialRequired()
+      return (e.body?.reason as string | undefined) ?? e.message
+    }
+    return errorText(e)
+  }
 
   async function load() {
     const entry = servers.current
@@ -111,14 +125,14 @@
         baseUrl: baseUrl.trim(),
         allowInsecure: insecure(baseUrl) && allowInsecure,
         apiKey: apiKey.trim() || undefined,
-        providerId: existing && keyed ? existing.id : undefined,
+        providerId: existing && keyed && !endpointChanged ? existing.id : undefined,
       })
       if (n !== probe) return
       listed = models
     } catch (e) {
       if (n !== probe) return
       listed = null
-      listError = e instanceof ApiError ? ((e.body?.reason as string | undefined) ?? e.message) : String(e)
+      listError = formatAgentError(e)
     } finally {
       if (n === probe) listing = false
     }
@@ -133,7 +147,7 @@
       settings = await agentApi.saveSettings(entry, change(writeOf(settings)))
       then()
     } catch (e) {
-      error = errorText(e)
+      error = formatAgentError(e)
     } finally {
       saving = false
     }
@@ -242,7 +256,7 @@
             type="password"
             autocomplete="off"
             label={$LL.settingsAgentKey()}
-            placeholder={keyed ? $LL.settingsAgentKeySet() : ''}
+            placeholder={keyed && !endpointChanged ? $LL.settingsAgentKeySet() : ''}
             bind:value={apiKey}
             oninput={listSoon}
           />

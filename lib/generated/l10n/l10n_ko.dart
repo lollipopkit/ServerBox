@@ -7187,4 +7187,15 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get connectionTimeout => '연결 시간 초과';
+
+  @override
+  String get shareOmittedProxyCommand =>
+      '보안상의 이유로 공유할 수 없는 로컬 ProxyCommand 경로.';
+
+  @override
+  String get shareOmittedLocalDevice => '다른 기기로 공유할 수 없는 로컬 기기 경로.';
+
+  @override
+  String get shareUnsafe =>
+      '이 공유 항목에는 로컬 명령 또는 로컬 기기 경로가 포함되어 있어 보안상 가져올 수 없습니다.';
 }

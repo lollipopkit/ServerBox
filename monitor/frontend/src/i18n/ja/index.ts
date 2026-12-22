@@ -1530,6 +1530,7 @@ const ja = {
 	settingsAgentModelsCount: '{n} 個のモデル',
 	settingsAgentEndpointIncomplete: '名前とベース URL を入力してください。',
 	settingsAgentModelsRequired: 'この API はモデル一覧を返しません。少なくとも 1 つ入力してください。',
+	settingsAgentCredentialRequired: 'API、ベース URL、または平文 HTTP の設定を変更した後は、API キーを再入力してください。',
 	settingsAgentMemory: 'メモリ',
 	settingsAgentMemorySub: 'タスクをまたいでエージェントが覚えていること',
 	settingsAgentMcp: 'MCP サーバー',

@@ -392,6 +392,7 @@ abstract final class ServerShareCodec {
       return share;
     }
 
+    final ServerShare share;
     try {
       final legacyBmc = decoded['bmc'] is Map
           ? BmcCfg.fromJson(
@@ -399,7 +400,7 @@ abstract final class ServerShareCodec {
             ).copyWith(credId: () => null)
           : null;
       final legacy = LegacySpiData.fromJson(decoded);
-      return ServerShare(
+      share = ServerShare(
         version: ServerShare.formatVer,
         spi: legacy.base,
         bmc: legacyBmc,
@@ -408,6 +409,8 @@ abstract final class ServerShareCodec {
     } catch (e) {
       throw ServerShareUnreadableException(e);
     }
+    share.validate();
+    return share;
   }
 }
 
@@ -565,6 +568,7 @@ abstract final class ServerShareInstaller {
   }
 
   static ServerShareResult _install(ServerShare share) {
+    share.validate();
     if (share.nodes.isNotEmpty || share.spi.routes.isNotEmpty) {
       return _installRoutes(share);
     }
@@ -605,14 +609,20 @@ abstract final class ServerShareInstaller {
         ),
       );
     }
-    if (legacy.ssh != null &&
-        (legacy.ssh!.proxyId != null ||
-            mappedProxyId != null ||
-            legacy.ssh!.tailscaleAccountId != null)) {
+    if (legacy.ssh != null) {
       legacy = legacy.copyWith(
         ssh: () => legacy.ssh!.copyWith(
           proxyId: () => mappedProxyId,
           tailscaleAccountId: () => null,
+          // Never carry device-local paths, agent forwarding, shell proxy
+          // commands, control sockets, or legacy crypto downgrades across a
+          // server share.
+          identityFiles: () => null,
+          identityAgent: () => null,
+          forwardAgent: false,
+          proxyCommand: () => null,
+          controlPath: () => null,
+          allowLegacyAlgorithms: false,
         ),
       );
     }
@@ -634,12 +644,14 @@ abstract final class ServerShareInstaller {
     if (spiId != base.id) {
       base = base.copyWith(id: spiId);
     }
+    // Never auto-connect imported servers before the user reviews/connects them.
+    base = base.copyWith(autoConnect: false);
     // `existingServers` passed: the list just read, with the id fixed above.
     base = ServerDeduplication.resolveNameConflicts(
       [base],
       existingServers: existing,
     ).first;
-    legacy = legacy.copyWith(base: base);
+    legacy = legacy.copyWith(base: base, local: false);
 
     final lifted = LegacySpi.liftData(
       legacy,
@@ -647,6 +659,11 @@ abstract final class ServerShareInstaller {
       proxyExists: (id) =>
           id == mappedProxyId || Stores.node.fetchOneRaw(id) is ProxyNode,
     );
+    for (final node in lifted.nodes) {
+      if (node is CommandNode || node is LocalNode || node is TailscaleNode) {
+        throw ServerShareUnsafeException(node.kind.name);
+      }
+    }
 
     // Remap any derived owned node/credential IDs that collide with existing
     // rows in SQLite (including promoted shared or held rows) so installing a
@@ -838,6 +855,8 @@ abstract final class ServerShareInstaller {
           owned.copyWith(
             keyIds: [for (final k in owned.keyIds) ?keyIds[k]],
             identityFiles: const [],
+            identityAgent: () => null,
+            forwardAgent: false,
           ),
         );
       } else {
@@ -873,6 +892,7 @@ abstract final class ServerShareInstaller {
     ];
     spi = spi.copyWith(
       routes: mappedRoutes,
+      autoConnect: false,
       createdAt: DateTime.now().millisecondsSinceEpoch,
     );
 
@@ -939,6 +959,8 @@ abstract final class ServerShareInstaller {
         ownerServerId: () => ownerServerId,
         credentialId: mappedCred ?? rawNode.credentialId,
         via: () => mappedVia,
+        controlPath: () => null,
+        legacyAlgorithms: false,
       ),
       MonitorNode() => rawNode.copyWith(
         id: newId,

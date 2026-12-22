@@ -7577,4 +7577,16 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get connectionTimeout => 'Timeout di connessione';
+
+  @override
+  String get shareOmittedProxyCommand =>
+      'Le rotte ProxyCommand locali, che non possono essere condivise per motivi di sicurezza.';
+
+  @override
+  String get shareOmittedLocalDevice =>
+      'La rotta del dispositivo locale, che non può essere condivisa con un altro dispositivo.';
+
+  @override
+  String get shareUnsafe =>
+      'Questa condivisione contiene un comando locale o una rotta locale e non può essere importata per motivi di sicurezza.';
 }

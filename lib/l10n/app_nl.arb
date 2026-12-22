@@ -2097,5 +2097,8 @@
   "autoCheckUpdate": "Automatisch controleren op updates",
   "checkNow": "Controleren",
   "checkingUpdate": "Controleren…",
-  "connectionTimeout": "Verbindingstime-out"
+  "connectionTimeout": "Verbindingstime-out",
+  "shareOmittedProxyCommand": "Lokale ProxyCommand-routes, die om veiligheidsredenen niet kunnen worden gedeeld.",
+  "shareOmittedLocalDevice": "De lokale apparaatroute, die niet met een ander apparaat kan worden gedeeld.",
+  "shareUnsafe": "Deze deling bevat een lokaal commando of lokale apparaatroute en kan om veiligheidsredenen niet worden geïmporteerd."
 }

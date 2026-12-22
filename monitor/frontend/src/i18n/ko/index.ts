@@ -1530,6 +1530,7 @@ const ko = {
 	settingsAgentModelsCount: '모델 {n}개',
 	settingsAgentEndpointIncomplete: '이름과 기본 URL을 입력하세요.',
 	settingsAgentModelsRequired: '이 API는 모델 목록을 제공하지 않습니다. 하나 이상 입력하세요.',
+	settingsAgentCredentialRequired: 'API, 기본 URL 또는 평문 HTTP 설정을 변경한 후 API 키를 다시 입력하세요.',
 	settingsAgentMemory: '메모리',
 	settingsAgentMemorySub: '에이전트가 작업 사이에 기억하는 내용',
 	settingsAgentMcp: 'MCP 서버',

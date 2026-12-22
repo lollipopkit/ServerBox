@@ -1530,6 +1530,7 @@ const tr = {
 	settingsAgentModelsCount: '{n} model',
 	settingsAgentEndpointIncomplete: 'Bir ad ve temel URL girin.',
 	settingsAgentModelsRequired: 'Bu API modellerini listelemiyor: en az bir tane ekleyin.',
+	settingsAgentCredentialRequired: 'API, temel URL veya düz HTTP ayarını değiştirdikten sonra API anahtarını yeniden girin.',
 	settingsAgentMemory: 'Bellek',
 	settingsAgentMemorySub: 'Ajanın görevleriniz arasında hatırladıkları',
 	settingsAgentMcp: 'MCP sunucuları',

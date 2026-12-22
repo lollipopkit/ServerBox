@@ -419,5 +419,73 @@ void main() {
       await expectLater(reading, throwsA(isA<ScpShellException>()));
       expect(lateSession.closed, isTrue);
     });
+
+    test('unsized write cancels upstream stream subscription when spooling aborts', () async {
+      var upstreamCancelled = false;
+      final upstream = StreamController<List<int>>(
+        onCancel: () {
+          upstreamCancelled = true;
+        },
+      );
+
+      final client = _FakeSshClient((command) async {
+        return _FakeSession(
+          stdoutText: '$_outMark$kShellStatAbsentMark\n',
+          exitCode: kShellStatAbsent,
+        );
+      });
+
+      final backend = ScpFileBackend(client);
+      final writing = backend.write(
+        '/opt/unsized.bin',
+        () => upstream.stream,
+        size: null,
+      );
+
+      // Wait until `_writeUnsized` has subscribed to the upstream stream.
+      for (var i = 0; i < 50 && !upstream.hasListener; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(upstream.hasListener, isTrue);
+
+      // Emit an error on the upstream stream (or close backend) and ensure
+      // subscription cleanup always cancels the upstream source cleanly.
+      await backend.close();
+      await expectLater(writing, throwsA(isA<ScpShellException>()));
+      expect(upstreamCancelled, isTrue);
+    });
+
+    test('unsized write cancels upstream subscription when stream errors without closing backend', () async {
+      var upstreamCancelled = false;
+      final upstream = StreamController<List<int>>(
+        onCancel: () {
+          upstreamCancelled = true;
+        },
+      );
+
+      final client = _FakeSshClient((command) async {
+        return _FakeSession(
+          stdoutText: '$_outMark$kShellStatAbsentMark\n',
+          exitCode: kShellStatAbsent,
+        );
+      });
+
+      final backend = ScpFileBackend(client);
+      final writing = backend.write(
+        '/opt/unsized-err.bin',
+        () => upstream.stream,
+        size: null,
+      );
+
+      for (var i = 0; i < 50 && !upstream.hasListener; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(upstream.hasListener, isTrue);
+
+      upstream.addError(StateError('source stream failed'));
+      await expectLater(writing, throwsA(isA<StateError>()));
+      expect(upstreamCancelled, isTrue);
+      await backend.close();
+    });
   });
 }

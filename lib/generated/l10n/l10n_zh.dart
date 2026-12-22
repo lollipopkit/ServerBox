@@ -7079,6 +7079,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get connectionTimeout => '连接超时';
+
+  @override
+  String get shareOmittedProxyCommand => '本地 ProxyCommand 路由（出于安全原因不会随分享导出）。';
+
+  @override
+  String get shareOmittedLocalDevice => '本机路由（无法分享到其他设备）。';
+
+  @override
+  String get shareUnsafe => '该分享包含本地命令或本机路由，出于安全原因已拒绝导入。';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14161,4 +14170,13 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get connectionTimeout => '連線逾時';
+
+  @override
+  String get shareOmittedProxyCommand => '本機 ProxyCommand 路由（基於安全原因不會隨分享匯出）。';
+
+  @override
+  String get shareOmittedLocalDevice => '本機路由（無法分享到其他裝置）。';
+
+  @override
+  String get shareUnsafe => '此分享包含本機命令或本機路由，基於安全原因已拒絕匯入。';
 }

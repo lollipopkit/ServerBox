@@ -2108,5 +2108,8 @@
   "autoCheckUpdate": "بررسی خودکار به‌روزرسانی‌ها",
   "checkNow": "بررسی",
   "checkingUpdate": "در حال بررسی…",
-  "connectionTimeout": "زمان انتظار اتصال"
+  "connectionTimeout": "زمان انتظار اتصال",
+  "shareOmittedProxyCommand": "مسیرهای محلی ProxyCommand که به دلایل امنیتی قابل اشتراک‌گذاری نیستند.",
+  "shareOmittedLocalDevice": "مسیر دستگاه محلی که قابل اشتراک‌گذاری با دستگاه دیگر نیست.",
+  "shareUnsafe": "این اشتراک‌گذاری شامل فرمان محلی یا مسیر دستگاه محلی است و به دلایل امنیتی قابل وارد کردن نیست."
 }

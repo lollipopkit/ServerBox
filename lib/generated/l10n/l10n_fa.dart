@@ -7516,4 +7516,16 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get connectionTimeout => 'زمان انتظار اتصال';
+
+  @override
+  String get shareOmittedProxyCommand =>
+      'مسیرهای محلی ProxyCommand که به دلایل امنیتی قابل اشتراک‌گذاری نیستند.';
+
+  @override
+  String get shareOmittedLocalDevice =>
+      'مسیر دستگاه محلی که قابل اشتراک‌گذاری با دستگاه دیگر نیست.';
+
+  @override
+  String get shareUnsafe =>
+      'این اشتراک‌گذاری شامل فرمان محلی یا مسیر دستگاه محلی است و به دلایل امنیتی قابل وارد کردن نیست.';
 }

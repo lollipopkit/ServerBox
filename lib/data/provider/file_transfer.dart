@@ -5,6 +5,7 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/file/transfer_status.dart';
+import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 
@@ -45,12 +46,17 @@ class FileTransferNotifier extends _$FileTransferNotifier {
   /// [completer] is answered when the transfer ends, with whether it finished.
   /// A cancellation removes the row, so a caller that read [get] alone could
   /// not tell one from a success.
-  int add(FileTransfer job, {Completer<bool>? completer}) {
+  int add(
+    FileTransfer job, {
+    Completer<bool>? completer,
+    @visibleForTesting FileBackend Function(FileRef ref)? backendFactory,
+  }) {
     final status = FileTransferStatus(
       notifyListeners: _notifyUpdated,
       completer: completer,
       job: job,
       autoStart: false,
+      backendFactory: backendFactory,
     );
     _setTransfers([...state.transfers, status]);
     _queue.add(status);
@@ -73,10 +79,16 @@ class FileTransferNotifier extends _$FileTransferNotifier {
     }
   }
 
+  Set<FileTransferStatus> _trackedTransfers() => {
+    ...state.transfers,
+    ..._active,
+  };
+
   void dispose() {
+    final tracked = _trackedTransfers();
     _queue.clear();
     _active.clear();
-    for (final item in state.transfers) {
+    for (final item in tracked) {
       item.dispose();
     }
     _setTransfers([]);
@@ -94,7 +106,11 @@ class FileTransferNotifier extends _$FileTransferNotifier {
     // is still shown.
     if (!item.cancel()) return;
     _queue.remove(item);
-    _active.remove(item);
+    // Keep active inline transfers accounted for until `item.settled` fires
+    // (after their backends close), so concurrency slots are not reused early.
+    if (item.isSettled) {
+      _active.remove(item);
+    }
     final next = List<FileTransferStatus>.from(state.transfers)..removeAt(idx);
     _setTransfers(next);
     _drainQueue();
@@ -114,7 +130,7 @@ class FileTransferNotifier extends _$FileTransferNotifier {
       }
     }
 
-    for (final item in state.transfers) {
+    for (final item in _trackedTransfers()) {
       collect(item.job.from);
       collect(item.job.to);
       collect(item.activeJob.from);
@@ -159,7 +175,7 @@ class FileTransferNotifier extends _$FileTransferNotifier {
       SshFileRef(:final creds) => creds.tailscaleAccountIds.contains(targetId),
     };
     final matching = [
-      for (final item in state.transfers)
+      for (final item in _trackedTransfers())
         if (usesAccount(item.job.from) ||
             usesAccount(item.job.to) ||
             usesAccount(item.activeJob.from) ||
@@ -169,9 +185,11 @@ class FileTransferNotifier extends _$FileTransferNotifier {
     final pendingCommitting = <Future<void>>[];
     final cancelledIds = <int>{};
     for (final item in matching) {
-      if (item.cancel()) {
+      final stoppedNow = item.cancel();
+      if (stoppedNow) {
         cancelledIds.add(item.id);
-      } else {
+      }
+      if (!stoppedNow || !item.isSettled) {
         final routeAccount =
             account ??
             embeddedAccount(item.activeJob.from) ??
@@ -186,7 +204,9 @@ class FileTransferNotifier extends _$FileTransferNotifier {
     }
     if (cancelledIds.isNotEmpty) {
       _queue.removeWhere((item) => cancelledIds.contains(item.id));
-      _active.removeWhere((item) => cancelledIds.contains(item.id));
+      _active.removeWhere(
+        (item) => cancelledIds.contains(item.id) && item.isSettled,
+      );
       final remaining = state.transfers
           .where((item) => !cancelledIds.contains(item.id))
           .toList();

@@ -7559,4 +7559,16 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get connectionTimeout => 'Verbindingstime-out';
+
+  @override
+  String get shareOmittedProxyCommand =>
+      'Lokale ProxyCommand-routes, die om veiligheidsredenen niet kunnen worden gedeeld.';
+
+  @override
+  String get shareOmittedLocalDevice =>
+      'De lokale apparaatroute, die niet met een ander apparaat kan worden gedeeld.';
+
+  @override
+  String get shareUnsafe =>
+      'Deze deling bevat een lokaal commando of lokale apparaatroute en kan om veiligheidsredenen niet worden geïmporteerd.';
 }

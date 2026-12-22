@@ -448,6 +448,8 @@ abstract final class ServerShareUi {
     ServerShareOmission.tailscale => l10n.shareOmittedTailscale,
     ServerShareOmission.missingCloudflareToken =>
       l10n.shareOmittedCloudflareToken,
+    ServerShareOmission.proxyCommand => l10n.shareOmittedProxyCommand,
+    ServerShareOmission.localDevice => l10n.shareOmittedLocalDevice,
   };
 
   /// Each failure gets its own sentence, because each has a different fix.
@@ -458,6 +460,7 @@ abstract final class ServerShareUi {
   static String _errorText(Object err) => switch (err) {
     ServerShareExpiredException() => l10n.shareExpired,
     ServerShareTooNewException() => l10n.shareTooNew,
+    ServerShareUnsafeException() => l10n.shareUnsafe,
     ServerShareUnreadableException() => l10n.shareUnreadable,
     // What `Cryptor.decrypt` throws for a wrong password, which is by far the
     // likeliest of these and already says so.

@@ -7501,4 +7501,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get connectionTimeout => 'Connection timeout';
+
+  @override
+  String get shareOmittedProxyCommand =>
+      'Local ProxyCommand routes, which cannot be shared for security reasons.';
+
+  @override
+  String get shareOmittedLocalDevice =>
+      'The local-device route, which cannot be shared to another device.';
+
+  @override
+  String get shareUnsafe =>
+      'This share contains a local command or local-device route and cannot be imported for security reasons.';
 }

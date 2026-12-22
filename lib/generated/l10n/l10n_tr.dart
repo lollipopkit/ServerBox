@@ -7450,4 +7450,16 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get connectionTimeout => 'Bağlantı zaman aşımı';
+
+  @override
+  String get shareOmittedProxyCommand =>
+      'Güvenlik nedeniyle paylaşılamayan yerel ProxyCommand rotaları.';
+
+  @override
+  String get shareOmittedLocalDevice =>
+      'Başka bir cihazla paylaşılamayan yerel cihaz rotası.';
+
+  @override
+  String get shareUnsafe =>
+      'Bu paylaşım yerel bir komut veya yerel cihaz rotası içerdiğinden güvenlik nedeniyle içe aktarılamaz.';
 }
