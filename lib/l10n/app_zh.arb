@@ -2096,5 +2096,6 @@
   "termCtrlACTip": "选中文本时 Ctrl+C 复制（无选区则发送 ^C），Ctrl+A 全选。",
   "autoCheckUpdate": "自动检查更新",
   "checkNow": "检查",
-  "checkingUpdate": "检查中…"
+  "checkingUpdate": "检查中…",
+  "connectionTimeout": "连接超时"
 }

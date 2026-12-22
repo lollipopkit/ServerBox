@@ -160,15 +160,20 @@ Duration _idleTimeout(FileTransfer job) {
   return transferStreamTimeout(timeout)!;
 }
 
+Duration _connectTimeout(FileTransfer job) =>
+    Duration(seconds: job.timeoutSeconds <= 0 ? 5 : job.timeoutSeconds);
+
 Future<SSHClient> _connectSsh(
   SshTransferCreds creds,
-  SendPort mainSendPort,
-) async {
+  SendPort mainSendPort, {
+  required Duration timeout,
+}) async {
   try {
     final result = await RouteDialService.dialGraph(
       creds.routeGraph,
       allowed: const {NodeKind.ssh},
       mode: creds.dialMode,
+      timeout: timeout,
       privateKeysByKeyId: creds.privateKeysByKeyId,
       tailscaleStateRoot: creds.tailscaleStateRoot,
       hostCertAuthorities: creds.hostCertAuthorities ?? const [],
@@ -677,7 +682,11 @@ Future<void> _download(
   try {
     mainSendPort.send(FileTransferStage.preparing);
     final watch = Stopwatch()..start();
-    client = await _connectSsh(from.creds, mainSendPort);
+    client = await _connectSsh(
+      from.creds,
+      mainSendPort,
+      timeout: _connectTimeout(job),
+    );
     mainSendPort.send(FileTransferStage.connected);
 
     final dirPath = to.path.substring(0, to.path.lastIndexOf(Pfs.seperator));
@@ -920,7 +929,11 @@ Future<void> _upload(
   try {
     mainSendPort.send(FileTransferStage.preparing);
     final watch = Stopwatch()..start();
-    client = await _connectSsh(to.creds, mainSendPort);
+    client = await _connectSsh(
+      to.creds,
+      mainSendPort,
+      timeout: _connectTimeout(job),
+    );
     mainSendPort.send(FileTransferStage.connected);
 
     final local = File(from.path);
@@ -1249,6 +1262,7 @@ Future<FileBackend> _openBackend(
             effectiveGraph,
             allowed: const {NodeKind.monitor},
             mode: dialMode,
+            timeout: _connectTimeout(job),
             privateKeysByKeyId: ref.privateKeysByKeyId,
             tailscaleStateRoot: ref.tailscaleStateRoot,
             hostCertAuthorities: ref.hostCertAuthorities,
@@ -1281,7 +1295,11 @@ Future<FileBackend> _openBackend(
     case SshFileRef(:final creds, :final transport):
       SSHClient? client;
       try {
-        client = await _connectSsh(creds, mainSendPort);
+        client = await _connectSsh(
+          creds,
+          mainSendPort,
+          timeout: _connectTimeout(job),
+        );
         // No escalation: there is nobody on this isolate to ask for a password,
         // and a refusal is a refusal.
         final backend = await openSshFileBackend(

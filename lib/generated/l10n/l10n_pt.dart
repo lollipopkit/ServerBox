@@ -7560,4 +7560,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get checkingUpdate => 'Verificando…';
+
+  @override
+  String get connectionTimeout => 'Tempo limite de conexão';
 }

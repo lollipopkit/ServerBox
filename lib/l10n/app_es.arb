@@ -2096,5 +2096,6 @@
   "termCtrlACTip": "Ctrl+C copia si hay texto seleccionado (si no, envía ^C); Ctrl+A selecciona todo.",
   "autoCheckUpdate": "Buscar actualizaciones automáticamente",
   "checkNow": "Buscar",
-  "checkingUpdate": "Buscando…"
+  "checkingUpdate": "Buscando…",
+  "connectionTimeout": "Tiempo de espera de conexión"
 }

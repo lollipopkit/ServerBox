@@ -14,6 +14,7 @@ import 'package:server_box/data/store/credential.dart';
 import 'package:server_box/data/store/node.dart';
 import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/server.dart';
+import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/store/tailscale_account.dart';
 
@@ -42,11 +43,21 @@ Future<HostKeyId?> probeHostKey(
             : null),
     node.id: node,
   };
-  final userspace = _chainOf(node, nodes).any(
-    (n) => n is TailscaleNode || n is TailcatNode,
+  final slowStart = _chainOf(node, nodes).any(
+    (n) => n is TailscaleNode || n is TailcatNode || n is CloudflareNode,
   );
-  final effectiveTimeout =
-      timeout ?? Duration(seconds: userspace ? 15 : 4);
+  final effectiveTimeout = timeout ??
+      () {
+        final configured = getIt.isRegistered<SettingStore>()
+            ? Stores.setting.timeout.fetch()
+            : null;
+        if (configured != null && configured > 0) {
+          return Duration(
+            seconds: slowStart && configured < 15 ? 15 : configured,
+          );
+        }
+        return Duration(seconds: slowStart ? 15 : 4);
+      }();
   final credentials =
       credentialsById ??
       (getIt.isRegistered<CredentialStore>()

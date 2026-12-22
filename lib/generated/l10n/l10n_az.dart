@@ -7448,4 +7448,7 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get checkingUpdate => 'Yoxlanılır…';
+
+  @override
+  String get connectionTimeout => 'Bağlantı vaxt aşımı';
 }

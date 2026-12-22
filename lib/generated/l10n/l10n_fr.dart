@@ -7600,4 +7600,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get checkingUpdate => 'Vérification…';
+
+  @override
+  String get connectionTimeout => 'Délai de connexion';
 }

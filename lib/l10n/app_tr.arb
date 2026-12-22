@@ -2096,5 +2096,6 @@
   "termCtrlACTip": "Metin seçiliyse Ctrl+C kopyalar (değilse ^C gönderir); Ctrl+A tümünü seçer.",
   "autoCheckUpdate": "Güncellemeleri otomatik denetle",
   "checkNow": "Denetle",
-  "checkingUpdate": "Denetleniyor…"
+  "checkingUpdate": "Denetleniyor…",
+  "connectionTimeout": "Bağlantı zaman aşımı"
 }

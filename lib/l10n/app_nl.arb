@@ -2096,5 +2096,6 @@
   "termCtrlACTip": "Ctrl+C kopieert bij selectie (stuurt anders ^C); Ctrl+A selecteert alles.",
   "autoCheckUpdate": "Automatisch controleren op updates",
   "checkNow": "Controleren",
-  "checkingUpdate": "Controleren…"
+  "checkingUpdate": "Controleren…",
+  "connectionTimeout": "Verbindingstime-out"
 }

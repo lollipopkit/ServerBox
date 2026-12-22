@@ -2096,5 +2096,6 @@
   "termCtrlACTip": "Mətn seçildikdə Ctrl+C kopyalayır (əks halda ^C göndərir); Ctrl+A hamısını seçir.",
   "autoCheckUpdate": "Yeniləmələri avtomatik yoxla",
   "checkNow": "Yoxla",
-  "checkingUpdate": "Yoxlanılır…"
+  "checkingUpdate": "Yoxlanılır…",
+  "connectionTimeout": "Bağlantı vaxt aşımı"
 }

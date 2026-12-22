@@ -2096,5 +2096,6 @@
   "termCtrlACTip": "Ctrl+C копирует при наличии выделения (иначе отправляет ^C); Ctrl+A выделяет всё.",
   "autoCheckUpdate": "Автоматически проверять обновления",
   "checkNow": "Проверить",
-  "checkingUpdate": "Проверка…"
+  "checkingUpdate": "Проверка…",
+  "connectionTimeout": "Тайм-аут подключения"
 }

@@ -8902,5 +8902,9 @@
   "checkingUpdate": "Checking…",
   "@checkingUpdate": {
     "description": "Status text shown while checking for app updates."
+  },
+  "connectionTimeout": "Connection timeout",
+  "@connectionTimeout": {
+    "description": "Setting label for the maximum time to wait when establishing a server or SSH connection."
   }
 }

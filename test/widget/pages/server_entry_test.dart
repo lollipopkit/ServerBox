@@ -188,4 +188,23 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(Stores.setting.serverLogoUrl.fetch(), '');
   });
+
+  testWidgets('connectionTimeout setting appears in behaviour group and updates timeout store', (
+    tester,
+  ) async {
+    final groups = await pumpEntry(tester);
+    final behaviour = groups[2];
+    expect(
+      behaviour.rows.any((r) => r.label == app_locale.l10n.connectionTimeout),
+      isTrue,
+    );
+
+    final timeoutTitle = find.text(app_locale.l10n.connectionTimeout);
+    await tester.ensureVisible(timeoutTitle);
+    final preset30 = find.text('30 ${app_locale.l10n.second}');
+    await tester.ensureVisible(preset30);
+    await tester.tap(preset30);
+    await tester.pump();
+    expect(Stores.setting.timeout.fetch(), 30);
+  });
 }

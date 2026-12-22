@@ -7447,4 +7447,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get checkingUpdate => 'Denetleniyor…';
+
+  @override
+  String get connectionTimeout => 'Bağlantı zaman aşımı';
 }

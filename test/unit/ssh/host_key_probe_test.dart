@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/ssh/host_key_probe.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
@@ -40,5 +41,21 @@ void main() {
 
     expect(await probeHostKey(node), isNull);
     expect(connections, 0);
+  });
+
+  test('RouteDialService.resolveTimeout respects SettingStore.timeout and fallbacks', () {
+    Stores.setting.timeout.put(22);
+    expect(RouteDialService.resolveTimeout(), const Duration(seconds: 22));
+    expect(
+      RouteDialService.resolveTimeout(const Duration(seconds: 9)),
+      const Duration(seconds: 9),
+    );
+
+    Stores.setting.timeout.put(0);
+    expect(RouteDialService.resolveTimeout(), const Duration(seconds: 5));
+    expect(
+      RouteDialService.resolveTimeout(null, const Duration(seconds: 15)),
+      const Duration(seconds: 15),
+    );
   });
 }

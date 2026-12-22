@@ -7588,4 +7588,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get checkingUpdate => 'Wird geprüft…';
+
+  @override
+  String get connectionTimeout => 'Verbindungszeitüberschreitung';
 }

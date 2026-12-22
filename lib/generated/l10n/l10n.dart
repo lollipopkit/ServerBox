@@ -12718,6 +12718,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Checking…'**
   String get checkingUpdate;
+
+  /// Setting label for the maximum time to wait when establishing a server or SSH connection.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection timeout'**
+  String get connectionTimeout;
 }
 
 class _AppLocalizationsDelegate

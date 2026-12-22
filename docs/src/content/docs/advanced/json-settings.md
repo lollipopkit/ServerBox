@@ -16,7 +16,8 @@ include this editor.
 
 ### `timeOut`
 
-Maximum time to wait for a connection, in seconds.
+Maximum time to wait for a connection, in seconds. You can also configure this
+directly in **Settings → Server → General → Behaviour → Connection timeout** (`1–120` s).
 
 ```json
 {"timeOut": 10}

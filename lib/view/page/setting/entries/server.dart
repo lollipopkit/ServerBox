@@ -50,6 +50,7 @@ extension ServerSettingEntries on AppSettingsHost {
         _buildKeepStatusWhenErr(),
         _buildRememberPwdInMem(),
         _buildUpdateInterval(),
+        _buildConnectionTimeout(),
         _buildMaxRetry(),
         if (isDesktop) ...[
           _buildSSHConfigAutoImportToggle(),
@@ -468,6 +469,23 @@ extension ServerSettingEntries on AppSettingsHost {
     l10n.updateServerStatusInterval,
     () => const UpdateIntervalTile(),
   );
+
+  SettingsRow _buildConnectionTimeout() {
+    final label = l10n.connectionTimeout;
+    return SettingsRow(
+      label,
+      () => SettingsIntSliderTile(
+        icon: Icons.hourglass_bottom_outlined,
+        label: label,
+        prop: setting.timeout,
+        values: const [1, 2, 3, 5, 8, 10, 15, 20, 30, 45, 60, 90, 120],
+        presets: const [5, 10, 15, 30],
+        exactRange: SettingRange.timeout,
+        format: (v) => '$v ${l10n.second}',
+      ),
+      keywords: 'ssh timeout timeOut',
+    );
+  }
 
   SettingsRow _buildMaxRetry() {
     final label = l10n.maxRetryCount;

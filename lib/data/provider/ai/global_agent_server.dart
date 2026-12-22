@@ -58,7 +58,7 @@ extension GlobalAgentServerTools on GlobalAgentToolService {
         final dialed = await RouteDialService.dialGraph(
           draft.graph,
           allowed: const {NodeKind.ssh},
-          timeout: Duration(seconds: Stores.setting.timeout.fetch()),
+          timeout: RouteDialService.resolveTimeout(),
           hostCertAuthorities: loadHostCertAuthorities(),
           onKeyboardInteractive: (server, request, cancel) =>
               KeyboardInteractiveAuth.handle(server, request, cancel: cancel),

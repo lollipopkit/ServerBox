@@ -7593,4 +7593,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get checkingUpdate => 'Buscando…';
+
+  @override
+  String get connectionTimeout => 'Tiempo de espera de conexión';
 }

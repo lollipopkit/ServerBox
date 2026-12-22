@@ -2096,5 +2096,6 @@
   "termCtrlACTip": "텍스트 선택 시 Ctrl+C로 복사(미선택 시 ^C 전송), Ctrl+A로 모두 선택합니다.",
   "autoCheckUpdate": "자동 업데이트 확인",
   "checkNow": "확인",
-  "checkingUpdate": "확인 중…"
+  "checkingUpdate": "확인 중…",
+  "connectionTimeout": "연결 시간 초과"
 }

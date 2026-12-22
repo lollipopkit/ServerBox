@@ -7441,4 +7441,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get checkingUpdate => 'Memeriksa…';
+
+  @override
+  String get connectionTimeout => 'Batas waktu koneksi';
 }

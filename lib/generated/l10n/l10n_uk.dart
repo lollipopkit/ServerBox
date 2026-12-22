@@ -7531,4 +7531,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get checkingUpdate => 'Перевірка…';
+
+  @override
+  String get connectionTimeout => 'Тайм-аут підключення';
 }

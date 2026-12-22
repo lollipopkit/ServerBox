@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/data/model/app/motion.dart';
 import 'package:server_box/data/res/build_data.dart';
+import 'package:server_box/data/res/setting_range.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/setting/tiles.dart';
@@ -318,5 +319,60 @@ void main() {
 
     expect(prop.fetch(), 10);
     expect(committed, [5, 10]);
+  });
+
+  testWidgets('SettingsIntSliderTile with exactRange opens integer input and validates bounds', (
+    tester,
+  ) async {
+    final prop = Stores.setting.timeout;
+    // Out-of-range stored values map cleanly to the slider endpoints without asserting.
+    prop.put(0);
+    final committed = <int>[];
+
+    await pumpTile(
+      tester,
+      SettingsIntSliderTile(
+        icon: Icons.hourglass_bottom_outlined,
+        label: 'Connection timeout',
+        prop: prop,
+        values: const [1, 5, 10, 15, 30, 60, 120],
+        presets: const [5, 15, 30],
+        exactRange: SettingRange.timeout,
+        format: (v) => '$v s',
+        onCommitted: committed.add,
+      ),
+    );
+    expect(find.text('0 s'), findsOneWidget);
+
+    prop.put(300);
+    await tester.pump();
+    expect(find.text('300 s'), findsOneWidget);
+
+    // Tap preset
+    await tester.tap(find.text('15 s'));
+    await tester.pump();
+    expect(prop.fetch(), 15);
+    expect(committed, [15]);
+
+    // Tap value text to open exact integer input sheet
+    await tester.tap(find.text('15 s').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Reject out-of-range, negative, blank, and non-integer values
+    for (final bad in const ['0', '-5', '   ', '121', '12.5']) {
+      await tester.enterText(find.byType(TextField), bad);
+      await tester.tap(find.text(libL10n.ok));
+      await tester.pump();
+      expect(prop.fetch(), 15);
+    }
+
+    // Valid custom integer saves via keyboard submit and closes sheet
+    await tester.enterText(find.byType(TextField), '25');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(prop.fetch(), 25);
+    expect(committed, [15, 25]);
   });
 }

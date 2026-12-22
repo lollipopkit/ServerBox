@@ -7535,4 +7535,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get checkingUpdate => 'Проверка…';
+
+  @override
+  String get connectionTimeout => 'Тайм-аут подключения';
 }

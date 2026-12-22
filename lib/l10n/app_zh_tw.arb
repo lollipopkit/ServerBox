@@ -2096,5 +2096,6 @@
   "termCtrlACTip": "選取文字時 Ctrl+C 複製（無選取則傳送 ^C），Ctrl+A 全選。",
   "autoCheckUpdate": "自動檢查更新",
   "checkNow": "檢查",
-  "checkingUpdate": "檢查中…"
+  "checkingUpdate": "檢查中…",
+  "connectionTimeout": "連線逾時"
 }

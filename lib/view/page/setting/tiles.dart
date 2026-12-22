@@ -483,6 +483,52 @@ final class _IntSliderDragNotifier extends Notifier<int?> {
   void setDragging(int? value) => state = value;
 }
 
+Future<void> _showExactNumberSheet<T extends num>(
+  BuildContext context, {
+  required String title,
+  required IconData icon,
+  required T current,
+  required ({num min, num max}) range,
+  required bool decimal,
+  required T? Function(String raw) parse,
+  required ValueChanged<T> onCommit,
+}) async {
+  final ctrl = TextEditingController(text: current.toString());
+  var closed = false;
+  void onSave() {
+    if (closed) return;
+    final trimmed = ctrl.text.trim();
+    final parsed = parse(trimmed);
+    if (parsed == null || !SettingRange.contains(range, parsed)) {
+      Toast.error('${libL10n.invalid}: $trimmed');
+      return;
+    }
+    closed = true;
+    onCommit(parsed);
+    context.popSheet();
+  }
+
+  await context.showSheet<void>(
+    title: title,
+    child: DisposeWith(
+      notifiers: [ctrl],
+      child: Input(
+        controller: ctrl,
+        autoFocus: true,
+        type: TextInputType.numberWithOptions(
+          decimal: decimal,
+          signed: range.min < 0,
+        ),
+        hint: '${range.min} – ${range.max}',
+        icon: icon,
+        suggestion: false,
+        onSubmitted: (_) => onSave(),
+      ),
+    ),
+    actions: Btn.ok(onTap: onSave).toList,
+  );
+}
+
 /// Inline slider setting with live formatted value, optional quick presets,
 /// and tap-to-type exact value fallback.
 final class SettingsSliderTile extends ConsumerWidget {
@@ -527,37 +573,17 @@ final class SettingsSliderTile extends ConsumerWidget {
     onCommitted?.call(value);
   }
 
-  Future<void> _openExactDialog(BuildContext context, double current) async {
-    final range = exactRange ?? (min: min, max: max);
-    final ctrl = TextEditingController(text: current.toString());
-    void onSave() {
-      if (!context.mounted) return;
-      final parsed = double.tryParse(ctrl.text.trim());
-      if (parsed == null || !SettingRange.contains(range, parsed)) {
-        Toast.error('${libL10n.invalid}: ${ctrl.text.trim()}');
-        return;
-      }
-      _commit(parsed);
-      context.popSheet();
-    }
-
-    await context.showSheet<void>(
-      title: label,
-      child: DisposeWith(
-        notifiers: [ctrl],
-        child: Input(
-          controller: ctrl,
-          autoFocus: true,
-          type: const TextInputType.numberWithOptions(decimal: true),
-          hint: '${range.min} – ${range.max}',
-          icon: icon,
-          suggestion: false,
-          onSubmitted: (_) => onSave(),
-        ),
-      ),
-      actions: Btn.ok(onTap: onSave).toList,
-    );
-  }
+  Future<void> _openExactDialog(BuildContext context, double current) =>
+      _showExactNumberSheet<double>(
+        context,
+        title: label,
+        icon: icon,
+        current: current,
+        range: exactRange ?? (min: min, max: max),
+        decimal: true,
+        parse: double.tryParse,
+        onCommit: _commit,
+      );
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -609,7 +635,7 @@ final class SettingsSliderTile extends ConsumerWidget {
 }
 
 /// Inline discrete integer slider with live formatted value, quick presets,
-/// and tap-to-pick sheet fallback (e.g. update interval, max retries).
+/// and tap-to-pick sheet (or exact integer input when [exactRange] is set).
 final class SettingsIntSliderTile extends ConsumerWidget {
   const SettingsIntSliderTile({
     super.key,
@@ -620,6 +646,7 @@ final class SettingsIntSliderTile extends ConsumerWidget {
     required this.format,
     this.tip,
     this.presets = const [],
+    this.exactRange,
     this.onCommitted,
   }) : assert(values.length >= 2);
 
@@ -630,6 +657,7 @@ final class SettingsIntSliderTile extends ConsumerWidget {
   final List<int> values;
   final String Function(int value) format;
   final List<int> presets;
+  final ({int min, int max})? exactRange;
   final ValueChanged<int>? onCommitted;
 
   int _indexFor(int value) {
@@ -657,7 +685,23 @@ final class SettingsIntSliderTile extends ConsumerWidget {
     onCommitted?.call(value);
   }
 
+  Future<void> _openExactDialog(BuildContext context, int current) =>
+      _showExactNumberSheet<int>(
+        context,
+        title: label,
+        icon: icon,
+        current: current,
+        range: exactRange!,
+        decimal: false,
+        parse: int.tryParse,
+        onCommit: _commit,
+      );
+
   Future<void> _openPicker(BuildContext context, int current) async {
+    if (exactRange != null) {
+      await _openExactDialog(context, current);
+      return;
+    }
     final selected = await context.showPickSingleSheet(
       title: label,
       items: values,

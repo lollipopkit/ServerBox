@@ -7574,4 +7574,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get checkingUpdate => 'Controllo…';
+
+  @override
+  String get connectionTimeout => 'Timeout di connessione';
 }

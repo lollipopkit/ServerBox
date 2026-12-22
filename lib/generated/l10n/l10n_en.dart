@@ -7498,4 +7498,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get checkingUpdate => 'Checking…';
+
+  @override
+  String get connectionTimeout => 'Connection timeout';
 }

@@ -7556,4 +7556,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get checkingUpdate => 'Controleren…';
+
+  @override
+  String get connectionTimeout => 'Verbindingstime-out';
 }

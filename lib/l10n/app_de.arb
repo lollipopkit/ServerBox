@@ -2096,5 +2096,6 @@
   "termCtrlACTip": "Strg+C kopiert bei Auswahl (sendet sonst ^C); Strg+A wählt alles aus.",
   "autoCheckUpdate": "Automatisch nach Updates suchen",
   "checkNow": "Prüfen",
-  "checkingUpdate": "Wird geprüft…"
+  "checkingUpdate": "Wird geprüft…",
+  "connectionTimeout": "Verbindungszeitüberschreitung"
 }

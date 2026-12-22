@@ -7076,6 +7076,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get checkingUpdate => '检查中…';
+
+  @override
+  String get connectionTimeout => '连接超时';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14155,4 +14158,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get checkingUpdate => '檢查中…';
+
+  @override
+  String get connectionTimeout => '連線逾時';
 }

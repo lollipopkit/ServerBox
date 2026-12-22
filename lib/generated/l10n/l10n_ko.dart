@@ -7184,4 +7184,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get checkingUpdate => '확인 중…';
+
+  @override
+  String get connectionTimeout => '연결 시간 초과';
 }

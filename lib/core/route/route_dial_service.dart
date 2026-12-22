@@ -360,7 +360,7 @@ abstract final class RouteDialService {
     String? preferNodeId,
     DialMode? mode,
     DialCancel? cancel,
-    Duration timeout = const Duration(seconds: 5),
+    Duration? timeout,
     void Function(GenSSHClientStatus)? onStatus,
     Map<String, String>? privateKeysByKeyId,
     Map<String, TailscaleAccount>? tailscaleAccountsById,
@@ -667,7 +667,7 @@ abstract final class RouteDialService {
     Set<String>? allowedNodeIds,
     DialMode? mode,
     DialCancel? cancel,
-    Duration timeout = const Duration(seconds: 15),
+    Duration? timeout,
     Map<String, TailscaleAccount>? tailscaleAccountsById,
     String? tailscaleStateRoot,
     HopPool<SSHClient>? sshHopPool,
@@ -676,6 +676,10 @@ abstract final class RouteDialService {
     RouteDialer dialer = defaultDialer,
     NonInteractiveSsh? unattended,
   }) async {
+    final effectiveTimeout = resolveTimeout(
+      timeout,
+      const Duration(seconds: 15),
+    );
     final Set<String>? effectiveAllowed = onlyNodeId != null
         ? (allowedNodeIds == null
             ? {onlyNodeId}
@@ -813,7 +817,7 @@ abstract final class RouteDialService {
           serverNamesById: serverNames,
           hookServersById: hookServers,
           tailscaleStateRoot: tailscaleStateRoot,
-          timeout: timeout,
+          timeout: effectiveTimeout,
           unattended: unattended,
           allowBrowserAuth: false,
           cloudflareTokens: dialSnapshot.cloudflareTokens,
@@ -853,7 +857,7 @@ abstract final class RouteDialService {
         try {
           await _readMonitorCapabilities(
             conn,
-            timeout: timeout,
+            timeout: effectiveTimeout,
             cancel: flightCancel,
           );
         } finally {
@@ -880,7 +884,7 @@ abstract final class RouteDialService {
     String? preferNodeId,
     DialMode? mode,
     DialCancel? cancel,
-    Duration timeout = const Duration(seconds: 15),
+    Duration? timeout,
   }) async => (await probeMonitorCapabilitiesWithNode(
     spi,
     preferNodeId: preferNodeId,
@@ -899,7 +903,7 @@ abstract final class RouteDialService {
     String? onlyNodeId,
     DialMode? mode,
     DialCancel? cancel,
-    Duration timeout = const Duration(seconds: 15),
+    Duration? timeout,
   }) async {
     final lease = await acquireMonitor(
       spi,
@@ -982,9 +986,13 @@ abstract final class RouteDialService {
   static Future<bool> promoteMonitorAhead(
     Spi spi,
     RouteMonitorLease lease, {
-    Duration timeout = const Duration(seconds: 15),
+    Duration? timeout,
     DateTime? now,
   }) async {
+    final effectiveTimeout = resolveTimeout(
+      timeout,
+      const Duration(seconds: 15),
+    );
     final currentTime = now ?? DateTime.now();
     final (:effectiveSpi, :planner, :serverNames, :hookServers) =
         _prepareFromSpi(spi);
@@ -1074,7 +1082,7 @@ abstract final class RouteDialService {
           hostCertAuthorities: loadHostCertAuthorities(),
           serverNamesById: serverNames,
           hookServersById: hookServers,
-          timeout: timeout,
+          timeout: effectiveTimeout,
           unattended: NonInteractiveSsh(),
           cloudflareTokens: dialSnapshot.cloudflareTokens,
         ),
@@ -1088,7 +1096,11 @@ abstract final class RouteDialService {
       return false;
     }
     _monitorRefused.remove(conn.route.nodeId);
-    await _readMonitorCapabilities(conn, timeout: timeout, cancel: cancel);
+    await _readMonitorCapabilities(
+      conn,
+      timeout: effectiveTimeout,
+      cancel: cancel,
+    );
     return pool.install(
       key,
       conn,
@@ -1199,8 +1211,12 @@ abstract final class RouteDialService {
     required Map<String, Node> nodesById,
     required Map<String, route.Credential> credentialsById,
     Map<String, TailscaleAccount>? tailscaleAccountsById,
-    Duration timeout = const Duration(seconds: 15),
+    Duration? timeout,
   }) async {
+    final effectiveTimeout = resolveTimeout(
+      timeout,
+      const Duration(seconds: 15),
+    );
     final accounts = <String, TailscaleAccount>{...?tailscaleAccountsById};
     if (getIt.isRegistered<TailscaleAccountStore>()) {
       for (final a in Stores.tailscaleAccount.fetch()) {
@@ -1265,7 +1281,7 @@ abstract final class RouteDialService {
       hostCertAuthorities: loadHostCertAuthorities(),
       serverNamesById: serverNames,
       hookServersById: hookServers,
-      timeout: timeout,
+      timeout: effectiveTimeout,
       allowBrowserAuth: false,
       sshHopPool: sharedSshHopPool,
       monitorHopPool: sharedMonitorHopPool,
@@ -1279,7 +1295,7 @@ abstract final class RouteDialService {
     try {
       return await LoopbackSocketBridge.bridge(
         transport,
-        timeout: timeout,
+        timeout: effectiveTimeout,
         cancel: cancel,
       );
     } catch (_) {
@@ -1301,6 +1317,23 @@ abstract final class RouteDialService {
     return DialMode.sequential;
   }
 
+  /// Resolves the effective connection timeout for [overrideTimeout], falling
+  /// back to the global `SettingStore.timeout` setting (when positive) and then
+  /// [fallback].
+  static Duration resolveTimeout([
+    Duration? overrideTimeout,
+    Duration fallback = const Duration(seconds: 5),
+  ]) {
+    if (overrideTimeout != null) return overrideTimeout;
+    if (getIt.isRegistered<SettingStore>()) {
+      try {
+        final seconds = Stores.setting.timeout.fetch();
+        if (seconds > 0) return Duration(seconds: seconds);
+      } catch (_) {}
+    }
+    return fallback;
+  }
+
   /// Dials [spi] through [RoutePlanner] + [RouteDialer] using the live stores
   /// (plus any caller-supplied proxy, Tailscale account, or hook-server
   /// overlays).
@@ -1310,7 +1343,7 @@ abstract final class RouteDialService {
     Spi spi, {
     Set<NodeKind>? allowed,
     String? preferNodeId,
-    Duration timeout = const Duration(seconds: 5),
+    Duration? timeout,
     void Function(GenSSHClientStatus)? onStatus,
     Map<String, String>? privateKeysByKeyId,
     Map<String, TailscaleAccount>? tailscaleAccountsById,
@@ -1355,7 +1388,7 @@ abstract final class RouteDialService {
       serverNamesById: serverNames,
       hookServersById: hookServers,
       tailscaleStateRoot: tailscaleStateRoot,
-      timeout: timeout,
+      timeout: resolveTimeout(timeout),
       onStatus: onStatus,
       onKeyboardInteractive: onKeyboardInteractive,
       onHostKeyAccepted: onHostKeyAccepted,
@@ -1378,7 +1411,7 @@ abstract final class RouteDialService {
     String? preferNodeId,
     DialMode? mode,
     DialCancel? cancel,
-    Duration timeout = const Duration(seconds: 5),
+    Duration? timeout,
     void Function(GenSSHClientStatus)? onStatus,
     Map<String, String>? privateKeysByKeyId,
     Map<String, TailscaleAccount>? tailscaleAccountsById,
@@ -1456,7 +1489,7 @@ abstract final class RouteDialService {
   static Future<SSHClient> buildSshClient(
     Spi spi, {
     String? preferNodeId,
-    Duration timeout = const Duration(seconds: 5),
+    Duration? timeout,
     Map<String, String>? privateKeysByKeyId,
     Map<String, String>? knownHostFingerprints,
     List<HostCertAuthority>? hostCertAuthorities,
@@ -1558,7 +1591,7 @@ abstract final class RouteDialService {
     String? preferNodeId,
     DialMode? mode,
     DialCancel? cancel,
-    Duration timeout = const Duration(seconds: 5),
+    Duration? timeout,
     void Function(GenSSHClientStatus)? onStatus,
     Map<String, String>? privateKeysByKeyId,
     String? tailscaleStateRoot,
@@ -1630,7 +1663,7 @@ abstract final class RouteDialService {
       hostCertAuthorities: hostCertAuthorities,
       serverNamesById: {...graph.serverNames, graph.serverId: graph.serverName},
       tailscaleStateRoot: tailscaleStateRoot,
-      timeout: timeout,
+      timeout: resolveTimeout(timeout),
       onStatus: onStatus,
       onKeyboardInteractive: onKeyboardInteractive,
       onHostKeyAccepted: onHostKeyAccepted,

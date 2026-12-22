@@ -2096,5 +2096,6 @@
   "termCtrlACTip": "Ctrl+C menyalin saat teks dipilih (jika tidak, mengirim ^C); Ctrl+A memilih semua.",
   "autoCheckUpdate": "Periksa pembaruan otomatis",
   "checkNow": "Periksa",
-  "checkingUpdate": "Memeriksa…"
+  "checkingUpdate": "Memeriksa…",
+  "connectionTimeout": "Batas waktu koneksi"
 }

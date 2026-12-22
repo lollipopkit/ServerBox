@@ -2096,5 +2096,6 @@
   "termCtrlACTip": "選択中は Ctrl+C でコピー（未選択時は ^C を送信）、Ctrl+A で全選択します。",
   "autoCheckUpdate": "自動アップデート確認",
   "checkNow": "確認",
-  "checkingUpdate": "確認中…"
+  "checkingUpdate": "確認中…",
+  "connectionTimeout": "接続タイムアウト"
 }

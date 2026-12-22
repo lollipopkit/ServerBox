@@ -7513,4 +7513,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get checkingUpdate => 'در حال بررسی…';
+
+  @override
+  String get connectionTimeout => 'زمان انتظار اتصال';
 }

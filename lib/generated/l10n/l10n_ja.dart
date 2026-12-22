@@ -7182,4 +7182,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get checkingUpdate => '確認中…';
+
+  @override
+  String get connectionTimeout => '接続タイムアウト';
 }

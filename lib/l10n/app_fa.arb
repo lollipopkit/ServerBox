@@ -2107,5 +2107,6 @@
   "termCtrlACTip": "در صورت انتخاب متن، Ctrl+C کپی می‌کند (در غیر این صورت ^C می‌فرستد)؛ Ctrl+A همه را انتخاب می‌کند.",
   "autoCheckUpdate": "بررسی خودکار به‌روزرسانی‌ها",
   "checkNow": "بررسی",
-  "checkingUpdate": "در حال بررسی…"
+  "checkingUpdate": "در حال بررسی…",
+  "connectionTimeout": "زمان انتظار اتصال"
 }
