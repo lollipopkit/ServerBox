@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:dartssh2/dartssh2.dart'
+    show SSHChannelOpenError, SSHChannelRequestError, SSHStateError;
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +14,13 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/snippet/batch_run.dart';
 import 'package:server_box/view/page/snippet/list.dart';
+import 'package:xterm_plus/core.dart'
+    show
+        ProgramStatusRecords,
+        ShellMark,
+        ShellMarkKind,
+        TerminalProgress,
+        TerminalProgressState;
 
 import '../helpers/route_fixture.dart';
 import '../helpers/rust_lib_helper.dart';
@@ -343,5 +353,197 @@ void main() {
     expect(errs.containsKey('srv-1'), isFalse);
     expect(errs['srv-2']?.stepIndex, 1);
     expect(errs['srv-2']?.message, isNotEmpty);
+  });
+
+  test('observeOsc133PtyStep waits for async OSC 133 start and exit marks', () async {
+    final status = ProgramStatusRecords();
+    final shellDone = Completer<void>();
+    final cancelled = Completer<void>();
+
+    // Simulate a remote shell that emits 133;C and 133;D asynchronously after
+    // runInTerm returns.
+    final stepFuture = observeOsc133PtyStep(
+      shellStatus: status,
+      sendInput: () async {
+        Timer(const Duration(milliseconds: 20), () {
+          status.apply(const ShellMark(ShellMarkKind.commandExecuted));
+        });
+        Timer(const Duration(milliseconds: 50), () {
+          status.apply(
+            const ShellMark(ShellMarkKind.commandFinished, exitCode: 0),
+          );
+        });
+      },
+      shellDone: shellDone.future,
+      cancelled: cancelled.future,
+      isAlive: () => true,
+      policy: const Osc133StepWaitPolicy(
+        probeStartGrace: Duration(milliseconds: 200),
+        knownStartGrace: Duration(milliseconds: 300),
+      ),
+    );
+
+    final res = await stepFuture;
+    expect(res.outcome, BatchStepOutcome.ok);
+    expect(res.exitCode, 0);
+
+    // Non-zero exit code on a subsequent step (with known shell integration).
+    final failFuture = observeOsc133PtyStep(
+      shellStatus: status,
+      sendInput: () async {
+        Timer(const Duration(milliseconds: 20), () {
+          status.apply(const ShellMark(ShellMarkKind.commandExecuted));
+        });
+        Timer(const Duration(milliseconds: 50), () {
+          status.apply(
+            const ShellMark(ShellMarkKind.commandFinished, exitCode: 42),
+          );
+        });
+      },
+      shellDone: shellDone.future,
+      cancelled: cancelled.future,
+      isAlive: () => true,
+      policy: const Osc133StepWaitPolicy(
+        probeStartGrace: Duration(milliseconds: 200),
+        knownStartGrace: Duration(milliseconds: 300),
+      ),
+    );
+
+    final failRes = await failFuture;
+    expect(failRes.outcome, BatchStepOutcome.failed);
+    expect(failRes.exitCode, 42);
+  });
+
+  test('observeOsc133PtyStep returns sentUnconfirmed without OSC 133 marks', () async {
+    final status = ProgramStatusRecords();
+    final shellDone = Completer<void>();
+    final cancelled = Completer<void>();
+
+    final res = await observeOsc133PtyStep(
+      shellStatus: status,
+      sendInput: () async {},
+      shellDone: shellDone.future,
+      cancelled: cancelled.future,
+      isAlive: () => true,
+      policy: const Osc133StepWaitPolicy(
+        probeStartGrace: Duration(milliseconds: 30),
+        knownStartGrace: Duration(milliseconds: 60),
+      ),
+    );
+    expect(res.outcome, BatchStepOutcome.sentUnconfirmed);
+    expect(res.exitCode, isNull);
+  });
+
+  test('observeOsc133PtyStep tracks final command after macro sleep and ignores stray 133;D', () async {
+    final status = ProgramStatusRecords();
+    final shellDone = Completer<void>();
+    final cancelled = Completer<void>();
+
+    // Simulate a macro snippet with an earlier sub-command finishing during
+    // sleep and a final sub-command failing after sendInput returns.
+    final macroRes = await observeOsc133PtyStep(
+      shellStatus: status,
+      sendInput: () async {
+        // Stray initial-prompt 133;D before any 133;C must be ignored.
+        status.apply(const ShellMark(ShellMarkKind.commandFinished));
+        status.apply(const ShellMark(ShellMarkKind.commandExecuted));
+        status.apply(
+          const ShellMark(ShellMarkKind.commandFinished, exitCode: 0),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        Timer(const Duration(milliseconds: 20), () {
+          status.apply(const ShellMark(ShellMarkKind.commandExecuted));
+        });
+        Timer(const Duration(milliseconds: 45), () {
+          status.apply(
+            const ShellMark(ShellMarkKind.commandFinished, exitCode: 7),
+          );
+        });
+      },
+      shellDone: shellDone.future,
+      cancelled: cancelled.future,
+      isAlive: () => true,
+      policy: const Osc133StepWaitPolicy(
+        probeStartGrace: Duration(milliseconds: 200),
+        knownStartGrace: Duration(milliseconds: 300),
+      ),
+    );
+    expect(macroRes.outcome, BatchStepOutcome.failed);
+    expect(macroRes.exitCode, 7);
+
+    // 133;D without an exit code maps to sentUnconfirmed rather than failed.
+    final noCodeRes = await observeOsc133PtyStep(
+      shellStatus: status,
+      sendInput: () async {
+        Timer(const Duration(milliseconds: 10), () {
+          status.apply(const ShellMark(ShellMarkKind.commandExecuted));
+        });
+        Timer(const Duration(milliseconds: 25), () {
+          status.apply(const ShellMark(ShellMarkKind.commandFinished));
+        });
+      },
+      shellDone: shellDone.future,
+      cancelled: cancelled.future,
+      isAlive: () => true,
+      policy: const Osc133StepWaitPolicy(
+        probeStartGrace: Duration(milliseconds: 200),
+        knownStartGrace: Duration(milliseconds: 300),
+      ),
+    );
+    expect(noCodeRes.outcome, BatchStepOutcome.sentUnconfirmed);
+    expect(noCodeRes.exitCode, isNull);
+
+    // Non-OSC-133 notifications (e.g. OSC 9;4 progress) while a prior command
+    // is still running must not misattribute the prior command's 133;D.
+    final busyStatus = ProgramStatusRecords()
+      ..apply(const ShellMark(ShellMarkKind.commandExecuted));
+    final busyRes = await observeOsc133PtyStep(
+      shellStatus: busyStatus,
+      sendInput: () async {
+        Timer(const Duration(milliseconds: 10), () {
+          busyStatus.apply(
+            const TerminalProgress(TerminalProgressState.normal, 50),
+          );
+        });
+        Timer(const Duration(milliseconds: 20), () {
+          busyStatus.apply(
+            const ShellMark(ShellMarkKind.commandFinished, exitCode: 0),
+          );
+        });
+      },
+      shellDone: shellDone.future,
+      cancelled: cancelled.future,
+      isAlive: () => true,
+      policy: const Osc133StepWaitPolicy(
+        probeStartGrace: Duration(milliseconds: 50),
+        knownStartGrace: Duration(milliseconds: 60),
+      ),
+    );
+    expect(busyRes.outcome, BatchStepOutcome.sentUnconfirmed);
+    expect(busyRes.exitCode, isNull);
+
+    // Shell exit aborts even if caller's isAlive has not updated yet.
+    final doneAbort = Completer<void>();
+    Timer(const Duration(milliseconds: 15), doneAbort.complete);
+    final abortedRes = await observeOsc133PtyStep(
+      shellStatus: status,
+      sendInput: () async {},
+      shellDone: doneAbort.future,
+      cancelled: cancelled.future,
+      isAlive: () => true,
+      policy: const Osc133StepWaitPolicy(
+        probeStartGrace: Duration(milliseconds: 200),
+        knownStartGrace: Duration(milliseconds: 300),
+      ),
+    );
+    expect(abortedRes.outcome, BatchStepOutcome.failed);
+    expect(abortedRes.exitCode, isNull);
+  });
+
+  test('isPreLaunchExecRefusal only retries explicit SSH channel refusals', () {
+    expect(isPreLaunchExecRefusal(SSHChannelOpenError(1, 'max sessions')), isTrue);
+    expect(isPreLaunchExecRefusal(SSHChannelRequestError('refused')), isTrue);
+    expect(isPreLaunchExecRefusal(SSHStateError('closed')), isFalse);
+    expect(isPreLaunchExecRefusal(TimeoutException('timed out')), isFalse);
   });
 }

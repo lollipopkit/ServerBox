@@ -148,6 +148,7 @@ class _WorkspaceTabState extends ConsumerState<WorkspaceTabPage>
       for (final ws in next.all) ...ws.panes.keys,
     };
     _paneRects.removeWhere((id, _) => !panes.contains(id));
+    _mirror.pruneWorkspaces(next.all);
     _mirror.update(next.current);
 
     final cur = next.current;
@@ -379,8 +380,8 @@ class _WorkspaceTabState extends ConsumerState<WorkspaceTabPage>
   /// workspace so synchronized input actually reaches all of them.
   void _wakeAllTerminals() {
     if (!mounted) return;
-    _mirror.unpinAll();
     final ws = _state.current;
+    _mirror.unpinAll(ws.id);
     var builtAny = false;
     final failedStates = <SSHPageState>[];
     for (final tab in ws.tabs) {

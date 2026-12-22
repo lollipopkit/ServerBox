@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dartssh2/dartssh2.dart'
+    show SSHChannelOpenError, SSHChannelRequestError;
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -27,7 +29,168 @@ import 'package:server_box/view/page/ssh/widget/mosh_status_banner.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
 import 'package:server_box/view/widget/server_picker.dart';
 import 'package:server_box/view/widget/terminal_look_scope.dart';
+import 'package:xterm_plus/core.dart' show ProgramStatusRecords;
 import 'package:xterm_plus/ui.dart' hide TerminalThemes;
+
+/// Whether [error] from `SSHClient.execute` proves the remote side refused to
+/// open or launch the exec channel before running the command.
+@visibleForTesting
+bool isPreLaunchExecRefusal(Object error) =>
+    error is SSHChannelOpenError || error is SSHChannelRequestError;
+
+/// Bounded wait for a remote shell to emit an OSC 133 start/finish mark after
+/// input is written to a PTY.
+///
+/// Shells that already emitted an OSC 133 mark earlier in the session get a
+/// slightly wider window to tolerate higher RTT; shells with no prior mark
+/// fall back to `sentUnconfirmed` promptly.
+final class Osc133StepWaitPolicy {
+  const Osc133StepWaitPolicy({
+    this.probeStartGrace = const Duration(milliseconds: 1200),
+    this.knownStartGrace = const Duration(milliseconds: 2500),
+  });
+
+  final Duration probeStartGrace;
+  final Duration knownStartGrace;
+
+  Duration startGrace({required bool hasShellIntegration}) =>
+      hasShellIntegration ? knownStartGrace : probeStartGrace;
+}
+
+/// Observes OSC 133 shell-integration marks on [shellStatus] around an
+/// interactive PTY step [sendInput].
+@visibleForTesting
+Future<({BatchStepOutcome outcome, int? exitCode})> observeOsc133PtyStep({
+  required ProgramStatusRecords shellStatus,
+  required Future<void> Function() sendInput,
+  required Future<void> shellDone,
+  required Future<void> cancelled,
+  required bool Function() isAlive,
+  Osc133StepWaitPolicy policy = const Osc133StepWaitPolicy(),
+}) async {
+  var lastCommand = shellStatus.command;
+  var hasShellIntegration = lastCommand != null;
+  var inputDone = false;
+  var commandRunning = false;
+  var sawFinishedBeforeInputDone = false;
+  var sawFinishedAfterInputDone = false;
+  int? lastExitCode;
+
+  var aborted = false;
+  final abortCompleter = Completer<void>();
+  void markAborted() {
+    aborted = true;
+    if (!abortCompleter.isCompleted) abortCompleter.complete();
+  }
+
+  unawaited(
+    shellDone.then((_) => markAborted(), onError: (_, _) => markAborted()),
+  );
+  unawaited(
+    cancelled.then((_) => markAborted(), onError: (_, _) => markAborted()),
+  );
+
+  Completer<void>? startWaiter;
+  Completer<void>? finishWaiter;
+
+  void onShellStatus() {
+    final cmd = shellStatus.command;
+    if (identical(cmd, lastCommand)) return;
+    lastCommand = cmd;
+    if (cmd == null) return;
+    hasShellIntegration = true;
+    if (cmd.running) {
+      commandRunning = true;
+      sawFinishedAfterInputDone = false;
+      if (startWaiter != null && !startWaiter.isCompleted) {
+        startWaiter.complete();
+      }
+    } else if (commandRunning) {
+      // Only accept 133;D after observing a 133;C start mark for this step so
+      // stray initial-prompt or prior-step finish marks are never misattributed.
+      commandRunning = false;
+      lastExitCode = cmd.exitCode;
+      if (inputDone) {
+        sawFinishedAfterInputDone = true;
+        if (finishWaiter != null && !finishWaiter.isCompleted) {
+          finishWaiter.complete();
+        }
+      } else {
+        sawFinishedBeforeInputDone = true;
+      }
+    }
+  }
+
+  bool stillAlive() => !aborted && isAlive();
+
+  shellStatus.addListener(onShellStatus);
+  try {
+    await Future.any([sendInput(), abortCompleter.future]);
+    inputDone = true;
+    if (!stillAlive()) {
+      return (outcome: BatchStepOutcome.failed, exitCode: null);
+    }
+
+    // Remote shells emit OSC 133;C only after receiving the final Enter over
+    // the network. Wait up to the policy bound before assuming no new command
+    // started (this also catches the final sub-command after `${sleep}` macros).
+    if (!commandRunning && !sawFinishedAfterInputDone) {
+      final waiter = startWaiter = Completer<void>();
+      final graceTimedOut = Completer<void>();
+      final startTimer = Timer(
+        policy.startGrace(hasShellIntegration: hasShellIntegration),
+        () {
+          if (!graceTimedOut.isCompleted) graceTimedOut.complete();
+        },
+      );
+      try {
+        await Future.any([
+          waiter.future,
+          abortCompleter.future,
+          graceTimedOut.future,
+        ]);
+      } finally {
+        startTimer.cancel();
+        startWaiter = null;
+      }
+      if (!stillAlive()) {
+        return (outcome: BatchStepOutcome.failed, exitCode: null);
+      }
+    }
+
+    // Once OSC 133 reported the command as running, wait until it finishes
+    // (or the shell exits / the run is cancelled).
+    if (commandRunning) {
+      final waiter = finishWaiter = Completer<void>();
+      try {
+        await Future.any([waiter.future, abortCompleter.future]);
+      } finally {
+        finishWaiter = null;
+      }
+      if (!stillAlive()) {
+        return (outcome: BatchStepOutcome.failed, exitCode: null);
+      }
+    }
+
+    if (sawFinishedAfterInputDone || sawFinishedBeforeInputDone) {
+      final code = lastExitCode;
+      if (code == null) {
+        return (outcome: BatchStepOutcome.sentUnconfirmed, exitCode: null);
+      }
+      return (
+        outcome: code == 0 ? BatchStepOutcome.ok : BatchStepOutcome.failed,
+        exitCode: code,
+      );
+    }
+    return (outcome: BatchStepOutcome.sentUnconfirmed, exitCode: null);
+  } finally {
+    shellStatus.removeListener(onShellStatus);
+  }
+}
+
+/// Outcome of executing a single snippet step on one host.
+@visibleForTesting
+enum BatchStepOutcome { ok, sentUnconfirmed, failed }
 
 /// Strips ANSI CSI/OSC escape sequences and C0 control bytes (keeping CR/LF/TAB)
 /// for clean single-line status previews.
@@ -331,8 +494,6 @@ final class SnippetBatchRunPageArgs {
 enum _BatchHostStatus { queued, running, done, failed }
 
 enum _BatchStepStatus { queued, running, ok, sent, failed, skipped }
-
-enum _StepOutcome { ok, sentUnconfirmed, failed }
 
 enum _BatchFilter { all, running, done, failed }
 
@@ -677,15 +838,21 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
 
     /// Runs a pre-execution channel setup ([action], e.g. `openShell` or SSH
     /// `execute` channel open). Retries once on a fresh dedicated connection
-    /// only when an adopted shared backend refused the channel before launch.
+    /// only when an adopted shared backend fails with a retryable error
+    /// ([canRetryError] restricts `execute` to explicit pre-launch refusals so
+    /// a post-send disconnect never dispatches a non-idempotent command twice).
     Future<T> openChannelRecoveringAdopted<T>(
-      Future<T> Function() action,
-    ) async {
+      Future<T> Function() action, {
+      bool Function(Object error)? canRetryError,
+    }) async {
       await ensureReachableBackend();
       try {
         return await action();
       } catch (e) {
-        if (!isActive() || !usedAdoptedBackend || isTransportFailoverBlocked(e)) {
+        if (!isActive() ||
+            !usedAdoptedBackend ||
+            isTransportFailoverBlocked(e) ||
+            (canRetryError != null && !canRetryError(e))) {
           rethrow;
         }
         var backendAlive = false;
@@ -742,7 +909,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
           session.writeLn('\r\n# [${i + 1}/${widget.args.snippets.length}] ${snippet.name}');
         }
 
-        final ({_StepOutcome outcome, int? exitCode}) stepResult;
+        final ({BatchStepOutcome outcome, int? exitCode}) stepResult;
         if (!snippet.hasControlMacros &&
             (session.canExec || session.backend is MonitorShellBackend)) {
           stepResult = await _runNonInteractiveStep(
@@ -775,15 +942,17 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
         if (!isActive()) return;
 
         switch (stepResult.outcome) {
-          case _StepOutcome.ok:
+          case BatchStepOutcome.ok:
             run.stepStates[i] = _BatchStepStatus.ok;
-          case _StepOutcome.sentUnconfirmed:
+          case BatchStepOutcome.sentUnconfirmed:
             run.stepStates[i] = _BatchStepStatus.sent;
             // Without an observable completion/exit signal, avoid typing
             // subsequent snippets into an interactive command still running
-            // when stop-on-error is enabled.
+            // when stop-on-error is enabled. Mark the host failed so skipped
+            // steps are not reported as a full success and remain retryable.
             if (widget.args.stopOnError &&
                 i + 1 < widget.args.snippets.length) {
+              anyStepFailed = true;
               for (var k = i + 1; k < run.stepStates.length; k++) {
                 run.stepStates[k] = _BatchStepStatus.skipped;
               }
@@ -792,7 +961,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
               i = widget.args.snippets.length;
               break;
             }
-          case _StepOutcome.failed:
+          case BatchStepOutcome.failed:
             anyStepFailed = true;
             run.stepStates[i] = _BatchStepStatus.failed;
             if (stepResult.exitCode != null) {
@@ -881,12 +1050,15 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
 
   /// Runs a non-interactive snippet using the active transport's native
   /// execution API without retrying after a command has been dispatched.
-  Future<({_StepOutcome outcome, int? exitCode})> _runNonInteractiveStep({
+  Future<({BatchStepOutcome outcome, int? exitCode})> _runNonInteractiveStep({
     required _HostBatchRun run,
     required TerminalSession session,
     required Snippet snippet,
     required String? secretPwd,
-    required Future<T> Function<T>(Future<T> Function())
+    required Future<T> Function<T>(
+      Future<T> Function(), {
+      bool Function(Object error)? canRetryError,
+    })
     openChannelRecoveringAdopted,
     required Future<void> Function({bool checkAdoptedHealth})
     ensureReachableBackend,
@@ -903,7 +1075,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     try {
       await ensureReachableBackend();
       if (!isActive() || cancelled.isCompleted) {
-        return (outcome: _StepOutcome.failed, exitCode: null);
+        return (outcome: BatchStepOutcome.failed, exitCode: null);
       }
 
       if (session.backend case final MonitorShellBackend monitor) {
@@ -914,7 +1086,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
           cancelled.future.then((_) => null),
         ]);
         if (outcome == null || !isActive()) {
-          return (outcome: _StepOutcome.failed, exitCode: null);
+          return (outcome: BatchStepOutcome.failed, exitCode: null);
         }
         if (outcome.output.isNotEmpty) {
           _writeNormalizedToTerminal(session, '${outcome.output}\n');
@@ -922,17 +1094,18 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
         }
         final code = outcome.exitCode;
         return (
-          outcome: code == 0 ? _StepOutcome.ok : _StepOutcome.failed,
+          outcome: code == 0 ? BatchStepOutcome.ok : BatchStepOutcome.failed,
           exitCode: code,
         );
       }
 
       final execShell = await openChannelRecoveringAdopted(
         () => session.execute(expanded),
+        canRetryError: isPreLaunchExecRefusal,
       );
       if (execShell == null || !isActive() || cancelled.isCompleted) {
         execShell?.close();
-        return (outcome: _StepOutcome.failed, exitCode: null);
+        return (outcome: BatchStepOutcome.failed, exitCode: null);
       }
 
       activeExecShell = execShell;
@@ -983,7 +1156,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
       try {
         await Future.any([execShell.done, cancelled.future]);
         if (!isActive() || cancelled.isCompleted) {
-          return (outcome: _StepOutcome.failed, exitCode: null);
+          return (outcome: BatchStepOutcome.failed, exitCode: null);
         }
         // Let buffered stdout/stderr chunks finish flushing before cancelling.
         if (streamDrains.isNotEmpty) {
@@ -991,17 +1164,17 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
               .timeout(const Duration(milliseconds: 250), onTimeout: () => []);
         }
         if (!isActive()) {
-          return (outcome: _StepOutcome.failed, exitCode: null);
+          return (outcome: BatchStepOutcome.failed, exitCode: null);
         }
         if (execShell is SshShellSession) {
           // Null exitCode means the channel died or was killed by a signal.
           final code = execShell.exitCode;
           return (
-            outcome: code == 0 ? _StepOutcome.ok : _StepOutcome.failed,
+            outcome: code == 0 ? BatchStepOutcome.ok : BatchStepOutcome.failed,
             exitCode: code,
           );
         }
-        return (outcome: _StepOutcome.sentUnconfirmed, exitCode: null);
+        return (outcome: BatchStepOutcome.sentUnconfirmed, exitCode: null);
       } finally {
         for (final sub in subs) {
           unawaited(sub.cancel());
@@ -1048,9 +1221,9 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
   /// through `snippet.runInTerm`.
   ///
   /// Uses OSC 133 shell integration when available to observe completion and
-  /// exit status; otherwise reports [_StepOutcome.sentUnconfirmed] rather than
-  /// fabricating a zero exit code.
-  Future<({_StepOutcome outcome, int? exitCode})> _runInteractivePtyStep({
+  /// exit status; otherwise reports [BatchStepOutcome.sentUnconfirmed] rather
+  /// than fabricating a zero exit code.
+  Future<({BatchStepOutcome outcome, int? exitCode})> _runInteractivePtyStep({
     required _HostBatchRun run,
     required TerminalSession session,
     required ShellSession shell,
@@ -1059,18 +1232,6 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     required bool Function() isActive,
   }) async {
     final cancelled = Completer<void>();
-    final oscExit = Completer<int?>();
-    var sawCommandRunning = false;
-
-    void onShellStatus() {
-      final cmd = session.status.shell.command;
-      if (cmd == null) return;
-      if (cmd.running) {
-        sawCommandRunning = true;
-      } else if (sawCommandRunning && !oscExit.isCompleted) {
-        oscExit.complete(cmd.exitCode);
-      }
-    }
 
     void onOutput(String chunk) {
       if (!isActive()) return;
@@ -1080,41 +1241,25 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     run.cancelActiveStep = () {
       if (!cancelled.isCompleted) cancelled.complete();
     };
-    session.status.shell.addListener(onShellStatus);
     session.addOutputListener(onOutput);
     try {
-      await Future.any([
-        snippet.runInTerm(
+      return await observeOsc133PtyStep(
+        shellStatus: session.status.shell,
+        sendInput: () => snippet.runInTerm(
           session.terminal,
           run.spi,
           autoEnter: true,
           alive: () => isActive() && identical(session.foreground, shell),
         ),
-        shell.done,
-        cancelled.future,
-      ]);
-      if (!isActive() || !identical(session.foreground, shell)) {
-        return (outcome: _StepOutcome.failed, exitCode: null);
-      }
-      // If shell integration already reported a running command, wait for its
-      // OSC 133 finish mark (or shell exit / cancel).
-      if (sawCommandRunning && !oscExit.isCompleted) {
-        await Future.any([oscExit.future, shell.done, cancelled.future]);
-        if (!isActive() || !identical(session.foreground, shell)) {
-          return (outcome: _StepOutcome.failed, exitCode: null);
-        }
-      }
-      if (oscExit.isCompleted) {
-        final code = await oscExit.future;
-        return (
-          outcome: code == 0 ? _StepOutcome.ok : _StepOutcome.failed,
-          exitCode: code,
-        );
-      }
-      return (outcome: _StepOutcome.sentUnconfirmed, exitCode: null);
+        shellDone: shell.done,
+        cancelled: cancelled.future,
+        isAlive: () =>
+            isActive() &&
+            !cancelled.isCompleted &&
+            identical(session.foreground, shell),
+      );
     } finally {
       run.cancelActiveStep = null;
-      session.status.shell.removeListener(onShellStatus);
       session.removeOutputListener(onOutput);
     }
   }
@@ -1236,9 +1381,14 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
       context.pop();
     } catch (e) {
       handoffFailure = '$e';
-      if (mounted) Toast.error('$e');
+      if (mounted &&
+          run.generation == gen &&
+          identical(run.session, session) &&
+          !session.isClosed) {
+        Toast.error('$e');
+      }
     } finally {
-      if (!run.handedOver) {
+      if (!run.handedOver && run.generation == gen) {
         run.handingOver = false;
         if (wasRunning && run.status == _BatchHostStatus.running) {
           _markHostFailed(run, handoffFailure ?? libL10n.fail);

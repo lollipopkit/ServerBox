@@ -369,13 +369,13 @@ extension _Sheets on _WorkspaceTabState {
     if (_state.current.id != ws.id) return;
     switch (action) {
       case _SyncWakeChoice.wakeAll:
-        _mirror.unpinAll();
+        _mirror.unpinAll(ws.id);
         _wakeAllTerminals();
         _ws.setSync(true);
         Toast.show(l10n.workspaceSyncOnToast);
       case _SyncWakeChoice.readyOnly:
-        _mirror.pinConnectedOnly(_state.current);
         _ws.setSync(true);
+        _mirror.pinConnectedOnly(_state.current);
         Toast.show(l10n.workspaceSyncOnToast);
     }
   }

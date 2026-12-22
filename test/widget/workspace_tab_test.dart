@@ -243,4 +243,47 @@ void main() {
     expect(saved().single.sync, isFalse);
     expect(find.text(l10n.connect), findsNWidgets(3));
   });
+
+  test('WsSyncScope preserves per-workspace selections across switches', () {
+    final wsA = _three().copyWith(sync: true);
+    final wsB = Workspace(
+      id: 'ws-b',
+      name: 'Other',
+      root: const WsLeaf('pb1'),
+      panes: const {
+        'pb1': WsPane(
+          id: 'pb1',
+          tabs: [WsTab(id: 'tb1', view: WorkspaceView.term, serverId: 'srv-1')],
+          activeId: 'tb1',
+        ),
+      },
+      focusId: 'pb1',
+      sync: true,
+    );
+    final scope = WsSyncScope();
+
+    // Workspace A pins only tp1 ("Sync connected only").
+    scope.pin(wsA.id, const ['tp1']);
+    expect(scope.isSynced(wsA, 'tp1'), isTrue);
+    expect(scope.isSynced(wsA, 'tp2'), isFalse);
+
+    // Workspace B is unaffected by A's pin.
+    expect(scope.isSynced(wsB, 'tb1'), isTrue);
+
+    // Pruning while both workspaces exist and stay synced preserves A's pin.
+    scope.prune([wsA, wsB]);
+    expect(scope.isSynced(wsA, 'tp1'), isTrue);
+    expect(scope.isSynced(wsA, 'tp2'), isFalse);
+
+    // Explicitly including tp2 admits it into A without unpinning tp3.
+    expect(scope.include(wsA.id, 'tp2'), isTrue);
+    expect(scope.isSynced(wsA, 'tp2'), isTrue);
+    expect(scope.isSynced(wsA, 'tp3'), isFalse);
+
+    // Disabling sync on A clears A's stored pin.
+    final wsAOff = wsA.copyWith(sync: false);
+    scope.prune([wsAOff, wsB]);
+    expect(scope.pinnedFor(wsAOff), isNull);
+    expect(scope.isSynced(wsA, 'tp3'), isTrue);
+  });
 }

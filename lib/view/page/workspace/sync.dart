@@ -121,6 +121,54 @@ final class WsSyncSnapshot {
   }
 }
 
+/// Tracks per-workspace "Sync connected only" tab selections so switching
+/// workspaces preserves each workspace's scope without leaking it to others.
+@visibleForTesting
+final class WsSyncScope {
+  final _pinnedByWorkspace = <String, Set<String>>{};
+
+  /// Tabs pinned for [ws], or `null` when [ws] is unsynced or syncing all tabs.
+  Set<String>? pinnedFor(Workspace ws) =>
+      ws.sync ? _pinnedByWorkspace[ws.id] : null;
+
+  /// Whether [tabId] participates in synchronized input for [ws].
+  bool isSynced(Workspace ws, String tabId) {
+    final pinned = pinnedFor(ws);
+    return pinned == null || pinned.contains(tabId);
+  }
+
+  /// Restricts [wsId] to [tabIds].
+  void pin(String wsId, Iterable<String> tabIds) {
+    _pinnedByWorkspace[wsId] = Set<String>.of(tabIds);
+  }
+
+  /// Clears any pinned subset for [wsId] so every terminal participates.
+  bool unpin(String wsId) => _pinnedByWorkspace.remove(wsId) != null;
+
+  /// Adds [tabId] into [wsId]'s pinned subset (no-op when syncing all tabs).
+  bool include(String wsId, String tabId) {
+    final pinned = _pinnedByWorkspace[wsId];
+    if (pinned == null) return false;
+    return pinned.add(tabId);
+  }
+
+  /// Drops entries for closed or unsynced workspaces and removes closed tab IDs.
+  void prune(Iterable<Workspace> workspaces) {
+    final byId = {for (final ws in workspaces) ws.id: ws};
+    _pinnedByWorkspace.removeWhere((id, _) {
+      final ws = byId[id];
+      return ws == null || !ws.sync;
+    });
+    for (final entry in _pinnedByWorkspace.entries) {
+      final ws = byId[entry.key]!;
+      final tabIds = {for (final t in ws.tabs) t.id};
+      entry.value.retainAll(tabIds);
+    }
+  }
+
+  void clear() => _pinnedByWorkspace.clear();
+}
+
 /// Synchronized input: what is typed in one terminal of the workspace on
 /// screen goes to every other synced, connected terminal in it.
 ///
@@ -149,39 +197,43 @@ final class _Mirror {
   /// Sessions currently watched for foreground bind/unbind transitions.
   final _watchedSessions = <TerminalSession>{};
 
-  /// When non-null ("Sync connected only"), only tabs in this set participate
-  /// in input mirroring so terminals that connect later do not silently start
-  /// receiving keystrokes.
-  Set<String>? _pinnedTabIds;
+  final _scope = WsSyncScope();
 
   Workspace? _ws;
 
   /// Restricts mirroring to the terminals currently connected in [ws].
   void pinConnectedOnly(Workspace ws) {
     final snap = inspect(ws);
-    _pinnedTabIds = {
+    _scope.pin(ws.id, [
       for (final t in snap.targets)
         if (t.state == WsTermSyncState.connected) t.tab.id,
-    };
+    ]);
     _apply();
   }
 
-  /// Clears any pinned subset so every terminal in the workspace participates.
-  void unpinAll() {
-    if (_pinnedTabIds == null) return;
-    _pinnedTabIds = null;
-    _apply();
+  /// Clears any pinned subset for [wsId] (or the current workspace) so every
+  /// terminal in it participates.
+  void unpinAll([String? wsId]) {
+    final id = wsId ?? _ws?.id;
+    if (id == null) return;
+    if (_scope.unpin(id)) _apply();
   }
 
-  /// Adds [tabId] into the pinned subset (no-op when syncing all terminals).
+  /// Adds [tabId] into the current workspace's pinned subset (no-op when
+  /// syncing all terminals).
   void includeTab(String tabId) {
-    final pinned = _pinnedTabIds;
-    if (pinned == null) return;
-    if (pinned.add(tabId)) _apply();
+    final ws = _ws;
+    if (ws == null) return;
+    if (_scope.include(ws.id, tabId)) _apply();
+  }
+
+  /// Drops pinned entries for closed or unsynced workspaces and removes
+  /// closed tab IDs from remaining pinned sets.
+  void pruneWorkspaces(Iterable<Workspace> workspaces) {
+    _scope.prune(workspaces);
   }
 
   WsSyncSnapshot inspect(Workspace ws) {
-    final pinned = ws.sync ? _pinnedTabIds : null;
     final targets = <WsSyncTarget>[];
     for (final paneId in ws.order) {
       final pane = ws.panes[paneId];
@@ -193,7 +245,7 @@ final class _Mirror {
             paneId: paneId,
             tab: tab,
             state: _stateOf(tab),
-            synced: pinned == null || pinned.contains(tab.id),
+            synced: _scope.isSynced(ws, tab.id),
           ),
         );
       }
@@ -218,8 +270,8 @@ final class _Mirror {
   }
 
   void update(Workspace ws) {
-    if (_ws?.id != ws.id || !ws.sync) {
-      _pinnedTabIds = null;
+    if (!ws.sync) {
+      _scope.unpin(ws.id);
     }
     _ws = ws;
     final now = <WsTabRuntime>{
@@ -262,12 +314,11 @@ final class _Mirror {
       ..clear()
       ..addAll(liveSessions);
 
-    final pinned = _pinnedTabIds;
     final syncedSessions = <TerminalSession>[];
     if (ws != null && ws.sync) {
       for (final tab in ws.tabs) {
         if (tab.view != WorkspaceView.term) continue;
-        if (pinned != null && !pinned.contains(tab.id)) continue;
+        if (!_scope.isSynced(ws, tab.id)) continue;
         final s = host._runtimes[tab.id]?.session.value;
         if (s != null && !s.isClosed && s.foreground != null) {
           syncedSessions.add(s);
@@ -298,6 +349,7 @@ final class _Mirror {
   }
 
   void dispose() {
+    _scope.clear();
     for (final rt in _watchedRuntimes) {
       if (!rt.isDisposed) {
         rt.session.removeListener(_apply);
