@@ -749,4 +749,296 @@ void main() {
     expect(find.text('ok\nmissed\n.\n.'), findsOneWidget);
     await finishTest(tester);
   });
+
+  testWidgets('inactive flow event during in-flight load prevents stale snapshot output from returning', (tester) async {
+    final sse = StreamController<String>.broadcast();
+    agent.sseController = sse;
+    final resyncStarted = Completer<void>();
+    final releaseResync = Completer<void>();
+    agent.onFlowRead = (readIndex) async {
+      if (readIndex == 2) {
+        if (!resyncStarted.isCompleted) resyncStarted.complete();
+        await releaseResync.future;
+      }
+    };
+    agent.flowDetail = {
+      'flow': {
+        'id': 'f1',
+        'title': 'Finish test',
+        'status': 'running',
+        'line': '',
+        'mode': 'auto',
+      },
+      'entries': const <Object?>[],
+      'output': {
+        'toolCallId': 'tc1',
+        'attempt': 1,
+        'omitted': 0,
+        'lines': [
+          [1, 'stale line before finish'],
+        ],
+      },
+    };
+
+    await pumpTask(tester);
+    await waitForLoad(tester);
+    expect(find.text('stale line before finish'), findsOneWidget);
+
+    // Add a snapshot entry so we can verify the second load actually completed
+    // and merged into state while still keeping output empty.
+    agent.flowDetail = {
+      'flow': {
+        'id': 'f1',
+        'title': 'Finish test',
+        'status': 'running',
+        'line': '',
+        'mode': 'auto',
+      },
+      'entries': [
+        {
+          'id': 'e-done-snap',
+          'seq': 1,
+          'type': 'message',
+          'message': {
+            'role': 'assistant',
+            'content': [{'type': 'text', 'text': 'snapshot applied'}],
+          },
+        },
+      ],
+      'output': {
+        'toolCallId': 'tc1',
+        'attempt': 1,
+        'omitted': 0,
+        'lines': [
+          [1, 'stale line before finish'],
+        ],
+      },
+    };
+
+    await pumpUntil(tester, () => sse.hasListener);
+    sse.add(jsonEncode({'type': 'resync'}));
+    await pumpUntil(tester, () => resyncStarted.isCompleted);
+
+    // Task ends while the load snapshot (which still carries old output) is in flight.
+    sse.add(jsonEncode({
+      'type': 'flow',
+      'flow': {
+        'id': 'f1',
+        'title': 'Finish test',
+        'status': 'done',
+        'line': '',
+        'mode': 'auto',
+      },
+    }));
+    await pumpUntil(tester, () => find.text('stale line before finish').evaluate().isEmpty);
+
+    releaseResync.complete();
+    await pumpUntil(
+      tester,
+      () => find.text('snapshot applied', findRichText: true).evaluate().isNotEmpty,
+    );
+
+    expect(find.text('snapshot applied', findRichText: true), findsOneWidget);
+    expect(find.text('stale line before finish'), findsNothing);
+    await finishTest(tester);
+  });
+
+  testWidgets('sudo retry with higher attempt keeps offset 0 output when snapshot came from attempt 1', (tester) async {
+    final sse = StreamController<String>.broadcast();
+    agent.sseController = sse;
+    final resyncStarted = Completer<void>();
+    final releaseResync = Completer<void>();
+    agent.onFlowRead = (readIndex) async {
+      if (readIndex == 2) {
+        if (!resyncStarted.isCompleted) resyncStarted.complete();
+        await releaseResync.future;
+      }
+    };
+    agent.flowDetail = {
+      'flow': {
+        'id': 'f1',
+        'title': 'Sudo retry test',
+        'status': 'running',
+        'line': '',
+        'mode': 'auto',
+      },
+      'entries': const <Object?>[],
+      'output': {
+        'toolCallId': 'tc1',
+        'attempt': 1,
+        'omitted': 0,
+        'lines': [
+          [2, 'Sorry, try again.'],
+        ],
+      },
+    };
+
+    await pumpTask(tester);
+    await waitForLoad(tester);
+    expect(find.text('Sorry, try again.'), findsOneWidget);
+
+    agent.flowDetail = {
+      'flow': {
+        'id': 'f1',
+        'title': 'Sudo retry test',
+        'status': 'running',
+        'line': '',
+        'mode': 'auto',
+      },
+      'entries': [
+        {
+          'id': 'e-retry-snap',
+          'seq': 1,
+          'type': 'message',
+          'message': {
+            'role': 'assistant',
+            'content': [{'type': 'text', 'text': 'attempt 1 snapshot applied'}],
+          },
+        },
+      ],
+      'output': {
+        'toolCallId': 'tc1',
+        'attempt': 1,
+        'omitted': 0,
+        'lines': [
+          [2, 'Sorry, try again.'],
+        ],
+      },
+    };
+
+    await pumpUntil(tester, () => sse.hasListener);
+    sse.add(jsonEncode({'type': 'resync'}));
+    await pumpUntil(tester, () => resyncStarted.isCompleted);
+
+    // Retry reuses tc1 with attempt=2 and offset=0 while attempt=1 snapshot is still in flight.
+    sse.add(jsonEncode({
+      'type': 'output',
+      'id': 'f1',
+      'toolCallId': 'tc1',
+      'attempt': 2,
+      'offset': 0,
+      'lines': [
+        [1, 'retry succeeded'],
+      ],
+    }));
+    await pumpUntil(tester, () => find.text('retry succeeded').evaluate().isNotEmpty);
+
+    releaseResync.complete();
+    await pumpUntil(
+      tester,
+      () => find.text('attempt 1 snapshot applied', findRichText: true).evaluate().isNotEmpty,
+    );
+
+    expect(find.text('attempt 1 snapshot applied', findRichText: true), findsOneWidget);
+    expect(find.text('retry succeeded'), findsOneWidget);
+    expect(find.text('Sorry, try again.'), findsNothing);
+    // Lagging SSE frame from attempt 1 must be ignored after attempt 2 is active.
+    sse.add(jsonEncode({
+      'type': 'output',
+      'id': 'f1',
+      'toolCallId': 'tc1',
+      'attempt': 1,
+      'offset': 1,
+      'lines': [
+        [2, 'lagging attempt 1 line'],
+      ],
+    }));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pump();
+    expect(find.text('retry succeeded'), findsOneWidget);
+    expect(find.text('lagging attempt 1 line'), findsNothing);
+    await finishTest(tester);
+  });
+
+  testWidgets('newer snapshot attempt wins over stale in-flight SSE from an earlier tool call', (tester) async {
+    final sse = StreamController<String>.broadcast();
+    agent.sseController = sse;
+    final resyncStarted = Completer<void>();
+    final releaseResync = Completer<void>();
+    agent.onFlowRead = (readIndex) async {
+      if (readIndex == 2) {
+        if (!resyncStarted.isCompleted) resyncStarted.complete();
+        await releaseResync.future;
+      }
+    };
+    agent.flowDetail = {
+      'flow': {
+        'id': 'f1',
+        'title': 'Cross tool test',
+        'status': 'running',
+        'line': '',
+        'mode': 'auto',
+      },
+      'entries': const <Object?>[],
+      'output': {
+        'toolCallId': 'tc1',
+        'attempt': 1,
+        'omitted': 0,
+        'lines': [
+          [1, 'tc1 initial'],
+        ],
+      },
+    };
+
+    await pumpTask(tester);
+    await waitForLoad(tester);
+    expect(find.text('tc1 initial'), findsOneWidget);
+
+    // Snapshot already moved on to tc2 (attempt 2).
+    agent.flowDetail = {
+      'flow': {
+        'id': 'f1',
+        'title': 'Cross tool test',
+        'status': 'running',
+        'line': '',
+        'mode': 'auto',
+      },
+      'entries': const <Object?>[],
+      'output': {
+        'toolCallId': 'tc2',
+        'attempt': 2,
+        'omitted': 0,
+        'lines': [
+          [1, 'tc2 snap line'],
+        ],
+      },
+    };
+
+    await pumpUntil(tester, () => sse.hasListener);
+    sse.add(jsonEncode({'type': 'resync'}));
+    await pumpUntil(tester, () => resyncStarted.isCompleted);
+
+    // In-flight SSE still delivers an older tc1 (attempt 1) line.
+    sse.add(jsonEncode({
+      'type': 'output',
+      'id': 'f1',
+      'toolCallId': 'tc1',
+      'attempt': 1,
+      'offset': 1,
+      'lines': [
+        [1, 'tc1 stale line'],
+      ],
+    }));
+    await pumpUntil(tester, () => find.text('tc1 initial\ntc1 stale line').evaluate().isNotEmpty);
+
+    // Completing the load with tc2 (attempt 2) must replace tc1 output and sync metadata.
+    releaseResync.complete();
+    await pumpUntil(tester, () => find.text('tc2 snap line').evaluate().isNotEmpty);
+    expect(find.text('tc1 stale line'), findsNothing);
+
+    // Subsequent tc2 SSE appends cleanly to tc2 snapshot output.
+    sse.add(jsonEncode({
+      'type': 'output',
+      'id': 'f1',
+      'toolCallId': 'tc2',
+      'attempt': 2,
+      'offset': 1,
+      'lines': [
+        [1, 'tc2 next line'],
+      ],
+    }));
+    await pumpUntil(tester, () => find.text('tc2 snap line\ntc2 next line').evaluate().isNotEmpty);
+    expect(find.text('tc2 snap line\ntc2 next line'), findsOneWidget);
+    await finishTest(tester);
+  });
 }

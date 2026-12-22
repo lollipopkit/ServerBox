@@ -400,15 +400,25 @@ final class MonitorAgentPasswordAnswer extends MonitorAgentAnswer {
 
 /// The running command's output: lines tagged 1 (stdout) or 2 (stderr).
 final class MonitorAgentOutput {
-  const MonitorAgentOutput({required this.toolCallId, required this.lines, required this.omitted});
+  const MonitorAgentOutput({
+    required this.toolCallId,
+    this.attempt,
+    required this.lines,
+    required this.omitted,
+  });
 
   factory MonitorAgentOutput.fromJson(Map<String, dynamic> j) => MonitorAgentOutput(
     toolCallId: j['toolCallId'] as String? ?? '',
+    attempt: (j['attempt'] as num?)?.toInt(),
     lines: linesOf(j['lines']),
     omitted: (j['omitted'] as num?)?.toInt() ?? 0,
   );
 
   final String toolCallId;
+
+  /// Monotonic per-flow attempt counter distinguishing retries that reuse
+  /// [toolCallId] (e.g. sudo password retries). Null on older Monitor versions.
+  final int? attempt;
   final List<String> lines;
   final int omitted;
 
@@ -442,6 +452,10 @@ sealed class MonitorAgentEvent {
       toolCallId: switch (j['toolCallId']) {
         final String s => s,
         _ => '',
+      },
+      attempt: switch (j['attempt']) {
+        final num n => n.toInt(),
+        _ => null,
       },
       offset: switch (j['offset']) {
         final num n => n.toInt(),
@@ -490,11 +504,16 @@ final class MonitorAgentOutputEvent extends MonitorAgentEvent {
   const MonitorAgentOutputEvent({
     required this.id,
     this.toolCallId = '',
+    this.attempt,
     this.offset,
     required this.lines,
   });
   final String id;
   final String toolCallId;
+
+  /// Monotonic per-flow attempt counter matching [MonitorAgentOutput.attempt].
+  /// Null on older Monitor versions.
+  final int? attempt;
 
   /// Stream-position index of [lines.first] within [toolCallId]'s output,
   /// matching `MonitorAgentOutput.omitted + index` on the snapshot. Null on

@@ -56,6 +56,11 @@ export class AgentStore {
   /// is each draft's own state.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   readonly #drafts = new Map<string, Draft>()
+  /// Tracks the latest live output identity per flow so `f.tail` resets cleanly
+  /// across tool/attempt switches even when the flow is not open, and lagging
+  /// SSE frames from an older attempt are ignored.
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  readonly #tailMeta = new Map<string, { toolCallId: string; attempt?: number }>()
   /// The words the model is writing now in the open task.
   streaming = $state('')
   notice = $state<AgentNotice | null>(null)
@@ -110,6 +115,14 @@ export class AgentStore {
     try {
       const list = await agentApi.list(this.entry)
       this.flows = list.flows
+      const activeIds = new Set(
+        list.flows
+          .filter((f) => f.status === 'running' || f.status === 'queued' || f.status === 'waiting')
+          .map((f) => f.id),
+      )
+      for (const id of this.#tailMeta.keys()) {
+        if (!activeIds.has(id)) this.#tailMeta.delete(id)
+      }
       this.configured = list.configured
       this.hostname = list.hostname
       this.maxRunning = list.maxRunning
@@ -200,6 +213,11 @@ export class AgentStore {
       // A later open, or a close, wins.
       if (seq !== this.#detailSeq || this.openId !== id) return
       this.detail = d
+      if (d.output) {
+        this.#tailMeta.set(id, { toolCallId: d.output.toolCallId, attempt: d.output.attempt })
+      } else {
+        this.#tailMeta.delete(id)
+      }
       this.#upsert(d.flow)
     } catch (e) {
       if (seq === this.#detailSeq) this.error = errorText(e)
@@ -233,7 +251,10 @@ export class AgentStore {
   }
 
   async reply(id: string, text: string, files: string[] = [], choice: TaskChoice = {}): Promise<void> {
-    this.#upsert(await agentApi.reply(this.entry, id, text, files, choice))
+    const f = await agentApi.reply(this.entry, id, text, files, choice)
+    this.#tailMeta.delete(id)
+    if (this.detail?.flow.id === id) this.detail.output = null
+    this.#upsert(f)
   }
 
   async answer(id: string, answer: Answer): Promise<void> {
@@ -251,6 +272,7 @@ export class AgentStore {
     this.flows = this.flows.filter((f) => f.id !== id)
     if (this.openId === id) this.close()
     this.#dropDraft(id)
+    this.#tailMeta.delete(id)
   }
 
   dismissNotice(): void {
@@ -271,6 +293,13 @@ export class AgentStore {
       case 'flow': {
         const f = e.flow as Flow
         const before = this.flows.find((x) => x.id === f.id)?.status
+        if (f.status !== 'running' && f.status !== 'queued' && f.status !== 'waiting') {
+          this.#tailMeta.delete(f.id)
+          if (this.detail?.flow.id === f.id) {
+            this.detail.output = null
+            this.streaming = ''
+          }
+        }
         this.#upsert(f)
         if (before !== f.status) this.#maybeNotify(f)
         break
@@ -279,12 +308,18 @@ export class AgentStore {
         this.flows = this.flows.filter((f) => f.id !== e.id)
         if (this.openId === e.id) this.close()
         this.#dropDraft(String(e.id))
+        this.#tailMeta.delete(String(e.id))
         break
       case 'pending':
         if (this.detail && this.detail.flow.id === e.id) this.detail.pending = (e.pending as Pending | null) ?? null
         break
       case 'output':
-        this.#output(e.id as string, e.toolCallId as string, e.lines as OutLine[])
+        this.#output(
+          e.id as string,
+          e.toolCallId as string,
+          e.lines as OutLine[],
+          typeof e.attempt === 'number' ? e.attempt : undefined,
+        )
         break
       case 'event':
         if (this.detail?.flow.id === e.id) this.#piEvent(e.event as Record<string, unknown>)
@@ -295,15 +330,34 @@ export class AgentStore {
     }
   }
 
-  #output(id: string, toolCallId: string, lines: OutLine[]): void {
+  #output(id: string, toolCallId: string, lines: OutLine[], attempt?: number): void {
     const f = this.flows.find((x) => x.id === id)
-    if (f) f.tail = [...(f.tail ?? []), ...lines].slice(-TAIL)
     const d = this.detail
+    const openOut = d?.flow.id === id ? d.output : null
+    const tailMeta = this.#tailMeta.get(id)
+    const knownAttempt =
+      openOut?.attempt !== undefined && tailMeta?.attempt !== undefined
+        ? Math.max(openOut.attempt, tailMeta.attempt)
+        : (openOut?.attempt ?? tailMeta?.attempt)
+    if (attempt !== undefined && knownAttempt !== undefined && attempt < knownAttempt) {
+      return
+    }
+    const resetTail =
+      tailMeta !== undefined &&
+      (tailMeta.toolCallId !== toolCallId || tailMeta.attempt !== attempt)
+    this.#tailMeta.set(id, { toolCallId, attempt })
+    if (f) {
+      const prevTail = resetTail ? [] : (f.tail ?? [])
+      f.tail = [...prevTail, ...lines].slice(-TAIL)
+    }
     if (d?.flow.id !== id) return
-    const out: LiveOutput = d.output?.toolCallId === toolCallId ? d.output : { toolCallId, lines: [], omitted: 0 }
+    const sameAttempt = d.output?.toolCallId === toolCallId && d.output.attempt === attempt
+    const out: LiveOutput = sameAttempt && d.output ? d.output : { toolCallId, lines: [], omitted: 0 }
     const all = [...out.lines, ...lines]
     const over = Math.max(0, all.length - LIVE_LINES)
-    d.output = { toolCallId, lines: over ? all.slice(over) : all, omitted: out.omitted + over }
+    const next: LiveOutput = { toolCallId, lines: over ? all.slice(over) : all, omitted: out.omitted + over }
+    if (attempt !== undefined) next.attempt = attempt
+    d.output = next
   }
 
   #piEvent(e: Record<string, unknown>): void {

@@ -42,6 +42,7 @@ void main() {
         'type': 'output',
         'id': 'f1',
         'toolCallId': 'tc1',
+        'attempt': 2,
         'offset': 4,
         'lines': [
           [1, 'stdout line'],
@@ -52,6 +53,7 @@ void main() {
       expect(output, isA<MonitorAgentOutputEvent>());
       final decodedOutput = output! as MonitorAgentOutputEvent;
       expect(decodedOutput.toolCallId, 'tc1');
+      expect(decodedOutput.attempt, 2);
       expect(decodedOutput.offset, 4);
       expect(decodedOutput.lines, [
         'stdout line',
@@ -113,12 +115,14 @@ void main() {
         'type': 'output',
         'id': 'f1',
         'toolCallId': 123,
+        'attempt': 'bad',
         'offset': 'not-a-number',
         'lines': 'not-a-list',
       });
       expect(malformedOutput, isA<MonitorAgentOutputEvent>());
       final badOutput = malformedOutput! as MonitorAgentOutputEvent;
       expect(badOutput.toolCallId, '');
+      expect(badOutput.attempt, isNull);
       expect(badOutput.offset, isNull);
       expect(badOutput.lines, isEmpty);
 

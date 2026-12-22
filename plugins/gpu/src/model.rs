@@ -33,7 +33,9 @@ macro_rules! windows_amd_ps {
 
 macro_rules! windows_amd_standalone_ps {
     () => {
-        "if (Get-Command amd-smi -ErrorAction SilentlyContinue) { Write-Output '__SBM_AMD_STATIC_BEGIN__'; amd-smi static --asic --json; $s = $LASTEXITCODE; Write-Output '__SBM_AMD_STATIC_END__'; Write-Output '__SBM_AMD_METRIC_BEGIN__'; amd-smi metric --json; $m = $LASTEXITCODE; Write-Output '__SBM_AMD_METRIC_END__'; if ($s -ne 0 -and $m -ne 0) { exit 1 } else { exit 0 } }"
+        // Uses Get-Variable/Set-Variable instead of `$` variables so the
+        // double-quoted `-Command` stays intact even when wrapped by POSIX `sh -c`.
+        "if (Get-Command amd-smi -ErrorAction SilentlyContinue) { Set-Variable ok 0; Write-Output '__SBM_AMD_STATIC_BEGIN__'; amd-smi static --asic --json; if ((Get-Variable LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue) -eq 0) { Set-Variable ok 1 }; Write-Output '__SBM_AMD_STATIC_END__'; Write-Output '__SBM_AMD_METRIC_BEGIN__'; amd-smi metric --json; if ((Get-Variable LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue) -eq 0) { Set-Variable ok 1 }; Write-Output '__SBM_AMD_METRIC_END__'; if ((Get-Variable ok -ValueOnly) -eq 0) { exit 1 } else { exit 0 } }"
     };
 }
 
@@ -916,7 +918,9 @@ __SBM_AMD_METRIC_END__
         assert!(LIVE_GPU_CMD.contains(LINUX_DRM_CMD));
         assert!(WINDOWS_AMD_CMD.contains("amd-smi static --asic --json"));
         assert!(WINDOWS_AMD_CMD.contains("amd-smi metric --json"));
-        assert!(WINDOWS_AMD_CMD.contains("if ($s -ne 0 -and $m -ne 0) { exit 1 }"));
+        assert!(WINDOWS_AMD_CMD.contains("Get-Variable LASTEXITCODE -ValueOnly"));
+        assert!(WINDOWS_AMD_CMD.contains("if ((Get-Variable ok -ValueOnly) -eq 0) { exit 1 } else { exit 0 }"));
+        assert!(!WINDOWS_AMD_CMD.contains('$'));
         assert!(WINDOWS_LIVE_GPU_CMD.contains("amd-smi static --asic --json"));
         assert!(WINDOWS_LIVE_GPU_CMD.contains("amd-smi metric --json"));
         assert!(!WINDOWS_LIVE_GPU_CMD.contains("exit 1"));

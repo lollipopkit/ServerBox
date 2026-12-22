@@ -67,8 +67,32 @@ describe('Agent mode state', () => {
     emit({ type: 'output', id: 'a', toolCallId: 'c1', lines: [[1, 'one'], [2, 'two']] })
     expect(store.detail?.output).toEqual({ toolCallId: 'c1', lines: [[1, 'one'], [2, 'two']], omitted: 0 })
     expect(store.flows.find((f) => f.id === 'a')?.tail).toEqual([[1, 'one'], [2, 'two']])
+    // A retry with the same toolCallId and a higher attempt resets prior output,
+    // and lagging frames from an older attempt are ignored.
+    emit({ type: 'output', id: 'a', toolCallId: 'c1', attempt: 1, lines: [[2, 'Sorry, try again.']] })
+    expect(store.detail?.output).toEqual({ toolCallId: 'c1', attempt: 1, lines: [[2, 'Sorry, try again.']], omitted: 0 })
+    emit({ type: 'output', id: 'a', toolCallId: 'c1', attempt: 2, lines: [[1, 'retry']] })
+    expect(store.detail?.output).toEqual({ toolCallId: 'c1', attempt: 2, lines: [[1, 'retry']], omitted: 0 })
+    expect(store.flows.find((f) => f.id === 'a')?.tail).toEqual([[1, 'retry']])
+    emit({ type: 'output', id: 'a', toolCallId: 'c1', attempt: 1, lines: [[2, 'stale late line']] })
+    expect(store.detail?.output).toEqual({ toolCallId: 'c1', attempt: 2, lines: [[1, 'retry']], omitted: 0 })
+    // Background (non-open) flow preserves listed tail when identity is unknown,
+    // resets on confirmed attempt switch, and drops stale attempts.
+    const bg = store.flows.find((f) => f.id === 'b')!
+    bg.tail = [[1, 'listed-1']]
+    emit({ type: 'output', id: 'b', toolCallId: 'c2', attempt: 1, lines: [[2, 'bg old']] })
+    expect(bg.tail).toEqual([[1, 'listed-1'], [2, 'bg old']])
+    emit({ type: 'output', id: 'b', toolCallId: 'c2', attempt: 2, lines: [[1, 'bg new']] })
+    emit({ type: 'output', id: 'b', toolCallId: 'c2', attempt: 1, lines: [[2, 'bg stale']] })
+    expect(bg.tail).toEqual([[1, 'bg new']])
+    // Terminal flow clears live output so a resumed run starting at attempt 1 is accepted.
+    emit({ type: 'flow', flow: flow('a', 'failed') })
+    expect(store.detail?.output).toBeNull()
+    emit({ type: 'flow', flow: flow('a', 'running') })
+    emit({ type: 'output', id: 'a', toolCallId: 'c3', attempt: 1, lines: [[1, 'resumed']] })
+    expect(store.detail?.output).toEqual({ toolCallId: 'c3', attempt: 1, lines: [[1, 'resumed']], omitted: 0 })
     // Its result ends the live output.
-    emit({ type: 'event', id: 'a', event: { type: 'entry_added', entry: { id: 'y', type: 'message', seq: 3, message: { role: 'toolResult', toolCallId: 'c1', content: [] } } } })
+    emit({ type: 'event', id: 'a', event: { type: 'entry_added', entry: { id: 'y', type: 'message', seq: 3, message: { role: 'toolResult', toolCallId: 'c3', content: [] } } } })
     expect(store.detail?.output).toBeNull()
   })
 
