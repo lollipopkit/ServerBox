@@ -4,22 +4,30 @@
 //! `UiDerived`, `UiActionSpec`, `UiActionResult`, `UiEffect`) shared as the
 //! single source of truth between guest plugins and the host runtime
 //! (`sbm_app_runtime`), without depending on any host internals or parsers.
+//!
+//! All public protocol structs, enums, and struct variants are marked
+//! `#[non_exhaustive]` so adding optional fields or new primitives remains
+//! source-compatible across minor releases. Construct nodes and specs via the
+//! provided constructors and fluent builders in [`builders`].
 
 use std::collections::BTreeMap;
 
 #[doc(hidden)]
 pub use serde as __serde;
 
+pub mod builders;
 pub mod helpers;
 pub mod i18n;
 pub mod store;
 
+pub use builders::*;
 pub use helpers::{Payload, is_monitor_sudo_denied, secret, shell, text};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Single option used by `tabs`, `select`, and `chipGroup` primitives.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiOption {
@@ -34,6 +42,7 @@ impl UiOption {
 }
 
 /// Single sort option used by `UiNode::Sort`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiSortOption {
@@ -64,9 +73,15 @@ impl UiSortOption {
         self.icon = Some(icon.into());
         self
     }
+
+    pub fn default_desc(mut self, desc: bool) -> Self {
+        self.default_desc = Some(desc);
+        self
+    }
 }
 
 /// Semantic tone aligned with Monitor `desk/lk` tones and Flutter Material schemes.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UiTone {
@@ -80,6 +95,7 @@ pub enum UiTone {
 }
 
 /// Content scaling mode for [`UiNode::Image`].
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UiImageFit {
@@ -91,6 +107,7 @@ pub enum UiImageFit {
 }
 
 /// Native confirmation prompt displayed by the host before executing a remote action.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiConfirmSpec {
@@ -102,8 +119,30 @@ pub struct UiConfirmSpec {
     pub destructive: bool,
 }
 
+impl UiConfirmSpec {
+    pub fn new(title: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            message: message.into(),
+            confirm_label: None,
+            destructive: false,
+        }
+    }
+
+    pub fn confirm_label(mut self, label: impl Into<String>) -> Self {
+        self.confirm_label = Some(label.into());
+        self
+    }
+
+    pub fn destructive(mut self, destructive: bool) -> Self {
+        self.destructive = destructive;
+        self
+    }
+}
+
 /// Declarative action executed either locally (0ms in Host reactive store) or
 /// remotely via the plugin's `ui.action` Wasm export.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -112,10 +151,13 @@ pub struct UiConfirmSpec {
 )]
 pub enum UiActionSpec {
     /// Local 0ms store key assignment.
+    #[non_exhaustive]
     Set { key: String, value: Value },
     /// Local 0ms boolean toggle on a store key.
+    #[non_exhaustive]
     Toggle { key: String },
     /// Open a named modal sheet, optionally hydrating store keys first.
+    #[non_exhaustive]
     OpenSheet {
         sheet: String,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -127,6 +169,7 @@ pub enum UiActionSpec {
     /// Close the active modal sheet.
     CloseSheet,
     /// Push a named sub-page onto the native navigation stack.
+    #[non_exhaustive]
     PushPage {
         page: String,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -137,8 +180,10 @@ pub enum UiActionSpec {
     /// Pop the active sub-page.
     PopPage,
     /// Copy text (supports `{{key}}` interpolation from store/row) to clipboard.
+    #[non_exhaustive]
     Copy { text: String },
     /// Invoke Wasm `ui.action`, slicing only `send_keys` from the host store.
+    #[non_exhaustive]
     Remote {
         action: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -170,12 +215,20 @@ impl UiActionSpec {
         }
     }
 
+    pub fn close_sheet() -> Self {
+        Self::CloseSheet
+    }
+
     pub fn push_page(page: impl Into<String>) -> Self {
         Self::PushPage {
             page: page.into(),
             set: BTreeMap::new(),
             from_row: BTreeMap::new(),
         }
+    }
+
+    pub fn pop_page() -> Self {
+        Self::PopPage
     }
 
     pub fn copy(text: impl Into<String>) -> Self {
@@ -199,6 +252,8 @@ impl UiActionSpec {
     {
         if let Self::Remote { send_keys, .. } = &mut self {
             *send_keys = keys.into_iter().map(Into::into).collect();
+        } else {
+            debug_assert!(false, "UiActionSpec::with_send_keys is only valid on Remote actions");
         }
         self
     }
@@ -206,6 +261,8 @@ impl UiActionSpec {
     pub fn with_arg(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
         if let Self::Remote { args, .. } = &mut self {
             args.insert(key.into(), value.into());
+        } else {
+            debug_assert!(false, "UiActionSpec::with_arg is only valid on Remote actions");
         }
         self
     }
@@ -213,18 +270,29 @@ impl UiActionSpec {
     pub fn with_confirm(mut self, confirm: UiConfirmSpec) -> Self {
         if let Self::Remote { confirm: slot, .. } = &mut self {
             *slot = Some(confirm);
+        } else {
+            debug_assert!(false, "UiActionSpec::with_confirm is only valid on Remote actions");
         }
         self
     }
 
-    pub fn with_from_row(mut self, dest_key: impl Into<String>, row_field: impl Into<String>) -> Self {
+    pub fn with_from_row(
+        mut self,
+        dest_key: impl Into<String>,
+        row_field: impl Into<String>,
+    ) -> Self {
         match &mut self {
             Self::OpenSheet { from_row, .. }
             | Self::PushPage { from_row, .. }
             | Self::Remote { from_row, .. } => {
                 from_row.insert(dest_key.into(), row_field.into());
             }
-            _ => {}
+            _ => {
+                debug_assert!(
+                    false,
+                    "UiActionSpec::with_from_row is only valid on OpenSheet, PushPage, or Remote"
+                );
+            }
         }
         self
     }
@@ -234,7 +302,12 @@ impl UiActionSpec {
             Self::OpenSheet { set, .. } | Self::PushPage { set, .. } => {
                 set.insert(key.into(), value.into());
             }
-            _ => {}
+            _ => {
+                debug_assert!(
+                    false,
+                    "UiActionSpec::with_set is only valid on OpenSheet or PushPage"
+                );
+            }
         }
         self
     }
@@ -246,6 +319,7 @@ fn default_true() -> bool {
 
 /// Single series bound to a `MetricStore` key (zero-copy) or inline/store values
 /// inside [`UiNode::TimeSeriesChart`].
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiChartSeries {
@@ -285,6 +359,17 @@ impl UiChartSeries {
         }
     }
 
+    pub fn from_key(label: impl Into<String>, values_key: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            metric_key: None,
+            labels: Vec::new(),
+            values: Vec::new(),
+            values_key: Some(values_key.into()),
+            tone: None,
+        }
+    }
+
     pub fn with_label(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.labels.push((key.into(), value.into()));
         self
@@ -299,9 +384,15 @@ impl UiChartSeries {
         self.values = values;
         self
     }
+
+    pub fn with_values_key(mut self, key: impl Into<String>) -> Self {
+        self.values_key = Some(key.into());
+        self
+    }
 }
 
 /// One cell in [`UiNode::HeatGrid`] with normalized intensity (`0.0..=1.0`).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiHeatCell {
@@ -335,6 +426,7 @@ impl UiHeatCell {
 }
 
 /// Column definition for a virtualized, sortable, responsive `DataTable`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiDataColumn {
@@ -408,6 +500,7 @@ impl UiDataColumn {
 }
 
 /// Menu action rendered inside an `ItemList` row's native overflow menu.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiItemMenuAction {
@@ -419,7 +512,29 @@ pub struct UiItemMenuAction {
     pub action: UiActionSpec,
 }
 
+impl UiItemMenuAction {
+    pub fn new(label: impl Into<String>, action: UiActionSpec) -> Self {
+        Self {
+            label: label.into(),
+            icon: None,
+            destructive: false,
+            action,
+        }
+    }
+
+    pub fn icon(mut self, icon: impl Into<String>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn destructive(mut self, destructive: bool) -> Self {
+        self.destructive = destructive;
+        self
+    }
+}
+
 /// Top-bar icon action registered by a plugin on the native page AppBar.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiHeaderAction {
@@ -429,7 +544,24 @@ pub struct UiHeaderAction {
     pub action: UiActionSpec,
 }
 
+impl UiHeaderAction {
+    pub fn new(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        icon: impl Into<String>,
+        action: UiActionSpec,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon: icon.into(),
+            action,
+        }
+    }
+}
+
 /// Primary floating action button (narrow) / toolbar button (wide) for a plugin page.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiFabSpec {
@@ -438,8 +570,19 @@ pub struct UiFabSpec {
     pub action: UiActionSpec,
 }
 
+impl UiFabSpec {
+    pub fn new(
+        label: impl Into<String>,
+        icon: impl Into<String>,
+        action: UiActionSpec,
+    ) -> Self {
+        Self { label: label.into(), icon: icon.into(), action }
+    }
+}
+
 /// Declarative UI node produced by a plugin's `sbm:app/ui` (`spec` or `card`).
 #[allow(clippy::large_enum_variant)]
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -447,12 +590,14 @@ pub struct UiFabSpec {
     rename_all_fields = "camelCase"
 )]
 pub enum UiNode {
+    #[non_exhaustive]
     Column {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spacing: Option<f32>,
         #[serde(default)]
         children: Vec<UiNode>,
     },
+    #[non_exhaustive]
     Row {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spacing: Option<f32>,
@@ -461,6 +606,7 @@ pub enum UiNode {
         #[serde(default)]
         children: Vec<UiNode>,
     },
+    #[non_exhaustive]
     Grid {
         columns: u8,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -468,6 +614,7 @@ pub enum UiNode {
         #[serde(default)]
         children: Vec<UiNode>,
     },
+    #[non_exhaustive]
     Card {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
@@ -476,12 +623,14 @@ pub enum UiNode {
         #[serde(default)]
         children: Vec<UiNode>,
     },
+    #[non_exhaustive]
     SettingsGroup {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
         #[serde(default)]
         children: Vec<UiNode>,
     },
+    #[non_exhaustive]
     ListTile {
         title: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -497,6 +646,7 @@ pub enum UiNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         action: Option<UiActionSpec>,
     },
+    #[non_exhaustive]
     KvRow {
         label: String,
         #[serde(default)]
@@ -506,6 +656,7 @@ pub enum UiNode {
         #[serde(default)]
         monospace: bool,
     },
+    #[non_exhaustive]
     Stat {
         label: String,
         #[serde(default)]
@@ -519,6 +670,7 @@ pub enum UiNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tone: Option<UiTone>,
     },
+    #[non_exhaustive]
     Badge {
         #[serde(default)]
         text: String,
@@ -529,6 +681,7 @@ pub enum UiNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tone: Option<UiTone>,
     },
+    #[non_exhaustive]
     Text {
         #[serde(default)]
         text: String,
@@ -541,15 +694,18 @@ pub enum UiNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tone: Option<UiTone>,
     },
+    #[non_exhaustive]
     Markdown {
         data: String,
     },
+    #[non_exhaustive]
     LogView {
         #[serde(default)]
         lines: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lines_key: Option<String>,
     },
+    #[non_exhaustive]
     Progress {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value: Option<f32>,
@@ -558,6 +714,7 @@ pub enum UiNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
     },
+    #[non_exhaustive]
     Button {
         id: String,
         label: String,
@@ -574,6 +731,7 @@ pub enum UiNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         action: Option<UiActionSpec>,
     },
+    #[non_exhaustive]
     Input {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -587,6 +745,7 @@ pub enum UiNode {
         #[serde(default)]
         obscure: bool,
     },
+    #[non_exhaustive]
     Switch {
         id: String,
         label: String,
@@ -599,11 +758,13 @@ pub enum UiNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         action: Option<UiActionSpec>,
     },
+    #[non_exhaustive]
     Table {
         columns: Vec<String>,
         #[serde(default)]
         rows: Vec<Vec<String>>,
     },
+    #[non_exhaustive]
     Tabs {
         id: String,
         #[serde(default)]
@@ -614,6 +775,7 @@ pub enum UiNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         action: Option<UiActionSpec>,
     },
+    #[non_exhaustive]
     Select {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -626,6 +788,7 @@ pub enum UiNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         action: Option<UiActionSpec>,
     },
+    #[non_exhaustive]
     ChipGroup {
         id: String,
         #[serde(default)]
@@ -639,6 +802,7 @@ pub enum UiNode {
         action: Option<UiActionSpec>,
     },
     /// Native search pill bound directly to a host store key for 0ms local filtering.
+    #[non_exhaustive]
     SearchBar {
         id: String,
         bind: String,
@@ -646,6 +810,7 @@ pub enum UiNode {
         placeholder: Option<String>,
     },
     /// Compact sort-field + direction popup button bound directly to local store keys.
+    #[non_exhaustive]
     Sort {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -661,6 +826,7 @@ pub enum UiNode {
         action: Option<UiActionSpec>,
     },
     /// Virtualized, sortable, responsive table backed by a store/derived array key.
+    #[non_exhaustive]
     DataTable {
         id: String,
         items_key: String,
@@ -678,6 +844,7 @@ pub enum UiNode {
         dense: bool,
     },
     /// Declarative conditional branch subscribed to a single store/derived key.
+    #[non_exhaustive]
     Cond {
         key: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -690,12 +857,14 @@ pub enum UiNode {
         otherwise: Vec<UiNode>,
     },
     /// Uppercase section header with optional live item count and hairline divider.
+    #[non_exhaustive]
     SectionHeader {
         label: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         count_key: Option<String>,
     },
     /// Compact highlight summary card (e.g. next scheduled run or active status).
+    #[non_exhaustive]
     Banner {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         icon: Option<String>,
@@ -716,6 +885,7 @@ pub enum UiNode {
         action: Option<UiActionSpec>,
     },
     /// Collapsible native card section (`ExpandTile`).
+    #[non_exhaustive]
     Expand {
         title: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -729,6 +899,7 @@ pub enum UiNode {
     },
     /// Data-driven native card list with responsive narrow/wide layout, inline
     /// switch, and overflow context menu.
+    #[non_exhaustive]
     ItemList {
         id: String,
         items_key: String,
@@ -760,6 +931,7 @@ pub enum UiNode {
         empty_icon: Option<String>,
     },
     /// Compact inline sparkline bound to a `MetricStore` key or inline/store values.
+    #[non_exhaustive]
     Sparkline {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         metric_key: Option<String>,
@@ -779,6 +951,7 @@ pub enum UiNode {
         label: Option<String>,
     },
     /// Multi-series time-series chart reusing native `MetricChart` / `LineChart`.
+    #[non_exhaustive]
     TimeSeriesChart {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
@@ -795,6 +968,7 @@ pub enum UiNode {
         area_fill: bool,
     },
     /// Compact color-ramped grid for per-core CPU, disk mounts, or SMART health.
+    #[non_exhaustive]
     HeatGrid {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
@@ -811,6 +985,7 @@ pub enum UiNode {
     },
     /// Custom image rendered from a packaged `asset://...` path, bounded inline
     /// `data:image/...;base64,...` URI, or (with `network` permission) `https://` URL.
+    #[non_exhaustive]
     Image {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         src: Option<String>,
@@ -831,6 +1006,7 @@ pub enum UiNode {
     /// Renders nothing; when returned from `ui.card`, hides the entire card
     /// frame cleanly (e.g. optional hardware plugins on servers without that hardware).
     Hidden,
+    #[non_exhaustive]
     Empty {
         title: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -847,6 +1023,7 @@ pub enum UiNode {
 }
 
 /// Pure, closed-set host-evaluated pipeline step for a reactive `UiDerived` node.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "op",
@@ -855,8 +1032,10 @@ pub enum UiNode {
 )]
 pub enum UiDerivedOp {
     /// Case-insensitive substring search across `fields` using `store[query_key]`.
+    #[non_exhaustive]
     Search { query_key: String, fields: Vec<String> },
     /// Keeps object rows where `row[field]` equals `value` or `store[value_key]`.
+    #[non_exhaustive]
     FilterEq {
         field: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -867,6 +1046,7 @@ pub enum UiDerivedOp {
         ignore_values: Vec<String>,
     },
     /// Sorts object rows by `field` / `store[field_key]` ascending or descending.
+    #[non_exhaustive]
     Sort {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         field: Option<String>,
@@ -882,12 +1062,135 @@ pub enum UiDerivedOp {
     /// Returns the item count of a list as an integer.
     Count,
     /// Sums a numeric field across a list of objects.
+    #[non_exhaustive]
     Sum { field: String },
     /// Finds the first object row where `row[field] == store[value_key]`.
+    #[non_exhaustive]
     FindBy { field: String, value_key: String },
 }
 
+impl UiDerivedOp {
+    pub fn search<I, S>(query_key: impl Into<String>, fields: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self::Search {
+            query_key: query_key.into(),
+            fields: fields.into_iter().map(Into::into).collect(),
+        }
+    }
+
+    pub fn filter_eq(field: impl Into<String>) -> Self {
+        Self::FilterEq {
+            field: field.into(),
+            value: None,
+            value_key: None,
+            ignore_values: Vec::new(),
+        }
+    }
+
+    pub fn sort() -> Self {
+        Self::Sort {
+            field: None,
+            field_key: None,
+            desc: None,
+            desc_key: None,
+            numeric: false,
+        }
+    }
+
+    pub fn count() -> Self {
+        Self::Count
+    }
+
+    pub fn sum(field: impl Into<String>) -> Self {
+        Self::Sum { field: field.into() }
+    }
+
+    pub fn find_by(field: impl Into<String>, value_key: impl Into<String>) -> Self {
+        Self::FindBy { field: field.into(), value_key: value_key.into() }
+    }
+
+    pub fn with_value(mut self, v: impl Into<String>) -> Self {
+        if let Self::FilterEq { value, .. } = &mut self {
+            *value = Some(v.into());
+        } else {
+            debug_assert!(false, "UiDerivedOp::with_value is only valid on FilterEq");
+        }
+        self
+    }
+
+    pub fn with_value_key(mut self, key: impl Into<String>) -> Self {
+        if let Self::FilterEq { value_key, .. } = &mut self {
+            *value_key = Some(key.into());
+        } else {
+            debug_assert!(false, "UiDerivedOp::with_value_key is only valid on FilterEq");
+        }
+        self
+    }
+
+    pub fn with_ignore_values<I, S>(mut self, values: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        if let Self::FilterEq { ignore_values, .. } = &mut self {
+            *ignore_values = values.into_iter().map(Into::into).collect();
+        } else {
+            debug_assert!(false, "UiDerivedOp::with_ignore_values is only valid on FilterEq");
+        }
+        self
+    }
+
+    pub fn with_field(mut self, f: impl Into<String>) -> Self {
+        if let Self::Sort { field, .. } = &mut self {
+            *field = Some(f.into());
+        } else {
+            debug_assert!(false, "UiDerivedOp::with_field is only valid on Sort");
+        }
+        self
+    }
+
+    pub fn with_field_key(mut self, key: impl Into<String>) -> Self {
+        if let Self::Sort { field_key, .. } = &mut self {
+            *field_key = Some(key.into());
+        } else {
+            debug_assert!(false, "UiDerivedOp::with_field_key is only valid on Sort");
+        }
+        self
+    }
+
+    pub fn with_desc(mut self, d: bool) -> Self {
+        if let Self::Sort { desc, .. } = &mut self {
+            *desc = Some(d);
+        } else {
+            debug_assert!(false, "UiDerivedOp::with_desc is only valid on Sort");
+        }
+        self
+    }
+
+    pub fn with_desc_key(mut self, key: impl Into<String>) -> Self {
+        if let Self::Sort { desc_key, .. } = &mut self {
+            *desc_key = Some(key.into());
+        } else {
+            debug_assert!(false, "UiDerivedOp::with_desc_key is only valid on Sort");
+        }
+        self
+    }
+
+    pub fn with_numeric(mut self, n: bool) -> Self {
+        if let Self::Sort { numeric, .. } = &mut self {
+            *numeric = n;
+        } else {
+            debug_assert!(false, "UiDerivedOp::with_numeric is only valid on Sort");
+        }
+        self
+    }
+}
+
 /// Reactive derived state node evaluated natively in the host DAG (Riverpod / Svelte 5).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiDerived {
@@ -897,7 +1200,24 @@ pub struct UiDerived {
     pub ops: Vec<UiDerivedOp>,
 }
 
+impl UiDerived {
+    pub fn new(id: impl Into<String>, source: impl Into<String>) -> Self {
+        Self { id: id.into(), source: source.into(), ops: Vec::new() }
+    }
+
+    pub fn op(mut self, op: UiDerivedOp) -> Self {
+        self.ops.push(op);
+        self
+    }
+
+    pub fn ops(mut self, ops: Vec<UiDerivedOp>) -> Self {
+        self.ops = ops;
+        self
+    }
+}
+
 /// Named modal sheet bound to the reactive host store.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiSheetSpec {
@@ -911,7 +1231,41 @@ pub struct UiSheetSpec {
     pub destructive: bool,
 }
 
+impl UiSheetSpec {
+    pub fn new(title: impl Into<String>, body: UiNode) -> Self {
+        Self {
+            title: title.into(),
+            body,
+            submit_label: None,
+            submit_action: None,
+            destructive: false,
+        }
+    }
+
+    pub fn submit(mut self, label: impl Into<String>, action: UiActionSpec) -> Self {
+        self.submit_label = Some(label.into());
+        self.submit_action = Some(action);
+        self
+    }
+
+    pub fn submit_label(mut self, label: impl Into<String>) -> Self {
+        self.submit_label = Some(label.into());
+        self
+    }
+
+    pub fn submit_action(mut self, action: UiActionSpec) -> Self {
+        self.submit_action = Some(action);
+        self
+    }
+
+    pub fn destructive(mut self, destructive: bool) -> Self {
+        self.destructive = destructive;
+        self
+    }
+}
+
 /// Named sub-page pushed onto the native navigation stack.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiPageSpec {
@@ -919,7 +1273,14 @@ pub struct UiPageSpec {
     pub body: UiNode,
 }
 
+impl UiPageSpec {
+    pub fn new(title: impl Into<String>, body: UiNode) -> Self {
+        Self { title: title.into(), body }
+    }
+}
+
 /// Managed periodic polling schedule owned by the host (single-flight).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiPollSpec {
@@ -927,7 +1288,14 @@ pub struct UiPollSpec {
     pub action: String,
 }
 
+impl UiPollSpec {
+    pub fn new(interval_ms: u32, action: impl Into<String>) -> Self {
+        Self { interval_ms, action: action.into() }
+    }
+}
+
 /// Top-level reactive specification returned once on mount / hot reload by `ui.spec`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiSpec {
@@ -959,6 +1327,7 @@ fn default_spec_version() -> u8 {
 }
 
 /// Host-side UI effect emitted alongside a state patch by `ui.action`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -966,18 +1335,24 @@ fn default_spec_version() -> u8 {
     rename_all_fields = "camelCase"
 )]
 pub enum UiEffect {
+    #[non_exhaustive]
     Toast {
         message: String,
         #[serde(default)]
         tone: UiTone,
     },
+    #[non_exhaustive]
     OpenSheet { sheet: String },
     CloseSheet,
+    #[non_exhaustive]
     PushPage { page: String },
     PopPage,
+    #[non_exhaustive]
     Copy { text: String },
+    #[non_exhaustive]
     Trigger { action: String },
     /// Launches a streaming `jobs.<method>` execution with live log viewer and cancel support.
+    #[non_exhaustive]
     RunJob {
         method: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -987,7 +1362,60 @@ pub enum UiEffect {
     },
 }
 
+impl UiEffect {
+    pub fn toast(tone: UiTone, message: impl Into<String>) -> Self {
+        Self::Toast { message: message.into(), tone }
+    }
+
+    pub fn open_sheet(sheet: impl Into<String>) -> Self {
+        Self::OpenSheet { sheet: sheet.into() }
+    }
+
+    pub fn close_sheet() -> Self {
+        Self::CloseSheet
+    }
+
+    pub fn push_page(page: impl Into<String>) -> Self {
+        Self::PushPage { page: page.into() }
+    }
+
+    pub fn pop_page() -> Self {
+        Self::PopPage
+    }
+
+    pub fn copy(text: impl Into<String>) -> Self {
+        Self::Copy { text: text.into() }
+    }
+
+    pub fn trigger(action: impl Into<String>) -> Self {
+        Self::Trigger { action: action.into() }
+    }
+
+    pub fn run_job(method: impl Into<String>) -> Self {
+        Self::RunJob { method: method.into(), args: None, title: None }
+    }
+
+    pub fn with_args(mut self, args: Value) -> Self {
+        if let Self::RunJob { args: slot, .. } = &mut self {
+            *slot = Some(args);
+        } else {
+            debug_assert!(false, "UiEffect::with_args is only valid on RunJob");
+        }
+        self
+    }
+
+    pub fn with_title(mut self, title: impl Into<String>) -> Self {
+        if let Self::RunJob { title: slot, .. } = &mut self {
+            *slot = Some(title.into());
+        } else {
+            debug_assert!(false, "UiEffect::with_title is only valid on RunJob");
+        }
+        self
+    }
+}
+
 /// Response envelope returned by `ui.action`: sparse state patch + UI side effects.
+#[non_exhaustive]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiActionResult {
@@ -1092,11 +1520,31 @@ impl UiActionResult {
     }
 
     pub fn toast(self, tone: UiTone, message: impl Into<String>) -> Self {
-        self.effect(UiEffect::Toast { message: message.into(), tone })
+        self.effect(UiEffect::toast(tone, message))
+    }
+
+    pub fn open_sheet(self, sheet: impl Into<String>) -> Self {
+        self.effect(UiEffect::open_sheet(sheet))
     }
 
     pub fn close_sheet(self) -> Self {
-        self.effect(UiEffect::CloseSheet)
+        self.effect(UiEffect::close_sheet())
+    }
+
+    pub fn push_page(self, page: impl Into<String>) -> Self {
+        self.effect(UiEffect::push_page(page))
+    }
+
+    pub fn pop_page(self) -> Self {
+        self.effect(UiEffect::pop_page())
+    }
+
+    pub fn copy(self, text: impl Into<String>) -> Self {
+        self.effect(UiEffect::copy(text))
+    }
+
+    pub fn trigger(self, action: impl Into<String>) -> Self {
+        self.effect(UiEffect::trigger(action))
     }
 
     pub fn run_job(
@@ -1105,153 +1553,18 @@ impl UiActionResult {
         args: Option<Value>,
         title: Option<String>,
     ) -> Self {
-        self.effect(UiEffect::RunJob {
-            method: method.into(),
-            args,
-            title,
-        })
+        let mut eff = UiEffect::run_job(method);
+        if let Some(a) = args {
+            eff = eff.with_args(a);
+        }
+        if let Some(t) = title {
+            eff = eff.with_title(t);
+        }
+        self.effect(eff)
     }
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string(self)
-    }
-}
-
-impl UiNode {
-    pub fn column(spacing: f32, children: Vec<UiNode>) -> Self {
-        Self::Column { spacing: Some(spacing), children }
-    }
-
-    pub fn row(spacing: f32, children: Vec<UiNode>) -> Self {
-        Self::Row { spacing: Some(spacing), justify: None, children }
-    }
-
-    pub fn row_between(spacing: f32, children: Vec<UiNode>) -> Self {
-        Self::Row { spacing: Some(spacing), justify: Some("between".into()), children }
-    }
-
-    pub fn grid(columns: u8, spacing: f32, children: Vec<UiNode>) -> Self {
-        Self::Grid { columns, spacing: Some(spacing), children }
-    }
-
-    pub fn card(title: Option<impl Into<String>>, children: Vec<UiNode>) -> Self {
-        Self::Card { title: title.map(Into::into), subtitle: None, children }
-    }
-
-    pub fn stat_bound(label: impl Into<String>, value_key: impl Into<String>, tone: Option<UiTone>) -> Self {
-        Self::Stat {
-            label: label.into(),
-            value: String::new(),
-            value_key: Some(value_key.into()),
-            delta: None,
-            delta_key: None,
-            tone,
-        }
-    }
-
-    pub fn kv_bound(label: impl Into<String>, value_key: impl Into<String>, monospace: bool) -> Self {
-        Self::KvRow {
-            label: label.into(),
-            value: String::new(),
-            value_key: Some(value_key.into()),
-            monospace,
-        }
-    }
-
-    pub fn image(src: impl Into<String>) -> Self {
-        Self::Image {
-            src: Some(src.into()),
-            src_key: None,
-            alt: None,
-            width: None,
-            height: None,
-            fit: None,
-            radius: None,
-        }
-    }
-
-    pub fn image_bound(src_key: impl Into<String>) -> Self {
-        Self::Image {
-            src: None,
-            src_key: Some(src_key.into()),
-            alt: None,
-            width: None,
-            height: None,
-            fit: None,
-            radius: None,
-        }
-    }
-
-    pub fn search_bar(id: impl Into<String>, bind: impl Into<String>, placeholder: impl Into<String>) -> Self {
-        Self::SearchBar {
-            id: id.into(),
-            bind: bind.into(),
-            placeholder: Some(placeholder.into()),
-        }
-    }
-
-    pub fn button_action(id: impl Into<String>, label: impl Into<String>, action: UiActionSpec) -> Self {
-        Self::Button {
-            id: id.into(),
-            label: label.into(),
-            icon: None,
-            primary: false,
-            destructive: false,
-            disabled: false,
-            disabled_key: None,
-            action: Some(action),
-        }
-    }
-
-    pub fn empty(title: impl Into<String>, icon: Option<impl Into<String>>) -> Self {
-        Self::Empty {
-            title: title.into(),
-            subtitle: None,
-            subtitle_key: None,
-            icon: icon.map(Into::into),
-            action_label: None,
-            action: None,
-        }
-    }
-
-    pub fn sparkline(metric_key: impl Into<String>) -> Self {
-        Self::Sparkline {
-            metric_key: Some(metric_key.into()),
-            labels: Vec::new(),
-            window_secs: Some(300),
-            values: Vec::new(),
-            values_key: None,
-            tone: None,
-            height: None,
-            label: None,
-        }
-    }
-
-    pub fn time_series_chart(
-        title: Option<impl Into<String>>,
-        series: Vec<UiChartSeries>,
-        unit: Option<impl Into<String>>,
-    ) -> Self {
-        Self::TimeSeriesChart {
-            title: title.map(Into::into),
-            series,
-            window_secs: Some(300),
-            unit: unit.map(Into::into),
-            y_max: None,
-            height: None,
-            area_fill: true,
-        }
-    }
-
-    pub fn heat_grid(title: Option<impl Into<String>>, cells: Vec<UiHeatCell>) -> Self {
-        Self::HeatGrid {
-            title: title.map(Into::into),
-            cells,
-            cells_key: None,
-            metric_prefix: None,
-            max_value: None,
-            columns: None,
-        }
     }
 }
 
@@ -1266,46 +1579,38 @@ mod tests {
             12.0,
             vec![
                 UiNode::search_bar("q", "query", "Filter items..."),
-                UiNode::DataTable {
-                    id: "tbl".into(),
-                    items_key: "visibleRows".into(),
-                    item_key: "id".into(),
-                    columns: vec![
+                UiNode::data_table(
+                    "tbl",
+                    "visibleRows",
+                    "id",
+                    vec![
                         UiDataColumn::new("id", "ID").monospace().sortable(),
                         UiDataColumn::new("usage", "Usage").progress().sortable().numeric(),
                     ],
-                    sort_key_bind: Some("sortKey".into()),
-                    sort_desc_bind: Some("sortDesc".into()),
-                    row_action: Some(
-                        UiActionSpec::open_sheet("detail")
-                            .with_from_row("selectedId", "id"),
-                    ),
-                    empty_text: Some("No matches".into()),
-                    dense: false,
-                },
+                )
+                .sort_key_bind("sortKey")
+                .sort_desc_bind("sortDesc")
+                .row_action(
+                    UiActionSpec::open_sheet("detail").with_from_row("selectedId", "id"),
+                )
+                .empty_text("No matches")
+                .build(),
             ],
         ))
         .state("query", "")
         .state("sortKey", "usage")
         .state("sortDesc", true)
         .state("rows", json!([]))
-        .derived(UiDerived {
-            id: "visibleRows".into(),
-            source: "rows".into(),
-            ops: vec![
-                UiDerivedOp::Search {
-                    query_key: "query".into(),
-                    fields: vec!["id".into()],
-                },
-                UiDerivedOp::Sort {
-                    field: None,
-                    field_key: Some("sortKey".into()),
-                    desc: None,
-                    desc_key: Some("sortDesc".into()),
-                    numeric: true,
-                },
-            ],
-        })
+        .derived(
+            UiDerived::new("visibleRows", "rows")
+                .op(UiDerivedOp::search("query", ["id"]))
+                .op(
+                    UiDerivedOp::sort()
+                        .with_field_key("sortKey")
+                        .with_desc_key("sortDesc")
+                        .with_numeric(true),
+                ),
+        )
         .init_action("refresh")
         .poll(2000, "refresh");
 

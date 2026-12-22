@@ -19,326 +19,260 @@ fn patch_from(obj: Value) -> UiActionResult {
 }
 
 pub fn build_spec(lang: Lang) -> UiSpec {
-    let client_tab = UiNode::Card {
-        title: Some(pick_zh_tw(lang, "Client test", "客户端测试", "用戶端測試").into()),
-        subtitle: None,
-        children: vec![
-            UiNode::Cond {
-                key: "isV2".into(),
-                equals: Some(json!(true)),
-                truthy: None,
-                then: vec![UiNode::Banner {
-                    icon: Some("warning".into()),
-                    label: "iperf v2".into(),
-                    title: pick_zh_tw(
-                        lang,
-                        "Reverse mode (-R) requires iperf3.",
-                        "反向模式 (-R) 需要 iperf3。",
-                        "反向模式 (-R) 需要 iperf3。",
+    let client_tab = UiNode::card(
+        Some(pick_zh_tw(lang, "Client test", "客户端测试", "用戶端測試")),
+        vec![
+            UiNode::cond("isV2")
+                .equals(json!(true))
+                .then(vec![
+                    UiNode::banner("iperf v2")
+                        .icon("warning")
+                        .title(pick_zh_tw(
+                            lang,
+                            "Reverse mode (-R) requires iperf3.",
+                            "反向模式 (-R) 需要 iperf3。",
+                            "反向模式 (-R) 需要 iperf3。",
+                        ))
+                        .tone(UiTone::Warning)
+                        .build(),
+                ])
+                .build(),
+            UiNode::input("iperf_host")
+                .label(pick_zh_tw(lang, "Target host", "目标主机", "目標主機"))
+                .placeholder(pick_zh_tw(
+                    lang,
+                    "IP or hostname (e.g. 192.168.1.10)",
+                    "IP 或主机名（例如 192.168.1.10）",
+                    "IP 或主機名稱（例如 192.168.1.10）",
+                ))
+                .bind("host")
+                .build(),
+            UiNode::grid(
+                2,
+                8.0,
+                vec![
+                    UiNode::input("iperf_port")
+                        .label(pick_zh_tw(lang, "Port", "端口", "連接埠"))
+                        .placeholder("5201")
+                        .value("5201")
+                        .bind("port")
+                        .build(),
+                    UiNode::select(
+                        "iperf_protocol",
+                        vec![UiOption::new("tcp", "TCP"), UiOption::new("udp", "UDP")],
                     )
-                    .into(),
-                    title_key: None,
-                    trailing: None,
-                    trailing_key: None,
-                    monospace: false,
-                    tone: Some(UiTone::Warning),
-                    action: None,
-                }],
-                otherwise: Vec::new(),
-            },
-            UiNode::Input {
-                id: "iperf_host".into(),
-                label: Some(pick_zh_tw(lang, "Target host", "目标主机", "目標主機").into()),
-                placeholder: Some(
-                    pick_zh_tw(
-                        lang,
-                        "IP or hostname (e.g. 192.168.1.10)",
-                        "IP 或主机名（例如 192.168.1.10）",
-                        "IP 或主機名稱（例如 192.168.1.10）",
-                    )
-                    .into(),
-                ),
-                value: String::new(),
-                bind: Some("host".into()),
-                obscure: false,
-            },
-            UiNode::Grid {
-                columns: 2,
-                spacing: Some(8.0),
-                children: vec![
-                    UiNode::Input {
-                        id: "iperf_port".into(),
-                        label: Some(pick_zh_tw(lang, "Port", "端口", "連接埠").into()),
-                        placeholder: Some("5201".into()),
-                        value: "5201".into(),
-                        bind: Some("port".into()),
-                        obscure: false,
-                    },
-                    UiNode::Select {
-                        id: "iperf_protocol".into(),
-                        label: Some(pick_zh_tw(lang, "Protocol", "协议", "通訊協定").into()),
-                        value: "tcp".into(),
-                        bind: Some("protocol".into()),
-                        options: vec![
-                            UiOption::new("tcp", "TCP"),
-                            UiOption::new("udp", "UDP"),
-                        ],
-                        action: None,
-                    },
-                    UiNode::Select {
-                        id: "iperf_duration".into(),
-                        label: Some(pick_zh_tw(lang, "Duration", "时长", "持續時間").into()),
-                        value: "10".into(),
-                        bind: Some("duration".into()),
-                        options: vec![
+                    .label(pick_zh_tw(lang, "Protocol", "协议", "通訊協定"))
+                    .value("tcp")
+                    .bind("protocol")
+                    .build(),
+                    UiNode::select(
+                        "iperf_duration",
+                        vec![
                             UiOption::new("5", pick_zh_tw(lang, "5 seconds", "5 秒", "5 秒")),
                             UiOption::new("10", pick_zh_tw(lang, "10 seconds", "10 秒", "10 秒")),
                             UiOption::new("20", pick_zh_tw(lang, "20 seconds", "20 秒", "20 秒")),
                             UiOption::new("30", pick_zh_tw(lang, "30 seconds", "30 秒", "30 秒")),
                             UiOption::new("60", pick_zh_tw(lang, "60 seconds", "60 秒", "60 秒")),
                         ],
-                        action: None,
-                    },
-                    UiNode::Select {
-                        id: "iperf_streams".into(),
-                        label: Some(
-                            pick_zh_tw(
-                                lang,
-                                "Parallel streams (-P)",
-                                "并发流 (-P)",
-                                "並行串流 (-P)",
-                            )
-                            .into(),
-                        ),
-                        value: "1".into(),
-                        bind: Some("streams".into()),
-                        options: vec![
+                    )
+                    .label(pick_zh_tw(lang, "Duration", "时长", "持續時間"))
+                    .value("10")
+                    .bind("duration")
+                    .build(),
+                    UiNode::select(
+                        "iperf_streams",
+                        vec![
                             UiOption::new("1", pick_zh_tw(lang, "1 stream", "1 流", "1 串流")),
                             UiOption::new("2", pick_zh_tw(lang, "2 streams", "2 流", "2 串流")),
                             UiOption::new("4", pick_zh_tw(lang, "4 streams", "4 流", "4 串流")),
                             UiOption::new("8", pick_zh_tw(lang, "8 streams", "8 流", "8 串流")),
                         ],
-                        action: None,
-                    },
+                    )
+                    .label(pick_zh_tw(
+                        lang,
+                        "Parallel streams (-P)",
+                        "并发流 (-P)",
+                        "並行串流 (-P)",
+                    ))
+                    .value("1")
+                    .bind("streams")
+                    .build(),
                 ],
-            },
-            UiNode::Input {
-                id: "iperf_bitrate".into(),
-                label: Some(
-                    pick_zh_tw(
-                        lang,
-                        "Target bitrate (optional, e.g. 100M, 1G, 0 = unlimited)",
-                        "目标速率（可选，如 100M、1G，0 表示不限）",
-                        "目標速率（選填，如 100M、1G，0 表示不限）",
-                    )
-                    .into(),
-                ),
-                placeholder: Some(
-                    pick_zh_tw(lang, "Leave empty for default", "留空使用默认值", "留空使用預設值")
-                        .into(),
-                ),
-                value: String::new(),
-                bind: Some("bitrate".into()),
-                obscure: false,
-            },
-            UiNode::Switch {
-                id: "iperf_reverse".into(),
-                label: pick_zh_tw(lang, "Reverse mode (-R)", "反向模式 (-R)", "反向模式 (-R)").into(),
-                subtitle: Some(
-                    pick_zh_tw(
-                        lang,
-                        "Server sends, client receives (download test)",
-                        "服务端发送、客户端接收（下行测试）",
-                        "伺服端傳送、用戶端接收（下載測試）",
-                    )
-                    .into(),
-                ),
-                value: false,
-                bind: Some("reverse".into()),
-                action: None,
-            },
-            UiNode::Button {
-                id: "iperf_start_client".into(),
-                label: pick_zh_tw(lang, "Start client test", "开始客户端测试", "開始用戶端測試")
-                    .into(),
-                icon: Some("play_arrow".into()),
-                primary: true,
-                destructive: false,
-                disabled: false,
-                disabled_key: Some("unavailable".into()),
-                action: Some(UiActionSpec::remote("start_client").with_send_keys([
-                    "host",
-                    "port",
-                    "protocol",
-                    "duration",
-                    "streams",
-                    "reverse",
-                    "bitrate",
-                ])),
-            },
+            ),
+            UiNode::input("iperf_bitrate")
+                .label(pick_zh_tw(
+                    lang,
+                    "Target bitrate (optional, e.g. 100M, 1G, 0 = unlimited)",
+                    "目标速率（可选，如 100M、1G，0 表示不限）",
+                    "目標速率（選填，如 100M、1G，0 表示不限）",
+                ))
+                .placeholder(pick_zh_tw(
+                    lang,
+                    "Leave empty for default",
+                    "留空使用默认值",
+                    "留空使用預設值",
+                ))
+                .bind("bitrate")
+                .build(),
+            UiNode::switch(
+                "iperf_reverse",
+                pick_zh_tw(lang, "Reverse mode (-R)", "反向模式 (-R)", "反向模式 (-R)"),
+            )
+            .subtitle(pick_zh_tw(
+                lang,
+                "Server sends, client receives (download test)",
+                "服务端发送、客户端接收（下行测试）",
+                "伺服端傳送、用戶端接收（下載測試）",
+            ))
+            .bind("reverse")
+            .build(),
+            UiNode::button(
+                "iperf_start_client",
+                pick_zh_tw(lang, "Start client test", "开始客户端测试", "開始用戶端測試"),
+            )
+            .icon("play_arrow")
+            .primary(true)
+            .disabled_key("unavailable")
+            .action(UiActionSpec::remote("start_client").with_send_keys([
+                "host",
+                "port",
+                "protocol",
+                "duration",
+                "streams",
+                "reverse",
+                "bitrate",
+            ]))
+            .build(),
         ],
-    };
+    );
 
-    let server_tab = UiNode::Card {
-        title: Some(pick_zh_tw(lang, "Server listener", "服务端监听", "伺服端監聽").into()),
-        subtitle: None,
-        children: vec![
-            UiNode::Cond {
-                key: "isV2".into(),
-                equals: Some(json!(true)),
-                truthy: None,
-                then: vec![UiNode::Banner {
-                    icon: Some("warning".into()),
-                    label: "iperf v2".into(),
-                    title: pick_zh_tw(
-                        lang,
-                        "One-off mode (-1) requires iperf3; disable it to run iperf v2.",
-                        "单次模式 (-1) 需要 iperf3；运行 iperf v2 请先关闭该选项。",
-                        "單次模式 (-1) 需要 iperf3；執行 iperf v2 請先關閉此選項。",
-                    )
-                    .into(),
-                    title_key: None,
-                    trailing: None,
-                    trailing_key: None,
-                    monospace: false,
-                    tone: Some(UiTone::Warning),
-                    action: None,
-                }],
-                otherwise: Vec::new(),
-            },
-            UiNode::Grid {
-                columns: 2,
-                spacing: Some(8.0),
-                children: vec![
-                    UiNode::Input {
-                        id: "iperf_srv_port".into(),
-                        label: Some(pick_zh_tw(lang, "Listen port", "监听端口", "監聽連接埠").into()),
-                        placeholder: Some("5201".into()),
-                        value: "5201".into(),
-                        bind: Some("serverPort".into()),
-                        obscure: false,
-                    },
-                    UiNode::Input {
-                        id: "iperf_srv_bind".into(),
-                        label: Some(
-                            pick_zh_tw(
-                                lang,
-                                "Bind address (optional)",
-                                "绑定地址（可选）",
-                                "繫結位址（選填）",
-                            )
-                            .into(),
-                        ),
-                        placeholder: Some(
-                            pick_zh_tw(lang, "All interfaces", "所有网卡", "所有介面").into(),
-                        ),
-                        value: String::new(),
-                        bind: Some("bindAddr".into()),
-                        obscure: false,
-                    },
+    let server_tab = UiNode::card(
+        Some(pick_zh_tw(lang, "Server listener", "服务端监听", "伺服端監聽")),
+        vec![
+            UiNode::cond("isV2")
+                .equals(json!(true))
+                .then(vec![
+                    UiNode::banner("iperf v2")
+                        .icon("warning")
+                        .title(pick_zh_tw(
+                            lang,
+                            "One-off mode (-1) requires iperf3; disable it to run iperf v2.",
+                            "单次模式 (-1) 需要 iperf3；运行 iperf v2 请先关闭该选项。",
+                            "單次模式 (-1) 需要 iperf3；執行 iperf v2 請先關閉此選項。",
+                        ))
+                        .tone(UiTone::Warning)
+                        .build(),
+                ])
+                .build(),
+            UiNode::grid(
+                2,
+                8.0,
+                vec![
+                    UiNode::input("iperf_srv_port")
+                        .label(pick_zh_tw(lang, "Listen port", "监听端口", "監聽連接埠"))
+                        .placeholder("5201")
+                        .value("5201")
+                        .bind("serverPort")
+                        .build(),
+                    UiNode::input("iperf_srv_bind")
+                        .label(pick_zh_tw(
+                            lang,
+                            "Bind address (optional)",
+                            "绑定地址（可选）",
+                            "繫結位址（選填）",
+                        ))
+                        .placeholder(pick_zh_tw(lang, "All interfaces", "所有网卡", "所有介面"))
+                        .bind("bindAddr")
+                        .build(),
                 ],
-            },
-            UiNode::Switch {
-                id: "iperf_srv_oneoff".into(),
-                label: pick_zh_tw(
+            ),
+            UiNode::switch(
+                "iperf_srv_oneoff",
+                pick_zh_tw(
                     lang,
                     "Exit after one client test (-1)",
                     "单次测试后退出 (-1)",
                     "單次測試後退出 (-1)",
-                )
-                .into(),
-                subtitle: Some(
-                    pick_zh_tw(
-                        lang,
-                        "Stops server automatically after a single run",
-                        "完成一次测试后自动停止服务端",
-                        "完成一次測試後自動停止伺服端",
-                    )
-                    .into(),
                 ),
-                value: true,
-                bind: Some("oneOff".into()),
-                action: None,
-            },
-            UiNode::Button {
-                id: "iperf_start_server".into(),
-                label: pick_zh_tw(lang, "Start iPerf3 server", "启动 iPerf3 服务端", "啟動 iPerf3 伺服端")
-                    .into(),
-                icon: Some("play_arrow".into()),
-                primary: true,
-                destructive: false,
-                disabled: false,
-                disabled_key: Some("unavailable".into()),
-                action: Some(UiActionSpec::remote("start_server").with_send_keys([
-                    "serverPort",
-                    "bindAddr",
-                    "oneOff",
-                ])),
-            },
+            )
+            .subtitle(pick_zh_tw(
+                lang,
+                "Stops server automatically after a single run",
+                "完成一次测试后自动停止服务端",
+                "完成一次測試後自動停止伺服端",
+            ))
+            .value(true)
+            .bind("oneOff")
+            .build(),
+            UiNode::button(
+                "iperf_start_server",
+                pick_zh_tw(
+                    lang,
+                    "Start iPerf3 server",
+                    "启动 iPerf3 服务端",
+                    "啟動 iPerf3 伺服端",
+                ),
+            )
+            .icon("play_arrow")
+            .primary(true)
+            .disabled_key("unavailable")
+            .action(UiActionSpec::remote("start_server").with_send_keys([
+                "serverPort",
+                "bindAddr",
+                "oneOff",
+            ]))
+            .build(),
         ],
-    };
+    );
 
     let root = UiNode::column(
         10.0,
         vec![
-            UiNode::Cond {
-                key: "unavailable".into(),
-                equals: None,
-                truthy: Some(true),
-                then: vec![UiNode::Empty {
-                    title: pick_zh_tw(
+            UiNode::cond("unavailable")
+                .truthy(true)
+                .then(vec![
+                    UiNode::empty_builder(pick_zh_tw(
                         lang,
                         "iperf3 not installed",
                         "未安装 iperf3",
                         "未安裝 iperf3",
-                    )
-                    .into(),
-                    subtitle: Some(
-                        pick_zh_tw(
-                            lang,
-                            "Install iperf3 on this host via apt, dnf, apk, or brew.",
-                            "请通过 apt、dnf、apk 或 brew 在此主机上安装 iperf3。",
-                            "請透過 apt、dnf、apk 或 brew 在此主機上安裝 iperf3。",
-                        )
-                        .into(),
-                    ),
-                    subtitle_key: None,
-                    icon: Some("speed".into()),
-                    action_label: None,
-                    action: None,
-                }],
-                otherwise: vec![
-                    UiNode::Cond {
-                        key: "versionText".into(),
-                        equals: None,
-                        truthy: Some(true),
-                        then: vec![UiNode::Badge {
-                            text: String::new(),
-                            text_key: Some("versionText".into()),
-                            icon: Some("speed".into()),
-                            tone: Some(UiTone::Success),
-                        }],
-                        otherwise: Vec::new(),
-                    },
-                    UiNode::Tabs {
-                        id: "iperf_mode_tabs".into(),
-                        selected: "client".into(),
-                        bind: Some("mode".into()),
-                        options: vec![
+                    ))
+                    .subtitle(pick_zh_tw(
+                        lang,
+                        "Install iperf3 on this host via apt, dnf, apk, or brew.",
+                        "请通过 apt、dnf、apk 或 brew 在此主机上安装 iperf3。",
+                        "請透過 apt、dnf、apk 或 brew 在此主機上安裝 iperf3。",
+                    ))
+                    .icon("speed")
+                    .build(),
+                ])
+                .otherwise(vec![
+                    UiNode::cond("versionText")
+                        .truthy(true)
+                        .then(vec![
+                            UiNode::badge_bound("versionText")
+                                .icon("speed")
+                                .tone(UiTone::Success)
+                                .build(),
+                        ])
+                        .build(),
+                    UiNode::tabs(
+                        "iperf_mode_tabs",
+                        vec![
                             UiOption::new("client", pick_zh_tw(lang, "Client", "客户端", "用戶端")),
                             UiOption::new("server", pick_zh_tw(lang, "Server", "服务端", "伺服端")),
                         ],
-                        action: None,
-                    },
-                    UiNode::Cond {
-                        key: "mode".into(),
-                        equals: Some(json!("client")),
-                        truthy: None,
-                        then: vec![client_tab],
-                        otherwise: vec![server_tab],
-                    },
-                ],
-            },
+                    )
+                    .selected("client")
+                    .bind("mode")
+                    .build(),
+                    UiNode::cond("mode")
+                        .equals(json!("client"))
+                        .then(vec![client_tab])
+                        .otherwise(vec![server_tab])
+                        .build(),
+                ])
+                .build(),
         ],
     );
 
@@ -357,12 +291,12 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .state("serverPort", json!("5201"))
         .state("bindAddr", json!(""))
         .state("oneOff", json!(true))
-        .header_action(UiHeaderAction {
-            id: "refresh".into(),
-            label: pick_zh_tw(lang, "Refresh", "刷新", "重新整理").into(),
-            icon: "refresh".into(),
-            action: UiActionSpec::remote("load"),
-        })
+        .header_action(UiHeaderAction::new(
+            "refresh",
+            pick_zh_tw(lang, "Refresh", "刷新", "重新整理"),
+            "refresh",
+            UiActionSpec::remote("load"),
+        ))
         .init_action("load")
         .refresh_action("load")
 }
@@ -651,25 +585,19 @@ mod wasm_entry {
         fn card() -> Result<String, Error> {
             let probe = probe_live()?;
             let Some(binary) = probe.binary else {
-                return serde_json::to_string(&UiNode::Hidden)
+                return serde_json::to_string(&UiNode::hidden())
                     .map_err(|e| Error::Internal(e.to_string()));
             };
             let node = UiNode::row(
                 8.0,
                 vec![
-                    UiNode::Badge {
-                        text: binary,
-                        text_key: None,
-                        icon: Some("network".into()),
-                        tone: Some(UiTone::Success),
-                    },
-                    UiNode::Text {
-                        text: probe.version.unwrap_or_default(),
-                        text_key: None,
-                        style: Some("caption".into()),
-                        monospace: false,
-                        tone: None,
-                    },
+                    UiNode::badge(binary)
+                        .icon("network")
+                        .tone(UiTone::Success)
+                        .build(),
+                    UiNode::text(probe.version.unwrap_or_default())
+                        .style("caption")
+                        .build(),
                 ],
             );
             serde_json::to_string(&node).map_err(|e| Error::Internal(e.to_string()))

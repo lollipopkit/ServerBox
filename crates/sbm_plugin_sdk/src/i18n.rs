@@ -1,6 +1,7 @@
 //! Lightweight locale parsing and string lookup helpers for Wasm plugins.
 
 /// Supported ServerBox UI languages aligned with `lib/l10n/*.arb`.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Lang {
     #[default]
