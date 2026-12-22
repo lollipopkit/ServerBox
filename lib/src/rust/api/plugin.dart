@@ -9,9 +9,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'plugin.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `fan_out_and_parse`, `get_manager`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `reply_err`, `run_local_probe_cmd`, `shared_metrics`, `slot_lock`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DartHostBridge`, `ProbeParseHost`, `RuntimeSlot`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `schedule_list`, `schedule_run_now`, `schedule_set`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
+// These functions are ignored because they are not marked as `pub`: `app_http_client`, `fan_out_and_parse`, `get_manager`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `reply_err`, `run_local_probe_cmd`, `shared_metrics`, `slot_lock`, `wait_cancel_signal`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppPolicyDnsResolver`, `DartHostBridge`, `ProbeParseHost`, `RuntimeSlot`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
 
 /// Allocates a fresh cancellation token for [`plugin_invoke_cancellable`].
 PluginCancelToken pluginCancelToken() =>
@@ -51,6 +51,7 @@ Future<PluginInfo> pluginInstallFsba({
   required bool approvePermissions,
   List<String>? reviewedPermissions,
   List<String>? reviewedExecAllow,
+  List<String>? reviewedHttpAllow,
   List<String>? preApprovedPermissions,
   bool? initialEnabled,
   PluginExpectedInstall? expectedState,
@@ -60,6 +61,7 @@ Future<PluginInfo> pluginInstallFsba({
   approvePermissions: approvePermissions,
   reviewedPermissions: reviewedPermissions,
   reviewedExecAllow: reviewedExecAllow,
+  reviewedHttpAllow: reviewedHttpAllow,
   preApprovedPermissions: preApprovedPermissions,
   initialEnabled: initialEnabled,
   expectedState: expectedState,
@@ -73,12 +75,14 @@ Future<PluginInfo> pluginMountDevDir({
   required bool approvePermissions,
   List<String>? reviewedPermissions,
   List<String>? reviewedExecAllow,
+  List<String>? reviewedHttpAllow,
 }) => RustLib.instance.api.crateApiPluginPluginMountDevDir(
   dir: dir,
   locale: locale,
   approvePermissions: approvePermissions,
   reviewedPermissions: reviewedPermissions,
   reviewedExecAllow: reviewedExecAllow,
+  reviewedHttpAllow: reviewedHttpAllow,
 );
 
 /// Atomically reloads [id] from disk; keeps the previous generation active if
@@ -93,11 +97,13 @@ Future<PluginInfo> pluginApprovePermissions({
   required String locale,
   List<String>? expectedPermissions,
   List<String>? expectedExecAllow,
+  List<String>? expectedHttpAllow,
 }) => RustLib.instance.api.crateApiPluginPluginApprovePermissions(
   id: id,
   locale: locale,
   expectedPermissions: expectedPermissions,
   expectedExecAllow: expectedExecAllow,
+  expectedHttpAllow: expectedHttpAllow,
 );
 
 Future<void> pluginSetEnabled({required String id, required bool enabled}) =>
@@ -506,6 +512,8 @@ sealed class PluginHostCall with _$PluginHostCall {
     Uint8List? body,
     required int timeoutSecs,
   }) = PluginHostCall_HttpFetch;
+  const factory PluginHostCall.checkServerScope() =
+      PluginHostCall_CheckServerScope;
   const factory PluginHostCall.scheduleList() = PluginHostCall_ScheduleList;
   const factory PluginHostCall.scheduleSet({
     required String taskId,
@@ -573,6 +581,7 @@ class PluginInfo {
   final String? icon;
   final List<String> permissions;
   final List<String> execAllow;
+  final List<String> httpAllow;
   final List<String> os;
   final String? cardSlot;
   final List<String> approvedPermissions;
@@ -601,6 +610,7 @@ class PluginInfo {
     this.icon,
     required this.permissions,
     required this.execAllow,
+    required this.httpAllow,
     required this.os,
     this.cardSlot,
     required this.approvedPermissions,
@@ -631,6 +641,7 @@ class PluginInfo {
       icon.hashCode ^
       permissions.hashCode ^
       execAllow.hashCode ^
+      httpAllow.hashCode ^
       os.hashCode ^
       cardSlot.hashCode ^
       approvedPermissions.hashCode ^
@@ -663,6 +674,7 @@ class PluginInfo {
           icon == other.icon &&
           permissions == other.permissions &&
           execAllow == other.execAllow &&
+          httpAllow == other.httpAllow &&
           os == other.os &&
           cardSlot == other.cardSlot &&
           approvedPermissions == other.approvedPermissions &&
@@ -822,6 +834,7 @@ class PluginPreview {
   final String? iconMime;
   final List<String> permissions;
   final List<String> execAllow;
+  final List<String> httpAllow;
   final List<String> os;
   final String? cardSlot;
   final String? signer;
@@ -839,6 +852,7 @@ class PluginPreview {
     this.iconMime,
     required this.permissions,
     required this.execAllow,
+    required this.httpAllow,
     required this.os,
     this.cardSlot,
     this.signer,
@@ -858,6 +872,7 @@ class PluginPreview {
       iconMime.hashCode ^
       permissions.hashCode ^
       execAllow.hashCode ^
+      httpAllow.hashCode ^
       os.hashCode ^
       cardSlot.hashCode ^
       signer.hashCode ^
@@ -879,6 +894,7 @@ class PluginPreview {
           iconMime == other.iconMime &&
           permissions == other.permissions &&
           execAllow == other.execAllow &&
+          httpAllow == other.httpAllow &&
           os == other.os &&
           cardSlot == other.cardSlot &&
           signer == other.signer &&

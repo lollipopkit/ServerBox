@@ -162,7 +162,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-gpu"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "roxmltree",
  "sbm_plugin_sdk",
@@ -193,7 +193,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-sensors"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-services"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-shares"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -223,7 +223,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-storage"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-users"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",

@@ -439,9 +439,10 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       final notifier = ref.read(pluginsProvider.notifier);
       for (final entry in entries) {
         if (!mounted) break;
-        final expectedSigner = entry.isOfficial
-            ? (entry.signedBy ?? PluginCatalog.trustedFirstPartyKeys.first)
-            : entry.signedBy;
+        final requireFirstParty =
+            entry.isOfficial ||
+            (entry.signedBy != null &&
+                PluginCatalog.trustedFirstPartyKeys.contains(entry.signedBy));
         try {
           final bytes = await PluginCatalog.downloadAndVerify(svc, entry);
           if (!mounted) break;
@@ -453,7 +454,11 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
               actual: preview.id,
             );
           }
-          if (expectedSigner != null && preview.signer != expectedSigner) {
+          if (requireFirstParty &&
+              (preview.signer == null ||
+                  !PluginCatalog.trustedFirstPartyKeys.contains(
+                    preview.signer,
+                  ))) {
             throw const ffi.PluginBridgeError.badSignature();
           }
           final liveExisting = ref
@@ -471,7 +476,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
               preview.version == entry.version &&
               entry.permissions.toSet().containsAll(preview.permissions) &&
               !preview.permissions.any(pluginHighRiskPermissions.contains) &&
-              preview.execAllow.isEmpty;
+              preview.execAllow.isEmpty &&
+              preview.httpAllow.isEmpty &&
+              (liveExisting == null || liveExisting.httpAllow.isEmpty);
           if (!coveredByExisting && !coveredByBatchReview) {
             final ok = await showPluginPermissionSheet(
               this.context,
@@ -480,6 +487,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
               version: preview.version,
               permissions: preview.permissions,
               execAllow: preview.execAllow,
+              httpAllow: preview.httpAllow,
               glyph: preview.glyph,
               tone: preview.tone,
               iconBytes: preview.iconBytes,
@@ -498,6 +506,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
             approvePermissions: !coveredByExisting,
             reviewedPermissions: coveredByExisting ? null : preview.permissions,
             reviewedExecAllow: coveredByExisting ? null : preview.execAllow,
+            reviewedHttpAllow: coveredByExisting ? null : preview.httpAllow,
           );
           installedCount++;
         } catch (e) {
@@ -528,7 +537,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     BuildContext context,
     List<int> bytes, {
     String? expectedId,
-    String? expectedSigner,
+    bool requireFirstPartySigner = false,
   }) async {
     final notifier = ref.read(pluginsProvider.notifier);
     final preview = await notifier.inspectFsba(bytes);
@@ -539,7 +548,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         actual: preview.id,
       );
     }
-    if (expectedSigner != null && preview.signer != expectedSigner) {
+    if (requireFirstPartySigner &&
+        (preview.signer == null ||
+            !PluginCatalog.trustedFirstPartyKeys.contains(preview.signer))) {
       throw const ffi.PluginBridgeError.badSignature();
     }
     final confirmed = await showPluginPermissionSheet(
@@ -549,6 +560,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       version: preview.version,
       permissions: preview.permissions,
       execAllow: preview.execAllow,
+      httpAllow: preview.httpAllow,
       glyph: preview.glyph,
       tone: preview.tone,
       iconBytes: preview.iconBytes,
@@ -561,6 +573,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       approvePermissions: true,
       reviewedPermissions: preview.permissions,
       reviewedExecAllow: preview.execAllow,
+      reviewedHttpAllow: preview.httpAllow,
     );
     if (!context.mounted) return;
     Toast.success('${info.title} v${info.version}');
@@ -640,6 +653,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         version: preview.version,
         permissions: preview.permissions,
         execAllow: preview.execAllow,
+        httpAllow: preview.httpAllow,
         glyph: preview.glyph,
         tone: preview.tone,
         iconBytes: preview.iconBytes,
@@ -652,6 +666,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         approvePermissions: true,
         reviewedPermissions: preview.permissions,
         reviewedExecAllow: preview.execAllow,
+        reviewedHttpAllow: preview.httpAllow,
       );
       if (!context.mounted) return;
       Toast.success('${info.title} (dev)');
@@ -824,9 +839,10 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     PluginCatalogEntry entry,
   ) async {
     if (_busy) return;
-    final expectedSigner = entry.isOfficial
-        ? (entry.signedBy ?? PluginCatalog.trustedFirstPartyKeys.first)
-        : entry.signedBy;
+    final requireFirstParty =
+        entry.isOfficial ||
+        (entry.signedBy != null &&
+            PluginCatalog.trustedFirstPartyKeys.contains(entry.signedBy));
     setState(() => _installing = true);
     try {
       final svc = ref.read(pluginServiceProvider);
@@ -836,7 +852,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         this.context,
         bytes,
         expectedId: entry.id,
-        expectedSigner: expectedSigner,
+        requireFirstPartySigner: requireFirstParty,
       );
     } on ffi.PluginBridgeError catch (e) {
       Toast.error(formatPluginBridgeError(e));
@@ -865,6 +881,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         version: plugin.version,
         permissions: plugin.permissions,
         execAllow: plugin.execAllow,
+        httpAllow: plugin.httpAllow,
         glyph: plugin.glyph,
         tone: plugin.tone,
         pluginGeneration: plugin.generation,
@@ -880,6 +897,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
               plugin.id,
               expectedPermissions: plugin.permissions,
               expectedExecAllow: plugin.execAllow,
+              expectedHttpAllow: plugin.httpAllow,
             );
       } on ffi.PluginBridgeError catch (e) {
         Toast.error(formatPluginBridgeError(e));

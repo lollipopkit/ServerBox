@@ -2255,7 +2255,7 @@ extension PluginHostCallPatterns on PluginHostCall {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginHostCall_Log value)?  log,TResult Function( PluginHostCall_Exec value)?  exec,TResult Function( PluginHostCall_ExecArgv value)?  execArgv,TResult Function( PluginHostCall_ExecRoot value)?  execRoot,TResult Function( PluginHostCall_ExecRootStdin value)?  execRootStdin,TResult Function( PluginHostCall_JobLine value)?  jobLine,TResult Function( PluginHostCall_JobRun value)?  jobRun,TResult Function( PluginHostCall_JobRunRoot value)?  jobRunRoot,TResult Function( PluginHostCall_StoreGet value)?  storeGet,TResult Function( PluginHostCall_StoreSet value)?  storeSet,TResult Function( PluginHostCall_StoreDelete value)?  storeDelete,TResult Function( PluginHostCall_StoreClearBucket value)?  storeClearBucket,TResult Function( PluginHostCall_StoreList value)?  storeList,TResult Function( PluginHostCall_StoreUsage value)?  storeUsage,TResult Function( PluginHostCall_HttpFetch value)?  httpFetch,TResult Function( PluginHostCall_ScheduleList value)?  scheduleList,TResult Function( PluginHostCall_ScheduleSet value)?  scheduleSet,TResult Function( PluginHostCall_ScheduleRunNow value)?  scheduleRunNow,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginHostCall_Log value)?  log,TResult Function( PluginHostCall_Exec value)?  exec,TResult Function( PluginHostCall_ExecArgv value)?  execArgv,TResult Function( PluginHostCall_ExecRoot value)?  execRoot,TResult Function( PluginHostCall_ExecRootStdin value)?  execRootStdin,TResult Function( PluginHostCall_JobLine value)?  jobLine,TResult Function( PluginHostCall_JobRun value)?  jobRun,TResult Function( PluginHostCall_JobRunRoot value)?  jobRunRoot,TResult Function( PluginHostCall_StoreGet value)?  storeGet,TResult Function( PluginHostCall_StoreSet value)?  storeSet,TResult Function( PluginHostCall_StoreDelete value)?  storeDelete,TResult Function( PluginHostCall_StoreClearBucket value)?  storeClearBucket,TResult Function( PluginHostCall_StoreList value)?  storeList,TResult Function( PluginHostCall_StoreUsage value)?  storeUsage,TResult Function( PluginHostCall_HttpFetch value)?  httpFetch,TResult Function( PluginHostCall_CheckServerScope value)?  checkServerScope,TResult Function( PluginHostCall_ScheduleList value)?  scheduleList,TResult Function( PluginHostCall_ScheduleSet value)?  scheduleSet,TResult Function( PluginHostCall_ScheduleRunNow value)?  scheduleRunNow,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case PluginHostCall_Log() when log != null:
@@ -2273,7 +2273,8 @@ return storeDelete(_that);case PluginHostCall_StoreClearBucket() when storeClear
 return storeClearBucket(_that);case PluginHostCall_StoreList() when storeList != null:
 return storeList(_that);case PluginHostCall_StoreUsage() when storeUsage != null:
 return storeUsage(_that);case PluginHostCall_HttpFetch() when httpFetch != null:
-return httpFetch(_that);case PluginHostCall_ScheduleList() when scheduleList != null:
+return httpFetch(_that);case PluginHostCall_CheckServerScope() when checkServerScope != null:
+return checkServerScope(_that);case PluginHostCall_ScheduleList() when scheduleList != null:
 return scheduleList(_that);case PluginHostCall_ScheduleSet() when scheduleSet != null:
 return scheduleSet(_that);case PluginHostCall_ScheduleRunNow() when scheduleRunNow != null:
 return scheduleRunNow(_that);case _:
@@ -2294,7 +2295,7 @@ return scheduleRunNow(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginHostCall_Log value)  log,required TResult Function( PluginHostCall_Exec value)  exec,required TResult Function( PluginHostCall_ExecArgv value)  execArgv,required TResult Function( PluginHostCall_ExecRoot value)  execRoot,required TResult Function( PluginHostCall_ExecRootStdin value)  execRootStdin,required TResult Function( PluginHostCall_JobLine value)  jobLine,required TResult Function( PluginHostCall_JobRun value)  jobRun,required TResult Function( PluginHostCall_JobRunRoot value)  jobRunRoot,required TResult Function( PluginHostCall_StoreGet value)  storeGet,required TResult Function( PluginHostCall_StoreSet value)  storeSet,required TResult Function( PluginHostCall_StoreDelete value)  storeDelete,required TResult Function( PluginHostCall_StoreClearBucket value)  storeClearBucket,required TResult Function( PluginHostCall_StoreList value)  storeList,required TResult Function( PluginHostCall_StoreUsage value)  storeUsage,required TResult Function( PluginHostCall_HttpFetch value)  httpFetch,required TResult Function( PluginHostCall_ScheduleList value)  scheduleList,required TResult Function( PluginHostCall_ScheduleSet value)  scheduleSet,required TResult Function( PluginHostCall_ScheduleRunNow value)  scheduleRunNow,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginHostCall_Log value)  log,required TResult Function( PluginHostCall_Exec value)  exec,required TResult Function( PluginHostCall_ExecArgv value)  execArgv,required TResult Function( PluginHostCall_ExecRoot value)  execRoot,required TResult Function( PluginHostCall_ExecRootStdin value)  execRootStdin,required TResult Function( PluginHostCall_JobLine value)  jobLine,required TResult Function( PluginHostCall_JobRun value)  jobRun,required TResult Function( PluginHostCall_JobRunRoot value)  jobRunRoot,required TResult Function( PluginHostCall_StoreGet value)  storeGet,required TResult Function( PluginHostCall_StoreSet value)  storeSet,required TResult Function( PluginHostCall_StoreDelete value)  storeDelete,required TResult Function( PluginHostCall_StoreClearBucket value)  storeClearBucket,required TResult Function( PluginHostCall_StoreList value)  storeList,required TResult Function( PluginHostCall_StoreUsage value)  storeUsage,required TResult Function( PluginHostCall_HttpFetch value)  httpFetch,required TResult Function( PluginHostCall_CheckServerScope value)  checkServerScope,required TResult Function( PluginHostCall_ScheduleList value)  scheduleList,required TResult Function( PluginHostCall_ScheduleSet value)  scheduleSet,required TResult Function( PluginHostCall_ScheduleRunNow value)  scheduleRunNow,}){
 final _that = this;
 switch (_that) {
 case PluginHostCall_Log():
@@ -2312,7 +2313,8 @@ return storeDelete(_that);case PluginHostCall_StoreClearBucket():
 return storeClearBucket(_that);case PluginHostCall_StoreList():
 return storeList(_that);case PluginHostCall_StoreUsage():
 return storeUsage(_that);case PluginHostCall_HttpFetch():
-return httpFetch(_that);case PluginHostCall_ScheduleList():
+return httpFetch(_that);case PluginHostCall_CheckServerScope():
+return checkServerScope(_that);case PluginHostCall_ScheduleList():
 return scheduleList(_that);case PluginHostCall_ScheduleSet():
 return scheduleSet(_that);case PluginHostCall_ScheduleRunNow():
 return scheduleRunNow(_that);}
@@ -2329,7 +2331,7 @@ return scheduleRunNow(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginHostCall_Log value)?  log,TResult? Function( PluginHostCall_Exec value)?  exec,TResult? Function( PluginHostCall_ExecArgv value)?  execArgv,TResult? Function( PluginHostCall_ExecRoot value)?  execRoot,TResult? Function( PluginHostCall_ExecRootStdin value)?  execRootStdin,TResult? Function( PluginHostCall_JobLine value)?  jobLine,TResult? Function( PluginHostCall_JobRun value)?  jobRun,TResult? Function( PluginHostCall_JobRunRoot value)?  jobRunRoot,TResult? Function( PluginHostCall_StoreGet value)?  storeGet,TResult? Function( PluginHostCall_StoreSet value)?  storeSet,TResult? Function( PluginHostCall_StoreDelete value)?  storeDelete,TResult? Function( PluginHostCall_StoreClearBucket value)?  storeClearBucket,TResult? Function( PluginHostCall_StoreList value)?  storeList,TResult? Function( PluginHostCall_StoreUsage value)?  storeUsage,TResult? Function( PluginHostCall_HttpFetch value)?  httpFetch,TResult? Function( PluginHostCall_ScheduleList value)?  scheduleList,TResult? Function( PluginHostCall_ScheduleSet value)?  scheduleSet,TResult? Function( PluginHostCall_ScheduleRunNow value)?  scheduleRunNow,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginHostCall_Log value)?  log,TResult? Function( PluginHostCall_Exec value)?  exec,TResult? Function( PluginHostCall_ExecArgv value)?  execArgv,TResult? Function( PluginHostCall_ExecRoot value)?  execRoot,TResult? Function( PluginHostCall_ExecRootStdin value)?  execRootStdin,TResult? Function( PluginHostCall_JobLine value)?  jobLine,TResult? Function( PluginHostCall_JobRun value)?  jobRun,TResult? Function( PluginHostCall_JobRunRoot value)?  jobRunRoot,TResult? Function( PluginHostCall_StoreGet value)?  storeGet,TResult? Function( PluginHostCall_StoreSet value)?  storeSet,TResult? Function( PluginHostCall_StoreDelete value)?  storeDelete,TResult? Function( PluginHostCall_StoreClearBucket value)?  storeClearBucket,TResult? Function( PluginHostCall_StoreList value)?  storeList,TResult? Function( PluginHostCall_StoreUsage value)?  storeUsage,TResult? Function( PluginHostCall_HttpFetch value)?  httpFetch,TResult? Function( PluginHostCall_CheckServerScope value)?  checkServerScope,TResult? Function( PluginHostCall_ScheduleList value)?  scheduleList,TResult? Function( PluginHostCall_ScheduleSet value)?  scheduleSet,TResult? Function( PluginHostCall_ScheduleRunNow value)?  scheduleRunNow,}){
 final _that = this;
 switch (_that) {
 case PluginHostCall_Log() when log != null:
@@ -2347,7 +2349,8 @@ return storeDelete(_that);case PluginHostCall_StoreClearBucket() when storeClear
 return storeClearBucket(_that);case PluginHostCall_StoreList() when storeList != null:
 return storeList(_that);case PluginHostCall_StoreUsage() when storeUsage != null:
 return storeUsage(_that);case PluginHostCall_HttpFetch() when httpFetch != null:
-return httpFetch(_that);case PluginHostCall_ScheduleList() when scheduleList != null:
+return httpFetch(_that);case PluginHostCall_CheckServerScope() when checkServerScope != null:
+return checkServerScope(_that);case PluginHostCall_ScheduleList() when scheduleList != null:
 return scheduleList(_that);case PluginHostCall_ScheduleSet() when scheduleSet != null:
 return scheduleSet(_that);case PluginHostCall_ScheduleRunNow() when scheduleRunNow != null:
 return scheduleRunNow(_that);case _:
@@ -2367,7 +2370,7 @@ return scheduleRunNow(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( PluginLogLevel level,  String message)?  log,TResult Function( String script,  Uint8List? stdin)?  exec,TResult Function( List<String> argv,  Uint8List? stdin)?  execArgv,TResult Function( String script)?  execRoot,TResult Function( String script,  Uint8List stdin)?  execRootStdin,TResult Function( String text)?  jobLine,TResult Function( String script)?  jobRun,TResult Function( String script)?  jobRunRoot,TResult Function( String bucket,  String key)?  storeGet,TResult Function( String bucket,  String key,  Uint8List value,  int? ttlSecs)?  storeSet,TResult Function( String bucket,  String key)?  storeDelete,TResult Function( String bucket)?  storeClearBucket,TResult Function( String bucket,  String? prefix,  int limit)?  storeList,TResult Function()?  storeUsage,TResult Function( String method,  String url,  List<(String, String,)> headers,  Uint8List? body,  int timeoutSecs)?  httpFetch,TResult Function()?  scheduleList,TResult Function( String taskId,  PluginScheduleCadence? cadence)?  scheduleSet,TResult Function( String taskId)?  scheduleRunNow,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( PluginLogLevel level,  String message)?  log,TResult Function( String script,  Uint8List? stdin)?  exec,TResult Function( List<String> argv,  Uint8List? stdin)?  execArgv,TResult Function( String script)?  execRoot,TResult Function( String script,  Uint8List stdin)?  execRootStdin,TResult Function( String text)?  jobLine,TResult Function( String script)?  jobRun,TResult Function( String script)?  jobRunRoot,TResult Function( String bucket,  String key)?  storeGet,TResult Function( String bucket,  String key,  Uint8List value,  int? ttlSecs)?  storeSet,TResult Function( String bucket,  String key)?  storeDelete,TResult Function( String bucket)?  storeClearBucket,TResult Function( String bucket,  String? prefix,  int limit)?  storeList,TResult Function()?  storeUsage,TResult Function( String method,  String url,  List<(String, String,)> headers,  Uint8List? body,  int timeoutSecs)?  httpFetch,TResult Function()?  checkServerScope,TResult Function()?  scheduleList,TResult Function( String taskId,  PluginScheduleCadence? cadence)?  scheduleSet,TResult Function( String taskId)?  scheduleRunNow,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case PluginHostCall_Log() when log != null:
 return log(_that.level,_that.message);case PluginHostCall_Exec() when exec != null:
@@ -2384,7 +2387,8 @@ return storeDelete(_that.bucket,_that.key);case PluginHostCall_StoreClearBucket(
 return storeClearBucket(_that.bucket);case PluginHostCall_StoreList() when storeList != null:
 return storeList(_that.bucket,_that.prefix,_that.limit);case PluginHostCall_StoreUsage() when storeUsage != null:
 return storeUsage();case PluginHostCall_HttpFetch() when httpFetch != null:
-return httpFetch(_that.method,_that.url,_that.headers,_that.body,_that.timeoutSecs);case PluginHostCall_ScheduleList() when scheduleList != null:
+return httpFetch(_that.method,_that.url,_that.headers,_that.body,_that.timeoutSecs);case PluginHostCall_CheckServerScope() when checkServerScope != null:
+return checkServerScope();case PluginHostCall_ScheduleList() when scheduleList != null:
 return scheduleList();case PluginHostCall_ScheduleSet() when scheduleSet != null:
 return scheduleSet(_that.taskId,_that.cadence);case PluginHostCall_ScheduleRunNow() when scheduleRunNow != null:
 return scheduleRunNow(_that.taskId);case _:
@@ -2405,7 +2409,7 @@ return scheduleRunNow(_that.taskId);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( PluginLogLevel level,  String message)  log,required TResult Function( String script,  Uint8List? stdin)  exec,required TResult Function( List<String> argv,  Uint8List? stdin)  execArgv,required TResult Function( String script)  execRoot,required TResult Function( String script,  Uint8List stdin)  execRootStdin,required TResult Function( String text)  jobLine,required TResult Function( String script)  jobRun,required TResult Function( String script)  jobRunRoot,required TResult Function( String bucket,  String key)  storeGet,required TResult Function( String bucket,  String key,  Uint8List value,  int? ttlSecs)  storeSet,required TResult Function( String bucket,  String key)  storeDelete,required TResult Function( String bucket)  storeClearBucket,required TResult Function( String bucket,  String? prefix,  int limit)  storeList,required TResult Function()  storeUsage,required TResult Function( String method,  String url,  List<(String, String,)> headers,  Uint8List? body,  int timeoutSecs)  httpFetch,required TResult Function()  scheduleList,required TResult Function( String taskId,  PluginScheduleCadence? cadence)  scheduleSet,required TResult Function( String taskId)  scheduleRunNow,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( PluginLogLevel level,  String message)  log,required TResult Function( String script,  Uint8List? stdin)  exec,required TResult Function( List<String> argv,  Uint8List? stdin)  execArgv,required TResult Function( String script)  execRoot,required TResult Function( String script,  Uint8List stdin)  execRootStdin,required TResult Function( String text)  jobLine,required TResult Function( String script)  jobRun,required TResult Function( String script)  jobRunRoot,required TResult Function( String bucket,  String key)  storeGet,required TResult Function( String bucket,  String key,  Uint8List value,  int? ttlSecs)  storeSet,required TResult Function( String bucket,  String key)  storeDelete,required TResult Function( String bucket)  storeClearBucket,required TResult Function( String bucket,  String? prefix,  int limit)  storeList,required TResult Function()  storeUsage,required TResult Function( String method,  String url,  List<(String, String,)> headers,  Uint8List? body,  int timeoutSecs)  httpFetch,required TResult Function()  checkServerScope,required TResult Function()  scheduleList,required TResult Function( String taskId,  PluginScheduleCadence? cadence)  scheduleSet,required TResult Function( String taskId)  scheduleRunNow,}) {final _that = this;
 switch (_that) {
 case PluginHostCall_Log():
 return log(_that.level,_that.message);case PluginHostCall_Exec():
@@ -2422,7 +2426,8 @@ return storeDelete(_that.bucket,_that.key);case PluginHostCall_StoreClearBucket(
 return storeClearBucket(_that.bucket);case PluginHostCall_StoreList():
 return storeList(_that.bucket,_that.prefix,_that.limit);case PluginHostCall_StoreUsage():
 return storeUsage();case PluginHostCall_HttpFetch():
-return httpFetch(_that.method,_that.url,_that.headers,_that.body,_that.timeoutSecs);case PluginHostCall_ScheduleList():
+return httpFetch(_that.method,_that.url,_that.headers,_that.body,_that.timeoutSecs);case PluginHostCall_CheckServerScope():
+return checkServerScope();case PluginHostCall_ScheduleList():
 return scheduleList();case PluginHostCall_ScheduleSet():
 return scheduleSet(_that.taskId,_that.cadence);case PluginHostCall_ScheduleRunNow():
 return scheduleRunNow(_that.taskId);}
@@ -2439,7 +2444,7 @@ return scheduleRunNow(_that.taskId);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( PluginLogLevel level,  String message)?  log,TResult? Function( String script,  Uint8List? stdin)?  exec,TResult? Function( List<String> argv,  Uint8List? stdin)?  execArgv,TResult? Function( String script)?  execRoot,TResult? Function( String script,  Uint8List stdin)?  execRootStdin,TResult? Function( String text)?  jobLine,TResult? Function( String script)?  jobRun,TResult? Function( String script)?  jobRunRoot,TResult? Function( String bucket,  String key)?  storeGet,TResult? Function( String bucket,  String key,  Uint8List value,  int? ttlSecs)?  storeSet,TResult? Function( String bucket,  String key)?  storeDelete,TResult? Function( String bucket)?  storeClearBucket,TResult? Function( String bucket,  String? prefix,  int limit)?  storeList,TResult? Function()?  storeUsage,TResult? Function( String method,  String url,  List<(String, String,)> headers,  Uint8List? body,  int timeoutSecs)?  httpFetch,TResult? Function()?  scheduleList,TResult? Function( String taskId,  PluginScheduleCadence? cadence)?  scheduleSet,TResult? Function( String taskId)?  scheduleRunNow,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( PluginLogLevel level,  String message)?  log,TResult? Function( String script,  Uint8List? stdin)?  exec,TResult? Function( List<String> argv,  Uint8List? stdin)?  execArgv,TResult? Function( String script)?  execRoot,TResult? Function( String script,  Uint8List stdin)?  execRootStdin,TResult? Function( String text)?  jobLine,TResult? Function( String script)?  jobRun,TResult? Function( String script)?  jobRunRoot,TResult? Function( String bucket,  String key)?  storeGet,TResult? Function( String bucket,  String key,  Uint8List value,  int? ttlSecs)?  storeSet,TResult? Function( String bucket,  String key)?  storeDelete,TResult? Function( String bucket)?  storeClearBucket,TResult? Function( String bucket,  String? prefix,  int limit)?  storeList,TResult? Function()?  storeUsage,TResult? Function( String method,  String url,  List<(String, String,)> headers,  Uint8List? body,  int timeoutSecs)?  httpFetch,TResult? Function()?  checkServerScope,TResult? Function()?  scheduleList,TResult? Function( String taskId,  PluginScheduleCadence? cadence)?  scheduleSet,TResult? Function( String taskId)?  scheduleRunNow,}) {final _that = this;
 switch (_that) {
 case PluginHostCall_Log() when log != null:
 return log(_that.level,_that.message);case PluginHostCall_Exec() when exec != null:
@@ -2456,7 +2461,8 @@ return storeDelete(_that.bucket,_that.key);case PluginHostCall_StoreClearBucket(
 return storeClearBucket(_that.bucket);case PluginHostCall_StoreList() when storeList != null:
 return storeList(_that.bucket,_that.prefix,_that.limit);case PluginHostCall_StoreUsage() when storeUsage != null:
 return storeUsage();case PluginHostCall_HttpFetch() when httpFetch != null:
-return httpFetch(_that.method,_that.url,_that.headers,_that.body,_that.timeoutSecs);case PluginHostCall_ScheduleList() when scheduleList != null:
+return httpFetch(_that.method,_that.url,_that.headers,_that.body,_that.timeoutSecs);case PluginHostCall_CheckServerScope() when checkServerScope != null:
+return checkServerScope();case PluginHostCall_ScheduleList() when scheduleList != null:
 return scheduleList();case PluginHostCall_ScheduleSet() when scheduleSet != null:
 return scheduleSet(_that.taskId,_that.cadence);case PluginHostCall_ScheduleRunNow() when scheduleRunNow != null:
 return scheduleRunNow(_that.taskId);case _:
@@ -3492,6 +3498,38 @@ as int,
 
 
 }
+
+/// @nodoc
+
+
+class PluginHostCall_CheckServerScope extends PluginHostCall {
+  const PluginHostCall_CheckServerScope(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginHostCall_CheckServerScope);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PluginHostCall.checkServerScope()';
+}
+
+
+}
+
+
+
 
 /// @nodoc
 

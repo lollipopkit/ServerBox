@@ -1158,8 +1158,8 @@ mod guest {
     use crate::build_spec;
     use crate::model::{
         GroupDraft, LIST_SCRIPT, PasswordState, SystemGroup, SystemUser, UserCatalog, UserDraft,
-        UserEditBaseline, UserError, create_command, delete_command, detail_script, edit_command,
-        format_days_ymd, group_add_command, group_delete_command, group_edit_command,
+        UserEditBaseline, UserError, chpasswd_stdin, create_command, delete_command, detail_script,
+        edit_command, format_days_ymd, group_add_command, group_delete_command, group_edit_command,
         group_set_members_command, merge_group_edit, merge_user_edit, parse_csv_names,
         parse_detail, parse_list,
     };
@@ -1168,6 +1168,7 @@ mod guest {
     use sbm::app::{root, shell};
     use sbm::app::types::Error;
     use sbm_plugin_sdk::i18n::{Lang, pick_zh_tw};
+    use sbm_plugin_sdk::secret::{wipe_bytes, wipe_string};
     use sbm_plugin_sdk::{UiActionResult, UiEffect, UiNode, UiTone};
     use serde_json::{Value, json};
 
@@ -1175,17 +1176,6 @@ mod guest {
 
     fn is_monitor_sudo_error(err: &Error) -> bool {
         matches!(err, Error::PermissionDenied(m) if sbm_plugin_sdk::is_monitor_sudo_denied(m))
-    }
-
-    fn wipe_string(s: &mut String) {
-        // SAFETY: zeroing initialized UTF-8 bytes with valid UTF-8 NUL bytes before clear.
-        unsafe {
-            for b in s.as_bytes_mut() {
-                std::ptr::write_volatile(b, 0);
-            }
-        }
-        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
-        s.clear();
     }
 
     fn map_user_err(err: UserError) -> Error {
@@ -1270,6 +1260,27 @@ mod guest {
 
     fn run_root_script(script: &str) -> Result<(), Error> {
         let out = root::exec(script)?;
+        if out.status != 0 {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let fallback = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let detail = if !err.is_empty() {
+                err
+            } else if !fallback.is_empty() {
+                fallback
+            } else {
+                format!("Command exited with status {}", out.status)
+            };
+            return Err(Error::FailedPrecondition(detail));
+        }
+        Ok(())
+    }
+
+    fn run_root_script_stdin(script: &str, stdin: &mut String) -> Result<(), Error> {
+        let mut buf = stdin.as_bytes().to_vec();
+        wipe_string(stdin);
+        let res = root::exec_stdin(script, &buf);
+        wipe_bytes(&mut buf);
+        let out = res?;
         if out.status != 0 {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
             let fallback = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -1665,13 +1676,34 @@ mod guest {
                     } else {
                         create_command(&draft).map_err(map_user_err)
                     };
+                    let mut pw_stdin = match draft.password.as_deref() {
+                        Some(pw) => match chpasswd_stdin(&draft.name, pw).map_err(map_user_err) {
+                            Ok(s) => Some(s),
+                            Err(err) => {
+                                if let Some(mut pw) = draft.password.take() {
+                                    wipe_string(&mut pw);
+                                }
+                                return UiActionResult::new()
+                                    .set("draftUserPassword", "")
+                                    .toast(UiTone::Danger, error_detail(err))
+                                    .to_json()
+                                    .map_err(|e| Error::Internal(e.to_string()));
+                            }
+                        },
+                        None => None,
+                    };
                     if let Some(mut pw) = draft.password.take() {
                         wipe_string(&mut pw);
                     }
-                    let mut cmd = match cmd_res {
+                    let cmd = match cmd_res {
                         Ok(c) => c,
-                        Err(err) if is_monitor_sudo_error(&err) => return Err(err),
                         Err(err) => {
+                            if let Some(mut s) = pw_stdin.take() {
+                                wipe_string(&mut s);
+                            }
+                            if is_monitor_sudo_error(&err) {
+                                return Err(err);
+                            }
                             return UiActionResult::new()
                                 .set("draftUserPassword", "")
                                 .toast(UiTone::Danger, error_detail(err))
@@ -1679,17 +1711,51 @@ mod guest {
                                 .map_err(|e| Error::Internal(e.to_string()));
                         }
                     };
-                    let run_res = run_root_script(&cmd);
-                    wipe_string(&mut cmd);
-                    if let Err(err) = run_res {
-                        // WIT `ui::action` returns `Result<String, Error>` with no patch channel
-                        // on `Err`; preserve the sudo sentinel so Monitor can prompt and retry.
+                    let mut account_changed = false;
+                    if cmd != ":" {
+                        if let Err(err) = run_root_script(&cmd) {
+                            if let Some(mut s) = pw_stdin.take() {
+                                wipe_string(&mut s);
+                            }
+                            if is_monitor_sudo_error(&err) {
+                                return Err(err);
+                            }
+                            return UiActionResult::new()
+                                .set("draftUserPassword", "")
+                                .toast(UiTone::Danger, error_detail(err))
+                                .to_json()
+                                .map_err(|e| Error::Internal(e.to_string()));
+                        }
+                        account_changed = true;
+                    }
+                    if let Some(mut stdin_payload) = pw_stdin.take()
+                        && let Err(err) = run_root_script_stdin("chpasswd", &mut stdin_payload)
+                    {
+                        if account_changed && !is_edit {
+                            // Account was already created; do not let Monitor replay
+                            // `save_user` (which would re-run `useradd`). Refresh and
+                            // close the create sheet so the user can set the password
+                            // from the account detail view.
+                            let detail = error_detail(err);
+                            let warn_msg = match lang {
+                                Lang::Zh => format!("已创建账号 '{}'，但设置密码失败: {detail}", draft.name),
+                                Lang::ZhTw => format!("已建立帳號 '{}'，但設定密碼失敗: {detail}", draft.name),
+                                _ => format!("Created account '{}', but setting password failed: {detail}", draft.name),
+                            };
+                            let mut out = load_snapshot(lang).unwrap_or_else(|_| UiActionResult::new());
+                            out = out
+                                .set("draftUserPassword", "")
+                                .close_sheet()
+                                .toast(UiTone::Warning, warn_msg);
+                            return out.to_json().map_err(|e| Error::Internal(e.to_string()));
+                        }
                         if is_monitor_sudo_error(&err) {
                             return Err(err);
                         }
+                        let detail = error_detail(err);
                         return UiActionResult::new()
                             .set("draftUserPassword", "")
-                            .toast(UiTone::Danger, error_detail(err))
+                            .toast(UiTone::Danger, detail)
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     }

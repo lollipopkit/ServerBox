@@ -330,9 +330,20 @@ fn probe() -> Vec<u8> {
 }
 
 fn wasm_package(wasm: Vec<u8>, permissions: &[&str]) -> Vec<u8> {
+    wasm_package_with_http_allow(wasm, permissions, &[])
+}
+
+fn wasm_package_with_http_allow(
+    wasm: Vec<u8>,
+    permissions: &[&str],
+    http_allow: &[&str],
+) -> Vec<u8> {
     let mut m = manifest(permissions);
     m["kind"] = json!("wasm");
     m["api"] = json!(2);
+    if !http_allow.is_empty() {
+        m["httpAllow"] = json!(http_allow);
+    }
     package(&[
         ("manifest.json", m.to_string().into_bytes()),
         ("ui/index.html", b"<p>backend</p>".to_vec()),
@@ -344,13 +355,21 @@ fn wasm_package(wasm: Vec<u8>, permissions: &[&str]) -> Vec<u8> {
 const PROBE_REQUIRED_PERMS: &[&str] = &["process", "root", "network"];
 
 async fn installed_backend(srv: &TestServer, extra_permissions: &[&str]) {
+    installed_backend_with_http_allow(srv, extra_permissions, &[]).await;
+}
+
+async fn installed_backend_with_http_allow(
+    srv: &TestServer,
+    extra_permissions: &[&str],
+    http_allow: &[&str],
+) {
     let mut perms: Vec<&str> = PROBE_REQUIRED_PERMS.to_vec();
     for p in extra_permissions {
         if !perms.contains(p) {
             perms.push(p);
         }
     }
-    let r = install(srv, wasm_package(probe(), &perms)).await;
+    let r = install(srv, wasm_package_with_http_allow(probe(), &perms, http_allow)).await;
     assert_eq!(r.status, 200, "{}", r.json);
     assert_eq!(approve(srv, &perms, common::PASSWORD).await.status, 200);
 }
@@ -467,7 +486,13 @@ async fn a_backend_reaches_http_with_the_permission_and_keeps_files_in_its_folde
     assert_eq!((rejected.status, rejected.json["error"].as_str()), (400, Some("invalidBackend")), "{}", rejected.json);
     assert!(rejected.json["detail"].as_str().unwrap_or_default().contains("network"), "{}", rejected.json);
 
+    // Third-party apps without `httpAllow: ["loopback"]` are blocked from
+    // reaching loopback targets by the SSRF boundary.
     installed_backend(&srv, &["network"]).await;
+    let blocked = call_fn(&srv, "fetchText", json!({ "url": url })).await;
+    assert_eq!((blocked.status, blocked.json["error"].as_str()), (403, Some("permissionDenied")), "{}", blocked.json);
+
+    installed_backend_with_http_allow(&srv, &["network"], &["loopback"]).await;
     let r = call_fn(&srv, "fetchText", json!({ "url": url })).await;
     assert_eq!(r.json["value"], json!([200, PLAIN]), "{}", r.json);
     // The last line has no line break.

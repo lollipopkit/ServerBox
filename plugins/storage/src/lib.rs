@@ -3885,11 +3885,7 @@ mod wasm_entry {
     fn exec_root_shell_stdin(cmd: &str, stdin: &[u8]) -> Result<CmdOut, Error> {
         let mut buf = stdin.to_vec();
         let res = root::exec_stdin(cmd, &buf);
-        // SAFETY: overwrite initialized bytes before releasing the buffer.
-        for b in &mut buf {
-            unsafe { std::ptr::write_volatile(b, 0) };
-        }
-        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+        sbm_plugin_sdk::secret::wipe_bytes(&mut buf);
         let out = res?;
         Ok(CmdOut {
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -4229,11 +4225,14 @@ mod wasm_entry {
                     _ => format!("Command exited with code {}", out.code),
                 }
             };
-            return Ok(patch_from(json!({
-                "secretPass": "",
-                "secretPassConfirm": "",
-            }))
-            .toast(UiTone::Danger, truncate_utf8(&msg, 512)));
+            // Multi-step mutations (e.g. `DeleteRaid` stopping the array before
+            // a member superblock wipe fails) may have already changed device
+            // state; reload the view while preserving the error toast even if
+            // the refresh fails.
+            let mut res = load_full_ui(lang).unwrap_or_else(|_| UiActionResult::new());
+            res.patch.insert("secretPass".into(), json!(""));
+            res.patch.insert("secretPassConfirm".into(), json!(""));
+            return Ok(res.toast(UiTone::Danger, truncate_utf8(&msg, 512)));
         }
 
         let mut res = load_full_ui(lang)?;

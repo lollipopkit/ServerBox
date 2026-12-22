@@ -134,6 +134,32 @@ struct Slot {
     last: Option<Arc<AppJob>>,
 }
 
+/// Monotonic lifecycle epoch tracker combining a global generation (bumped on
+/// account-wide invalidation like password change) with per-app epochs (bumped
+/// on install/upgrade/remove/approval), so apps never previously written into
+/// `per_app` still advance their epoch on `end_all_jobs`.
+#[derive(Default)]
+struct EpochState {
+    global: u64,
+    per_app: HashMap<String, u64>,
+}
+
+impl EpochState {
+    fn current(&self, app_id: &str) -> u64 {
+        self.global
+            .wrapping_add(self.per_app.get(app_id).copied().unwrap_or(0))
+    }
+
+    fn bump_app(&mut self, app_id: &str) {
+        let entry = self.per_app.entry(app_id.to_string()).or_insert(0);
+        *entry = entry.wrapping_add(1);
+    }
+
+    fn bump_all(&mut self) {
+        self.global = self.global.wrapping_add(1);
+    }
+}
+
 pub struct Apps {
     /// `<database dir>/apps/cache`: compiled components (a protected tree).
     cache: PathBuf,
@@ -162,9 +188,10 @@ pub struct Apps {
     pub background_in_flight: Mutex<HashSet<(String, String)>>,
     /// Sliding-window rate limiter for `sbm:monitor/notify`.
     pub notice_limiter: Mutex<sbm_app_runtime::background::NoticeRateLimiter>,
-    /// Per-app monotonic epoch bumped on install/upgrade/remove/approval so
-    /// in-flight probe/background runs never write orphan state.
-    pub probe_app_epochs: Mutex<HashMap<String, u64>>,
+    /// Per-app & global monotonic epochs bumped on install/upgrade/remove/approval
+    /// and account invalidation so in-flight probe/background/job runs never
+    /// commit orphan state.
+    probe_app_epochs: Mutex<EpochState>,
     /// Per-app cancellation signal sent when an app is removed, replaced, or
     /// re-approved so in-flight background watches/tasks stop immediately.
     background_cancels: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
@@ -291,9 +318,7 @@ impl Apps {
         if let Some(tx) = self.background_cancels.locked().remove(app_id) {
             let _ = tx.send(true);
         }
-        let mut epochs = self.probe_app_epochs.locked();
-        let entry = epochs.entry(app_id.to_string()).or_insert(0);
-        *entry = entry.wrapping_add(1);
+        self.probe_app_epochs.locked().bump_app(app_id);
     }
 
     /// Subscribes to the cancellation signal for [app_id]'s background runs.
@@ -306,7 +331,7 @@ impl Apps {
 
     /// Returns the current lifecycle epoch for [app_id]'s probes.
     pub fn probe_app_epoch(&self, app_id: &str) -> u64 {
-        self.probe_app_epochs.locked().get(app_id).copied().unwrap_or(0)
+        self.probe_app_epochs.locked().current(app_id)
     }
 
     /// [app]'s own folder, made (0700) when it is not there.
@@ -343,6 +368,38 @@ impl Apps {
         Some(last)
     }
 
+    /// Account credentials changed or backup restored: atomically bump the
+    /// global lifecycle epoch (invalidating even apps with implicit epoch 0),
+    /// then cancel and drop every running app job and background/probe run.
+    ///
+    /// Lock ordering matches [`Self::begin_if_epoch`] (`probe_app_epochs` before
+    /// `jobs`) so a concurrent `start_job` cannot insert a job after the drain.
+    pub fn end_all_jobs(&self) {
+        let jobs: Vec<Arc<AppJob>> = {
+            let mut epochs = self.probe_app_epochs.locked();
+            epochs.bump_all();
+            self.jobs
+                .locked()
+                .drain()
+                .filter_map(|(_, slot)| slot.last)
+                .collect()
+        };
+        for app_job in jobs {
+            if app_job.job.running() {
+                app_job.job.cancel();
+            }
+        }
+        let cancels: Vec<tokio::sync::watch::Sender<bool>> = self
+            .background_cancels
+            .locked()
+            .drain()
+            .map(|(_, tx)| tx)
+            .collect();
+        for tx in cancels {
+            let _ = tx.send(true);
+        }
+    }
+
     /// [app] went: its folder too.
     pub fn forget_data(&self, app: &str) {
         let _io = self.data_io_lock.locked();
@@ -370,7 +427,7 @@ impl Apps {
         expected_epoch: u64,
     ) -> Result<Arc<AppJob>, BeginError> {
         let epochs = self.probe_app_epochs.locked();
-        if epochs.get(app).copied().unwrap_or(0) != expected_epoch {
+        if epochs.current(app) != expected_epoch {
             return Err(BeginError::StaleEpoch);
         }
         let mut jobs = self.jobs.locked();
@@ -414,5 +471,26 @@ mod tests {
             Some(BeginError::StaleEpoch)
         );
         assert!(apps.begin_if_epoch("serverbox.test", "run", apps.probe_app_epoch("serverbox.test")).is_ok());
+    }
+
+    #[test]
+    fn end_all_jobs_cancels_running_jobs_and_bumps_implicit_zero_epochs() {
+        let apps = Apps::new(None);
+        let rx = apps.background_cancel_rx("serverbox.test");
+        let job = apps.begin("serverbox.test", "run").unwrap();
+        // `serverbox.never_touched` was never written to `per_app` (implicit epoch 0).
+        let untouched_epoch = apps.probe_app_epoch("serverbox.never_touched");
+        assert_eq!(untouched_epoch, 0);
+
+        apps.end_all_jobs();
+
+        assert!(job.job.cancel_token().is_cancelled());
+        assert!(apps.job("serverbox.test").is_none());
+        assert!(*rx.borrow());
+        assert_ne!(apps.probe_app_epoch("serverbox.never_touched"), untouched_epoch);
+        assert_eq!(
+            apps.begin_if_epoch("serverbox.never_touched", "run", untouched_epoch).err(),
+            Some(BeginError::StaleEpoch)
+        );
     }
 }

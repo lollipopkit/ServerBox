@@ -445,6 +445,7 @@ void main() {
             cardSlot: cardSlot,
             permissions: const [],
             execAllow: const [],
+            httpAllow: const [],
             approvedPermissions: const [],
             pendingPermissions: const [],
             os: const [],

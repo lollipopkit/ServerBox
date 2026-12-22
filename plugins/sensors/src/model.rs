@@ -16,7 +16,7 @@ macro_rules! linux_sysfs_fallback {
 }
 
 pub const LINUX_SENSORS_CMD: &str = concat!(
-    r#"if command -v sensors >/dev/null 2>&1; then out=$(sensors 2>/dev/null); case "$out" in *Adapter:*) printf '%s\n' "$out"; exit 0;; esac; fi; found=0; "#,
+    r#"if command -v sensors >/dev/null 2>&1; then out=$(LC_ALL=C sensors 2>/dev/null); case "$out" in *Adapter:*) printf '%s\n' "$out"; exit 0;; esac; fi; found=0; "#,
     linux_sysfs_fallback!(),
 );
 pub const WINDOWS_SENSORS_CMD: &str = r#"powershell -NoProfile -NonInteractive -Command "Get-CimInstance Win32_TemperatureProbe -ErrorAction SilentlyContinue | Select-Object Name,CurrentReading | ConvertTo-Json -Compress""#;
@@ -24,7 +24,7 @@ pub const WINDOWS_SENSORS_CMD: &str = r#"powershell -NoProfile -NonInteractive -
 /// back to Linux sysfs (`/sys/class/hwmon` / `/sys/class/thermal`), and if
 /// nothing was found (e.g. Windows/WSL2 with empty sysfs) tries `powershell.exe`.
 pub const LIVE_SENSORS_CMD: &str = concat!(
-    r#"if command -v sensors >/dev/null 2>&1; then out=$(sensors 2>/dev/null); case "$out" in *Adapter:*) printf '%s\n' "$out"; exit 0;; esac; fi; "#,
+    r#"if command -v sensors >/dev/null 2>&1; then out=$(LC_ALL=C sensors 2>/dev/null); case "$out" in *Adapter:*) printf '%s\n' "$out"; exit 0;; esac; fi; "#,
     r#"found=0; if [ -d /sys/class/hwmon ] || [ -d /sys/class/thermal ]; then "#,
     linux_sysfs_fallback!(),
     r#"; fi; if [ "$found" -eq 0 ] && command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -NonInteractive -Command "Get-CimInstance Win32_TemperatureProbe -ErrorAction SilentlyContinue | Select-Object Name,CurrentReading | ConvertTo-Json -Compress" 2>/dev/null; fi"#,

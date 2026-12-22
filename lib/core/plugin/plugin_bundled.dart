@@ -39,12 +39,12 @@ const kBundledPlugins = <BundledPluginDef>[
   ),
   BundledPluginDef(
     id: 'serverbox.users',
-    version: '0.2.2',
+    version: '0.2.3',
     assetPath: 'assets/plugins/serverbox.users.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.services',
-    version: '0.2.3',
+    version: '0.2.4',
     assetPath: 'assets/plugins/serverbox.services.fsba',
   ),
   BundledPluginDef(
@@ -54,17 +54,17 @@ const kBundledPlugins = <BundledPluginDef>[
   ),
   BundledPluginDef(
     id: 'serverbox.storage',
-    version: '0.2.2',
+    version: '0.2.3',
     assetPath: 'assets/plugins/serverbox.storage.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.sensors',
-    version: '0.2.3',
+    version: '0.2.4',
     assetPath: 'assets/plugins/serverbox.sensors.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.gpu',
-    version: '0.2.2',
+    version: '0.2.3',
     assetPath: 'assets/plugins/serverbox.gpu.fsba',
   ),
   BundledPluginDef(
@@ -74,7 +74,7 @@ const kBundledPlugins = <BundledPluginDef>[
   ),
   BundledPluginDef(
     id: 'serverbox.shares',
-    version: '0.2.2',
+    version: '0.2.3',
     assetPath: 'assets/plugins/serverbox.shares.fsba',
   ),
   BundledPluginDef(

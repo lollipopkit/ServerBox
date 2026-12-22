@@ -34,6 +34,7 @@ mosh-rs = { path = "../../packages/mosh.rs" }
 p256 = { version = "0.14", features = ["ecdh", "getrandom"] }
 p384 = { version = "0.14", features = ["ecdh", "getrandom"] }
 p521 = { version = "0.14", features = ["ecdh", "getrandom"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "charset", "http2", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 sntrup-kem = { version = "0.1.0-rc.0", features = ["kem", "getrandom"] }
 sbm_app_runtime = { path = "../sbm_app_runtime", features = ["pulley"] }

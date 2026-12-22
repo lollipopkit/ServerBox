@@ -502,6 +502,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         version: plugin.version,
         permissions: plugin.permissions,
         execAllow: plugin.execAllow,
+        httpAllow: plugin.httpAllow,
         glyph: plugin.glyph,
         tone: plugin.tone,
         pluginGeneration: plugin.generation,
@@ -518,6 +519,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
               plugin.id,
               expectedPermissions: plugin.permissions,
               expectedExecAllow: plugin.execAllow,
+              expectedHttpAllow: plugin.httpAllow,
             );
         // Updated approvedPermissions changes `_renderKeyFor`, so build() triggers
         // a single fresh `_renderUi` without duplicate concurrent invocations.
@@ -1352,6 +1354,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         pluginId: plugin.id,
         pluginGeneration: plugin.generation,
         allowNetwork: plugin.approvedPermissions.contains('network'),
+        httpAllow: plugin.httpAllow,
         controller: _reactiveController,
         scrollable: true,
         headerSlivers: headers,

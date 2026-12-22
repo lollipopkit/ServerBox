@@ -124,7 +124,7 @@ pub enum PluginSource {
     DevDir { dir: PathBuf },
 }
 
-const CACHED_META_SCHEMA_VERSION: u32 = 3;
+const CACHED_META_SCHEMA_VERSION: u32 = 4;
 const CACHED_META_RUNTIME_ABI: &str = concat!(env!("CARGO_PKG_VERSION"), ":wit-app-0.1.0");
 const HOOK_RETRY_BASE_BACKOFF: Duration = Duration::from_secs(30);
 const HOOK_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(300);
@@ -228,6 +228,8 @@ pub struct PackagePreview {
     pub permissions: Vec<String>,
     /// Allowlisted executables declared for `exec-argv` (`manifest.execAllow`).
     pub exec_allow: Vec<String>,
+    /// Allowlisted HTTP targets declared for `network` (`manifest.httpAllow`).
+    pub http_allow: Vec<String>,
     /// Target OS families declared by the manifest (empty = all OSes).
     pub os: Vec<String>,
     pub card_slot: Option<String>,
@@ -250,6 +252,8 @@ pub struct PluginSnapshot {
     pub permissions: Vec<String>,
     /// Allowlisted executables declared for `exec-argv` (`manifest.execAllow`).
     pub exec_allow: Vec<String>,
+    /// Allowlisted HTTP targets declared for `network` (`manifest.httpAllow`).
+    pub http_allow: Vec<String>,
     /// Target OS families declared by the manifest (empty = all OSes).
     pub os: Vec<String>,
     /// Optional host card slot declared by the manifest (`compute`, `storage`,
@@ -554,6 +558,7 @@ impl LivePlugin {
             icon: self.manifest.icon.clone(),
             permissions: self.manifest.permissions.clone(),
             exec_allow: self.manifest.exec_allow.clone(),
+            http_allow: self.manifest.http_allow.clone(),
             os: self.manifest.os.clone(),
             card_slot: self.manifest.card_slot.clone(),
             approved_permissions: self.effective_permissions(),
@@ -1189,6 +1194,7 @@ impl PluginManager {
             None,
             None,
             None,
+            None,
         )
     }
 
@@ -1205,6 +1211,7 @@ impl PluginManager {
         approve_permissions: bool,
         reviewed_permissions: Option<&[String]>,
         reviewed_exec_allow: Option<&[String]>,
+        reviewed_http_allow: Option<&[String]>,
         pre_approved_permissions: Option<&[String]>,
         initial_enabled: Option<bool>,
         expected_state: Option<&ExpectedInstallState>,
@@ -1218,6 +1225,11 @@ impl PluginManager {
             }
             if let Some(reviewed_allow) = reviewed_exec_allow
                 && !permission_sets_equal(&pkg.manifest.exec_allow, reviewed_allow)
+            {
+                return Err(ManagerError::PermissionsChanged);
+            }
+            if let Some(reviewed_http) = reviewed_http_allow
+                && !permission_sets_equal(&pkg.manifest.http_allow, reviewed_http)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
@@ -1277,7 +1289,7 @@ impl PluginManager {
         locale: &str,
         approve_permissions: bool,
     ) -> Result<PluginSnapshot, ManagerError> {
-        self.mount_dev_dir_checked(dir, locale, approve_permissions, None, None)
+        self.mount_dev_dir_checked(dir, locale, approve_permissions, None, None, None)
     }
 
     pub fn mount_dev_dir_checked(
@@ -1287,6 +1299,7 @@ impl PluginManager {
         approve_permissions: bool,
         reviewed_permissions: Option<&[String]>,
         reviewed_exec_allow: Option<&[String]>,
+        reviewed_http_allow: Option<&[String]>,
     ) -> Result<PluginSnapshot, ManagerError> {
         let pkg = load_dev_dir(&dir)?;
         if approve_permissions {
@@ -1297,6 +1310,11 @@ impl PluginManager {
             }
             if let Some(reviewed_allow) = reviewed_exec_allow
                 && !permission_sets_equal(&pkg.manifest.exec_allow, reviewed_allow)
+            {
+                return Err(ManagerError::PermissionsChanged);
+            }
+            if let Some(reviewed_http) = reviewed_http_allow
+                && !permission_sets_equal(&pkg.manifest.http_allow, reviewed_http)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
@@ -1406,7 +1424,7 @@ impl PluginManager {
     /// the user reviewed it. Persistence failures roll back the approval and
     /// return an error.
     pub fn approve_permissions(&self, id: &str, locale: &str) -> Result<PluginSnapshot, ManagerError> {
-        self.approve_permissions_checked(id, None, None, locale)
+        self.approve_permissions_checked(id, None, None, None, locale)
     }
 
     pub fn approve_permissions_checked(
@@ -1414,6 +1432,7 @@ impl PluginManager {
         id: &str,
         expected_permissions: Option<&[String]>,
         expected_exec_allow: Option<&[String]>,
+        expected_http_allow: Option<&[String]>,
         locale: &str,
     ) -> Result<PluginSnapshot, ManagerError> {
         let _commit_guard = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -1430,6 +1449,11 @@ impl PluginManager {
             }
             if let Some(expected_allow) = expected_exec_allow
                 && !permission_sets_equal(&entry.manifest.exec_allow, expected_allow)
+            {
+                return Err(ManagerError::PermissionsChanged);
+            }
+            if let Some(expected_http) = expected_http_allow
+                && !permission_sets_equal(&entry.manifest.http_allow, expected_http)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
@@ -1528,12 +1552,13 @@ impl PluginManager {
             check_expected_state(&st, &id, expected_state)?;
             let prev = st.plugins.get(&id);
             Self::check_publisher_replacement(&st, &id, &pkg.signer)?;
-            let (generation, enabled, prev_approved, prev_exec_allow) = match prev {
+            let (generation, enabled, prev_approved, prev_exec_allow, prev_http_allow) = match prev {
                 Some(p) => (
                     p.generation + 1,
                     p.enabled,
                     p.approved_permissions.clone(),
                     Some(p.manifest.exec_allow.as_slice()),
+                    Some(p.manifest.http_allow.as_slice()),
                 ),
                 None => match st.unresolved.get(&id) {
                     Some(u) => (
@@ -1551,6 +1576,13 @@ impl PluginManager {
                                 .map(|m| m.manifest.exec_allow.as_slice())
                                 .unwrap_or(&[]),
                         ),
+                        Some(
+                            u.record
+                                .cached_meta
+                                .as_ref()
+                                .map(|m| m.manifest.http_allow.as_slice())
+                                .unwrap_or(&[]),
+                        ),
                     ),
                     None => (
                         1,
@@ -1558,6 +1590,7 @@ impl PluginManager {
                         pre_approved_permissions
                             .map(|grants| grants.to_vec())
                             .unwrap_or_default(),
+                        None,
                         None,
                     ),
                 },
@@ -1570,6 +1603,8 @@ impl PluginManager {
                     &pkg.manifest.permissions,
                     prev_exec_allow,
                     &pkg.manifest.exec_allow,
+                    prev_http_allow,
+                    &pkg.manifest.http_allow,
                 )
             };
             let mut by_id: BTreeMap<String, RegistryRecord> = st
@@ -1773,12 +1808,14 @@ impl PluginManager {
             }
             Self::check_publisher_replacement(&st, id, &pkg.signer)?;
 
-            // Never silently escalate permissions or `execAllow` during a reload.
+            // Never silently escalate permissions, `execAllow`, or `httpAllow` during a reload.
             let approved_permissions = filter_retained_permissions(
                 prev.approved_permissions.iter().cloned(),
                 &pkg.manifest.permissions,
                 Some(prev.manifest.exec_allow.as_slice()),
                 &pkg.manifest.exec_allow,
+                Some(prev.manifest.http_allow.as_slice()),
+                &pkg.manifest.http_allow,
             );
             let mut records = st.records();
             if let Some(rec) = records.iter_mut().find(|r| r.id == id) {
@@ -2080,6 +2117,15 @@ impl PluginManager {
             .unwrap_or_default()
     }
 
+    /// Returns the manifest `httpAllow` list for [id], if loaded.
+    pub fn http_allow(&self, id: &str) -> Vec<String> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.plugins
+            .get(id)
+            .map(|p| p.manifest.http_allow.clone())
+            .unwrap_or_default()
+    }
+
     /// Evicts idle resident Wasmtime Stores older than [max_age] across all
     /// loaded plugins (or all idle Stores when `max_age` is zero).
     pub fn trim_idle_instances(&self, max_age: std::time::Duration) -> usize {
@@ -2115,7 +2161,29 @@ impl PluginManager {
         host: Arc<dyn AppHost>,
         caller_cancel: Option<watch::Receiver<bool>>,
     ) -> Result<Value, InvokeFailure> {
-        let (lazy_backend, permissions, scope_rx) = {
+        let (val, _) = self
+            .invoke_cancellable_with_host(id, kind, method, args, |_, _| host, caller_cancel)
+            .await?;
+        Ok(val)
+    }
+
+    /// Invokes an exported method after capturing `backend`, effective
+    /// permissions, `execAllow`, `httpAllow`, and cancellation scope from a
+    /// single registration snapshot so concurrent hot-reloads can never mix
+    /// policy from one generation with code from another.
+    pub async fn invoke_cancellable_with_host<F>(
+        &self,
+        id: &str,
+        kind: ExportKind,
+        method: &str,
+        args: &Value,
+        make_host: F,
+        caller_cancel: Option<watch::Receiver<bool>>,
+    ) -> Result<(Value, InvocationPolicy), InvokeFailure>
+    where
+        F: FnOnce(&InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
+    {
+        let (lazy_backend, policy, scope_rx) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let entry = st
                 .plugins
@@ -2126,19 +2194,25 @@ impl PluginManager {
             }
             (
                 entry.backend.clone(),
-                entry.effective_permissions(),
+                InvocationPolicy {
+                    permissions: entry.effective_permissions(),
+                    exec_allow: entry.manifest.exec_allow.clone(),
+                    http_allow: entry.manifest.http_allow.clone(),
+                },
                 entry.scope_cancel.subscribe(),
             )
         };
 
         let (cancel_rx, _merge_guard) = merge_cancel_receivers(scope_rx.clone(), caller_cancel);
+        let host = make_host(&policy, cancel_rx.clone());
         let backend =
             Self::resolve_backend_cancellable(lazy_backend, scope_rx, cancel_rx.clone()).await?;
 
-        backend
-            .invoke(kind, method, args, permissions, host, Some(cancel_rx))
+        let val = backend
+            .invoke(kind, method, args, policy.permissions.clone(), host, Some(cancel_rx))
             .await
-            .map_err(InvokeFailure::Invoke)
+            .map_err(InvokeFailure::Invoke)?;
+        Ok((val, policy))
     }
 
     /// Maps a `hooks.subscribed()` error to either a deterministic cached empty
@@ -2283,6 +2357,22 @@ impl PluginManager {
     where
         F: FnMut(&str) -> Arc<dyn AppHost>,
     {
+        self.dispatch_hook_filtered_with_policy(event, excluded_ids, |id, _, _| host_for(id))
+            .await
+    }
+
+    /// Same as [`dispatch_hook_filtered`], passing each candidate plugin's
+    /// locked [`InvocationPolicy`] and cancellation receiver to [host_for] so
+    /// the host bridge is bound to the exact registration running the hook.
+    pub async fn dispatch_hook_filtered_with_policy<F>(
+        &self,
+        event: &HookEvent,
+        excluded_ids: Option<&BTreeSet<String>>,
+        mut host_for: F,
+    ) -> Vec<(String, Result<(), InvokeFailure>)>
+    where
+        F: FnMut(&str, &InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
+    {
         let kind = event.kind();
         let candidates: Vec<_> = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2303,7 +2393,11 @@ impl PluginManager {
                         p.reg_id,
                         p.generation,
                         p.backend.clone(),
-                        p.effective_permissions(),
+                        InvocationPolicy {
+                            permissions: p.effective_permissions(),
+                            exec_allow: p.manifest.exec_allow.clone(),
+                            http_allow: p.manifest.http_allow.clone(),
+                        },
                         p.subscribed_hooks.clone(),
                         p.scope_cancel.subscribe(),
                     ))
@@ -2314,10 +2408,11 @@ impl PluginManager {
             return Vec::new();
         }
         let mut join_set = tokio::task::JoinSet::new();
-        for (idx, (id, reg_id, generation, lazy_backend, perms, cached, cancel_rx)) in
+        for (idx, (id, reg_id, generation, lazy_backend, policy, cached, cancel_rx)) in
             candidates.into_iter().enumerate()
         {
-            let host = host_for(&id);
+            let host = host_for(&id, &policy, cancel_rx.clone());
+            let perms = policy.permissions;
             let ev = event.clone();
             join_set.spawn(async move {
                 let backend = match Self::resolve_backend(lazy_backend, cancel_rx.clone()).await {
@@ -2653,11 +2748,29 @@ fn filter_retained_permissions(
     declared: &[String],
     prev_exec_allow: Option<&[String]>,
     next_exec_allow: &[String],
+    prev_http_allow: Option<&[String]>,
+    next_http_allow: &[String],
 ) -> Vec<String> {
     let declared_set: BTreeSet<&str> = declared.iter().map(String::as_str).collect();
     let exec_allow_widened = prev_exec_allow.is_some_and(|prev| {
         let prev_set: BTreeSet<&str> = prev.iter().map(String::as_str).collect();
         next_exec_allow.iter().any(|entry| !prev_set.contains(entry.as_str()))
+    });
+    // Widening `httpAllow` — including adding any explicit entry (e.g. `loopback` or
+    // `private`) over a previously empty public-only policy, or dropping an explicit
+    // restriction back to empty (unrestricted public egress) — revokes `network` so
+    // the user reviews and re-approves the expanded outbound scope.
+    let http_allow_widened = prev_http_allow.is_some_and(|prev| {
+        if prev.is_empty() {
+            !next_http_allow.is_empty()
+        } else if next_http_allow.is_empty() {
+            true
+        } else {
+            let prev_set: BTreeSet<String> = prev.iter().map(|s| s.to_ascii_lowercase()).collect();
+            next_http_allow
+                .iter()
+                .any(|entry| !prev_set.contains(&entry.to_ascii_lowercase()))
+        }
     });
     let mut seen = BTreeSet::new();
     prev_approved
@@ -2665,6 +2778,7 @@ fn filter_retained_permissions(
         .filter(|p| {
             declared_set.contains(p.as_str())
                 && !(exec_allow_widened && p == "exec-argv")
+                && !(http_allow_widened && p == "network")
                 && seen.insert(p.clone())
         })
         .collect()
@@ -2683,10 +2797,26 @@ fn preview_of(pkg: &LoadedPackage, locale: &str) -> PackagePreview {
         icon_mime: pkg.icon_mime.clone(),
         permissions: pkg.manifest.permissions.clone(),
         exec_allow: pkg.manifest.exec_allow.clone(),
+        http_allow: pkg.manifest.http_allow.clone(),
         os: pkg.manifest.os.clone(),
         card_slot: pkg.manifest.card_slot.clone(),
         signer: pkg.signer.clone(),
         has_web_ui: pkg.has_web_ui,
+    }
+}
+
+/// Effective permissions and allowlists snapshotted under the same registration
+/// lock as the component backend and cancellation scope for a single call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvocationPolicy {
+    pub permissions: Vec<String>,
+    pub exec_allow: Vec<String>,
+    pub http_allow: Vec<String>,
+}
+
+impl InvocationPolicy {
+    pub fn has_permission(&self, permission: &str) -> bool {
+        self.permissions.iter().any(|p| p == permission)
     }
 }
 
@@ -2842,6 +2972,8 @@ mod archive_safety_tests {
             &declared,
             Some(&prev_allow),
             &["df".to_string()],
+            Some(&[]),
+            &[],
         );
         assert_eq!(kept_same, vec!["exec-argv", "status"]);
 
@@ -2851,6 +2983,8 @@ mod archive_safety_tests {
             &declared,
             None,
             &["uname".to_string(), "lsblk".to_string()],
+            None,
+            &[],
         );
         assert_eq!(kept_fresh, vec!["exec-argv", "status"]);
 
@@ -2860,9 +2994,23 @@ mod archive_safety_tests {
             &declared,
             Some(&prev_allow),
             &["uname".to_string(), "lsblk".to_string()],
+            Some(&[]),
+            &[],
         );
         assert_eq!(dropped, vec!["status"]);
-        assert_eq!(CACHED_META_SCHEMA_VERSION, 3);
+
+        // Widening `httpAllow` (e.g. adding `loopback`) revokes `network`.
+        let net_declared = vec!["network".to_string(), "status".to_string()];
+        let net_dropped = filter_retained_permissions(
+            net_declared.clone(),
+            &net_declared,
+            Some(&[]),
+            &[],
+            Some(&[]),
+            &["loopback".to_string()],
+        );
+        assert_eq!(net_dropped, vec!["status"]);
+        assert_eq!(CACHED_META_SCHEMA_VERSION, 4);
     }
 
     #[test]

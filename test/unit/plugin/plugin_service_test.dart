@@ -84,6 +84,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -96,6 +97,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
   }) => throw UnimplementedError();
 
   @override
@@ -108,6 +110,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     String locale, {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
+    List<String>? expectedHttpAllow,
   }) => throw UnimplementedError();
 
   @override
@@ -804,6 +807,10 @@ void main() {
         throwsFormatException,
       );
       await expectLater(
+        svc.downloadFsba('https://user:pass@example.com/plugin.fsba'),
+        throwsFormatException,
+      );
+      await expectLater(
         svc.downloadFsba('$base/huge.fsba'),
         throwsA(isA<ffi.PluginBridgeError_PackageTooLarge>()),
       );
@@ -969,6 +976,7 @@ void main() {
         tone: 'teal',
         permissions: approved,
         execAllow: const [],
+        httpAllow: const [],
         os: const [],
         approvedPermissions: approved,
         pendingPermissions: const [],
@@ -1053,6 +1061,7 @@ void main() {
             tone: 'teal',
             permissions: const ['status'],
             execAllow: const [],
+            httpAllow: const [],
             os: const [],
             approvedPermissions: const [],
             pendingPermissions: const ['status'],
@@ -1265,6 +1274,23 @@ void main() {
         ],
       }));
       expect(() => PluginCatalog.parseBytes(invalidOnly, base), throwsFormatException);
+
+      // Third-party catalog sources must not claim reserved `serverbox.*` IDs
+      // or embed credentials in download URLs.
+      final thirdPartyMixed = utf8.encode(jsonEncode({
+        'plugins': [
+          {'id': 'serverbox.spoof', 'version': '9.9.9'},
+          {
+            'id': 'acme.creds',
+            'version': '1.0.0',
+            'url': 'https://user:secret@plugins.example.com/acme.creds.fsba',
+          },
+          {'id': 'acme.ok', 'version': '1.0.0', 'signedBy': 'community-key-1'},
+        ],
+      }));
+      final filtered = PluginCatalog.parseBytes(thirdPartyMixed, base);
+      expect(filtered.map((e) => e.id).toList(), ['acme.ok']);
+      expect(filtered.single.signedBy, 'community-key-1');
     });
 
     test('parses glyph/tone/os/size, survives cross-origin 302, enforces official signing, and falls back across mirrors', () async {
@@ -1457,6 +1483,7 @@ void main() {
                     tone: 'teal',
                     permissions: const ['status'],
                     execAllow: const [],
+                    httpAllow: const [],
                     os: const [],
                     approvedPermissions: const ['status'],
                     pendingPermissions: const [],
@@ -1876,6 +1903,38 @@ void main() {
         ),
       );
       expect(Stores.setting.pluginStateUpdatedAtMs.fetch(), afterFirstWrite);
+
+      // Live server-scope check allows permitted servers and rejects revoked ones immediately.
+      final allowedScope = await svc.handleHostCall(
+        container: container,
+        pluginId: 'serverbox.gpu',
+        serverId: 'srv-new',
+        call: const ffi.PluginHostCall.checkServerScope(),
+      );
+      expect(allowedScope, isA<ffi.PluginHostReply_Unit>());
+      final deniedScope = await svc.handleHostCall(
+        container: container,
+        pluginId: 'serverbox.gpu',
+        serverId: 'srv-other',
+        call: const ffi.PluginHostCall.checkServerScope(),
+      );
+      expect(deniedScope, isA<ffi.PluginHostReply_PermissionDenied>());
+
+      // Legacy snake_case listTile fields remain supported alongside camelCase.
+      final legacyTile = PluginUiNode.fromMap({
+        'type': 'listTile',
+        'title': 'Manage',
+        'leading_icon': 'settings',
+        'leading_image': 'asset://icon.png',
+        'trailing_text': 'v1',
+        'action_id': 'manage',
+      });
+      expect(legacyTile, isA<PluginUiListTile>());
+      final tile = legacyTile as PluginUiListTile;
+      expect(tile.leadingIcon, 'settings');
+      expect(tile.leadingImage, 'asset://icon.png');
+      expect(tile.trailingText, 'v1');
+      expect(tile.actionId, 'manage');
 
       // Verify probe scheduling forwards excludedPlugins and records per-plugin timing.
       final probeFake = _ProbeTestFfiAdapter();
@@ -2390,6 +2449,7 @@ ffi.PluginInfo _stubPluginInfo({
   tone: 'neutral',
   permissions: permissions,
   execAllow: const [],
+  httpAllow: const [],
   os: const [],
   approvedPermissions: approvedPermissions,
   pendingPermissions: pendingPermissions,
@@ -2446,6 +2506,7 @@ final class _SeedFfiAdapter extends _FakeFfiAdapter {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -2457,6 +2518,7 @@ final class _SeedFfiAdapter extends _FakeFfiAdapter {
     String locale, {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
+    List<String>? expectedHttpAllow,
   }) => onApprovePermissions(id);
 }
 

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_tty/fl_tty.dart' show LocalExec;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +16,7 @@ import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_diagnostics.dart';
+import 'package:server_box/core/plugin/plugin_http_policy.dart';
 import 'package:server_box/core/plugin/plugin_metrics.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
@@ -193,6 +195,7 @@ abstract interface class PluginFfiAdapter {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -203,6 +206,7 @@ abstract interface class PluginFfiAdapter {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
   });
   Future<ffi.PluginInfo> reload(String id, String locale);
   Future<ffi.PluginInfo> approvePermissions(
@@ -210,6 +214,7 @@ abstract interface class PluginFfiAdapter {
     String locale, {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
+    List<String>? expectedHttpAllow,
   });
   Future<void> setEnabled(String id, bool enabled);
   Future<void> remove(String id);
@@ -293,6 +298,7 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -302,6 +308,7 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     approvePermissions: approvePermissions,
     reviewedPermissions: reviewedPermissions,
     reviewedExecAllow: reviewedExecAllow,
+    reviewedHttpAllow: reviewedHttpAllow,
     preApprovedPermissions: preApprovedPermissions,
     initialEnabled: initialEnabled,
     expectedState: expectedState,
@@ -314,12 +321,14 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
   }) => ffi.pluginMountDevDir(
     dir: dir,
     locale: locale,
     approvePermissions: approvePermissions,
     reviewedPermissions: reviewedPermissions,
     reviewedExecAllow: reviewedExecAllow,
+    reviewedHttpAllow: reviewedHttpAllow,
   );
 
   @override
@@ -332,11 +341,13 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     String locale, {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
+    List<String>? expectedHttpAllow,
   }) => ffi.pluginApprovePermissions(
     id: id,
     locale: locale,
     expectedPermissions: expectedPermissions,
     expectedExecAllow: expectedExecAllow,
+    expectedHttpAllow: expectedHttpAllow,
   );
 
   @override
@@ -516,6 +527,7 @@ final class PluginService {
 
   final PluginFfiAdapter _ffi;
   final Dio _dio;
+  final Dio _pluginHttpDio;
   final bool _ownsDio;
   final BundledAssetLoader _bundledLoader;
   final List<BundledPluginDef> _bundledDefs;
@@ -531,6 +543,41 @@ final class PluginService {
   Future<void>? _initFuture;
   final PluginDiagnostics diagnostics = PluginDiagnostics();
 
+  static const _allowedHttpMethods = <String>{
+    'GET',
+    'HEAD',
+    'POST',
+    'PUT',
+    'PATCH',
+    'DELETE',
+    'OPTIONS',
+  };
+
+  static const _forbiddenHttpHeaders = <String>{
+    'host',
+    'proxy-authorization',
+    'proxy-connection',
+    'connection',
+    'keep-alive',
+    'transfer-encoding',
+    'te',
+    'trailer',
+    'upgrade',
+    'content-length',
+    'expect',
+  };
+
+  static final _httpHeaderTokenRe = RegExp(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$");
+
+  static Dio _buildPluginHttpDio() {
+    final dio = Dio();
+    dio.httpClientAdapter = IOHttpClientAdapter(
+      createHttpClient: () =>
+          PluginHttpPolicy.createPinnedHttpClient(PluginHttpPolicy()),
+    );
+    return dio;
+  }
+
   PluginService({
     PluginFfiAdapter? ffiAdapter,
     Dio? dio,
@@ -538,6 +585,7 @@ final class PluginService {
     List<BundledPluginDef>? bundledDefs,
   }) : _ffi = ffiAdapter ?? const _RealPluginFfiAdapter(),
        _dio = dio ?? Dio(),
+       _pluginHttpDio = dio ?? _buildPluginHttpDio(),
        _ownsDio = dio == null,
        _bundledLoader = bundledLoader ?? defaultBundledAssetLoader,
        _bundledDefs = bundledDefs ?? kBundledPlugins;
@@ -550,6 +598,7 @@ final class PluginService {
     }
     if (_ownsDio) {
       _dio.close(force: true);
+      _pluginHttpDio.close(force: true);
     }
   }
 
@@ -646,6 +695,7 @@ final class PluginService {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -656,6 +706,7 @@ final class PluginService {
       approvePermissions: approvePermissions,
       reviewedPermissions: reviewedPermissions,
       reviewedExecAllow: reviewedExecAllow,
+      reviewedHttpAllow: reviewedHttpAllow,
       preApprovedPermissions: preApprovedPermissions,
       initialEnabled: initialEnabled,
       expectedState: expectedState,
@@ -850,12 +901,14 @@ final class PluginService {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
   }) => _ffi.mountDevDir(
     dir,
     locale,
     approvePermissions: approvePermissions,
     reviewedPermissions: reviewedPermissions,
     reviewedExecAllow: reviewedExecAllow,
+    reviewedHttpAllow: reviewedHttpAllow,
   );
 
   Future<ffi.PluginInfo> reload(String id, {String locale = 'en'}) =>
@@ -866,11 +919,13 @@ final class PluginService {
     String locale = 'en',
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
+    List<String>? expectedHttpAllow,
   }) => _ffi.approvePermissions(
     id,
     locale,
     expectedPermissions: expectedPermissions,
     expectedExecAllow: expectedExecAllow,
+    expectedHttpAllow: expectedHttpAllow,
   );
 
   Future<void> setEnabled(
@@ -1420,7 +1475,8 @@ final class PluginService {
     final initial = Uri.tryParse(url.trim());
     if (initial == null ||
         (initial.scheme != 'http' && initial.scheme != 'https') ||
-        initial.host.isEmpty) {
+        initial.host.isEmpty ||
+        initial.userInfo.isNotEmpty) {
       throw const FormatException('Invalid HTTP(S) URL');
     }
     var current = initial;
@@ -1727,7 +1783,8 @@ final class PluginService {
     ffi.PluginHostCall_ExecArgv() => 'argv',
     ffi.PluginHostCall_ExecRoot() || ffi.PluginHostCall_ExecRootStdin() => 'root',
     ffi.PluginHostCall_JobRun() || ffi.PluginHostCall_JobRunRoot() => 'job',
-    ffi.PluginHostCall_HttpFetch() => 'http',
+    ffi.PluginHostCall_HttpFetch() ||
+    ffi.PluginHostCall_CheckServerScope() => 'http',
     ffi.PluginHostCall_ScheduleList() ||
     ffi.PluginHostCall_ScheduleSet() ||
     ffi.PluginHostCall_ScheduleRunNow() => 'schedule',
@@ -1974,6 +2031,11 @@ final class PluginService {
           timeoutSecs,
           cancel: cancel,
         );
+
+      case ffi.PluginHostCall_CheckServerScope():
+        // The live `isServerAllowed(pluginId, serverId)` check at the top of
+        // `handleHostCall` already rejected revoked server scopes.
+        return const ffi.PluginHostReply.unit();
 
       case ffi.PluginHostCall_ScheduleList():
         return _handleSchedule(
@@ -2854,16 +2916,48 @@ final class PluginService {
     if (cancel?.isCancelled == true) {
       return const ffi.PluginHostReply.cancelled();
     }
+    final normalizedMethod = method.trim().toUpperCase();
+    if (!_allowedHttpMethods.contains(normalizedMethod)) {
+      return const ffi.PluginHostReply.permissionDenied(
+        detail: 'Unsupported HTTP method',
+      );
+    }
     final uri = Uri.tryParse(url);
     if (uri == null ||
         (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty) {
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
       return const ffi.PluginHostReply.invalidArgument(detail: 'Invalid URL');
+    }
+    if (!PluginHttpPolicy().checkUri(uri)) {
+      return const ffi.PluginHostReply.permissionDenied(
+        detail: 'Blocked by SSRF policy',
+      );
+    }
+    final headerMap = <String, List<String>>{};
+    for (final (k, v) in headers) {
+      if (!_httpHeaderTokenRe.hasMatch(k)) {
+        return const ffi.PluginHostReply.invalidArgument(
+          detail: 'Invalid HTTP header name',
+        );
+      }
+      if (_forbiddenHttpHeaders.contains(k.toLowerCase())) {
+        return ffi.PluginHostReply.permissionDenied(
+          detail: 'Forbidden HTTP header: $k',
+        );
+      }
+      if (v.codeUnits.any((c) => (c < 0x20 && c != 0x09) || c == 0x7f)) {
+        return const ffi.PluginHostReply.invalidArgument(
+          detail: 'Invalid HTTP header value',
+        );
+      }
+      headerMap.putIfAbsent(k, () => <String>[]).add(v);
     }
     final clampedSecs = timeoutSecs <= 0
         ? _defaultHttpTimeoutSecs
         : timeoutSecs.clamp(1, _maxHttpTimeoutSecs);
     final timeout = Duration(seconds: clampedSecs);
+    final deadline = DateTime.now().add(timeout);
     final cancelToken = CancelToken();
     if (cancel != null) {
       unawaited(cancel.onCancel.then((_) {
@@ -2871,16 +2965,13 @@ final class PluginService {
       }));
     }
     try {
-      final headerMap = <String, Object>{
-        for (final (k, v) in headers) k: v,
-      };
-      final resp = await _dio
+      final resp = await _pluginHttpDio
           .request<ResponseBody>(
             url,
             data: body,
             cancelToken: cancelToken,
             options: Options(
-              method: method.toUpperCase(),
+              method: normalizedMethod,
               headers: headerMap,
               responseType: ResponseType.stream,
               followRedirects: false,
@@ -2897,7 +2988,7 @@ final class PluginService {
       }
       final status = resp.statusCode ?? 0;
       final bodyless =
-          method.toUpperCase() == 'HEAD' ||
+          normalizedMethod == 'HEAD' ||
           (status >= 100 && status < 200) ||
           status == 204 ||
           status == 304;
@@ -2918,7 +3009,6 @@ final class PluginService {
       }
       final builder = BytesBuilder(copy: false);
       final iterator = StreamIterator<Uint8List>(stream);
-      final deadline = DateTime.now().add(timeout);
       try {
         while (true) {
           if (cancel?.isCancelled == true) {
@@ -2928,7 +3018,7 @@ final class PluginService {
           final remaining = deadline.difference(DateTime.now());
           if (remaining <= Duration.zero) {
             cancelToken.cancel('timeout');
-            return const ffi.PluginHostReply.unavailable(detail: 'timeout');
+            return const ffi.PluginHostReply.deadlineExceeded();
           }
           if (!await iterator.moveNext().timeout(remaining)) break;
           final chunk = iterator.current;
@@ -2947,10 +3037,15 @@ final class PluginService {
       );
     } on TimeoutException {
       cancelToken.cancel('timeout');
-      return const ffi.PluginHostReply.unavailable(detail: 'timeout');
+      return const ffi.PluginHostReply.deadlineExceeded();
     } on DioException catch (e) {
       if (cancel?.isCancelled == true || e.type == DioExceptionType.cancel) {
         return const ffi.PluginHostReply.cancelled();
+      }
+      if (e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.sendTimeout ||
+          e.type == DioExceptionType.receiveTimeout) {
+        return const ffi.PluginHostReply.deadlineExceeded();
       }
       return ffi.PluginHostReply.unavailable(detail: e.type.name);
     } catch (e) {

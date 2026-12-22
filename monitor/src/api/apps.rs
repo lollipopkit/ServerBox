@@ -75,99 +75,10 @@ const WASM_PERMISSIONS: &[&str] = sbm_app_runtime::package::KNOWN_PERMISSIONS;
 const TONES: &[&str] = &["berry", "soft", "ink", "sky", "teal", "violet", "amber", "leaf", "pale", "bright", "mist"];
 
 // -----------------------------------------------------------------------------
-// Manifest
+// Manifest (unified with `sbm_app_runtime::package::Manifest`)
 // -----------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Manifest {
-    /// Who makes it and its name: the id is `<publisher>.<name>`
-    /// (`core::app_id`). The panel's own publisher is not one a package takes,
-    /// so no package takes a built-in app's id, nor its users' storage.
-    pub publisher: String,
-    pub name: String,
-    pub version: String,
-    pub api: u32,
-    pub kind: String,
-    /// A string, or translations by locale (`en` required then).
-    pub title: serde_json::Value,
-    /// What it does, in a sentence or two, shown on its App Store page: as
-    /// `title`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<serde_json::Value>,
-    pub glyph: String,
-    pub tone: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
-    #[serde(default)]
-    pub permissions: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instances: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub size: Option<Size>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_size: Option<Size>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub opens: Option<Opens>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<String>,
-    /// The systems it is for: `linux`, `macos`, `windows`, or a Linux
-    /// distribution by `/etc/os-release`'s `ID` (`ubuntu`); any when empty.
-    /// Elsewhere the catalog does not offer it, nor does the agent install it
-    /// on its own.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub os: Vec<String>,
-    /// Target host runtimes (`app`, `monitor`). Empty keeps backward
-    /// compatibility with manifests that predate the field.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hosts: Vec<String>,
-    /// Optional server-detail host card slot (`card`, `compute`, `storage`,
-    /// `network`, `hardware`, `system`) used by the App to blend `ui.card`.
-    #[serde(default, rename = "cardSlot", skip_serializing_if = "Option::is_none")]
-    pub card_slot: Option<String>,
-    /// Allowlisted executables for `sbm:app/argv::exec` (`exec-argv` permission).
-    #[serde(default, rename = "execAllow", skip_serializing_if = "Vec::is_empty")]
-    pub exec_allow: Vec<String>,
-}
-
-impl Manifest {
-    pub fn supports_host(&self, host: &str) -> bool {
-        sbm_app_runtime::package::supports_host(&self.hosts, &self.kind, host)
-    }
-
-    /// Whether it is for a machine that is [systems]
-    /// (`api::machine::systems`).
-    pub fn for_os(&self, systems: &[String]) -> bool {
-        self.os.is_empty()
-            || self.os.iter().any(|o| {
-                systems.contains(o)
-                    || (o == "darwin" && systems.iter().any(|s| s == "macos"))
-                    || (o == "macos" && systems.iter().any(|s| s == "darwin"))
-            })
-    }
-}
-
-impl Manifest {
-    pub fn id(&self) -> String {
-        format!("{}.{}", self.publisher, self.name)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Size {
-    pub width: u32,
-    pub height: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Opens {
-    #[serde(default)]
-    pub dirs: bool,
-    #[serde(default)]
-    pub ext: Vec<String>,
-}
+pub use sbm_app_runtime::package::{Manifest, ManifestOpens as Opens, ManifestSize as Size};
 
 /// Why a package was refused: a stable code, and the entry when there is one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -212,7 +123,7 @@ pub fn check_manifest(m: &Manifest, first_party: bool) -> Result<(), Refusal> {
     if (m.publisher == app_id::BUILT_IN_PUBLISHER && !first_party) || app_id::make(&m.publisher, &m.name).is_none() {
         return Err(refused("invalidId"));
     }
-    if !short_text(&m.version, 32) {
+    if !short_text(&m.version, 64) {
         return Err(refused("invalidVersion"));
     }
     let (allowed, api_ok) = match m.kind.as_str() {
@@ -251,6 +162,9 @@ pub fn check_manifest(m: &Manifest, first_party: bool) -> Result<(), Refusal> {
     }
     if sbm_app_runtime::package::validate_exec_allow(&m.exec_allow).is_err() {
         return Err(refused("invalidExecAllow"));
+    }
+    if sbm_app_runtime::net::validate_http_allow(&m.http_allow).is_err() {
+        return Err(refused("invalidHttpAllow"));
     }
     if m.instances.is_some_and(|n| !(1..=8).contains(&n)) {
         return Err(refused("invalidInstances"));
@@ -456,25 +370,26 @@ fn ticket_key(state: &AppState) -> hmac::Key {
     hmac::Key::new(hmac::HMAC_SHA256, derived.as_ref())
 }
 
-fn ticket_message(app: &str, package: &str, expires: i64) -> Vec<u8> {
-    format!("{app}\n{package}\n{expires}").into_bytes()
+fn ticket_message(app: &str, package: &str, owner_since: i64, expires: i64) -> Vec<u8> {
+    format!("{app}\n{package}\n{owner_since}\n{expires}").into_bytes()
 }
 
 /// `<expiry>.<mac>`: opens [app]'s package [package] (its sha256) until the
-/// expiry; a new package, even under the same version, needs a new ticket.
-pub fn mint_ticket(state: &AppState, app: &str, package: &str, now: i64) -> String {
+/// expiry; a new package or a password change (`owner_since`) invalidates all
+/// previously minted tickets immediately.
+pub fn mint_ticket(state: &AppState, app: &str, package: &str, owner_since: i64, now: i64) -> String {
     let expires = now + TICKET_SECS;
-    let tag = hmac::sign(&ticket_key(state), &ticket_message(app, package, expires));
+    let tag = hmac::sign(&ticket_key(state), &ticket_message(app, package, owner_since, expires));
     format!("{expires}.{}", hex::encode(tag.as_ref()))
 }
 
-pub fn ticket_ok(state: &AppState, ticket: &str, app: &str, package: &str, now: i64) -> bool {
+pub fn ticket_ok(state: &AppState, ticket: &str, app: &str, package: &str, owner_since: i64, now: i64) -> bool {
     let Some((expires, mac)) = ticket.split_once('.') else { return false };
     let Ok(expires) = expires.parse::<i64>() else { return false };
     let Ok(mac) = hex::decode(mac) else { return false };
     expires > now
         && expires <= now + TICKET_SECS
-        && hmac::verify(&ticket_key(state), &ticket_message(app, package, expires), &mac).is_ok()
+        && hmac::verify(&ticket_key(state), &ticket_message(app, package, owner_since, expires), &mac).is_ok()
 }
 
 // -----------------------------------------------------------------------------
@@ -786,6 +701,17 @@ async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option
                 }
             }
             state.apps.remove_plugin_probes(&app.id);
+            // Stop any running job from the replaced package version so an
+            // unapproved or downgraded package never leaves old root/shell jobs
+            // running or blocking the single per-app job slot.
+            if let Some(job) = state.apps.end_jobs(&app.id) {
+                for _ in 0..20 {
+                    if !job.job.running() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            }
             Ok(Some(app))
         }
         Ok(None) => {
@@ -1410,13 +1336,13 @@ pub async fn launch(
     id: web::types::Path<String>,
     state: Arc<AppState>,
 ) -> Result<HttpResponse, WebError> {
-    require!(authz::jwt_caller(&req, &state).await);
+    let caller = require!(authz::jwt_caller(&req, &state).await);
     let app = match load(&state.db, &id).await {
         Ok(Some(app)) if app.approved_permissions.is_some() => app,
         Ok(_) => return Ok(not_found()),
         Err(e) => return Ok(super::respond::internal(&e)),
     };
-    let ticket = mint_ticket(&state, &app.id, &app.sha256, chrono::Utc::now().timestamp());
+    let ticket = mint_ticket(&state, &app.id, &app.sha256, caller.since, chrono::Utc::now().timestamp());
     Ok(HttpResponse::Ok().json(&serde_json::json!({
         "url": format!("/api/v1/apps/{}/ui/{ticket}/index.html", app.id),
         // The desk's design system, which the app's frame loads to look like
@@ -1432,6 +1358,9 @@ pub async fn ui(
 ) -> Result<HttpResponse, WebError> {
     let (id, ticket, file) = path.into_inner();
 
+    let Some(owner) = authz::caller(&state).await else {
+        return Ok(HttpResponse::Forbidden().json(&refused("ticket")));
+    };
     let package: Option<(String, Option<String>)> =
         match sqlx::query_as("SELECT sha256, approved_permissions FROM desk_app_package WHERE app_id = ?")
             .bind(&id)
@@ -1442,7 +1371,7 @@ pub async fn ui(
             Err(e) => return Ok(super::respond::internal(&e)),
         };
     let Some((sha256, Some(_))) = package else { return Ok(not_found()) };
-    if !ticket_ok(&state, &ticket, &id, &sha256, chrono::Utc::now().timestamp()) {
+    if !ticket_ok(&state, &ticket, &id, &sha256, owner.since, chrono::Utc::now().timestamp()) {
         return Ok(HttpResponse::Forbidden().json(&refused("ticket")));
     }
     let file = format!("ui/{file}");
@@ -1566,6 +1495,7 @@ mod tests {
             hosts: Vec::new(),
             card_slot: None,
             exec_allow: Vec::new(),
+            http_allow: Vec::new(),
         }
     }
 
@@ -1619,12 +1549,20 @@ mod tests {
             (|m| m.hosts = vec!["cli".into()], "invalidHosts"),
             (|m| m.hosts = vec!["monitor".into(), "monitor".into()], "invalidHosts"),
             (|m| m.hosts = vec!["app".into()], "unsupportedHost"),
+            (|m| m.http_allow = vec!["169.254.169.254".into()], "invalidHttpAllow"),
+            (|m| m.http_allow = vec!["*".into()], "invalidHttpAllow"),
         ];
         for (change, code) in cases {
             let mut m = manifest();
             change(&mut m);
             assert_eq!(check_manifest(&m, false).map_err(|r| r.error), Err(code), "{m:?}");
         }
+
+        // Forward compatibility: unknown optional fields in manifest.json are ignored.
+        let mut with_future_field = serde_json::to_value(manifest()).unwrap();
+        with_future_field["futureCapabilityFlag"] = serde_json::json!({ "v": 2 });
+        let parsed: Manifest = serde_json::from_value(with_future_field).unwrap();
+        assert_eq!(check_manifest(&parsed, false), Ok(()));
     }
 
     #[test]
@@ -1839,5 +1777,12 @@ mod tests {
         let picked = select_first_party_offer(&official_catalog, "serverbox.cleanup", Some("serverbox-plugin-mldsa87-2026"), &extra_sources).unwrap();
         assert_eq!(picked.source, Source::Store);
         assert_eq!(picked.repo.as_deref(), Some(official_url));
+    }
+
+    #[test]
+    fn ticket_message_binds_owner_password_generation() {
+        let m1 = ticket_message("serverbox.cleanup", "abc", 1_700_000_000_000, 1_700_043_200);
+        let m2 = ticket_message("serverbox.cleanup", "abc", 1_700_000_001_000, 1_700_043_200);
+        assert_ne!(m1, m2);
     }
 }

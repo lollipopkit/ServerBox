@@ -27,6 +27,7 @@ ffi.PluginInfo _info({
   List<String> approvedPermissions = const ['status'],
   List<String> pendingPermissions = const [],
   List<String> execAllow = const [],
+  List<String> httpAllow = const [],
 }) => ffi.PluginInfo(
   id: id,
   version: version,
@@ -38,6 +39,7 @@ ffi.PluginInfo _info({
   approvedPermissions: approvedPermissions,
   pendingPermissions: pendingPermissions,
   execAllow: execAllow,
+  httpAllow: httpAllow,
   methods: const [],
   generation: BigInt.one,
   enabled: true,
@@ -127,6 +129,7 @@ final class _StubFfiAdapter implements PluginFfiAdapter {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -146,6 +149,7 @@ final class _StubFfiAdapter implements PluginFfiAdapter {
       permissions: p.permissions,
       approvedPermissions: p.permissions,
       execAllow: p.execAllow,
+      httpAllow: p.httpAllow,
     );
     livePlugins = [
       for (final cur in livePlugins)
@@ -240,6 +244,7 @@ void main() {
       permissions: const ['status', 'exec-argv'],
       approvedPermissions: const ['status', 'exec-argv'],
       execAllow: const ['nvidia-smi'],
+      httpAllow: [],
     );
     const officialEntry = PluginCatalogEntry(
       id: 'serverbox.gpu',
@@ -279,6 +284,7 @@ void main() {
       tone: 'teal',
       permissions: ['status', 'exec-argv'],
       execAllow: ['nvidia-smi'],
+      httpAllow: [],
       os: ['linux'],
       signer: 'serverbox-plugin-mldsa87-2026',
       hasWebUi: false,
@@ -291,6 +297,7 @@ void main() {
       tone: 'teal',
       permissions: ['status', 'exec-argv', 'root'],
       execAllow: ['nvidia-smi'],
+      httpAllow: [],
       os: ['linux'],
       signer: 'serverbox-plugin-mldsa87-2026',
       hasWebUi: false,
@@ -303,6 +310,20 @@ void main() {
       tone: 'teal',
       permissions: ['status', 'exec-argv'],
       execAllow: ['nvidia-smi', 'lspci'],
+      httpAllow: [],
+      os: ['linux'],
+      signer: 'serverbox-plugin-mldsa87-2026',
+      hasWebUi: false,
+    );
+    const widenedHttp = ffi.PluginPreview(
+      id: 'serverbox.gpu',
+      version: '0.3.0',
+      title: 'GPU',
+      glyph: 'memory',
+      tone: 'teal',
+      permissions: ['status', 'exec-argv'],
+      execAllow: ['nvidia-smi'],
+      httpAllow: ['loopback'],
       os: ['linux'],
       signer: 'serverbox-plugin-mldsa87-2026',
       hasWebUi: false,
@@ -315,6 +336,7 @@ void main() {
       tone: 'teal',
       permissions: ['status', 'exec-argv'],
       execAllow: ['nvidia-smi'],
+      httpAllow: [],
       os: ['linux'],
       signer: 'other-key',
       hasWebUi: false,
@@ -322,7 +344,53 @@ void main() {
     expect(PluginCatalog.canAutoUpdatePreview(installed, samePreview), isTrue);
     expect(PluginCatalog.canAutoUpdatePreview(installed, widenedPerm), isFalse);
     expect(PluginCatalog.canAutoUpdatePreview(installed, widenedExec), isFalse);
+    expect(PluginCatalog.canAutoUpdatePreview(installed, widenedHttp), isFalse);
     expect(PluginCatalog.canAutoUpdatePreview(installed, otherSigner), isFalse);
+
+    final scopedInstalled = _info(
+      id: 'serverbox.gpu',
+      version: '0.2.0',
+      permissions: const ['status', 'network'],
+      approvedPermissions: const ['status', 'network'],
+      httpAllow: const ['api.example.com'],
+    );
+    const narrowedPreview = ffi.PluginPreview(
+      id: 'serverbox.gpu',
+      version: '0.3.0',
+      title: 'GPU',
+      glyph: 'memory',
+      tone: 'teal',
+      permissions: ['status', 'network'],
+      execAllow: [],
+      httpAllow: ['API.EXAMPLE.COM'],
+      os: ['linux'],
+      signer: 'serverbox-plugin-mldsa87-2026',
+      hasWebUi: false,
+    );
+    const widenedToUnrestrictedPublic = ffi.PluginPreview(
+      id: 'serverbox.gpu',
+      version: '0.3.0',
+      title: 'GPU',
+      glyph: 'memory',
+      tone: 'teal',
+      permissions: ['status', 'network'],
+      execAllow: [],
+      httpAllow: [],
+      os: ['linux'],
+      signer: 'serverbox-plugin-mldsa87-2026',
+      hasWebUi: false,
+    );
+    expect(
+      PluginCatalog.canAutoUpdatePreview(scopedInstalled, narrowedPreview),
+      isTrue,
+    );
+    expect(
+      PluginCatalog.canAutoUpdatePreview(
+        scopedInstalled,
+        widenedToUnrestrictedPublic,
+      ),
+      isFalse,
+    );
   });
 
   test('PluginCatalogNotifier throttles checks and auto-updates only unchanged first-party plugins', () async {
@@ -366,6 +434,7 @@ void main() {
           tone: 'teal',
           permissions: ['status'],
           execAllow: [],
+          httpAllow: [],
           os: ['linux'],
           signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,
@@ -378,6 +447,7 @@ void main() {
           tone: 'teal',
           permissions: ['status', 'root'],
           execAllow: [],
+          httpAllow: [],
           os: ['linux'],
           signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,
@@ -496,6 +566,7 @@ void main() {
           tone: 'teal',
           permissions: ['status'],
           execAllow: [],
+          httpAllow: [],
           os: ['linux'],
           signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,
@@ -508,6 +579,7 @@ void main() {
           tone: 'teal',
           permissions: ['status'],
           execAllow: [],
+          httpAllow: [],
           os: ['linux'],
           signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,
@@ -619,6 +691,7 @@ void main() {
           tone: 'teal',
           permissions: ['status'],
           execAllow: [],
+          httpAllow: [],
           os: ['linux'],
           signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,
@@ -911,6 +984,7 @@ void main() {
           tone: 'teal',
           permissions: ['status'],
           execAllow: [],
+          httpAllow: [],
           os: ['linux'],
           signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,
@@ -923,6 +997,7 @@ void main() {
           tone: 'teal',
           permissions: ['status'],
           execAllow: [],
+          httpAllow: [],
           os: ['linux'],
           signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,
@@ -991,6 +1066,7 @@ void main() {
           tone: 'teal',
           permissions: ['status'],
           execAllow: [],
+          httpAllow: [],
           os: ['linux'],
           signer: 'serverbox-plugin-mldsa87-2026',
           hasWebUi: false,

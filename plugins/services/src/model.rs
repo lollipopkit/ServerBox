@@ -537,7 +537,7 @@ impl ServiceManagerType {
     pub fn list_command(self, scope: ServiceScope) -> Option<String> {
         (self == Self::Systemd).then(|| {
             format!(
-                "{} list-units --all --no-legend --no-pager --plain --type={SYSTEMD_TYPES}",
+                "LC_ALL=C {} list-units --all --no-legend --no-pager --plain --type={SYSTEMD_TYPES}",
                 Self::systemctl(scope)
             )
         })
@@ -546,7 +546,7 @@ impl ServiceManagerType {
     pub fn unit_files_command(self, scope: ServiceScope) -> Option<String> {
         (self == Self::Systemd).then(|| {
             format!(
-                "{} list-unit-files --no-legend --no-pager --plain --type={SYSTEMD_TYPES}",
+                "LC_ALL=C {} list-unit-files --no-legend --no-pager --plain --type={SYSTEMD_TYPES}",
                 Self::systemctl(scope)
             )
         })
@@ -1312,8 +1312,8 @@ for directory in /etc/init.d /usr/local/etc/init.d; do
 done
 "#;
 
-pub const OPENRC_STATUS_COMMAND: &str = "rc-status -s -C";
-pub const OPENRC_STARTUP_COMMAND: &str = "rc-update show";
+pub const OPENRC_STATUS_COMMAND: &str = "LC_ALL=C rc-status -s -C";
+pub const OPENRC_STARTUP_COMMAND: &str = "LC_ALL=C rc-update show";
 
 pub struct OpenRcOutputs<'a> {
     pub catalog: &'a CommandOutput,

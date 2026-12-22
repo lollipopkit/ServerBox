@@ -277,6 +277,8 @@ pub fn end_account(state: &Arc<AppState>, code: &'static str) {
     state.tickets.revoke_all();
     state.agent.end_account();
     state.stacks.proxies.end_account();
+    state.apps.end_all_jobs();
+    state.apps.trim_idle_instances(std::time::Duration::ZERO);
     // Whoever held the old password may have signed the agent in to their
     // own LK Cloud account, or be about to.
     crate::lkc::end_account(state);

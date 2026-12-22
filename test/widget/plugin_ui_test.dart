@@ -90,6 +90,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -102,6 +103,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
   }) => throw UnimplementedError();
 
   @override
@@ -114,6 +116,7 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     String locale, {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
+    List<String>? expectedHttpAllow,
   }) => throw UnimplementedError();
 
   @override
@@ -293,6 +296,7 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
                 tone: p.tone,
                 permissions: p.permissions,
                 execAllow: p.execAllow,
+                httpAllow: const [],
                 os: p.os,
                 approvedPermissions: p.approvedPermissions,
                 pendingPermissions: p.pendingPermissions,
@@ -345,6 +349,7 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
     required bool approvePermissions,
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
   }) async {
     final preview = await inspectFsba(bytes);
     installedIds.add(preview.id);
@@ -366,6 +371,7 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
       tone: preview.tone,
       permissions: preview.permissions,
       execAllow: preview.execAllow,
+      httpAllow: const [],
       os: preview.os,
       approvedPermissions: approved,
       pendingPermissions: pending,
@@ -398,6 +404,7 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
     String id, {
     List<String>? expectedPermissions,
     List<String>? expectedExecAllow,
+    List<String>? expectedHttpAllow,
   }) async {
     approveCalls++;
     final prev = state.asData!.value.byId(id)!;
@@ -410,6 +417,7 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
       tone: prev.tone,
       permissions: prev.permissions,
       execAllow: const [],
+      httpAllow: const [],
       os: prev.os,
       approvedPermissions: prev.permissions,
       pendingPermissions: const [],
@@ -449,6 +457,7 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
       tone: prev.tone,
       permissions: prev.permissions,
       execAllow: const [],
+      httpAllow: const [],
       os: prev.os,
       approvedPermissions: prev.approvedPermissions,
       pendingPermissions: prev.pendingPermissions,
@@ -562,6 +571,7 @@ void main() {
       tone: 'teal',
       permissions: const ['status', 'process'],
       execAllow: const [],
+      httpAllow: const [],
       os: const [],
       approvedPermissions: const ['status'],
       pendingPermissions: const ['process'],
@@ -639,6 +649,7 @@ void main() {
         tone: 'teal',
         permissions: const ['status'],
         execAllow: const [],
+        httpAllow: const [],
         os: const [],
         approvedPermissions: const ['status'],
         pendingPermissions: const [],
@@ -793,6 +804,7 @@ void main() {
       tone: 'teal',
       permissions: const ['status'],
       execAllow: const [],
+      httpAllow: const [],
       os: const [],
       approvedPermissions: const [],
       pendingPermissions: const ['status'],
@@ -870,6 +882,7 @@ void main() {
       tone: 'teal',
       permissions: const ['status'],
       execAllow: const [],
+      httpAllow: const [],
       os: const [],
       approvedPermissions: const ['status'],
       pendingPermissions: const [],
@@ -968,6 +981,7 @@ void main() {
       tone: 'teal',
       permissions: const ['status'],
       execAllow: const [],
+      httpAllow: const [],
       os: const [],
       approvedPermissions: const ['status'],
       pendingPermissions: const [],
@@ -1070,6 +1084,7 @@ void main() {
       tone: 'teal',
       permissions: const ['status'],
       execAllow: const [],
+      httpAllow: const [],
       os: const [],
       approvedPermissions: const ['status'],
       pendingPermissions: const [],
@@ -1138,6 +1153,7 @@ void main() {
       tone: 'teal',
       permissions: const ['status'],
       execAllow: const [],
+      httpAllow: const [],
       os: const [],
       approvedPermissions: const ['status'],
       pendingPermissions: const [],
@@ -1362,6 +1378,7 @@ void main() {
       tone: 'teal',
       permissions: const ['status', 'process'],
       execAllow: const [],
+      httpAllow: const [],
       os: const [],
       approvedPermissions: approved,
       pendingPermissions: const [],
@@ -2200,6 +2217,7 @@ void main() {
       tone: 'purple',
       permissions: const ['process', 'metrics'],
       execAllow: const [],
+      httpAllow: const [],
       os: const [],
       approvedPermissions: const ['process', 'metrics'],
       pendingPermissions: const [],
@@ -2290,6 +2308,7 @@ void main() {
         cardSlot: 'system',
         permissions: const ['process'],
         execAllow: const [],
+        httpAllow: const [],
         approvedPermissions: const ['process'],
         pendingPermissions: const [],
         os: const ['linux'],
@@ -3118,6 +3137,7 @@ void main() {
         tone: 'info',
         permissions: const [],
         execAllow: const [],
+        httpAllow: const [],
         os: const [],
         approvedPermissions: const [],
         pendingPermissions: const [],
@@ -3225,6 +3245,7 @@ void main() {
         tone: 'warn',
         permissions: const ['process', 'root'],
         execAllow: const [],
+        httpAllow: const [],
         os: const [],
         approvedPermissions: const [],
         pendingPermissions: const ['process', 'root'],
@@ -3573,6 +3594,7 @@ void main() {
             tone: 'teal',
             permissions: const ['status'],
             execAllow: const [],
+            httpAllow: const [],
             os: const [],
             approvedPermissions: const ['status'],
             pendingPermissions: const [],
@@ -3718,6 +3740,7 @@ void main() {
             tone: 'teal',
             permissions: const ['status'],
             execAllow: const [],
+            httpAllow: const [],
             os: const [],
             approvedPermissions: const ['status'],
             pendingPermissions: const [],
@@ -3798,6 +3821,7 @@ void main() {
             tone: 'teal',
             permissions: ['status'],
             execAllow: [],
+            httpAllow: [],
             os: [],
             signer: 'serverbox-plugin-mldsa87-2026',
             hasWebUi: false,
@@ -3812,6 +3836,7 @@ void main() {
             // Archive requests extra `root` beyond catalog declaration.
             permissions: ['status', 'root'],
             execAllow: [],
+            httpAllow: [],
             os: [],
             signer: 'serverbox-plugin-mldsa87-2026',
             hasWebUi: false,
@@ -3927,6 +3952,7 @@ void main() {
         tone: 'teal',
         permissions: const ['status'],
         execAllow: const [],
+        httpAllow: const [],
         os: const [],
         approvedPermissions: const ['status'],
         pendingPermissions: const [],

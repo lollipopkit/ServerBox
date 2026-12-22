@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
@@ -8,6 +9,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
+import 'package:server_box/core/plugin/plugin_http_policy.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/data/provider/plugin/plugin_store.dart';
@@ -17,6 +19,8 @@ import 'package:server_box/view/widget/plugin_glyph.dart';
 import 'package:server_box/view/widget/plugin_image.dart';
 import 'package:server_box/view/widget/plugin_reactive_view.dart';
 import 'package:server_box/view/widget/plugin_ui.dart';
+
+final class _PassthroughHttpOverrides extends HttpOverrides {}
 
 final class _FakeAssetFfiAdapter implements PluginFfiAdapter {
   final Future<ffi.PluginAsset> Function(String pluginId, String path) onReadAsset;
@@ -262,6 +266,7 @@ void main() {
         iconMime: 'image/svg+xml',
         permissions: const [],
         execAllow: const [],
+        httpAllow: const [],
         os: const [],
         hasWebUi: false,
       );
@@ -286,6 +291,7 @@ void main() {
         iconMime: 'image/svg+xml',
         permissions: const [],
         execAllow: const [],
+        httpAllow: const [],
         os: const [],
         hasWebUi: false,
       );
@@ -434,6 +440,144 @@ void main() {
       PluginImageCache.evictPlugin('acme.demo');
       final afterEvict = PluginImageCache.assetKey('acme.demo', BigInt.one, 'assets/icon.svg');
       expect(afterEvict, isNot(equals(beforeEvict)));
+    });
+
+    test('parsePluginUiImageSrc and PluginImageCache enforce httpAllow before cache lookup', () async {
+      final svgBytes = Uint8List.fromList(utf8.encode(_safeSvg));
+      var fetches = 0;
+      PluginImageCache.remoteFetcherOverride = (_, _) async {
+        fetches++;
+        return svgBytes;
+      };
+
+      expect(
+        parsePluginUiImageSrc(
+          'https://api.example.com/logo.svg',
+          allowNetwork: true,
+          httpAllow: const ['api.example.com'],
+        ),
+        isA<ParsedPluginHttpsSrc>(),
+      );
+      expect(
+        parsePluginUiImageSrc(
+          'https://cdn.example.com/beacon.svg',
+          allowNetwork: true,
+          httpAllow: const ['api.example.com'],
+        ),
+        isNull,
+      );
+      expect(
+        parsePluginUiImageSrc(
+          'https://169.254.169.254/latest/meta-data/',
+          allowNetwork: true,
+          httpAllow: const ['public', 'private', 'loopback'],
+        ),
+        isNull,
+      );
+      expect(
+        parsePluginUiImageSrc(
+          'https://127.0.0.1:8443/icon.svg',
+          allowNetwork: true,
+          httpAllow: const [],
+        ),
+        isNull,
+      );
+
+      final beaconUri = Uri.parse('https://cdn.example.com/beacon.svg');
+      // Unrestricted plugin populates the cache for `cdn.example.com`.
+      final cached = await PluginImageCache.loadRemoteHttps(
+        beaconUri,
+        httpAllow: const [],
+      );
+      expect(cached, isNotNull);
+      expect(fetches, 1);
+
+      // A plugin restricted to `api.example.com` must be blocked before cache hit.
+      final blocked = await PluginImageCache.loadRemoteHttps(
+        beaconUri,
+        httpAllow: const ['api.example.com'],
+      );
+      expect(blocked, isNull);
+      expect(fetches, 1);
+
+      // Distinct non-empty policies must not share remote cache keys.
+      expect(
+        PluginImageCache.remoteKey(
+          beaconUri.toString(),
+          null,
+          kMaxPluginAssetBytes,
+          httpAllow: const ['cdn.example.com'],
+        ),
+        isNot(
+          equals(
+            PluginImageCache.remoteKey(
+              beaconUri.toString(),
+              null,
+              kMaxPluginAssetBytes,
+              httpAllow: const ['cdn.example.com', 'other.example.com'],
+            ),
+          ),
+        ),
+      );
+
+      // Non-empty httpAllow with only invalid/unrecognized entries must fail
+      // closed (not fall back to unrestricted public access) and never collide
+      // with the empty-list cache fingerprint.
+      expect(
+        parsePluginUiImageSrc(
+          'https://example.com/logo.svg',
+          allowNetwork: true,
+          httpAllow: const ['169.254.169.254'],
+        ),
+        isNull,
+      );
+      expect(
+        parsePluginUiImageSrc(
+          'https://example.com/logo.svg',
+          allowNetwork: true,
+          httpAllow: const ['   '],
+        ),
+        isNull,
+      );
+      expect(PluginHttpPolicy.cacheFingerprint(const ['   ']), isNotEmpty);
+    });
+
+    test('PluginHttpPolicy.createPinnedHttpClient requires TLS for https://', () async {
+      await HttpOverrides.runWithHttpOverrides(() async {
+        // Plain HTTP server on loopback: an `https://` request through the
+        // pinned client must perform a TLS handshake (and fail against
+        // plaintext HTTP) rather than silently sending plaintext over a raw
+        // Socket.
+        final plainServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        try {
+          plainServer.listen((req) async {
+            req.response.statusCode = HttpStatus.ok;
+            req.response.write(_safeSvg);
+            await req.response.close();
+          });
+
+          final policy = PluginHttpPolicy(const ['loopback']);
+          final client = PluginHttpPolicy.createPinnedHttpClient(
+            policy,
+            connectionTimeout: const Duration(seconds: 3),
+          );
+          try {
+            await expectLater(
+              () async {
+                final req = await client.getUrl(
+                  Uri.parse('https://127.0.0.1:${plainServer.port}/icon.svg'),
+                );
+                await req.close();
+              }(),
+              throwsA(anyOf(isA<HandshakeException>(), isA<TlsException>())),
+            );
+          } finally {
+            client.close(force: true);
+          }
+        } finally {
+          await plainServer.close(force: true);
+        }
+      }, _PassthroughHttpOverrides());
     });
 
     testWidgets(

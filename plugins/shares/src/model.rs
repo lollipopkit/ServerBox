@@ -18,7 +18,7 @@ pub const EXIT_NOT_A_FOLDER: i32 = 3;
 pub const EXIT_REFUSED: i32 = 4;
 
 /// Non-root probe: OS, tools, active services, SMB/NFS configs, regular accounts, and mounted folders.
-pub const READ_COMMAND: &str = r####"PATH="$PATH:/usr/sbin:/sbin"; export PATH
+pub const READ_COMMAND: &str = r####"LC_ALL=C; export LC_ALL; PATH="$PATH:/usr/sbin:/sbin"; export PATH
 echo '### os'; uname -s 2>/dev/null
 echo '### tools'; for t in smbd testparm smbpasswd exportfs; do command -v $t >/dev/null 2>&1 && echo $t; done
 echo '### active'; for s in smbd smb samba nfs nfs-server nfs-kernel-server; do
@@ -46,7 +46,8 @@ echo '### mounts'; lsblk -J -b -o MOUNTPOINTS 2>/dev/null || lsblk -J -b -o MOUN
 true"####;
 
 /// Root connection probe: `smbstatus -j` + `ss` established NFS connections.
-pub const CONNECTIONS_COMMAND: &str = r####"echo '### smb'; command -v smbstatus >/dev/null 2>&1 && smbstatus -j 2>/dev/null
+pub const CONNECTIONS_COMMAND: &str = r####"LC_ALL=C; export LC_ALL
+echo '### smb'; command -v smbstatus >/dev/null 2>&1 && smbstatus -j 2>/dev/null
 echo '### nfs'; ss -Htn state established '( sport = :2049 )' 2>/dev/null
 true"####;
 
@@ -704,7 +705,7 @@ pub fn smb_script(shares: &[SmbShare]) -> Result<String, ShareError> {
          fi; \
          rm -f -- \"$f.sbm-bak\" \"$conf.sbm-bak\"; \
          if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then \
-           for s in smbd smb; do systemctl list-unit-files \"$s.service\" >/dev/null 2>&1 || continue; \
+           for s in smbd smb; do systemctl cat \"$s.service\" >/dev/null 2>&1 || continue; \
            if systemctl is-active -q \"$s\"; then systemctl reload \"$s\" || systemctl restart \"$s\"; else systemctl enable --now \"$s\"; fi; break; done; \
          elif command -v rc-service >/dev/null 2>&1; then \
            for s in samba smbd smb; do [ -e \"/etc/init.d/$s\" ] || continue; \
@@ -722,7 +723,7 @@ pub fn nfs_script(exports: &[NfsExport]) -> Result<String, ShareError> {
     let paths: Vec<&str> = exports.iter().map(|e| e.path.as_str()).collect();
     Ok(format!(
         "{}if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then \
-           for s in nfs-server nfs-kernel-server; do systemctl list-unit-files \"$s.service\" >/dev/null 2>&1 || continue; \
+           for s in nfs-server nfs-kernel-server; do systemctl cat \"$s.service\" >/dev/null 2>&1 || continue; \
            systemctl is-active -q \"$s\" || systemctl enable --now \"$s\"; break; done; \
          elif command -v rc-service >/dev/null 2>&1; then \
            for s in nfs nfs-server nfs-kernel-server; do [ -e \"/etc/init.d/$s\" ] || continue; \
@@ -734,21 +735,21 @@ pub fn nfs_script(exports: &[NfsExport]) -> Result<String, ShareError> {
     ))
 }
 
-pub fn smb_password_script(user: &str, password: &str) -> Result<String, ShareError> {
+/// Builds the root command for setting a Samba password via `root::exec_stdin`
+/// so the plaintext password never appears in shell script text or argv.
+pub fn smb_password_script(user: &str) -> Result<String, ShareError> {
     if !user_ok(user) {
         return Err(ShareError::InvalidUser);
     }
-    if password.is_empty()
-        || password.len() > 256
-        || !plain(password)
-        || password == "SrvBoxSmbPassword"
-    {
+    Ok(format!("set -e; id -u {u} >/dev/null; smbpasswd -s -a {u}", u = q(user)))
+}
+
+/// Validates and formats the stdin payload (`<pw>\n<pw>\n`) for `smbpasswd -s -a`.
+pub fn smb_password_stdin(password: &str) -> Result<String, ShareError> {
+    if password.is_empty() || password.len() > 256 || !plain(password) {
         return Err(ShareError::InvalidPassword);
     }
-    Ok(format!(
-        "set -e; id -u {u} >/dev/null; smbpasswd -s -a {u} <<'SrvBoxSmbPassword'\n{password}\n{password}\nSrvBoxSmbPassword",
-        u = q(user)
-    ))
+    Ok(format!("{password}\n{password}\n"))
 }
 
 pub fn install_script(nfs: bool) -> String {
@@ -872,15 +873,20 @@ mod tests {
         assert!(script.contains("testparm -s"));
         assert!(script.contains("fruit:time machine = yes"));
         assert!(script.contains("recycle:repository = .recycle"));
-        assert_eq!(
-            smb_password_script("alice", "SrvBoxSmbPassword"),
-            Err(ShareError::InvalidPassword)
-        );
-        assert!(smb_password_script("alice", "s3cret").is_ok());
+        assert_eq!(smb_password_script("../bad"), Err(ShareError::InvalidUser));
+        let pw_cmd = smb_password_script("alice").unwrap();
+        assert_eq!(pw_cmd, "set -e; id -u 'alice' >/dev/null; smbpasswd -s -a 'alice'");
+        assert_eq!(smb_password_stdin(""), Err(ShareError::InvalidPassword));
+        assert_eq!(smb_password_stdin("a\nb"), Err(ShareError::InvalidPassword));
+        assert_eq!(smb_password_stdin("s3cret").unwrap(), "s3cret\ns3cret\n");
+        assert!(script.contains("systemctl cat \"$s.service\""));
+        assert!(!script.contains("systemctl list-unit-files"));
         assert!(script.contains("rc-service"));
         assert!(script.contains("conf_existed"));
         assert!(install_script(false).contains("apt-get update"));
-        assert!(nfs_script(&[]).unwrap().contains("rc-service"));
+        let nfs_cmd = nfs_script(&[]).unwrap();
+        assert!(nfs_cmd.contains("systemctl cat \"$s.service\""));
+        assert!(nfs_cmd.contains("rc-service"));
         assert!(READ_COMMAND.contains("|| lsblk -J -b -o MOUNTPOINT"));
 
         // Preserve unrecognized NFS client options across format/parse/render round-trip.

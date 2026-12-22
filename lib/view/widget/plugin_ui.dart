@@ -183,6 +183,7 @@ class PluginUiView extends StatefulWidget {
   final String? pluginId;
   final BigInt? pluginGeneration;
   final bool allowNetwork;
+  final List<String> httpAllow;
 
   const PluginUiView({
     super.key,
@@ -194,6 +195,7 @@ class PluginUiView extends StatefulWidget {
     this.pluginId,
     this.pluginGeneration,
     this.allowNetwork = false,
+    this.httpAllow = const [],
   });
 
   @override
@@ -437,6 +439,7 @@ class _PluginUiViewState extends State<PluginUiView> {
                 parsePluginUiImageSrc(
                       leadingImage,
                       allowNetwork: widget.allowNetwork,
+                      httpAllow: widget.httpAllow,
                     ) !=
                     null
             ? PluginImageWidget(
@@ -444,6 +447,7 @@ class _PluginUiViewState extends State<PluginUiView> {
                 pluginId: widget.pluginId,
                 pluginGeneration: widget.pluginGeneration,
                 allowNetwork: widget.allowNetwork,
+                httpAllow: widget.httpAllow,
                 alt: title,
                 width: 28,
                 height: 28,
@@ -896,6 +900,7 @@ class _PluginUiViewState extends State<PluginUiView> {
         pluginId: widget.pluginId,
         pluginGeneration: widget.pluginGeneration,
         allowNetwork: widget.allowNetwork,
+        httpAllow: widget.httpAllow,
         alt: alt,
         width: width,
         height: height,

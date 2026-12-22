@@ -2040,6 +2040,7 @@ ffi.PluginInfo _fakePlugin(String id, String title) => ffi.PluginInfo(
   tone: 'teal',
   permissions: const ['status'],
   execAllow: const [],
+  httpAllow: const [],
   os: const [],
   approvedPermissions: const ['status'],
   pendingPermissions: const [],

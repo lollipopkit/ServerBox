@@ -25,15 +25,15 @@ pub const TOOLS_COMMAND: &str = "for t in mdadm zpool smartctl mkfs.ext4 mkfs.xf
 /// `{"sbm_locked":true}` for disks that require root privileges without
 /// invoking `sudo -n` (preventing `mail_badpass` spam on Debian/OMV hosts),
 /// so the UI can offer an explicit root unlock button.
-pub const HEALTH_COMMAND: &str = r####"SMARTCTL=$(PATH="$PATH:/usr/sbin:/sbin" command -v smartctl 2>/dev/null); [ -n "$SMARTCTL" ] || exit 0; for d in $(lsblk -dn -o PATH,TYPE 2>/dev/null | awk '$2 == "disk" && $1 !~ /zram/ { print $1 }'); do echo "### $d"; if [ "$(id -u)" = 0 ] || [ -r "$d" ]; then out=$("$SMARTCTL" -n standby -a -j "$d" 2>&1); if printf '%s' "$out" | grep -qiE 'Permission denied|Operation not permitted'; then echo '{"sbm_locked":true}'; else printf '%s\n' "$out"; fi; else echo '{"sbm_locked":true}'; fi; done; true"####;
+pub const HEALTH_COMMAND: &str = r####"LC_ALL=C; export LC_ALL; SMARTCTL=$(PATH="$PATH:/usr/sbin:/sbin" command -v smartctl 2>/dev/null); [ -n "$SMARTCTL" ] || exit 0; for d in $(lsblk -dn -o PATH,TYPE 2>/dev/null | awk '$2 == "disk" && $1 !~ /zram/ { print $1 }'); do echo "### $d"; if [ "$(id -u)" = 0 ] || [ -r "$d" ]; then out=$("$SMARTCTL" -n standby -a -j "$d" 2>&1); if printf '%s' "$out" | grep -qiE 'Permission denied|Operation not permitted'; then echo '{"sbm_locked":true}'; else printf '%s\n' "$out"; fi; else echo '{"sbm_locked":true}'; fi; done; true"####;
 
 /// Root SMART probe (run via `exec_root` after explicit user confirmation).
-pub const HEALTH_ROOT_COMMAND: &str = r####"PATH="$PATH:/usr/sbin:/sbin"; command -v smartctl >/dev/null || exit 0; for d in $(lsblk -dn -o PATH,TYPE 2>/dev/null | awk '$2 == "disk" && $1 !~ /zram/ { print $1 }'); do echo "### $d"; smartctl -n standby -a -j "$d"; done; true"####;
+pub const HEALTH_ROOT_COMMAND: &str = r####"LC_ALL=C; export LC_ALL; PATH="$PATH:/usr/sbin:/sbin"; command -v smartctl >/dev/null || exit 0; for d in $(lsblk -dn -o PATH,TYPE 2>/dev/null | awk '$2 == "disk" && $1 !~ /zram/ { print $1 }'); do echo "### $d"; smartctl -n standby -a -j "$d"; done; true"####;
 
 /// Background slow SMART probe for Linux (never invokes `sudo -n` to avoid
 /// auth failure emails on Debian/OMV hosts, and uses `-n standby` so spun-down
 /// drives stay asleep).
-pub const SMART_PROBE_LINUX_COMMAND: &str = r####"SMARTCTL=$(PATH="$PATH:/usr/sbin:/sbin" command -v smartctl 2>/dev/null); [ -n "$SMARTCTL" ] || exit 0; for d in $(lsblk -dn -o PATH,TYPE 2>/dev/null | awk '$2 == "disk" && $1 !~ /zram/ { print $1 }'); do echo "### $d"; if [ "$(id -u)" = 0 ] || [ -r "$d" ]; then out=$("$SMARTCTL" -n standby -a -j "$d" 2>&1); if printf '%s' "$out" | grep -qiE 'Permission denied|Operation not permitted'; then echo '{"sbm_locked":true}'; else printf '%s\n' "$out"; fi; else echo '{"sbm_locked":true}'; fi; done; true"####;
+pub const SMART_PROBE_LINUX_COMMAND: &str = HEALTH_COMMAND;
 
 /// Background slow SMART probe for macOS (`diskutil list` physical disks;
 /// `smartctl -n standby -a -j` requires no root on macOS).
@@ -42,7 +42,8 @@ pub const SMART_PROBE_DARWIN_COMMAND: &str = r####"SMARTCTL=$(PATH="$PATH:/opt/h
 /// Full non-root storage probe script (`os`, `lsblk`, `mdstat`, `zpool`, `zstatus`, `tools`, `user`).
 pub fn probe_script() -> String {
     format!(
-        "PATH=\"$PATH:/usr/sbin:/sbin\"; export PATH\n\
+        "LC_ALL=C; export LC_ALL\n\
+         PATH=\"$PATH:/usr/sbin:/sbin\"; export PATH\n\
          echo '### os'; uname -s 2>/dev/null\n\
          echo '### user'; id -un 2>/dev/null\n\
          echo '### lsblk'; {LSBLK_COMMAND} 2>/dev/null\n\
@@ -1384,7 +1385,10 @@ impl StorageAction {
             } => {
                 let devs: Vec<String> = devices.iter().map(|d| q(d)).collect();
                 format!(
-                    "mdadm --create /dev/{name} --run --level={level} --raid-devices={n} {devs} && {MDADM_CONF}; mdadm --detail --brief /dev/{name} >> \"$conf\"",
+                    "set -e\n\
+                     mdadm --create /dev/{name} --run --level={level} --raid-devices={n} {devs}\n\
+                     {MDADM_CONF}\n\
+                     mdadm --detail --brief /dev/{name} >> \"$conf\"",
                     n = devices.len(),
                     devs = devs.join(" ")
                 )
@@ -1401,10 +1405,15 @@ impl StorageAction {
                 d = q(device)
             ),
             Self::DeleteRaid { array } => format!(
-                "uuid=$(mdadm --detail --export /dev/{array} | sed -n 's/^MD_UUID=//p') \
-                 && members=$(mdadm --detail --export /dev/{array} | sed -n 's/^MD_DEVICE_.*_DEV=//p') \
-                 && mdadm --stop /dev/{array} && for m in $members; do mdadm --zero-superblock \"$m\"; done \
-                 && {MDADM_CONF}; [ -f \"$conf\" ] && [ -n \"$uuid\" ] && sed -i \"/UUID=$uuid/d\" \"$conf\"; true"
+                "set -e\n\
+                 uuid=$(mdadm --detail --export /dev/{array} | sed -n 's/^MD_UUID=//p')\n\
+                 members=$(mdadm --detail --export /dev/{array} | sed -n 's/^MD_DEVICE_.*_DEV=//p')\n\
+                 mdadm --stop /dev/{array}\n\
+                 rc=0\n\
+                 for m in $members; do mdadm --zero-superblock \"$m\" || rc=$?; done\n\
+                 {MDADM_CONF}\n\
+                 if [ -f \"$conf\" ] && [ -n \"$uuid\" ]; then sed -i \"/UUID=$uuid/d\" \"$conf\" || rc=$?; fi\n\
+                 exit \"$rc\""
             ),
             Self::CreatePool {
                 name,
@@ -2443,5 +2452,28 @@ md127 : inactive sdg[0](S)\n      976630488 blocks super 1.2\n\nunused devices: 
         }
         .validate()
         .is_ok());
+
+        let create_raid = StorageAction::CreateRaid {
+            name: "md0".into(),
+            level: 1,
+            devices: vec!["/dev/sdb".into(), "/dev/sdc".into()],
+        }
+        .script()
+        .unwrap();
+        assert!(create_raid.starts_with("set -e\n"));
+        assert!(!create_raid.contains("&& conf="));
+        assert!(create_raid.contains("mdadm --detail --brief /dev/md0 >> \"$conf\""));
+
+        let delete_raid = StorageAction::DeleteRaid { array: "md0".into() }
+            .script()
+            .unwrap();
+        assert!(delete_raid.starts_with("set -e\n"));
+        assert!(!delete_raid.contains("&& conf="));
+        assert!(!delete_raid.ends_with("; true"));
+        assert!(delete_raid.contains("rc=0\nfor m in $members; do mdadm --zero-superblock \"$m\" || rc=$?; done"));
+        assert!(delete_raid.ends_with("exit \"$rc\""));
+        assert!(HEALTH_COMMAND.starts_with("LC_ALL=C;"));
+        assert_eq!(SMART_PROBE_LINUX_COMMAND, HEALTH_COMMAND);
+        assert!(probe_script().starts_with("LC_ALL=C;"));
     }
 }

@@ -216,6 +216,7 @@ pub struct PluginPreview {
     pub icon_mime: Option<String>,
     pub permissions: Vec<String>,
     pub exec_allow: Vec<String>,
+    pub http_allow: Vec<String>,
     pub os: Vec<String>,
     pub card_slot: Option<String>,
     pub signer: Option<String>,
@@ -236,6 +237,7 @@ impl From<PackagePreview> for PluginPreview {
             icon_mime: p.icon_mime,
             permissions: p.permissions,
             exec_allow: p.exec_allow,
+            http_allow: p.http_allow,
             os: p.os,
             card_slot: p.card_slot,
             signer: p.signer,
@@ -304,6 +306,7 @@ pub struct PluginInfo {
     pub icon: Option<String>,
     pub permissions: Vec<String>,
     pub exec_allow: Vec<String>,
+    pub http_allow: Vec<String>,
     pub os: Vec<String>,
     pub card_slot: Option<String>,
     pub approved_permissions: Vec<String>,
@@ -335,6 +338,7 @@ impl From<PluginSnapshot> for PluginInfo {
             icon: s.icon,
             permissions: s.permissions,
             exec_allow: s.exec_allow,
+            http_allow: s.http_allow,
             os: s.os,
             card_slot: s.card_slot,
             approved_permissions: s.approved_permissions,
@@ -493,6 +497,7 @@ pub enum PluginHostCall {
         body: Option<Vec<u8>>,
         timeout_secs: u32,
     },
+    CheckServerScope,
     ScheduleList,
     ScheduleSet {
         task_id: String,
@@ -551,7 +556,125 @@ struct DartHostBridge {
     target_id: Option<String>,
     locale: Option<String>,
     exec_allow: Vec<String>,
+    http_allow: Vec<String>,
+    cancel: Option<watch::Receiver<bool>>,
     metrics: Arc<MetricStore>,
+}
+
+/// DNS resolver enforcing [`sbm_app_runtime::net::HttpPolicy`] at TCP connect
+/// time so plugin HTTP calls in the Flutter App cannot be bypassed via DNS
+/// rebinding or system proxies.
+struct AppPolicyDnsResolver {
+    policy: Arc<sbm_app_runtime::net::HttpPolicy>,
+    port: u16,
+}
+
+impl reqwest::dns::Resolve for AppPolicyDnsResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let policy = self.policy.clone();
+        let host = name.as_str().to_string();
+        let port = self.port;
+        Box::pin(async move {
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
+                .await
+                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { Box::new(e) })?
+                .collect();
+            if addrs.is_empty() {
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("DNS returned no addresses for {host}"),
+                )) as Box<dyn std::error::Error + Send + Sync>);
+            }
+            for addr in &addrs {
+                if let Err(msg) = policy.check_resolved_ip(&host, port, addr.ip()) {
+                    return Err(Box::new(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        msg,
+                    )) as Box<dyn std::error::Error + Send + Sync>);
+                }
+            }
+            let iter: reqwest::dns::Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
+async fn wait_cancel_signal(rx: &mut watch::Receiver<bool>) {
+    if *rx.borrow() {
+        return;
+    }
+    if rx.wait_for(|v| *v).await.is_err() {
+        // Sender was dropped without signalling cancellation; never trip
+        // cancellation spuriously.
+        std::future::pending::<()>().await;
+    }
+}
+
+fn app_http_client(http_allow: &[String], port: u16) -> Result<reqwest::Client, AppError> {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    if http_allow.is_empty() {
+        static PUBLIC_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+        if let Some(c) = PUBLIC_CLIENT.get() {
+            return Ok(c.clone());
+        }
+        let policy = Arc::new(sbm_app_runtime::net::HttpPolicy::new(&[], false));
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .dns_resolver(Arc::new(AppPolicyDnsResolver { policy, port: 0 }))
+            .user_agent(concat!("ServerBox/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        return Ok(PUBLIC_CLIENT.get_or_init(|| client).clone());
+    }
+    type CacheKey = (Vec<String>, u16);
+    static CUSTOM_CLIENTS: std::sync::OnceLock<std::sync::Mutex<Vec<(CacheKey, reqwest::Client)>>> =
+        std::sync::OnceLock::new();
+    let cache = CUSTOM_CLIENTS.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    let key: CacheKey = (http_allow.to_vec(), port);
+    {
+        let mut entries = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = entries.iter().position(|(k, _)| *k == key) {
+            let entry = entries.remove(pos);
+            let client = entry.1.clone();
+            entries.push(entry);
+            return Ok(client);
+        }
+    }
+    let policy = Arc::new(sbm_app_runtime::net::HttpPolicy::new(http_allow, false));
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .dns_resolver(Arc::new(AppPolicyDnsResolver { policy, port }))
+        .user_agent(concat!("ServerBox/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let mut entries = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if !entries.iter().any(|(k, _)| *k == key) {
+        if entries.len() >= 16 {
+            entries.remove(0);
+        }
+        entries.push((key, client.clone()));
+    }
+    Ok(client)
+}
+
+fn map_reqwest_err(e: reqwest::Error) -> AppError {
+    if e.is_timeout() {
+        return AppError::DeadlineExceeded;
+    }
+    let mut source = std::error::Error::source(&e);
+    while let Some(err) = source {
+        if let Some(io) = err.downcast_ref::<std::io::Error>() {
+            if io.kind() == std::io::ErrorKind::PermissionDenied {
+                return AppError::PermissionDenied(io.to_string());
+            }
+        }
+        source = err.source();
+    }
+    AppError::Unavailable(e.without_url().to_string())
 }
 
 fn reply_err(r: PluginHostReply) -> AppError {
@@ -677,6 +800,10 @@ impl AppHost for DartHostBridge {
         &self.exec_allow
     }
 
+    fn http_allow(&self) -> &[String] {
+        &self.http_allow
+    }
+
     async fn exec(&self, script: String, stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
         match (self.callback)(PluginHostCall::Exec { script, stdin }).await {
             PluginHostReply::Exec { status, stdout, stderr } => Ok(ExecOutput { status, stdout, stderr }),
@@ -744,20 +871,117 @@ impl AppHost for DartHostBridge {
         &self,
         req: wit::sbm::app::http::Request,
     ) -> Result<wit::sbm::app::http::Response, AppError> {
-        match (self.callback)(PluginHostCall::HttpFetch {
-            method: req.method,
-            url: req.url,
-            headers: req.headers,
-            body: req.body,
-            timeout_secs: req.timeout_secs,
-        })
-        .await
-        {
-            PluginHostReply::HttpResponse { status, body } => {
-                Ok(wit::sbm::app::http::Response { status, body })
-            }
-            other => Err(reply_err(other)),
+        const MAX_HTTP_BODY_BYTES: usize = 8 * 1024 * 1024;
+        const DEFAULT_TIMEOUT_SECS: u32 = 30;
+        const MAX_TIMEOUT_SECS: u32 = 60;
+
+        let mut cancel_rx = self.cancel.clone();
+        if cancel_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
+            return Err(AppError::Cancelled);
         }
+
+        let policy = sbm_app_runtime::net::HttpPolicy::new(&self.http_allow, false);
+        let url = policy
+            .check_request(&req.method, &req.url, &req.headers)
+            .map_err(AppError::from)?;
+        let method = reqwest::Method::from_bytes(req.method.trim().to_ascii_uppercase().as_bytes())
+            .map_err(|_| AppError::InvalidArgument("method".into()))?;
+        let timeout_secs = if req.timeout_secs == 0 {
+            DEFAULT_TIMEOUT_SECS
+        } else {
+            req.timeout_secs.clamp(1, MAX_TIMEOUT_SECS)
+        };
+        let timeout = std::time::Duration::from_secs(u64::from(timeout_secs));
+        let deadline = tokio::time::Instant::now() + timeout;
+
+        let port = url.port_or_known_default().unwrap_or(0);
+        let client = app_http_client(&self.http_allow, port)?;
+        let mut builder = client.request(method, url);
+        for (k, v) in &req.headers {
+            let name = reqwest::header::HeaderName::from_bytes(k.as_bytes())
+                .map_err(|_| AppError::InvalidArgument("header".into()))?;
+            let value = reqwest::header::HeaderValue::from_str(v)
+                .map_err(|_| AppError::InvalidArgument("header".into()))?;
+            builder = builder.header(name, value);
+        }
+        if let Some(body) = req.body {
+            builder = builder.body(body);
+        }
+
+        // Enforce live server-scope revocation before sending the native HTTP
+        // request so removing a server from `pluginAllowedServers` takes effect
+        // immediately for running invocations, bounded by the request deadline.
+        if self.target_id.as_deref().is_some_and(|s| !s.is_empty()) {
+            let Some(scope_remaining) = deadline.checked_duration_since(tokio::time::Instant::now())
+            else {
+                return Err(AppError::DeadlineExceeded);
+            };
+            let scope_fut = tokio::time::timeout(
+                scope_remaining,
+                (self.callback)(PluginHostCall::CheckServerScope),
+            );
+            let scope_reply = if let Some(rx) = cancel_rx.as_mut() {
+                tokio::select! {
+                    _ = wait_cancel_signal(rx) => return Err(AppError::Cancelled),
+                    reply = scope_fut => reply.map_err(|_| AppError::DeadlineExceeded)?,
+                }
+            } else {
+                scope_fut.await.map_err(|_| AppError::DeadlineExceeded)?
+            };
+            match scope_reply {
+                PluginHostReply::Unit => {}
+                other => return Err(reply_err(other)),
+            }
+        }
+
+        let Some(send_remaining) = deadline.checked_duration_since(tokio::time::Instant::now())
+        else {
+            return Err(AppError::DeadlineExceeded);
+        };
+        let send_fut = builder.timeout(send_remaining).send();
+        let mut response = if let Some(rx) = cancel_rx.as_mut() {
+            tokio::select! {
+                _ = wait_cancel_signal(rx) => return Err(AppError::Cancelled),
+                res = send_fut => res.map_err(map_reqwest_err)?,
+            }
+        } else {
+            send_fut.await.map_err(map_reqwest_err)?
+        };
+
+        let status = response.status().as_u16();
+        let bodyless = req.method.trim().eq_ignore_ascii_case("HEAD")
+            || (100..200).contains(&status)
+            || status == 204
+            || status == 304;
+        if !bodyless && response.content_length().is_some_and(|n| n > MAX_HTTP_BODY_BYTES as u64) {
+            return Err(AppError::Unavailable("tooLarge".into()));
+        }
+
+        let mut out = Vec::new();
+        loop {
+            let Some(remaining) = deadline.checked_duration_since(tokio::time::Instant::now()) else {
+                return Err(AppError::DeadlineExceeded);
+            };
+            let next_chunk = if let Some(rx) = cancel_rx.as_mut() {
+                tokio::select! {
+                    _ = wait_cancel_signal(rx) => return Err(AppError::Cancelled),
+                    res = tokio::time::timeout(remaining, response.chunk()) => {
+                        res.map_err(|_| AppError::DeadlineExceeded)?.map_err(map_reqwest_err)?
+                    }
+                }
+            } else {
+                tokio::time::timeout(remaining, response.chunk())
+                    .await
+                    .map_err(|_| AppError::DeadlineExceeded)?
+                    .map_err(map_reqwest_err)?
+            };
+            let Some(chunk) = next_chunk else { break };
+            if out.len().saturating_add(chunk.len()) > MAX_HTTP_BODY_BYTES {
+                return Err(AppError::Unavailable("tooLarge".into()));
+            }
+            out.extend_from_slice(&chunk);
+        }
+        Ok(wit::sbm::app::http::Response { status, body: out })
     }
 
     async fn job_line(&self, text: String) {
@@ -881,6 +1105,7 @@ pub async fn plugin_install_fsba(
     approve_permissions: bool,
     reviewed_permissions: Option<Vec<String>>,
     reviewed_exec_allow: Option<Vec<String>>,
+    reviewed_http_allow: Option<Vec<String>>,
     pre_approved_permissions: Option<Vec<String>>,
     initial_enabled: Option<bool>,
     expected_state: Option<PluginExpectedInstall>,
@@ -896,6 +1121,7 @@ pub async fn plugin_install_fsba(
             approve_permissions,
             reviewed_permissions.as_deref(),
             reviewed_exec_allow.as_deref(),
+            reviewed_http_allow.as_deref(),
             pre_approved_permissions.as_deref(),
             initial_enabled,
             expected.as_ref(),
@@ -920,6 +1146,7 @@ pub async fn plugin_mount_dev_dir(
     approve_permissions: bool,
     reviewed_permissions: Option<Vec<String>>,
     reviewed_exec_allow: Option<Vec<String>>,
+    reviewed_http_allow: Option<Vec<String>>,
 ) -> Result<PluginInfo, PluginBridgeError> {
     let mgr = get_manager().await?;
     let mgr_mount = mgr.clone();
@@ -931,6 +1158,7 @@ pub async fn plugin_mount_dev_dir(
             approve_permissions,
             reviewed_permissions.as_deref(),
             reviewed_exec_allow.as_deref(),
+            reviewed_http_allow.as_deref(),
         )
     })
     .await
@@ -969,6 +1197,7 @@ pub async fn plugin_approve_permissions(
     locale: String,
     expected_permissions: Option<Vec<String>>,
     expected_exec_allow: Option<Vec<String>>,
+    expected_http_allow: Option<Vec<String>>,
 ) -> Result<PluginInfo, PluginBridgeError> {
     let mgr = get_manager().await?;
     let snap = tokio::task::spawn_blocking(move || {
@@ -976,6 +1205,7 @@ pub async fn plugin_approve_permissions(
             &id,
             expected_permissions.as_deref(),
             expected_exec_allow.as_deref(),
+            expected_http_allow.as_deref(),
             &locale,
         )
     })
@@ -1037,18 +1267,32 @@ async fn invoke_inner(
         serde_json::from_str(&req.args_json)
             .map_err(|e| PluginBridgeError::InvalidArguments { detail: e.to_string() })?
     };
-    let exec_allow = mgr.exec_allow(&req.plugin_id);
-    let host: Arc<dyn AppHost> = Arc::new(DartHostBridge {
-        callback: Arc::new(host_call),
-        plugin_id: req.plugin_id.clone(),
-        scope: req.scope.clone(),
-        target_id: req.target_id.clone(),
-        locale: req.locale.clone(),
-        exec_allow,
-        metrics: mgr.metrics(),
-    });
-    let val = mgr
-        .invoke_cancellable(&req.plugin_id, req.kind.into(), &req.method, &args, host, cancel)
+    let plugin_id = req.plugin_id.clone();
+    let scope = req.scope.clone();
+    let target_id = req.target_id.clone();
+    let locale = req.locale.clone();
+    let metrics = mgr.metrics();
+    let (val, policy) = mgr
+        .invoke_cancellable_with_host(
+            &req.plugin_id,
+            req.kind.into(),
+            &req.method,
+            &args,
+            move |policy, effective_cancel| {
+                Arc::new(DartHostBridge {
+                    callback: Arc::new(host_call),
+                    plugin_id,
+                    scope,
+                    target_id,
+                    locale,
+                    exec_allow: policy.exec_allow.clone(),
+                    http_allow: policy.http_allow.clone(),
+                    cancel: Some(effective_cancel),
+                    metrics,
+                })
+            },
+            cancel,
+        )
         .await
         .map_err(|err| match err {
             InvokeFailure::Invoke(InvokeError::UnknownMethod) => {
@@ -1057,8 +1301,8 @@ async fn invoke_inner(
             other => other.into(),
         })?;
     if req.kind == PluginExportKind::Ui {
-        let has_status = mgr.has_approved_permission(&req.plugin_id, "status");
-        let has_network = mgr.has_approved_permission(&req.plugin_id, "network");
+        let has_status = policy.has_permission("status");
+        let has_network = policy.has_permission("network");
         let canonical = match req.method.as_str() {
             "spec" => {
                 let spec = match &val {
@@ -1140,21 +1384,26 @@ pub async fn plugin_dispatch_hook(
     let metrics = mgr.metrics();
     let excluded_set = excluded_plugins.map(|v| v.into_iter().collect::<std::collections::BTreeSet<_>>());
     let results = mgr
-        .dispatch_hook_filtered(&hook_event, excluded_set.as_ref(), |plugin_id| {
-            let pid = plugin_id.to_string();
-            let cb = shared_cb.clone();
-            let cb_pid = pid.clone();
-            let exec_allow = mgr.exec_allow(&pid);
-            Arc::new(DartHostBridge {
-                callback: Arc::new(move |call| cb(cb_pid.clone(), call)),
-                plugin_id: pid,
-                scope: target_id.as_ref().map(|t| format!("hook:{t}")),
-                target_id: target_id.clone(),
-                locale: locale.clone(),
-                exec_allow,
-                metrics: metrics.clone(),
-            })
-        })
+        .dispatch_hook_filtered_with_policy(
+            &hook_event,
+            excluded_set.as_ref(),
+            |plugin_id, policy, scope_cancel| {
+                let pid = plugin_id.to_string();
+                let cb = shared_cb.clone();
+                let cb_pid = pid.clone();
+                Arc::new(DartHostBridge {
+                    callback: Arc::new(move |call| cb(cb_pid.clone(), call)),
+                    plugin_id: pid,
+                    scope: target_id.as_ref().map(|t| format!("hook:{t}")),
+                    target_id: target_id.clone(),
+                    locale: locale.clone(),
+                    exec_allow: policy.exec_allow.clone(),
+                    http_allow: policy.http_allow.clone(),
+                    cancel: Some(scope_cancel),
+                    metrics: metrics.clone(),
+                })
+            },
+        )
         .await;
     Ok(results
         .into_iter()

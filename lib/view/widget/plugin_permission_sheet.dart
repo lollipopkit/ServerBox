@@ -19,6 +19,7 @@ Future<bool> showPluginPermissionSheet(
   required String version,
   required List<String> permissions,
   List<String> execAllow = const [],
+  List<String> httpAllow = const [],
   String glyph = 'extension',
   String tone = 'teal',
   BigInt? pluginGeneration,
@@ -110,6 +111,15 @@ Future<bool> showPluginPermissionSheet(
                 if (perm == 'exec-argv' && execAllow.isNotEmpty)
                   Text(
                     execAllow.join(', '),
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11.5,
+                      color: subFg,
+                    ),
+                  ),
+                if (perm == 'network' && httpAllow.isNotEmpty)
+                  Text(
+                    httpAllow.join(', '),
                     style: TextStyle(
                       fontFamily: 'monospace',
                       fontSize: 11.5,

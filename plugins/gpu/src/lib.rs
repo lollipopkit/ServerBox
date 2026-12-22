@@ -786,7 +786,10 @@ mod guest {
                     probes::ProbePayload::Files(_) => {}
                 }
             }
-            if !saw_ok || saw_failed {
+            // Publish partial GPU metrics when at least one probe succeeded and
+            // returned GPUs, but avoid overwriting `gpu.count = 0` when another
+            // probe failed transiently.
+            if !saw_ok || (gpus.is_empty() && saw_failed) {
                 return Ok(());
             }
             publish_gpus(&gpus)

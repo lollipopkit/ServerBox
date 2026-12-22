@@ -236,12 +236,23 @@ pub async fn run_scheduled_probes_at(
             continue;
         };
         let state_c = state.clone();
+        let cancel_rx = state.apps.background_cancel_rx(&app_id);
         parse_set.spawn(async move {
             let _permit = permit;
             if state_c.apps.probe_app_epoch(&app_id) != planned_epoch {
                 return;
             }
-            if let Err(e) = backend.probe_parse(app_id.clone(), perms, state_c, &results).await {
+            if let Err(e) = backend
+                .probe_parse(
+                    app_id.clone(),
+                    perms,
+                    state_c,
+                    &results,
+                    planned_epoch,
+                    Some(cancel_rx),
+                )
+                .await
+            {
                 tracing::warn!(app = %app_id, "probe parse failed: {e:?}");
             }
         });
