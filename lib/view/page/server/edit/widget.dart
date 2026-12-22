@@ -1359,7 +1359,7 @@ extension _Widgets on _ServerEditPageState {
             icon: BoxIcons.bx_server,
             hint: 'example.com',
             suggestion: false,
-            suffix: AnimatedSize(
+            suffix: AnimatedSizeX(
               duration: motionDuration,
               curve: Curves.easeOutCubic,
               alignment: Alignment.centerRight,

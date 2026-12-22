@@ -135,7 +135,7 @@ class ServerCard extends StatelessWidget {
       hasBody: _hasBody,
       expanded: expanded,
       duration: context.motion(kServerCardArrive),
-      builder: (context, arrival, fold) => AnimatedSize(
+      builder: (context, arrival, fold) => AnimatedSizeX(
         duration: openness > 0 || fold.isAnimating
             ? const Duration(milliseconds: 1)
             : context.motion(kServerCardArrive),

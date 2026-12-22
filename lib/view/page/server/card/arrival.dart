@@ -20,7 +20,7 @@ const _kArriveStep = Duration(milliseconds: 20);
 
 /// How a card's rows unfold, over [kServerCardArrive].
 ///
-/// Slow to start, which is not only how it looks. The [AnimatedSize] around
+/// Slow to start, which is not only how it looks. The `AnimatedSizeX` around
 /// the card is a frame behind the first change in its child's height whatever
 /// its duration is, and draws the old height for that frame — so the bottom
 /// of the card is cut off by however much the rows grew in it. On the curve
@@ -50,7 +50,7 @@ const _kFoldCurve = Curves.easeInOutCubic;
 ///
 /// **And how far its rows are unfolded**, by the same rule: what moves it is
 /// [expanded] changing between two builds, and a card mounted unfolded is
-/// unfolded. It is a clock rather than the card's [AnimatedSize] because of
+/// unfolded. It is a clock rather than the card's `AnimatedSizeX` because of
 /// what that does with a taller child: lays it out at its full height at once
 /// and uncovers it. Nothing under the rows travels — it is where it will end
 /// up from the first frame, behind the clip — and the one thing under them is

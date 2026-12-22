@@ -392,7 +392,7 @@ class StatusSideTile extends StatelessWidget {
                   titleLine,
                   if (hasSub)
                     if (revealSubtitleOnHover)
-                      AnimatedSize(
+                      AnimatedSizeX(
                         duration: context.motion(Durations.short3),
                         curve: Curves.easeOutCubic,
                         alignment: AlignmentDirectional.topStart,

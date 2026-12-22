@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:icons_plus/icons_plus.dart';
@@ -33,6 +34,7 @@ import 'package:server_box/view/page/server/tab/tab.dart';
 import 'package:server_box/view/widget/status/density.dart';
 import 'package:server_box/view/widget/status/metric_row.dart';
 import 'package:server_box/view/widget/status/sizes.dart';
+import 'package:server_box/view/widget/status/status_shell.dart';
 
 import '../helpers/route_fixture.dart';
 import '../helpers/test_db.dart';
@@ -1038,4 +1040,171 @@ void main() {
       expect(find.text(disk), findsOneWidget);
     });
   });
+
+  group('grid density resize recovery', () {
+    testWidgets(
+      'grid cards resume both growing and shrinking after PageView KeepAlive detach/attach',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final onlineSpi = seedSshServer(
+          id: 'host-online',
+          name: 'host-online',
+          host: '127.0.0.1',
+          user: 'root',
+        );
+        final failSpi = seedSshServer(
+          id: 'host-fail',
+          name: 'host-fail',
+          host: '127.0.0.1',
+          user: 'root',
+        );
+
+        ServerState makeState(Spi spi, ServerConn conn) {
+          final status = conn == ServerConn.finished
+              ? sampled(everything: true)
+              : ServerStatus(
+                  cpu: Cpus(),
+                  mem: const Memory(total: 0, free: 0, avail: 0),
+                  disk: const [],
+                  tcp: const Conn(maxConn: 0, fail: 0),
+                  netSpeed: NetSpeed(),
+                  swap: const Swap(total: 0, free: 0, cached: 0),
+                  temps: Temperatures(),
+                  system: SystemType.linux,
+                  diskIO: DiskIO(),
+                );
+          return ServerState(spi: spi, conn: conn, status: status);
+        }
+
+        final onlineVN = ValueNotifier(makeState(onlineSpi, ServerConn.connecting));
+        final failedVN = ValueNotifier(makeState(failSpi, ServerConn.finished));
+        final pageCtrl = PageController();
+        addTearDown(onlineVN.dispose);
+        addTearDown(failedVN.dispose);
+        addTearDown(pageCtrl.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              localizationsDelegates: const [...appLocalizationsDelegates],
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: PageView(
+                  controller: pageCtrl,
+                  children: [
+                    _KeepAlivePage(
+                      child: AnimatedMasonry(
+                        columnWidth: ServerCardSizes.gridColumn,
+                        spacing: 7,
+                        children: [
+                          for (final vn in [onlineVN, failedVN])
+                            RepaintBoundary(
+                              key: ValueKey(vn.value.spi.id),
+                              child: ValueListenableBuilder<ServerState>(
+                                valueListenable: vn,
+                                builder: (_, srv, _) => ServerCard(
+                                  srv: srv,
+                                  promoted: null,
+                                  onPromote: (_) {},
+                                  onToggleExpanded: () {},
+                                  onTap: () {},
+                                  density: ServerListDensity.grid,
+                                  pageWidth: 390,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const Center(child: Text('Other Tab')),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        final onlineCard = find.byKey(const ValueKey('host-online'));
+        final failCard = find.byKey(const ValueKey('host-fail'));
+        final onlineAnim = find.descendant(
+          of: onlineCard,
+          matching: find.byType(AnimatedSizeX),
+        );
+        final failAnim = find.descendant(
+          of: failCard,
+          matching: find.byType(AnimatedSizeX),
+        );
+        final onlineShell = find.descendant(
+          of: onlineCard,
+          matching: find.byType(StatusGridTileShell),
+        );
+        final failShell = find.descendant(
+          of: failCard,
+          matching: find.byType(StatusGridTileShell),
+        );
+
+        expect(tester.getSize(onlineAnim).height, ServerCardSizes.tileCompact);
+        expect(tester.getSize(failAnim).height, ServerCardSizes.tile);
+
+        // Trigger both transitions simultaneously and step 1 frame into stable state.
+        onlineVN.value = makeState(onlineSpi, ServerConn.finished);
+        failedVN.value = makeState(failSpi, ServerConn.failed);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 8));
+
+        final onlineRo = tester.renderObject<RenderAnimatedSize>(onlineAnim);
+        final failRo = tester.renderObject<RenderAnimatedSize>(failAnim);
+        expect(onlineRo.state, RenderAnimatedSizeState.stable);
+        expect(failRo.state, RenderAnimatedSizeState.stable);
+        expect(onlineRo.isAnimating, isTrue);
+        expect(failRo.isAnimating, isTrue);
+        expect(onlineRo.size.height, greaterThan(ServerCardSizes.tileCompact));
+        expect(onlineRo.size.height, lessThan(ServerCardSizes.tile));
+        expect(failRo.size.height, greaterThan(ServerCardSizes.tileCompact));
+        expect(failRo.size.height, lessThan(ServerCardSizes.tile));
+
+        // Switch away (PageView KeepAlive bucket detach/attach) and return.
+        pageCtrl.jumpToPage(1);
+        await tester.pump();
+        pageCtrl.jumpToPage(0);
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.getSize(onlineAnim).height,
+          tester.getSize(onlineShell).height,
+        );
+        expect(tester.getSize(onlineAnim).height, ServerCardSizes.tile);
+        expect(
+          tester.getSize(failAnim).height,
+          tester.getSize(failShell).height,
+        );
+        expect(tester.getSize(failAnim).height, ServerCardSizes.tileCompact);
+      },
+    );
+  });
+}
+
+class _KeepAlivePage extends StatefulWidget {
+  const _KeepAlivePage({required this.child});
+  final Widget child;
+
+  @override
+  State<_KeepAlivePage> createState() => _KeepAlivePageState();
+}
+
+class _KeepAlivePageState extends State<_KeepAlivePage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
 }

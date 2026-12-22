@@ -290,7 +290,7 @@ final class _SnippetFlowSheetState extends ConsumerState<_SnippetFlowSheet> {
           _buildHeader(context),
           const Divider(height: 1),
           Flexible(
-            child: AnimatedSize(
+            child: AnimatedSizeX(
               duration: context.motion(const Duration(milliseconds: 180)),
               curve: Curves.easeOutCubic,
               alignment: Alignment.topCenter,

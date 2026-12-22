@@ -1294,7 +1294,7 @@ final class _QuickLaunchCard extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       titleRow,
-                      AnimatedSize(
+                      AnimatedSizeX(
                         duration: duration,
                         curve: Curves.easeOutCubic,
                         alignment: AlignmentDirectional.topStart,

@@ -16,7 +16,7 @@ class ServerDetailEased extends StatelessWidget {
   final Duration duration;
 
   @override
-  Widget build(BuildContext context) => AnimatedSize(
+  Widget build(BuildContext context) => AnimatedSizeX(
     duration: context.motion(duration),
     curve: Curves.easeOutCubic,
     alignment: Alignment.topCenter,

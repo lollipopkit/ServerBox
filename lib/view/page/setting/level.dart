@@ -99,7 +99,7 @@ final class SettingsTabs extends StatelessWidget {
             // springs between one level's width and the next. Inside, the
             // overshoot would be a gap opening at the end of a bar that had
             // already stopped growing.
-            child: AnimatedSize(
+            child: AnimatedSizeX(
               duration: context.motion(Durations.medium2),
               curve: kSettingsTabsCurve,
               alignment: Alignment.centerLeft,

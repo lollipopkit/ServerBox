@@ -334,7 +334,7 @@ class ServerDetailReadoutCard extends StatelessWidget {
           head,
         // The rows themselves are already laid out; what animates is how
         // much of them the card shows.
-        AnimatedSize(
+        AnimatedSizeX(
           duration: context.motion(Durations.short4),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,

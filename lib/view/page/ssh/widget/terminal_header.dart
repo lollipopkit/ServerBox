@@ -297,7 +297,7 @@ final class _TerminalHeaderTitleState extends State<TerminalHeaderTitle> {
     }
 
     // Keep the MediaQuery wrapper stable across `hasStatusLine` transitions so
-    // `AnimatedSize` preserves state and animates smoothly without font jumps.
+    // `AnimatedSizeX` preserves state and animates smoothly without font jumps.
     return MediaQuery.withClampedTextScaling(
       maxScaleFactor: 1.2,
       child: Column(
@@ -305,7 +305,7 @@ final class _TerminalHeaderTitleState extends State<TerminalHeaderTitle> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           line1,
-          AnimatedSize(
+          AnimatedSizeX(
             duration: duration,
             curve: Curves.easeOutCubic,
             alignment: AlignmentDirectional.topStart,

@@ -1,3 +1,4 @@
+import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/view/widget/status/detail_transition.dart';
@@ -35,7 +36,7 @@ void main() {
 
     // With reduceMotion enabled, context.motion shortens duration to Durations.short2.
     await tester.pumpWidget(build(60, reduceMotion: true));
-    final animatedSize = tester.widget<AnimatedSize>(find.byType(AnimatedSize));
+    final animatedSize = tester.widget<AnimatedSizeX>(find.byType(AnimatedSizeX));
     expect(animatedSize.duration, Durations.short2);
     expect(animatedSize.alignment, Alignment.topCenter);
   });

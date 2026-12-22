@@ -112,7 +112,7 @@ final class CardHeightCache {
       }
     }
     _pending[cardKey] = (state: state, height: height);
-    // Trailing debounce waits for `ServerCard`'s `AnimatedSize` transitions to
+    // Trailing debounce waits for `ServerCard`'s `AnimatedSizeX` transitions to
     // settle so intermediate heights never pollute `_heights`.
     _commitTimer?.cancel();
     _commitTimer = Timer(const Duration(milliseconds: 120), _handleTimer);

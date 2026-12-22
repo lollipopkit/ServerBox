@@ -186,7 +186,7 @@ class _ServerOverviewState extends ConsumerState<ServerOverview> {
     return CardX(
       clipBehavior: Clip.antiAlias,
       margin: EdgeInsets.zero,
-      child: AnimatedSize(
+      child: AnimatedSizeX(
         duration: context.motion(Durations.medium2),
         curve: Curves.fastEaseInToSlowEaseOut,
         alignment: Alignment.topCenter,

@@ -712,9 +712,9 @@ class _FileBrowserPageState extends ConsumerState<FileBrowserPage>
         body: Column(
           children: [
             // The same swap every other bar makes, against nothing: there is
-            // no row here when no search is on, so `AnimatedSize` gives the
+            // no row here when no search is on, so `AnimatedSizeX` gives the
             // opening and closing a height to animate.
-            AnimatedSize(
+            AnimatedSizeX(
               duration: context.motion(Durations.short4),
               alignment: Alignment.topCenter,
               child: InlineSearchBar(
