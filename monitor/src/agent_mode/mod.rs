@@ -390,6 +390,12 @@ pub struct AgentMode {
     applied_providers: Arc<std::sync::RwLock<HashMap<String, config::AppliedProvider>>>,
     /// Serialises runtime provider reconfiguration (`providers.setCustom`).
     apply_lock: tokio::sync::Mutex<()>,
+    /// Monotonic configuration generation bumped before every reconfiguration;
+    /// starts at 1 so `applied_gen == 0` always signals "needs apply".
+    config_gen: std::sync::atomic::AtomicU64,
+    /// Last `config_gen` successfully committed to `providers.setCustom` (0
+    /// when never applied or while fenced in `Switching`).
+    applied_gen: std::sync::atomic::AtomicU64,
     /// The machine's model servers are worked out one at a time
     /// (`inference::refresh_providers`), asks made meanwhile counting as one.
     pub app_refresh: tokio::sync::Mutex<()>,
@@ -481,6 +487,8 @@ impl AgentMode {
             apps: Arc::default(),
             applied_providers: Arc::default(),
             apply_lock: tokio::sync::Mutex::new(()),
+            config_gen: std::sync::atomic::AtomicU64::new(1),
+            applied_gen: std::sync::atomic::AtomicU64::new(0),
             app_refresh: tokio::sync::Mutex::new(()),
             app_refresh_asked: std::sync::atomic::AtomicBool::new(false),
             dir,
@@ -617,11 +625,20 @@ impl AgentMode {
         self.dir.join("chats")
     }
 
+    fn needs_apply(&self) -> bool {
+        self.applied_gen.load(Ordering::Acquire) != self.config_gen.load(Ordering::Acquire)
+    }
+
     /// The runtime, started on first use with the current configuration.
     async fn runtime(&self) -> anyhow::Result<Runtime> {
         let mut rt = self.runtime.lock().await;
         if let Some(r) = rt.as_ref() {
-            return Ok(r.clone());
+            let r = r.clone();
+            drop(rt);
+            if self.needs_apply() {
+                self.apply(&r, true).await?;
+            }
+            return Ok(r);
         }
         files::private_dir(&self.dir).await?;
         // Derived from the credentials key, which is what stands apart from
@@ -647,8 +664,9 @@ impl AgentMode {
             })),
         })
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-        if let Err(e) = self.apply(&r).await {
+        if let Err(e) = self.apply(&r, false).await {
             self.applied_providers.write_locked().clear();
+            self.applied_gen.store(0, Ordering::Release);
             return Err(e);
         }
         *rt = Some(r.clone());
@@ -680,7 +698,7 @@ impl AgentMode {
     pub async fn set_app_providers(&self, apps: Vec<config::AppProvider>) -> anyhow::Result<()> {
         {
             let mut current = self.apps.write_locked();
-            if *current == apps {
+            if *current == apps && !self.needs_apply() {
                 return Ok(());
             }
             *current = apps;
@@ -692,8 +710,15 @@ impl AgentMode {
         self.apps.read_locked().clone()
     }
 
-    async fn apply(&self, rt: &Runtime) -> anyhow::Result<()> {
+    async fn apply(&self, rt: &Runtime, only_if_needed: bool) -> anyhow::Result<()> {
         let _guard = self.apply_lock.lock().await;
+        // Snapshot `config_gen` *before* loading DB/apps so any concurrent write
+        // that bumps `config_gen` after this point stays dirty (`applied_gen < config_gen`)
+        // and triggers a follow-up apply instead of being lost.
+        let target = self.config_gen.load(Ordering::Acquire);
+        if only_if_needed && self.applied_gen.load(Ordering::Acquire) == target {
+            return Ok(());
+        }
         let settings = config::load(&self.db).await?;
         let apps = self.apps.read_locked().clone();
         let mut providers = settings.providers.clone();
@@ -722,6 +747,10 @@ impl AgentMode {
                 providers.push(app.provider);
             }
         }
+        // Invalidate `applied_gen` before fencing so a failed or cancelled
+        // `set_custom_providers` is automatically retried on the next runtime
+        // use rather than leaving providers stuck in `Switching`.
+        self.applied_gen.store(0, Ordering::Release);
         // Fence changing providers before replacing pi's registry so in-flight
         // requests never receive another endpoint's key during reconfiguration.
         // Also restrict plain-HTTP origins to unchanged providers until the
@@ -749,6 +778,7 @@ impl AgentMode {
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         self.fetch.set_insecure_origins(providers.iter().filter_map(config::Provider::insecure_origin).collect());
         *self.applied_providers.write_locked() = next;
+        self.applied_gen.store(target, Ordering::Release);
         self.max_running.store(settings.max_running, Ordering::Relaxed);
         drop(_guard);
         // An endpoint's listed models exist for pi only once listed (from its
@@ -776,9 +806,12 @@ impl AgentMode {
 
     /// After the configuration changed.
     pub async fn reconfigure(&self) -> anyhow::Result<()> {
+        // Bump generation before any `.await` so cancellation or error anywhere
+        // below cannot lose this update or be overwritten by an in-flight apply.
+        self.config_gen.fetch_add(1, Ordering::AcqRel);
         let rt = self.runtime.lock().await.clone();
         if let Some(rt) = rt {
-            self.apply(&rt).await?;
+            self.apply(&rt, false).await?;
         } else {
             let settings = config::load(&self.db).await?;
             self.max_running.store(settings.max_running, Ordering::Relaxed);
