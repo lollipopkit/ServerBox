@@ -637,6 +637,24 @@ function hasOnlyFragmentCssUrls(val: string): boolean {
   }
 }
 
+function stripControlAndSpaceLower(val: string): string {
+  let out = ''
+  for (let i = 0; i < val.length; i++) {
+    const c = val.charCodeAt(i)
+    if (c <= 0x20 || c === 0x7f) continue
+    out += val[i]
+  }
+  return out.toLowerCase()
+}
+
+function hasControlChar(val: string): boolean {
+  for (let i = 0; i < val.length; i++) {
+    const c = val.charCodeAt(i)
+    if (c <= 0x1f || c === 0x7f) return true
+  }
+  return false
+}
+
 export function isSafeSvgText(svgText: string): boolean {
   if (!svgText || svgText.includes('\0')) return false
   const trimmed = svgText.replace(/^\uFEFF/, '').trim()
@@ -667,7 +685,7 @@ export function isSafeSvgText(svgText: string): boolean {
         const attrLocal = attr.localName.toLowerCase()
         if (attrLocal.startsWith('on') || DISALLOWED_SVG_ATTRS.has(attrLocal)) return false
         const val = attr.value
-        const compact = val.replace(/[\x00-\x20\x7f]+/g, '').toLowerCase()
+        const compact = stripControlAndSpaceLower(val)
         if (
           compact.includes('javascript:') ||
           compact.includes('vbscript:') ||
@@ -902,7 +920,7 @@ export function resolveSafeImageSrc(
   allowNetwork: boolean,
 ): ResolvedUiImageSrc | null {
   if (typeof raw !== 'string' || raw.length === 0) return null
-  if (/[\x00-\x1f\x7f]/.test(raw)) return null
+  if (hasControlChar(raw)) return null
   if (raw.startsWith('asset://')) {
     const stripped = raw.slice('asset://'.length).replace(/^\.\//, '')
     if (

@@ -84,6 +84,38 @@ void main() {
         isNull,
       );
 
+      // Independent 4 MP total-pixel ceiling (both sides <= 4096):
+      // 4096x1024 == 4,194,304 px (accepted); 4096x1025 == 4,198,400 px (rejected).
+      Uint8List pngWithDims(int w, int h) {
+        final out = Uint8List.fromList(_tinyPng);
+        out[16] = (w >> 24) & 0xFF;
+        out[17] = (w >> 16) & 0xFF;
+        out[18] = (w >> 8) & 0xFF;
+        out[19] = w & 0xFF;
+        out[20] = (h >> 24) & 0xFF;
+        out[21] = (h >> 16) & 0xFF;
+        out[22] = (h >> 8) & 0xFF;
+        out[23] = h & 0xFF;
+        return out;
+      }
+
+      expect(
+        validatePluginImageBytes(
+          'image/png',
+          pngWithDims(4096, 1024),
+          kMaxPluginIconBytes,
+        ),
+        isTrue,
+      );
+      expect(
+        validatePluginImageBytes(
+          'image/png',
+          pngWithDims(4096, 1025),
+          kMaxPluginIconBytes,
+        ),
+        isFalse,
+      );
+
       final svgUri = 'data:image/svg+xml;base64,${base64Encode(utf8.encode(_safeSvg))}';
       expect(
         parsePluginUiImageSrc(svgUri, allowNetwork: false),
@@ -335,6 +367,12 @@ void main() {
       // Stricter maxBytes must not bypass size cap via a larger cached payload.
       final narrow = await PluginImageCache.loadRemoteHttps(url, maxBytes: 100);
       expect(narrow, isNull);
+
+      // Reinstall resetting generation to 1 must produce a fresh cache key after eviction.
+      final beforeEvict = PluginImageCache.assetKey('acme.demo', BigInt.one, 'assets/icon.svg');
+      PluginImageCache.evictPlugin('acme.demo');
+      final afterEvict = PluginImageCache.assetKey('acme.demo', BigInt.one, 'assets/icon.svg');
+      expect(afterEvict, isNot(equals(beforeEvict)));
     });
   });
 }

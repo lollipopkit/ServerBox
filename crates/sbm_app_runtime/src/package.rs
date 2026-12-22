@@ -11,7 +11,8 @@ use tar::Archive;
 use thiserror::Error;
 
 use crate::image::{
-    MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES, validate_asset_rel_path, validate_packaged_image,
+    MAX_ASSET_SUBDIR_DEPTH, MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES, validate_asset_rel_path,
+    validate_packaged_image,
 };
 use crate::sign;
 
@@ -478,20 +479,29 @@ fn hash_fsba_assets(files: &BTreeMap<String, Vec<u8>>) -> Option<[u8; 32]> {
     any.then(|| *hasher.finalize().as_bytes())
 }
 
+const MAX_DEV_ASSET_FILES: usize = 256;
+const MAX_DEV_ASSET_SCAN_ENTRIES: usize = 512;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DevAssetStat {
+    size: u64,
+    mtime_sec: i64,
+    mtime_nsec: i64,
+}
+
 #[cfg(unix)]
 fn collect_dev_asset_entries_fd(
     dir_fd: std::os::fd::OwnedFd,
     prefix: &str,
     depth: usize,
-    out: &mut BTreeMap<String, (u64, i64)>,
-) {
+    scanned: &mut usize,
+    out: &mut BTreeMap<String, DevAssetStat>,
+) -> Result<(), PackageError> {
     use std::ffi::{CStr, CString};
     use std::os::fd::{FromRawFd, IntoRawFd, OwnedFd};
 
-    const MAX_DEPTH: usize = 8;
-    const MAX_ENTRIES: usize = 256;
-    if depth > MAX_DEPTH || out.len() >= MAX_ENTRIES {
-        return;
+    if depth > MAX_ASSET_SUBDIR_DEPTH {
+        return Err(PackageError::TooLarge);
     }
     let raw_fd = dir_fd.into_raw_fd();
     // SAFETY: `raw_fd` is a valid owned directory fd; `fdopendir` takes ownership on success.
@@ -499,7 +509,7 @@ fn collect_dev_asset_entries_fd(
     if dirp.is_null() {
         // SAFETY: `fdopendir` failed, so we still own `raw_fd` and must close it.
         unsafe { libc::close(raw_fd) };
-        return;
+        return Err(PackageError::Io(std::io::Error::last_os_error()));
     }
     struct DirGuard(*mut libc::DIR);
     impl Drop for DirGuard {
@@ -512,7 +522,7 @@ fn collect_dev_asset_entries_fd(
     // SAFETY: `guard.0` is an open `DIR*`.
     let dfd = unsafe { libc::dirfd(guard.0) };
     if dfd < 0 {
-        return;
+        return Err(PackageError::Io(std::io::Error::last_os_error()));
     }
 
     let mut names = Vec::new();
@@ -530,14 +540,15 @@ fn collect_dev_asset_entries_fd(
         if name_str.starts_with('.') {
             continue;
         }
+        *scanned += 1;
+        if *scanned > MAX_DEV_ASSET_SCAN_ENTRIES {
+            return Err(PackageError::TooLarge);
+        }
         names.push(name_str.to_string());
     }
     names.sort();
 
     for name_str in names {
-        if out.len() >= MAX_ENTRIES {
-            break;
-        }
         let Ok(name_c) = CString::new(name_str.as_str()) else {
             continue;
         };
@@ -556,6 +567,9 @@ fn collect_dev_asset_entries_fd(
             format!("{prefix}/{name_str}")
         };
         if ftype == libc::S_IFDIR {
+            if depth >= MAX_ASSET_SUBDIR_DEPTH {
+                return Err(PackageError::TooLarge);
+            }
             // SAFETY: `dfd` is valid, `name_c` is NUL-terminated; O_NOFOLLOW blocks symlink races.
             let child_fd = unsafe {
                 libc::openat(
@@ -567,23 +581,34 @@ fn collect_dev_asset_entries_fd(
             if child_fd >= 0 {
                 // SAFETY: `child_fd` is a valid freshly opened directory fd.
                 let owned = unsafe { OwnedFd::from_raw_fd(child_fd) };
-                collect_dev_asset_entries_fd(owned, &rel, depth + 1, out);
+                collect_dev_asset_entries_fd(owned, &rel, depth + 1, scanned, out)?;
             }
         } else if ftype == libc::S_IFREG {
-            out.insert(rel, (st.st_size.max(0) as u64, st.st_mtime as i64));
+            if out.len() >= MAX_DEV_ASSET_FILES {
+                return Err(PackageError::TooLarge);
+            }
+            out.insert(
+                rel,
+                DevAssetStat {
+                    size: st.st_size.max(0) as u64,
+                    mtime_sec: st.st_mtime as i64,
+                    mtime_nsec: st.st_mtime_nsec as i64,
+                },
+            );
         }
     }
     drop(guard);
+    Ok(())
 }
 
 #[cfg(unix)]
-fn collect_dev_assets(dir: &Path) -> BTreeMap<String, (u64, i64)> {
+fn collect_dev_assets(dir: &Path) -> Result<BTreeMap<String, DevAssetStat>, PackageError> {
     use std::ffi::CString;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
     let mut out = BTreeMap::new();
     let Ok(root_c) = CString::new(dir.as_os_str().as_encoded_bytes()) else {
-        return out;
+        return Ok(out);
     };
     // SAFETY: `root_c` is NUL-terminated.
     let raw_root = unsafe {
@@ -593,7 +618,7 @@ fn collect_dev_assets(dir: &Path) -> BTreeMap<String, (u64, i64)> {
         )
     };
     if raw_root < 0 {
-        return out;
+        return Ok(out);
     }
     // SAFETY: `raw_root` is a freshly opened directory fd.
     let root_fd = unsafe { OwnedFd::from_raw_fd(raw_root) };
@@ -607,12 +632,13 @@ fn collect_dev_assets(dir: &Path) -> BTreeMap<String, (u64, i64)> {
         )
     };
     if raw_assets < 0 {
-        return out;
+        return Ok(out);
     }
     // SAFETY: `raw_assets` is a freshly opened directory fd.
     let assets_fd = unsafe { OwnedFd::from_raw_fd(raw_assets) };
-    collect_dev_asset_entries_fd(assets_fd, "", 0, &mut out);
-    out
+    let mut scanned = 0usize;
+    collect_dev_asset_entries_fd(assets_fd, "", 0, &mut scanned, &mut out)?;
+    Ok(out)
 }
 
 #[cfg(not(unix))]
@@ -620,22 +646,17 @@ fn collect_dev_asset_entries(
     dir: &Path,
     prefix: &str,
     depth: usize,
-    out: &mut BTreeMap<String, (u64, i64)>,
-) {
-    const MAX_DEPTH: usize = 8;
-    const MAX_ENTRIES: usize = 256;
-    if depth > MAX_DEPTH || out.len() >= MAX_ENTRIES {
-        return;
+    scanned: &mut usize,
+    out: &mut BTreeMap<String, DevAssetStat>,
+) -> Result<(), PackageError> {
+    if depth > MAX_ASSET_SUBDIR_DEPTH {
+        return Err(PackageError::TooLarge);
     }
     let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
+        return Ok(());
     };
-    let mut entries: Vec<_> = rd.flatten().collect();
-    entries.sort_by_key(|e| e.file_name());
-    for entry in entries {
-        if out.len() >= MAX_ENTRIES {
-            break;
-        }
+    let mut entries = Vec::new();
+    for entry in rd.flatten() {
         let name = entry.file_name();
         let Some(name_str) = name.to_str() else {
             continue;
@@ -643,7 +664,14 @@ fn collect_dev_asset_entries(
         if name_str.starts_with('.') {
             continue;
         }
-        let path = entry.path();
+        *scanned += 1;
+        if *scanned > MAX_DEV_ASSET_SCAN_ENTRIES {
+            return Err(PackageError::TooLarge);
+        }
+        entries.push((name_str.to_string(), entry.path()));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name_str, path) in entries {
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
@@ -656,30 +684,45 @@ fn collect_dev_asset_entries(
             format!("{prefix}/{name_str}")
         };
         if meta.is_dir() {
-            collect_dev_asset_entries(&path, &rel, depth + 1, out);
+            if depth >= MAX_ASSET_SUBDIR_DEPTH {
+                return Err(PackageError::TooLarge);
+            }
+            collect_dev_asset_entries(&path, &rel, depth + 1, scanned, out)?;
         } else if meta.is_file() {
-            let mtime = meta
+            if out.len() >= MAX_DEV_ASSET_FILES {
+                return Err(PackageError::TooLarge);
+            }
+            let (mtime_sec, mtime_nsec) = meta
                 .modified()
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            out.insert(rel, (meta.len(), mtime));
+                .map(|d| (d.as_secs() as i64, d.subsec_nanos() as i64))
+                .unwrap_or((0, 0));
+            out.insert(
+                rel,
+                DevAssetStat {
+                    size: meta.len(),
+                    mtime_sec,
+                    mtime_nsec,
+                },
+            );
         }
     }
+    Ok(())
 }
 
 #[cfg(not(unix))]
-fn collect_dev_assets(dir: &Path) -> BTreeMap<String, (u64, i64)> {
+fn collect_dev_assets(dir: &Path) -> Result<BTreeMap<String, DevAssetStat>, PackageError> {
     let mut out = BTreeMap::new();
     let assets_dir = dir.join("assets");
     if let Ok(meta) = std::fs::symlink_metadata(&assets_dir)
         && !meta.file_type().is_symlink()
         && meta.is_dir()
     {
-        collect_dev_asset_entries(&assets_dir, "", 0, &mut out);
+        let mut scanned = 0usize;
+        collect_dev_asset_entries(&assets_dir, "", 0, &mut scanned, &mut out)?;
     }
-    out
+    Ok(out)
 }
 
 fn open_dev_asset_confined(dir: &Path, norm: &str) -> Result<std::fs::File, PackageError> {
@@ -703,13 +746,13 @@ fn open_dev_asset_confined(dir: &Path, norm: &str) -> Result<std::fs::File, Pack
     }
 }
 
-fn hash_dev_assets(dir: &Path) -> Option<[u8; 32]> {
-    let entries = collect_dev_assets(dir);
+fn hash_dev_assets(dir: &Path) -> Result<Option<[u8; 32]>, PackageError> {
+    let entries = collect_dev_assets(dir)?;
     if entries.is_empty() {
-        return None;
+        return Ok(None);
     }
     let mut hasher = blake3::Hasher::new();
-    for (rel, (len, _)) in entries {
+    for (rel, stat) in entries {
         hasher.update(&(rel.len() as u64).to_le_bytes());
         hasher.update(rel.as_bytes());
         if let Ok(norm) = validate_asset_rel_path(&rel)
@@ -720,9 +763,9 @@ fn hash_dev_assets(dir: &Path) -> Option<[u8; 32]> {
             hasher.update(&bytes);
             continue;
         }
-        hasher.update(&len.to_le_bytes());
+        hasher.update(&stat.size.to_le_bytes());
     }
-    Some(*hasher.finalize().as_bytes())
+    Ok(Some(*hasher.finalize().as_bytes()))
 }
 
 /// Computes a lightweight metadata fingerprint covering `manifest.json`,
@@ -745,11 +788,21 @@ pub(crate) fn fingerprint_dev_dir(dir: &Path) -> [u8; 32] {
             }
         }
     }
-    for (rel, (len, mtime)) in collect_dev_assets(dir) {
-        hasher.update(rel.as_bytes());
-        hasher.update(b"\0");
-        hasher.update(&len.to_le_bytes());
-        hasher.update(&mtime.to_le_bytes());
+    match collect_dev_assets(dir) {
+        Ok(entries) => {
+            for (rel, stat) in entries {
+                hasher.update(rel.as_bytes());
+                hasher.update(b"\0");
+                hasher.update(&stat.size.to_le_bytes());
+                hasher.update(&stat.mtime_sec.to_le_bytes());
+                hasher.update(&stat.mtime_nsec.to_le_bytes());
+            }
+        }
+        Err(_) => {
+            // Distinct sentinel so crossing the asset-count/depth ceiling triggers a reload
+            // and surfaces the validation error instead of silently keeping stale state.
+            hasher.update(b"\0!assets_limit_exceeded");
+        }
     }
     *hasher.finalize().as_bytes()
 }
@@ -953,7 +1006,7 @@ pub fn load_dev_dir(dir: &Path) -> Result<LoadedPackage, PackageError> {
         (None, None)
     };
     let wasm_digest = blake3::hash(&wasm_bytes).to_hex().to_string();
-    let assets_digest = hash_dev_assets(dir);
+    let assets_digest = hash_dev_assets(dir)?;
     let content_digest = combined_digest(
         &manifest_raw,
         &wasm_bytes,
@@ -1294,5 +1347,55 @@ mod tests {
             ("assets/icon.png", b"not a real png"),
         ]);
         assert!(matches!(load_fsba(&bad_magic), Err(PackageError::InvalidManifest(_))));
+    }
+
+    #[test]
+    fn dev_dir_enforces_asset_limits_and_subsecond_fingerprint() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        std::fs::write(
+            dir.join("manifest.json"),
+            br#"{"publisher":"acme","name":"devlim","version":"1.0.0","api":2,"kind":"wasm","title":"Dev"}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("backend.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        let assets = dir.join("assets");
+        std::fs::create_dir(&assets).unwrap();
+
+        // Subsecond same-size edit within the same second changes fingerprint_dev_dir.
+        let svg_a = br#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>"#;
+        let svg_b = br#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="2" height="2"/></svg>"#;
+        assert_eq!(svg_a.len(), svg_b.len());
+        let banner = assets.join("banner.svg");
+        std::fs::write(&banner, svg_a).unwrap();
+        let t1 = std::time::UNIX_EPOCH + std::time::Duration::new(1_700_000_000, 100_000_000);
+        let t2 = std::time::UNIX_EPOCH + std::time::Duration::new(1_700_000_000, 600_000_000);
+        std::fs::OpenOptions::new().write(true).open(&banner).unwrap().set_modified(t1).unwrap();
+        let fp1 = fingerprint_dev_dir(dir);
+        std::fs::write(&banner, svg_b).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&banner).unwrap().set_modified(t2).unwrap();
+        let fp2 = fingerprint_dev_dir(dir);
+        assert_ne!(fp1, fp2, "same-size subsecond asset edit must change dev fingerprint");
+
+        // Exceeding MAX_DEV_ASSET_FILES (256) is explicitly rejected by load_dev_dir.
+        for i in 0..MAX_DEV_ASSET_FILES {
+            std::fs::write(assets.join(format!("img_{i:03}.svg")), svg_a).unwrap();
+        }
+        // banner.svg + 256 img_*.svg = 257 files > MAX_DEV_ASSET_FILES
+        assert!(matches!(load_dev_dir(dir), Err(PackageError::TooLarge)));
+        let fp_overflow = fingerprint_dev_dir(dir);
+        assert_ne!(fp2, fp_overflow);
+
+        // Clean back to a single deep nested path exceeding MAX_ASSET_SUBDIR_DEPTH.
+        std::fs::remove_dir_all(&assets).unwrap();
+        let mut deep = assets.clone();
+        for i in 0..=MAX_ASSET_SUBDIR_DEPTH {
+            deep = deep.join(format!("d{i}"));
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("deep.svg"), svg_a).unwrap();
+        assert!(matches!(load_dev_dir(dir), Err(PackageError::TooLarge)));
+        assert!(validate_asset_rel_path("assets/d0/d1/d2/d3/d4/d5/d6/d7/d8/deep.svg").is_err());
+        assert!(validate_asset_rel_path("assets/d0/d1/d2/d3/d4/d5/d6/d7/ok.svg").is_ok());
     }
 }

@@ -33,7 +33,9 @@
   let error = $state<string | null>(null)
   let seq = 0
   let destroyed = false
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal promise/blob-URL bookkeeping, never rendered from
   const assetUrlCache = new Map<string, Promise<string | null>>()
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal promise/blob-URL bookkeeping, never rendered from
   const ownedObjectUrls = new Set<string>()
 
   let allowNetwork = $derived(app(win.appId)?.permissions?.includes('network') ?? false)

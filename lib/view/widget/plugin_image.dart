@@ -394,6 +394,8 @@ abstract final class PluginImageCache {
       LinkedHashMap();
   static final Map<String, DateTime> _negativeExpiry = {};
   static final Map<String, Future<CachedPluginImage?>> _inFlight = {};
+  static final Map<String, int> _pluginEpochs = {};
+  static int _epochBase = 0;
   static int _totalBytes = 0;
 
   @visibleForTesting
@@ -444,8 +446,14 @@ abstract final class PluginImageCache {
     }
   }
 
-  /// Evicts all cached packaged assets belonging to [pluginId].
+  static int _epochFor(String pluginId) => _pluginEpochs[pluginId] ?? _epochBase;
+
+  /// Evicts all cached packaged assets belonging to [pluginId] and bumps its
+  /// local cache epoch so reinstalls that reset runtime generation to 1 never
+  /// hit stale cached assets or allow in-flight reads from an earlier install
+  /// to repopulate the cache.
   static void evictPlugin(String pluginId) {
+    _pluginEpochs[pluginId] = _epochFor(pluginId) + 1;
     final prefix = 'asset:$pluginId:';
     final keys = _cache.keys.where((k) => k.startsWith(prefix)).toList();
     for (final k in keys) {
@@ -453,10 +461,11 @@ abstract final class PluginImageCache {
       _negativeExpiry.remove(k);
       if (removed != null) _totalBytes -= removed.bytes.length;
     }
+    _inFlight.removeWhere((k, _) => k.startsWith(prefix));
   }
 
   static String assetKey(String pluginId, BigInt? generation, String relPath) =>
-      'asset:$pluginId:${generation ?? BigInt.zero}:$relPath';
+      'asset:$pluginId:${_epochFor(pluginId)}:${generation ?? BigInt.zero}:$relPath';
 
   static String remoteKey(String url, String? expectedSha256, int maxBytes) =>
       'https:$url:${expectedSha256 ?? ''}:$maxBytes';
@@ -467,11 +476,18 @@ abstract final class PluginImageCache {
     required BigInt? generation,
     required String relPath,
   }) {
+    final epoch = _epochFor(pluginId);
     final key = assetKey(pluginId, generation, relPath);
     if (hasCached(key)) return Future.value(peek(key));
-    return _inFlight.putIfAbsent(key, () async {
+    final existing = _inFlight[key];
+    if (existing != null) return existing;
+    Future<CachedPluginImage?>? future;
+    future = () async {
       try {
         final asset = await service.readAsset(pluginId, relPath);
+        if (_epochFor(pluginId) != epoch) {
+          return null;
+        }
         if (!validatePluginImageBytes(
           asset.mime,
           asset.bytes,
@@ -486,9 +502,13 @@ abstract final class PluginImageCache {
       } catch (_) {
         return null;
       } finally {
-        unawaited(_inFlight.remove(key));
+        if (future != null && identical(_inFlight[key], future)) {
+          unawaited(_inFlight.remove(key));
+        }
       }
-    });
+    }();
+    _inFlight[key] = future;
+    return future;
   }
 
   static Future<CachedPluginImage?> loadRemoteHttps(
@@ -617,9 +637,15 @@ abstract final class PluginImageCache {
   /// Clears cached entries (used by tests).
   @visibleForTesting
   static void clear() {
+    var maxEpoch = _epochBase;
+    for (final e in _pluginEpochs.values) {
+      if (e > maxEpoch) maxEpoch = e;
+    }
+    _epochBase = maxEpoch + 1;
     _cache.clear();
     _negativeExpiry.clear();
     _inFlight.clear();
+    _pluginEpochs.clear();
     _totalBytes = 0;
   }
 }
@@ -689,7 +715,11 @@ class _PluginImageWidgetState extends ConsumerState<PluginImageWidget> {
   @override
   void didUpdateWidget(covariant PluginImageWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.src != widget.src ||
+    final currentAssetKey = _currentAssetKey();
+    final assetKeyChanged =
+        currentAssetKey != null && currentAssetKey != _activeKey;
+    if (assetKeyChanged ||
+        oldWidget.src != widget.src ||
         oldWidget.bytes != widget.bytes ||
         oldWidget.mime != widget.mime ||
         oldWidget.pluginId != widget.pluginId ||
@@ -699,6 +729,24 @@ class _PluginImageWidgetState extends ConsumerState<PluginImageWidget> {
         oldWidget.maxRemoteBytes != widget.maxRemoteBytes) {
       _syncSource();
     }
+  }
+
+  String? _currentAssetKey() {
+    if (widget.bytes != null && widget.bytes!.isNotEmpty) return null;
+    final pid = widget.pluginId;
+    if (pid == null || pid.isEmpty) return null;
+    final parsed = parsePluginUiImageSrc(
+      widget.src,
+      allowNetwork: widget.allowNetwork,
+    );
+    if (parsed is ParsedPluginAssetSrc) {
+      return PluginImageCache.assetKey(
+        pid,
+        widget.pluginGeneration,
+        parsed.relPath,
+      );
+    }
+    return null;
   }
 
   void _syncSource() {

@@ -16,6 +16,7 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
+import 'package:server_box/view/widget/plugin_image.dart';
 
 /// Increments the persisted open count for [pluginId] so the plugin picker
 /// sheet's "Frequent" sort adapts to actual usage.
@@ -581,15 +582,22 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
                 );
               }
             case ffi.PluginWatchEvent_Removed(:final id):
+              PluginImageCache.evictPlugin(id);
               clearPluginTracking(id);
               if (_disposed) break;
               ref
                   .read(pluginMetricsRevisionsProvider.notifier)
                   .syncAllFromBackend();
               await _reloadList(svc, clearReloadError: true);
-            case ffi.PluginWatchEvent_Installed() ||
-                ffi.PluginWatchEvent_Reloaded() ||
-                ffi.PluginWatchEvent_PermissionsChanged() ||
+            case ffi.PluginWatchEvent_Installed(:final id) ||
+                ffi.PluginWatchEvent_Reloaded(:final id):
+              PluginImageCache.evictPlugin(id);
+              if (_disposed) break;
+              ref
+                  .read(pluginMetricsRevisionsProvider.notifier)
+                  .syncAllFromBackend();
+              await _reloadList(svc, clearReloadError: true);
+            case ffi.PluginWatchEvent_PermissionsChanged() ||
                 ffi.PluginWatchEvent_Toggled():
               if (_disposed) break;
               ref
@@ -669,6 +677,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       reviewedPermissions: reviewedPermissions,
       reviewedExecAllow: reviewedExecAllow,
     );
+    PluginImageCache.evictPlugin(info.id);
     syncPluginInstallOrder([info.id]);
     if (!_disposed) await _reloadList(svc, clearReloadError: true);
     return info;
@@ -689,6 +698,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       reviewedPermissions: reviewedPermissions,
       reviewedExecAllow: reviewedExecAllow,
     );
+    PluginImageCache.evictPlugin(info.id);
     syncPluginInstallOrder([info.id]);
     if (!_disposed) await _reloadList(svc, clearReloadError: true);
     return info;
@@ -697,6 +707,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
   Future<ffi.PluginInfo> reloadPlugin(String id) async {
     final svc = ref.read(pluginServiceProvider);
     final info = await svc.reload(id, locale: _locale);
+    PluginImageCache.evictPlugin(id);
     if (!_disposed) await _reloadList(svc, clearReloadError: true);
     return info;
   }
@@ -730,6 +741,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
   Future<void> remove(String id) async {
     final svc = ref.read(pluginServiceProvider);
     await svc.remove(id);
+    PluginImageCache.evictPlugin(id);
     clearPluginTracking(id);
     if (_disposed) return;
     ref.read(pluginMetricsRevisionsProvider.notifier).syncAllFromBackend();

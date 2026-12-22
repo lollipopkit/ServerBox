@@ -21,6 +21,8 @@ pub const MAX_RASTER_DIMENSION: u32 = 4096;
 /// Maximum total decoded pixel count (`width * height`) for raster plugin images
 /// (4 MP = 16 MiB RGBA max), defending against compressed decompression bombs.
 pub const MAX_RASTER_PIXELS: u64 = 4 * 1024 * 1024;
+/// Maximum nested subdirectory depth below `assets/` for packaged image assets.
+pub const MAX_ASSET_SUBDIR_DEPTH: usize = 8;
 const MAX_ASSET_PATH_BYTES: usize = 200;
 
 /// Parsed and validated source of a declarative `UiNode::Image` or
@@ -66,11 +68,19 @@ pub fn validate_asset_rel_path(raw: &str) -> Result<String, String> {
         || !stripped
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))
-        || stripped
-            .split('/')
-            .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
     {
         return Err(format!("unsafe asset path `{raw}`"));
+    }
+    let mut seg_count = 0usize;
+    for seg in stripped.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.') {
+            return Err(format!("unsafe asset path `{raw}`"));
+        }
+        seg_count += 1;
+    }
+    // `assets/<file>` has 2 segments (depth 0); allow up to MAX_ASSET_SUBDIR_DEPTH nested dirs.
+    if seg_count > MAX_ASSET_SUBDIR_DEPTH + 2 {
+        return Err(format!("asset path exceeds maximum nesting depth `{raw}`"));
     }
     if image_mime_for_path(stripped).is_none() {
         return Err(format!("unsupported image extension in `{stripped}`"));

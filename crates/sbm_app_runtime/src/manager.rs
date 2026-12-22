@@ -591,10 +591,6 @@ struct RegistryState {
     /// interface predates the current host). Preserved across subsequent
     /// registry writes until explicitly removed or replaced.
     unresolved: BTreeMap<String, UnresolvedRecord>,
-    /// Highest generation previously assigned to a removed plugin ID during
-    /// this session so uninstall + reinstall never reuses an earlier generation
-    /// (preventing stale asset/icon cache hits in UI hosts).
-    last_generations: BTreeMap<String, u64>,
     next_reg_id: u64,
 }
 
@@ -603,7 +599,6 @@ impl RegistryState {
         Self {
             plugins: BTreeMap::new(),
             unresolved: BTreeMap::new(),
-            last_generations: BTreeMap::new(),
             next_reg_id: 1,
         }
     }
@@ -1533,17 +1528,16 @@ impl PluginManager {
             check_expected_state(&st, &id, expected_state)?;
             let prev = st.plugins.get(&id);
             Self::check_publisher_replacement(&st, &id, &pkg.signer)?;
-            let prior_gen = st.last_generations.get(&id).copied().unwrap_or(0);
             let (generation, enabled, prev_approved, prev_exec_allow) = match prev {
                 Some(p) => (
-                    p.generation.max(prior_gen) + 1,
+                    p.generation + 1,
                     p.enabled,
                     p.approved_permissions.clone(),
                     Some(p.manifest.exec_allow.as_slice()),
                 ),
                 None => match st.unresolved.get(&id) {
                     Some(u) => (
-                        prior_gen + 1,
+                        1,
                         u.record.enabled,
                         if u.signer_verified {
                             u.record.approved_permissions.clone()
@@ -1559,7 +1553,7 @@ impl PluginManager {
                         ),
                     ),
                     None => (
-                        prior_gen + 1,
+                        1,
                         initial_enabled.unwrap_or(true),
                         pre_approved_permissions
                             .map(|grants| grants.to_vec())
@@ -1999,9 +1993,6 @@ impl PluginManager {
                 .plugins
                 .remove(id)
                 .ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
-            let prev_max = st.last_generations.get(id).copied().unwrap_or(0);
-            st.last_generations
-                .insert(id.to_string(), prev_max.max(removed.generation));
             let evict = if st.plugins.values().any(|p| p.wasm_digest == removed.wasm_digest)
                 || st.unresolved.values().any(|u| {
                     u.record.cached_meta.as_ref().map(|m| m.wasm_digest.as_str())
