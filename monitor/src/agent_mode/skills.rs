@@ -147,55 +147,16 @@ pub async fn install(db: &SqlitePool, root: &Path, fetch: &dyn Fetch, input: &st
     if existing.len() + new > MAX_SKILLS {
         return Err(InstallError::TooMany);
     }
-    tokio::fs::create_dir_all(root).await.map_err(|e| InstallError::Write(e.to_string()))?;
     let now = chrono::Utc::now().to_rfc3339();
     let mut dirs = Vec::new();
     for (skill, dir) in planned {
-        sweep_stale_staging(root, &dir).await;
-        // Written into a fresh unique staging directory, then put in place:
-        // a failure or cancelled future cleans up via `StagedGuard`, and
-        // `create_dir` refuses any pre-existing symlink.
-        let mut nonce = [0u8; 8];
-        getrandom::fill(&mut nonce).map_err(|e| InstallError::Write(e.to_string()))?;
-        let staged = root.join(format!(".{dir}.new.{}", hex::encode(nonce)));
-        let mut guard = StagedGuard(Some(staged.clone()));
-        let write = async {
-            tokio::fs::create_dir(&staged).await?;
-            for (rel, bytes) in &skill.files {
-                let path = resolve_staged_path(&staged, rel)?;
-                if let Some(parent) = path.parent() {
-                    if !parent.starts_with(&staged) {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::InvalidInput,
-                            format!("skill parent escapes staging directory: {rel}"),
-                        ));
-                    }
-                    tokio::fs::create_dir_all(parent).await?;
-                }
-                tokio::fs::write(&path, bytes).await?;
-            }
-            let target = root.join(&dir);
-            if let Ok(meta) = tokio::fs::symlink_metadata(&target).await {
-                let ft = meta.file_type();
-                #[cfg(windows)]
-                let is_symlink_dir = std::os::windows::fs::FileTypeExt::is_symlink_dir(&ft);
-                #[cfg(not(windows))]
-                let is_symlink_dir = false;
-                if ft.is_dir() {
-                    tokio::fs::remove_dir_all(&target).await?;
-                } else if is_symlink_dir {
-                    tokio::fs::remove_dir(&target).await?;
-                } else {
-                    tokio::fs::remove_file(&target).await?;
-                }
-            }
-            tokio::fs::rename(&staged, &target).await
-        };
-        if let Err(e) = write.await {
-            drop(guard);
-            return Err(InstallError::Write(e.to_string()));
-        }
-        guard.disarm();
+        let root_owned = root.to_path_buf();
+        let dir_owned = dir.clone();
+        let skill_files = skill.files;
+        tokio::task::spawn_blocking(move || write_staged_skill(&root_owned, &dir_owned, &skill_files))
+            .await
+            .map_err(|e| InstallError::Write(e.to_string()))?
+            .map_err(|e| InstallError::Write(e.to_string()))?;
         let mut from = json!({ "type": "github", "owner": source.owner, "repo": source.repo, "id": source.id() });
         if let Some(r) = &source.r#ref {
             from["ref"] = json!(r);
@@ -218,8 +179,67 @@ pub async fn install(db: &SqlitePool, root: &Path, fetch: &dyn Fetch, input: &st
     Ok(dirs)
 }
 
-/// Removes the staging directory on any exit path (including error or dropped
-/// future) unless disarmed after a successful rename.
+/// Stages [files] into a fresh unique directory beneath [root] and swaps it into
+/// `root/<dir>` on a blocking worker thread so cancellation never races `rename`
+/// with cleanup and recursive removal never runs on the async handler thread.
+fn write_staged_skill(root: &Path, dir: &str, files: &BTreeMap<String, Vec<u8>>) -> std::io::Result<()> {
+    std::fs::create_dir_all(root)?;
+    sweep_stale_staging(root, dir);
+    let mut nonce = [0u8; 8];
+    getrandom::fill(&mut nonce).map_err(|e| std::io::Error::other(e.to_string()))?;
+    let suffix = hex::encode(nonce);
+    let staged = root.join(format!(".{dir}.new.{suffix}"));
+    // `create_dir` fails if a symlink or directory already exists at `staged`;
+    // arm the guard only after this call owns the newly created directory.
+    std::fs::create_dir(&staged)?;
+    let mut guard = StagedGuard(Some(staged.clone()));
+    for (rel, bytes) in files {
+        let path = resolve_staged_path(&staged, rel)?;
+        if let Some(parent) = path.parent() {
+            if !parent.starts_with(&staged) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("skill parent escapes staging directory: {rel}"),
+                ));
+            }
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, bytes)?;
+    }
+
+    let target = root.join(dir);
+    let backup = root.join(format!(".{dir}.old.{suffix}"));
+    let mut moved_old = false;
+    if let Ok(meta) = std::fs::symlink_metadata(&target) {
+        let ft = meta.file_type();
+        #[cfg(windows)]
+        let is_symlink_dir = std::os::windows::fs::FileTypeExt::is_symlink_dir(&ft);
+        #[cfg(not(windows))]
+        let is_symlink_dir = false;
+        if ft.is_dir() {
+            std::fs::rename(&target, &backup)?;
+            moved_old = true;
+        } else if is_symlink_dir {
+            std::fs::remove_dir(&target)?;
+        } else {
+            std::fs::remove_file(&target)?;
+        }
+    }
+    if let Err(e) = std::fs::rename(&staged, &target) {
+        if moved_old {
+            let _ = std::fs::rename(&backup, &target);
+        }
+        return Err(e);
+    }
+    guard.disarm();
+    if moved_old {
+        let _ = std::fs::remove_dir_all(&backup);
+    }
+    Ok(())
+}
+
+/// Removes the staging directory when `write_staged_skill` exits before a
+/// successful rename (always runs on the `spawn_blocking` worker thread).
 struct StagedGuard(Option<PathBuf>);
 
 impl StagedGuard {
@@ -239,25 +259,26 @@ impl Drop for StagedGuard {
     }
 }
 
-/// Reclaims abandoned `.<dir>.new.*` staging directories older than 10 minutes
-/// left behind by a killed process, ignoring symlinks and active installs.
-async fn sweep_stale_staging(root: &Path, dir: &str) {
-    let prefix = format!(".{dir}.new.");
-    let Ok(mut entries) = tokio::fs::read_dir(root).await else { return };
+/// Reclaims abandoned `.<dir>.new.*` / `.<dir>.old.*` directories older than
+/// 10 minutes left behind by a killed process, ignoring symlinks and active installs.
+fn sweep_stale_staging(root: &Path, dir: &str) {
+    let new_prefix = format!(".{dir}.new.");
+    let old_prefix = format!(".{dir}.old.");
+    let Ok(entries) = std::fs::read_dir(root) else { return };
     let stale = std::time::Duration::from_secs(600);
-    while let Ok(Some(entry)) = entries.next_entry().await {
+    for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name_str) = name.to_str() else { continue };
-        if !name_str.starts_with(&prefix) {
+        if !name_str.starts_with(&new_prefix) && !name_str.starts_with(&old_prefix) {
             continue;
         }
         let path = entry.path();
-        let Ok(meta) = tokio::fs::symlink_metadata(&path).await else { continue };
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
         if !meta.file_type().is_dir() {
             continue;
         }
         if meta.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= stale) {
-            let _ = tokio::fs::remove_dir_all(&path).await;
+            let _ = std::fs::remove_dir_all(&path);
         }
     }
 }

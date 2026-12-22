@@ -9,12 +9,16 @@ on:
     paths:
       - '**/Cargo.toml'
       - '**/Cargo.lock'
+      - 'packages/fl_lib'
+      - 'packages/fl_pi_llm'
       - '.github/workflows/cargo-audit.yml'
   pull_request:
     branches: [ "main" ]
     paths:
       - '**/Cargo.toml'
       - '**/Cargo.lock'
+      - 'packages/fl_lib'
+      - 'packages/fl_pi_llm'
       - '.github/workflows/cargo-audit.yml'
   workflow_dispatch:
 
