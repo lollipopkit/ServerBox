@@ -274,18 +274,20 @@ class _PluginPickerSheetState extends State<_PluginPickerSheet> {
                       ),
                     ),
                   )
-                : ListView.builder(
-                    shrinkWrap: true,
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    itemCount: filtered.length,
-                    itemBuilder: (ctx, i) {
-                      final plugin = filtered[i];
-                      return _buildRow(
-                        ctx,
-                        plugin,
-                        _usageCounts[plugin.id] ?? 0,
-                      );
-                    },
+                : InkBoundary(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      itemCount: filtered.length,
+                      itemBuilder: (ctx, i) {
+                        final plugin = filtered[i];
+                        return _buildRow(
+                          ctx,
+                          plugin,
+                          _usageCounts[plugin.id] ?? 0,
+                        );
+                      },
+                    ),
                   ),
           ),
         ],

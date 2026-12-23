@@ -1010,11 +1010,11 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     required String? selectedLabel,
     required List<(String id, String label)> choices,
   }) {
-    Widget wrapWithIcon(Widget content) {
+    Widget wrapWithIcon(Widget content, {double spacing = 8}) {
       if (plugin == null) return content;
       return Row(
         mainAxisSize: MainAxisSize.min,
-        spacing: 8,
+        spacing: spacing,
         children: [
           PluginGlyphBadge.fromInfo(plugin, size: 24),
           Flexible(child: content),
@@ -1038,68 +1038,69 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     final scheme = Theme.of(context).colorScheme;
     final subColor = scheme.onSurfaceVariant;
     return wrapWithIcon(
+      spacing: 2,
       Tooltip(
-      message: libL10n.server,
-      child: Semantics(
-        button: true,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: () => _pickServer(plugin),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              minHeight: CustomAppBar.appBarHeight,
-              minWidth: 44,
-            ),
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(end: 6),
-              child: MediaQuery.withClampedTextScaling(
-                maxScaleFactor: 1.15,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        height: 1.1,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 2),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            selectedLabel,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              height: 1.15,
-                              color: subColor,
-                              fontWeight: FontWeight.w400,
-                            ),
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+        message: libL10n.server,
+        child: Semantics(
+          button: true,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => _pickServer(plugin),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minHeight: CustomAppBar.appBarHeight,
+                minWidth: 44,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 1.15,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          height: 1.1,
+                          fontWeight: FontWeight.w600,
                         ),
-                        const SizedBox(width: 2),
-                        Icon(Icons.expand_more, size: 13, color: subColor),
-                      ],
-                    ),
-                  ],
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              selectedLabel,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                height: 1.15,
+                                color: subColor,
+                                fontWeight: FontWeight.w400,
+                              ),
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(Icons.expand_more, size: 13, color: subColor),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
       ),
-    ),
     );
   }
 

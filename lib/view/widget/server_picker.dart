@@ -713,19 +713,23 @@ extension _Widgets on _ServerPickerSheetState {
   ) {
     final divided = extras.isNotEmpty && shown.isNotEmpty;
     final lead = extras.length + (divided ? 1 : 0);
-    return ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      itemCount: lead + shown.length,
-      itemBuilder: (_, i) {
-        if (i < extras.length) return _buildExtra(extras[i]);
-        if (i < lead) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-            child: _hairline(),
-          );
-        }
-        return _buildTile(shown[i - lead], registry, ui.chosen);
-      },
+    // Isolate ListTile ink (selectedTileColor, hover/splash) to the list
+    // viewport so scrolled tiles cannot paint behind the header or footer.
+    return InkBoundary(
+      child: ListView.builder(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        itemCount: lead + shown.length,
+        itemBuilder: (_, i) {
+          if (i < extras.length) return _buildExtra(extras[i]);
+          if (i < lead) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              child: _hairline(),
+            );
+          }
+          return _buildTile(shown[i - lead], registry, ui.chosen);
+        },
+      ),
     );
   }
 

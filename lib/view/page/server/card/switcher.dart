@@ -116,31 +116,33 @@ class _SwitcherSheetState extends ConsumerState<_SwitcherSheet> {
             ),
           ),
           Flexible(
-            child: ListView(
-              shrinkWrap: true,
-              padding: const EdgeInsets.only(bottom: 17),
-              children: [
-                for (final name in names) ...[
-                  _heading('#$name'),
-                  for (final srv in groups[name]!) _row(srv),
-                ],
-                if (untagged.isNotEmpty) ...[
-                  // Named rather than left as a gap at the end: a list
-                  // with headings and then rows under no heading reads as
-                  // the headings having run out.
-                  if (names.isNotEmpty) _heading(libL10n.all),
-                  for (final srv in untagged) _row(srv),
-                ],
-                if (names.isEmpty && untagged.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(26),
-                    child: Text(
-                      needle,
-                      textAlign: TextAlign.center,
-                      style: UIs.text12Grey,
+            child: InkBoundary(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.only(bottom: 17),
+                children: [
+                  for (final name in names) ...[
+                    _heading('#$name'),
+                    for (final srv in groups[name]!) _row(srv),
+                  ],
+                  if (untagged.isNotEmpty) ...[
+                    // Named rather than left as a gap at the end: a list
+                    // with headings and then rows under no heading reads as
+                    // the headings having run out.
+                    if (names.isNotEmpty) _heading(libL10n.all),
+                    for (final srv in untagged) _row(srv),
+                  ],
+                  if (names.isEmpty && untagged.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(26),
+                      child: Text(
+                        needle,
+                        textAlign: TextAlign.center,
+                        style: UIs.text12Grey,
+                      ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ],

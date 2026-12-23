@@ -140,19 +140,21 @@ class _KeybindingsPageState extends ConsumerState<KeybindingsPage> {
           ),
         ),
         Expanded(
-          child: ListView(
-            padding: context.padBottom(
-              const EdgeInsets.symmetric(horizontal: 7),
-            ),
-            children: [
-              if (rows.isEmpty)
-                EmptyPane(icon: Icons.search_off, label: _search.text),
-              for (final c in rows) _KbRow(command: c, kb: kb, onTap: _edit),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(13, 17, 13, 20),
-                child: Text(l10n.kbNote, style: UIs.text12Grey),
+          child: InkBoundary(
+            child: ListView(
+              padding: context.padBottom(
+                const EdgeInsets.symmetric(horizontal: 7),
               ),
-            ],
+              children: [
+                if (rows.isEmpty)
+                  EmptyPane(icon: Icons.search_off, label: _search.text),
+                for (final c in rows) _KbRow(command: c, kb: kb, onTap: _edit),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(13, 17, 13, 20),
+                  child: Text(l10n.kbNote, style: UIs.text12Grey),
+                ),
+              ],
+            ),
           ),
         ),
       ],

@@ -546,16 +546,18 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
                     ),
                   ],
                 )
-              : ListView.builder(
-                  padding: context.padBottom(
-                    const EdgeInsets.symmetric(vertical: 4),
+              : InkBoundary(
+                  child: ListView.builder(
+                    padding: context.padBottom(
+                      const EdgeInsets.symmetric(vertical: 4),
+                    ),
+                    itemCount: filtered.length,
+                    itemBuilder: (context, index) {
+                      final config = filtered[index];
+                      final status = state.activeForwards[config.id];
+                      return _buildConfigTile(config, status);
+                    },
                   ),
-                  itemCount: filtered.length,
-                  itemBuilder: (context, index) {
-                    final config = filtered[index];
-                    final status = state.activeForwards[config.id];
-                    return _buildConfigTile(config, status);
-                  },
                 ),
         ),
       ],
