@@ -2118,5 +2118,12 @@
   "snippetBatchRetryFailed": "Başarısızları yeniden dene",
   "snippetBatchQueued": "Sırada",
   "snippetBatchSkipped": "Atlandı",
-  "snippetBatchSent": "Gönderildi"
+  "snippetBatchSent": "Gönderildi",
+  "proxyCommandApprovalTitle": "ProxyCommand izin verilsin mi?",
+  "proxyCommandApprovalDesc": "\"{server}\", bağlanmadan önce bu cihazda çalışan yerel bir ProxyCommand kullanır. Yalnızca güvendiğiniz komutlara izin verin.",
+  "proxyCommandExpanded": "Genişletilmiş komut",
+  "proxyCommandImportTitle": "ProxyCommand İncele",
+  "proxyCommandImportDesc": "İçe aktarılan bazı sunucular yerel ProxyCommand içeriyor. Güvenlik için ProxyCommand girdileri varsayılan olarak atlanır ve otomatik çalıştırılmaz.",
+  "proxyCommandImportInclude": "ProxyCommand dahil et (ilk bağlantıdan önce onay gerekir)",
+  "proxyCommandRestoreNotice": "Bu yedek {count} adet ProxyCommand içeriyor. Otomatik çalıştırılmazlar ve ilk bağlantıdan önce onayınızı gerektirirler."
 }

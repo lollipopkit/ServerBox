@@ -58,6 +58,7 @@ import 'package:server_box/core/ssh/host_key_probe.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/core/ssh/mosh.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/utils/server_tcp.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/file/backend/ssh.dart';
@@ -1332,6 +1333,7 @@ void main() {
         );
         pinHostKey(directNode.id, sshdA);
         pinHostKey(viaCmd.id, sshdA);
+        await ProxyCommandTrust.approve(cmdNode.id, cmdNode.command);
 
         final conn = await RouteDialService.dialSsh(
           spi,

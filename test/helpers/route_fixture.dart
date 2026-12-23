@@ -1,4 +1,5 @@
 import 'package:fl_lib/fl_lib.dart' show ShortId;
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
@@ -6,6 +7,7 @@ import 'package:server_box/data/model/server/custom.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/data/model/server/wol_cfg.dart';
+import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 
 /// Pure route-backed server fixture bundle (zero legacy `Spi` connection
@@ -33,17 +35,32 @@ extension RouteServerFixtureX on RouteServerFixture {
     tailscaleAccounts: const {},
     dialMode: spi.dialMode,
     sshUsage: spi.sshUsage,
+    approvedProxyCommands: {
+      for (final n in nodes)
+        if (n is CommandNode) n.id: ProxyCommandTrust.digestOf(n.command),
+    },
   );
 
   /// Persists this fixture atomically into `Stores.server`, `Stores.node`, and
   /// `Stores.credential`, returning the pure route-backed [Spi].
-  Spi save({bool strict = true}) {
+  Spi save({bool strict = true, bool approveProxyCommand = true}) {
     Stores.server.saveWithOwned(
       spi,
       credentials: credentials,
       nodes: nodes,
       strict: strict,
     );
+    if (approveProxyCommand && getIt.isRegistered<SettingStore>()) {
+      final cmds = nodes.whereType<CommandNode>().toList();
+      if (cmds.isNotEmpty) {
+        final prop = Stores.setting.approvedProxyCommands;
+        final next = Map<String, String>.from(prop.get());
+        for (final c in cmds) {
+          next[c.id] = ProxyCommandTrust.digestOf(c.command);
+        }
+        prop.put(next);
+      }
+    }
     return spi;
   }
 }
@@ -398,6 +415,7 @@ Spi seedSshServer({
   SystemType? customSystemType,
   List<String>? disabledCmdTypes,
   bool strict = true,
+  bool approveProxyCommand = true,
 }) => sshServerFixture(
   name: name,
   id: id,
@@ -428,7 +446,7 @@ Spi seedSshServer({
   envs: envs,
   customSystemType: customSystemType,
   disabledCmdTypes: disabledCmdTypes,
-).save(strict: strict);
+).save(strict: strict, approveProxyCommand: approveProxyCommand);
 
 /// Persists a route-backed Monitor server into `Stores` and returns its [Spi].
 Spi seedMonitorServer({

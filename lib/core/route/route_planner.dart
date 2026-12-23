@@ -615,6 +615,7 @@ final class RoutePlanner {
     Spi spi, {
     Map<String, PrivateKeyInfo> privateKeysById = const {},
     Map<String, String> knownHostFingerprints = const {},
+    Map<String, String> approvedProxyCommands = const {},
     Map<String, String> serverNamesById = const {},
     String? Function(String host)? cloudflareTokenOf,
   }) {
@@ -625,6 +626,7 @@ final class RoutePlanner {
     final pendingVias = <String, String>{};
     final pendingCreds = <String, String>{};
     final hostKeys = <String, String>{};
+    final cmdApprovals = <String, String>{};
     final serverNames = <String, String>{};
     final cloudflareTokens = <String, String>{};
 
@@ -692,6 +694,11 @@ final class RoutePlanner {
           }
         }
       }
+      if (node is CommandNode) {
+        if (approvedProxyCommands[node.id] case final digest?) {
+          cmdApprovals[node.id] = digest;
+        }
+      }
       if (node.via case final viaId?) {
         visitNode(
           viaId,
@@ -719,6 +726,7 @@ final class RoutePlanner {
       pendingNodeCreds: Map.unmodifiable(pendingCreds),
       serverNames: Map.unmodifiable(serverNames),
       cloudflareTokens: Map.unmodifiable(cloudflareTokens),
+      approvedProxyCommands: Map.unmodifiable(cmdApprovals),
     );
   }
 

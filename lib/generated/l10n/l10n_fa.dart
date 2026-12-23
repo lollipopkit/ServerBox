@@ -7596,4 +7596,31 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get snippetBatchSent => 'ارسال شد';
+
+  @override
+  String get proxyCommandApprovalTitle => 'اجازه اجرای ProxyCommand داده شود؟';
+
+  @override
+  String proxyCommandApprovalDesc(String server) {
+    return '«$server» از یک ProxyCommand محلی استفاده می‌کند که پیش از اتصال روی این دستگاه اجرا می‌شود. فقط به دستورهای مورد اعتماد اجازه دهید.';
+  }
+
+  @override
+  String get proxyCommandExpanded => 'دستور بسط‌یافته';
+
+  @override
+  String get proxyCommandImportTitle => 'بررسی ProxyCommand';
+
+  @override
+  String get proxyCommandImportDesc =>
+      'برخی میزبان‌های واردشده دارای ProxyCommand محلی هستند. برای امنیت، ProxyCommand به‌صورت پیش‌فرض حذف می‌شود و به‌طور خودکار اجرا نخواهد شد.';
+
+  @override
+  String get proxyCommandImportInclude =>
+      'افزودن ProxyCommand (نیازمند تأیید پیش از نخستین اتصال)';
+
+  @override
+  String proxyCommandRestoreNotice(int count) {
+    return 'این نسخه پشتیبان شامل $count مورد ProxyCommand است. آن‌ها به‌طور خودکار اجرا نمی‌شوند و پیش از نخستین اتصال نیازمند تأیید هستند.';
+  }
 }

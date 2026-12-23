@@ -2118,5 +2118,12 @@
   "snippetBatchRetryFailed": "重試失敗",
   "snippetBatchQueued": "排隊中",
   "snippetBatchSkipped": "已略過",
-  "snippetBatchSent": "已傳送"
+  "snippetBatchSent": "已傳送",
+  "proxyCommandApprovalTitle": "允許執行 ProxyCommand？",
+  "proxyCommandApprovalDesc": "「{server}」設定了本機 ProxyCommand，連線前會在此裝置執行該指令。請僅允許你信任的指令。",
+  "proxyCommandExpanded": "展開後的指令",
+  "proxyCommandImportTitle": "檢視 ProxyCommand",
+  "proxyCommandImportDesc": "部分匯入的主機包含本機 ProxyCommand。基於安全考量，預設不匯入 ProxyCommand，且不會自動執行。",
+  "proxyCommandImportInclude": "保留 ProxyCommand（首次連線前仍需核准）",
+  "proxyCommandRestoreNotice": "此備份包含 {count} 筆 ProxyCommand，還原後不會自動執行，首次連線前需要你確認核准。"
 }

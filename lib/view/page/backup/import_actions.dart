@@ -21,6 +21,7 @@ import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/store_reload.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/backup/service.dart';
+import 'package:server_box/view/widget/proxy_command_sheet.dart';
 
 abstract final class BackupImportActions {
   static Future<void> importSnippet(BuildContext context, WidgetRef ref) async {
@@ -119,34 +120,55 @@ abstract final class BackupImportActions {
         }, text),
       );
       if (err != null || records == null || !context.mounted) return;
-      final sure = await context.showSheet<bool>(
-        title: libL10n.import,
-        child: Text(libL10n.askContinue('${records.length} ${libL10n.server}')),
-        actions: Btnx.oks,
-      );
-      if (sure == true && context.mounted) {
-        final (suc, err) = await context.showLoadingSheet(
-          fn: () async {
-            persistImportedServers(records);
-            return true;
-          },
+      final cmdEntries = <ProxyCommandReviewEntry>[
+        for (final r in records)
+          if (r.data.ssh?.proxyCommand?.trim() case final cmd?
+              when cmd.isNotEmpty)
+            (name: r.data.base.name, command: cmd),
+      ];
+      final bool allowProxyCommand;
+      if (cmdEntries.isNotEmpty) {
+        final choice = await showProxyCommandImportReviewSheet(
+          context,
+          cmdEntries,
         );
-        if (err != null || suc != true) return;
-        StoreReload.after(const {
-          ReloadedStore.servers,
-          ReloadedStore.nodes,
-          ReloadedStore.credentials,
-        });
-        if (context.mounted) {
-          final scope = ProviderScope.containerOf(context, listen: false);
-          if (StoreReload.reload == null ||
-              !identical(scope, AppContainer.maybeContainer)) {
-            scope.read(routeCredentialsProvider.notifier).reload();
-            scope.read(routeNodesProvider.notifier).reload();
-          }
-        }
-        Toast.success(libL10n.success);
+        if (choice == null || !context.mounted) return;
+        allowProxyCommand = choice;
+      } else {
+        final sure = await context.showSheet<bool>(
+          title: libL10n.import,
+          child: Text(
+            libL10n.askContinue('${records.length} ${libL10n.server}'),
+          ),
+          actions: Btnx.oks,
+        );
+        if (sure != true || !context.mounted) return;
+        allowProxyCommand = false;
       }
+      final (suc, saveErr) = await context.showLoadingSheet(
+        fn: () async {
+          persistImportedServers(
+            records,
+            allowProxyCommand: allowProxyCommand,
+          );
+          return true;
+        },
+      );
+      if (saveErr != null || suc != true) return;
+      StoreReload.after(const {
+        ReloadedStore.servers,
+        ReloadedStore.nodes,
+        ReloadedStore.credentials,
+      });
+      if (context.mounted) {
+        final scope = ProviderScope.containerOf(context, listen: false);
+        if (StoreReload.reload == null ||
+            !identical(scope, AppContainer.maybeContainer)) {
+          scope.read(routeCredentialsProvider.notifier).reload();
+          scope.read(routeNodesProvider.notifier).reload();
+        }
+      }
+      Toast.success(libL10n.success);
     } catch (e, s) {
       if (context.mounted) context.showErrSheet(e, s, libL10n.import);
       Loggers.app.warning('Import servers failed', e, s);
@@ -157,10 +179,14 @@ abstract final class BackupImportActions {
   /// order, lifting legacy records into v53 routes and preserving unresolved
   /// proxy / Tailscale / jump hops as pending references instead of silently
   /// dropping them.
+  ///
+  /// For security, legacy `ssh.proxyCommand` values are
+  /// stripped by default unless [allowProxyCommand] is explicitly true.
   @visibleForTesting
   static void persistImportedServers(
-    List<({LegacySpiData data, PveConfig? pve})> records,
-  ) {
+    List<({LegacySpiData data, PveConfig? pve})> records, {
+    bool allowProxyCommand = false,
+  }) {
     runStoreTransaction(() {
       final db = Stores.server.db;
       bool isHeldServerId(String id) => db
@@ -183,7 +209,8 @@ abstract final class BackupImportActions {
       final remappedHeldServerIds = <String, String>{};
       final rawPrepared = <({LegacySpiData data, PveConfig? pve})>[];
       for (final (:data, :pve) in records) {
-        final id = data.base.id.trim();
+        final sanitized = allowProxyCommand ? data : _stripProxyCommand(data);
+        final id = sanitized.base.id.trim();
         final invalidId = id.isEmpty || !isValidFileEntryName(id);
         final hitsHeld =
             !invalidId && !usedIds.contains(id) && isHeldServerId(id);
@@ -192,9 +219,9 @@ abstract final class BackupImportActions {
         if (hitsHeld || (invalidId && id.isNotEmpty)) {
           remappedHeldServerIds.putIfAbsent(id, () => resolvedId);
         }
-        final resolved = resolvedId == data.base.id
-            ? data
-            : data.withId(resolvedId);
+        final resolved = resolvedId == sanitized.base.id
+            ? sanitized
+            : sanitized.withId(resolvedId);
         usedIds.add(resolved.base.id);
         rawPrepared.add((data: resolved, pve: pve));
       }
@@ -264,6 +291,20 @@ abstract final class BackupImportActions {
     Stores.credential.invalidate();
     Stores.node.invalidate();
     Stores.server.invalidate();
+  }
+
+  static LegacySpiData _stripProxyCommand(LegacySpiData data) {
+    final ssh = data.ssh;
+    if (ssh == null || ssh.proxyCommand == null) return data;
+    return LegacySpiData(
+      base: data.base,
+      ssh: ssh.copyWith(proxyCommand: () => null),
+      monitorHttp: data.monitorHttp,
+      sshEnabled: data.sshEnabled,
+      monitorEnabled: data.monitorEnabled,
+      local: data.local,
+      preferredTransport: data.preferredTransport,
+    );
   }
 
   static LegacySpiData _remapJumpIds(

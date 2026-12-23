@@ -482,7 +482,7 @@ void main() {
           ),
           pve: null,
         ),
-      ]);
+      ], allowProxyCommand: true);
 
       // 1. Shared rows remain intact and shared.
       final sharedCred =

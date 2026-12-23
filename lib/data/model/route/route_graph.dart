@@ -185,6 +185,7 @@ final class RouteGraph {
     this.pendingNodeCreds = const {},
     this.serverNames = const {},
     this.cloudflareTokens = const {},
+    this.approvedProxyCommands = const {},
   });
 
   final String serverId;
@@ -213,6 +214,11 @@ final class RouteGraph {
   /// isolate dials (`normalizedHost -> appToken`). Never serialized to JSON or
   /// included in [endpointKey].
   final Map<String, String> cloudflareTokens;
+
+  /// Device-local `ProxyCommand` approvals snapshotted in memory for background
+  /// isolate dials (`CommandNode.id -> blake3(command.trim())`). Never
+  /// serialized to JSON or included in [endpointKey].
+  final Map<String, String> approvedProxyCommands;
 
   /// Canonical value key capturing the server's route topology, endpoints,
   /// credentials, and pending hops so queued transfers with the same `Spi.id`
@@ -254,6 +260,7 @@ final class RouteGraph {
     List<ServerRoute>? routes,
     Map<String, PrivateKeyInfo>? privateKeys,
     Map<String, String>? cloudflareTokens,
+    Map<String, String>? approvedProxyCommands,
   }) => RouteGraph(
     serverId: serverId,
     serverName: serverName,
@@ -269,6 +276,8 @@ final class RouteGraph {
     pendingNodeCreds: pendingNodeCreds,
     serverNames: serverNames,
     cloudflareTokens: cloudflareTokens ?? this.cloudflareTokens,
+    approvedProxyCommands:
+        approvedProxyCommands ?? this.approvedProxyCommands,
   );
 
   Map<String, dynamic> toJson() => {

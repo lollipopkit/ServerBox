@@ -7635,4 +7635,31 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get snippetBatchSent => 'Отправлено';
+
+  @override
+  String get proxyCommandApprovalTitle => 'Разрешить ProxyCommand?';
+
+  @override
+  String proxyCommandApprovalDesc(String server) {
+    return '«$server» использует локальный ProxyCommand, выполняемый на этом устройстве до подключения. Разрешайте только доверенные команды.';
+  }
+
+  @override
+  String get proxyCommandExpanded => 'Раскрытая команда';
+
+  @override
+  String get proxyCommandImportTitle => 'Проверка ProxyCommand';
+
+  @override
+  String get proxyCommandImportDesc =>
+      'Некоторые импортируемые хосты содержат локальный ProxyCommand. В целях безопасности записи ProxyCommand по умолчанию пропускаются и не выполняются автоматически.';
+
+  @override
+  String get proxyCommandImportInclude =>
+      'Включить ProxyCommand (потребуется подтверждение перед первым подключением)';
+
+  @override
+  String proxyCommandRestoreNotice(int count) {
+    return 'Эта резервная копия содержит $count ProxyCommand. Они не будут выполняться автоматически и потребуют подтверждения перед первым подключением.';
+  }
 }

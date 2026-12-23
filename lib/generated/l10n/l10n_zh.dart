@@ -7156,6 +7156,32 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get snippetBatchSent => '已发送';
+
+  @override
+  String get proxyCommandApprovalTitle => '允许运行 ProxyCommand？';
+
+  @override
+  String proxyCommandApprovalDesc(String server) {
+    return '「$server」配置了本地 ProxyCommand，连接前会在本机执行该命令。请仅允许你信任的命令。';
+  }
+
+  @override
+  String get proxyCommandExpanded => '展开后的命令';
+
+  @override
+  String get proxyCommandImportTitle => '审阅 ProxyCommand';
+
+  @override
+  String get proxyCommandImportDesc =>
+      '部分导入的主机包含本地 ProxyCommand。出于安全考虑，默认不导入 ProxyCommand，且不会自动执行。';
+
+  @override
+  String get proxyCommandImportInclude => '保留 ProxyCommand（首次连接前仍需审批）';
+
+  @override
+  String proxyCommandRestoreNotice(int count) {
+    return '此备份包含 $count 条 ProxyCommand，恢复后不会自动执行，首次连接前需要你确认批准。';
+  }
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14315,4 +14341,30 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get snippetBatchSent => '已傳送';
+
+  @override
+  String get proxyCommandApprovalTitle => '允許執行 ProxyCommand？';
+
+  @override
+  String proxyCommandApprovalDesc(String server) {
+    return '「$server」設定了本機 ProxyCommand，連線前會在此裝置執行該指令。請僅允許你信任的指令。';
+  }
+
+  @override
+  String get proxyCommandExpanded => '展開後的指令';
+
+  @override
+  String get proxyCommandImportTitle => '檢視 ProxyCommand';
+
+  @override
+  String get proxyCommandImportDesc =>
+      '部分匯入的主機包含本機 ProxyCommand。基於安全考量，預設不匯入 ProxyCommand，且不會自動執行。';
+
+  @override
+  String get proxyCommandImportInclude => '保留 ProxyCommand（首次連線前仍需核准）';
+
+  @override
+  String proxyCommandRestoreNotice(int count) {
+    return '此備份包含 $count 筆 ProxyCommand，還原後不會自動執行，首次連線前需要你確認核准。';
+  }
 }

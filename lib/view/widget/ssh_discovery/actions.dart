@@ -95,10 +95,57 @@ extension _Actions on _SshDiscoveryViewState {
       final merged = await _mergeByHostKey();
       if (merged == null || !mounted) return;
 
-      // Read now, after the probes and the dialog: a sync may have landed
+      // Review any ProxyCommand entries (active or omitted-by-default) across
+      // all selected hosts and their `via` jump hops BEFORE deduplicating in
+      // `planDiscoveredServers`, so hosts whose ProxyCommand is omitted match
+      // existing direct servers cleanly.
+      final seenDraftIds = <String>{};
+      final cmdEntries = <ProxyCommandReviewEntry>[];
+      void collectCommands(SshHostDraft d) {
+        if (!seenDraftIds.add(d.id)) return;
+        if (d.anyProxyCommand case final cmd?) {
+          cmdEntries.add((name: d.name, command: cmd));
+        }
+      }
+
+      for (final h in merged.hosts.values) {
+        collectCommands(h.server);
+        for (final hop in h.via) {
+          collectCommands(hop);
+        }
+      }
+      var includeProxyCommands = false;
+      if (cmdEntries.isNotEmpty) {
+        final choice = await showProxyCommandImportReviewSheet(
+          context,
+          cmdEntries,
+        );
+        if (choice == null || !mounted) return;
+        includeProxyCommands = choice;
+      }
+      SshHostDraft applyCmdPolicy(SshHostDraft d) {
+        if (d.anyProxyCommand == null) return d;
+        return includeProxyCommands
+            ? d.withProxyCommand(d.anyProxyCommand)
+            : d.withoutProxyCommand();
+      }
+
+      final reviewedHosts = <String, DiscoveredSshHost>{
+        for (final entry in merged.hosts.entries)
+          entry.key: DiscoveredSshHost(
+            key: entry.value.key,
+            server: applyCmdPolicy(entry.value.server),
+            detail: entry.value.detail,
+            online: entry.value.online,
+            via: [for (final hop in entry.value.via) applyCmdPolicy(hop)],
+            userKnown: entry.value.userKnown,
+          ),
+      };
+
+      // Read now, after the probes and review dialog: a sync may have landed
       // meanwhile.
       final existing = ref.read(serversProvider).servers.values.toList();
-      final plan = planDiscoveredServers(merged.hosts.values, existing);
+      final plan = planDiscoveredServers(reviewedHosts.values, existing);
       // A server whose hop could not be added is not added either: its jump
       // would name a server that is not there.
       final failed = <String>{};
@@ -109,6 +156,7 @@ extension _Actions on _SshDiscoveryViewState {
               notifier,
               data,
               resolvedJumpNodes: plan.jumpNodeOverrides[data.id],
+              autoRefresh: data.proxyCommand == null,
             );
         if (ok) {
           added++;
@@ -273,6 +321,7 @@ extension _Actions on _SshDiscoveryViewState {
     ServersNotifier notifier,
     SshHostDraft data, {
     Map<String, List<String>>? resolvedJumpNodes,
+    bool autoRefresh = true,
   }) async {
     try {
       final server = discoveredServer(
@@ -289,6 +338,7 @@ extension _Actions on _SshDiscoveryViewState {
         pendingTailscaleNodes: {
           for (final n in server.sharedTailscaleNodes) n.id: n,
         },
+        autoRefresh: autoRefresh,
       );
       return true;
     } catch (e, s) {

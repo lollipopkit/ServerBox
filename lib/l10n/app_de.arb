@@ -2118,5 +2118,12 @@
   "snippetBatchRetryFailed": "Fehlgeschlagene wiederholen",
   "snippetBatchQueued": "Warteschlange",
   "snippetBatchSkipped": "Übersprungen",
-  "snippetBatchSent": "Gesendet"
+  "snippetBatchSent": "Gesendet",
+  "proxyCommandApprovalTitle": "ProxyCommand erlauben?",
+  "proxyCommandApprovalDesc": "„{server}“ verwendet einen lokalen ProxyCommand, der vor dem Verbinden auf diesem Gerät ausgeführt wird. Erlaube nur Befehle, denen du vertraust.",
+  "proxyCommandExpanded": "Aufgelöster Befehl",
+  "proxyCommandImportTitle": "ProxyCommand prüfen",
+  "proxyCommandImportDesc": "Einige importierte Hosts definieren einen lokalen ProxyCommand. Aus Sicherheitsgründen werden ProxyCommand-Einträge standardmäßig weggelassen und nicht automatisch ausgeführt.",
+  "proxyCommandImportInclude": "ProxyCommand einschließen (erfordert Bestätigung vor der ersten Verbindung)",
+  "proxyCommandRestoreNotice": "Diese Sicherung enthält {count} ProxyCommand(s). Sie werden nicht automatisch ausgeführt und erfordern eine Bestätigung vor der ersten Verbindung."
 }

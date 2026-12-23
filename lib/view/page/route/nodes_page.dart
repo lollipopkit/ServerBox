@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/ssh/control_master.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/core/tailscale/tailcat_addr.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
@@ -1284,6 +1285,18 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
       }
     }
 
+    final loaded = _loaded;
+    final commandChanged =
+        toSave is CommandNode &&
+        (loaded is! CommandNode || loaded.command != toSave.command);
+    Map<String, String?> previousCmdApproval = const {};
+    if (commandChanged &&
+        !ProxyCommandTrust.isApproved(toSave.id, toSave.command)) {
+      previousCmdApproval = {
+        toSave.id: ProxyCommandTrust.loadAll()[toSave.id],
+      };
+      ProxyCommandTrust.approveSync(toSave.id, toSave.command);
+    }
     try {
       ref
           .read(routeNodesProvider.notifier)
@@ -1293,14 +1306,17 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
             clearPendingCred: _credEdited,
           );
     } on DuplicateNameException catch (e) {
+      await ProxyCommandTrust.restoreDigests(previousCmdApproval);
       Toast.error(l10n.nameAlreadyExistsFmt(e.name));
       return;
     } on RouteValidationException catch (e) {
+      await ProxyCommandTrust.restoreDigests(previousCmdApproval);
       if (e.errors.isNotEmpty) {
         Toast.error(routeValidationErrorMessage(e.errors.first));
       }
       return;
     } catch (e, s) {
+      await ProxyCommandTrust.restoreDigests(previousCmdApproval);
       context.showErrSheet(e, s);
       return;
     }

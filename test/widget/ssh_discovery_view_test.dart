@@ -1698,6 +1698,7 @@ final class _Servers extends ServersNotifier {
     BmcCfg? bmc,
     String? sudoPassword,
     bool updateSudoPassword = false,
+    bool autoRefresh = true,
   }) async {
     if (refuse.contains(spi.id)) throw StateError('refused');
     Stores.server.saveWithOwned(

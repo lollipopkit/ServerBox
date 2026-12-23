@@ -2118,5 +2118,12 @@
   "snippetBatchRetryFailed": "Riprova falliti",
   "snippetBatchQueued": "In coda",
   "snippetBatchSkipped": "Saltato",
-  "snippetBatchSent": "Inviato"
+  "snippetBatchSent": "Inviato",
+  "proxyCommandApprovalTitle": "Consentire ProxyCommand?",
+  "proxyCommandApprovalDesc": "\"{server}\" usa un ProxyCommand locale eseguito su questo dispositivo prima della connessione. Consenti solo comandi affidabili.",
+  "proxyCommandExpanded": "Comando espanso",
+  "proxyCommandImportTitle": "Verifica ProxyCommand",
+  "proxyCommandImportDesc": "Alcuni host importati definiscono un ProxyCommand locale. Per sicurezza, le voci ProxyCommand vengono omesse per impostazione predefinita e non vengono eseguite automaticamente.",
+  "proxyCommandImportInclude": "Includi ProxyCommand (richiede approvazione prima della prima connessione)",
+  "proxyCommandRestoreNotice": "Questo backup contiene {count} ProxyCommand. Non verranno eseguiti automaticamente e richiederanno approvazione prima della prima connessione."
 }

@@ -6,6 +6,7 @@ import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/ssh/key_unlock.dart' show PrivateKeyChangedException;
 import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/tailscale/errors.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -226,6 +227,7 @@ DialFailureClass classifyDialFailure(
     case DialCancelledException() ||
         SshAuthCancelled() ||
         SshInteractionRequired() ||
+        ProxyCommandRejectedException() ||
         SSHHostkeyRejected():
       return DialFailureClass.userDecision;
     case SSHHostkeyMismatch():

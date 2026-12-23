@@ -12850,6 +12850,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sent'**
   String get snippetBatchSent;
+
+  /// Dialog title asking the user to approve running a local ProxyCommand.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow ProxyCommand?'**
+  String get proxyCommandApprovalTitle;
+
+  /// Warning shown before executing an unapproved ProxyCommand.
+  ///
+  /// In en, this message translates to:
+  /// **'\"{server}\" uses a local ProxyCommand that runs on this device before connecting. Only allow commands you trust.'**
+  String proxyCommandApprovalDesc(String server);
+
+  /// Label above the ProxyCommand after placeholders are expanded.
+  ///
+  /// In en, this message translates to:
+  /// **'Expanded command'**
+  String get proxyCommandExpanded;
+
+  /// Dialog title when imported hosts contain ProxyCommand entries.
+  ///
+  /// In en, this message translates to:
+  /// **'Review ProxyCommand'**
+  String get proxyCommandImportTitle;
+
+  /// Explanation shown when reviewing ProxyCommand entries during import.
+  ///
+  /// In en, this message translates to:
+  /// **'Some imported hosts define a local ProxyCommand. For security, ProxyCommand entries are omitted by default and will not run automatically.'**
+  String get proxyCommandImportDesc;
+
+  /// Opt-in checkbox label to keep imported ProxyCommand entries.
+  ///
+  /// In en, this message translates to:
+  /// **'Include ProxyCommand (requires approval before first connection)'**
+  String get proxyCommandImportInclude;
+
+  /// Warning shown in backup restore confirmation when the backup contains ProxyCommand entries.
+  ///
+  /// In en, this message translates to:
+  /// **'This backup contains {count} ProxyCommand(s). They will not run automatically and require approval before first connection.'**
+  String proxyCommandRestoreNotice(int count);
 }
 
 class _AppLocalizationsDelegate

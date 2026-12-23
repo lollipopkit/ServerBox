@@ -10,6 +10,7 @@ import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/service/scoped_token.dart';
 import 'package:server_box/core/service/watch_sync.dart';
 import 'package:server_box/core/service/widget_sync.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
@@ -217,6 +218,7 @@ class ServersNotifier extends _$ServersNotifier {
     BmcCfg? bmc,
     String? sudoPassword,
     bool updateSudoPassword = false,
+    bool autoRefresh = true,
   }) => _mutate(
     () => _save(
       old,
@@ -231,6 +233,7 @@ class ServersNotifier extends _$ServersNotifier {
       bmc: bmc,
       sudoPassword: sudoPassword,
       updateSudoPassword: updateSudoPassword,
+      autoRefresh: autoRefresh,
     ),
   );
 
@@ -276,6 +279,7 @@ class ServersNotifier extends _$ServersNotifier {
     bool updateBmc = true,
     String? sudoPassword,
     bool updateSudoPassword = false,
+    bool autoRefresh = true,
   }) async {
     final isRouteSave = ownedCredentials != null || ownedNodes != null;
     void validateDraftRoute() {
@@ -349,6 +353,13 @@ class ServersNotifier extends _$ServersNotifier {
               {for (final n in Stores.node.fetchOwnedBy(old.id)) n.id: n},
               {for (final n in ownedNodes ?? const <Node>[]) n.id: n},
             ));
+    final oldOwnedCommandNodeIds =
+        old != null && isRouteSave && getIt.isRegistered<NodeStore>()
+            ? {
+                for (final n in Stores.node.fetchOwnedBy(old.id))
+                  if (n is CommandNode) n.id,
+              }
+            : const <String>{};
     final newOrder = _nextOrderForSave(old, spi);
     try {
       runStoreTransaction(() {
@@ -411,12 +422,23 @@ class ServersNotifier extends _$ServersNotifier {
       Stores.node.invalidate();
       Stores.server.invalidate();
     }
+    if (oldOwnedCommandNodeIds.isNotEmpty) {
+      final keptCommandNodeIds = {
+        for (final n in ownedNodes ?? const <Node>[])
+          if (n is CommandNode) n.id,
+      };
+      final removedCommandNodeIds =
+          oldOwnedCommandNodeIds.difference(keptCommandNodeIds);
+      if (removedCommandNodeIds.isNotEmpty) {
+        unawaited(ProxyCommandTrust.forgetMany(removedCommandNodeIds));
+      }
+    }
     if (updateSudoPassword) {
       SudoPassword.forget(spi.id);
     }
 
     if (old == null) {
-      _applyAddedState(_committed(spi), newOrder);
+      _applyAddedState(_committed(spi), newOrder, autoRefresh: autoRefresh);
     } else if (old != spi || topologyChanged) {
       final committed = _committed(spi);
       await _applyUpdatedState(
@@ -582,18 +604,48 @@ class ServersNotifier extends _$ServersNotifier {
     }
   }
 
-  void _applyAddedState(Spi spi, List<String> newOrder) {
+  static bool _reachesUnapprovedCommandNode(Spi spi) {
+    if (!getIt.isRegistered<NodeStore>()) return false;
+    final seen = <String>{};
+    for (final r in spi.routes) {
+      if (!r.enabled) continue;
+      String? cur = r.nodeId;
+      while (cur != null && seen.add(cur)) {
+        final node = Stores.node.fetchOneRaw(cur);
+        if (node == null) break;
+        if (node is CommandNode &&
+            !ProxyCommandTrust.isApproved(node.id, node.command)) {
+          return true;
+        }
+        cur = node.via;
+      }
+    }
+    return false;
+  }
+
+  void _applyAddedState(
+    Spi spi,
+    List<String> newOrder, {
+    bool autoRefresh = true,
+  }) {
+    final skipRefresh = !autoRefresh || _reachesUnapprovedCommandNode(spi);
     final newServers = Map<String, Spi>.from(state.servers)..[spi.id] = spi;
     final newTags = _calculateTags(newServers);
-    final newManualDisconnected = Set<String>.from(state.manualDisconnectedIds)
-      ..remove(spi.id);
+    final newManualDisconnected = Set<String>.from(state.manualDisconnectedIds);
+    if (skipRefresh) {
+      newManualDisconnected.add(spi.id);
+    } else {
+      newManualDisconnected.remove(spi.id);
+    }
     state = state.copyWith(
       servers: newServers,
       serverOrder: newOrder,
       tags: newTags,
       manualDisconnectedIds: newManualDisconnected,
     );
-    unawaited(ref.read(serverLifecycleProvider).requestRefresh(spi: spi));
+    if (!skipRefresh) {
+      unawaited(ref.read(serverLifecycleProvider).requestRefresh(spi: spi));
+    }
   }
 
   /// Set of effective SSH endpoint identities across enabled SSH routes for
@@ -747,6 +799,21 @@ class ServersNotifier extends _$ServersNotifier {
       if (refreshed != null) newServers[sid] = refreshed;
     }
 
+    final shouldCheckUnapproved =
+        topologyChanged ||
+        old.id != newSpi.id ||
+        old.dialMode != newSpi.dialMode ||
+        !listEquals(old.routes, newSpi.routes);
+    if (shouldCheckUnapproved && _reachesUnapprovedCommandNode(newSpi)) {
+      newManualDisconnected.add(newSpi.id);
+    }
+    for (final sid in indirectIds) {
+      final dep = newServers[sid];
+      if (dep != null && _reachesUnapprovedCommandNode(dep)) {
+        newManualDisconnected.add(sid);
+      }
+    }
+
     final newTags = _calculateTags(newServers);
     state = state.copyWith(
       servers: newServers,
@@ -815,7 +882,8 @@ class ServersNotifier extends _$ServersNotifier {
         Loggers.app.warning('Clear plugin metrics for server ${old.id}', e, s);
       }
       TryLimiter.reset(newSpi.id);
-      if (!newManualDisconnected.contains(newSpi.id)) {
+      if (!newManualDisconnected.contains(newSpi.id) &&
+          !_reachesUnapprovedCommandNode(newSpi)) {
         unawaited(
           ref.read(serverLifecycleProvider).requestRefresh(spi: newSpi),
         );
@@ -823,7 +891,9 @@ class ServersNotifier extends _$ServersNotifier {
     }
     for (final sid in indirectIds) {
       final dep = newServers[sid];
-      if (dep != null && !newManualDisconnected.contains(sid)) {
+      if (dep != null &&
+          !newManualDisconnected.contains(sid) &&
+          !_reachesUnapprovedCommandNode(dep)) {
         TryLimiter.reset(sid);
         unawaited(ref.read(serverLifecycleProvider).requestRefresh(spi: dep));
       }
@@ -969,6 +1039,12 @@ class ServersNotifier extends _$ServersNotifier {
     final finishWidgetDeletion = WidgetSync.instance.beginServerDeletion(deleting);
     var watchRevoked = false;
     final newOrder = List<String>.from(state.serverOrder)..remove(id);
+    final ownedCommandNodeIds = getIt.isRegistered<NodeStore>()
+        ? [
+            for (final n in Stores.node.fetchOwnedBy(id))
+              if (n is CommandNode) n.id,
+          ]
+        : const <String>[];
     final Set<String> affectedIds;
     try {
       // Commit the SQLite deletion (and impact check) BEFORE any irreversible
@@ -981,6 +1057,9 @@ class ServersNotifier extends _$ServersNotifier {
         confirmedServersLeftWithoutEnabledRoute:
             confirmedServersLeftWithoutEnabledRoute,
       );
+      if (ownedCommandNodeIds.isNotEmpty) {
+        unawaited(ProxyCommandTrust.forgetMany(ownedCommandNodeIds));
+      }
       WatchSync.instance.revokeServer(deleting);
       watchRevoked = true;
       WidgetSync.instance.revokeServer(deleting);
@@ -1061,6 +1140,12 @@ class ServersNotifier extends _$ServersNotifier {
     // The row goes with the server — the foreign key cascades — but the whole
     // map this store keeps in memory does not, so a list drawn afterwards read
     // a mark for a server that no longer exists.
+    for (final sid in affectedIds) {
+      final dep = newServers[sid];
+      if (dep != null && _reachesUnapprovedCommandNode(dep)) {
+        newManualDisconnected.add(sid);
+      }
+    }
     Stores.serverDist.remove(id);
     state = state.copyWith(
       servers: newServers,
@@ -1082,7 +1167,9 @@ class ServersNotifier extends _$ServersNotifier {
 
     for (final sid in affectedIds) {
       final dep = newServers[sid];
-      if (dep != null && !newManualDisconnected.contains(sid)) {
+      if (dep != null &&
+          !newManualDisconnected.contains(sid) &&
+          !_reachesUnapprovedCommandNode(dep)) {
         TryLimiter.reset(sid);
         unawaited(lifecycle.requestRefresh(spi: dep));
       }

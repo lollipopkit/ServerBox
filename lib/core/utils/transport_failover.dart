@@ -2,6 +2,7 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/store/server.dart' show ServerChangedConcurrently;
@@ -20,6 +21,7 @@ final class SshAuthCancelled implements Exception {
 /// keyboard-interactive one, or a key's passphrase (`PrivateKeyUnlock`).
 bool isSshAuthCancelled(Object error) => switch (error) {
   SshAuthCancelled() => true,
+  ProxyCommandRejectedException() => true,
   CloudflareAccessErr(type: CloudflareAccessErrType.loginCancelled) => true,
   SSHErr(:final cause?) => isSshAuthCancelled(cause),
   SSHAuthAbortError(:final reason?) => isSshAuthCancelled(reason),
@@ -41,6 +43,7 @@ bool isTransportFailoverBlocked(Object error) => switch (error) {
   SSHHostkeyError() => true,
   SshInteractionRequired() => true,
   SshAuthCancelled() => true,
+  ProxyCommandRejectedException() => true,
   CloudflareAccessErr(type: CloudflareAccessErrType.loginCancelled) => true,
   SSHAuthAbortError(:final reason) =>
     reason != null && isTransportFailoverBlocked(reason),

@@ -2118,5 +2118,12 @@
   "snippetBatchRetryFailed": "Réessayer les échecs",
   "snippetBatchQueued": "En attente",
   "snippetBatchSkipped": "Ignoré",
-  "snippetBatchSent": "Envoyé"
+  "snippetBatchSent": "Envoyé",
+  "proxyCommandApprovalTitle": "Autoriser ProxyCommand ?",
+  "proxyCommandApprovalDesc": "« {server} » utilise un ProxyCommand local exécuté sur cet appareil avant la connexion. N'autorisez que les commandes de confiance.",
+  "proxyCommandExpanded": "Commande développée",
+  "proxyCommandImportTitle": "Vérifier ProxyCommand",
+  "proxyCommandImportDesc": "Certains hôtes importés définissent un ProxyCommand local. Par sécurité, les entrées ProxyCommand sont omises par défaut et ne s'exécutent pas automatiquement.",
+  "proxyCommandImportInclude": "Inclure ProxyCommand (nécessite une approbation avant la première connexion)",
+  "proxyCommandRestoreNotice": "Cette sauvegarde contient {count} ProxyCommand(s). Ils ne s'exécuteront pas automatiquement et nécessiteront votre approbation avant la première connexion."
 }

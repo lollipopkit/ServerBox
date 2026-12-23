@@ -7639,4 +7639,31 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get snippetBatchSent => 'Verzonden';
+
+  @override
+  String get proxyCommandApprovalTitle => 'ProxyCommand toestaan?';
+
+  @override
+  String proxyCommandApprovalDesc(String server) {
+    return '\"$server\" gebruikt een lokale ProxyCommand die vóór het verbinden op dit apparaat wordt uitgevoerd. Sta alleen opdrachten toe die je vertrouwt.';
+  }
+
+  @override
+  String get proxyCommandExpanded => 'Uitgevouwen opdracht';
+
+  @override
+  String get proxyCommandImportTitle => 'ProxyCommand controleren';
+
+  @override
+  String get proxyCommandImportDesc =>
+      'Sommige geïmporteerde hosts bevatten een lokale ProxyCommand. Voor de veiligheid worden ProxyCommand-items standaard weggelaten en niet automatisch uitgevoerd.';
+
+  @override
+  String get proxyCommandImportInclude =>
+      'ProxyCommand opnemen (vereist goedkeuring vóór de eerste verbinding)';
+
+  @override
+  String proxyCommandRestoreNotice(int count) {
+    return 'Deze back-up bevat $count ProxyCommand(s). Ze worden niet automatisch uitgevoerd en vereisen goedkeuring vóór de eerste verbinding.';
+  }
 }

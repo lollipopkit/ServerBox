@@ -194,6 +194,21 @@ class SettingStore extends SqliteStore with ThemeSettings {
     },
   );
 
+  /// Device-local `ProxyCommand` approvals keyed by `CommandNode.id` to the
+  /// BLAKE3 digest of the trimmed command string. Never synced or backed up.
+  late final approvedProxyCommands = propertyDefault<Map<String, String>>(
+    'approvedProxyCommands',
+    const {},
+    fromObj: (raw) {
+      if (raw is Map) {
+        return raw.map(
+          (key, value) => MapEntry(key.toString(), value.toString()),
+        );
+      }
+      return <String, String>{};
+    },
+  );
+
   /// Certificate authorities trusted to sign host keys, as OpenSSH's
   /// `@cert-authority` lines — see [HostCertAuthority].
   late final sshHostCertAuthorities = listProperty<HostCertAuthority>(
@@ -662,6 +677,9 @@ class SettingStore extends SqliteStore with ThemeSettings {
     'linuxDns',
     // Local interactive shell path on this machine: OS- and host-specific.
     'localShell',
+    // Device-local ProxyCommand execution approvals: never imported via backup
+    // or sync so external configs cannot silently execute local shell code.
+    'approvedProxyCommands',
     // Keyboard convention per OS/device (e.g. Windows vs macOS Cmd+A/C).
     'termCtrlAC',
     // Sized for this device's screen: a phone's and a desktop's differ.

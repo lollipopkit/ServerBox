@@ -7264,4 +7264,30 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get snippetBatchSent => '送信済み';
+
+  @override
+  String get proxyCommandApprovalTitle => 'ProxyCommand を許可しますか？';
+
+  @override
+  String proxyCommandApprovalDesc(String server) {
+    return '「$server」は接続前にこのデバイス上で実行されるローカル ProxyCommand を使用します。信頼できるコマンドのみ許可してください。';
+  }
+
+  @override
+  String get proxyCommandExpanded => '展開後のコマンド';
+
+  @override
+  String get proxyCommandImportTitle => 'ProxyCommand の確認';
+
+  @override
+  String get proxyCommandImportDesc =>
+      'インポートするホストにローカル ProxyCommand が含まれています。セキュリティのため、デフォルトでは ProxyCommand を除外し、自動実行もしません。';
+
+  @override
+  String get proxyCommandImportInclude => 'ProxyCommand を含める（初回接続前に承認が必要）';
+
+  @override
+  String proxyCommandRestoreNotice(int count) {
+    return 'このバックアップには $count 件の ProxyCommand が含まれています。自動実行はされず、初回接続前に承認が必要です。';
+  }
 }

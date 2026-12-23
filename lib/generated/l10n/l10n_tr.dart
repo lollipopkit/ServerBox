@@ -7531,4 +7531,31 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get snippetBatchSent => 'Gönderildi';
+
+  @override
+  String get proxyCommandApprovalTitle => 'ProxyCommand izin verilsin mi?';
+
+  @override
+  String proxyCommandApprovalDesc(String server) {
+    return '\"$server\", bağlanmadan önce bu cihazda çalışan yerel bir ProxyCommand kullanır. Yalnızca güvendiğiniz komutlara izin verin.';
+  }
+
+  @override
+  String get proxyCommandExpanded => 'Genişletilmiş komut';
+
+  @override
+  String get proxyCommandImportTitle => 'ProxyCommand İncele';
+
+  @override
+  String get proxyCommandImportDesc =>
+      'İçe aktarılan bazı sunucular yerel ProxyCommand içeriyor. Güvenlik için ProxyCommand girdileri varsayılan olarak atlanır ve otomatik çalıştırılmaz.';
+
+  @override
+  String get proxyCommandImportInclude =>
+      'ProxyCommand dahil et (ilk bağlantıdan önce onay gerekir)';
+
+  @override
+  String proxyCommandRestoreNotice(int count) {
+    return 'Bu yedek $count adet ProxyCommand içeriyor. Otomatik çalıştırılmazlar ve ilk bağlantıdan önce onayınızı gerektirirler.';
+  }
 }

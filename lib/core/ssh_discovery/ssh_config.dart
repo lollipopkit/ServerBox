@@ -91,7 +91,7 @@ final class SshConfigDiscovery implements SshDiscovery {
           detail: [
             if (s.jumpServerIds.isNotEmpty)
               'ProxyJump ${s.jumpServerIds.map((id) => byId[id]?.name ?? id).join(',')}',
-            if (s.proxyCommand case final cmd?) 'ProxyCommand $cmd',
+            if (s.anyProxyCommand case final cmd?) 'ProxyCommand $cmd',
           ].join(' · ').selfNotEmptyOrNull,
           via: via(s, {s.id}),
           userKnown: true,

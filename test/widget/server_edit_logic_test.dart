@@ -464,6 +464,7 @@ final class _PersistingServersNotifier extends ServersNotifier {
     BmcCfg? bmc,
     String? sudoPassword,
     bool updateSudoPassword = false,
+    bool autoRefresh = true,
   }) {
     final Spi projected;
     if (ownedCredentials != null || ownedNodes != null) {

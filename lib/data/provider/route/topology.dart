@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
@@ -302,6 +303,7 @@ class RouteNodesNotifier extends Notifier<List<Node>> {
   /// if any downstream node or server still references it.
   void delete(String id) {
     Stores.node.deleteById(id);
+    unawaited(ProxyCommandTrust.forget(id));
     state = Stores.node.fetch();
   }
 

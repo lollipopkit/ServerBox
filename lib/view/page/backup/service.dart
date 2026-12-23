@@ -11,7 +11,9 @@ import 'package:server_box/core/utils/app_auth.dart';
 import 'package:server_box/data/model/app/bak/backup.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/model/app/bak/backup_reader.dart';
+import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/view/page/backup/source.dart';
+import 'package:server_box/view/widget/proxy_command_sheet.dart';
 
 /// Coordinates backup and restore operations with their UI feedback.
 class BackupService {
@@ -166,6 +168,7 @@ class BackupService {
     (Object, String) backup,
   ) async {
     if (!context.mounted) return;
+    final proxyCommands = extractProxyCommands(backup.$1);
     // Its own handle: the page may be gone when the restore ends, and only
     // this is to close — not what was raised over it meanwhile, nor the sheet
     // it may be a page of.
@@ -173,11 +176,37 @@ class BackupService {
     await context.showSheet(
       title: libL10n.restore,
       onShown: (c) => close = c,
-      child: Text(
-        libL10n.askContinue(
-          '${libL10n.restore} ${libL10n.backup}(${backup.$2})',
-        ),
-      ),
+      child: proxyCommands.isEmpty
+          ? Text(
+              libL10n.askContinue(
+                '${libL10n.restore} ${libL10n.backup}(${backup.$2})',
+              ),
+            )
+          : ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 360),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      libL10n.askContinue(
+                        '${libL10n.restore} ${libL10n.backup}(${backup.$2})',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      l10n.proxyCommandRestoreNotice(proxyCommands.length),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    ProxyCommandListView(entries: proxyCommands),
+                  ],
+                ),
+              ),
+            ),
       actions: [
         Btn.cancel(),
         Btn.ok(
@@ -215,6 +244,57 @@ class BackupService {
         ),
       ],
     );
+  }
+
+  /// Extracts any `ProxyCommand` / `CommandNode` entries present in [payload]
+  /// so the restore confirmation sheet surfaces them verbatim.
+  @visibleForTesting
+  static List<ProxyCommandReviewEntry> extractProxyCommands(Object payload) {
+    final entries = <ProxyCommandReviewEntry>[];
+    switch (payload) {
+      case final BackupV2 v2:
+        for (final entry in v2.nodes.entries) {
+          if (BackupV2.isInternalStoreKey(entry.key)) continue;
+          final raw = entry.value;
+          if (raw is! Map) continue;
+          if (raw['kind'] != NodeKind.command.name) continue;
+          final cmd = (raw['command'] as String?)?.trim();
+          if (cmd == null || cmd.isEmpty) continue;
+          final ownerId = raw['ownerServerId'] as String?;
+          final ownerRaw = ownerId == null ? null : v2.spis[ownerId];
+          final ownerName = ownerRaw is Map ? ownerRaw['name'] as String? : null;
+          final label = (raw['name'] as String?)?.trim().selfNotEmptyOrNull ??
+              ownerName?.trim().selfNotEmptyOrNull ??
+              'ProxyCommand';
+          entries.add((name: label, command: cmd));
+        }
+        // Always scan legacy `spis` records whose `routes` are absent/empty,
+        // matching `ServerStore.mergeLegacy`'s lift path even in mixed backups
+        // that also contain a `nodes` section.
+        for (final entry in v2.spis.entries) {
+          if (BackupV2.isInternalStoreKey(entry.key)) continue;
+          final raw = entry.value;
+          if (raw is! Map) continue;
+          final routes = raw['routes'];
+          if (routes is List && routes.isNotEmpty) continue;
+          final ssh = raw['ssh'];
+          final cmd = ((ssh is Map ? ssh['proxyCommand'] : null) ??
+                  raw['proxyCommand'])
+              ?.toString()
+              .trim();
+          if (cmd == null || cmd.isEmpty) continue;
+          final name = (raw['name'] as String?)?.trim().selfNotEmptyOrNull ??
+              entry.key;
+          entries.add((name: name, command: cmd));
+        }
+      case final BackupV1 v1:
+        for (final s in v1.spis) {
+          final cmd = s.ssh?.proxyCommand?.trim();
+          if (cmd == null || cmd.isEmpty) continue;
+          entries.add((name: s.base.name, command: cmd));
+        }
+    }
+    return entries;
   }
 
   /// Decrypted in rage's isolate, decoded in a worker: neither on this one.

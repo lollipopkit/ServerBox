@@ -7685,4 +7685,31 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get snippetBatchSent => 'Envoyé';
+
+  @override
+  String get proxyCommandApprovalTitle => 'Autoriser ProxyCommand ?';
+
+  @override
+  String proxyCommandApprovalDesc(String server) {
+    return '« $server » utilise un ProxyCommand local exécuté sur cet appareil avant la connexion. N\'autorisez que les commandes de confiance.';
+  }
+
+  @override
+  String get proxyCommandExpanded => 'Commande développée';
+
+  @override
+  String get proxyCommandImportTitle => 'Vérifier ProxyCommand';
+
+  @override
+  String get proxyCommandImportDesc =>
+      'Certains hôtes importés définissent un ProxyCommand local. Par sécurité, les entrées ProxyCommand sont omises par défaut et ne s\'exécutent pas automatiquement.';
+
+  @override
+  String get proxyCommandImportInclude =>
+      'Inclure ProxyCommand (nécessite une approbation avant la première connexion)';
+
+  @override
+  String proxyCommandRestoreNotice(int count) {
+    return 'Cette sauvegarde contient $count ProxyCommand(s). Ils ne s\'exécuteront pas automatiquement et nécessiteront votre approbation avant la première connexion.';
+  }
 }

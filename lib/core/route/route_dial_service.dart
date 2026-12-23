@@ -22,6 +22,7 @@ import 'package:server_box/core/ssh/client.dart' show GenSSHClientStatus;
 import 'package:server_box/core/ssh/dial_hooks.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/data/file/prompt_queue.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
@@ -373,6 +374,7 @@ abstract final class RouteDialService {
     Future<bool> Function(HostKeyPromptInfo info)? onHostKeyPrompt,
     NonInteractiveSsh? unattended,
     bool? allowBrowserAuth,
+    bool? allowProxyCommandPrompt,
     PromptQueue? promptQueue,
     HopPool<SSHClient>? sshHopPool,
     HopPool<MonitorHttpClient>? monitorHopPool,
@@ -428,6 +430,7 @@ abstract final class RouteDialService {
         onHostKeyPrompt: onHostKeyPrompt,
         unattended: unattended,
         allowBrowserAuth: allowBrowserAuth,
+        allowProxyCommandPrompt: allowProxyCommandPrompt,
         promptQueue: promptQueue,
         sshHopPool: sshHopPool ?? isolatedPool ?? sharedSshHopPool,
         monitorHopPool: monitorHopPool,
@@ -676,6 +679,7 @@ abstract final class RouteDialService {
     NodeDialerRegistry? dialers,
     RouteDialer dialer = defaultDialer,
     NonInteractiveSsh? unattended,
+    bool? allowProxyCommandPrompt,
   }) async {
     final effectiveTimeout = resolveTimeout(timeout);
     final Set<String>? effectiveAllowed = onlyNodeId != null
@@ -800,6 +804,7 @@ abstract final class RouteDialService {
               effectiveSpi,
               privateKeysById: allKeys,
               knownHostFingerprints: hostKeys,
+              approvedProxyCommands: ProxyCommandTrust.loadAll(),
               serverNamesById: serverNames,
               cloudflareTokenOf: _lookupCloudflareToken,
             );
@@ -811,6 +816,9 @@ abstract final class RouteDialService {
           privateKeysByKeyId: preloadedKeyMap,
           storedPrivateKeysByKeyId: capturedStoredKeyMap,
           knownHostFingerprints: hostKeys,
+          approvedProxyCommands: Map<String, String>.of(
+            dialSnapshot.approvedProxyCommands,
+          ),
           hostCertAuthorities: loadHostCertAuthorities(),
           serverNamesById: serverNames,
           hookServersById: hookServers,
@@ -818,6 +826,7 @@ abstract final class RouteDialService {
           timeout: effectiveTimeout,
           unattended: unattended,
           allowBrowserAuth: false,
+          allowProxyCommandPrompt: allowProxyCommandPrompt,
           cloudflareTokens: dialSnapshot.cloudflareTokens,
           sshHopPool: sshHopPool,
           monitorHopPool: monitorHopPool,
@@ -1061,6 +1070,7 @@ abstract final class RouteDialService {
       effectiveSpi,
       privateKeysById: allKeys,
       knownHostFingerprints: hostKeys,
+      approvedProxyCommands: ProxyCommandTrust.loadAll(),
       serverNamesById: serverNames,
       cloudflareTokenOf: _lookupCloudflareToken,
     );
@@ -1074,6 +1084,9 @@ abstract final class RouteDialService {
           credentialsById: planner.credentialsById,
           tailscaleAccountsById: planner.tailscaleAccountsById,
           knownHostFingerprints: hostKeys,
+          approvedProxyCommands: Map<String, String>.of(
+            dialSnapshot.approvedProxyCommands,
+          ),
           hostCertAuthorities: loadHostCertAuthorities(),
           serverNamesById: serverNames,
           hookServersById: hookServers,
@@ -1270,6 +1283,9 @@ abstract final class RouteDialService {
       credentialsById: credentialsById,
       tailscaleAccountsById: accounts,
       knownHostFingerprints: loadKnownHostFingerprints(),
+      approvedProxyCommands: Map<String, String>.of(
+        ProxyCommandTrust.loadAll(),
+      ),
       hostCertAuthorities: loadHostCertAuthorities(),
       serverNamesById: serverNames,
       hookServersById: hookServers,
@@ -1342,6 +1358,7 @@ abstract final class RouteDialService {
     Future<bool> Function(HostKeyPromptInfo info)? onHostKeyPrompt,
     NonInteractiveSsh? unattended,
     bool? allowBrowserAuth,
+    bool? allowProxyCommandPrompt,
     PromptQueue? promptQueue,
     HopPool<SSHClient>? sshHopPool,
     HopPool<MonitorHttpClient>? monitorHopPool,
@@ -1371,6 +1388,9 @@ abstract final class RouteDialService {
       tailscaleAccountsById: planner.tailscaleAccountsById,
       privateKeysByKeyId: privateKeysByKeyId,
       knownHostFingerprints: hostKeys,
+      approvedProxyCommands: Map<String, String>.of(
+        ProxyCommandTrust.loadAll(),
+      ),
       hostCertAuthorities: certAuthorities,
       serverNamesById: serverNames,
       hookServersById: hookServers,
@@ -1382,6 +1402,7 @@ abstract final class RouteDialService {
       onHostKeyPrompt: onHostKeyPrompt,
       unattended: unattended,
       allowBrowserAuth: allowBrowserAuth,
+      allowProxyCommandPrompt: allowProxyCommandPrompt,
       promptQueue: promptQueue,
       sshHopPool: sshHopPool,
       monitorHopPool: monitorHopPool,
@@ -1410,6 +1431,7 @@ abstract final class RouteDialService {
     Future<bool> Function(HostKeyPromptInfo info)? onHostKeyPrompt,
     NonInteractiveSsh? unattended,
     bool? allowBrowserAuth,
+    bool? allowProxyCommandPrompt,
     PromptQueue? promptQueue,
     HopPool<SSHClient>? sshHopPool,
     HopPool<MonitorHttpClient>? monitorHopPool,
@@ -1433,6 +1455,7 @@ abstract final class RouteDialService {
       onHostKeyPrompt: onHostKeyPrompt,
       unattended: unattended,
       allowBrowserAuth: allowBrowserAuth,
+      allowProxyCommandPrompt: allowProxyCommandPrompt,
       promptQueue: promptQueue,
       sshHopPool: sshHopPool,
       monitorHopPool: monitorHopPool,
@@ -1541,28 +1564,54 @@ abstract final class RouteDialService {
       privateKeysById: allKeys,
       knownHostFingerprints:
           knownHostFingerprints ?? loadKnownHostFingerprints(),
+      approvedProxyCommands: ProxyCommandTrust.loadAll(),
       serverNamesById: serverNames,
       cloudflareTokenOf: _lookupCloudflareToken,
     );
   }
 
-  /// [graph] with the Cloudflare Access tokens the store holds now: a queued
-  /// transfer dials long after it was captured, and a sign-in since (or an
-  /// expiry) changes what it should send.
+  /// [graph] with current device-local Cloudflare Access tokens and
+  /// `ProxyCommand` approvals: a queued transfer dials long after it was
+  /// captured, and a sign-in, expiry, or revoked approval since then changes
+  /// what it is allowed to use.
   static RouteGraph withCurrentCloudflareTokens(RouteGraph graph) {
-    // Nothing to read them from (a worker, a test): keep what was captured.
-    if (!getIt.isRegistered<CloudflareTokenStore>()) return graph;
-    final tokens = <String, String>{};
-    for (final node in graph.nodes.values) {
-      if (node is! SshNode) continue;
-      final via = node.via == null ? null : graph.nodes[node.via!];
-      if (via is! CloudflareNode || via.credentialId != null) continue;
-      final target = via.effectiveHostname(node.host);
-      final norm = CloudflareNode.normalizeHostname(target);
-      if (norm.isEmpty || tokens.containsKey(norm)) continue;
-      if (_lookupCloudflareToken(target) case final token?) tokens[norm] = token;
+    Map<String, String>? refreshedTokens;
+    if (getIt.isRegistered<CloudflareTokenStore>()) {
+      final tokens = <String, String>{};
+      for (final node in graph.nodes.values) {
+        if (node is! SshNode) continue;
+        final via = node.via == null ? null : graph.nodes[node.via!];
+        if (via is! CloudflareNode || via.credentialId != null) continue;
+        final target = via.effectiveHostname(node.host);
+        final norm = CloudflareNode.normalizeHostname(target);
+        if (norm.isEmpty || tokens.containsKey(norm)) continue;
+        if (_lookupCloudflareToken(target) case final token?) {
+          tokens[norm] = token;
+        }
+      }
+      refreshedTokens = Map.unmodifiable(tokens);
     }
-    return graph.copyWith(cloudflareTokens: Map.unmodifiable(tokens));
+
+    // Rebuild approvedProxyCommands from scratch against live SettingStore so
+    // any approval revoked after the transfer was queued is purged immediately.
+    Map<String, String>? refreshedCmdApprovals;
+    if (getIt.isRegistered<SettingStore>()) {
+      final liveCmdApprovals = ProxyCommandTrust.loadAll();
+      final cmdApprovals = <String, String>{};
+      for (final node in graph.nodes.values) {
+        if (node is CommandNode) {
+          final d = liveCmdApprovals[node.id];
+          if (d != null) cmdApprovals[node.id] = d;
+        }
+      }
+      refreshedCmdApprovals = Map.unmodifiable(cmdApprovals);
+    }
+
+    if (refreshedTokens == null && refreshedCmdApprovals == null) return graph;
+    return graph.copyWith(
+      cloudflareTokens: refreshedTokens,
+      approvedProxyCommands: refreshedCmdApprovals,
+    );
   }
 
   static String? _lookupCloudflareToken(String host) {
@@ -1646,6 +1695,9 @@ abstract final class RouteDialService {
       privateKeysByKeyId: keyMap,
       knownHostFingerprints: Map<String, String>.of(
         graph.knownHostFingerprints,
+      ),
+      approvedProxyCommands: Map<String, String>.of(
+        graph.approvedProxyCommands,
       ),
       hostCertAuthorities: hostCertAuthorities,
       serverNamesById: {...graph.serverNames, graph.serverId: graph.serverName},

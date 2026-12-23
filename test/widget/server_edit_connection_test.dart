@@ -298,6 +298,7 @@ final class _PersistingServersNotifier extends ServersNotifier {
     BmcCfg? bmc,
     String? sudoPassword,
     bool updateSudoPassword = false,
+    bool autoRefresh = true,
   }) async {
     // Round-trip through JSON, because that is what the records go through on
     // their way to storage/sync.

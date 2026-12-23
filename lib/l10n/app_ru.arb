@@ -2118,5 +2118,12 @@
   "snippetBatchRetryFailed": "Повторить неудачные",
   "snippetBatchQueued": "В очереди",
   "snippetBatchSkipped": "Пропущено",
-  "snippetBatchSent": "Отправлено"
+  "snippetBatchSent": "Отправлено",
+  "proxyCommandApprovalTitle": "Разрешить ProxyCommand?",
+  "proxyCommandApprovalDesc": "«{server}» использует локальный ProxyCommand, выполняемый на этом устройстве до подключения. Разрешайте только доверенные команды.",
+  "proxyCommandExpanded": "Раскрытая команда",
+  "proxyCommandImportTitle": "Проверка ProxyCommand",
+  "proxyCommandImportDesc": "Некоторые импортируемые хосты содержат локальный ProxyCommand. В целях безопасности записи ProxyCommand по умолчанию пропускаются и не выполняются автоматически.",
+  "proxyCommandImportInclude": "Включить ProxyCommand (потребуется подтверждение перед первым подключением)",
+  "proxyCommandRestoreNotice": "Эта резервная копия содержит {count} ProxyCommand. Они не будут выполняться автоматически и потребуют подтверждения перед первым подключением."
 }

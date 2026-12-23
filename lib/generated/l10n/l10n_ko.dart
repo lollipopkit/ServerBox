@@ -7266,4 +7266,30 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get snippetBatchSent => '전송됨';
+
+  @override
+  String get proxyCommandApprovalTitle => 'ProxyCommand를 허용할까요?';
+
+  @override
+  String proxyCommandApprovalDesc(String server) {
+    return '\"$server\"는 연결 전에 이 기기에서 실행되는 로컬 ProxyCommand를 사용합니다. 신뢰할 수 있는 명령만 허용하세요.';
+  }
+
+  @override
+  String get proxyCommandExpanded => '확장된 명령';
+
+  @override
+  String get proxyCommandImportTitle => 'ProxyCommand 검토';
+
+  @override
+  String get proxyCommandImportDesc =>
+      '가져온 일부 호스트에 로컬 ProxyCommand가 정의되어 있습니다. 보안을 위해 기본적으로 ProxyCommand는 제외되며 자동으로 실행되지 않습니다.';
+
+  @override
+  String get proxyCommandImportInclude => 'ProxyCommand 포함(첫 연결 전 승인 필요)';
+
+  @override
+  String proxyCommandRestoreNotice(int count) {
+    return '이 백업에는 $count개의 ProxyCommand가 포함되어 있습니다. 자동으로 실행되지 않으며 첫 연결 전에 승인이 필요합니다.';
+  }
 }

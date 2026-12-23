@@ -7,6 +7,7 @@ import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/ssh/algorithms.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -92,9 +93,14 @@ Future<HostKeyId?> probeHostKey(
     // A bastion on the way is trusted as it is for a dial, and never asked
     // about: a probe has nobody to ask.
     knownHostFingerprints: loadKnownHostFingerprints(),
+    approvedProxyCommands: Map<String, String>.of(
+      ProxyCommandTrust.loadAll(),
+    ),
     hostCertAuthorities: loadHostCertAuthorities(),
     onHostKeyPrompt: (_) async => false,
     allowBrowserAuth: false,
+    allowProxyCommandPrompt: false,
+    onProxyCommandPrompt: (_) async => false,
     timeout: effectiveTimeout,
   );
   final cancel = DialCancel();

@@ -200,7 +200,8 @@ final class DiscoveredSshHost {
         return existingHop == null && existingTsId == tsId;
       }
       // TODO: drop the legacy command with CloudflareNode.legacyProxyCommand.
-      if (draft.isCloudflare || _isLegacyCloudflared(draft.proxyCommand)) {
+      final draftCmd = draft.anyProxyCommand;
+      if (draft.isCloudflare || _isLegacyCloudflared(draftCmd)) {
         if (existingTsId != null) return false;
         return switch (existingHop) {
           final CloudflareNode cf =>
@@ -212,7 +213,7 @@ final class DiscoveredSshHost {
           _ => false,
         };
       }
-      if (draft.proxyCommand case final command?) {
+      if (draftCmd case final command?) {
         return existingTsId == null &&
             existingHop is CommandNode &&
             existingHop.command == command;
@@ -298,10 +299,11 @@ final class DiscoveredSshHost {
       return jsonEncode(['tailscale', tsId]);
     }
     // TODO: drop the legacy command with CloudflareNode.legacyProxyCommand.
-    if (d.isCloudflare || _isLegacyCloudflared(d.proxyCommand)) {
+    final draftCmd = d.anyProxyCommand;
+    if (d.isCloudflare || _isLegacyCloudflared(draftCmd)) {
       return '["cloudflare"]';
     }
-    if (d.proxyCommand case final command?) {
+    if (draftCmd case final command?) {
       return jsonEncode(['command', command]);
     }
     return '["direct"]';

@@ -12,12 +12,14 @@ import 'package:server_box/core/local/server.dart';
 import 'package:server_box/core/monitor/exec.dart';
 import 'package:server_box/core/plugin/plugin_metrics.dart';
 import 'package:server_box/core/route/dial_trace_exporter.dart';
+import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/auth.dart';
 import 'package:server_box/core/ssh/decoder.dart';
 import 'package:server_box/core/ssh/exec.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/ssh/system_detector.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
@@ -214,6 +216,7 @@ mixin _ServerCore on _$ServerNotifier {
     required Duration timeout,
     SSHKeyboardInteractiveHandler? onKeyboardInteractive,
     bool? allowBrowserAuth,
+    bool? allowProxyCommandPrompt,
   });
   void recordActiveRoute(
     Spi spi,
@@ -403,6 +406,7 @@ class ServerNotifier extends _$ServerNotifier
     SSHKeyboardInteractiveHandler? onKeyboardInteractive,
     NonInteractiveSsh? unattended,
     bool? allowBrowserAuth,
+    bool? allowProxyCommandPrompt,
   }) async {
     if (_customSshClientFactory case final custom?) {
       final client = await custom(
@@ -425,6 +429,7 @@ class ServerNotifier extends _$ServerNotifier
       onKeyboardInteractive: onKeyboardInteractive,
       unattended: unattended,
       allowBrowserAuth: allowBrowserAuth,
+      allowProxyCommandPrompt: allowProxyCommandPrompt,
     );
     return (
       client: conn.client,
@@ -1213,7 +1218,10 @@ class ServerNotifier extends _$ServerNotifier
       operation: operation,
       hasFallback: hasFallback,
     ),
-    ServerTransport.monitorHttp => _refreshStatusMonitorHttp(operation),
+    ServerTransport.monitorHttp => _refreshStatusMonitorHttp(
+      operation,
+      interactive: interactive,
+    ),
     ServerTransport.local => Future.value(const _RefreshStopped()),
   };
 
@@ -1384,7 +1392,11 @@ class ServerNotifier extends _$ServerNotifier
         if (!ref.mounted || !_isRefreshCurrent(gen, spi)) {
           throw const ServerChangedConcurrently();
         }
-        final source = await _ensureMonitorSource(spi);
+        final source = await _ensureMonitorSource(
+          spi,
+          interactive: unattended == null,
+          unattended: unattended,
+        );
         if (!ref.mounted || !_isRefreshCurrent(gen, spi)) {
           throw const ServerChangedConcurrently();
         }

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/route_planner.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
@@ -1060,16 +1061,47 @@ class _RouteBatchApplySheetBodyState
           continue;
         }
         try {
-          await notifier.saveRoutes(
-            plan.target,
-            next,
-            expectedOwnedCredentials: plan.expectedOwnedCredentials,
-            expectedOwnedNodes: plan.expectedOwnedNodes,
-            ownedCredentials: plan.ownedCredentials,
-            ownedNodes: plan.ownedNodes,
-            pendingTailscaleNodes: plan.pendingTailscaleNodes,
-            clearedPendingViaNodeIds: plan.clearedPendingViaNodeIds,
-          );
+          // Only propagate device-local ProxyCommand trust to cloned CommandNodes
+          // whose command was already approved on the source server.
+          final approvedSourceDigests = {
+            for (final n in widget.sourceDraft.ownedNodes.values)
+              if (n is CommandNode &&
+                  (widget.sourceDraft.authoredProxyCommands[n.id] ==
+                          n.command ||
+                      ProxyCommandTrust.isApproved(n.id, n.command)))
+                ProxyCommandTrust.digestOf(n.command),
+          };
+          final clonedToApprove = [
+            for (final n in plan.ownedNodes)
+              if (n is CommandNode &&
+                  approvedSourceDigests.contains(
+                    ProxyCommandTrust.digestOf(n.command),
+                  ) &&
+                  !ProxyCommandTrust.isApproved(n.id, n.command))
+                n,
+          ];
+          if (clonedToApprove.isNotEmpty) {
+            await ProxyCommandTrust.approveNodes(clonedToApprove);
+          }
+          try {
+            await notifier.saveRoutes(
+              plan.target,
+              next,
+              expectedOwnedCredentials: plan.expectedOwnedCredentials,
+              expectedOwnedNodes: plan.expectedOwnedNodes,
+              ownedCredentials: plan.ownedCredentials,
+              ownedNodes: plan.ownedNodes,
+              pendingTailscaleNodes: plan.pendingTailscaleNodes,
+              clearedPendingViaNodeIds: plan.clearedPendingViaNodeIds,
+            );
+          } catch (_) {
+            if (clonedToApprove.isNotEmpty) {
+              await ProxyCommandTrust.forgetMany(
+                clonedToApprove.map((n) => n.id),
+              );
+            }
+            rethrow;
+          }
           applied++;
         } catch (e, s) {
           Loggers.app.warning(

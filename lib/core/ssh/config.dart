@@ -221,7 +221,15 @@ abstract final class SSHConfig {
   }
 
   /// Parses an SSH config file into server definitions.
-  static Future<List<SshHostDraft>> parseConfig([String? configPath]) async {
+  ///
+  /// For security, `ProxyCommand` entries are omitted by
+  /// default ([includeProxyCommand] = false) and kept only as inert
+  /// [SshHostDraft.omittedProxyCommand] review metadata unless the caller
+  /// explicitly opts in.
+  static Future<List<SshHostDraft>> parseConfig([
+    String? configPath,
+    bool includeProxyCommand = false,
+  ]) async {
     final (file, exists) = await configExistsAsync(configPath);
     if (!exists || file == null) {
       Loggers.app.info(
@@ -240,7 +248,7 @@ abstract final class SSHConfig {
       return [];
     }
     final content = await file.readAsString();
-    return _parseSSHConfig(content);
+    return _parseSSHConfig(content, includeProxyCommand: includeProxyCommand);
   }
 
   /// Parse SSH config content
@@ -249,12 +257,19 @@ abstract final class SSHConfig {
   /// Parsed in four steps, each with one input and one output: the `Host`
   /// blocks, the concrete aliases they name, a server per alias, and the
   /// `ProxyJump` chains resolved against those servers.
-  static List<SshHostDraft> _parseSSHConfig(String content) {
+  static List<SshHostDraft> _parseSSHConfig(
+    String content, {
+    bool includeProxyCommand = false,
+  }) {
     final blocks = _blocksOf(content);
     final servers = <SshHostDraft>[];
     final jumpSpecs = <String, List<String>>{};
     for (final alias in _aliasesOf(blocks)) {
-      final found = _serverFor(alias, blocks);
+      final found = _serverFor(
+        alias,
+        blocks,
+        includeProxyCommand: includeProxyCommand,
+      );
       if (found == null) continue;
       servers.add(found.data);
       if (found.jumps.isNotEmpty) jumpSpecs[found.data.id] = found.jumps;
@@ -341,8 +356,9 @@ abstract final class SSHConfig {
   /// null for one without a host name, or one that does not validate.
   static ({SshHostDraft data, List<String> jumps})? _serverFor(
     String alias,
-    List<_SSHConfigBlock> blocks,
-  ) {
+    List<_SSHConfigBlock> blocks, {
+    bool includeProxyCommand = false,
+  }) {
     String? hostname;
     String? user;
     int? port;
@@ -440,7 +456,8 @@ abstract final class SSHConfig {
         final v when v.isEmpty || v.toLowerCase() == 'none' => null,
         final v => v,
       },
-      proxyCommand: resolvedProxy,
+      proxyCommand: includeProxyCommand ? resolvedProxy : null,
+      omittedProxyCommand: includeProxyCommand ? null : resolvedProxy,
     );
     return (data: data, jumps: jumps);
   }

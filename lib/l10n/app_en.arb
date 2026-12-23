@@ -9037,5 +9037,43 @@
   "snippetBatchSent": "Sent",
   "@snippetBatchSent": {
     "description": "Status for an interactive PTY snippet step whose keystrokes were sent without an observable exit code."
+  },
+  "proxyCommandApprovalTitle": "Allow ProxyCommand?",
+  "@proxyCommandApprovalTitle": {
+    "description": "Dialog title asking the user to approve running a local ProxyCommand."
+  },
+  "proxyCommandApprovalDesc": "\"{server}\" uses a local ProxyCommand that runs on this device before connecting. Only allow commands you trust.",
+  "@proxyCommandApprovalDesc": {
+    "description": "Warning shown before executing an unapproved ProxyCommand.",
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "proxyCommandExpanded": "Expanded command",
+  "@proxyCommandExpanded": {
+    "description": "Label above the ProxyCommand after placeholders are expanded."
+  },
+  "proxyCommandImportTitle": "Review ProxyCommand",
+  "@proxyCommandImportTitle": {
+    "description": "Dialog title when imported hosts contain ProxyCommand entries."
+  },
+  "proxyCommandImportDesc": "Some imported hosts define a local ProxyCommand. For security, ProxyCommand entries are omitted by default and will not run automatically.",
+  "@proxyCommandImportDesc": {
+    "description": "Explanation shown when reviewing ProxyCommand entries during import."
+  },
+  "proxyCommandImportInclude": "Include ProxyCommand (requires approval before first connection)",
+  "@proxyCommandImportInclude": {
+    "description": "Opt-in checkbox label to keep imported ProxyCommand entries."
+  },
+  "proxyCommandRestoreNotice": "This backup contains {count} ProxyCommand(s). They will not run automatically and require approval before first connection.",
+  "@proxyCommandRestoreNotice": {
+    "description": "Warning shown in backup restore confirmation when the backup contains ProxyCommand entries.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   }
 }

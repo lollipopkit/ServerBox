@@ -2118,5 +2118,12 @@
   "snippetBatchRetryFailed": "失敗分を再試行",
   "snippetBatchQueued": "待機中",
   "snippetBatchSkipped": "スキップ",
-  "snippetBatchSent": "送信済み"
+  "snippetBatchSent": "送信済み",
+  "proxyCommandApprovalTitle": "ProxyCommand を許可しますか？",
+  "proxyCommandApprovalDesc": "「{server}」は接続前にこのデバイス上で実行されるローカル ProxyCommand を使用します。信頼できるコマンドのみ許可してください。",
+  "proxyCommandExpanded": "展開後のコマンド",
+  "proxyCommandImportTitle": "ProxyCommand の確認",
+  "proxyCommandImportDesc": "インポートするホストにローカル ProxyCommand が含まれています。セキュリティのため、デフォルトでは ProxyCommand を除外し、自動実行もしません。",
+  "proxyCommandImportInclude": "ProxyCommand を含める（初回接続前に承認が必要）",
+  "proxyCommandRestoreNotice": "このバックアップには {count} 件の ProxyCommand が含まれています。自動実行はされず、初回接続前に承認が必要です。"
 }

@@ -160,6 +160,7 @@ mixin _SshStatus on _ScriptStatus {
         spi,
         timeout: _timeout,
         allowBrowserAuth: interactive,
+        allowProxyCommandPrompt: interactive,
         onKeyboardInteractive: (server, request, cancel) {
           keyboardInteractiveRequested = true;
           if (!interactive) return null;
@@ -222,9 +223,12 @@ mixin _SshStatus on _ScriptStatus {
       }
       if (!_isRefreshCurrent(operation, spi)) return const _RefreshStopped();
       final cfLoginRequired = CloudflareAccessErr.loginRequiredIn(e) != null;
+      final proxyCmdNeedsApproval =
+          e is SshInteractionRequired || e is ProxyCommandRejectedException;
       final needsPrompt =
           (keyboardInteractiveRequested && !interactive) ||
-          (cfLoginRequired && !interactive);
+          (cfLoginRequired && !interactive) ||
+          proxyCmdNeedsApproval;
       // The person's answer, not the server's: blocks failover (via the
       // cause) and is not charged to the retry limiter.
       final cancelled = isSshAuthCancelled(e) || userCancelled;

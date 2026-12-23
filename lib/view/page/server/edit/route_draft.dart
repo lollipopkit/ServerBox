@@ -14,6 +14,7 @@ final class RouteDraftState {
     this.ownedCredentials = const {},
     this.pendingTailscaleNodes = const {},
     this.clearedPendingViaNodeIds = const {},
+    this.authoredProxyCommands = const {},
     this.dialMode,
   });
 
@@ -29,6 +30,10 @@ final class RouteDraftState {
   /// Owned node IDs whose `via` link was explicitly edited/cleared by the user,
   /// overriding any stale pending `via` reference in `sync_state`.
   final Set<String> clearedPendingViaNodeIds;
+
+  /// Owned `CommandNode` commands explicitly authored/edited by the user on
+  /// this device during this edit session (`nodeId -> command`).
+  final Map<String, String> authoredProxyCommands;
   final DialMode? dialMode;
 
   RouteDraftState copyWith({
@@ -37,6 +42,7 @@ final class RouteDraftState {
     Map<String, rc.Credential>? ownedCredentials,
     Map<String, TailscaleNode>? pendingTailscaleNodes,
     Set<String>? clearedPendingViaNodeIds,
+    Map<String, String>? authoredProxyCommands,
     DialMode? Function()? dialMode,
   }) => RouteDraftState(
     routes: routes ?? this.routes,
@@ -45,6 +51,7 @@ final class RouteDraftState {
     pendingTailscaleNodes: pendingTailscaleNodes ?? this.pendingTailscaleNodes,
     clearedPendingViaNodeIds:
         clearedPendingViaNodeIds ?? this.clearedPendingViaNodeIds,
+    authoredProxyCommands: authoredProxyCommands ?? this.authoredProxyCommands,
     dialMode: dialMode != null ? dialMode() : this.dialMode,
   );
 

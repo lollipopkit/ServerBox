@@ -66,6 +66,7 @@ import 'package:server_box/view/page/rescue/schema_too_new.dart';
 import 'package:server_box/view/page/rescue/store_key_lost.dart';
 import 'package:server_box/view/tray.dart';
 import 'package:server_box/view/widget/host_key_sheet.dart';
+import 'package:server_box/view/widget/proxy_command_sheet.dart';
 
 Future<void> main(List<String> args) async {
   await _runInZone(() async {
@@ -191,8 +192,10 @@ Future<void> initApp(
   // As early as there is a binding: until the first report arrives, a bar is
   // laid out as if nothing covered it.
   MethodChans.watchWindowControls();
-  // Before anything connects: a host key question with no dialog is refused.
+  // Before anything connects: a host key or ProxyCommand question with no
+  // dialog is refused.
   installHostKeySheet();
+  installProxyCommandSheet();
   // Before anything restores or syncs, let providers reload what it rewrote.
   installStoreReload();
   installAppRoutes();

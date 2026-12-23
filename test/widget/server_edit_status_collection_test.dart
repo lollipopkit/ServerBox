@@ -292,6 +292,7 @@ final class _PersistingServersNotifier extends ServersNotifier {
     BmcCfg? bmc,
     String? sudoPassword,
     bool updateSudoPassword = false,
+    bool autoRefresh = true,
   }) async {
     _onUpdate((
       spi: spi,

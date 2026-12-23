@@ -43,11 +43,41 @@ extension _Discovery on _ServerEditPageState {
   Future<void> _onTapDiscover() async {
     final found = await pickDiscoveredHost(context);
     if (!mounted || found == null) return;
-    final ssh = found.server;
+    final cmdEntries = <ProxyCommandReviewEntry>[
+      if (found.server.anyProxyCommand case final cmd?)
+        (name: found.server.name, command: cmd),
+      for (final hop in found.via)
+        if (hop.anyProxyCommand case final cmd?) (name: hop.name, command: cmd),
+    ];
+    var includeProxyCommands = false;
+    if (cmdEntries.isNotEmpty) {
+      final choice = await showProxyCommandImportReviewSheet(
+        context,
+        cmdEntries,
+      );
+      if (choice == null || !mounted) return;
+      includeProxyCommands = choice;
+    }
+    SshHostDraft applyCmdPolicy(SshHostDraft d) {
+      if (d.anyProxyCommand == null) return d;
+      return includeProxyCommands
+          ? d.withProxyCommand(d.anyProxyCommand)
+          : d.withoutProxyCommand();
+    }
+
+    final resolvedFound = DiscoveredSshHost(
+      key: found.key,
+      server: applyCmdPolicy(found.server),
+      detail: found.detail,
+      online: found.online,
+      via: [for (final hop in found.via) applyCmdPolicy(hop)],
+      userKnown: found.userKnown,
+    );
+    final ssh = resolvedFound.server;
     final cred = ssh.credential;
     final controlPath = ssh.node.controlPath?.trim().selfNotEmptyOrNull;
 
-    final hasJump = found.via.isNotEmpty;
+    final hasJump = resolvedFound.via.isNotEmpty;
     final proxyCommand = ssh.proxyCommand;
     final tailscaleAccountId = ssh.tailscaleAccountId;
 
@@ -123,7 +153,7 @@ extension _Discovery on _ServerEditPageState {
     if (hasJump) {
       final notifier = ref.read(serversProvider.notifier);
       final plan = planDiscoveredServers([
-        found,
+        resolvedFound,
       ], ref.read(serversProvider).servers.values.toList());
       final resolvedJumpPairs = [
         for (final origId in ssh.jumpServerIds)
@@ -135,7 +165,7 @@ extension _Discovery on _ServerEditPageState {
       ];
       final plannedAddById = {
         for (final hop in plan.add)
-          if (hop.id != found.server.id) hop.id: hop,
+          if (hop.id != resolvedFound.server.id) hop.id: hop,
       };
       // Verify every referenced jump hop can produce an enabled SSH node
       // before persisting any newly planned jump servers.
@@ -174,7 +204,7 @@ extension _Discovery on _ServerEditPageState {
       }
       try {
         for (final hop in plan.add) {
-          if (hop.id == found.server.id) continue;
+          if (hop.id == resolvedFound.server.id) continue;
           final ({
             Spi spi,
             List<Node> nodes,
@@ -200,6 +230,7 @@ extension _Discovery on _ServerEditPageState {
             pendingTailscaleNodes: {
               for (final n in server.sharedTailscaleNodes) n.id: n,
             },
+            autoRefresh: hop.proxyCommand == null,
           );
         }
       } catch (e, s) {
@@ -1973,6 +2004,23 @@ extension _Actions on _ServerEditPageState {
   }) async {
     final sudoPassword = _pendingSudoPassword;
     final updateSudoPassword = _sudoPasswordDirty;
+    final authoredCommands = _routeDraft.value.authoredProxyCommands;
+    final toApprove = <CommandNode>[
+      for (final n in ownedNodes)
+        if (n is CommandNode &&
+            authoredCommands[n.id] == n.command &&
+            !ProxyCommandTrust.isApproved(n.id, n.command))
+          n,
+    ];
+    final previousApprovals = toApprove.isEmpty
+        ? const <String, String?>{}
+        : () {
+            final current = ProxyCommandTrust.loadAll();
+            return {for (final n in toApprove) n.id: current[n.id]};
+          }();
+    if (toApprove.isNotEmpty) {
+      await ProxyCommandTrust.approveNodes(toApprove);
+    }
     try {
       await ref.read(serversProvider.notifier).save(
         spi,
@@ -1999,17 +2047,21 @@ extension _Actions on _ServerEditPageState {
         _refreshStoredSudoPasswordState();
       }
     } on RouteValidationException catch (e) {
+      await ProxyCommandTrust.restoreDigests(previousApprovals);
       if (mounted && e.errors.isNotEmpty) {
         Toast.error(routeValidationErrorMessage(e.errors.first));
       }
       return false;
     } on DuplicateServerIdException catch (e) {
+      await ProxyCommandTrust.restoreDigests(previousApprovals);
       if (mounted) Toast.show('${l10n.sameIdServerExist}: ${e.id}');
       return false;
     } on DuplicateNameException catch (e) {
+      await ProxyCommandTrust.restoreDigests(previousApprovals);
       if (mounted) Toast.error(l10n.nameAlreadyExistsFmt(e.name));
       return false;
     } catch (e, s) {
+      await ProxyCommandTrust.restoreDigests(previousApprovals);
       if (mounted) context.showErrSheet(e, s);
       return false;
     }

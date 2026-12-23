@@ -7526,4 +7526,31 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get snippetBatchSent => 'Terkirim';
+
+  @override
+  String get proxyCommandApprovalTitle => 'Izinkan ProxyCommand?';
+
+  @override
+  String proxyCommandApprovalDesc(String server) {
+    return '\"$server\" menggunakan ProxyCommand lokal yang berjalan di perangkat ini sebelum terhubung. Hanya izinkan perintah yang Anda percaya.';
+  }
+
+  @override
+  String get proxyCommandExpanded => 'Perintah yang diperluas';
+
+  @override
+  String get proxyCommandImportTitle => 'Tinjau ProxyCommand';
+
+  @override
+  String get proxyCommandImportDesc =>
+      'Beberapa host yang diimpor mendefinisikan ProxyCommand lokal. Demi keamanan, entri ProxyCommand diabaikan secara default dan tidak akan berjalan otomatis.';
+
+  @override
+  String get proxyCommandImportInclude =>
+      'Sertakan ProxyCommand (memerlukan persetujuan sebelum koneksi pertama)';
+
+  @override
+  String proxyCommandRestoreNotice(int count) {
+    return 'Cadangan ini berisi $count ProxyCommand. Perintah tersebut tidak akan berjalan otomatis dan memerlukan persetujuan sebelum koneksi pertama.';
+  }
 }

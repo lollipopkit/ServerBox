@@ -29,7 +29,11 @@ mixin _MonitorStatus on _ScriptStatus {
   /// single-flight pooled [RouteMonitorLease] via
   /// [RouteDialService.acquireMonitor] so `MonitorHttpClient.transportOpener`,
   /// shared logins, and multi-URL/via-hop route failover are always used (#2107).
-  Future<MonitorHttpDataSource> _ensureMonitorSource(Spi spi) async {
+  Future<MonitorHttpDataSource> _ensureMonitorSource(
+    Spi spi, {
+    bool interactive = false,
+    NonInteractiveSsh? unattended,
+  }) async {
     final existing = _monitorSource;
     if (existing != null && existing.matches(spi)) {
       _maybeRecheckMonitorPrimary(spi, existing);
@@ -52,6 +56,8 @@ mixin _MonitorStatus on _ScriptStatus {
         spi,
         preferNodeId: state.activeRouteNodeId,
         timeout: _timeout,
+        unattended: unattended,
+        allowProxyCommandPrompt: unattended == null && interactive,
       );
       var lease = await acquire();
       // Superseded while this waited (a network change): never installed,
@@ -136,7 +142,10 @@ mixin _MonitorStatus on _ScriptStatus {
   ///
   /// Returns [_RefreshFailed] on error so [_refreshStatus] can fall back to the
   /// server's other configured transport before counting a retry failure.
-  Future<_RefreshOutcome> _refreshStatusMonitorHttp(int operation) async {
+  Future<_RefreshOutcome> _refreshStatusMonitorHttp(
+    int operation, {
+    bool interactive = false,
+  }) async {
     final spi = state.spi;
     final sid = spi.id;
 
@@ -145,7 +154,7 @@ mixin _MonitorStatus on _ScriptStatus {
     }
 
     try {
-      final source = await _ensureMonitorSource(spi);
+      final source = await _ensureMonitorSource(spi, interactive: interactive);
       if (!_isRefreshCurrent(operation, spi)) return const _RefreshStopped();
       if (state.conn != ServerConn.finished) {
         updateConnection(ServerConn.loading);
@@ -224,6 +233,21 @@ mixin _MonitorStatus on _ScriptStatus {
       // to looking broken a few seconds later.
       if (!ref.mounted || !_isRefreshCurrent(operation, spi)) {
         return const _RefreshStopped();
+      }
+      final primary = e is RouteDialException ? e.primaryError : e;
+      if (primary is SshInteractionRequired ||
+          primary is ProxyCommandRejectedException) {
+        return _RefreshFailed(
+          err: SSHErr(
+            type: SSHErrType.interactiveAuth,
+            message: primary.toString(),
+            cause: primary,
+          ),
+          cause: primary,
+          stack: s,
+          countAttempt: false,
+          logMessage: 'Get status via monitor for ${spi.name} awaits approval',
+        );
       }
       final err = e is MonitorHttpErr
           ? e

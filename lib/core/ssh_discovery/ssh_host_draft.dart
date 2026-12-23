@@ -21,6 +21,7 @@ final class SshHostDraft {
     required this.node,
     required this.credential,
     this.hop,
+    this.omittedProxyCommand,
     this.alternate,
     this.jumpServerIds = const [],
   });
@@ -40,11 +41,13 @@ final class SshHostDraft {
     String? alias,
     String? tailscaleAccountId,
     String? proxyCommand,
+    String? omittedProxyCommand,
     bool cloudflare = false,
     List<String> jumpServerIds = const [],
   }) {
     final ts = tailscaleAccountId?.trim().selfNotEmptyOrNull;
     final cmd = proxyCommand?.trim().selfNotEmptyOrNull;
+    final omittedCmd = omittedProxyCommand?.trim().selfNotEmptyOrNull;
     assert((ts != null ? 1 : 0) + (cmd != null ? 1 : 0) + (cloudflare ? 1 : 0) <= 1);
     final Node? hop = switch ((ts, cmd, cloudflare)) {
       (final String id, _, _) => TailscaleNode(
@@ -74,6 +77,7 @@ final class SshHostDraft {
         forwardAgent: forwardAgent,
       ),
       hop: hop,
+      omittedProxyCommand: cmd == null ? omittedCmd : null,
       jumpServerIds: List.unmodifiable(jumpServerIds),
     );
   }
@@ -83,6 +87,12 @@ final class SshHostDraft {
   final SshNode node;
   final route.SshCredential credential;
   final Node? hop;
+
+  /// Raw `ProxyCommand` discovered in an external config (such as
+  /// `~/.ssh/config`) that was omitted by default for security. Stored strictly
+  /// as non-executable display/review metadata until the user explicitly opts
+  /// in via [withProxyCommand].
+  final String? omittedProxyCommand;
   final SshNode? alternate;
   final List<String> jumpServerIds;
 
@@ -102,26 +112,58 @@ final class SshHostDraft {
     _ => null,
   };
 
+  /// Either an active [proxyCommand] or an [omittedProxyCommand] discovered in
+  /// an SSH config file.
+  String? get anyProxyCommand => proxyCommand ?? omittedProxyCommand;
+
   bool get isCloudflare => hop is CloudflareNode;
 
   /// Whether something stands between this device and [host] other than a
   /// Tailscale account: a jump, a command, or a Cloudflare Access tunnel.
   bool get indirect =>
-      jumpServerIds.isNotEmpty || hop is CommandNode || hop is CloudflareNode;
+      jumpServerIds.isNotEmpty ||
+      hop is CommandNode ||
+      omittedProxyCommand != null ||
+      hop is CloudflareNode;
 
   SshHostDraft _copy({
     Spi? spi,
     SshNode? node,
     route.SshCredential? credential,
+    Node? Function()? hop,
+    String? Function()? omittedProxyCommand,
     SshNode? Function()? alternate,
     List<String>? jumpServerIds,
   }) => SshHostDraft._(
     spi: spi ?? this.spi,
     node: node ?? this.node,
     credential: credential ?? this.credential,
-    hop: hop,
+    hop: hop != null ? hop() : this.hop,
+    omittedProxyCommand: omittedProxyCommand != null
+        ? omittedProxyCommand()
+        : this.omittedProxyCommand,
     alternate: alternate != null ? alternate() : this.alternate,
     jumpServerIds: jumpServerIds ?? this.jumpServerIds,
+  );
+
+  /// Returns a copy with [command] attached as an active [CommandNode] hop (or
+  /// stripped when null/empty), clearing [omittedProxyCommand].
+  SshHostDraft withProxyCommand(String? command) {
+    final trimmed = command?.trim().selfNotEmptyOrNull;
+    if (trimmed == null) return withoutProxyCommand();
+    final cmdNode = CommandNode(id: '', command: trimmed);
+    return _copy(
+      node: node.copyWith(via: () => cmdNode.id),
+      hop: () => cmdNode,
+      omittedProxyCommand: () => null,
+    );
+  }
+
+  /// Returns a copy with any active or omitted `ProxyCommand` removed.
+  SshHostDraft withoutProxyCommand() => _copy(
+    node: hop is CommandNode ? node.copyWith(via: () => null) : node,
+    hop: () => hop is CommandNode ? null : hop,
+    omittedProxyCommand: () => null,
   );
 
   SshHostDraft withSpi(Spi spi) => _copy(spi: spi);

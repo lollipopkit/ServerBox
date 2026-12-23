@@ -7532,4 +7532,31 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get snippetBatchSent => 'Göndərildi';
+
+  @override
+  String get proxyCommandApprovalTitle => 'ProxyCommand icazə verilsin?';
+
+  @override
+  String proxyCommandApprovalDesc(String server) {
+    return '\"$server\" qoşulmadan əvvəl bu cihazda işləyən yerli ProxyCommand istifadə edir. Yalnız etibar etdiyiniz əmrlərə icazə verin.';
+  }
+
+  @override
+  String get proxyCommandExpanded => 'Genişləndirilmiş əmr';
+
+  @override
+  String get proxyCommandImportTitle => 'ProxyCommand yoxlaması';
+
+  @override
+  String get proxyCommandImportDesc =>
+      'Bəzi idxal edilən hostlarda yerli ProxyCommand var. Təhlükəsizlik üçün ProxyCommand sətirləri standart olaraq daxil edilmir və avtomatik işə salınmır.';
+
+  @override
+  String get proxyCommandImportInclude =>
+      'ProxyCommand daxil et (ilk qoşulmadan əvvəl təsdiq tələb olunur)';
+
+  @override
+  String proxyCommandRestoreNotice(int count) {
+    return 'Bu ehtiyat nüsxədə $count ProxyCommand var. Onlar avtomatik işə salınmayacaq və ilk qoşulmadan əvvəl təsdiqinizi tələb edəcək.';
+  }
 }

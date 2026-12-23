@@ -1672,6 +1672,10 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
     setState(() {
       _draft = _draft.copyWith(
         ownedNodes: {..._draft.ownedNodes, nodeId: cmdNode},
+        authoredProxyCommands: {
+          ..._draft.authoredProxyCommands,
+          nodeId: command,
+        },
       );
       _viaNodeId = nodeId;
     });
