@@ -527,6 +527,13 @@ enum _BatchStepStatus { queued, running, ok, sent, failed, skipped }
 
 enum _BatchFilter { all, running, done, failed }
 
+/// One step's input, its own object so that a snippet still waiting out a
+/// `${sleep}` answers for the step that typed it and no later one.
+final class _StepInput {
+  /// Whether all of it reached the shell.
+  bool typed = false;
+}
+
 final class _HostBatchRun {
   _HostBatchRun({
     required this.spi,
@@ -551,8 +558,8 @@ final class _HostBatchRun {
   final Stopwatch stopwatch = Stopwatch();
   VoidCallback? cancelActiveStep;
 
-  /// Whether the running step's whole input reached the shell.
-  bool stepTyped = false;
+  /// The running step's input.
+  var stepInput = _StepInput();
 
   void cancelStep() {
     final cancel = cancelActiveStep;
@@ -938,7 +945,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
         final snippet = widget.args.snippets[i];
         run.stepIndex = i;
         run.stepStates[i] = _BatchStepStatus.running;
-        run.stepTyped = false;
+        run.stepInput = _StepInput();
         run.lastLine = snippet.name;
         refresh();
 
@@ -1269,6 +1276,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     required bool Function() isActive,
   }) async {
     final cancelled = Completer<void>();
+    final input = run.stepInput;
 
     void onOutput(String chunk) {
       if (!isActive()) return;
@@ -1284,7 +1292,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
       return await observeOsc133PtyStep(
         shellStatus: session.status.shell,
         sendInput: () async {
-          run.stepTyped = await snippet.runInTerm(
+          input.typed = await snippet.runInTerm(
             session.terminal,
             run.spi,
             autoEnter: true,
@@ -1416,7 +1424,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
         for (var k = 0; k < run.stepStates.length; k++) {
           run.stepStates[k] = switch (run.stepStates[k]) {
             _BatchStepStatus.running =>
-              run.stepTyped ? _BatchStepStatus.sent : _BatchStepStatus.failed,
+              run.stepInput.typed ? _BatchStepStatus.sent : _BatchStepStatus.failed,
             _BatchStepStatus.queued => _BatchStepStatus.skipped,
             final settled => settled,
           };

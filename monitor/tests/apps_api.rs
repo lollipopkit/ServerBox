@@ -723,19 +723,8 @@ async fn the_shipped_apps_are_installed_on_their_own_and_stay_removed_once_remov
 
 #[ntex::test]
 async fn native_ui_wasm_app_installs_without_web_ui_and_serves_validated_tree() {
-    let srv = server().await;
-
-    // A pure-Wasm package without `ui/index.html` and without `sbm:app/ui` is rejected.
-    let mut bad_m = manifest(PROBE_REQUIRED_PERMS);
-    bad_m["kind"] = json!("wasm");
-    bad_m["api"] = json!(2);
-    let no_ui_pkg = package(&[
-        ("manifest.json", bad_m.to_string().into_bytes()),
-        ("backend.wasm", probe()),
-    ]);
-    let rejected = install(&srv, no_ui_pkg).await;
-    assert_eq!((rejected.status, rejected.json["error"].as_str()), (400, Some("invalidBackend")), "{}", rejected.json);
-
+    // Before the first request: a build blocks this thread past the server's
+    // keep-alive, and the client would reuse the connection it closed.
     let wasm = std::env::var("SBM_TEST_NATIVE_DEMO_WASM")
         .ok()
         .and_then(|p| std::fs::read(p).ok())
@@ -757,6 +746,19 @@ async fn native_ui_wasm_app_installs_without_web_ui_and_serves_validated_tree() 
             })
             .clone()
         });
+
+    let srv = server().await;
+
+    // A pure-Wasm package without `ui/index.html` and without `sbm:app/ui` is rejected.
+    let mut bad_m = manifest(PROBE_REQUIRED_PERMS);
+    bad_m["kind"] = json!("wasm");
+    bad_m["api"] = json!(2);
+    let no_ui_pkg = package(&[
+        ("manifest.json", bad_m.to_string().into_bytes()),
+        ("backend.wasm", probe()),
+    ]);
+    let rejected = install(&srv, no_ui_pkg).await;
+    assert_eq!((rejected.status, rejected.json["error"].as_str()), (400, Some("invalidBackend")), "{}", rejected.json);
 
     let manifest_bytes = include_bytes!("../examples/plugin-native-demo/manifest.json").to_vec();
     let native_pkg = package(&[("manifest.json", manifest_bytes), ("backend.wasm", wasm)]);
