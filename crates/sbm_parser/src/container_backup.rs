@@ -94,7 +94,9 @@ impl Mount {
             Mount::Bind { source, .. } => {
                 let trimmed = source.trim_end_matches('/');
                 let norm = if trimmed.is_empty() { "/" } else { trimmed };
-                SYSTEM_DIRS.contains(&norm)
+                // Unresolved, so where it leads cannot be told from its text.
+                norm.split('/').any(|part| part == "..")
+                    || SYSTEM_DIRS.contains(&norm)
                     || (SYSTEM_PREFIXES.iter().any(|prefix| norm == *prefix || is_below(norm, prefix))
                         && !USER_PREFIXES.iter().any(|prefix| is_below(norm, prefix)))
             }
@@ -269,6 +271,8 @@ mod tests {
             "/usr/local",
             "/usr/local/",
             "/run/media",
+            "/usr/local/../share",
+            "/srv/../etc",
             "/home",
         ] {
             assert!(Mount::Bind { source: source.into(), destination: "/x".into() }.is_system(), "{source}");

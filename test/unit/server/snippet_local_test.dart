@@ -90,6 +90,19 @@ void _stopsWhenReplaced() {
     });
   });
 
+  test('nothing at all when the shell went before it began', () async {
+    final typed = StringBuffer();
+    final terminal = Terminal()..onOutput = typed.write;
+    const snippet = Snippet(id: 's', name: 's', script: 'first');
+    expect(
+      await snippet.runInTerm(terminal, null, autoEnter: true, alive: () => false),
+      isFalse,
+    );
+    expect(typed.toString(), isEmpty);
+    expect(await snippet.runInTerm(terminal, null, alive: () => true), isTrue);
+    expect(typed.toString(), 'first');
+  });
+
   test('and all of it while it is', () {
     fakeAsync((async) {
       final typed = StringBuffer();

@@ -551,6 +551,9 @@ final class _HostBatchRun {
   final Stopwatch stopwatch = Stopwatch();
   VoidCallback? cancelActiveStep;
 
+  /// Whether the running step's whole input reached the shell.
+  bool stepTyped = false;
+
   void cancelStep() {
     final cancel = cancelActiveStep;
     cancelActiveStep = null;
@@ -926,7 +929,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
         _bindForegroundPreservingOutput(session, opened);
         ptyShell = opened;
         await _waitForInitialPrompt(run, session, opened, isActive);
-        return opened;
+        return isActive() ? opened : null;
       }
 
       var anyStepFailed = false;
@@ -935,6 +938,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
         final snippet = widget.args.snippets[i];
         run.stepIndex = i;
         run.stepStates[i] = _BatchStepStatus.running;
+        run.stepTyped = false;
         run.lastLine = snippet.name;
         refresh();
 
@@ -1279,12 +1283,14 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
       final singleCommand = canObserveSinglePtyCommand(snippet, run.spi);
       return await observeOsc133PtyStep(
         shellStatus: session.status.shell,
-        sendInput: () => snippet.runInTerm(
-          session.terminal,
-          run.spi,
-          autoEnter: true,
-          alive: () => isActive() && identical(session.foreground, shell),
-        ),
+        sendInput: () async {
+          run.stepTyped = await snippet.runInTerm(
+            session.terminal,
+            run.spi,
+            autoEnter: true,
+            alive: () => isActive() && identical(session.foreground, shell),
+          );
+        },
         shellDone: shell.done,
         cancelled: cancelled.future,
         isAlive: () =>
@@ -1409,7 +1415,8 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
         run.status = _BatchHostStatus.done;
         for (var k = 0; k < run.stepStates.length; k++) {
           run.stepStates[k] = switch (run.stepStates[k]) {
-            _BatchStepStatus.running => _BatchStepStatus.sent,
+            _BatchStepStatus.running =>
+              run.stepTyped ? _BatchStepStatus.sent : _BatchStepStatus.failed,
             _BatchStepStatus.queued => _BatchStepStatus.skipped,
             final settled => settled,
           };
