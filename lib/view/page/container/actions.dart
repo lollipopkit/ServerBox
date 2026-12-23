@@ -416,30 +416,33 @@ extension on _ContainerPageState {
         );
         break;
       case ContainerMenu.logs:
-        final prepared = await _containerNotifier.prepareInteractiveCommand(
-          _containerNotifier.logsCommand(id),
-        );
-        if (!mounted || prepared == null) return;
-        final args = SshPageArgs(
-          source: ServerSource(widget.args.spi),
-          initCmd: prepared.command,
-          initCmdSudo: prepared.needSudo,
-        );
-        unawaited(SSHPage.route.go(context, args));
+        await _openInteractiveCommand(_containerNotifier.logsCommand(id));
         break;
       case ContainerMenu.terminal:
-        final prepared = await _containerNotifier.prepareInteractiveCommand(
-          _containerNotifier.shellCommand(id),
-        );
-        if (!mounted || prepared == null) return;
-        final args = SshPageArgs(
-          source: ServerSource(widget.args.spi),
-          initCmd: prepared.command,
-          initCmdSudo: prepared.needSudo,
-        );
-        unawaited(SSHPage.route.go(context, args));
+        await _openInteractiveCommand(_containerNotifier.shellCommand(id));
         break;
     }
+  }
+
+  Future<void> _openInteractiveCommand(String cmd) async {
+    final SshPageArgs args;
+    try {
+      final prepared = await _containerNotifier.prepareInteractiveCommand(cmd);
+      if (!mounted || prepared == null) return;
+      args = SshPageArgs(
+        source: ServerSource(widget.args.spi),
+        initCmd: prepared.command,
+        initCmdSudo: prepared.needSudo,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      await context.showSheet(
+        title: libL10n.error,
+        child: Text(_errorMessage(e.toString())),
+      );
+      return;
+    }
+    unawaited(SSHPage.route.go(context, args));
   }
 
   void _initAutoRefresh() {

@@ -458,12 +458,12 @@ class ContainerNotifier extends _$ContainerNotifier {
     int? generation,
     String? password,
   }) async {
-    if (isAuto && _awaitingInteraction) return null;
     if (!isAuto) _awaitingInteraction = false;
     _refreshing = true;
     final refreshGeneration = generation ?? _refreshGeneration;
     var shouldFinish = true;
     try {
+      if (isAuto && _awaitingInteraction) return null;
       final serverNotifier = ref.read(serverProvider(serverId).notifier);
       final spi = ref.read(serverProvider(serverId)).spi;
       bool serverChanged() => ref.read(serverProvider(serverId)).spi != spi;

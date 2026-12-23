@@ -811,6 +811,14 @@ class PveBackend implements VirtBackend {
       await tunnel.close();
       return _open(unattended: unattended);
     }
+    // A concurrent opener already installed a live tunnel for this exact
+    // address: keep it so active calls are not torn down, and close ours.
+    final liveSession = _session;
+    final liveTunnel = _tunnel;
+    if (liveSession != null && liveTunnel != null && !liveTunnel.isClosed) {
+      unawaited(tunnel.close());
+      return liveSession;
+    }
     final stale = _tunnel;
     _tunnel = tunnel;
     unawaited(stale?.close());
