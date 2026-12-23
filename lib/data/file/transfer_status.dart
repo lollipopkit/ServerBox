@@ -419,6 +419,7 @@ class FileTransferStatus {
           active.from.path,
           active.to.path,
           isDir: active.isDir,
+          windowsDest: copyDest.traits.windowsPaths,
         );
         onNotify(plan.totalBytes);
         onNotify(FileTransferStage.loading);

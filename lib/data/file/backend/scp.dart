@@ -150,13 +150,13 @@ class ScpFileBackend implements FileBackend {
   @override
   Future<List<FileEntry>> list(String path) => escalate(
     escalation: _escalation,
-    normal: () async => parseShellFileRecords(
+    normal: () async => parseShellListRecords(
       await _run('list directory', shellListCommand(path)),
     ),
     // The same command, run by somebody else. A directory this user may not
     // list is exactly the case sudo exists for.
     sudoCommand: () => shellListCommand(path),
-    fromOutput: parseShellFileRecords,
+    fromOutput: parseShellListRecords,
   );
 
   @override

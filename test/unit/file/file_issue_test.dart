@@ -56,6 +56,26 @@ void main() {
       ),
       FileIssue.unknown,
     );
+    // An untrusted filename carrying "permission denied" inside a
+    // FileSystemException must never be misclassified as denied or trigger sudo.
+    expect(
+      classifyFileError(
+        const FileSystemException(
+          'Refusing a listing entry that is a path',
+          '../permission denied',
+        ),
+      ),
+      FileIssue.unknown,
+    );
+    expect(
+      isPermissionDenied(
+        const FileSystemException(
+          'Refusing a listing entry that is a path',
+          '../permission denied',
+        ),
+      ),
+      isFalse,
+    );
   });
 
   test('a monitor agent says it with a status', () {

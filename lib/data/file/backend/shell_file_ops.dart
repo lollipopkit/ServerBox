@@ -43,6 +43,11 @@ List<FileEntry> parseShellFileRecords(String output) {
   return [for (final r in records) _entryFromRecord(r)];
 }
 
+/// Every entry [shellListCommand] printed, refusing any entry name that is
+/// not a protocol-valid child filename.
+List<FileEntry> parseShellListRecords(String output) =>
+    requireValidListingEntries(parseShellFileRecords(output));
+
 /// What [ffi.filesSudoStatCommand] printed: null when absent, or its entry.
 FileEntry? parseShellSudoStat(String output) {
   final ffi.ShellFileRecord? record;

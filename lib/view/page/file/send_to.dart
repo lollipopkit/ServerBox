@@ -215,11 +215,13 @@ String fileEndpointRouteDigest(Spi spi) {
   return buf.toString();
 }
 
-/// Null when the chosen server is gone since.
+/// Null when the chosen server is gone since, or [source]'s name is not a
+/// valid single entry name for the chosen destination.
 FileRef? _destinationOf(WidgetRef ref, _Destination chosen, FileRef source) {
+  FileRef? targetDir;
   switch (chosen.place) {
     case _Device():
-      return LocalFileRef(chosen.dir).child(source.name);
+      targetDir = LocalFileRef(chosen.dir);
     case _Server(:final spiId):
       // As the server is now, not as it was when picked: a remembered
       // destination outlives an edit of its host.
@@ -229,7 +231,7 @@ FileRef? _destinationOf(WidgetRef ref, _Destination chosen, FileRef source) {
       // so a concurrent background transport switch cannot resolve the picked
       // path onto a different filesystem (e.g. a chrooted SFTP root).
       if (chosen.transport case final picked?) {
-        final refForPicked = switch (picked) {
+        targetDir = switch (picked) {
           ServerTransport.local =>
             SpiRouteQuery.isLocalServer(spi) ? LocalFileRef(chosen.dir) : null,
           ServerTransport.monitorHttp =>
@@ -245,12 +247,18 @@ FileRef? _destinationOf(WidgetRef ref, _Destination chosen, FileRef source) {
                 ? SshFileRef.forServer(spi, chosen.dir)
                 : null,
         };
-        return refForPicked?.child(source.name);
+      } else {
+        // The same order `ServerFilePage` browses in, so what a file is sent
+        // over is what the browser showed it over.
+        targetDir = serverFileRef(ref, spi, chosen.dir);
       }
-      // The same order `ServerFilePage` browses in, so what a file is sent
-      // over is what the browser showed it over.
-      return serverFileRef(ref, spi, chosen.dir).child(source.name);
   }
+  if (targetDir == null) return null;
+  final windowsDest = targetDir is LocalFileRef && Platform.isWindows;
+  if (!isValidFileEntryNameForTarget(source.name, windows: windowsDest)) {
+    return null;
+  }
+  return targetDir.child(source.name);
 }
 
 /// Pure validation of whether [source] can be copied or moved to [destination]
@@ -359,8 +367,21 @@ Future<void> transferEntriesToDirectory(
   // sheet return.
   final queue = ref.read(fileTransferProvider.notifier);
 
+  final windowsDest = targetBackend.traits.windowsPaths;
+  var skippedInvalid = false;
+  final validEntries = <FileDragEntry>[];
+  for (final entry in entries) {
+    if (!isValidFileEntryNameForTarget(entry.name, windows: windowsDest)) {
+      skippedInvalid = true;
+      continue;
+    }
+    validEntries.add(entry);
+  }
+  if (skippedInvalid) {
+    Toast.error(libL10n.invalid);
+  }
   final planned = [
-    for (final entry in entries)
+    for (final entry in validEntries)
       (
         entry: entry,
         from: sourceRefOf(entry.fullPath),

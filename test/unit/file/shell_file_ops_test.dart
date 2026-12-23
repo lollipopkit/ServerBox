@@ -2,6 +2,8 @@
 // `sbm_ffi::api::files`. The commands and the parser are `sbm_parser::files`',
 // whose tests (`tests/files_compat.rs`) hold this file's former fixtures.
 
+import 'dart:io' show FileSystemException;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/file/backend/shell_file_ops.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
@@ -51,6 +53,20 @@ void main() {
       );
     }
     expect(parseShellFileRecords(''), isEmpty);
+  });
+
+  test('parseShellListRecords refuses path and traversal names while stat keeps root', () {
+    expect(
+      parseShellFileRecords(_record('/', '755', 'd', '4096', '0')).single.name,
+      '/',
+    );
+    for (final bad in ['.', '..', '/', '../../.bashrc', 'sub/file']) {
+      expect(
+        () => parseShellListRecords(_record(bad, '644', 'f', '1', '0')),
+        throwsA(isA<FileSystemException>()),
+        reason: 'parseShellListRecords must refuse: $bad',
+      );
+    }
   });
 
   group('modeStr', () {

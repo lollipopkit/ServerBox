@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
@@ -208,6 +209,154 @@ void main() {
       await backend.close();
     },
   );
+
+  test('list drops dot entries and refuses protocol-invalid path names', () async {
+    for (final bad in [
+      '../../../home/dev/.bashrc',
+      '/etc/passwd',
+      'sub/file',
+      '',
+      'evil\x00.txt',
+    ]) {
+      final client = _Client()
+        ..listdirReply = [
+          SftpName(filename: '.', longname: '.', attr: SftpFileAttrs()),
+          SftpName(filename: '..', longname: '..', attr: SftpFileAttrs()),
+          SftpName(filename: 'ok.txt', longname: 'ok.txt', attr: SftpFileAttrs()),
+          SftpName(filename: bad, longname: bad, attr: SftpFileAttrs()),
+        ];
+      final backend = SftpFileBackend(client);
+
+      await expectLater(
+        backend.list('/srv/project'),
+        throwsA(isA<FileSystemException>()),
+        reason: 'SFTP list must refuse invalid filename: $bad',
+      );
+      await backend.close();
+    }
+  });
+
+  test(
+    'list allows POSIX backslash names for browsing and never escalates to sudo on crafted traversal names',
+    () async {
+      final client = _Client()
+        ..listdirReply = [
+          SftpName(
+            filename: r'a\b.txt',
+            longname: r'a\b.txt',
+            attr: SftpFileAttrs(mode: SftpFileMode.value(0x81A4)),
+          ),
+        ];
+      final backend = SftpFileBackend(client);
+      final entries = await backend.list('/srv/project');
+      expect(entries.map((e) => e.name), [r'a\b.txt']);
+      await backend.close();
+
+      // Crafted name containing "permission denied" must fail closed without
+      // triggering sudo escalation.
+      final attackClient = _Client()
+        ..listdirReply = [
+          SftpName(
+            filename: '../permission denied',
+            longname: '../permission denied',
+            attr: SftpFileAttrs(mode: SftpFileMode.value(0x81A4)),
+          ),
+        ];
+      final escalation = _FakeEscalation();
+      final attackBackend = SftpFileBackend(
+        attackClient,
+        escalation: escalation,
+      );
+      await expectLater(
+        attackBackend.list('/srv/project'),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(escalation.asked, 0);
+      expect(escalation.commands, isEmpty);
+      await attackBackend.close();
+    },
+  );
+
+  test('sudo fallback list also refuses traversal entry names', () async {
+    final client = _Client()
+      ..listdirError = SftpStatusError(
+        SftpStatusCode.permissionDenied,
+        'denied',
+      );
+    final escalation = _FakeEscalation(
+      output: '../../.bashrc\u0000644\u0000f\u000010\u00001700000000\u0000',
+    );
+    final backend = SftpFileBackend(client, escalation: escalation);
+    await expectLater(
+      backend.list('/root'),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(escalation.asked, 1);
+    await backend.close();
+  });
+
+  test(
+    'recursive remove refuses traversal and backslash entry names before deleting any sibling and without triggering sudo',
+    () async {
+      for (final bad in [
+        '../../victim',
+        r'..\..\victim.bat',
+        r'..\permission denied',
+      ]) {
+        final client = _Client()
+          ..statReply = SftpFileAttrs(mode: SftpFileMode.value(0x41ED))
+          ..listdirReply = [
+            SftpName(
+              filename: 'innocent.txt',
+              longname: 'innocent.txt',
+              attr: SftpFileAttrs(mode: SftpFileMode.value(0x81A4)),
+            ),
+            SftpName(
+              filename: bad,
+              longname: bad,
+              attr: SftpFileAttrs(mode: SftpFileMode.value(0x81A4)),
+            ),
+          ];
+        final escalation = _FakeEscalation();
+        final backend = SftpFileBackend(client, escalation: escalation);
+
+        await expectLater(
+          backend.remove('/srv/project', recursive: true),
+          throwsA(isA<FileSystemException>()),
+          reason: 'recursive remove must refuse: $bad',
+        );
+        expect(client.removed, isEmpty);
+        expect(client.rmdirs, isEmpty);
+        expect(escalation.asked, 0);
+        expect(escalation.commands, isEmpty);
+        await backend.close();
+      }
+    },
+  );
+
+  test(
+    'recursive remove refuses infinitely nested directories',
+    () async {
+      final client = _Client()
+        ..statReply = SftpFileAttrs(mode: SftpFileMode.value(0x41ED))
+        ..listdirReply = [
+          SftpName(
+            filename: 'loop',
+            longname: 'loop',
+            attr: SftpFileAttrs(mode: SftpFileMode.value(0x41ED)),
+          ),
+        ];
+      final backend = SftpFileBackend(client);
+
+      await expectLater(
+        backend.remove('/srv/project', recursive: true),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(client.removed, isEmpty);
+      expect(client.rmdirs, isEmpty);
+      await backend.close();
+    },
+  );
 }
 
 class _Client implements SftpClient {
@@ -215,9 +364,11 @@ class _Client implements SftpClient {
   Object? statError;
   SftpFileAttrs? statReply;
   Object? listdirError;
+  List<SftpName>? listdirReply;
   bool? followedLink;
   bool hangRemove = false;
   final removed = <String>[];
+  final rmdirs = <String>[];
   int closed = 0;
   @override
   Future<SftpFile> open(
@@ -234,7 +385,7 @@ class _Client implements SftpClient {
   @override
   Future<List<SftpName>> listdir(String path) async {
     if (listdirError case final err?) throw err;
-    return const [];
+    return listdirReply ?? const [];
   }
 
   @override
@@ -242,6 +393,11 @@ class _Client implements SftpClient {
     removed.add(filename);
     if (hangRemove) return Completer<void>().future;
     return Future.value();
+  }
+
+  @override
+  Future<void> rmdir(String dirname) async {
+    rmdirs.add(dirname);
   }
 
   @override
@@ -320,6 +476,10 @@ class _FakeWriter implements SftpFileWriter {
 }
 
 class _FakeEscalation implements SftpEscalation {
+  _FakeEscalation({this.output = ''});
+
+  final String output;
+
   @override
   bool get available => true;
 
@@ -338,7 +498,7 @@ class _FakeEscalation implements SftpEscalation {
   @override
   Future<String> run(String command) async {
     commands.add(command);
-    return '';
+    return output;
   }
 
   @override

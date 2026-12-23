@@ -571,6 +571,481 @@ void main() {
       expect(progress, [1, 3, 6]);
     },
   );
+
+  group('path traversal and depth defenses', () {
+    const badNames = [
+      '../../../home/dev/.bashrc',
+      r'..\..\Users\me\Startup\evil.bat',
+      'sub/file.txt',
+      r'sub\file.txt',
+      '..',
+      '.',
+      '',
+      'evil\x00.txt',
+    ];
+
+    test('planCopy refuses every listing entry that is not a valid filename', () async {
+      for (final bad in badNames) {
+        final source = _MapSourceBackend({
+          '/srv/project': [
+            const FileEntry(name: 'README.md', kind: FileKind.file, size: 5),
+            FileEntry(name: bad, kind: FileKind.file, size: 10),
+          ],
+        });
+
+        await expectLater(
+          planCopy(source, '/srv/project', at('dst'), isDir: true),
+          throwsA(isA<FileSystemException>()),
+          reason: 'planCopy must refuse entry name: $bad',
+        );
+      }
+    });
+
+    test('planCopy refuses malicious entry names inside nested subdirectories', () async {
+      final source = _MapSourceBackend({
+        '/srv/project': [
+          const FileEntry(name: 'sub', kind: FileKind.dir),
+        ],
+        '/srv/project/sub': [
+          const FileEntry(name: '../../.bashrc', kind: FileKind.file, size: 10),
+        ],
+      });
+
+      await expectLater(
+        planCopy(source, '/srv/project', at('dst'), isDir: true),
+        throwsA(isA<FileSystemException>()),
+      );
+    });
+
+    test('planCopy refuses directories nested deeper than kMaxFileTreeDepth', () async {
+      final source = _InfiniteDirBackend();
+
+      await expectLater(
+        planCopy(source, '/srv/loop', at('dst'), isDir: true),
+        throwsA(isA<FileSystemException>()),
+      );
+    });
+
+    test('snapshotSourceTree refuses traversal entries and excessive depth', () async {
+      for (final bad in badNames) {
+        final source = _MapSourceBackend(
+          {
+            '/srv/project': [
+              FileEntry(name: bad, kind: FileKind.file, size: 1),
+            ],
+          },
+          stats: {
+            '/srv/project': const FileEntry(
+              name: 'project',
+              kind: FileKind.dir,
+            ),
+          },
+        );
+
+        await expectLater(
+          snapshotSourceTree(source, '/srv/project'),
+          throwsA(isA<FileSystemException>()),
+          reason: 'snapshotSourceTree must refuse entry name: $bad',
+        );
+      }
+
+      final loopSource = _InfiniteDirBackend();
+      await expectLater(
+        snapshotSourceTree(loopSource, '/srv/loop'),
+        throwsA(isA<FileSystemException>()),
+      );
+    });
+
+    test(
+      'removeMovedSource refuses traversal entries injected after snapshot',
+      () async {
+        var stage = 0;
+        final removed = <String>[];
+        final source = _SwitchingListingBackend(
+          statHandler: (path) => path == '/srv/project'
+              ? const FileEntry(name: 'project', kind: FileKind.dir)
+              : null,
+          listHandler: (path) {
+            if (stage == 0) {
+              return const [
+                FileEntry(name: 'ok.txt', kind: FileKind.file, size: 1),
+              ];
+            }
+            return const [
+              FileEntry(name: '../../victim', kind: FileKind.file, size: 1),
+            ];
+          },
+          onRemove: removed.add,
+        );
+
+        final snapshot = await snapshotSourceTree(source, '/srv/project');
+        stage = 1;
+
+        await expectLater(
+          removeMovedSource(source, '/srv/project', snapshot: snapshot),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(removed, isEmpty);
+      },
+    );
+
+    test(
+      'runCopy refuses hand-crafted CopyPlan paths escaping staging root',
+      () async {
+        final staging = at('.sb-part-test-0');
+        final escapedPlans = [
+          CopyPlan(
+            staged: (staging: staging, target: at('dst')),
+            dirs: [staging, '$staging/../../outside'],
+            items: const [],
+            totalBytes: 0,
+          ),
+          CopyPlan(
+            staged: (staging: staging, target: at('dst')),
+            dirs: [staging],
+            items: [
+              CopyItem(from: '/src/a', to: '$staging/../../.bashrc', size: 1),
+            ],
+            totalBytes: 1,
+          ),
+          CopyPlan(
+            staged: (staging: staging, target: at('dst')),
+            dirs: [staging],
+            items: [
+              CopyItem(
+                from: '/src/a',
+                to: '$staging/${r'..\..\evil.bat'}',
+                size: 1,
+              ),
+            ],
+            totalBytes: 1,
+          ),
+          CopyPlan(
+            staged: (staging: staging, target: at('dst')),
+            dirs: [staging],
+            items: [
+              CopyItem(from: '/src/a', to: '$staging-sibling/evil', size: 1),
+            ],
+            totalBytes: 1,
+          ),
+          CopyPlan(
+            staged: (staging: staging, target: at('dst')),
+            dirs: [staging],
+            items: [CopyItem(from: '/src/a', to: staging, size: 1)],
+            totalBytes: 1,
+          ),
+          CopyPlan(
+            staged: (staging: '', target: at('dst')),
+            dirs: const [''],
+            items: const [CopyItem(from: '/src/a', to: '/etc/passwd', size: 1)],
+            totalBytes: 1,
+          ),
+          CopyPlan(
+            staged: (staging: '/', target: '/dst'),
+            dirs: const ['/'],
+            items: const [CopyItem(from: '/src/a', to: '/etc/passwd', size: 1)],
+            totalBytes: 1,
+          ),
+          CopyPlan(
+            staged: (staging: '${at('sub')}/../.sb-part-test-0', target: at('dst')),
+            dirs: ['${at('sub')}/../.sb-part-test-0'],
+            items: const [],
+            totalBytes: 0,
+          ),
+          CopyPlan(
+            staged: (staging: staging, target: '${at('other')}/dst'),
+            dirs: [staging],
+            items: const [],
+            totalBytes: 0,
+          ),
+          CopyPlan(
+            staged: (staging: at('dst'), target: at('dst')),
+            dirs: [at('dst')],
+            items: const [],
+            totalBytes: 0,
+          ),
+        ];
+
+        for (final plan in escapedPlans) {
+          final dest = _RecordingDestBackend();
+          await expectLater(
+            runCopy(
+              plan,
+              _MapSourceBackend(const {}),
+              dest,
+              onProgress: (_) {},
+            ),
+            throwsA(isA<FileSystemException>()),
+          );
+          expect(dest.mkdirs, isEmpty);
+          expect(dest.writes, isEmpty);
+          expect(dest.removed, isEmpty);
+        }
+      },
+    );
+
+    test(
+      'Windows destination refuses trailing dots/spaces, colons, ADS, control chars, and DOS devices while POSIX allows colons',
+      () async {
+        const windowsBadNames = [
+          '.. ',
+          '. ',
+          '...',
+          'file.txt ',
+          'file.txt.',
+          '..:evil.exe',
+          '.:ads',
+          'C:evil.txt',
+          'file:Zone.Identifier',
+          'CON',
+          'CON .txt',
+          'nul.txt',
+          'NUL  .log',
+          'COM1',
+          'lpt9.log',
+          'bad<name',
+          'bad\x01name',
+        ];
+
+        for (final bad in windowsBadNames) {
+          final source = _MapSourceBackend({
+            '/srv/project': [
+              FileEntry(name: bad, kind: FileKind.file, size: 4),
+            ],
+          });
+          await expectLater(
+            planCopy(
+              source,
+              '/srv/project',
+              'C:/Users/me/Downloads/project',
+              isDir: true,
+              windowsDest: true,
+            ),
+            throwsA(isA<FileSystemException>()),
+            reason: 'Windows planCopy must refuse: $bad',
+          );
+
+          // Defense-in-depth at runCopy when destination declares windowsPaths.
+          final dest = _RecordingDestBackend(windowsPaths: true);
+          const staging = 'C:/Users/me/Downloads/.sb-part-win-0';
+          final plan = CopyPlan(
+            staged: (staging: staging, target: 'C:/Users/me/Downloads/project'),
+            dirs: const [staging],
+            items: [CopyItem(from: '/srv/project/$bad', to: '$staging/$bad', size: 4)],
+            totalBytes: 4,
+          );
+          await expectLater(
+            runCopy(plan, source, dest, onProgress: (_) {}),
+            throwsA(isA<FileSystemException>()),
+            reason: 'Windows runCopy must refuse: $bad',
+          );
+          expect(dest.mkdirs, isEmpty);
+          expect(dest.writes, isEmpty);
+        }
+
+        // Windows destination also refuses malicious top-level target names
+        // (e.g. "C:/Users/me/Downloads/.. " which Win32 normalizes to parent).
+        final winDest = _RecordingDestBackend(windowsPaths: true);
+        await expectLater(
+          runCopy(
+            const CopyPlan(
+              staged: (
+                staging: 'C:/Users/me/Downloads/.sb-part-win-1',
+                target: 'C:/Users/me/Downloads/.. ',
+              ),
+              dirs: ['C:/Users/me/Downloads/.sb-part-win-1'],
+              items: [],
+              totalBytes: 0,
+            ),
+            _MapSourceBackend(const {}),
+            winDest,
+            onProgress: (_) {},
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(winDest.mkdirs, isEmpty);
+
+        // Single-file plan to a Windows destination rejects reserved/trailing-space names
+        // and intermediate traversal segments.
+        for (final badDest in [
+          'C:/Users/me/Downloads/CON',
+          r'C:\Users\me\Downloads\..\..\Startup\evil.bat',
+        ]) {
+          await expectLater(
+            runCopy(
+              CopyPlan(
+                items: [CopyItem(from: '/srv/f', to: badDest, size: 1)],
+                dirs: const [],
+                totalBytes: 1,
+              ),
+              _MapSourceBackend(const {}),
+              winDest,
+              onProgress: (_) {},
+            ),
+            throwsA(isA<FileSystemException>()),
+            reason: 'Windows single-file runCopy must refuse: $badDest',
+          );
+        }
+
+        // POSIX single-file plan rejects intermediate `..`, NUL, and final-segment backslashes.
+        final posixDest = _RecordingDestBackend();
+        for (final badDest in [
+          '/tmp/dst/../../etc/passwd',
+          r'/tmp/dst/..\evil',
+          '/tmp/dst/evil\x00.txt',
+        ]) {
+          await expectLater(
+            runCopy(
+              CopyPlan(
+                items: [CopyItem(from: '/srv/f', to: badDest, size: 1)],
+                dirs: const [],
+                totalBytes: 1,
+              ),
+              _MapSourceBackend(const {}),
+              posixDest,
+              onProgress: (_) {},
+            ),
+            throwsA(isA<FileSystemException>()),
+            reason: 'POSIX single-file runCopy must refuse: $badDest',
+          );
+        }
+
+        // Legitimate POSIX filenames containing colons remain accepted for POSIX targets.
+        final posixSource = _MapSourceBackend({
+          '/srv/logs': [
+            const FileEntry(
+              name: 'backup-2026-12-23T12:00:00.log',
+              kind: FileKind.file,
+              size: 5,
+            ),
+          ],
+        });
+        final posixPlan = await planCopy(
+          posixSource,
+          '/srv/logs',
+          at('logs-copy'),
+          isDir: true,
+          windowsDest: false,
+        );
+        expect(posixPlan.items, hasLength(1));
+      },
+    );
+
+    test(
+      'removeMovedSource refuses traversal injected during remove phase and excessive depth',
+      () async {
+        var listCalls = 0;
+        final removed = <String>[];
+        final source = _SwitchingListingBackend(
+          statHandler: (path) => path == '/srv/project'
+              ? const FileEntry(name: 'project', kind: FileKind.dir)
+              : null,
+          listHandler: (path) {
+            listCalls++;
+            // Call 1: snapshotSourceTree, Call 2: intact() check — both clean.
+            // Call 3: remove() pass — server injects a backslash traversal name.
+            if (listCalls <= 2) {
+              return const [
+                FileEntry(name: 'ok.txt', kind: FileKind.file, size: 1),
+              ];
+            }
+            return const [
+              FileEntry(name: r'..\..\victim', kind: FileKind.file, size: 1),
+            ];
+          },
+          onRemove: removed.add,
+        );
+
+        final snapshot = await snapshotSourceTree(source, '/srv/project');
+        await expectLater(
+          removeMovedSource(source, '/srv/project', snapshot: snapshot),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(removed, isEmpty);
+
+        // Excessive depth during intact check must also fail closed.
+        final deepEntries = <String, SourceEntrySig>{};
+        var cursor = '/srv/loop';
+        deepEntries[cursor] = (
+          kind: FileKind.dir,
+          size: null,
+          modified: null,
+          mode: null,
+        );
+        for (var i = 0; i <= kMaxFileTreeDepth + 2; i++) {
+          cursor = '$cursor/a';
+          deepEntries[cursor] = (
+            kind: FileKind.dir,
+            size: null,
+            modified: null,
+            mode: null,
+          );
+        }
+        await expectLater(
+          removeMovedSource(
+            _InfiniteDirBackend(),
+            '/srv/loop',
+            snapshot: SourceTreeSnapshot(
+              entries: deepEntries,
+              dirChildren: const {},
+            ),
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+      },
+    );
+
+    test('stagingNameFor trims trailing separators to stay a sibling', () {
+      final posixStaging = stagingNameFor('/tmp/dst/');
+      expect(p.posix.dirname(posixStaging), '/tmp');
+      expect(p.posix.basename(posixStaging), startsWith(kStagingPrefix));
+
+      final winStaging = stagingNameFor(r'C:\Users\me\dst\');
+      expect(winStaging.startsWith(r'C:\Users\me\.sb-part-'), isTrue);
+    });
+
+    test(
+      'files inside a directory at exact kMaxFileTreeDepth succeed through snapshot, plan, and removeMovedSource',
+      () async {
+        final listings = <String, List<FileEntry>>{};
+        final stats = <String, FileEntry>{};
+        var dir = '/srv/deep';
+        stats[dir] = const FileEntry(name: 'deep', kind: FileKind.dir);
+        for (var i = 0; i < kMaxFileTreeDepth; i++) {
+          final next = '$dir/d';
+          listings[dir] = const [FileEntry(name: 'd', kind: FileKind.dir)];
+          stats[next] = const FileEntry(name: 'd', kind: FileKind.dir);
+          dir = next;
+        }
+        listings[dir] = const [
+          FileEntry(name: 'leaf.txt', kind: FileKind.file, size: 3),
+        ];
+        final removed = <String>[];
+        final source = _SwitchingListingBackend(
+          statHandler: (path) => stats[path],
+          listHandler: (path) => listings[path] ?? const [],
+          onRemove: (path) {
+            removed.add(path);
+            listings.remove(path);
+            final parent = p.posix.dirname(path);
+            final name = p.posix.basename(path);
+            listings[parent] = [
+              for (final e in listings[parent] ?? const <FileEntry>[])
+                if (e.name != name) e,
+            ];
+          },
+        );
+
+        final snapshot = await snapshotSourceTree(source, '/srv/deep');
+        final plan = await planCopy(source, '/srv/deep', at('deep-dst'), isDir: true);
+        expect(plan.items.single.from, '$dir/leaf.txt');
+
+        await removeMovedSource(source, '/srv/deep', snapshot: snapshot);
+        expect(removed.first, '$dir/leaf.txt');
+        expect(removed.last, '/srv/deep');
+      },
+    );
+  });
 }
 
 extension _Follow<T> on Stream<T> {
@@ -771,4 +1246,133 @@ final class _FollowLinksAsideBackend extends _TestBackend {
     void Function(FileEntry entry)? onWrittenEntry,
     bool replace = true,
   }) => throw UnsupportedError('unused');
+}
+
+final class _MapSourceBackend extends _TestBackend {
+  _MapSourceBackend(this._listings, {this.stats = const {}});
+
+  final Map<String, List<FileEntry>> _listings;
+  final Map<String, FileEntry> stats;
+
+  @override
+  Future<List<FileEntry>> list(String path) async => _listings[path] ?? const [];
+
+  @override
+  Future<FileEntry?> stat(String path, {bool followLinks = false}) async =>
+      stats[path];
+
+  @override
+  Stream<List<int>> read(String path, {int offset = 0}) =>
+      Stream.value(const [1]);
+
+  @override
+  Future<void> write(
+    String path,
+    Stream<List<int>> Function() open, {
+    int? size,
+    void Function(String staging)? onStaging,
+    void Function(FileEntry entry)? onWrittenEntry,
+    bool replace = true,
+  }) => throw UnsupportedError('unused');
+}
+
+final class _InfiniteDirBackend extends _TestBackend {
+  @override
+  Future<FileEntry?> stat(String path, {bool followLinks = false}) async =>
+      const FileEntry(name: 'loop', kind: FileKind.dir);
+
+  @override
+  Future<List<FileEntry>> list(String path) async => const [
+    FileEntry(name: 'a', kind: FileKind.dir),
+  ];
+
+  @override
+  Stream<List<int>> read(String path, {int offset = 0}) =>
+      throw UnsupportedError('unused');
+
+  @override
+  Future<void> write(
+    String path,
+    Stream<List<int>> Function() open, {
+    int? size,
+    void Function(String staging)? onStaging,
+    void Function(FileEntry entry)? onWrittenEntry,
+    bool replace = true,
+  }) => throw UnsupportedError('unused');
+}
+
+final class _SwitchingListingBackend extends _TestBackend {
+  _SwitchingListingBackend({
+    required this.statHandler,
+    required this.listHandler,
+    required this.onRemove,
+  });
+
+  final FileEntry? Function(String path) statHandler;
+  final List<FileEntry> Function(String path) listHandler;
+  final void Function(String path) onRemove;
+
+  @override
+  Future<FileEntry?> stat(String path, {bool followLinks = false}) async =>
+      statHandler(path);
+
+  @override
+  Future<List<FileEntry>> list(String path) async => listHandler(path);
+
+  @override
+  Future<void> remove(String path, {bool recursive = false}) async {
+    onRemove(path);
+  }
+
+  @override
+  Stream<List<int>> read(String path, {int offset = 0}) =>
+      throw UnsupportedError('unused');
+
+  @override
+  Future<void> write(
+    String path,
+    Stream<List<int>> Function() open, {
+    int? size,
+    void Function(String staging)? onStaging,
+    void Function(FileEntry entry)? onWrittenEntry,
+    bool replace = true,
+  }) => throw UnsupportedError('unused');
+}
+
+final class _RecordingDestBackend extends _TestBackend {
+  _RecordingDestBackend({this.windowsPaths = false});
+
+  final bool windowsPaths;
+  final mkdirs = <String>[];
+  final writes = <String>[];
+  final removed = <String>[];
+
+  @override
+  FileBackendTraits get traits => FileBackendTraits(windowsPaths: windowsPaths);
+
+  @override
+  Future<void> mkdir(String path) async {
+    mkdirs.add(path);
+  }
+
+  @override
+  Future<void> remove(String path, {bool recursive = false}) async {
+    removed.add(path);
+  }
+
+  @override
+  Stream<List<int>> read(String path, {int offset = 0}) =>
+      throw UnsupportedError('unused');
+
+  @override
+  Future<void> write(
+    String path,
+    Stream<List<int>> Function() open, {
+    int? size,
+    void Function(String staging)? onStaging,
+    void Function(FileEntry entry)? onWrittenEntry,
+    bool replace = true,
+  }) async {
+    writes.add(path);
+  }
 }

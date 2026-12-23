@@ -261,7 +261,7 @@ class MonitorFileBackend implements FileBackend {
   @override
   Future<List<FileEntry>> list(String path) async {
     final entries = await _run((c) => c.fsList(path));
-    return [for (final e in entries) e.entry];
+    return requireValidListingEntries([for (final e in entries) e.entry]);
   }
 
   /// Note: the agent's `/api/v1/fs/stat` always canonicalizes paths through

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/data/file/backend/monitor.dart';
@@ -101,13 +102,20 @@ Future<SourceTreeSnapshot> snapshotSourceTree(
   final entries = <String, SourceEntrySig>{};
   final dirChildren = <String, Set<String>>{};
 
-  Future<void> walk(String dir) async {
+  Future<void> walk(String dir, {required int depth}) async {
+    if (depth > kMaxFileTreeDepth) {
+      throw FileSystemException(
+        'Directory tree exceeds maximum depth ($kMaxFileTreeDepth)',
+        dir,
+      );
+    }
     final names = <String>{};
     for (final child in await source.list(dir)) {
-      names.add(child.name);
-      final childPath = _join(dir, child.name);
+      final name = requireValidFileEntryName(child.name);
+      names.add(name);
+      final childPath = _joinChild(dir, name);
       entries[childPath] = _sigOf(child);
-      if (child.kind == FileKind.dir) await walk(childPath);
+      if (child.kind == FileKind.dir) await walk(childPath, depth: depth + 1);
     }
     dirChildren[dir] = names;
   }
@@ -115,7 +123,7 @@ Future<SourceTreeSnapshot> snapshotSourceTree(
   final rootEntry = await entryWithoutFollowing(source, root);
   if (rootEntry != null) {
     entries[root] = _sigOf(rootEntry);
-    if (rootEntry.kind == FileKind.dir) await walk(root);
+    if (rootEntry.kind == FileKind.dir) await walk(root, depth: 0);
   }
   return SourceTreeSnapshot(entries: entries, dirChildren: dirChildren);
 }
@@ -142,26 +150,34 @@ Future<void> removeMovedSource(
   required SourceTreeSnapshot snapshot,
   bool Function()? cancelled,
 }) async {
-  Future<bool> intact(String path, FileEntry? now) async {
+  Future<bool> intact(String path, FileEntry? now, {required int depth}) async {
     // Gone already: whoever removed it took nothing the copy did not have.
     if (now == null) return true;
     final sig = snapshot.entries[path];
     if (sig == null || !_unchanged(sig, now)) return false;
     if (sig.kind != FileKind.dir) return true;
+    if (depth > kMaxFileTreeDepth) {
+      throw FileSystemException(
+        'Directory tree exceeds maximum depth ($kMaxFileTreeDepth)',
+        path,
+      );
+    }
     for (final child in await source.list(path)) {
-      if (!await intact(_join(path, child.name), child)) return false;
+      if (!await intact(_joinChild(path, child.name), child, depth: depth + 1)) {
+        return false;
+      }
     }
     return true;
   }
 
-  if (!await intact(root, await entryWithoutFollowing(source, root))) {
+  if (!await intact(root, await entryWithoutFollowing(source, root), depth: 0)) {
     throw MoveConflictException(root);
   }
   if (cancelled?.call() ?? false) throw const CopyCancelled();
 
   var keptAny = false;
 
-  Future<void> remove(String path, FileEntry? now) async {
+  Future<void> remove(String path, FileEntry? now, {required int depth}) async {
     if (now == null) return;
     final sig = snapshot.entries[path];
     if (sig == null || !_unchanged(sig, now)) {
@@ -169,8 +185,14 @@ Future<void> removeMovedSource(
       return;
     }
     if (sig.kind == FileKind.dir) {
+      if (depth > kMaxFileTreeDepth) {
+        throw FileSystemException(
+          'Directory tree exceeds maximum depth ($kMaxFileTreeDepth)',
+          path,
+        );
+      }
       for (final child in await source.list(path)) {
-        await remove(_join(path, child.name), child);
+        await remove(_joinChild(path, child.name), child, depth: depth + 1);
       }
       if ((await source.list(path)).isNotEmpty) {
         keptAny = true;
@@ -180,7 +202,7 @@ Future<void> removeMovedSource(
     await source.remove(path);
   }
 
-  await remove(root, await entryWithoutFollowing(source, root));
+  await remove(root, await entryWithoutFollowing(source, root), depth: 0);
   if (keptAny) throw MoveConflictException(root);
 }
 
@@ -196,8 +218,10 @@ Future<CopyPlan> planCopy(
   String from,
   String to, {
   required bool isDir,
+  bool windowsDest = false,
 }) async {
   if (!isDir) {
+    requireValidFileTargetPath(to, windows: windowsDest);
     final stat = await source.stat(from);
     return CopyPlan(
       items: [CopyItem(from: from, to: to, size: stat?.size)],
@@ -206,18 +230,31 @@ Future<CopyPlan> planCopy(
     );
   }
 
+  requireValidFileTargetPath(to, windows: windowsDest);
   final staging = stagingNameFor(to);
   final items = <CopyItem>[];
   final dirs = <String>[staging];
   var total = 0;
 
-  Future<void> walk(String sourceDir, String destDir) async {
+  Future<void> walk(String sourceDir, String destDir, {required int depth}) async {
+    if (depth > kMaxFileTreeDepth) {
+      throw FileSystemException(
+        'Directory tree exceeds maximum depth ($kMaxFileTreeDepth)',
+        sourceDir,
+      );
+    }
     for (final entry in await source.list(sourceDir)) {
-      final childFrom = _join(sourceDir, entry.name);
-      final childTo = _join(destDir, entry.name);
+      // A listing is the far side's answer: a name that is a path would put
+      // the copy outside [to] (and read outside [from]).
+      final name = requireValidFileEntryNameForTarget(
+        entry.name,
+        windows: windowsDest,
+      );
+      final childFrom = _joinChild(sourceDir, name);
+      final childTo = _joinChild(destDir, name, windowsDest: windowsDest);
       if (entry.isDir) {
         dirs.add(childTo);
-        await walk(childFrom, childTo);
+        await walk(childFrom, childTo, depth: depth + 1);
         continue;
       }
       // Links are copied as what they point at, which is what every other
@@ -229,7 +266,7 @@ Future<CopyPlan> planCopy(
     }
   }
 
-  await walk(from, staging);
+  await walk(from, staging, depth: 0);
   return CopyPlan(
     items: items,
     dirs: dirs,
@@ -332,8 +369,12 @@ Future<void> _runCopy(
   bool replace = false,
   FileEntry? approved,
 }) async {
+  final windowsDest = dest.traits.windowsPaths;
   final staged = plan.staged;
   if (staged == null) {
+    for (final item in plan.items) {
+      requireValidFileTargetPath(item.to, windows: windowsDest);
+    }
     return _copyItems(
       plan,
       source,
@@ -344,6 +385,7 @@ Future<void> _runCopy(
       replace: replace,
     );
   }
+  _assertPlanWithinStaging(plan, staged, windowsDest: windowsDest);
   onStaging?.call(staged.staging);
   try {
     await _copyItems(
@@ -585,5 +627,101 @@ Future<void> _copyItems(
   }
 }
 
-String _join(String dir, String name) =>
-    dir.endsWith('/') ? '$dir$name' : '$dir/$name';
+String _joinChild(String dir, String name, {bool windowsDest = false}) {
+  final valid = requireValidFileEntryNameForTarget(name, windows: windowsDest);
+  return dir.endsWith('/') ? '$dir$valid' : '$dir/$valid';
+}
+
+/// Defense-in-depth check ensuring a staged [CopyPlan] never creates
+/// directories or writes files outside [staged.staging], even if constructed
+/// outside [planCopy].
+void _assertPlanWithinStaging(
+  CopyPlan plan,
+  StagedTree staged, {
+  required bool windowsDest,
+}) {
+  final staging = staged.staging;
+  final target = staged.target;
+  if (!_isValidStagingRoot(staging, target, windowsDest: windowsDest)) {
+    throw FileSystemException('Refusing an invalid staging root', staging);
+  }
+  for (final dir in plan.dirs) {
+    if (!_isPathWithinStaging(
+      dir,
+      staging,
+      allowEqual: true,
+      windowsDest: windowsDest,
+    )) {
+      throw FileSystemException(
+        'Refusing a copy directory outside staging root',
+        dir,
+      );
+    }
+  }
+  for (final item in plan.items) {
+    if (!_isPathWithinStaging(
+      item.to,
+      staging,
+      allowEqual: false,
+      windowsDest: windowsDest,
+    )) {
+      throw FileSystemException(
+        'Refusing a copy destination outside staging root',
+        item.to,
+      );
+    }
+  }
+}
+
+bool _isValidStagingRoot(
+  String staging,
+  String target, {
+  required bool windowsDest,
+}) {
+  if (staging.isEmpty || target.isEmpty) return false;
+  if (staging.contains('\x00') || target.contains('\x00')) return false;
+  final normStaging = staging.replaceAll(r'\', '/');
+  final normTarget = target.replaceAll(r'\', '/');
+  if (normStaging == '/' || normTarget == '/') return false;
+  if (normStaging == normTarget ||
+      (windowsDest && normStaging.toLowerCase() == normTarget.toLowerCase())) {
+    return false;
+  }
+  for (final segment in normStaging.split('/')) {
+    if (segment == '.' || segment == '..') return false;
+  }
+  for (final segment in normTarget.split('/')) {
+    if (segment == '.' || segment == '..') return false;
+  }
+  final (stagingParent, stagingName) = splitFilePath(normStaging);
+  final (targetParent, targetName) = splitFilePath(normTarget);
+  if (stagingParent != targetParent) return false;
+  if (!isValidFileEntryNameForTarget(stagingName, windows: windowsDest)) {
+    return false;
+  }
+  if (!isValidFileEntryNameForTarget(targetName, windows: windowsDest)) {
+    return false;
+  }
+  return true;
+}
+
+bool _isPathWithinStaging(
+  String path,
+  String staging, {
+  required bool allowEqual,
+  required bool windowsDest,
+}) {
+  if (path == staging) return allowEqual;
+  final prefix = staging.endsWith('/') || staging.endsWith(r'\')
+      ? staging
+      : '$staging/';
+  if (!path.startsWith(prefix)) return false;
+  final relative = path.substring(prefix.length);
+  if (relative.isEmpty) return false;
+  for (final segment in relative.split('/')) {
+    if (!isValidFileEntryNameForTarget(segment, windows: windowsDest)) {
+      return false;
+    }
+  }
+  return true;
+}

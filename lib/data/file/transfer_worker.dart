@@ -680,6 +680,8 @@ Future<void> _download(
   Duration? spentTime;
 
   try {
+    requireValidFileTargetPath(to.path, windows: Platform.isWindows);
+
     mainSendPort.send(FileTransferStage.preparing);
     final watch = Stopwatch()..start();
     client = await _connectSsh(
@@ -927,6 +929,8 @@ Future<void> _upload(
   Duration? spentTime;
 
   try {
+    requireValidFileTargetPath(to.path, windows: false);
+
     mainSendPort.send(FileTransferStage.preparing);
     final watch = Stopwatch()..start();
     client = await _connectSsh(
@@ -1147,6 +1151,7 @@ Future<void> _copy(FileTransfer job, SendPort mainSendPort) async {
         job.from.path,
         job.to.path,
         isDir: job.isDir,
+        windowsDest: copyDest.traits.windowsPaths,
       );
       mainSendPort.send(plan.totalBytes);
       mainSendPort.send(FileTransferStage.loading);

@@ -377,13 +377,16 @@ extension _Widgets on _FileBrowserPageState {
         (workspace?.allowExternalDrop ?? true) &&
         TickerMode.valuesOf(context).enabled;
 
+    final windowsDest = backend.traits.windowsPaths;
     bool canAcceptInto(FileDragPayload payload, String dir) =>
         payload.entries.any(
-          (e) => canTransferEntry(
-            payload.sourceRefOf(e.fullPath),
-            targetRefOf(BrowsePath.join(dir, e.name)),
-            isDir: e.isDir,
-          ),
+          (e) =>
+              isValidFileEntryNameForTarget(e.name, windows: windowsDest) &&
+              canTransferEntry(
+                payload.sourceRefOf(e.fullPath),
+                targetRefOf(BrowsePath.join(dir, e.name)),
+                isDir: e.isDir,
+              ),
         );
 
     final withInAppDrop = workspace == null
@@ -952,11 +955,16 @@ extension _Widgets on _FileBrowserPageState {
         entry.isDir && workspace != null && refOf != null && !_isPicking
         ? DragTarget<FileDragPayload>(
             onWillAcceptWithDetails: (details) => details.data.entries.any(
-              (e) => canTransferEntry(
-                details.data.sourceRefOf(e.fullPath),
-                refOf(BrowsePath.join(full, e.name)),
-                isDir: e.isDir,
-              ),
+              (e) =>
+                  isValidFileEntryNameForTarget(
+                    e.name,
+                    windows: backend.traits.windowsPaths,
+                  ) &&
+                  canTransferEntry(
+                    details.data.sourceRefOf(e.fullPath),
+                    refOf(BrowsePath.join(full, e.name)),
+                    isDir: e.isDir,
+                  ),
             ),
             onAcceptWithDetails: (details) {
               final samePane = details.data.sourcePaneId == workspace.paneId;

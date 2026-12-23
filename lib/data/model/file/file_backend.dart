@@ -63,6 +63,122 @@ class FileEntry {
   }
 }
 
+/// Maximum directory nesting walked by recursive copy, move, and delete passes.
+///
+/// Guards against a malicious server returning an infinitely nested virtual
+/// directory tree.
+const kMaxFileTreeDepth = 256;
+
+/// Whether [name] is a single directory entry name rather than a path or
+/// traversal segment.
+///
+/// A directory listing is the far side's answer and must never be trusted to
+/// stay within the listed directory. Rejecting empty names, `.`, `..`, path
+/// separators (`/` and `\`), and NUL bytes ensures joining [name] onto a
+/// directory stays a direct child on both POSIX and Windows destinations.
+bool isValidFileEntryName(String name) =>
+    name.isNotEmpty &&
+    name != '.' &&
+    name != '..' &&
+    !name.contains('/') &&
+    !name.contains(r'\') &&
+    !name.contains('\x00');
+
+final _windowsInvalidChars = RegExp(r'[:<>"|?*\x00-\x1F]');
+final _windowsReservedNames = RegExp(
+  r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$',
+  caseSensitive: false,
+);
+
+/// Whether [name] is safe as a single filename on Windows filesystems.
+///
+/// In addition to [isValidFileEntryName], Windows strips trailing dots and
+/// spaces during Win32 path normalization (turning `".. "` into `".."` and
+/// `". "` into `"."`), treats `:` as drive/ADS syntax, reserves DOS device
+/// names (`CON`, `NUL`, `COM1`, ...), and rejects control/wildcard characters.
+bool isValidWindowsFileEntryName(String name) {
+  if (!isValidFileEntryName(name)) return false;
+  if (name.endsWith(' ') || name.endsWith('.')) return false;
+  if (_windowsInvalidChars.hasMatch(name)) return false;
+  final base = name.split('.').first.trimRight();
+  if (_windowsReservedNames.hasMatch(base)) return false;
+  return true;
+}
+
+/// Whether [name] is a valid single entry name for a destination filesystem.
+bool isValidFileEntryNameForTarget(String name, {required bool windows}) =>
+    windows ? isValidWindowsFileEntryName(name) : isValidFileEntryName(name);
+
+/// Returns [name] when it is a valid single entry name for the target
+/// filesystem, or throws a [FileSystemException] refusing it.
+String requireValidFileEntryNameForTarget(
+  String name, {
+  required bool windows,
+}) {
+  if (!isValidFileEntryNameForTarget(name, windows: windows)) {
+    throw FileSystemException('Refusing a listing entry that is a path', name);
+  }
+  return name;
+}
+
+/// Validates a full destination [path], rejecting empty paths, root `/`, NUL
+/// bytes, any `.`/`..` traversal segments, and invalid final entry names.
+///
+/// Only normalizes `\` to `/` when [windows] is true so a POSIX target path
+/// whose final component contains `\` is still caught by
+/// [requireValidFileEntryNameForTarget].
+void requireValidFileTargetPath(String path, {required bool windows}) {
+  if (path.isEmpty || path.contains('\x00')) {
+    throw FileSystemException('Refusing an invalid destination path', path);
+  }
+  final normalized = windows ? path.replaceAll(r'\', '/') : path;
+  if (normalized == '/') {
+    throw FileSystemException('Refusing an invalid destination path', path);
+  }
+  for (final segment in normalized.split('/')) {
+    if (segment == '.' || segment == '..') {
+      throw FileSystemException('Refusing a traversal destination path', path);
+    }
+  }
+  final (_, targetName) = splitFilePath(normalized);
+  requireValidFileEntryNameForTarget(targetName, windows: windows);
+}
+
+/// Returns [name] when it is a valid single entry name, or throws a
+/// [FileSystemException] refusing it.
+String requireValidFileEntryName(String name) =>
+    requireValidFileEntryNameForTarget(name, windows: false);
+
+/// Whether [name] can legally appear in a remote directory listing protocol
+/// response.
+///
+/// Unlike [isValidFileEntryName], a literal `\` is permitted on POSIX
+/// filesystems and handled by callers (`FileBrowserPage._named` drops it from
+/// display so the rest of a directory stays browsable, while tree copy/move
+/// and recursive delete fail closed via [requireValidFileEntryName]). Empty
+/// names, `.`, `..`, `/`, and NUL bytes can never be valid child entries and
+/// are refused at the backend boundary.
+bool isValidProtocolEntryName(String name) =>
+    name.isNotEmpty &&
+    name != '.' &&
+    name != '..' &&
+    !name.contains('/') &&
+    !name.contains('\x00');
+
+/// Verifies every entry in a remote directory listing has a protocol-valid
+/// child name, throwing [FileSystemException] on the first invalid one.
+List<FileEntry> requireValidListingEntries(List<FileEntry> entries) {
+  for (final entry in entries) {
+    if (!isValidProtocolEntryName(entry.name)) {
+      throw FileSystemException(
+        'Refusing a listing entry that is a path',
+        entry.name,
+      );
+    }
+  }
+  return entries;
+}
+
 /// An opaque token for [entry]'s contents (`mtime` and `size`), or null when
 /// the backend reported no modification time.
 String? fileEntryVersion(FileEntry? entry) {
@@ -95,9 +211,15 @@ const kStagingPrefix = '.sb-part-';
 /// [_stagingToken] disagrees between isolates; the counter separates writes
 /// within one.
 String stagingNameFor(String destination) {
+  var trimmed = destination;
+  while (trimmed.length > 1 &&
+      (trimmed.endsWith('/') || trimmed.endsWith(r'\')) &&
+      !(trimmed.length == 3 && trimmed[1] == ':')) {
+    trimmed = trimmed.substring(0, trimmed.length - 1);
+  }
   // Either separator: a local destination may be in this platform's form.
-  final cut = max(destination.lastIndexOf('/'), destination.lastIndexOf(r'\'));
-  return '${destination.substring(0, cut + 1)}'
+  final cut = max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf(r'\'));
+  return '${trimmed.substring(0, cut + 1)}'
       '$kStagingPrefix$_stagingToken-${_staging++}';
 }
 
@@ -448,6 +570,7 @@ class FileBackendTraits {
     this.sudoFallback = false,
     this.statFollowsLinks = false,
     this.randomAccess = true,
+    this.windowsPaths = false,
   });
 
   /// [FileBackend.stat] resolves links whatever `followLinks` says, so a link
@@ -468,6 +591,10 @@ class FileBackendTraits {
   /// Whether [FileBackend.read] with a non-zero `offset` seeks efficiently
   /// rather than retransmitting and discarding the prefix (e.g. `false` for SCP).
   final bool randomAccess;
+
+  /// Whether paths written to this backend follow Windows filename rules
+  /// (trailing dot/space normalization, `:` drive/ADS syntax, DOS device names).
+  final bool windowsPaths;
 }
 
 /// Somewhere files live.

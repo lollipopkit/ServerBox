@@ -52,6 +52,65 @@ void main() {
     }
   });
 
+  test('monitor list refuses protocol-invalid path entry names', () async {
+    for (final bad in ['.', '..', '../../../home/dev/.bashrc', 'sub/a', '', 'a\x00b']) {
+      final server = await _serve((request) async {
+        if (request.uri.path == '/api/v1/login') {
+          return _json(request.response, {'token': 'token'});
+        }
+        if (request.uri.path == '/api/v1/fs/list') {
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(
+            jsonEncode([
+              {'name': bad, 'kind': 'file', 'size': 4},
+            ]),
+          );
+          return request.response.close();
+        }
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+      });
+      final backend = _backend(server);
+      try {
+        await expectLater(
+          backend.list('/srv/project'),
+          throwsA(isA<FileSystemException>()),
+          reason: 'Monitor list must refuse: $bad',
+        );
+      } finally {
+        await backend.close();
+        await server.close(force: true);
+      }
+    }
+
+    // Protocol layer allows POSIX backslashes so browsing stays usable;
+    // display filtering and tree copy/move enforce cross-platform safety.
+    final server = await _serve((request) async {
+      if (request.uri.path == '/api/v1/login') {
+        return _json(request.response, {'token': 'token'});
+      }
+      if (request.uri.path == '/api/v1/fs/list') {
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode([
+            {'name': r'foo\bar.txt', 'kind': 'file', 'size': 4},
+          ]),
+        );
+        return request.response.close();
+      }
+      request.response.statusCode = HttpStatus.notFound;
+      await request.response.close();
+    });
+    final backend = _backend(server);
+    try {
+      final entries = await backend.list('/srv/project');
+      expect(entries.map((e) => e.name), [r'foo\bar.txt']);
+    } finally {
+      await backend.close();
+      await server.close(force: true);
+    }
+  });
+
   test('monitor upload replays its body after a late 401', () async {
     var logins = 0;
     final uploaded = <List<int>>[];

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
@@ -73,19 +74,19 @@ class SftpFileBackend implements FileBackend {
     escalation: escalation,
     normal: () async {
       final names = await _bounded('list directory', _sftp.listdir(path));
-      return [
+      return requireValidListingEntries([
         for (final name in names)
           // `.` and `..` are a wire-level detail of the protocol, not entries
           // anybody browses to. Every caller filtered them out, one of them
           // incorrectly.
           if (name.filename != '.' && name.filename != '..') _entryOf(name),
-      ];
+      ]);
     },
     // A directory this user may not list is the case sudo exists for, so
     // reading escalates like writing does. The command is `shell_file_ops`',
     // shared with the SCP backend, which has no protocol for a listing at all.
     sudoCommand: () => shellListCommand(path),
-    fromOutput: parseShellFileRecords,
+    fromOutput: parseShellListRecords,
   );
 
   @override
@@ -191,14 +192,26 @@ class SftpFileBackend implements FileBackend {
     );
   }
 
-  Future<void> _removeChildren(String path) async {
-    for (final entry in await withoutEscalation().list(path)) {
-      final child = _join(path, entry.name);
-      if (entry.isDir) {
-        await _removeChildren(child);
-        await _bounded('rmdir', _sftp.rmdir(child));
+  Future<void> _removeChildren(String path, {int depth = 0}) async {
+    if (depth > kMaxFileTreeDepth) {
+      throw FileSystemException(
+        'Directory tree exceeds maximum depth ($kMaxFileTreeDepth)',
+        path,
+      );
+    }
+    final entries = await withoutEscalation().list(path);
+    // Validate every child name before issuing any remote removal so a
+    // malicious entry later in the listing never causes partial deletion.
+    final children = [
+      for (final entry in entries)
+        (entry: entry, path: _joinChild(path, entry.name)),
+    ];
+    for (final child in children) {
+      if (child.entry.isDir) {
+        await _removeChildren(child.path, depth: depth + 1);
+        await _bounded('rmdir', _sftp.rmdir(child.path));
       } else {
-        await _bounded('remove', _sftp.remove(child));
+        await _bounded('remove', _sftp.remove(child.path));
       }
     }
   }
@@ -487,6 +500,8 @@ class SftpFileBackend implements FileBackend {
     return slash < 0 ? trimmed : trimmed.substring(slash + 1);
   }
 
-  static String _join(String dir, String name) =>
-      dir.endsWith('/') ? '$dir$name' : '$dir/$name';
+  static String _joinChild(String dir, String name) {
+    final valid = requireValidFileEntryName(name);
+    return dir.endsWith('/') ? '$dir$valid' : '$dir/$valid';
+  }
 }

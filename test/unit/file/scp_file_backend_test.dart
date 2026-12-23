@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
@@ -367,6 +368,49 @@ void main() {
       expect(sudoCalled, isTrue);
       expect(entries, hasLength(1));
       expect(entries.single.name, 'shadow');
+    });
+
+    test('list refuses traversal entry names without escalating to sudo and keeps POSIX backslashes', () async {
+      for (final bad in [
+        '../../../home/dev/.bashrc',
+        '../permission denied',
+        '..',
+        '.',
+        'sub/file',
+      ]) {
+        var sudoCalled = false;
+        final client = _FakeSshClient((command) async {
+          return _FakeSession(
+            stdoutText: _framed(_record(bad, '644', 'f', '10', '1700000000')),
+          );
+        });
+        final escalation = _FakeEscalation(
+          onRun: (_) async {
+            sudoCalled = true;
+            return '';
+          },
+        );
+        final backend = ScpFileBackend(client, escalation: escalation);
+        await expectLater(
+          backend.list('/srv/project'),
+          throwsA(isA<FileSystemException>()),
+          reason: 'SCP list must refuse: $bad',
+        );
+        expect(sudoCalled, isFalse);
+        await backend.close();
+      }
+
+      final client = _FakeSshClient((command) async {
+        return _FakeSession(
+          stdoutText: _framed(
+            _record(r'foo\bar.txt', '644', 'f', '10', '1700000000'),
+          ),
+        );
+      });
+      final backend = ScpFileBackend(client);
+      final entries = await backend.list('/srv/project');
+      expect(entries.map((e) => e.name), [r'foo\bar.txt']);
+      await backend.close();
     });
   });
 

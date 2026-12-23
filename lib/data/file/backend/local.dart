@@ -17,7 +17,7 @@ class LocalFileBackend implements FileBackend {
   Future<List<String>> reachableRoots() async => const [];
 
   @override
-  FileBackendTraits get traits => const FileBackendTraits(
+  FileBackendTraits get traits => FileBackendTraits(
     // `FileStat.mode` is there on POSIX and meaningless on Windows, and this
     // one class serves both. Reported as absent rather than as a number that
     // means nothing on half the platforms it runs on.
@@ -26,6 +26,7 @@ class LocalFileBackend implements FileBackend {
     // Nothing to escalate to. A local shell runs as whoever runs the app, so
     // "try again with sudo" would be the same user asking twice.
     sudoFallback: false,
+    windowsPaths: Platform.isWindows,
   );
 
   @override

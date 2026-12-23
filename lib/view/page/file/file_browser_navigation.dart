@@ -403,13 +403,10 @@ extension _Navigation on _FileBrowserPageState {
   List<FileEntry> _named(List<FileEntry> entries) {
     final safe = <FileEntry>[];
     for (final entry in entries) {
-      final name = entry.name;
-      if (name.isEmpty ||
-          name == '.' ||
-          name == '..' ||
-          name.contains('/') ||
-          name.contains(r'\')) {
-        Loggers.app.warning('Dropping a listing entry that is a path: $name');
+      if (!isValidFileEntryName(entry.name)) {
+        Loggers.app.warning(
+          'Dropping a listing entry that is a path: ${entry.name}',
+        );
         continue;
       }
       safe.add(entry);

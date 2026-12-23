@@ -78,7 +78,10 @@ extension _Actions on _FileBrowserPageState {
     // segment here renames or creates somewhere else — `../outside` in a
     // browser rooted at `/home/me` resolves to `/home/outside`. `BrowsePath`
     // guards where the browser *goes*, and never sees these.
-    if (name.contains('/') || name.contains(r'\') || name == '.' || name == '..') {
+    if (!isValidFileEntryNameForTarget(
+      name,
+      windows: backend.traits.windowsPaths,
+    )) {
       Toast.error(libL10n.invalid);
       return null;
     }
@@ -324,12 +327,22 @@ extension _Actions on _FileBrowserPageState {
 
     final queue = ref.read(fileTransferProvider.notifier);
     final dropped = <({FileRef source, FileRef destination, bool isDir})>[];
+    final windowsDest = backend.traits.windowsPaths;
+    var skippedInvalid = false;
     for (final file in files) {
-      final source = LocalFileRef(file.path.replaceAll(r'\', '/'));
+      final normalized = isWindows ? file.path.replaceAll(r'\', '/') : file.path;
+      final source = LocalFileRef(normalized);
+      if (!isValidFileEntryNameForTarget(source.name, windows: windowsDest)) {
+        skippedInvalid = true;
+        continue;
+      }
       final destination = refOf(BrowsePath.join(_path.path, source.name));
       final isDir = await FileSystemEntity.isDirectory(file.path);
       if (!canTransferEntry(source, destination, isDir: isDir)) continue;
       dropped.add((source: source, destination: destination, isDir: isDir));
+    }
+    if (skippedInvalid) {
+      Toast.error(libL10n.invalid);
     }
     // Not returned from when gone: the Android copies below still go.
     final settledResult = mounted

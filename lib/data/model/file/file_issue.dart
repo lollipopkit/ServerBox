@@ -33,6 +33,11 @@ FileIssue classifyFileError(Object? error) => switch (error) {
   // protected folders such as Documents is a PathAccessException too.
   PathNotFoundException() => FileIssue.notFound,
   PathAccessException() => FileIssue.denied,
+  // Other `FileSystemException`s are typed local or validation errors (such as
+  // refusing a path-traversal listing entry or excessive tree depth), never
+  // raw shell text; falling through to `_classifyText` would let a malicious
+  // remote filename containing "permission denied" trigger sudo escalation.
+  FileSystemException() => FileIssue.unknown,
   SftpStatusError(:final code) => switch (code) {
     SftpStatusCode.noSuchFile => FileIssue.notFound,
     SftpStatusCode.permissionDenied => FileIssue.denied,
