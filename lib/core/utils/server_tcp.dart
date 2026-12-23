@@ -13,6 +13,7 @@ import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/local_tunnel.dart';
+import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/utils/tcp_connect.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -77,6 +78,7 @@ class ServerTcpDialer {
   ServerTcpDialer({
     required this.spi,
     required this._ssh,
+    this._unattendedSsh,
     MonitorAccess? Function()? relayGrant,
     ServerTransport? Function()? activeTransport,
     String? Function()? activeRouteNodeId,
@@ -94,6 +96,7 @@ class ServerTcpDialer {
   final Set<ServerTransport> transports;
 
   final Future<ServerTcpSsh> Function() _ssh;
+  final Future<ServerTcpSsh> Function()? _unattendedSsh;
   final MonitorAccess? Function() _relayGrant;
   final ServerTransport? Function() _activeTransport;
   final String? Function() _activeRouteNodeId;
@@ -161,8 +164,13 @@ class ServerTcpDialer {
   /// client's first connect, where nothing would try it. That connection is
   /// what the first accepted socket is carried over; later ones dial again.
   /// The tunnel closes itself when an SSH connection under it ends.
-  Future<SshLocalTunnel> loopback(String host, int port) =>
-      _either((transport) => _loopbackOver(transport, host, port));
+  Future<SshLocalTunnel> loopback(
+    String host,
+    int port, {
+    bool unattended = false,
+  }) => _either(
+    (transport) => _loopbackOver(transport, host, port, unattended: unattended),
+  );
 
   /// Releases the monitor lease [open] and [connect] share. Channels and
   /// tunnels already open are not affected.
@@ -324,21 +332,26 @@ class ServerTcpDialer {
   Future<SshLocalTunnel> _loopbackOver(
     ServerTransport transport,
     String host,
-    int port,
-  ) async {
+    int port, {
+    bool unattended = false,
+  }) async {
     final SshTunnelDialer dial;
     final Future<void> done;
     void Function()? release;
     switch (transport) {
       case ServerTransport.ssh:
-        final ssh = await _ssh();
+        final ssh = await (unattended && _unattendedSsh != null
+            ? _unattendedSsh()
+            : _ssh());
         dial = () => _opened(ssh.forward(host, port));
         done = ssh.done;
       case ServerTransport.monitorHttp:
         // The server's shared pooled route lease for the tunnel's life rather
         // than one per dial: acquired again once a transport error or network
         // change retires it, so later connections take another route.
-        final holder = RouteMonitorHolder(_acquireRouteMonitor);
+        final holder = RouteMonitorHolder(
+          (cancel) => _acquireRouteMonitor(cancel, unattended: unattended),
+        );
         dial = () => holder.run((client) => _monitorDial(client, host, port));
         release = holder.release;
         // No SSH connection to outlive: the relay socket is opened per
@@ -381,13 +394,17 @@ class ServerTcpDialer {
     }
   }
 
-  Future<RouteMonitorLease> _acquireRouteMonitor(DialCancel cancel) =>
-      RouteDialService.acquireMonitor(
-        spi,
-        preferNodeId: _activeRouteNodeId(),
-        cancel: cancel,
-        timeout: openTimeout,
-      );
+  Future<RouteMonitorLease> _acquireRouteMonitor(
+    DialCancel cancel, {
+    bool unattended = false,
+  }) => RouteDialService.acquireMonitor(
+    spi,
+    preferNodeId: _activeRouteNodeId(),
+    cancel: cancel,
+    timeout: openTimeout,
+    unattended: unattended ? NonInteractiveSsh() : null,
+    allowProxyCommandPrompt: !unattended,
+  );
 
   static Future<SshTunnelChannel> _monitorDial(
     MonitorHttpClient client,

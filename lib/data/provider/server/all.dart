@@ -216,6 +216,8 @@ class ServersNotifier extends _$ServersNotifier {
 
   void _parkForApproval(String id, Set<String> manualDisconnected) {
     if (manualDisconnected.add(id)) {
+      _manualDisconnectGenerations[id] =
+          (_manualDisconnectGenerations[id] ?? 0) + 1;
       _approvalParkedIds.add(id);
     }
   }
@@ -702,7 +704,10 @@ class ServersNotifier extends _$ServersNotifier {
         _parkForApproval(spi.id, newManualDisconnected);
       } else {
         _approvalParkedIds.remove(spi.id);
-        newManualDisconnected.add(spi.id);
+        if (newManualDisconnected.add(spi.id)) {
+          _manualDisconnectGenerations[spi.id] =
+              (_manualDisconnectGenerations[spi.id] ?? 0) + 1;
+        }
       }
     } else {
       _approvalParkedIds.remove(spi.id);
@@ -850,6 +855,8 @@ class ServersNotifier extends _$ServersNotifier {
       newServers.remove(old.id);
       if (newManualDisconnected.remove(old.id)) {
         newManualDisconnected.add(newSpi.id);
+        _manualDisconnectGenerations[newSpi.id] =
+            (_manualDisconnectGenerations[newSpi.id] ?? 0) + 1;
       }
       if (_approvalParkedIds.remove(old.id)) {
         _approvalParkedIds.add(newSpi.id);

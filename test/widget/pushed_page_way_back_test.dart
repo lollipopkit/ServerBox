@@ -465,6 +465,10 @@ class _OfflineServer extends ServerNotifier {
       throw StateError('offline');
 
   @override
+  Future<CommandExec> ensureUnattendedExec() async =>
+      throw StateError('offline');
+
+  @override
   Future<CommandExec> ensureScriptExec({
     VoidCallback? onSshDial,
     bool unattended = false,
@@ -473,5 +477,9 @@ class _OfflineServer extends ServerNotifier {
 
   @override
   Future<SSHClient> ensureShellClient({VoidCallback? onSshDial}) async =>
+      throw StateError('offline');
+
+  @override
+  Future<SSHClient> ensureUnattendedShellClient() async =>
       throw StateError('offline');
 }

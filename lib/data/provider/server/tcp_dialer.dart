@@ -14,6 +14,9 @@ extension ServerTcpDialerRef on Ref {
     ssh: () async => ServerTcpSsh.client(
       await read(serverProvider(spi.id).notifier).ensureShellClient(),
     ),
+    unattendedSsh: () async => ServerTcpSsh.client(
+      await read(serverProvider(spi.id).notifier).ensureUnattendedShellClient(),
+    ),
     relayGrant: () => read(serverProvider(spi.id)).agentAccess,
     activeTransport: () => read(serverProvider(spi.id)).activeTransport,
     activeRouteNodeId: () => read(serverProvider(spi.id)).activeRouteNodeId,

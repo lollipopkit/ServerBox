@@ -743,8 +743,9 @@ abstract final class RouteDialService {
     final effectiveHostKeys = graph?.knownHostFingerprints ?? liveHostKeys;
     final effectiveKeysForPool =
         preloadedKeyMap ?? capturedStoredKeyMap ?? liveStoredKeys;
-    final effectiveApproved =
-        graph?.approvedProxyCommands ?? ProxyCommandTrust.loadAll();
+    final effectiveApproved = getIt.isRegistered<SettingStore>()
+        ? ProxyCommandTrust.loadAll()
+        : (graph?.approvedProxyCommands ?? const <String, String>{});
     final effectiveAllowPrompt =
         allowProxyCommandPrompt ?? (unattended == null);
     final noProxyCommandPrompt =
@@ -832,7 +833,9 @@ abstract final class RouteDialService {
           storedPrivateKeysByKeyId: capturedStoredKeyMap,
           knownHostFingerprints: hostKeys,
           approvedProxyCommands: Map<String, String>.of(
-            dialSnapshot.approvedProxyCommands,
+            getIt.isRegistered<SettingStore>()
+                ? ProxyCommandTrust.loadAll()
+                : dialSnapshot.approvedProxyCommands,
           ),
           hostCertAuthorities: loadHostCertAuthorities(),
           serverNamesById: serverNames,
@@ -1109,7 +1112,9 @@ abstract final class RouteDialService {
           tailscaleAccountsById: planner.tailscaleAccountsById,
           knownHostFingerprints: hostKeys,
           approvedProxyCommands: Map<String, String>.of(
-            dialSnapshot.approvedProxyCommands,
+            getIt.isRegistered<SettingStore>()
+                ? ProxyCommandTrust.loadAll()
+                : dialSnapshot.approvedProxyCommands,
           ),
           hostCertAuthorities: loadHostCertAuthorities(),
           serverNamesById: serverNames,
@@ -1757,7 +1762,9 @@ abstract final class RouteDialService {
         graph.knownHostFingerprints,
       ),
       approvedProxyCommands: Map<String, String>.of(
-        graph.approvedProxyCommands,
+        getIt.isRegistered<SettingStore>()
+            ? ProxyCommandTrust.loadAll()
+            : graph.approvedProxyCommands,
       ),
       hostCertAuthorities: hostCertAuthorities,
       serverNamesById: {...graph.serverNames, graph.serverId: graph.serverName},

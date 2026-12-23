@@ -28,6 +28,7 @@ import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/dial_hooks.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/tailscale/errors.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
@@ -128,6 +129,7 @@ void main() {
     storedVersion = SchemaVersion.stored;
     await Stores.init();
     await SchemaVersion.migrate(kSchemaMigrations);
+    await ProxyCommandTrust.approveNodes(Stores.node.fetch());
   });
 
   tearDownAll(() async {

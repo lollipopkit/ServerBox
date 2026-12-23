@@ -57,6 +57,7 @@ class LibvirtBackend extends _LibvirtCore with _Snapshots, _Storage, _Hardware, 
   LibvirtBackend({
     required super.serverId,
     required super.exec,
+    super.unattendedExec,
     super.byteExec,
     super.canStream,
     super.now,
@@ -78,6 +79,8 @@ class LibvirtBackend extends _LibvirtCore with _Snapshots, _Storage, _Hardware, 
     return LibvirtBackend(
       serverId: serverId,
       exec: () => ref.read(serverProvider(serverId).notifier).ensureExec(),
+      unattendedExec: () =>
+          ref.read(serverProvider(serverId).notifier).ensureUnattendedExec(),
       knownSudoPassword: () => SudoPassword.known(serverId),
       onSudoRejected: () => SudoPassword.forget(serverId),
       rememberSudoPassword: () => SudoPassword.rememberInMemory,
@@ -112,15 +115,25 @@ class LibvirtBackend extends _LibvirtCore with _Snapshots, _Storage, _Hardware, 
   Future<vl.VirtHostProbe> probe() => _run(ffi.virtProbeScript(), ffi.virtLibvirtProbe);
 
   @override
-  Future<VirtSnapshot> load() async {
+  Future<VirtSnapshot> load() => _load(unattended: false);
+
+  /// Loads host state without raising interactive prompts (for periodic
+  /// automatic refreshes).
+  Future<VirtSnapshot> loadUnattended() => _load(unattended: true);
+
+  Future<VirtSnapshot> _load({required bool unattended}) async {
     // Checked here as well as by [_rates] below: the check is what tells a
     // refusal [_run] answers with sudo from a listing.
-    final raw = await _run(ffi.virtOverviewScript(), ({required String raw}) async {
-      await ffi.virtOverviewCheck(raw: raw);
-      return raw;
-    });
+    final raw = await _run(
+      ffi.virtOverviewScript(),
+      ({required String raw}) async {
+        await ffi.virtOverviewCheck(raw: raw);
+        return raw;
+      },
+      unattended: unattended,
+    );
     final at = _now();
-    await _readPoolTypes();
+    await _readPoolTypes(unattended: unattended);
     final vv.VirtHostReport view;
     try {
       view = _rates.view(
@@ -217,6 +230,7 @@ abstract class _LibvirtCore implements VirtBackend {
   _LibvirtCore({
     required this.serverId,
     required this._exec,
+    this._unattendedExec,
     this._byteExec,
     this._canStream,
     DateTime Function()? now,
@@ -241,6 +255,7 @@ abstract class _LibvirtCore implements VirtBackend {
   final String serverId;
 
   final Future<CommandExec> Function() _exec;
+  final Future<CommandExec> Function()? _unattendedExec;
   final Future<CommandByteExec> Function()? _byteExec;
   final bool Function()? _canStream;
   final DateTime Function() _now;
@@ -339,12 +354,13 @@ abstract class _LibvirtCore implements VirtBackend {
   /// [_poolTypes], read on the first [load] that gets this far. A daemon
   /// that gains a backend (LVM installed, the daemon restarted) is seen by
   /// a new backend: this one keeps what it read.
-  Future<void> _readPoolTypes() async {
+  Future<void> _readPoolTypes({bool unattended = false}) async {
     if (_poolTypesRead) return;
     try {
       _poolTypes = await _run(
         ffi.virtPoolTypesScript(),
         ({required String raw}) async => ffi.parseVirtPoolTypes(raw: raw),
+        unattended: unattended,
       );
       _poolTypesRead = true;
     } on VirtErr catch (e, s) {
@@ -381,10 +397,13 @@ abstract class _LibvirtCore implements VirtBackend {
     String script,
     Future<T> Function({required String raw}) parse, {
     bool action = false,
+    bool unattended = false,
   }) async {
     final CommandExec exec;
     try {
-      exec = await _exec();
+      exec = await (unattended && _unattendedExec != null
+          ? _unattendedExec()
+          : _exec());
     } catch (e) {
       throw _unreachable(e);
     }

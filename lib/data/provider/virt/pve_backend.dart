@@ -63,6 +63,7 @@ class PveBackend implements VirtBackend {
     required this.serverId,
     required this._config,
     required PveTunnel tunnel,
+    PveTunnel? unattendedTunnel,
     required this._connect,
     this.user,
     this.sshKeyId,
@@ -73,7 +74,8 @@ class PveBackend implements VirtBackend {
     this._onClose,
     this.taskPoll = const Duration(seconds: 1),
     this.taskTimeout = const Duration(minutes: 10),
-  }) : _openTunnel = tunnel;
+  }) : _openTunnel = tunnel,
+       _openUnattendedTunnel = unattendedTunnel;
 
   /// The backend for [spi], connecting through its `ServerTcpDialer` and
   /// writing a confirmed certificate to `Stores.pve`.
@@ -99,6 +101,8 @@ class PveBackend implements VirtBackend {
       serverId: spi.id,
       config: config,
       tunnel: dialer.loopback,
+      unattendedTunnel: (host, port) =>
+          dialer.loopback(host, port, unattended: true),
       connect: dialer.startConnect,
       user: sshCred?.user,
       sshKeyId: liveSshKeyId,
@@ -145,6 +149,7 @@ class PveBackend implements VirtBackend {
 
   PveConfig _config;
   final PveTunnel _openTunnel;
+  final PveTunnel? _openUnattendedTunnel;
   final PveConnect _connect;
   final void Function(String fingerprint)? _onCertConfirmed;
   final void Function()? _onClose;
@@ -154,6 +159,7 @@ class PveBackend implements VirtBackend {
   PveSession? _session;
   SshLocalTunnel? _tunnel;
   Future<PveSession>? _opening;
+  Future<PveSession>? _openingUnattended;
   bool _closed = false;
 
   /// The certificate a console's or an upload's own connection was last
@@ -193,6 +199,12 @@ class PveBackend implements VirtBackend {
   @override
   Future<VirtSnapshot> load() async {
     return (await _rust((s) => s.load())).snapshotOf(serverId);
+  }
+
+  /// Loads host state without raising interactive prompts (for periodic
+  /// automatic refreshes).
+  Future<VirtSnapshot> loadUnattended() async {
+    return (await _rust((s) => s.load(), unattended: true)).snapshotOf(serverId);
   }
 
   @override
@@ -765,19 +777,26 @@ class PveBackend implements VirtBackend {
 
   /// The session, with a live tunnel under it. Opened once however many
   /// callers ask.
-  Future<PveSession> _ensure() async {
+  Future<PveSession> _ensure({bool unattended = false}) async {
     if (_closed) throw StateError('PveBackend used after close');
     final session = _session;
     final tunnel = _tunnel;
     if (session != null && tunnel != null && !tunnel.isClosed) return session;
+    if (unattended) {
+      return _openingUnattended ??=
+          _open(unattended: true).whenComplete(() => _openingUnattended = null);
+    }
     return _opening ??= _open().whenComplete(() => _opening = null);
   }
 
-  Future<PveSession> _open() async {
+  Future<PveSession> _open({bool unattended = false}) async {
     final base = _base;
     final SshLocalTunnel tunnel;
     try {
-      tunnel = await _openTunnel(base.host, base.hasPort ? base.port : 443);
+      final opener = unattended && _openUnattendedTunnel != null
+          ? _openUnattendedTunnel
+          : _openTunnel;
+      tunnel = await opener(base.host, base.hasPort ? base.port : 443);
     } catch (e) {
       throw _toErr(e);
     }
@@ -790,7 +809,7 @@ class PveBackend implements VirtBackend {
     // which the new configuration's credentials must never be sent to.
     if ('$_base' != '$base') {
       await tunnel.close();
-      return _open();
+      return _open(unattended: unattended);
     }
     final stale = _tunnel;
     _tunnel = tunnel;
@@ -817,8 +836,11 @@ class PveBackend implements VirtBackend {
 
   /// Runs [call] in the session; a failure is a [VirtErr]. A transport
   /// failure lets the tunnel go, so the next call opens another.
-  Future<T> _rust<T>(Future<T> Function(PveSession s) call) async {
-    final session = await _ensure();
+  Future<T> _rust<T>(
+    Future<T> Function(PveSession s) call, {
+    bool unattended = false,
+  }) async {
+    final session = await _ensure(unattended: unattended);
     try {
       return await call(session);
     } on PveError catch (e) {

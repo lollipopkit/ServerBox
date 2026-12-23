@@ -23,6 +23,7 @@ bool isSshAuthCancelled(Object error) => switch (error) {
   SshAuthCancelled() => true,
   ProxyCommandRejectedException() => true,
   CloudflareAccessErr(type: CloudflareAccessErrType.loginCancelled) => true,
+  ServerTcpErr(:final cause?) => isSshAuthCancelled(cause),
   SSHErr(:final cause?) => isSshAuthCancelled(cause),
   SSHAuthAbortError(:final reason?) => isSshAuthCancelled(reason),
   _ => false,
@@ -48,6 +49,7 @@ bool isTransportFailoverBlocked(Object error) => switch (error) {
   SSHAuthAbortError(:final reason) =>
     reason != null && isTransportFailoverBlocked(reason),
   SSHSocketError(:final error) => isTransportFailoverBlocked(error),
+  ServerTcpErr(:final cause?) => isTransportFailoverBlocked(cause),
   SSHErr(:final type, :final cause) =>
     type == SSHErrType.passwordChangeRequired ||
         (cause != null && isTransportFailoverBlocked(cause)),

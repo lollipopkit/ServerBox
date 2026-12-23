@@ -1546,6 +1546,9 @@ class ServerNotifier extends _$ServerNotifier
   Future<SSHClient> ensureShellClient({VoidCallback? onSshDial}) =>
       _ensureShellClient(onSshDial: onSshDial);
 
+  Future<SSHClient> ensureUnattendedShellClient() =>
+      _ensureShellClient(unattended: NonInteractiveSsh());
+
   Future<SSHClient> _ensureShellClient({
     VoidCallback? onSshDial,
     NonInteractiveSsh? unattended,

@@ -6,8 +6,11 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/pve/console.dart';
+import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/utils/refresh_interval.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
+import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server.dart' show ServerConn;
@@ -588,6 +591,18 @@ class VirtHostNotifier extends _$VirtHostNotifier {
   /// state — see [_generation].
   bool _current(int generation) => ref.mounted && generation == _generation;
 
+  static bool _needsUserInput(VirtErr? err) =>
+      err != null && (err.needsInput || _causeNeedsInput(err.cause));
+
+  static bool _causeNeedsInput(Object? cause) => switch (cause) {
+    null => false,
+    SshInteractionRequired() || ProxyCommandRejectedException() => true,
+    final c when isSshAuthCancelled(c) => true,
+    ServerTcpErr(:final cause?) => _causeNeedsInput(cause),
+    SSHErr(:final cause?) => _causeNeedsInput(cause),
+    _ => false,
+  };
+
   /// Loads the host again. [auto] is the timer's: unannounced, and skipped
   /// while the error waits for the user.
   Future<void> refresh({bool auto = false}) async {
@@ -598,13 +613,19 @@ class VirtHostNotifier extends _$VirtHostNotifier {
       _again = true;
       return (_againDone ??= Completer<void>()).future;
     }
-    if (auto && (state.error?.needsInput ?? false)) return;
+    if (auto && _needsUserInput(state.error)) return;
     final backend = _backendOrNull;
     if (backend == null) return;
     _refreshing = true;
     if (!auto) state = state.copyWith(loading: true);
     try {
-      final snapshot = await backend.load();
+      final snapshot = auto
+          ? switch (backend) {
+              final LibvirtBackend b => await b.loadUnattended(),
+              final PveBackend b => await b.loadUnattended(),
+              _ => await backend.load(),
+            }
+          : await backend.load();
       if (!ref.mounted || !identical(backend, _backendOrNull)) return;
       state = state.copyWith(
         data: snapshot,

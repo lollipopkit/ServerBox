@@ -68,6 +68,9 @@ final class _Server extends ServerNotifier {
   Future<CommandExec> ensureExec({VoidCallback? onSshDial}) async => exec;
 
   @override
+  Future<CommandExec> ensureUnattendedExec() async => exec;
+
+  @override
   bool isExecCurrent(CommandExec exec, Spi spi) => state.spi == spi;
 
   /// An edit that keeps the id and moves the route.

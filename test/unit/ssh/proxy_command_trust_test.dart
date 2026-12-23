@@ -1055,5 +1055,215 @@ Host serverbox-proxycommand-poc
       serverNotifier.updateSpi(spi);
       expect(container.read(serverProvider(spi.id)).status.err, isNull);
     });
+
+    test('revoked approval cannot be authorized by a retained RouteGraph snapshot when SettingStore is registered', () async {
+      await RouteDialService.resetPoolsForTesting();
+      addTearDown(RouteDialService.resetPoolsForTesting);
+
+      final cmdHop = const CommandNode(
+        id: 'mon-stale-cmd',
+        ownerServerId: 'srv-stale-graph',
+        command: 'nc %h %p',
+      );
+      final sshCred = const route.SshCredential(
+        id: 'mon-stale-ssh-cred',
+        ownerServerId: 'srv-stale-graph',
+        user: 'demo',
+      );
+      final sshHop = const SshNode(
+        id: 'mon-stale-ssh',
+        ownerServerId: 'srv-stale-graph',
+        host: '127.0.0.1',
+        credentialId: 'mon-stale-ssh-cred',
+        via: 'mon-stale-cmd',
+      );
+      final monCred = const route.MonitorCredential(
+        id: 'mon-stale-cred',
+        ownerServerId: 'srv-stale-graph',
+        pwd: 'secret',
+      );
+      final monNode = MonitorNode(
+        id: 'mon-stale-node',
+        ownerServerId: 'srv-stale-graph',
+        url: Uri.parse('https://127.0.0.1:3770'),
+        credentialId: monCred.id,
+        via: sshHop.id,
+      );
+      final spi = Spi(
+        id: 'srv-stale-graph',
+        name: 'stale-graph',
+        routes: [ServerRoute(nodeId: monNode.id)],
+      );
+      Stores.server.saveWithOwned(
+        spi,
+        credentials: [sshCred, monCred],
+        nodes: [cmdHop, sshHop, monNode],
+      );
+      await ProxyCommandTrust.approve(cmdHop.id, cmdHop.command);
+      final retainedGraph = RouteDialService.snapshotGraph(spi);
+      expect(retainedGraph.approvedProxyCommands[cmdHop.id], isNotNull);
+
+      // Revoke live approval; stale graph snapshot must NOT authorize execution.
+      await ProxyCommandTrust.forget(cmdHop.id);
+      expect(
+        ProxyCommandTrust.isApproved(
+          cmdHop.id,
+          cmdHop.command,
+          snapshot: retainedGraph.approvedProxyCommands,
+        ),
+        isFalse,
+      );
+
+      final hooks = _RecordingDialHooks();
+      final prevHooks = SshDialHooks.current;
+      SshDialHooks.current = hooks;
+      addTearDown(() => SshDialHooks.current = prevHooks);
+
+      await expectLater(
+        RouteDialService.acquireMonitor(
+          spi,
+          graph: retainedGraph,
+          allowProxyCommandPrompt: false,
+        ),
+        throwsA(isA<ProxyCommandApprovalRequiredException>()),
+      );
+      expect(hooks.opened, isEmpty);
+    });
+
+    test('ProxyCommandTrust.showPrompt keeps shared sheet open when one of two waiters cancels', () async {
+      final cmdNode = const CommandNode(
+        id: 'shared-cmd-node',
+        name: 'Shared Cmd',
+        command: 'nc %h %p',
+      );
+      final sheetDecision = Completer<bool>();
+      var sheetOpenCount = 0;
+      var sheetCancelCount = 0;
+      final prevSheet = ProxyCommandSheet.show;
+      ProxyCommandSheet.show = (info, _) {
+        sheetOpenCount++;
+        info.cancel?.listen(() {
+          sheetCancelCount++;
+          if (!sheetDecision.isCompleted) sheetDecision.complete(false);
+        });
+        return sheetDecision.future;
+      };
+      addTearDown(() => ProxyCommandSheet.show = prevSheet);
+
+      final cancelA = DialCancel();
+      final cancelB = DialCancel();
+      final futureA = ProxyCommandTrust.showPrompt(
+        ProxyCommandPromptInfo(
+          spi: const Spi(id: 'srv-a', name: 'srv-a'),
+          node: cmdNode,
+          command: cmdNode.command,
+          resolvedCommand: 'nc 10.0.0.1 22',
+          cancel: cancelA,
+        ),
+      );
+      final futureB = ProxyCommandTrust.showPrompt(
+        ProxyCommandPromptInfo(
+          spi: const Spi(id: 'srv-b', name: 'srv-b'),
+          node: cmdNode,
+          command: cmdNode.command,
+          resolvedCommand: 'nc 10.0.0.2 22',
+          cancel: cancelB,
+        ),
+      );
+
+      expect(sheetOpenCount, 1);
+
+      // Server A disconnects: only A resolves false; sheet stays open for B.
+      cancelA.cancel();
+      expect(await futureA, isFalse);
+      expect(sheetCancelCount, 0);
+
+      // User approves the sheet -> B receives true.
+      sheetDecision.complete(true);
+      expect(await futureB, isTrue);
+
+      // Now verify cancelling the sole waiter closes the sheet immediately.
+      final soloDecision = Completer<bool>();
+      var soloCancelled = false;
+      ProxyCommandSheet.show = (info, _) {
+        info.cancel?.listen(() {
+          soloCancelled = true;
+          if (!soloDecision.isCompleted) soloDecision.complete(false);
+        });
+        return soloDecision.future;
+      };
+      final cancelC = DialCancel();
+      final futureC = ProxyCommandTrust.showPrompt(
+        ProxyCommandPromptInfo(
+          spi: const Spi(id: 'srv-c', name: 'srv-c'),
+          node: cmdNode,
+          command: cmdNode.command,
+          resolvedCommand: 'nc 10.0.0.3 22',
+          cancel: cancelC,
+        ),
+      );
+      cancelC.cancel();
+      expect(await futureC, isFalse);
+      expect(soloCancelled, isTrue);
+    });
+
+    test('approval parking advances manualDisconnectGeneration to invalidate pending refreshes', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final notifier = container.read(serversProvider.notifier);
+      final cred = const route.SshCredential(
+        id: 'c-gen',
+        ownerServerId: 'srv-gen',
+        user: 'demo',
+      );
+      final directNode = SshNode(
+        id: 'n-ssh-gen',
+        ownerServerId: 'srv-gen',
+        host: '127.0.0.1',
+        credentialId: cred.id,
+      );
+      final spi = Spi(
+        id: 'srv-gen',
+        name: 'srv-gen',
+        routes: [ServerRoute(nodeId: directNode.id)],
+      );
+      await notifier.save(
+        null,
+        spi,
+        ownedCredentials: [cred],
+        ownedNodes: [directNode],
+      );
+      final genBefore = notifier.manualDisconnectGeneration(spi.id);
+
+      final cmdNode = const CommandNode(
+        id: 'n-cmd-gen',
+        ownerServerId: 'srv-gen',
+        command: 'nc %h %p',
+      );
+      final viaNode = directNode.copyWith(via: () => cmdNode.id);
+      await notifier.save(
+        spi,
+        spi,
+        expectedOwnedCredentials: {cred.id: cred},
+        expectedOwnedNodes: {directNode.id: directNode},
+        ownedCredentials: [cred],
+        ownedNodes: [cmdNode, viaNode],
+      );
+      final genAfterPark = notifier.manualDisconnectGeneration(spi.id);
+      expect(genAfterPark, genBefore + 1);
+
+      // Saving again while already parked does not advance generation again.
+      final cmdNode2 = cmdNode.copyWith(command: 'nc -w 2 %h %p');
+      await notifier.save(
+        spi,
+        spi,
+        expectedOwnedCredentials: {cred.id: cred},
+        expectedOwnedNodes: {cmdNode.id: cmdNode, viaNode.id: viaNode},
+        ownedCredentials: [cred],
+        ownedNodes: [cmdNode2, viaNode],
+      );
+      expect(notifier.manualDisconnectGeneration(spi.id), genAfterPark);
+    });
   });
 }

@@ -5,7 +5,10 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
+import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/container/disk_usage.dart';
 import 'package:server_box/data/model/container/image.dart';
@@ -147,9 +150,17 @@ class ContainerNotifier extends _$ContainerNotifier {
     // Whatever was running is now stale and will return without finishing, so
     // the guard has to be lifted here or nothing could ever refresh again.
     _refreshing = false;
+    _awaitingInteraction = false;
     _rejectedSavedPassword = null;
     return ++_refreshGeneration;
   }
+
+  bool _awaitingInteraction = false;
+
+  static bool _isInteractionError(Object e) =>
+      e is SshInteractionRequired ||
+      e is ProxyCommandRejectedException ||
+      isSshAuthCancelled(e);
 
   Future<ContainerErr?> _queueRefresh(
     ContainerRefreshTarget target,
@@ -198,8 +209,9 @@ class ContainerNotifier extends _$ContainerNotifier {
     Completer<bool> completer,
     ContainerType type,
     ContainerRefreshTarget target,
-    String? containerHost,
-  ) async {
+    String? containerHost, {
+    bool isAuto = false,
+  }) async {
     /// Podman is rootless, and Windows has no POSIX sudo.
     if (type == ContainerType.podman || _isWindows) {
       return completer.complete(false);
@@ -208,12 +220,28 @@ class ContainerNotifier extends _$ContainerNotifier {
       return completer.complete(false);
     }
 
+    final CommandExec exec;
+    try {
+      final serverNotifier = ref.read(serverProvider(serverId).notifier);
+      exec = isAuto
+          ? await serverNotifier.ensureUnattendedExec()
+          : await serverNotifier.ensureExec();
+    } catch (e, trace) {
+      Loggers.app.warning('Container sudo check skipped: exec unavailable', e, trace);
+      if (identical(_sudoCompleters[target], completer)) {
+        _sudoCompleters[target] = Completer<bool>();
+      }
+      if (!completer.isCompleted) {
+        completer.completeError(e, trace);
+      }
+      return;
+    }
+
     try {
       final probe = switch (target) {
         ContainerRefreshTarget.containers => 'ps',
         ContainerRefreshTarget.images => 'images',
       };
-      final exec = await ref.read(serverProvider(serverId).notifier).ensureExec();
       final res = await exec.run(
         _wrap(
           ffi.containerCommand(
@@ -294,7 +322,9 @@ class ContainerNotifier extends _$ContainerNotifier {
     if (needSudo && password == null) return;
 
     try {
-      final exec = await ref.read(serverProvider(serverId).notifier).ensureExec();
+      final exec = await ref
+          .read(serverProvider(serverId).notifier)
+          .ensureUnattendedExec();
       if (_isStaleRefresh(generation)) return;
       final result = await exec.runWithSudo(
         _wrap(
@@ -428,6 +458,8 @@ class ContainerNotifier extends _$ContainerNotifier {
     int? generation,
     String? password,
   }) async {
+    if (isAuto && _awaitingInteraction) return null;
+    if (!isAuto) _awaitingInteraction = false;
     _refreshing = true;
     final refreshGeneration = generation ?? _refreshGeneration;
     var shouldFinish = true;
@@ -449,10 +481,25 @@ class ContainerNotifier extends _$ContainerNotifier {
 
       final sudo = _sudoCompleters[target]!;
       if (!sudo.isCompleted) {
-        unawaited(_requiresSudo(sudo, type, target, containerHost));
+        unawaited(
+          _requiresSudo(sudo, type, target, containerHost, isAuto: isAuto),
+        );
       }
 
-      final needSudo = await sudo.future;
+      final bool needSudo;
+      try {
+        needSudo = await sudo.future;
+      } catch (e, trace) {
+        _ensureRefreshCurrent(refreshGeneration, serverChanged: serverChanged);
+        if (_isInteractionError(e)) _awaitingInteraction = true;
+        Loggers.app.warning('Container refresh connection failed', e, trace);
+        final err = ContainerErr(
+          type: ContainerErrType.noClient,
+          message: '$e',
+        );
+        _setRefreshError(target, err);
+        return err;
+      }
       _ensureRefreshCurrent(refreshGeneration, serverChanged: serverChanged);
 
       /// If sudo is required and auto refresh is enabled, skip the refresh
@@ -511,7 +558,9 @@ class ContainerNotifier extends _$ContainerNotifier {
         // Asked for rather than held: a server reached over its monitor agent
         // has no connection sitting there until something needs one, and a
         // failure to open one is reported below like any other.
-        final exec = await serverNotifier.ensureExec();
+        final exec = isAuto
+            ? await serverNotifier.ensureUnattendedExec()
+            : await serverNotifier.ensureExec();
         _ensureRefreshCurrent(
           refreshGeneration,
           serverChanged: () => serverChanged() || !serverNotifier.isExecCurrent(exec, spi),
@@ -525,6 +574,7 @@ class ContainerNotifier extends _$ContainerNotifier {
         rethrow;
       } catch (e, trace) {
         _ensureRefreshCurrent(refreshGeneration, serverChanged: serverChanged);
+        if (_isInteractionError(e)) _awaitingInteraction = true;
         Loggers.app.warning('Container refresh execution failed', e, trace);
         final err = ContainerErr(
           type: ContainerErrType.noClient,
@@ -941,7 +991,14 @@ class ContainerNotifier extends _$ContainerNotifier {
       if (!sudo.isCompleted) {
         unawaited(_requiresSudo(sudo, type, target, containerHost));
       }
-      final needSudo = await sudo.future;
+      final bool needSudo;
+      try {
+        needSudo = await sudo.future;
+      } catch (e, trace) {
+        if (_isStaleRefresh(generation)) return null;
+        Loggers.app.warning('Container command connection failed', e, trace);
+        return ContainerErr(type: ContainerErrType.noClient, message: '$e');
+      }
       if (_isStaleRefresh(generation)) return null;
       final sudoPassword = needSudo
           ? (password ?? SudoPassword.known(serverId))

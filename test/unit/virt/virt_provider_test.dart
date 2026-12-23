@@ -1019,8 +1019,15 @@ class _FakeServer extends ServerNotifier {
   @override
   Future<CommandExec> ensureExec({VoidCallback? onSshDial}) async => exec;
 
+  @override
+  Future<CommandExec> ensureUnattendedExec() async => exec;
+
   /// No network in these tests: a PVE backend dials through this.
   @override
   Future<SSHClient> ensureShellClient({VoidCallback? onSshDial}) async =>
+      throw StateError('no network in this test');
+
+  @override
+  Future<SSHClient> ensureUnattendedShellClient() async =>
       throw StateError('no network in this test');
 }

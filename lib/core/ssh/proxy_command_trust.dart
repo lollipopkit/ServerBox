@@ -79,7 +79,7 @@ abstract final class ProxyCommandSheet {
 /// sync change invalidates prior approval automatically.
 abstract final class ProxyCommandTrust {
   static Future<void> _writeQueue = Future<void>.value();
-  static final Map<String, Future<bool>> _inFlightPrompts = {};
+  static final Map<String, _InFlightPrompt> _inFlightPrompts = {};
 
   /// Canonical BLAKE3 digest of [command] after trimming surrounding whitespace.
   static String digestOf(String command) =>
@@ -95,8 +95,10 @@ abstract final class ProxyCommandTrust {
 
   /// Whether [command] on [nodeId] is approved on this device.
   ///
-  /// Checks [snapshot] (for worker isolates without [SettingStore]) and the
-  /// live store when registered.
+  /// When [SettingStore] is registered (main isolate), the live store is
+  /// authoritative so revoked or replaced approvals cannot be authorized by a
+  /// stale snapshot. When [SettingStore] is unavailable (worker isolates),
+  /// falls back to [snapshot].
   static bool isApproved(
     String nodeId,
     String command, {
@@ -105,9 +107,10 @@ abstract final class ProxyCommandTrust {
     final trimmed = command.trim();
     if (nodeId.isEmpty || trimmed.isEmpty) return false;
     final expected = digestOf(trimmed);
-    if (snapshot != null && snapshot[nodeId] == expected) return true;
-    if (!getIt.isRegistered<SettingStore>()) return false;
-    return Stores.setting.approvedProxyCommands.get()[nodeId] == expected;
+    if (getIt.isRegistered<SettingStore>()) {
+      return Stores.setting.approvedProxyCommands.get()[nodeId] == expected;
+    }
+    return snapshot != null && snapshot[nodeId] == expected;
   }
 
   /// Whether any [CommandNode] in [nodes] lacks approval on this device.
@@ -225,21 +228,81 @@ abstract final class ProxyCommandTrust {
   }
 
   /// Prompts the user once per `(node.id, command digest)` at a time.
+  ///
+  /// Concurrent waiters share one modal sheet; cancelling one waiter resolves
+  /// only that waiter without dismissing the sheet while other waiters remain.
   static Future<bool> showPrompt(
     ProxyCommandPromptInfo info, {
     BuildContext? context,
   }) {
-    final key = '${info.node.id}::${digestOf(info.command)}';
-    final existing = _inFlightPrompts[key];
-    if (existing != null) return existing;
+    final callerCancel = info.cancel;
+    if (callerCancel?.isCancelled == true) return Future<bool>.value(false);
 
-    final future = ProxyCommandSheet.show(info, context);
-    _inFlightPrompts[key] = future;
-    return future.whenComplete(() {
-      if (identical(_inFlightPrompts[key], future)) {
-        _inFlightPrompts.remove(key);
+    final key = '${info.node.id}::${digestOf(info.command)}';
+    var entry = _inFlightPrompts[key];
+    if (entry == null || entry.settled || entry.sheetCancel.isCancelled) {
+      final sheetCancel = DialCancel();
+      final sheetFuture = Future<bool>.sync(
+        () => ProxyCommandSheet.show(info.withCancel(sheetCancel), context),
+      );
+      final created = _InFlightPrompt(sheetCancel, sheetFuture);
+      _inFlightPrompts[key] = created;
+      void clear() {
+        created.settled = true;
+        if (identical(_inFlightPrompts[key], created)) {
+          _inFlightPrompts.remove(key);
+        }
       }
-    });
+      unawaited(
+        sheetFuture.then<void>((_) => clear(), onError: (Object _) => clear()),
+      );
+      entry = created;
+    }
+
+    final activeEntry = entry;
+    activeEntry.activeWaiters++;
+    final waiter = Completer<bool>();
+    var settled = false;
+    void Function()? disposeCancel;
+
+    void onCallerCancel() {
+      if (settled) return;
+      settled = true;
+      disposeCancel?.call();
+      activeEntry.activeWaiters--;
+      if (activeEntry.activeWaiters <= 0) {
+        activeEntry.sheetCancel.cancel();
+        if (identical(_inFlightPrompts[key], activeEntry)) {
+          _inFlightPrompts.remove(key);
+        }
+      }
+      if (!waiter.isCompleted) waiter.complete(false);
+    }
+
+    if (callerCancel != null) {
+      disposeCancel = callerCancel.listen(onCallerCancel);
+    }
+
+    unawaited(
+      activeEntry.future.then(
+        (ok) {
+          if (settled) return;
+          settled = true;
+          disposeCancel?.call();
+          activeEntry.activeWaiters--;
+          if (!waiter.isCompleted) waiter.complete(ok);
+        },
+        onError: (Object e, StackTrace s) {
+          if (settled) return;
+          settled = true;
+          disposeCancel?.call();
+          activeEntry.activeWaiters--;
+          if (!waiter.isCompleted) waiter.completeError(e, s);
+        },
+      ),
+    );
+
+    return waiter.future;
   }
 
   static Future<void> _enqueueWrite(String label, void Function() write) {
@@ -253,4 +316,13 @@ abstract final class ProxyCommandTrust {
     _writeQueue = next.catchError((Object _) {});
     return next;
   }
+}
+
+final class _InFlightPrompt {
+  _InFlightPrompt(this.sheetCancel, this.future);
+
+  final DialCancel sheetCancel;
+  final Future<bool> future;
+  int activeWaiters = 0;
+  bool settled = false;
 }
