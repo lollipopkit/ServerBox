@@ -782,10 +782,19 @@ pub fn extract_command(path: &str) -> Option<String> {
             if command.starts_with("unzip ")
                 && let Some(escaped) = escape_unzip_glob(&normalized)
             {
+                let dir_check = match normalized.rfind('/') {
+                    Some(0) => "/",
+                    Some(idx) => &normalized[..idx],
+                    None => ".",
+                };
                 let info_zip = command.replace("FILE", &quote(&escaped));
                 let literal = command.replace("FILE", &quote(&normalized));
+                // Info-ZIP only expands wildcards when `opendir` succeeds on
+                // the parent directory; in execute-only (`--x`) directories it
+                // falls back to opening the operand literally.
                 return posix(&format!(
-                    "if unzip -v 2>/dev/null | grep -qi info-zip; then {info_zip}; else {literal}; fi"
+                    "if [ -r {} ] && unzip -v 2>/dev/null | grep -qi info-zip; then {info_zip}; else {literal}; fi",
+                    quote(dir_check),
                 ));
             }
             command.replace("FILE", &quote(&normalized))

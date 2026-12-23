@@ -128,10 +128,12 @@ fn small_commands() {
     assert_eq!(extract_command(r"a\b.zip").as_deref(), Some(r"unzip './a\b.zip'"));
     let a_zip = extract_command("a[1]?.zip").unwrap();
     assert!(a_zip.starts_with("sh -c "), "{a_zip}");
+    assert!(a_zip.contains("[ -r "), "{a_zip}");
     assert!(a_zip.contains("./a[[]1][?].zip"), "{a_zip}");
     assert!(a_zip.contains("./a[1]?.zip"), "{a_zip}");
     let dir_wild_zip = extract_command(r"/home/u/[photos]/a[1]\b.zip").unwrap();
     assert!(dir_wild_zip.starts_with("sh -c "), "{dir_wild_zip}");
+    assert!(dir_wild_zip.contains("[ -r "), "{dir_wild_zip}");
     assert!(dir_wild_zip.contains(r"/home/u/[photos]/a[[]1]\\b.zip"), "{dir_wild_zip}");
     assert!(dir_wild_zip.contains(r"/home/u/[photos]/a[1]\b.zip"), "{dir_wild_zip}");
     let dir_slash_zip = extract_command(r"/home/u/[photos]/a\b.zip").unwrap();

@@ -154,17 +154,32 @@ abstract final class SandboxImport {
     required Future<void> Function() importPrefs,
     required Future<bool> Function() hasKey,
   }) async {
+    final destDonePath = dest.path.joinPath(doneMarker);
+    final destBusyPath = dest.path.joinPath(busyMarker);
+    if (FileSystemEntity.typeSync(destDonePath, followLinks: false) ==
+            FileSystemEntityType.link ||
+        FileSystemEntity.typeSync(destBusyPath, followLinks: false) ==
+            FileSystemEntityType.link) {
+      return SandboxImportResult.failed;
+    }
     final destNames = await _names(dest) ?? const <String>[];
     if (destNames.contains(doneMarker)) return SandboxImportResult.skipped;
     final resuming = destNames.contains(busyMarker);
     if (!resuming && destNames.any(_isData)) return SandboxImportResult.skipped;
 
     final List<String> srcNames;
+    final bool hasLinkedData;
     try {
+      final entities = await src.list(followLinks: false).toList();
       srcNames = [
-        for (final e in await src.list(followLinks: false).toList())
+        for (final e in entities)
           if (e is File) _basename(e.path),
       ];
+      hasLinkedData = entities.any((e) {
+        if (e is! Link) return false;
+        final name = _basename(e.path);
+        return _isData(name) || name == '${SqliteDb.fileName}-wal';
+      });
     } on PathNotFoundException {
       return SandboxImportResult.notFound;
     } on PathAccessException {
@@ -180,6 +195,7 @@ abstract final class SandboxImport {
       return SandboxImportResult.notFound;
     }
 
+    if (hasLinkedData) return SandboxImportResult.failed;
     if (!srcNames.any(_isData)) return SandboxImportResult.notFound;
 
     // Before deciding whether the boxes are readable: an old enough install
@@ -191,7 +207,7 @@ abstract final class SandboxImport {
     }
 
     try {
-      await File(dest.path.joinPath(busyMarker)).writeAsString(src.path);
+      await File(destBusyPath).writeAsString(src.path);
       if (resuming) await _clear(dest);
       _copiedBytes = 0;
       _leftBehind = null;
@@ -200,11 +216,27 @@ abstract final class SandboxImport {
       Loggers.app.info(
         'Sandbox import: ${_copiedBytes ~/ 1024}KiB in ${watch.elapsedMilliseconds}ms',
       );
-      await File(dest.path.joinPath(doneMarker)).writeAsString(src.path);
-      await File(dest.path.joinPath(busyMarker)).delete();
+      await File(destDonePath).writeAsString(src.path);
+      try {
+        await File(destBusyPath).delete();
+      } catch (e, s) {
+        Loggers.app.warning('Sandbox import clear busy marker', e, s);
+      }
       return SandboxImportResult.imported;
     } catch (e, s) {
       Loggers.app.warning('Sandbox import', e, s);
+      // Roll back the partial copy and only clear `busyMarker` once cleanup
+      // succeeded so startup neither opens a torn copy nor wipes later edits.
+      try {
+        if (await _clear(dest)) {
+          if (FileSystemEntity.typeSync(destBusyPath, followLinks: false) ==
+              FileSystemEntityType.file) {
+            await File(destBusyPath).delete();
+          }
+        }
+      } catch (ce, cs) {
+        Loggers.app.warning('Sandbox import rollback', ce, cs);
+      }
       return SandboxImportResult.failed;
     }
   }
@@ -270,10 +302,7 @@ abstract final class SandboxImport {
   static Future<List<String>?> _names(Directory dir) async {
     try {
       final entities = await dir.list(followLinks: false).toList();
-      return [
-        for (final e in entities)
-          if (e is! Link) _basename(e.path),
-      ];
+      return [for (final e in entities) _basename(e.path)];
     } catch (_) {
       return null;
     }
@@ -305,17 +334,21 @@ abstract final class SandboxImport {
   static String _basename(String path) => path.split(Pfs.seperator).last;
 
   /// Everything this app wrote into [dir], and nothing a user put there.
-  static Future<void> _clear(Directory dir) async {
+  /// Returns `true` when every matching file was removed cleanly.
+  static Future<bool> _clear(Directory dir) async {
     final entities = await _names(dir);
-    if (entities == null) return;
+    if (entities == null) return false;
+    var ok = true;
     for (final name in entities) {
       if (!_isDataOrSidecar(name) && !name.endsWith('.lock')) continue;
       try {
         await File(dir.path.joinPath(name)).delete();
       } catch (e) {
+        ok = false;
         Loggers.app.warning('Clear $name', e);
       }
     }
+    return ok;
   }
 
   /// How much the last copy moved, so a slow first launch is explicable.
@@ -383,7 +416,15 @@ abstract final class SandboxImport {
           }
           continue;
         }
-        final child = Directory(dest.path.joinPath(name));
+        final childPath = dest.path.joinPath(name);
+        if (FileSystemEntity.typeSync(childPath, followLinks: false) ==
+            FileSystemEntityType.link) {
+          throw FileSystemException(
+            'Refusing to write through destination symlink',
+            childPath,
+          );
+        }
+        final child = Directory(childPath);
         await child.create(recursive: true);
         await _copyInto(src: entity, dest: child, depth: depth + 1);
         continue;
@@ -400,7 +441,15 @@ abstract final class SandboxImport {
         // to end in `-shm` is theirs and should come across.
         if (name == '${SqliteDb.fileName}-shm') continue;
 
-        await entity.copy(dest.path.joinPath(name));
+        final outPath = dest.path.joinPath(name);
+        if (FileSystemEntity.typeSync(outPath, followLinks: false) ==
+            FileSystemEntityType.link) {
+          throw FileSystemException(
+            'Refusing to write through destination symlink',
+            outPath,
+          );
+        }
+        await entity.copy(outPath);
         _copiedBytes += await entity.length();
       }
     }

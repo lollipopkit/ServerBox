@@ -336,23 +336,30 @@ pub async fn back_up(
     if root != state.container_backups.default_root() && !root.is_dir() {
         return Err(refusal(409, "destinationMissing"));
     }
-    // Deduplicate and classify mounts once so the space estimate and the
-    // archive steps agree on exactly which mounts will be archived.
-    let shared_root = state.stacks.shared();
-    let mut planned_archives: Vec<(String, Mount)> = Vec::new();
-    let mut skipped = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for c in &containers {
-        for m in &c.mounts {
-            if !seen.insert(m.source().to_string()) {
-                continue;
-            }
-            match skip_reason(m, shared_root) {
-                Some(why) => skipped.push(Skipped { container: c.name.clone(), mount: m.clone(), why: why.into() }),
-                None => planned_archives.push((c.name.clone(), m.clone())),
+    // Deduplicate and classify mounts once on the blocking pool so the space
+    // estimate and archive steps agree on exactly which mounts are restorable.
+    let shared_root = state.stacks.shared().to_path_buf();
+    let containers_for_plan = containers.clone();
+    let state_for_plan = state.clone();
+    let (planned_archives, skipped) = blocking(move || {
+        let mut planned_archives: Vec<(String, Mount)> = Vec::new();
+        let mut skipped = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for c in &containers_for_plan {
+            for m in &c.mounts {
+                if !seen.insert(m.source().to_string()) {
+                    continue;
+                }
+                match skip_reason(m, &shared_root, &state_for_plan.remote_access.fs.roots) {
+                    Some(why) => skipped.push(Skipped { container: c.name.clone(), mount: m.clone(), why: why.into() }),
+                    None => planned_archives.push((c.name.clone(), m.clone())),
+                }
             }
         }
-    }
+        (planned_archives, skipped)
+    })
+    .await
+    .ok_or_else(|| refusal(500, "internal"))?;
     let mounts: Vec<&Mount> = planned_archives.iter().map(|(_, m)| m).collect();
     if let (Some(need), Some(free)) = (estimate(state, runtime, &mounts).await, free_bytes(state).await)
         && need > free
@@ -588,6 +595,12 @@ fn valid_volume_name(name: &str) -> bool {
         && bytes.iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
+fn is_symlink_path(source: &str) -> bool {
+    let trimmed = source.trim_end_matches('/');
+    let probe = if trimmed.is_empty() { "/" } else { trimmed };
+    std::fs::symlink_metadata(probe).is_ok_and(|m| m.file_type().is_symlink())
+}
+
 fn resolve_restore_mount(mount: &Mount, fs_roots: &crate::core::fs_roots::FsRoots) -> Option<Mount> {
     match mount {
         Mount::Volume { name, destination } => {
@@ -610,8 +623,8 @@ fn resolve_restore_mount(mount: &Mount, fs_roots: &crate::core::fs_roots::FsRoot
                 return None;
             }
             // Refuse bind targets that are symlinks (including dangling links
-            // pointing into protected or system directories).
-            if std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()) {
+            // and paths with a trailing `/` that would make `lstat` follow it).
+            if is_symlink_path(source) {
                 return None;
             }
             let resolved = fs_roots.resolve_new(source).ok()?;
@@ -930,13 +943,19 @@ async fn scheduled(state: &Arc<AppState>, s: &Schedule) -> Result<(), String> {
     }
 }
 
-fn skip_reason(mount: &Mount, shared_root: &Path) -> Option<&'static str> {
+fn skip_reason(
+    mount: &Mount,
+    shared_root: &Path,
+    fs_roots: &crate::core::fs_roots::FsRoots,
+) -> Option<&'static str> {
     if mount.is_system() {
         Some("system")
-    } else if matches!(mount, Mount::Bind { source, .. } if !Path::new(source).is_dir()) {
+    } else if matches!(mount, Mount::Bind { source, .. } if is_symlink_path(source) || !Path::new(source).is_dir()) {
         Some("notFolder")
     } else if matches!(mount, Mount::Bind { source, .. } if Path::new(source).starts_with(shared_root)) {
         Some("shared")
+    } else if resolve_restore_mount(mount, fs_roots).is_none() {
+        Some("system")
     } else {
         None
     }
@@ -1095,6 +1114,29 @@ mod tests {
         std::os::unix::fs::symlink(&target_dir, sym_disk.join(BACKUP_DIR)).unwrap();
         assert!(destination_ok(sym_disk.to_str().unwrap(), &roots, None).is_err());
         assert!(destination_ok(sym_disk.to_str().unwrap(), &roots, Some(&sym_disk)).is_err());
+
+        // Symlinked bind sources (including trailing-slash paths) must be
+        // skipped at backup time so backups never store unrestorable mounts.
+        let sym_bind = mnt.join("sym_bind");
+        std::os::unix::fs::symlink(&target_dir, &sym_bind).unwrap();
+        for sym_path in [sym_bind.to_str().unwrap().to_owned(), format!("{}/", sym_bind.display())] {
+            assert_eq!(
+                skip_reason(
+                    &Mount::Bind { source: sym_path, destination: "/data".into() },
+                    &mnt.join("shared"),
+                    &roots,
+                ),
+                Some("notFolder"),
+            );
+        }
+        assert_eq!(
+            skip_reason(
+                &Mount::Bind { source: target_dir.to_str().unwrap().into(), destination: "/data".into() },
+                &mnt.join("shared"),
+                &roots,
+            ),
+            None,
+        );
 
         // Non-canonical system paths like `//etc` and `/./etc` must be rejected.
         let whole_roots = crate::core::fs_roots::FsRoots::whole_filesystem();

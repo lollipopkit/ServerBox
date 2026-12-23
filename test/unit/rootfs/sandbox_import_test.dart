@@ -201,15 +201,44 @@ void main() {
     );
   }, skip: Platform.isWindows);
 
-  test('container with only symlinked data returns notFound without doneMarker', () async {
+  test('container with symlinked data returns failed without doneMarker', () async {
     final outside = await Directory.systemTemp.createTemp('sb-link-only-');
     addTearDown(() => outside.delete(recursive: true));
     final realBox = File('${outside.path}/box.hive');
     await realBox.writeAsString('external');
     await Link('${src.path}/box.hive').create(realBox.path);
 
-    expect(await import(), SandboxImportResult.notFound);
+    expect(await import(), SandboxImportResult.failed);
     expect(exists(SandboxImport.doneMarker), isFalse);
     expect(exists('box.hive'), isFalse);
+  }, skip: Platform.isWindows);
+
+  test('destination symlink marker refuses import without modifying target', () async {
+    final outside = await Directory.systemTemp.createTemp('sb-marker-');
+    addTearDown(() => outside.delete(recursive: true));
+    final victim = File('${outside.path}/victim.txt');
+    await victim.writeAsString('untouched');
+    await write(src, 'box.hive', 'from-src');
+    await write(dest, 'user.hive', 'keep-me');
+    await Link('${dest.path}/${SandboxImport.busyMarker}').create(victim.path);
+
+    expect(await import(), SandboxImportResult.failed);
+    expect(await victim.readAsString(), 'untouched');
+    expect(File('${dest.path}/user.hive').readAsStringSync(), 'keep-me');
+  }, skip: Platform.isWindows);
+
+  test('failed import rolls back partial copy and clears busyMarker', () async {
+    await write(src, 'box.hive', 'from-src');
+    var deep = src;
+    for (var i = 0; i < 66; i++) {
+      deep = Directory('${deep.path}/d');
+      await deep.create();
+    }
+    await File('${deep.path}/leaf.txt').writeAsString('too-deep');
+
+    expect(await import(), SandboxImportResult.failed);
+    expect(exists('box.hive'), isFalse);
+    expect(exists(SandboxImport.busyMarker), isFalse);
+    expect(exists(SandboxImport.doneMarker), isFalse);
   }, skip: Platform.isWindows);
 }

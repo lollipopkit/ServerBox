@@ -351,17 +351,19 @@ final class SftpSudoHelper {
             'else mv -f -- "\$tmp" "\$p" || exit 1; '
             'ins=\$(ls -di -- "\$inside" 2>/dev/null) || ins=; '
             'ins=\${ins#"\${ins%%[! ]*}"}; ins=\${ins%% *}; '
-            'if [ -n "\$ino" ] && [ "\$ins" = "\$ino" ]; then rm -f -- "\$inside" 2>/dev/null || :; printf "%s: is a directory\\n" "\$p" >&2; exit 1; fi; fi'
+            'if [ -d "\$p" ] && { [ -e "\$inside" ] || { [ -n "\$ino" ] && [ "\$ins" = "\$ino" ]; }; }; then '
+            'rm -f -- "\$inside" 2>/dev/null || :; printf "%s: is a directory\\n" "\$p" >&2; exit 1; fi; fi'
         : 'ino=\$(ls -di -- "\$tmp") || exit 1; '
             'ino=\${ino#"\${ino%%[! ]*}"}; ino=\${ino%% *}; '
             'base=\${tmp##*/}; inside="\${p%/}/\$base"; linked=; '
             'if ln -- "\$tmp" "\$p" 2>/dev/null; then linked=1; '
             'elif [ -d "\$p" ]; then printf "%s: is a directory\\n" "\$p" >&2; exit 1; '
             'elif [ -e "\$p" ] || [ -L "\$p" ]; then printf "%s: exists\\n" "\$p" >&2; exit 1; '
-            'else mv -n -- "\$tmp" "\$p" || exit 1; fi; '
+            'else mv -n -- "\$tmp" "\$p" || { if [ -e "\$p" ] || [ -L "\$p" ]; then printf "%s: exists\\n" "\$p" >&2; exit 1; fi; mv -- "\$tmp" "\$p" || exit 1; }; fi; '
             'ins=\$(ls -di -- "\$inside" 2>/dev/null) || ins=; '
             'ins=\${ins#"\${ins%%[! ]*}"}; ins=\${ins%% *}; '
-            'if [ -n "\$ino" ] && [ "\$ins" = "\$ino" ]; then rm -f -- "\$inside" 2>/dev/null || :; printf "%s: is a directory\\n" "\$p" >&2; exit 1; fi; '
+            'if [ -d "\$p" ] && { [ -e "\$inside" ] || { [ -n "\$ino" ] && [ "\$ins" = "\$ino" ]; }; }; then '
+            'rm -f -- "\$inside" 2>/dev/null || :; printf "%s: is a directory\\n" "\$p" >&2; exit 1; fi; '
             'if [ -n "\$linked" ]; then rm -f -- "\$tmp" || exit 1; '
             'elif [ -e "\$tmp" ]; then printf "%s: exists\\n" "\$p" >&2; exit 1; fi';
     final inner =
@@ -372,25 +374,35 @@ final class SftpSudoHelper {
         '$replaceGuard'
         'pdir=\${p%/*}; [ "\$pdir" = "\$p" ] && pdir=.; [ -z "\$pdir" ] && pdir=/; '
         // Quarantine the user-controlled staging entry into a root-private
-        // 0700 directory before validating and copying it, eliminating any
-        // symlink-swap TOCTOU window between validation and root read. Prefer
-        // a root-owned sticky parent of `$s` (e.g. `/tmp` or `/var/tmp`) so
-        // `mv` stays an atomic same-FS rename without filling `/tmp` tmpfs.
+        // 0700 directory inside a known root-owned sticky temp root (`/tmp` or
+        // `/var/tmp`) so user-controlled ancestor symlinks can never redirect
+        // root operations.
         'sparent=\${sdir%/*}; [ "\$sparent" = "\$sdir" ] && sparent=.; [ -z "\$sparent" ] && sparent=/; '
-        'sp_owner=\$(stat -c %u "\$sparent" 2>/dev/null || stat -f %u "\$sparent" 2>/dev/null) || sp_owner=; '
-        'if [ "\$sp_owner" = "0" ] && [ -k "\$sparent" ] && [ ! -L "\$sparent" ]; then '
-        'rdir=\$(umask 077; mktemp -d "\${sparent%/}/.sb-root.XXXXXX"); '
-        'else rdir=\$(umask 077; mktemp -d "\${pdir%/}/.sb-root.XXXXXX"); fi; '
-        'tmp=; '
-        'trap \'rm -rf -- "\$rdir"; if [ -n "\$tmp" ]; then rm -f -- "\$tmp"; fi\' EXIT; '
+        'if { [ "\$sparent" = "/tmp" ] || [ "\$sparent" = "/var/tmp" ]; } && [ -k "\$sparent" ] && [ ! -L "\$sparent" ]; then '
+        'rdir=\$(umask 077; mktemp -d "\$sparent/.sb-root.XXXXXX"); '
+        'else rdir=\$(umask 077; mktemp -d "/tmp/.sb-root.XXXXXX"); fi; '
+        'tdir=; '
+        'trap \'rm -rf -- "\$rdir" 2>/dev/null || :; if [ -n "\$tdir" ]; then rm -rf -- "\$tdir" 2>/dev/null || :; fi\' EXIT; '
         'trap \'exit 129\' HUP; trap \'exit 130\' INT; trap \'exit 143\' TERM; '
         'mv -f -- "\$s" "\$rdir/src"; '
         'if [ -L "\$rdir/src" ] || [ ! -f "\$rdir/src" ]; then printf "%s: invalid staging file\\n" "\$s" >&2; exit 1; fi; '
-        // Use a short sibling temp name in `$pdir` so destination basenames up
-        // to NAME_MAX (255 bytes) never overflow `mktemp`.
-        'tmp=\$(umask 077; mktemp "\${pdir%/}/.sb-up.XXXXXX"); '
-        'cp -- "\$rdir/src" "\$tmp"; '
-        'rm -rf -- "\$rdir" 2>/dev/null || :; '
+        // Stage the root-owned copy with a unique random basename inside a
+        // 0700 dir the SSH user cannot unlink or redirect via ancestor links:
+        // inside `$pdir` only when `$pdir` is canonical, root-owned, and
+        // non-writable (or sticky); otherwise inside `$rdir` in `/tmp`.
+        'pdir_real=\$(cd -P -- "\$pdir" 2>/dev/null && pwd -P) || pdir_real=; '
+        'p_owner=\$(stat -c %u "\$pdir" 2>/dev/null || stat -f %u "\$pdir" 2>/dev/null) || p_owner=; '
+        'p_mode=\$(stat -c %a "\$pdir" 2>/dev/null || stat -f %Lp "\$pdir" 2>/dev/null) || p_mode=; '
+        'pdir_safe=0; '
+        'if [ -n "\$pdir_real" ] && [ "\$pdir_real" = "\$pdir" ] && [ "\$p_owner" = "0" ] && [ ! -L "\$pdir" ]; then '
+        'if [ -k "\$pdir" ]; then pdir_safe=1; '
+        'else case "\$p_mode" in \'\'|*[!0-7]*) ;; *) if [ \$(( 0\$p_mode & 022 )) -eq 0 ]; then pdir_safe=1; fi ;; esac; fi; '
+        'fi; '
+        'if [ "\$pdir_safe" = "1" ]; then '
+        'tdir=\$(umask 077; mktemp -d "\${pdir%/}/.sb-up.XXXXXX"); tmp="\$tdir/\${tdir##*/}"; '
+        'else tmp="\$rdir/\${rdir##*/}"; fi; '
+        '(umask 077; cp -- "\$rdir/src" "\$tmp"); '
+        'rm -f -- "\$rdir/src" 2>/dev/null || :; '
         'owner=; mode=; '
         'if [ -f "\$p" ] && [ ! -L "\$p" ]; then '
         'mode=\$(stat -c %a "\$p" 2>/dev/null || stat -f "%Mp%Lp" "\$p" 2>/dev/null) || mode=; '
@@ -401,6 +413,8 @@ final class SftpSudoHelper {
         'if [ -n "\$mode" ]; then chmod -- "\$mode" "\$tmp" 2>/dev/null || printf "warn: chmod %s failed\\n" "\$mode"; fi; '
         '$commitCmd; '
         'trap - EXIT HUP INT TERM; '
+        'rm -rf -- "\$rdir" 2>/dev/null || :; '
+        'if [ -n "\$tdir" ]; then rm -rf -- "\$tdir" 2>/dev/null || :; fi; '
         'rm -f -- "\$s" 2>/dev/null || :';
     final out = await _runAndRead(inner, password: password);
     final warnings = out.trim();
