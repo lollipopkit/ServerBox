@@ -9047,6 +9047,58 @@
     "description": "Title of the winter page of the intro, over falling snow."
   },
   "visualEffects": "Effects",
+  "cpuCores": "CPU Cores",
+  "@cpuCores": {
+    "description": "Title of the CPU core grid on the server detail page, followed by the thread count like (8t)."
+  },
+  "systemAndHardware": "System & Hardware",
+  "@systemAndHardware": {
+    "description": "Title of the server detail card that combines system information and hardware rows."
+  },
+  "kernel": "Kernel",
+  "@kernel": {
+    "description": "Row label for the running kernel release."
+  },
+  "arch": "Arch",
+  "@arch": {
+    "description": "Row label for the machine architecture."
+  },
+  "swap": "Swap",
+  "@swap": {
+    "description": "Row label for swap space."
+  },
+  "loadFmt": "Load {value}",
+  "@loadFmt": {
+    "description": "CPU load average, for example 'Load 0.42' or 'Load 0.42 / 0.36 / 0.30'. {value} is the number or the three averages."
+  },
+  "cache": "Cache",
+  "@cache": {
+    "description": "Prefix of the memory cache amount in the CPU/memory KPI subtitle."
+  },
+  "free": "Free",
+  "@free": {
+    "description": "Prefix of the free memory or swap amount in the resource breakdown legend, and of the free disk space on a mount row."
+  },
+  "user": "User",
+  "@user": {
+    "description": "CPU time spent in user space in the resource breakdown legend."
+  },
+  "sys": "Sys",
+  "@sys": {
+    "description": "CPU time spent in the kernel in the resource breakdown legend."
+  },
+  "idle": "Idle",
+  "@idle": {
+    "description": "Idle CPU time in the resource breakdown legend."
+  },
+  "linkedBmc": "Linked BMC",
+  "@linkedBmc": {
+    "description": "Title of the linked BMC card on the server detail page."
+  },
+  "outOfBand": "Out-of-band",
+  "@outOfBand": {
+    "description": "Subtitle of the linked BMC card: the BMC is reached out-of-band, independent of the host OS."
+  },
   "proxyCommandApprovalTitle": "Allow ProxyCommand?",
   "@proxyCommandApprovalTitle": {
     "description": "Dialog title asking the user to approve running a local ProxyCommand."

@@ -7275,6 +7275,47 @@ class AppLocalizationsJa extends AppLocalizations {
   String get visualEffects => 'エフェクト';
 
   @override
+  String get cpuCores => 'CPU コア';
+
+  @override
+  String get systemAndHardware => 'システムとハードウェア';
+
+  @override
+  String get kernel => 'カーネル';
+
+  @override
+  String get arch => 'アーキテクチャ';
+
+  @override
+  String get swap => 'スワップ';
+
+  @override
+  String loadFmt(Object value) {
+    return '負荷 $value';
+  }
+
+  @override
+  String get cache => 'キャッシュ';
+
+  @override
+  String get free => '空き';
+
+  @override
+  String get user => 'ユーザー';
+
+  @override
+  String get sys => 'システム';
+
+  @override
+  String get idle => '待機中';
+
+  @override
+  String get linkedBmc => 'リンク済み BMC';
+
+  @override
+  String get outOfBand => 'アウトオブバンド';
+
+  @override
   String get proxyCommandApprovalTitle => 'ProxyCommand を許可しますか？';
 
   @override

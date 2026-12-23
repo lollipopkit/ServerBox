@@ -268,6 +268,23 @@ pub fn files_sudo_atomic_write_script(path: String, data: String, password: Stri
     files::sudo_atomic_write_script(&path, &data, &password)
 }
 
+#[flutter_rust_bridge::frb(sync)]
+pub fn files_upload_staging_dir_command() -> String {
+    files::upload_staging_dir_command()
+}
+
+/// The directory `files_upload_staging_dir_command` made, or none.
+#[flutter_rust_bridge::frb(sync)]
+pub fn files_parse_upload_staging_dir(output: String) -> Option<String> {
+    files::parse_upload_staging_dir(&output)
+}
+
+/// Run as root through `files_sudo_command`.
+#[flutter_rust_bridge::frb(sync)]
+pub fn files_install_staged_command(staging: String, path: String, replace: bool) -> String {
+    files::install_staged_command(&staging, &path, replace)
+}
+
 /// What came after the opening mark, or all of `output` without one.
 #[flutter_rust_bridge::frb(sync)]
 pub fn files_after_out_mark(output: String) -> String {

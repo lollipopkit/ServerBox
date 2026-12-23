@@ -7592,6 +7592,47 @@ class AppLocalizationsEn extends AppLocalizations {
   String get visualEffects => 'Effects';
 
   @override
+  String get cpuCores => 'CPU Cores';
+
+  @override
+  String get systemAndHardware => 'System & Hardware';
+
+  @override
+  String get kernel => 'Kernel';
+
+  @override
+  String get arch => 'Arch';
+
+  @override
+  String get swap => 'Swap';
+
+  @override
+  String loadFmt(Object value) {
+    return 'Load $value';
+  }
+
+  @override
+  String get cache => 'Cache';
+
+  @override
+  String get free => 'Free';
+
+  @override
+  String get user => 'User';
+
+  @override
+  String get sys => 'Sys';
+
+  @override
+  String get idle => 'Idle';
+
+  @override
+  String get linkedBmc => 'Linked BMC';
+
+  @override
+  String get outOfBand => 'Out-of-band';
+
+  @override
   String get proxyCommandApprovalTitle => 'Allow ProxyCommand?';
 
   @override

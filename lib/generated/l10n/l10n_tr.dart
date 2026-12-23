@@ -7542,6 +7542,47 @@ class AppLocalizationsTr extends AppLocalizations {
   String get visualEffects => 'Efektler';
 
   @override
+  String get cpuCores => 'CPU Çekirdekleri';
+
+  @override
+  String get systemAndHardware => 'Sistem ve Donanım';
+
+  @override
+  String get kernel => 'Çekirdek';
+
+  @override
+  String get arch => 'Mimari';
+
+  @override
+  String get swap => 'Takas';
+
+  @override
+  String loadFmt(Object value) {
+    return 'Yük $value';
+  }
+
+  @override
+  String get cache => 'Önbellek';
+
+  @override
+  String get free => 'Boş';
+
+  @override
+  String get user => 'Kullanıcı';
+
+  @override
+  String get sys => 'Sistem';
+
+  @override
+  String get idle => 'Boşta';
+
+  @override
+  String get linkedBmc => 'Bağlı BMC';
+
+  @override
+  String get outOfBand => 'Bant dışı';
+
+  @override
   String get proxyCommandApprovalTitle => 'ProxyCommand izin verilsin mi?';
 
   @override

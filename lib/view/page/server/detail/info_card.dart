@@ -55,9 +55,9 @@ class ServerDetailInfoCard extends StatelessWidget {
       ),
       for (final e in ss.more.entries) (k: e.key.i18n, v: e.value, secret: false),
       if (ss.kernel case final k? when k.isNotEmpty)
-        (k: 'Kernel', v: k, secret: false),
+        (k: l10n.kernel, v: k, secret: false),
       if (ss.arch case final a? when a.isNotEmpty)
-        (k: 'Arch', v: a, secret: false),
+        (k: l10n.arch, v: a, secret: false),
       if (publicIp != null)
         (k: l10n.publicIp, v: publicIp.address, secret: true),
     ];
@@ -75,7 +75,7 @@ class ServerDetailInfoCard extends StatelessWidget {
       if (ss.mem.total > 0)
         (k: libL10n.memory, v: (ss.mem.total * 1024).bytes2Str, secret: false),
       if (ss.swap.total > 0)
-        (k: 'Swap', v: (ss.swap.total * 1024).bytes2Str, secret: false),
+        (k: l10n.swap, v: (ss.swap.total * 1024).bytes2Str, secret: false),
       if (usage != null)
         (k: libL10n.disk, v: usage.size.kb2Str, secret: false),
     ];
@@ -128,11 +128,11 @@ class ServerDetailInfoCard extends StatelessWidget {
 
     addMore(StatusCmdType.sys);
     if (ss.kernel case final k? when k.isNotEmpty) {
-      out.add((k: 'Kernel', v: k, secret: false));
+      out.add((k: l10n.kernel, v: k, secret: false));
     }
     addMore(StatusCmdType.host);
     if (ss.arch case final a? when a.isNotEmpty) {
-      out.add((k: 'Arch', v: a, secret: false));
+      out.add((k: l10n.arch, v: a, secret: false));
     }
     if (cpuValue.isNotEmpty) out.add((k: 'CPU', v: cpuValue, secret: false));
     if (memValue != null) {
@@ -147,7 +147,7 @@ class ServerDetailInfoCard extends StatelessWidget {
       }
     }
     if (ss.swap.total > 0) {
-      out.add((k: 'Swap', v: (ss.swap.total * 1024).bytes2Str, secret: false));
+      out.add((k: l10n.swap, v: (ss.swap.total * 1024).bytes2Str, secret: false));
     }
     if (ss.diskUsage case final usage?) {
       out.add((k: libL10n.disk, v: usage.size.kb2Str, secret: false));

@@ -7654,6 +7654,47 @@ class AppLocalizationsPt extends AppLocalizations {
   String get visualEffects => 'Efeitos';
 
   @override
+  String get cpuCores => 'Núcleos da CPU';
+
+  @override
+  String get systemAndHardware => 'Sistema e hardware';
+
+  @override
+  String get kernel => 'Núcleo';
+
+  @override
+  String get arch => 'Arquitetura';
+
+  @override
+  String get swap => 'Memória swap';
+
+  @override
+  String loadFmt(Object value) {
+    return 'Carga $value';
+  }
+
+  @override
+  String get cache => 'Cache';
+
+  @override
+  String get free => 'Livre';
+
+  @override
+  String get user => 'Usuário';
+
+  @override
+  String get sys => 'Sistema';
+
+  @override
+  String get idle => 'Inativo';
+
+  @override
+  String get linkedBmc => 'BMC vinculado';
+
+  @override
+  String get outOfBand => 'Fora de banda';
+
+  @override
   String get proxyCommandApprovalTitle => 'Permitir ProxyCommand?';
 
   @override

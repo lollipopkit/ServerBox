@@ -1526,10 +1526,17 @@ mod tests {
         dir
     }
 
+    /// The shipped deadlines are for a request; a slow CI filesystem (Windows)
+    /// opening a database passes them, so only the timeout test keeps them.
+    fn unhurried() -> PluginStoreConfig {
+        let limit = Duration::from_secs(60);
+        PluginStoreConfig { read_timeout: limit, write_timeout: limit, ..Default::default() }
+    }
+
     #[tokio::test]
     async fn isolates_plugins_supports_arbitrary_kv_ttl_and_series_downsampling() {
         let root = temp_root("crud");
-        let mgr = PluginStoreManager::new(root.clone());
+        let mgr = PluginStoreManager::with_config(root.clone(), unhurried());
 
         // Arbitrary buckets & keys per plugin (no fixed table names required).
         mgr.set("serverbox.gpu", "profiles", "rtx4090", br#"{"tdp":450}"#, None)
@@ -1627,7 +1634,7 @@ mod tests {
         let root = temp_root("quota");
         let cfg = PluginStoreConfig {
             max_bytes: 64 * 1024,
-            ..Default::default()
+            ..unhurried()
         };
         let mgr = PluginStoreManager::with_config(root.clone(), cfg);
 
@@ -1658,7 +1665,7 @@ mod tests {
         let root = temp_root("quota-drift");
         let cfg = PluginStoreConfig {
             max_bytes: 64 * 1024,
-            ..Default::default()
+            ..unhurried()
         };
         let mgr = PluginStoreManager::with_config(root.clone(), cfg);
         mgr.set("acme.alpha", "b", "base", &vec![1u8; 8 * 1024], None)
@@ -1687,13 +1694,11 @@ mod tests {
     #[tokio::test]
     async fn enforces_read_and_write_timeouts() {
         let root = temp_root("timeout");
-        // Initialize the database with generous default timeouts so slow CI
-        // filesystems (e.g. Windows) do not trip the tight deadline during setup.
         let setup_mgr = PluginStoreManager::with_config(
             root.clone(),
             PluginStoreConfig {
                 max_bytes: 1024 * 1024,
-                ..Default::default()
+                ..unhurried()
             },
         );
         setup_mgr.set("acme.slow", "b", "k", b"v1", None).await.unwrap();
@@ -1767,7 +1772,7 @@ mod tests {
         let root = temp_root("labels-kv");
         let cfg = PluginStoreConfig {
             max_bytes: 64 * 1024,
-            ..Default::default()
+            ..unhurried()
         };
         let mgr = PluginStoreManager::with_config(root.clone(), cfg);
 
@@ -1832,7 +1837,7 @@ mod tests {
         let root = temp_root("overhead-no-trim");
         let cfg = PluginStoreConfig {
             max_bytes: 64 * 1024,
-            ..Default::default()
+            ..unhurried()
         };
         let mgr = PluginStoreManager::with_config(root.clone(), cfg);
 

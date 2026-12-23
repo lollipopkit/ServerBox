@@ -7646,6 +7646,47 @@ class AppLocalizationsRu extends AppLocalizations {
   String get visualEffects => 'Эффекты';
 
   @override
+  String get cpuCores => 'Ядра CPU';
+
+  @override
+  String get systemAndHardware => 'Система и оборудование';
+
+  @override
+  String get kernel => 'Ядро';
+
+  @override
+  String get arch => 'Архитектура';
+
+  @override
+  String get swap => 'Подкачка';
+
+  @override
+  String loadFmt(Object value) {
+    return 'Нагрузка $value';
+  }
+
+  @override
+  String get cache => 'Кэш';
+
+  @override
+  String get free => 'Свободно';
+
+  @override
+  String get user => 'Пользователь';
+
+  @override
+  String get sys => 'Система';
+
+  @override
+  String get idle => 'Простой';
+
+  @override
+  String get linkedBmc => 'Связанный BMC';
+
+  @override
+  String get outOfBand => 'Внеполосный';
+
+  @override
   String get proxyCommandApprovalTitle => 'Разрешить ProxyCommand?';
 
   @override

@@ -7689,6 +7689,47 @@ class AppLocalizationsEs extends AppLocalizations {
   String get visualEffects => 'Efectos';
 
   @override
+  String get cpuCores => 'Núcleos de CPU';
+
+  @override
+  String get systemAndHardware => 'Sistema y hardware';
+
+  @override
+  String get kernel => 'Núcleo';
+
+  @override
+  String get arch => 'Arquitectura';
+
+  @override
+  String get swap => 'Memoria de intercambio';
+
+  @override
+  String loadFmt(Object value) {
+    return 'Carga $value';
+  }
+
+  @override
+  String get cache => 'Caché';
+
+  @override
+  String get free => 'Libre';
+
+  @override
+  String get user => 'Usuario';
+
+  @override
+  String get sys => 'Sistema';
+
+  @override
+  String get idle => 'Inactivo';
+
+  @override
+  String get linkedBmc => 'BMC vinculado';
+
+  @override
+  String get outOfBand => 'Fuera de banda';
+
+  @override
   String get proxyCommandApprovalTitle => '¿Permitir ProxyCommand?';
 
   @override
