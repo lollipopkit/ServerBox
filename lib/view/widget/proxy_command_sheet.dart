@@ -165,11 +165,10 @@ String revealCommand(String command) => command
       (m) => ' \u27E8\u2423\u00D7${m[0]!.length}\u27E9 ',
     );
 
-/// Control and format characters, bar the tab and newline that show as blanks.
+/// Control and format characters, those Unicode says may be drawn as nothing,
+/// and the braille blank; bar the tab and newline, which show as blanks.
 final _hiddenChars = RegExp(
-  r'[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160'
-  r'\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164'
-  r'\uFE00-\uFE0F\uFEFF\uFFA0\u{E0000}-\u{E0FFF}]',
+  r'(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]',
   unicode: true,
 );
 final _longBlank = RegExp(r'\s{8,}');

