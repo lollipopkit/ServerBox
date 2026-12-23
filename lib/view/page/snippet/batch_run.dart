@@ -644,6 +644,13 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     super.dispose();
   }
 
+  /// Whether any host is still running or waiting for its turn.
+  bool get _anyUnfinished => _runs.values.any(
+    (r) =>
+        r.status == _BatchHostStatus.running ||
+        r.status == _BatchHostStatus.queued,
+  );
+
   void _ensureTicker() {
     _elapsedTicker ??= Timer.periodic(const Duration(milliseconds: 250), (_) {
       if (!mounted) return;
@@ -729,11 +736,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     await Future.wait([for (var i = 0; i < workerCount; i++) worker()]);
     if (!mounted || _batchEpoch != epoch) return;
     setState(() {
-      _running = _runs.values.any(
-        (r) =>
-            r.status == _BatchHostStatus.running ||
-            r.status == _BatchHostStatus.queued,
-      );
+      _running = _anyUnfinished;
     });
   }
 
@@ -1404,13 +1407,28 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
       run.session = null;
       if (run.status == _BatchHostStatus.running) {
         run.status = _BatchHostStatus.done;
+        for (var k = 0; k < run.stepStates.length; k++) {
+          run.stepStates[k] = switch (run.stepStates[k]) {
+            _BatchStepStatus.running => _BatchStepStatus.sent,
+            _BatchStepStatus.queued => _BatchStepStatus.skipped,
+            final settled => settled,
+          };
+        }
       }
 
       ref
           .read(terminalRequestsProvider.notifier)
           .add(run.spi, session: session);
       ref.read(homeTabRequestProvider.notifier).go(AppTab.ssh);
-      context.pop();
+      if (_anyUnfinished) {
+        // Leaving would end every other host's run with this page: the
+        // terminal is on the tab under it once they finish.
+        run.handingOver = false;
+        setState(() {});
+        Toast.success(libL10n.success);
+      } else {
+        context.pop();
+      }
     } catch (e) {
       handoffFailure = '$e';
       if (mounted &&
@@ -1427,11 +1445,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
         }
         if (mounted) {
           setState(() {
-            _running = _runs.values.any(
-              (r) =>
-                  r.status == _BatchHostStatus.running ||
-                  r.status == _BatchHostStatus.queued,
-            );
+            _running = _anyUnfinished;
           });
         }
       }
