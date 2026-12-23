@@ -159,7 +159,7 @@ void main() {
   });
 
   testWidgets(
-    'standalone Monitor overflow menu shows tmux when supported and hides trySudo',
+    'standalone Monitor overflow menu shows tmux when supported, and trySudo',
     (tester) async {
       final spi = seedMonitorServer(
         id: 'srv-mon-menu',
@@ -206,7 +206,7 @@ void main() {
 
       expect(find.text('tmux'), findsOneWidget);
       final ctx = tester.element(find.byType(SSHPage));
-      expect(find.text(ctx.l10n.trySudo), findsNothing);
+      expect(find.text(ctx.l10n.trySudo), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
