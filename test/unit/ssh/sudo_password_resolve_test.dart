@@ -56,6 +56,20 @@ void main() {
     expect(SudoPassword.saved('s'), isNull);
   });
 
+  test("the login's is not typed for another account's shell", () async {
+    Future<String?> viaAgent(String? account) => SudoPassword.resolveForTerminal(
+      spi,
+      shellUsesAgent: true,
+      account: account,
+    );
+    expect(await viaAgent('sbm'), isNull);
+    expect(await viaAgent(null), isNull);
+    expect(await viaAgent('root'), 'login');
+    SudoPassword.save('s', 'saved');
+    expect(await viaAgent('sbm'), 'saved');
+    SudoPassword.save('s', '');
+  });
+
   test('one the keychain held is moved into the store', () async {
     FlutterSecureStorage.setMockInitialValues({'sudo_pwd_s': 'old'});
 

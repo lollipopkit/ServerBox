@@ -205,12 +205,23 @@ abstract final class SudoPassword {
   /// The typed one, else the saved one, else the SSH login's. Throws when
   /// the saved one cannot be read: falling through would type the login's
   /// password where the saved one was meant.
-  static Future<String?> resolveForTerminal(Spi spi) async {
+  ///
+  /// [account] is who the shell runs as, where it is not the SSH login's own
+  /// (a Monitor's): the login's password is only that account's.
+  static Future<String?> resolveForTerminal(
+    Spi spi, {
+    bool shellUsesAgent = false,
+    String? account,
+  }) async {
     if (typed(spi.id) case final value?) return value;
     await _adopting;
     if (saved(spi.id) case final saved?) return saved;
     if (_unread.contains(spi.id)) throw SudoPasswordUnreadable(spi.id);
 
+    if (shellUsesAgent &&
+        (account == null || account != SpiRouteQuery.primarySshUserOf(spi))) {
+      return null;
+    }
     final pwd = SpiRouteQuery.primarySshCredentialOf(spi)?.pwd;
     if (pwd == null || pwd.isEmpty) return null;
     return pwd;

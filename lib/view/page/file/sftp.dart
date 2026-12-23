@@ -38,7 +38,9 @@ import 'package:server_box/view/page/file/download.dart';
 import 'package:server_box/view/page/file/file_browser.dart';
 import 'package:server_box/view/page/file/file_edit.dart';
 import 'package:server_box/view/page/file/send_to.dart';
+import 'package:server_box/view/page/file/server_file_actions.dart';
 import 'package:server_box/view/page/file/show_transfers.dart';
+import 'package:server_box/view/page/file/upload.dart';
 import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/ssh/page/args.dart';
 
@@ -82,7 +84,8 @@ class SftpPage extends ConsumerStatefulWidget {
   );
 }
 
-class _SftpPageState extends ConsumerState<SftpPage> {
+class _SftpPageState extends ConsumerState<SftpPage>
+    with ServerFileActions<SftpPage> {
   /// Resolved in [_open] rather than in `initState`, and not `final` because
   /// [_retry] resolves it again.
   late SSHClient _client;
@@ -256,8 +259,8 @@ class _SftpPageState extends ConsumerState<SftpPage> {
             actionsSink: widget.args.actionsSink,
             onPathChanged: _onPathChanged,
             extraActions: _toolbarActions,
-            createActions: _createActions,
-            entryActions: _entryActions,
+            createActions: serverCreateActions,
+            entryActions: serverEntryActions,
             pathTrailing: _sudoMode.listenVal(
               (on) => on
                   ? Icon(Icons.security, size: 16, color: UIs.primaryColor)
@@ -265,7 +268,8 @@ class _SftpPageState extends ConsumerState<SftpPage> {
             ),
             pathHistory: const _GotoHistory(),
             refOf: _refOf,
-            onOpenFile: _openFile,
+            onOpenFile: (handle, entry, path) =>
+                openServerFile(handle, entry, path, forceEditor: false),
           ),
         );
       },
@@ -282,6 +286,26 @@ class _SftpPageState extends ConsumerState<SftpPage> {
       body: body,
     );
   }
+
+  @override
+  Spi get fileServer => _spi;
+
+  @override
+  FileRef serverRefOf(String path) => _refOf(path);
+
+  @override
+  bool get editsWithSudo => _sudoMode.value && _sudoHelper.enabled;
+
+  @override
+  Future<void> uploadInto(FileBrowserHandle handle) => _upload(handle);
+
+  @override
+  Future<void> openInApp(
+    FileBrowserHandle handle,
+    FileEntry entry,
+    String path, {
+    required bool forceEditor,
+  }) => _openEntry(handle, entry, path, forceEditor: forceEditor);
 
   void _onPathChanged(String path) {
     widget.args.onPathChanged?.call(path);
@@ -530,100 +554,8 @@ extension _Actions on _SftpPageState {
       ),
   ];
 
-  /// Uploading is done to the directory, not to a file in it.
-  List<ContextMenuAction> _createActions(FileBrowserHandle handle) => [
-    ContextMenuAction(
-      icon: Icons.upload_file,
-      text: libL10n.upload,
-      onTap: () => _upload(handle),
-    ),
-  ];
-
-  List<ContextMenuAction> _entryActions(
-    FileBrowserHandle handle,
-    FileEntry entry,
-    String fullPath,
-  ) => [
-    if (!entry.isDir) ...[
-      ContextMenuAction(
-        icon: Icons.edit,
-        text: libL10n.edit,
-        onTap: () => _openEntry(handle, entry, fullPath, forceEditor: true),
-      ),
-      ContextMenuAction(
-        icon: Icons.download,
-        text: libL10n.download,
-        onTap: () => _download(entry, fullPath),
-      ),
-      if (_canDecompress(entry.name))
-        ContextMenuAction(
-          icon: Icons.folder_zip,
-          text: libL10n.decompress,
-          onTap: () => _decompress(handle, entry, fullPath),
-        ),
-    ],
-  ];
-
-  void _openFile(
-    FileBrowserHandle handle,
-    FileEntry entry,
-    String fullPath,
-  ) => _openEntry(handle, entry, fullPath, forceEditor: false);
-
-  void _download(FileEntry entry, String fullPath) {
-    context.showSheet(
-      title: libL10n.attention,
-      child: Text('${l10n.dl2Local(entry.name)}\n${l10n.keepForeground}'),
-      actions: [
-        Btn.cancel(),
-        Btn.text(
-          text: libL10n.download,
-          onTap: () {
-            context.popSheet();
-            if (!mounted) return;
-            unawaited(
-              queueServerDownload(
-                context,
-                ref,
-                serverId: _spi.id,
-                name: entry.name,
-                remotePath: fullPath,
-                source: _refOf(fullPath),
-              ),
-            );
-          },
-        ),
-      ],
-    );
-  }
-
   Future<void> _upload(FileBrowserHandle handle) async {
-    final from = await context.showSheet<int>(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Btn.tile(
-            icon: const Icon(Icons.open_in_new),
-            text: libL10n.system,
-            onTap: () => context.popSheet(1),
-          ),
-          Btn.tile(
-            icon: const Icon(Icons.folder),
-            text: libL10n.inner,
-            onTap: () => context.popSheet(0),
-          ),
-        ],
-      ),
-    );
-    if (!mounted) return;
-    final local = switch (from) {
-      0 => await AppRoutes.openLocalFiles(
-        context,
-        const LocalFilePageArgs(isPickFile: true),
-      ),
-      1 => await Pfs.pickFilePath(),
-      _ => null,
-    };
+    final local = await pickLocalFile(context);
     if (local == null || !mounted) return;
 
     final (_, name) = splitFilePath(
@@ -765,58 +697,13 @@ extension _Actions on _SftpPageState {
     _retry();
     return false;
   }
-
-  static final _controlChars = RegExp(r'[\x00-\x1F\x7F]');
-
-  Future<void> _decompress(
-    FileBrowserHandle handle,
-    FileEntry entry,
-    String fullPath,
-  ) async {
-    if (_controlChars.hasMatch(fullPath) || _controlChars.hasMatch(handle.path)) {
-      Toast.error(libL10n.invalid);
-      return;
-    }
-    final cmd = _getDecompressCmd(fullPath);
-    if (cmd == null) {
-      await context.showSheet(
-        title: libL10n.error,
-        child: Text('${libL10n.unsupported}: ${entry.name}'),
-        actions: Btnx.oks,
-      );
-      return;
-    }
-
-    final confirm = await context.showSheet<bool>(
-      title: libL10n.attention,
-      child: SelectableText(
-        cmd,
-        style: const TextStyle(fontFamily: 'monospace'),
-      ),
-      actions: Btnx.cancelRedOk,
-    );
-    if (confirm != true || !mounted) return;
-
-    // In a terminal rather than silently: unpacking can take a while, can ask
-    // about overwriting, and can fail in ways only its own output explains.
-    await AppRoutes.openSsh(
-      context,
-      SshPageArgs(
-        source: ServerSource(_spi),
-        initCmd: files.filesInDirCommand(dir: handle.path, command: cmd),
-      ),
-    );
-    await handle.refresh();
-  }
 }
 
 extension _Edit on _SftpPageState {
-  /// Previews or edits a remote file over SFTP/SCP.
-  ///
-  /// Uses a configured terminal editor (#489) for text-capable formats or an
-  /// explicit Edit action; otherwise downloads within format-aware caps with a
-  /// cancellable progress sheet and routes through the built-in preview/editor
-  /// pipeline, falling back to the remote chunked viewer for oversized files.
+  /// Previews or edits a remote file over SFTP/SCP: downloads within
+  /// format-aware caps with a cancellable progress sheet and routes through the
+  /// built-in preview/editor pipeline, falling back to the remote chunked viewer
+  /// for oversized files.
   Future<void> _openEntry(
     FileBrowserHandle handle,
     FileEntry entry,
@@ -824,38 +711,6 @@ extension _Edit on _SftpPageState {
     required bool forceEditor,
   }) async {
     final kindByName = classifyFilePreviewByName(entry.name);
-    final isTextLike = switch (kindByName) {
-      FilePreviewKind.text ||
-      FilePreviewKind.markdown ||
-      FilePreviewKind.structured ||
-      FilePreviewKind.svg => true,
-      _ => false,
-    };
-
-    final editor = Stores.setting.sftpEditor.fetch();
-    if (editor.isNotEmpty && (forceEditor || isTextLike)) {
-      if (_Actions._controlChars.hasMatch(remotePath)) {
-        Toast.error(libL10n.invalid);
-        return;
-      }
-      final useSudo = _sudoMode.value && _sudoHelper.enabled;
-      final cmd = files.filesEditorCommand(
-        editor: editor,
-        path: remotePath,
-        sudo: useSudo,
-      );
-      await AppRoutes.openSsh(
-        context,
-        SshPageArgs(
-          source: ServerSource(_spi),
-          initCmd: cmd,
-          initCmdSudo: useSudo,
-        ),
-      );
-      await handle.refresh();
-      return;
-    }
-
     final downloadCap = forceEditor
         ? FilePreviewLimits.editorMaxBytes()
         : FilePreviewLimits.downloadCapFor(kindByName);
@@ -1078,10 +933,3 @@ final class _GotoHistory implements BrowsePathHistory {
 }
 
 String _normalizeSftpPath(String path) => path.replaceAll(RegExp(r'/+'), '/');
-
-/// The command that unpacks [filename] where it is, from
-/// `sbm_parser::files`; null for a file it does not know how to unpack.
-String? _getDecompressCmd(String filename) =>
-    files.filesExtractCommand(path: filename);
-
-bool _canDecompress(String filename) => _getDecompressCmd(filename) != null;

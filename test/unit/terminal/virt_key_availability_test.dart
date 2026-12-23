@@ -8,8 +8,6 @@ library;
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/core/route/spi_route_query.dart';
-import 'package:server_box/data/model/route/node.dart' show NodeKind;
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/terminal/virtual_key.dart';
@@ -95,12 +93,17 @@ void main() {
       expect(VirtualKey.snippet.worksOn(ServerSource(spi)), isTrue);
     });
 
-    test('and nothing to insert a sudo password from', () {
-      // A monitor-only server carries no SSH route at all, so there is no
-      // SSH password to insert for sudo.
-      final spi = _monitor();
-      expect(SpiRouteQuery.hasEnabledKind(spi, NodeKind.ssh), isFalse);
-      expect(VirtualKey.sudo.worksOn(ServerSource(spi)), isFalse);
+    test('is offered sudo unless its shell says it is root', () {
+      final source = ServerSource(_monitor());
+      bool sudo(String? user) => VirtualKey.sudo.worksOn(
+        source,
+        shellUsesAgent: true,
+        connectedUser: user,
+      );
+      // Known only once the shell is open.
+      expect(sudo(null), isTrue);
+      expect(sudo('alice'), isTrue);
+      expect(sudo('root'), isFalse);
     });
 
     test('enables tmux when the agent advertises tmux_control', () {
@@ -143,20 +146,24 @@ void main() {
       );
     });
 
-    test('hides sudo on a dual-transport server when the shell runs on Monitor', () {
-      final spi = seedDualServer(
-        id: 's-dual',
-        name: 'dual',
-        host: '10.0.0.3',
-        user: 'me',
-        monitorUrl: 'https://10.0.0.3:3770',
+    test("goes by the shell's account, not the SSH login's", () {
+      // Signs in over SSH as root; its agent runs as somebody else.
+      final source = ServerSource(
+        seedDualServer(
+          id: 's-dual',
+          name: 'dual',
+          host: '10.0.0.3',
+          user: 'root',
+          monitorUrl: 'https://10.0.0.3:3770',
+        ),
       );
+      expect(VirtualKey.sudo.worksOn(source), isFalse);
       expect(
-        VirtualKey.sudo.worksOn(ServerSource(spi), shellUsesAgent: true),
-        isFalse,
-      );
-      expect(
-        VirtualKey.sudo.worksOn(ServerSource(spi), shellUsesAgent: false),
+        VirtualKey.sudo.worksOn(
+          source,
+          shellUsesAgent: true,
+          connectedUser: 'sbm',
+        ),
         isTrue,
       );
     });

@@ -198,7 +198,7 @@ extension _VirtualKey on SSHPageState {
           widget.args.source,
           shellUsesAgent: shellUsesAgent,
           supportsTmux: supportsTmux,
-          connectedSshUser: _sess.connectedSshUser,
+          connectedUser: _sess.connectedUser,
         ),
       ),
     );

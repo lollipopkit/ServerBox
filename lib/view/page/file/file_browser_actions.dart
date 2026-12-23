@@ -325,64 +325,18 @@ extension _Actions on _FileBrowserPageState {
     if (refOf == null || files.isEmpty) return;
     DropZones.markConsumed([for (final f in files) f.path]);
 
-    final queue = ref.read(fileTransferProvider.notifier);
-    final dropped = <({FileRef source, FileRef destination, bool isDir})>[];
-    final windowsDest = backend.traits.windowsPaths;
-    var skippedInvalid = false;
-    for (final file in files) {
-      final normalized = isWindows ? file.path.replaceAll(r'\', '/') : file.path;
-      final source = LocalFileRef(normalized);
-      if (!isValidFileEntryNameForTarget(source.name, windows: windowsDest)) {
-        skippedInvalid = true;
-        continue;
-      }
-      final destination = refOf(BrowsePath.join(_path.path, source.name));
-      final isDir = await FileSystemEntity.isDirectory(file.path);
-      if (!canTransferEntry(source, destination, isDir: isDir)) continue;
-      dropped.add((source: source, destination: destination, isDir: isDir));
-    }
-    if (skippedInvalid) {
-      Toast.error(libL10n.invalid);
-    }
-    // Not returned from when gone: the Android copies below still go.
-    final settledResult = mounted
-        ? await settleTakenNamesPinned(context, backend, [
-            for (final d in dropped)
-              (name: d.source.name, isDir: d.isDir, path: d.destination.path),
-          ])
-        : null;
-    final settled = settledResult?.settled;
-    final pinnedNodeId = settledResult?.pinnedNodeId;
-    final pinnedGraph = settledResult?.pinnedGraph;
-    final queued = <int>[];
-    final ends = <Future<bool>>[];
-    for (final (:source, :destination, :isDir) in dropped) {
-      if (settled == null || !settled.go.contains(destination.path)) continue;
-      final effectiveDest =
-          destination is MonitorFileRef && pinnedNodeId != null
-          ? destination.withPinnedNode(pinnedNodeId, routeGraph: pinnedGraph)
-          : destination;
-      final end = Completer<bool>();
-      ends.add(end.future);
-      queued.add(
-        queue.add(
-          FileTransfer(
-            from: source,
-            to: effectiveDest,
-            isDir: isDir,
-            replace: settled.replacing.containsKey(destination.path),
-            approved: settled.replacing[destination.path],
-          ),
-          completer: end,
-        ),
-      );
-    }
+    final ends = await queueUploads(
+      context,
+      ref,
+      backend: backend,
+      dir: _path.path,
+      refOf: refOf,
+      paths: [for (final f in files) f.path],
+    );
     // On Android a drop arrives as copies the app made (`DropListener`),
     // which are its to remove once sent.
     if (isAndroid) {
       unawaited(discardIncomingAfter([for (final f in files) f.path], ends));
     }
-    if (!mounted) return;
-    await announceQueued(context, ref, queued);
   }
 }

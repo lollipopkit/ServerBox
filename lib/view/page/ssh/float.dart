@@ -220,7 +220,7 @@ extension _Utils on _FloatTerminalState {
             widget.session.source,
             shellUsesAgent: shellUsesAgent,
             supportsTmux: supportsTmux,
-            connectedSshUser: widget.session.connectedSshUser,
+            connectedUser: widget.session.connectedUser,
           ),
         )
         .where(

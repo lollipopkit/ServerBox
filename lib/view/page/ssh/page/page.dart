@@ -1371,7 +1371,7 @@ class SSHPageState extends ConsumerState<SSHPage>
     final canSudo = VirtualKey.sudo.worksOn(
       widget.args.source,
       shellUsesAgent: shellUsesAgent,
-      connectedSshUser: _sess.connectedSshUser,
+      connectedUser: _sess.connectedUser,
     );
     return [
       if (widget.args.detachInput != null)
@@ -1831,20 +1831,29 @@ class SSHPageState extends ConsumerState<SSHPage>
     }
     if (!stillFor()) return;
 
-    final String? password;
+    String? password;
     try {
-      password = await SudoPassword.resolveForTerminal(spi);
+      password = await SudoPassword.resolveForTerminal(
+        spi,
+        shellUsesAgent: _sess.backend is MonitorShellBackend,
+        account: _sess.connectedUser,
+      );
     } catch (e, s) {
       Loggers.app.warning('Reading the saved sudo password', e, s);
       if (mounted) Toast.error(libL10n.fail);
       return;
     }
-    if (password == null || password.isEmpty) {
-      if (!mounted) return;
-      Toast.show(libL10n.empty);
-      return;
-    }
     if (!stillFor()) return;
+    if (password == null) {
+      // Not kept for the session: nothing here learns whether sudo took it, and
+      // a mistyped one would be typed again at every prompt after.
+      password = await context.showPwdSheet(
+        title: libL10n.sudoPassword,
+        label: _sess.connectedUser,
+        remember: false,
+      );
+      if (password == null || password.isEmpty || !stillFor()) return;
+    }
 
     bool detected = false;
     const delays = [0, 100, 200, 400, 800, 1600];

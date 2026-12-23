@@ -45,7 +45,7 @@ extension VirtualKeySupport on VirtualKey {
     TerminalSource source, {
     bool shellUsesAgent = false,
     bool? supportsTmux,
-    String? connectedSshUser,
+    String? connectedUser,
   }) {
     final spi = switch (source) {
       ServerSource(:final spi) => spi,
@@ -55,16 +55,17 @@ extension VirtualKeySupport on VirtualKey {
       // Opens the files of the server this shell is on. This device has its own
       // browser, in the files tab.
       VirtualKey.sftp => spi != null,
-      // Inserts the password stored for this server. There is none for a shell
-      // that is not on one, none worth inserting for a session already root, and
-      // none at all on a server reached only through its monitor agent.
+      // Answers sudo's prompt with this server's password. Nothing to answer
+      // for a shell that is not on one, or for a session already root: the
+      // account the live session says it has, else the one SSH signs in as. An
+      // agent's account is known only once its shell is open.
       VirtualKey.sudo =>
         spi != null &&
-            !shellUsesAgent &&
-            SpiRouteQuery.hasEnabledKind(spi, NodeKind.ssh) &&
-            (connectedSshUser != null
-                ? connectedSshUser != 'root'
-                : !SpiRouteQuery.isRootUserOf(spi)),
+            !SpiRouteQuery.isLocalServer(spi) &&
+            switch (connectedUser) {
+              final user? => user != 'root',
+              null => shellUsesAgent || !SpiRouteQuery.isRootUserOf(spi),
+            },
       VirtualKey.tmux =>
         supportsTmux ??
         switch (source) {
