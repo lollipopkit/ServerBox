@@ -2118,5 +2118,8 @@
   "snippetBatchRetryFailed": "Coba ulang yang gagal",
   "snippetBatchQueued": "Dalam antrean",
   "snippetBatchSkipped": "Dilewati",
-  "snippetBatchSent": "Terkirim"
+  "snippetBatchSent": "Terkirim",
+  "snowEffect": "Salju di beranda",
+  "snowIntro": "Turun salju",
+  "visualEffects": "Efek"
 }

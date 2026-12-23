@@ -2118,5 +2118,8 @@
   "snippetBatchRetryFailed": "Başarısızları yeniden dene",
   "snippetBatchQueued": "Sırada",
   "snippetBatchSkipped": "Atlandı",
-  "snippetBatchSent": "Gönderildi"
+  "snippetBatchSent": "Gönderildi",
+  "snowEffect": "Ana sayfada kar",
+  "snowIntro": "Kar yağıyor",
+  "visualEffects": "Efektler"
 }

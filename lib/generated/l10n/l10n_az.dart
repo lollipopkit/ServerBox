@@ -7532,4 +7532,13 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get snippetBatchSent => 'Göndərildi';
+
+  @override
+  String get snowEffect => 'Ana səhifədə qar';
+
+  @override
+  String get snowIntro => 'Qar yağır';
+
+  @override
+  String get visualEffects => 'Effektlər';
 }

@@ -48,6 +48,9 @@ class SettingStore extends SqliteStore with ThemeSettings {
   /// Timeout for server connections and related operations.
   late final timeout = propertyDefault('timeOut', kConnectTimeout.inSeconds);
 
+  /// Whether it snows on the home page, in winter ([Season.winter]).
+  late final snowEffect = propertyDefault('snowEffect', false);
+
   /// Whether to remember previously opened SFTP paths.
   late final recordHistory = propertyDefault('recordHistory', true);
 
@@ -638,6 +641,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
     // TODO(migration): drop with removeRetiredKeys once no supported build writes `featureIntroVer`.
     'featureIntroVer',
     'diagnosticsConsentVer',
+    'snowIntroShown',
     // The App Store build's, retired: an older build still writes it, and it
     // stays on that device.
     // TODO(migration): drop once no supported build writes `dmgTipBuild`.
@@ -929,6 +933,9 @@ class SettingStore extends SqliteStore with ThemeSettings {
   );
 
   late final introVer = propertyDefault('introVer', 0);
+
+  /// Whether the intro's winter page has been gone past. Once, not every year.
+  late final snowIntroShown = propertyDefault('snowIntroShown', false);
 
   late final letterCache = propertyDefault('letterCache', false);
 

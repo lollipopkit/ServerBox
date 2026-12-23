@@ -12,11 +12,17 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class AppIconManagerTest {
+    /** Every icon there is, as a fresh install has them. */
+    private fun defaultStates() = AppIconManager.aliases
+        .associate { it.id to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT }
+        .toMutableMap()
+
     @Test
     fun validIdsMatchKnownAliases() {
         assertTrue(AppIconManager.isValidId(AppIconManager.ICON_CLEAN))
         assertTrue(AppIconManager.isValidId(AppIconManager.ICON_PRIDE))
         assertTrue(AppIconManager.isValidId(AppIconManager.ICON_BERRY))
+        assertTrue(AppIconManager.isValidId(AppIconManager.ICON_SNOW))
         assertFalse(AppIconManager.isValidId("bordered"))
         assertFalse(AppIconManager.isValidId("lollipop"))
         assertFalse(AppIconManager.isValidId("unknown"))
@@ -111,11 +117,7 @@ class AppIconManagerTest {
 
     @Test
     fun applyRollsBackPreviousStateOnPartialFailure() {
-        val states = mutableMapOf(
-            AppIconManager.ICON_CLEAN to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-            AppIconManager.ICON_PRIDE to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-            AppIconManager.ICON_BERRY to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-        )
+        val states = defaultStates()
         var calls = 0
         try {
             AppIconManager.applyWithRollback(
@@ -161,11 +163,7 @@ class AppIconManagerTest {
 
     @Test
     fun concurrentApplySerializesAndLeavesSingleEnabledAlias() {
-        val states = mutableMapOf(
-            AppIconManager.ICON_CLEAN to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-            AppIconManager.ICON_PRIDE to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-            AppIconManager.ICON_BERRY to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-        )
+        val states = defaultStates()
         val firstEntered = CountDownLatch(1)
         val releaseFirst = CountDownLatch(1)
         val executor = Executors.newFixedThreadPool(2)
@@ -248,11 +246,7 @@ class AppIconManagerTest {
 
     @Test
     fun applyPendingSkipsWhenForegroundClearsInvalidAndPreservesOnFailure() {
-        val states = mutableMapOf(
-            AppIconManager.ICON_CLEAN to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-            AppIconManager.ICON_PRIDE to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-            AppIconManager.ICON_BERRY to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-        )
+        val states = defaultStates()
         var pending: String? = "invalid"
         assertFalse(
             AppIconManager.applyPendingWith(
@@ -335,11 +329,7 @@ class AppIconManagerTest {
 
     @Test
     fun queueAndApplyIfBackgroundAppliesOnlyWhenStopped() {
-        val states = mutableMapOf(
-            AppIconManager.ICON_CLEAN to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-            AppIconManager.ICON_PRIDE to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-            AppIconManager.ICON_BERRY to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-        )
+        val states = defaultStates()
         var pending: String? = null
 
         val fgStatus = AppIconManager.queueAndApplyIfBackgroundWith(

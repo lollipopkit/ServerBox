@@ -2118,5 +2118,8 @@
   "snippetBatchRetryFailed": "Fehlgeschlagene wiederholen",
   "snippetBatchQueued": "Warteschlange",
   "snippetBatchSkipped": "Übersprungen",
-  "snippetBatchSent": "Gesendet"
+  "snippetBatchSent": "Gesendet",
+  "snowEffect": "Schnee auf der Startseite",
+  "snowIntro": "Es schneit",
+  "visualEffects": "Effekte"
 }

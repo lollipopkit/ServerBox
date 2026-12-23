@@ -2118,5 +2118,8 @@
   "snippetBatchRetryFailed": "Riprova falliti",
   "snippetBatchQueued": "In coda",
   "snippetBatchSkipped": "Saltato",
-  "snippetBatchSent": "Inviato"
+  "snippetBatchSent": "Inviato",
+  "snowEffect": "Neve nella schermata iniziale",
+  "snowIntro": "Nevica",
+  "visualEffects": "Effetti"
 }

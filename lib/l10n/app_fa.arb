@@ -2129,5 +2129,8 @@
   "snippetBatchRetryFailed": "تلاش مجدد ناموفق‌ها",
   "snippetBatchQueued": "در صف",
   "snippetBatchSkipped": "رد شد",
-  "snippetBatchSent": "ارسال شد"
+  "snippetBatchSent": "ارسال شد",
+  "snowEffect": "برف در صفحهٔ اصلی",
+  "snowIntro": "برف می‌بارد",
+  "visualEffects": "جلوه‌ها"
 }

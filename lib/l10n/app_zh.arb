@@ -2118,5 +2118,8 @@
   "snippetBatchRetryFailed": "重试失败",
   "snippetBatchQueued": "排队中",
   "snippetBatchSkipped": "已跳过",
-  "snippetBatchSent": "已发送"
+  "snippetBatchSent": "已发送",
+  "snowEffect": "首页下雪",
+  "snowIntro": "下雪了",
+  "visualEffects": "特效"
 }

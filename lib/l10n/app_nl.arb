@@ -2118,5 +2118,8 @@
   "snippetBatchRetryFailed": "Mislukte opnieuw proberen",
   "snippetBatchQueued": "In wachtrij",
   "snippetBatchSkipped": "Overgeslagen",
-  "snippetBatchSent": "Verzonden"
+  "snippetBatchSent": "Verzonden",
+  "snowEffect": "Sneeuw op de startpagina",
+  "snowIntro": "Het sneeuwt",
+  "visualEffects": "Effecten"
 }

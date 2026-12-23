@@ -7531,4 +7531,13 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get snippetBatchSent => 'Gönderildi';
+
+  @override
+  String get snowEffect => 'Ana sayfada kar';
+
+  @override
+  String get snowIntro => 'Kar yağıyor';
+
+  @override
+  String get visualEffects => 'Efektler';
 }

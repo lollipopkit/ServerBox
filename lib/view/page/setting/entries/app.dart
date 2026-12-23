@@ -10,6 +10,7 @@ import 'package:server_box/core/chan.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/service/diagnostics_upload.dart';
 import 'package:server_box/data/res/build_data.dart';
+import 'package:server_box/data/res/season.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/setting/entries/full_screen.dart';
@@ -78,7 +79,13 @@ extension AppSettingEntries on AppSettingsHost {
             l10n.appIcon,
             () => const AppIconTile(),
             keywords:
-                'icon launcher logo ${l10n.appIconClean} Pride Berry',
+                'icon launcher logo ${l10n.appIconClean} Pride Berry Snow',
+          ),
+        if (Season.winter)
+          SettingsRow(
+            l10n.snowEffect,
+            () => const SnowEffectTile(),
+            keywords: 'winter',
           ),
       ]),
       SettingsGroup(libL10n.font, appearance.fontRows().map(row).toList()),

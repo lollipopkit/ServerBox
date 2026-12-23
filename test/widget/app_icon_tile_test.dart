@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/chan.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/data/res/season.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
 import 'package:server_box/view/page/setting/tiles.dart';
@@ -104,6 +105,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, [AppIconStyle.berry, AppIconStyle.clean]);
     expect(saved, AppIconStyle.clean);
+  });
+
+  setUp(AppIconTile.resetForTest);
+
+  testWidgets('Snow is offered in winter, and to whoever has it on', (tester) async {
+    Future<void> pump(AppIconStyle current, {bool winterOnly = false}) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        _wrap(AppIconTile(winterOnly: winterOnly, loadIcon: () async => current)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await pump(AppIconStyle.clean);
+    expect(find.text('Snow'), findsNothing);
+    await pump(AppIconStyle.snow);
+    expect(find.text('Snow'), findsOneWidget);
+
+    Season.clock = () => DateTime(2026, 12, 23);
+    await pump(AppIconStyle.clean);
+    expect(find.text('Snow'), findsOneWidget);
+
+    await pump(AppIconStyle.berry, winterOnly: true);
+    expect(find.text('Berry'), findsOneWidget);
+    expect(find.text('Snow'), findsOneWidget);
+    expect(find.text('Pride'), findsNothing);
+    // Snow chosen, and the page left and come back to.
+    await pump(AppIconStyle.snow, winterOnly: true);
+    expect(find.text('Berry'), findsOneWidget);
+    expect(find.text(_en.appIconClean), findsNothing);
   });
 
   testWidgets('AppIconTile shows pending toast only when switch is queued', (

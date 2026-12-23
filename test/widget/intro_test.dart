@@ -11,10 +11,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/app.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/res/season.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
+import 'package:server_box/view/widget/snow/view.dart';
 
 import '../helpers/test_db.dart';
 
@@ -39,6 +41,37 @@ void main() {
     expect(await introForTest(), isNull);
   });
 
+  test('winter has a page, shown once', () async {
+    setting.introVer.put(1);
+    setting.diagnosticsConsentVer.put(1 << 20);
+    Season.clock = () => DateTime(2026, 12, 23);
+    expect(await introForTest(), isNotNull);
+    setting.snowIntroShown.put(true);
+    expect(await introForTest(), isNull);
+  });
+
+  testWidgets('it snows on the winter page with the effect left off', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    setting.introVer.put(1);
+    setting.diagnosticsConsentVer.put(1 << 20);
+    Season.clock = () => DateTime(2026, 12, 23);
+
+    final intro = await tester.runAsync(introForTest);
+    await tester.pumpWidget(_app(intro!));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text(en.snowIntro), findsOneWidget);
+    expect(find.text(en.snowEffect), findsOneWidget);
+    expect(tester.widget<SnowScene>(find.byType(SnowScene)).snowing, isTrue);
+    expect(tester.binding.transientCallbackCount, greaterThan(0));
+    expect(setting.snowEffect.fetch(), isFalse);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final size in const [Size(390, 844), Size(1280, 720)]) {
     testWidgets('first launch pages fit ${size.width.toInt()}w', (
       tester,
@@ -48,23 +81,7 @@ void main() {
       addTearDown(tester.view.reset);
 
       final intro = await tester.runAsync(introForTest);
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [serversProvider.overrideWith(_NoServers.new)],
-          child: MaterialApp(
-            locale: const Locale('en'),
-            localizationsDelegates: app_locale.appLocalizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: Builder(
-              builder: (context) {
-                app_locale.l10n = AppLocalizations.of(context)!;
-                context.setLibL10n();
-                return intro!;
-              },
-            ),
-          ),
-        ),
-      );
+      await tester.pumpWidget(_app(intro!));
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(find.text(en.introWelcome), findsOneWidget);
@@ -84,6 +101,22 @@ void main() {
     });
   }
 }
+
+Widget _app(Widget intro) => ProviderScope(
+  overrides: [serversProvider.overrideWith(_NoServers.new)],
+  child: MaterialApp(
+    locale: const Locale('en'),
+    localizationsDelegates: app_locale.appLocalizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: Builder(
+      builder: (context) {
+        app_locale.l10n = AppLocalizations.of(context)!;
+        context.setLibL10n();
+        return intro;
+      },
+    ),
+  ),
+);
 
 final class _NoServers extends ServersNotifier {
   @override

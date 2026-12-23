@@ -7639,4 +7639,13 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get snippetBatchSent => 'Verzonden';
+
+  @override
+  String get snowEffect => 'Sneeuw op de startpagina';
+
+  @override
+  String get snowIntro => 'Het sneeuwt';
+
+  @override
+  String get visualEffects => 'Effecten';
 }

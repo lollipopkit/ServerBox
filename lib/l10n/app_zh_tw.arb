@@ -2118,5 +2118,8 @@
   "snippetBatchRetryFailed": "重試失敗",
   "snippetBatchQueued": "排隊中",
   "snippetBatchSkipped": "已略過",
-  "snippetBatchSent": "已傳送"
+  "snippetBatchSent": "已傳送",
+  "snowEffect": "首頁下雪",
+  "snowIntro": "下雪了",
+  "visualEffects": "特效"
 }

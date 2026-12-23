@@ -2118,5 +2118,8 @@
   "snippetBatchRetryFailed": "Повторити невдалі",
   "snippetBatchQueued": "У черзі",
   "snippetBatchSkipped": "Пропущено",
-  "snippetBatchSent": "Надіслано"
+  "snippetBatchSent": "Надіслано",
+  "snowEffect": "Сніг на головній",
+  "snowIntro": "Йде сніг",
+  "visualEffects": "Ефекти"
 }

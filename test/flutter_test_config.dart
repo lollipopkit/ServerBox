@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/app.dart';
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
 import 'package:server_box/core/service/theme_host.dart';
+import 'package:server_box/data/res/season.dart';
 import 'package:server_box/src/rust/frb_generated.dart';
 
 /// Runs before every test file.
@@ -25,6 +26,8 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // what one test's agent handed out is not the next test's.
   MonitorLoginDevices.store = MemoryDeviceTokenStore();
   setUp(MonitorLoginDevices.resetForTest);
+  // One season whatever the date it runs on; a winter test says so.
+  setUp(() => Season.clock = () => DateTime(2026, 6, 15));
   if (_nativeAsset('fl_lib_ffi') case final lib?) {
     await ThemeRust.ensureInitialized(library: lib);
   }

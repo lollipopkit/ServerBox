@@ -7526,4 +7526,13 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get snippetBatchSent => 'Terkirim';
+
+  @override
+  String get snowEffect => 'Salju di beranda';
+
+  @override
+  String get snowIntro => 'Turun salju';
+
+  @override
+  String get visualEffects => 'Efek';
 }

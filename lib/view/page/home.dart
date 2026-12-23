@@ -24,6 +24,7 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/connections.dart';
 import 'package:server_box/data/provider/virt/virt.dart';
 import 'package:server_box/data/res/build_data.dart';
+import 'package:server_box/data/res/season.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/agent/screen.dart';
@@ -43,6 +44,7 @@ import 'package:server_box/view/page/setting/entry.dart';
 import 'package:server_box/view/tray.dart';
 import 'package:server_box/view/widget/nav_bar.dart';
 import 'package:server_box/view/widget/nav_rail.dart';
+import 'package:server_box/view/widget/snow/view.dart';
 
 part 'home/lifecycle.dart';
 part 'home/nav.dart';

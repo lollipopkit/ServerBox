@@ -2118,5 +2118,8 @@
   "snippetBatchRetryFailed": "실패 항목 재시도",
   "snippetBatchQueued": "대기 중",
   "snippetBatchSkipped": "건너뜀",
-  "snippetBatchSent": "전송됨"
+  "snippetBatchSent": "전송됨",
+  "snowEffect": "홈 화면에 눈 내리기",
+  "snowIntro": "눈이 와요",
+  "visualEffects": "효과"
 }

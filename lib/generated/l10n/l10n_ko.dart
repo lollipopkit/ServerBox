@@ -7266,4 +7266,13 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get snippetBatchSent => '전송됨';
+
+  @override
+  String get snowEffect => '홈 화면에 눈 내리기';
+
+  @override
+  String get snowIntro => '눈이 와요';
+
+  @override
+  String get visualEffects => '효과';
 }

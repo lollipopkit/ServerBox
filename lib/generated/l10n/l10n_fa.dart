@@ -7596,4 +7596,13 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get snippetBatchSent => 'ارسال شد';
+
+  @override
+  String get snowEffect => 'برف در صفحهٔ اصلی';
+
+  @override
+  String get snowIntro => 'برف می‌بارد';
+
+  @override
+  String get visualEffects => 'جلوه‌ها';
 }

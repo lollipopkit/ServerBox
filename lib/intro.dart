@@ -12,7 +12,7 @@ final class _IntroPage extends StatelessWidget {
   /// Lets returning launches mount [HomePage] directly on the very first frame
   /// without awaiting biometric availability or flashing a loading spinner.
   static bool get needsIntroSync =>
-      _isFirstLaunchSync() || _needsDiagnosticsConsentSync();
+      _isFirstLaunchSync() || _needsSnowSync() || _needsDiagnosticsConsentSync();
 
   /// The steps this launch should show, querying platform channels lazily only
   /// when a step actually applies.
@@ -26,6 +26,7 @@ final class _IntroPage extends StatelessWidget {
             _buildAppSettings(ctx, padTop, bio: bio),
       );
     }
+    if (_needsSnowSync()) builders.add(_buildSnow);
     if (_needsDiagnosticsConsentSync()) {
       builders.add(_buildDiagnostics);
     }
@@ -52,6 +53,10 @@ final class _IntroPage extends StatelessWidget {
     return Stores.setting.diagnosticsConsentVer.fetch() < kDiagnosticsConsentVer;
   }
 
+  /// It is winter, and this install has not been told so.
+  static bool _needsSnowSync() =>
+      Season.winter && !Stores.setting.snowIntroShown.fetch();
+
   // — Widget build ——————————————————————————————————————————————————
 
   @override
@@ -77,6 +82,7 @@ final class _IntroPage extends StatelessWidget {
       setting.introVer.putSync(BuildData.build);
       final lastVer = setting.lastVer;
       if (lastVer.fetch() == 0) lastVer.putSync(BuildData.build);
+      if (Season.winter) setting.snowIntroShown.putSync(true);
       // Written here rather than on the page itself, so that leaving the intro
       // without reaching the end counts as unanswered and asks again. Only in
       // a build that shows the page.
@@ -112,13 +118,13 @@ final class _IntroPage extends StatelessWidget {
     );
   }
 
-  /// A page's title, with a glyph or the app icon above it and a sentence
-  /// under it.
+  /// A page's title, with a glyph or the app icon above it and, where it says
+  /// more than the title does, a sentence under it.
   static Widget _head(
     BuildContext ctx,
     double padTop, {
     required String title,
-    required String lead,
+    String? lead,
     IconData? glyph,
     Widget? mark,
   }) {
@@ -135,8 +141,10 @@ final class _IntroPage extends StatelessWidget {
             title,
             style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w500),
           ),
-          const SizedBox(height: 9),
-          Text(lead, style: const TextStyle(fontSize: 13, height: 1.5)),
+          if (lead != null) ...[
+            const SizedBox(height: 9),
+            Text(lead, style: const TextStyle(fontSize: 13, height: 1.5)),
+          ],
         ],
       ),
     );
@@ -201,6 +209,34 @@ final class _IntroPage extends StatelessWidget {
               SettingsRow(privacyBlur.label, privacyBlur.build),
           ]),
       ],
+    );
+  }
+
+  /// The winter icon, and the snow itself: it falls here whatever the switch
+  /// says, which is for the home page.
+  static Widget _buildSnow(BuildContext ctx, double padTop) {
+    final l10n = ctx.l10n;
+    return SnowScene(
+      enabled: true,
+      snowing: true,
+      restsAtBottom: true,
+      child: _introList(
+        children: [
+          _head(
+            ctx,
+            padTop,
+            title: l10n.snowIntro,
+            mark: const SnowIconMark(),
+          ),
+          if (isMobile)
+            _group(l10n.appIcon, [
+              SettingsRow(l10n.appIcon, () => const AppIconTile(winterOnly: true)),
+            ]),
+          _group(l10n.visualEffects, [
+            SettingsRow(l10n.snowEffect, () => const SnowEffectTile()),
+          ]),
+        ],
+      ),
     );
   }
 

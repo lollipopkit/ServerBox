@@ -2118,5 +2118,8 @@
   "snippetBatchRetryFailed": "失敗分を再試行",
   "snippetBatchQueued": "待機中",
   "snippetBatchSkipped": "スキップ",
-  "snippetBatchSent": "送信済み"
+  "snippetBatchSent": "送信済み",
+  "snowEffect": "ホームに雪を降らせる",
+  "snowIntro": "雪が降ってきた",
+  "visualEffects": "エフェクト"
 }

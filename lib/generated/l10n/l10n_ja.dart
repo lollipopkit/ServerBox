@@ -7264,4 +7264,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get snippetBatchSent => '送信済み';
+
+  @override
+  String get snowEffect => 'ホームに雪を降らせる';
+
+  @override
+  String get snowIntro => '雪が降ってきた';
+
+  @override
+  String get visualEffects => 'エフェクト';
 }
