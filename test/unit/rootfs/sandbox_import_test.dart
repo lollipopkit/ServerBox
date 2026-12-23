@@ -200,4 +200,16 @@ void main() {
       FileSystemEntityType.notFound,
     );
   }, skip: Platform.isWindows);
+
+  test('container with only symlinked data returns notFound without doneMarker', () async {
+    final outside = await Directory.systemTemp.createTemp('sb-link-only-');
+    addTearDown(() => outside.delete(recursive: true));
+    final realBox = File('${outside.path}/box.hive');
+    await realBox.writeAsString('external');
+    await Link('${src.path}/box.hive').create(realBox.path);
+
+    expect(await import(), SandboxImportResult.notFound);
+    expect(exists(SandboxImport.doneMarker), isFalse);
+    expect(exists('box.hive'), isFalse);
+  }, skip: Platform.isWindows);
 }

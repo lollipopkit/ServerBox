@@ -138,6 +138,20 @@ fn small_commands() {
     assert!(dir_slash_zip.starts_with("sh -c "), "{dir_slash_zip}");
     assert!(dir_slash_zip.contains(r"/home/u/[photos]/a\\b.zip"), "{dir_slash_zip}");
     assert!(dir_slash_zip.contains(r"/home/u/[photos]/a\b.zip"), "{dir_slash_zip}");
+    // Backslash-escaped `[` in parent dir does not trigger Info-ZIP wildcard mode.
+    assert_eq!(
+        extract_command(r"/tmp/\[photos]/a\b.zip").as_deref(),
+        Some(r"unzip '/tmp/\[photos]/a\b.zip'"),
+    );
+    // Escaped backslash before `[` leaves `[` unescaped -> wildcard mode active.
+    let dir_escaped_bs = extract_command(r"/tmp/\\[photos]/a\b.zip").unwrap();
+    assert!(dir_escaped_bs.starts_with("sh -c "), "{dir_escaped_bs}");
+    assert!(dir_escaped_bs.contains(r"/tmp/\\[photos]/a\\b.zip"), "{dir_escaped_bs}");
+    // Basename escaped `[` stays literal; escaped `\` before `[` enters wildcard mode.
+    assert_eq!(extract_command(r"a\[1].zip").as_deref(), Some(r"unzip './a\[1].zip'"));
+    let base_escaped_bs = extract_command(r"a\\[1].zip").unwrap();
+    assert!(base_escaped_bs.starts_with("sh -c "), "{base_escaped_bs}");
+    assert!(base_escaped_bs.contains(r"./a\\\\[[]1].zip"), "{base_escaped_bs}");
     assert_eq!(extract_command("bad\x03.tar.gz"), None);
     assert_eq!(extract_command("a.txt"), None);
     assert_eq!(in_dir_command("-", "ls"), "cd -- './-' && ls");

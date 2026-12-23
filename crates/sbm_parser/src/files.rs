@@ -711,25 +711,39 @@ const EXTRACT: &[(&str, &str)] = &[
     ("zpaq", "zpaq x FILE"),
 ];
 
+/// Matches Info-ZIP's `iswild()` escape-aware wildcard detector: a backslash
+/// skips the following character so `\[`, `\*`, `\?`, and `\\` do not trigger
+/// wildcard mode.
+fn is_unzip_wild(s: &str) -> bool {
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => {
+                let _ = chars.next();
+            }
+            '[' | '*' | '?' => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Escapes Info-ZIP archive-name wildcard characters in the final path
-/// component when it contains a wildcard initiator (`[`, `*`, or `?`).
+/// component when Info-ZIP's `iswild()` would enter wildcard mode.
 ///
-/// Info-ZIP only expands wildcards on the basename, and only when an unescaped
-/// `[`, `*`, or `?` is present; backslash-escaping brackets suppresses wildcard
-/// mode and causes `unzip` to look for literal backslashes. Using bracket
-/// classes (`[[]`, `[*]`, `[?]`) keeps Info-ZIP in pattern mode while matching
-/// the exact filename, and doubling `\` protects literal backslashes inside
-/// pattern mode. Returns `None` when the basename has no wildcard initiators
+/// Info-ZIP checks `iswild()` across the full path (skipping `\x` escapes),
+/// opens the parent directory literally, and matches the basename with `match()`
+/// (where `[`, `*`, `?` are wildcards and `\` escapes the next character).
+/// Using bracket classes (`[[]`, `[*]`, `[?]`) keeps Info-ZIP in pattern mode
+/// while matching the exact filename, and doubling `\` protects literal
+/// backslashes inside pattern mode. Returns `None` when no escaping is needed
 /// (so both Info-ZIP and BusyBox open the path literally).
 fn escape_unzip_glob(path: &str) -> Option<String> {
     let (dir, base) = match path.rfind('/') {
         Some(idx) => (&path[..=idx], &path[idx + 1..]),
         None => ("", path),
     };
-    let has_wild = |s: &str| s.chars().any(|ch| matches!(ch, '[' | '*' | '?'));
-    // Info-ZIP's `iswild()` checks the full path, then `do_wild()` opens the
-    // parent literally and runs `match()` on the basename (where `\` escapes).
-    if !has_wild(base) && !(has_wild(dir) && base.contains('\\')) {
+    if !is_unzip_wild(base) && !(is_unzip_wild(dir) && base.contains('\\')) {
         return None;
     }
     let mut out = String::with_capacity(path.len() + 8);

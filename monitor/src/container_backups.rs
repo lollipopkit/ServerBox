@@ -659,15 +659,17 @@ fn destination_ok(
         return Err(refusal(400, "destinationMissing"));
     }
     let dir_path = canonical.join(BACKUP_DIR);
+    // Refuse a symlinked backup folder on both initial selection and subsequent
+    // saves so first-save acceptance and retention updates stay consistent.
+    if std::fs::symlink_metadata(&dir_path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(refusal(400, "invalidDestination"));
+    }
     let is_active = active_destination.is_some_and(|active| active == canonical);
     let dir = if is_active {
         // The active destination already has `canonical/BACKUP_DIR` protected
         // at runtime by `use_destination`, so `check_mutable` / `resolve_new`
         // would reject updates (such as changing `keep`) solely because of our
-        // own protection. Still ensure the backup dir itself is not a symlink.
-        if std::fs::symlink_metadata(&dir_path).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(refusal(400, "invalidDestination"));
-        }
+        // own protection.
         dir_path
     } else {
         if fs_roots.check_mutable(&canonical).is_err() {
@@ -1083,6 +1085,16 @@ mod tests {
         assert!(destination_ok(disk.to_str().unwrap(), &roots, Some(&saved)).is_ok());
         assert!(destination_ok(mnt.to_str().unwrap(), &roots, Some(&saved)).is_err());
         backups.use_destination(None);
+
+        // A symlinked `serverbox-container-backups` folder must be rejected on
+        // first save as well as subsequent updates.
+        let sym_disk = mnt.join("sym_disk");
+        let target_dir = mnt.join("target_dir");
+        std::fs::create_dir_all(&sym_disk).unwrap();
+        std::fs::create_dir_all(&target_dir).unwrap();
+        std::os::unix::fs::symlink(&target_dir, sym_disk.join(BACKUP_DIR)).unwrap();
+        assert!(destination_ok(sym_disk.to_str().unwrap(), &roots, None).is_err());
+        assert!(destination_ok(sym_disk.to_str().unwrap(), &roots, Some(&sym_disk)).is_err());
 
         // Non-canonical system paths like `//etc` and `/./etc` must be rejected.
         let whole_roots = crate::core::fs_roots::FsRoots::whole_filesystem();

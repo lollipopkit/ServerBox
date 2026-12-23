@@ -366,12 +366,31 @@ final class SftpSudoHelper {
             'elif [ -e "\$tmp" ]; then printf "%s: exists\\n" "\$p" >&2; exit 1; fi';
     final inner =
         'set -e; s=$qStaging; p=$qRemote; '
-        'if [ -L "\$s" ] || [ ! -f "\$s" ]; then printf "%s: invalid staging file\\n" "\$s" >&2; exit 1; fi; '
+        'sdir=\${s%/*}; [ "\$sdir" = "\$s" ] && sdir=.; [ -z "\$sdir" ] && sdir=/; '
+        'if [ -L "\$sdir" ] || [ -L "\$s" ] || [ ! -f "\$s" ]; then printf "%s: invalid staging file\\n" "\$s" >&2; exit 1; fi; '
         'if [ -d "\$p" ]; then printf "%s: is a directory\\n" "\$p" >&2; exit 1; fi; '
         '$replaceGuard'
-        'tmp=\$(mktemp "\$p.XXXXXX"); '
-        'trap \'rm -f -- "\$tmp"\' EXIT HUP INT TERM; '
-        'cp -- "\$s" "\$tmp"; '
+        'pdir=\${p%/*}; [ "\$pdir" = "\$p" ] && pdir=.; [ -z "\$pdir" ] && pdir=/; '
+        // Quarantine the user-controlled staging entry into a root-private
+        // 0700 directory before validating and copying it, eliminating any
+        // symlink-swap TOCTOU window between validation and root read. Prefer
+        // a root-owned sticky parent of `$s` (e.g. `/tmp` or `/var/tmp`) so
+        // `mv` stays an atomic same-FS rename without filling `/tmp` tmpfs.
+        'sparent=\${sdir%/*}; [ "\$sparent" = "\$sdir" ] && sparent=.; [ -z "\$sparent" ] && sparent=/; '
+        'sp_owner=\$(stat -c %u "\$sparent" 2>/dev/null || stat -f %u "\$sparent" 2>/dev/null) || sp_owner=; '
+        'if [ "\$sp_owner" = "0" ] && [ -k "\$sparent" ] && [ ! -L "\$sparent" ]; then '
+        'rdir=\$(umask 077; mktemp -d "\${sparent%/}/.sb-root.XXXXXX"); '
+        'else rdir=\$(umask 077; mktemp -d "\${pdir%/}/.sb-root.XXXXXX"); fi; '
+        'tmp=; '
+        'trap \'rm -rf -- "\$rdir"; if [ -n "\$tmp" ]; then rm -f -- "\$tmp"; fi\' EXIT; '
+        'trap \'exit 129\' HUP; trap \'exit 130\' INT; trap \'exit 143\' TERM; '
+        'mv -f -- "\$s" "\$rdir/src"; '
+        'if [ -L "\$rdir/src" ] || [ ! -f "\$rdir/src" ]; then printf "%s: invalid staging file\\n" "\$s" >&2; exit 1; fi; '
+        // Use a short sibling temp name in `$pdir` so destination basenames up
+        // to NAME_MAX (255 bytes) never overflow `mktemp`.
+        'tmp=\$(umask 077; mktemp "\${pdir%/}/.sb-up.XXXXXX"); '
+        'cp -- "\$rdir/src" "\$tmp"; '
+        'rm -rf -- "\$rdir" 2>/dev/null || :; '
         'owner=; mode=; '
         'if [ -f "\$p" ] && [ ! -L "\$p" ]; then '
         'mode=\$(stat -c %a "\$p" 2>/dev/null || stat -f "%Mp%Lp" "\$p" 2>/dev/null) || mode=; '
@@ -382,7 +401,7 @@ final class SftpSudoHelper {
         'if [ -n "\$mode" ]; then chmod -- "\$mode" "\$tmp" 2>/dev/null || printf "warn: chmod %s failed\\n" "\$mode"; fi; '
         '$commitCmd; '
         'trap - EXIT HUP INT TERM; '
-        'rm -f -- "\$s"';
+        'rm -f -- "\$s" 2>/dev/null || :';
     final out = await _runAndRead(inner, password: password);
     final warnings = out.trim();
     if (warnings.isNotEmpty) {

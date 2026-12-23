@@ -161,9 +161,10 @@ abstract final class SandboxImport {
 
     final List<String> srcNames;
     try {
-      srcNames = (await src.list().toList())
-          .map((e) => _basename(e.path))
-          .toList();
+      srcNames = [
+        for (final e in await src.list(followLinks: false).toList())
+          if (e is File) _basename(e.path),
+      ];
     } on PathNotFoundException {
       return SandboxImportResult.notFound;
     } on PathAccessException {
@@ -268,7 +269,11 @@ abstract final class SandboxImport {
 
   static Future<List<String>?> _names(Directory dir) async {
     try {
-      return (await dir.list().toList()).map((e) => _basename(e.path)).toList();
+      final entities = await dir.list(followLinks: false).toList();
+      return [
+        for (final e in entities)
+          if (e is! Link) _basename(e.path),
+      ];
     } catch (_) {
       return null;
     }
