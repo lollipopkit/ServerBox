@@ -94,4 +94,18 @@ void main() {
     await tester.pump();
     expect(ticking(), isTrue);
   });
+
+  testWidgets('turned off and on again it falls, however long it was left', (tester) async {
+    await tester.pumpWidget(scene());
+    for (var i = 0; i < 4000 && ticking(); i++) {
+      await tester.pump(const Duration(milliseconds: 33));
+    }
+    expect(ticking(), isFalse);
+    await tester.pumpWidget(scene(enabled: false));
+    await tester.pumpWidget(scene());
+    for (var i = 0; i < 300; i++) {
+      await tester.pump(const Duration(milliseconds: 33));
+    }
+    expect(ticking(), isTrue);
+  });
 }

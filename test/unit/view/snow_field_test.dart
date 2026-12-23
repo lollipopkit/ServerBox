@@ -7,7 +7,7 @@ void main() {
   const frame = 1 / 60;
 
   SnowField field({double? floor = 700}) => SnowField(random: math.Random(1))
-    ..resize(400, 800)
+    ..resize(400, 800, snowing: true)
     ..floor = floor;
 
   void run(SnowField f, double seconds, {bool snowing = true}) {
@@ -84,13 +84,25 @@ void main() {
     expect(total(f), closeTo(lying, 5));
   });
 
+  test('laid out where it does not snow, nothing falls until it does', () {
+    final f = SnowField(random: math.Random(1))
+      ..resize(400, 800, snowing: false)
+      ..floor = 700;
+    run(f, 30, snowing: false);
+    expect(f.size.every((s) => s == 0), isTrue);
+    expect(total(f), 0);
+    f.resume();
+    run(f, 30);
+    expect(total(f), greaterThan(0));
+  });
+
   test('a new height keeps the pile, a new width starts another', () {
     final f = field();
     run(f, 60);
     final lying = total(f);
-    f.resize(400, 760);
+    f.resize(400, 760, snowing: true);
     expect(total(f), lying);
-    f.resize(500, 760);
+    f.resize(500, 760, snowing: true);
     expect(total(f), 0);
   });
 }

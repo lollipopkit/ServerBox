@@ -72,6 +72,20 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  // The date can move on while an intro is open.
+  for (final (opened, closed, had) in [
+    (DateTime(2026, 11, 30), DateTime(2026, 12), false),
+    (DateTime(2027, 2, 28), DateTime(2027, 3), true),
+  ]) {
+    test('opened on $opened, the winter page is filed as shown: $had', () async {
+      Season.clock = () => opened;
+      final done = await introDoneForTest();
+      Season.clock = () => closed;
+      done();
+      expect(setting.snowIntroShown.fetch(), had);
+    });
+  }
+
   for (final size in const [Size(390, 844), Size(1280, 720)]) {
     testWidgets('first launch pages fit ${size.width.toInt()}w', (
       tester,

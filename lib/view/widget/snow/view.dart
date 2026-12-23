@@ -82,9 +82,9 @@ class _SnowSceneState extends State<SnowScene>
   @override
   void didUpdateWidget(SnowScene old) {
     super.didUpdateWidget(old);
-    if (widget.snowing && !old.snowing) {
+    if ((widget.snowing && !old.snowing) || (widget.enabled && !old.enabled)) {
       _idle = Duration.zero;
-      _field.resume();
+      if (widget.snowing) _field.resume();
     }
     _sync();
   }
@@ -124,7 +124,7 @@ class _SnowSceneState extends State<SnowScene>
     final box = _paintKey.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return;
     _field
-      ..resize(box.size.width, box.size.height)
+      ..resize(box.size.width, box.size.height, snowing: _snowing)
       ..floor = _floor();
     // Bounded: after a stall the snow goes on from where it was.
     final dt = math.min((elapsed - _last).inMicroseconds / 1e6, 1 / 30);

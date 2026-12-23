@@ -76,13 +76,25 @@ final class _IntroPage extends StatelessWidget {
     );
   }
 
-  static void _onDone(BuildContext ctx) {
+  void _onDone(BuildContext ctx) {
+    _fileAsShown();
+    // Nothing has been uploaded before this point: `DiagnosticsUpload.sync`
+    // refuses to start until the consent counter above is written.
+    unawaited(DiagnosticsUpload.sync());
+    Navigator.of(ctx).pushReplacement(
+      AppPageRoute(builder: (_) => _buildHomeWithWindowFrame()),
+    );
+  }
+
+  /// Files what this intro showed, so that no launch shows it again.
+  void _fileAsShown() {
     final setting = Stores.setting;
     SqliteStore.transact(() {
       setting.introVer.putSync(BuildData.build);
       final lastVer = setting.lastVer;
       if (lastVer.fetch() == 0) lastVer.putSync(BuildData.build);
-      if (Season.winter) setting.snowIntroShown.putSync(true);
+      // By what this intro held, not by the date it ends on.
+      if (pages.contains(_buildSnow)) setting.snowIntroShown.putSync(true);
       // Written here rather than on the page itself, so that leaving the intro
       // without reaching the end counts as unanswered and asks again. Only in
       // a build that shows the page.
@@ -90,12 +102,6 @@ final class _IntroPage extends StatelessWidget {
         setting.diagnosticsConsentVer.putSync(kDiagnosticsConsentVer);
       }
     });
-    // Nothing has been uploaded before this point: `DiagnosticsUpload.sync`
-    // refuses to start until the consent counter above is written.
-    unawaited(DiagnosticsUpload.sync());
-    Navigator.of(ctx).pushReplacement(
-      AppPageRoute(builder: (_) => _buildHomeWithWindowFrame()),
-    );
   }
 
   // — Shared pieces —————————————————————————————————————————————————
@@ -303,3 +309,8 @@ Future<Widget?> introForTest() async {
   final pages = await _IntroPage.builders;
   return pages.isEmpty ? null : _IntroPage(pages);
 }
+
+/// This launch's intro, and what finishing it files.
+@visibleForTesting
+Future<void Function()> introDoneForTest() async =>
+    _IntroPage(await _IntroPage.builders)._fileAsShown;

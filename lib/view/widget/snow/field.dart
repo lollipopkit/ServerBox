@@ -68,8 +68,9 @@ final class SnowField {
   final touches = <int, SnowTouch>{};
 
   /// Lays the field out for [width] by [height], keeping the pile where the
-  /// width did not change.
-  void resize(double width, double height) {
+  /// width did not change. What falls starts over with a new number of flakes,
+  /// and only where it is [snowing].
+  void resize(double width, double height, {required bool snowing}) {
     if (width == _width && height == _height) return;
     final oldWidth = _width;
     _width = width;
@@ -89,10 +90,7 @@ final class SnowField {
       _drift = Float32List(n);
       _phase = Float32List(n);
       _airborne = 0;
-      // Started above the top, over a screenful: the snow arrives.
-      for (var i = 0; i < _falling; i++) {
-        _spawn(i, -_random.nextDouble() * height);
-      }
+      if (snowing) resume();
     }
     if (width != oldWidth) {
       final columns = (width / columnWidth).ceil() + 1;
@@ -183,7 +181,8 @@ final class SnowField {
     _slide();
   }
 
-  /// Flakes that came down while nothing was falling are sent out again.
+  /// Every flake not in the air is sent out from above the top, over a
+  /// screenful: the snow arrives.
   void resume() {
     for (var i = 0; i < _falling; i++) {
       if (size[i] == 0) _spawn(i, -_random.nextDouble() * _height);
