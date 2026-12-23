@@ -58,6 +58,8 @@ class _SnowSceneState extends State<SnowScene>
   /// How long it has been snowing at nobody.
   Duration _idle = Duration.zero;
 
+  static const _longestFrame = Duration(seconds: 1);
+
   bool get _snowing => widget.snowing && _idle < SnowScene.idleAfter;
 
   bool get _on => widget.enabled && !context.reduceMotion;
@@ -127,11 +129,13 @@ class _SnowSceneState extends State<SnowScene>
       ..resize(box.size.width, box.size.height, snowing: _snowing)
       ..floor = _floor();
     // Bounded: after a stall the snow goes on from where it was.
-    final dt = math.min((elapsed - _last).inMicroseconds / 1e6, 1 / 30);
+    final passed = elapsed - _last;
+    final dt = math.min(passed.inMicroseconds / 1e6, 1 / 30);
     _last = elapsed;
-    // By the time it was seen to snow: one spent under another page is not.
+    // The whole of a slow frame, but not of the time spent under another page,
+    // which comes as one frame.
     _idle = _field.touches.isEmpty
-        ? _idle + Duration(microseconds: (dt * 1e6).round())
+        ? _idle + (passed < _longestFrame ? passed : _longestFrame)
         : Duration.zero;
     final snowing = _snowing;
     _field.step(dt, snowing: snowing);

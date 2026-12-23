@@ -136,6 +136,10 @@ class _HomePageState extends ConsumerState<HomePage>
 
   final _selectIndex = ValueNotifier(0);
 
+  /// Looked at again whenever the app comes back: it can be left open from one
+  /// season into the next.
+  final _winter = ValueNotifier(Season.winter);
+
   bool _switchingPage = false;
   bool _shouldAuth = false;
   bool? _lastFullscreenMode;
@@ -247,6 +251,7 @@ class _HomePageState extends ConsumerState<HomePage>
     _selectIndex.removeListener(_publishCurrentTab);
     _selectIndex.removeListener(_dropFocus);
     _selectIndex.dispose();
+    _winter.dispose();
     super.dispose();
   }
 
@@ -388,6 +393,7 @@ class _HomePageState extends ConsumerState<HomePage>
     // is the *only* edge this ever arrives on, since everything below returns
     // before it.
     if (state == AppLifecycleState.resumed) {
+      _winter.value = Season.winter;
       unawaited(_consumePending());
       unawaited(_notifier.checkNetworkChange());
       if (mounted) {

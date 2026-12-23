@@ -108,4 +108,16 @@ void main() {
     }
     expect(ticking(), isTrue);
   });
+
+  testWidgets('a minute is a minute at ten frames a second', (tester) async {
+    await tester.pumpWidget(scene());
+    // The minute, then what is in the air: slowed down with the frames.
+    var frames = 0;
+    while (ticking() && frames < 2000) {
+      await tester.pump(const Duration(milliseconds: 100));
+      frames++;
+    }
+    expect(ticking(), isFalse);
+    expect(frames, lessThan(1500));
+  });
 }

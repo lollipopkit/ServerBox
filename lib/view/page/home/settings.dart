@@ -46,10 +46,11 @@ extension _HomePageSettings on _HomePageState {
     return ListenableBuilder(
       listenable: Listenable.merge([
         _selectIndex,
+        _winter,
         Stores.setting.snowEffect.listenable(),
       ]),
       builder: (_, child) => SnowScene(
-        enabled: Season.winter && Stores.setting.snowEffect.fetch(),
+        enabled: _winter.value && Stores.setting.snowEffect.fetch(),
         snowing: _tabs.elementAtOrNull(_selectIndex.value) == AppTab.server,
         barKey: hasBar ? _navKey : null,
         child: child!,
