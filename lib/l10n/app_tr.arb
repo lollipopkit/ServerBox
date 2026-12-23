@@ -2121,5 +2121,18 @@
   "snippetBatchSent": "Gönderildi",
   "snowEffect": "Ana sayfada kar",
   "snowIntro": "Kar yağıyor",
-  "visualEffects": "Efektler"
+  "visualEffects": "Efektler",
+  "cpuCores": "CPU Çekirdekleri",
+  "systemAndHardware": "Sistem ve Donanım",
+  "kernel": "Çekirdek",
+  "arch": "Mimari",
+  "swap": "Takas",
+  "loadFmt": "Yük {value}",
+  "cache": "Önbellek",
+  "free": "Boş",
+  "user": "Kullanıcı",
+  "sys": "Sistem",
+  "idle": "Boşta",
+  "linkedBmc": "Bağlı BMC",
+  "outOfBand": "Bant dışı"
 }

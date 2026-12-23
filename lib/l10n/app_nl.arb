@@ -2121,5 +2121,18 @@
   "snippetBatchSent": "Verzonden",
   "snowEffect": "Sneeuw op de startpagina",
   "snowIntro": "Het sneeuwt",
-  "visualEffects": "Effecten"
+  "visualEffects": "Effecten",
+  "cpuCores": "CPU-kernen",
+  "systemAndHardware": "Systeem en hardware",
+  "kernel": "Systeemkern",
+  "arch": "Architectuur",
+  "swap": "Wisselgeheugen",
+  "loadFmt": "Belasting {value}",
+  "cache": "Cache",
+  "free": "Vrij",
+  "user": "Gebruiker",
+  "sys": "Systeem",
+  "idle": "Inactief",
+  "linkedBmc": "Gekoppelde BMC",
+  "outOfBand": "Buiten de band"
 }

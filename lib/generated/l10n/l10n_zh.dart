@@ -7165,6 +7165,47 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get visualEffects => '特效';
+
+  @override
+  String get cpuCores => 'CPU 核心';
+
+  @override
+  String get systemAndHardware => '系统与硬件';
+
+  @override
+  String get kernel => '内核';
+
+  @override
+  String get arch => '架构';
+
+  @override
+  String get swap => '交换空间';
+
+  @override
+  String loadFmt(Object value) {
+    return '负载 $value';
+  }
+
+  @override
+  String get cache => '缓存';
+
+  @override
+  String get free => '可用';
+
+  @override
+  String get user => '用户';
+
+  @override
+  String get sys => '系统';
+
+  @override
+  String get idle => '空闲';
+
+  @override
+  String get linkedBmc => '已关联 BMC';
+
+  @override
+  String get outOfBand => '带外管理';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14333,4 +14374,45 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get visualEffects => '特效';
+
+  @override
+  String get cpuCores => 'CPU 核心';
+
+  @override
+  String get systemAndHardware => '系統與硬體';
+
+  @override
+  String get kernel => '核心';
+
+  @override
+  String get arch => '架構';
+
+  @override
+  String get swap => '交換空間';
+
+  @override
+  String loadFmt(Object value) {
+    return '負載 $value';
+  }
+
+  @override
+  String get cache => '快取';
+
+  @override
+  String get free => '可用';
+
+  @override
+  String get user => '使用者';
+
+  @override
+  String get sys => '系統';
+
+  @override
+  String get idle => '閒置';
+
+  @override
+  String get linkedBmc => '已關聯 BMC';
+
+  @override
+  String get outOfBand => '帶外管理';
 }

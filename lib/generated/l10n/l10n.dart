@@ -12868,6 +12868,84 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Effects'**
   String get visualEffects;
+
+  /// Title of the CPU core grid on the server detail page, followed by the thread count like (8t).
+  ///
+  /// In en, this message translates to:
+  /// **'CPU Cores'**
+  String get cpuCores;
+
+  /// Title of the server detail card that combines system information and hardware rows.
+  ///
+  /// In en, this message translates to:
+  /// **'System & Hardware'**
+  String get systemAndHardware;
+
+  /// Row label for the running kernel release.
+  ///
+  /// In en, this message translates to:
+  /// **'Kernel'**
+  String get kernel;
+
+  /// Row label for the machine architecture.
+  ///
+  /// In en, this message translates to:
+  /// **'Arch'**
+  String get arch;
+
+  /// Row label for swap space.
+  ///
+  /// In en, this message translates to:
+  /// **'Swap'**
+  String get swap;
+
+  /// CPU load average, for example 'Load 0.42' or 'Load 0.42 / 0.36 / 0.30'. {value} is the number or the three averages.
+  ///
+  /// In en, this message translates to:
+  /// **'Load {value}'**
+  String loadFmt(Object value);
+
+  /// Prefix of the memory cache amount in the CPU/memory KPI subtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cache'**
+  String get cache;
+
+  /// Prefix of the free memory or swap amount in the resource breakdown legend, and of the free disk space on a mount row.
+  ///
+  /// In en, this message translates to:
+  /// **'Free'**
+  String get free;
+
+  /// CPU time spent in user space in the resource breakdown legend.
+  ///
+  /// In en, this message translates to:
+  /// **'User'**
+  String get user;
+
+  /// CPU time spent in the kernel in the resource breakdown legend.
+  ///
+  /// In en, this message translates to:
+  /// **'Sys'**
+  String get sys;
+
+  /// Idle CPU time in the resource breakdown legend.
+  ///
+  /// In en, this message translates to:
+  /// **'Idle'**
+  String get idle;
+
+  /// Title of the linked BMC card on the server detail page.
+  ///
+  /// In en, this message translates to:
+  /// **'Linked BMC'**
+  String get linkedBmc;
+
+  /// Subtitle of the linked BMC card: the BMC is reached out-of-band, independent of the host OS.
+  ///
+  /// In en, this message translates to:
+  /// **'Out-of-band'**
+  String get outOfBand;
 }
 
 class _AppLocalizationsDelegate

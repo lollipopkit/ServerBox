@@ -2121,5 +2121,18 @@
   "snippetBatchSent": "전송됨",
   "snowEffect": "홈 화면에 눈 내리기",
   "snowIntro": "눈이 와요",
-  "visualEffects": "효과"
+  "visualEffects": "효과",
+  "cpuCores": "CPU 코어",
+  "systemAndHardware": "시스템 및 하드웨어",
+  "kernel": "커널",
+  "arch": "아키텍처",
+  "swap": "스왑",
+  "loadFmt": "부하 {value}",
+  "cache": "캐시",
+  "free": "여유",
+  "user": "사용자",
+  "sys": "시스템",
+  "idle": "유휴",
+  "linkedBmc": "연결된 BMC",
+  "outOfBand": "대역 외"
 }

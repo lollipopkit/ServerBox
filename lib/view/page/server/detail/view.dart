@@ -960,7 +960,7 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
         srv.status.swap.total > 0 ||
         srv.status.diskUsage != null;
     final title = showAbout && hasHardware
-        ? 'System & Hardware'
+        ? l10n.systemAndHardware
         : showAbout
         ? libL10n.about
         : l10n.hardware;

@@ -2132,5 +2132,18 @@
   "snippetBatchSent": "ارسال شد",
   "snowEffect": "برف در صفحهٔ اصلی",
   "snowIntro": "برف می‌بارد",
-  "visualEffects": "جلوه‌ها"
+  "visualEffects": "جلوه‌ها",
+  "cpuCores": "هسته‌های CPU",
+  "systemAndHardware": "سیستم و سخت‌افزار",
+  "kernel": "هسته",
+  "arch": "معماری",
+  "swap": "حافظه swap",
+  "loadFmt": "بار {value}",
+  "cache": "حافظه کش",
+  "free": "آزاد",
+  "user": "کاربر",
+  "sys": "سیستم",
+  "idle": "بیکار",
+  "linkedBmc": "BMC مرتبط",
+  "outOfBand": "خارج از باند"
 }

@@ -7541,4 +7541,45 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get visualEffects => 'Effektlər';
+
+  @override
+  String get cpuCores => 'CPU nüvələri';
+
+  @override
+  String get systemAndHardware => 'Sistem və avadanlıq';
+
+  @override
+  String get kernel => 'Nüvə';
+
+  @override
+  String get arch => 'Arxitektura';
+
+  @override
+  String get swap => 'Swap';
+
+  @override
+  String loadFmt(Object value) {
+    return 'Yük $value';
+  }
+
+  @override
+  String get cache => 'Keş';
+
+  @override
+  String get free => 'Boş';
+
+  @override
+  String get user => 'İstifadəçi';
+
+  @override
+  String get sys => 'Sistem';
+
+  @override
+  String get idle => 'Boşda';
+
+  @override
+  String get linkedBmc => 'Əlaqəli BMC';
+
+  @override
+  String get outOfBand => 'Bantdan kənar';
 }

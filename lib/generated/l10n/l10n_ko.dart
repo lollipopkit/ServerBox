@@ -7275,4 +7275,45 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get visualEffects => '효과';
+
+  @override
+  String get cpuCores => 'CPU 코어';
+
+  @override
+  String get systemAndHardware => '시스템 및 하드웨어';
+
+  @override
+  String get kernel => '커널';
+
+  @override
+  String get arch => '아키텍처';
+
+  @override
+  String get swap => '스왑';
+
+  @override
+  String loadFmt(Object value) {
+    return '부하 $value';
+  }
+
+  @override
+  String get cache => '캐시';
+
+  @override
+  String get free => '여유';
+
+  @override
+  String get user => '사용자';
+
+  @override
+  String get sys => '시스템';
+
+  @override
+  String get idle => '유휴';
+
+  @override
+  String get linkedBmc => '연결된 BMC';
+
+  @override
+  String get outOfBand => '대역 외';
 }

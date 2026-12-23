@@ -182,8 +182,8 @@ extension on _ServerDetailPageState {
     return _buildReadoutCard(
       cardKey: 'bmc',
       icon: Icons.developer_board,
-      title: 'Linked BMC',
-      meta: 'Out-of-band',
+      title: l10n.linkedBmc,
+      meta: l10n.outOfBand,
       mark: Feature.bmc.mark(),
       verdict: verdict,
       header: summaryHeader,

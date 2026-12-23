@@ -7639,4 +7639,45 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get visualEffects => 'Ефекти';
+
+  @override
+  String get cpuCores => 'Ядра CPU';
+
+  @override
+  String get systemAndHardware => 'Система та обладнання';
+
+  @override
+  String get kernel => 'Ядро';
+
+  @override
+  String get arch => 'Архітектура';
+
+  @override
+  String get swap => 'Підкачка';
+
+  @override
+  String loadFmt(Object value) {
+    return 'Навантаження $value';
+  }
+
+  @override
+  String get cache => 'Кеш';
+
+  @override
+  String get free => 'Вільно';
+
+  @override
+  String get user => 'Користувач';
+
+  @override
+  String get sys => 'Система';
+
+  @override
+  String get idle => 'Простій';
+
+  @override
+  String get linkedBmc => 'Пов\'язаний BMC';
+
+  @override
+  String get outOfBand => 'Поза смугою';
 }

@@ -2121,5 +2121,18 @@
   "snippetBatchSent": "已傳送",
   "snowEffect": "首頁下雪",
   "snowIntro": "下雪了",
-  "visualEffects": "特效"
+  "visualEffects": "特效",
+  "cpuCores": "CPU 核心",
+  "systemAndHardware": "系統與硬體",
+  "kernel": "核心",
+  "arch": "架構",
+  "swap": "交換空間",
+  "loadFmt": "負載 {value}",
+  "cache": "快取",
+  "free": "可用",
+  "user": "使用者",
+  "sys": "系統",
+  "idle": "閒置",
+  "linkedBmc": "已關聯 BMC",
+  "outOfBand": "帶外管理"
 }

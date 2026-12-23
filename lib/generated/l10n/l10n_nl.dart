@@ -7648,4 +7648,45 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get visualEffects => 'Effecten';
+
+  @override
+  String get cpuCores => 'CPU-kernen';
+
+  @override
+  String get systemAndHardware => 'Systeem en hardware';
+
+  @override
+  String get kernel => 'Systeemkern';
+
+  @override
+  String get arch => 'Architectuur';
+
+  @override
+  String get swap => 'Wisselgeheugen';
+
+  @override
+  String loadFmt(Object value) {
+    return 'Belasting $value';
+  }
+
+  @override
+  String get cache => 'Cache';
+
+  @override
+  String get free => 'Vrij';
+
+  @override
+  String get user => 'Gebruiker';
+
+  @override
+  String get sys => 'Systeem';
+
+  @override
+  String get idle => 'Inactief';
+
+  @override
+  String get linkedBmc => 'Gekoppelde BMC';
+
+  @override
+  String get outOfBand => 'Buiten de band';
 }

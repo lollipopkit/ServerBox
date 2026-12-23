@@ -2121,5 +2121,18 @@
   "snippetBatchSent": "Надіслано",
   "snowEffect": "Сніг на головній",
   "snowIntro": "Йде сніг",
-  "visualEffects": "Ефекти"
+  "visualEffects": "Ефекти",
+  "cpuCores": "Ядра CPU",
+  "systemAndHardware": "Система та обладнання",
+  "kernel": "Ядро",
+  "arch": "Архітектура",
+  "swap": "Підкачка",
+  "loadFmt": "Навантаження {value}",
+  "cache": "Кеш",
+  "free": "Вільно",
+  "user": "Користувач",
+  "sys": "Система",
+  "idle": "Простій",
+  "linkedBmc": "Пов'язаний BMC",
+  "outOfBand": "Поза смугою"
 }

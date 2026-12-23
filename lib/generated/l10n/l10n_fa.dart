@@ -7605,4 +7605,45 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get visualEffects => 'جلوه‌ها';
+
+  @override
+  String get cpuCores => 'هسته‌های CPU';
+
+  @override
+  String get systemAndHardware => 'سیستم و سخت‌افزار';
+
+  @override
+  String get kernel => 'هسته';
+
+  @override
+  String get arch => 'معماری';
+
+  @override
+  String get swap => 'حافظه swap';
+
+  @override
+  String loadFmt(Object value) {
+    return 'بار $value';
+  }
+
+  @override
+  String get cache => 'حافظه کش';
+
+  @override
+  String get free => 'آزاد';
+
+  @override
+  String get user => 'کاربر';
+
+  @override
+  String get sys => 'سیستم';
+
+  @override
+  String get idle => 'بیکار';
+
+  @override
+  String get linkedBmc => 'BMC مرتبط';
+
+  @override
+  String get outOfBand => 'خارج از باند';
 }

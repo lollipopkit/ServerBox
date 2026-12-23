@@ -2121,5 +2121,18 @@
   "snippetBatchSent": "Отправлено",
   "snowEffect": "Снег на главной",
   "snowIntro": "Идёт снег",
-  "visualEffects": "Эффекты"
+  "visualEffects": "Эффекты",
+  "cpuCores": "Ядра CPU",
+  "systemAndHardware": "Система и оборудование",
+  "kernel": "Ядро",
+  "arch": "Архитектура",
+  "swap": "Подкачка",
+  "loadFmt": "Нагрузка {value}",
+  "cache": "Кэш",
+  "free": "Свободно",
+  "user": "Пользователь",
+  "sys": "Система",
+  "idle": "Простой",
+  "linkedBmc": "Связанный BMC",
+  "outOfBand": "Внеполосный"
 }

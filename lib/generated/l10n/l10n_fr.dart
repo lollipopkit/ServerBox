@@ -7694,4 +7694,45 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get visualEffects => 'Effets';
+
+  @override
+  String get cpuCores => 'Cœurs CPU';
+
+  @override
+  String get systemAndHardware => 'Système et matériel';
+
+  @override
+  String get kernel => 'Noyau';
+
+  @override
+  String get arch => 'Architecture';
+
+  @override
+  String get swap => 'Mémoire d’échange';
+
+  @override
+  String loadFmt(Object value) {
+    return 'Charge $value';
+  }
+
+  @override
+  String get cache => 'Cache';
+
+  @override
+  String get free => 'Libre';
+
+  @override
+  String get user => 'Utilisateur';
+
+  @override
+  String get sys => 'Système';
+
+  @override
+  String get idle => 'Inactif';
+
+  @override
+  String get linkedBmc => 'BMC associé';
+
+  @override
+  String get outOfBand => 'Hors bande';
 }

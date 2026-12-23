@@ -7535,4 +7535,45 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get visualEffects => 'Efek';
+
+  @override
+  String get cpuCores => 'Inti CPU';
+
+  @override
+  String get systemAndHardware => 'Sistem & Perangkat Keras';
+
+  @override
+  String get kernel => 'Inti sistem';
+
+  @override
+  String get arch => 'Arsitektur';
+
+  @override
+  String get swap => 'Memori swap';
+
+  @override
+  String loadFmt(Object value) {
+    return 'Beban $value';
+  }
+
+  @override
+  String get cache => 'Cache';
+
+  @override
+  String get free => 'Bebas';
+
+  @override
+  String get user => 'Pengguna';
+
+  @override
+  String get sys => 'Sistem';
+
+  @override
+  String get idle => 'Tidak aktif';
+
+  @override
+  String get linkedBmc => 'BMC tertaut';
+
+  @override
+  String get outOfBand => 'Di luar pita';
 }

@@ -2121,5 +2121,18 @@
   "snippetBatchSent": "送信済み",
   "snowEffect": "ホームに雪を降らせる",
   "snowIntro": "雪が降ってきた",
-  "visualEffects": "エフェクト"
+  "visualEffects": "エフェクト",
+  "cpuCores": "CPU コア",
+  "systemAndHardware": "システムとハードウェア",
+  "kernel": "カーネル",
+  "arch": "アーキテクチャ",
+  "swap": "スワップ",
+  "loadFmt": "負荷 {value}",
+  "cache": "キャッシュ",
+  "free": "空き",
+  "user": "ユーザー",
+  "sys": "システム",
+  "idle": "待機中",
+  "linkedBmc": "リンク済み BMC",
+  "outOfBand": "アウトオブバンド"
 }

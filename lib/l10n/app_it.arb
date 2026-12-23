@@ -2121,5 +2121,18 @@
   "snippetBatchSent": "Inviato",
   "snowEffect": "Neve nella schermata iniziale",
   "snowIntro": "Nevica",
-  "visualEffects": "Effetti"
+  "visualEffects": "Effetti",
+  "cpuCores": "Core CPU",
+  "systemAndHardware": "Sistema e hardware",
+  "kernel": "Nucleo",
+  "arch": "Architettura",
+  "swap": "Memoria di scambio",
+  "loadFmt": "Carico {value}",
+  "cache": "Cache",
+  "free": "Libera",
+  "user": "Utente",
+  "sys": "Sistema",
+  "idle": "Inattivo",
+  "linkedBmc": "BMC collegato",
+  "outOfBand": "Fuori banda"
 }

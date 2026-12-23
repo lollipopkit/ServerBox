@@ -2121,5 +2121,18 @@
   "snippetBatchSent": "Göndərildi",
   "snowEffect": "Ana səhifədə qar",
   "snowIntro": "Qar yağır",
-  "visualEffects": "Effektlər"
+  "visualEffects": "Effektlər",
+  "cpuCores": "CPU nüvələri",
+  "systemAndHardware": "Sistem və avadanlıq",
+  "kernel": "Nüvə",
+  "arch": "Arxitektura",
+  "swap": "Swap",
+  "loadFmt": "Yük {value}",
+  "cache": "Keş",
+  "free": "Boş",
+  "user": "İstifadəçi",
+  "sys": "Sistem",
+  "idle": "Boşda",
+  "linkedBmc": "Əlaqəli BMC",
+  "outOfBand": "Bantdan kənar"
 }

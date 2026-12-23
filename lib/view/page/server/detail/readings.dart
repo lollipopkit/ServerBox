@@ -164,9 +164,9 @@ extension on _ServerDetailPageState {
                         child: Text.rich(
                           TextSpan(
                             children: [
-                              const TextSpan(
-                                text: 'CPU Cores',
-                                style: TextStyle(
+                              TextSpan(
+                                text: l10n.cpuCores,
+                                style: const TextStyle(
                                   fontSize: 13.5,
                                   fontWeight: FontWeight.w600,
                                 ),

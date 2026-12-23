@@ -265,7 +265,7 @@ class DetailKpiStrip extends StatelessWidget {
           if (load != null && load.isNotEmpty && load.first.isFinite) {
             return [
               if (cores > 0) '${cores}t',
-              'Load ${load.first.toStringAsFixed(2)}',
+              l10n.loadFmt(load.first.toStringAsFixed(2)),
             ].join(' · ');
           }
           break;
@@ -285,7 +285,7 @@ class DetailKpiStrip extends StatelessWidget {
             final totalStr = (mem.total * 1024).bytes2Str;
             return [
               '$usedStr/$totalStr',
-              if (cache > 0) 'Cache ${(cache * 1024).bytes2Str}',
+              if (cache > 0) '${l10n.cache} ${(cache * 1024).bytes2Str}',
             ].join(' · ');
           }
           break;
@@ -294,7 +294,7 @@ class DetailKpiStrip extends StatelessWidget {
             final base = m.bigNote.isNotEmpty ? m.bigNote : m.note;
             return [
               if (base.isNotEmpty) base,
-              '${ss.disk.length} mounts',
+              l10n.mountsFmt(ss.disk.length),
             ].join(' · ');
           }
           break;
@@ -1310,9 +1310,11 @@ class DetailMountRow extends StatelessWidget {
         ];
         final metaStr = metaParts.isEmpty ? null : '(${metaParts.join(' · ')})';
         final cap = '(${disk.used.kb2Str}/${disk.size.kb2Str})';
-        final io = read != null && write != null ? 'R $read · W $write' : null;
+        final io = read != null && write != null
+            ? '${l10n.read} $read · ${l10n.write} $write'
+            : null;
         final freeStr = disk.avail > BigInt.zero
-            ? 'Free ${disk.avail.kb2Str}'
+            ? '${l10n.free} ${disk.avail.kb2Str}'
             : null;
         final indent = depth * 12.0;
 
@@ -1866,18 +1868,18 @@ class DetailFocusBreakdownBar extends StatelessWidget {
         final other = (busy - user - sys - io).clamp(0.0, 100.0);
         final idle = (100.0 - busy).clamp(0.0, 100.0);
         segs.addAll([
-          (label: 'User ${ReadingFmt.pct(user)}', ratio: user / 100, color: ChartPalette.accent),
-          (label: 'Sys ${ReadingFmt.pct(sys)}', ratio: sys / 100, color: ChartPalette.lines[1]),
+          (label: '${l10n.user} ${ReadingFmt.pct(user)}', ratio: user / 100, color: ChartPalette.accent),
+          (label: '${l10n.sys} ${ReadingFmt.pct(sys)}', ratio: sys / 100, color: ChartPalette.lines[1]),
           (label: 'I/O ${ReadingFmt.pct(io)}', ratio: io / 100, color: ChartPalette.lines[2]),
           if (other >= 0.5)
             (label: '+ ${ReadingFmt.pct(other)}', ratio: other / 100, color: ChartPalette.lines[3]),
-          (label: 'Idle ${ReadingFmt.pct(idle)}', ratio: idle / 100, color: Colors.transparent),
+          (label: '${l10n.idle} ${ReadingFmt.pct(idle)}', ratio: idle / 100, color: Colors.transparent),
         ]);
       } else if (used != null) {
         final idle = (100.0 - used).clamp(0.0, 100.0);
         segs.addAll([
           (label: '${l10n.used} ${ReadingFmt.pct(used)}', ratio: used / 100, color: ChartPalette.accent),
-          (label: 'Idle ${ReadingFmt.pct(idle)}', ratio: idle / 100, color: Colors.transparent),
+          (label: '${l10n.idle} ${ReadingFmt.pct(idle)}', ratio: idle / 100, color: Colors.transparent),
         ]);
       }
     } else if (focus.kind == ServerMetricKind.mem && status.mem.total > 0) {
@@ -1890,14 +1892,14 @@ class DetailFocusBreakdownBar extends StatelessWidget {
         (label: '${l10n.used} ${(used * 1024).bytes2Str}', ratio: used / mem.total, color: ChartPalette.accent),
         if (cache > 0)
           (label: '${l10n.virtHwCache} ${(cache * 1024).bytes2Str}', ratio: cache / mem.total, color: ChartPalette.lines[1]),
-        (label: 'Free ${(freeShare * 1024).bytes2Str}', ratio: freeShare / mem.total, color: Colors.transparent),
+        (label: '${l10n.free} ${(freeShare * 1024).bytes2Str}', ratio: freeShare / mem.total, color: Colors.transparent),
       ]);
     } else if (focus.kind == ServerMetricKind.swap && status.swap.total > 0) {
       final swap = status.swap;
       final used = (swap.total - swap.free).clamp(0, swap.total);
       segs.addAll([
         (label: '${l10n.used} ${(used * 1024).bytes2Str}', ratio: used / swap.total, color: ChartPalette.accent),
-        (label: 'Free ${(swap.free * 1024).bytes2Str}', ratio: swap.free / swap.total, color: Colors.transparent),
+        (label: '${l10n.free} ${(swap.free * 1024).bytes2Str}', ratio: swap.free / swap.total, color: Colors.transparent),
       ]);
     }
 
@@ -1907,7 +1909,9 @@ class DetailFocusBreakdownBar extends StatelessWidget {
             load[0].isFinite &&
             load[1].isFinite &&
             load[2].isFinite
-        ? 'Load ${load[0].toStringAsFixed(2)} / ${load[1].toStringAsFixed(2)} / ${load[2].toStringAsFixed(2)}'
+        ? l10n.loadFmt(
+            '${load[0].toStringAsFixed(2)} / ${load[1].toStringAsFixed(2)} / ${load[2].toStringAsFixed(2)}',
+          )
         : null;
     // When the color-coded proportional bar already renders the breakdown
     // legend (CPU user/sys/io/idle, Memory used/cache/avail, Swap), drop the
