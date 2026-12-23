@@ -221,4 +221,106 @@ void main() {
       ['/api/v1/update/run', '/api/v1/update/run'],
     );
   });
+
+  testWidgets('failed update shows full-width log above status and offers SSH fallback', (tester) async {
+    final spi = seedDualServer(
+      id: 'fail-box',
+      name: 'fail-box',
+      host: '127.0.0.1',
+      user: 'lk',
+      monitorUrl: 'http://127.0.0.1:${agent.port}',
+      monitorPwd: 'pw',
+      allowInsecure: true,
+      monitorFirst: true,
+    );
+    final container = ProviderContainer(overrides: [serverProvider.overrideWith2((_) => _Server())]);
+    addTearDown(container.dispose);
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          localizationsDelegates: const [...app_locale.appLocalizationsDelegates],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) {
+              app_locale.l10n = AppLocalizations.of(context)!;
+              context.setLibL10n();
+              return Scaffold(
+                body: TextButton(
+                  onPressed: () => showMonitorUpdate(
+                    context,
+                    spi,
+                    MonitorOutdated(
+                      running: '0.4.0',
+                      latest: '0.5.1',
+                      update: MonitorUpdate.fromJson({
+                        ...says('0.4.0'),
+                        'command': 'curl -fsSL https://example/install.sh | sh -s -- upgrade',
+                      }),
+                    ),
+                    access: MonitorAccess.granted,
+                  ),
+                  child: const Text('open'),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    final l10n = app_locale.l10n;
+
+    Future<void> settle() async {
+      for (var i = 0; i < 4; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+        await tester.pump();
+      }
+    }
+
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.enterText(find.byType(TextField), 'right');
+    await tester.runAsync(
+      () => HttpOverrides.runWithHttpOverrides(
+        () => tester.tap(find.text(l10n.monitorUpdateNow)),
+        _RealHttp(),
+      ),
+    );
+    await settle();
+
+    await tester.runAsync(() async {
+      while (asked.isEmpty || asked.last.isCompleted) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      asked.last.complete((
+        200,
+        says(
+          '0.4.0',
+          state: 'failed',
+          lines: ['No agent installed by this script was found for lk.'],
+          exit: 1,
+        ),
+      ));
+    });
+    await settle();
+
+    final logFinder = find.textContaining('No agent installed by this script');
+    final failedFinder = find.text(l10n.monitorUpdateFailed);
+    expect(logFinder, findsOneWidget);
+    expect(failedFinder, findsOneWidget);
+    expect(
+      tester.getTopLeft(logFinder).dy,
+      lessThan(tester.getTopLeft(failedFinder).dy),
+      reason: 'log box should sit above the "output is above" failure status',
+    );
+    expect(find.text(l10n.monitorUpdateAfter), findsNothing);
+    expect(find.text('curl -fsSL https://example/install.sh | sh -s -- upgrade'), findsOneWidget);
+    expect(find.text(l10n.monitorUpdateInTerminal), findsOneWidget);
+  });
 }

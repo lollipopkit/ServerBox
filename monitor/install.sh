@@ -29,9 +29,17 @@ INSTALL_URL="https://raw.githubusercontent.com/$REPO/main/monitor/install.sh"
 # this file into sh, and there $0 is `sh` — so a message built from it reads
 # "sudo sh install", which is not a command that does anything. A file at $0 is
 # the only case where $0 is that command.
-if [ -f "$0" ]; then
-    SELF="$0"
-    SELF_ROOT="sudo $0"
+if [ -z "${SBM_INVOKED_BY_AGENT:-}" ] && [ -f "$0" ]; then
+    case "$0" in
+        /tmp/*|/var/tmp/*|"${TMPDIR:-/tmp}"/*)
+            SELF="curl -fsSL $INSTALL_URL | sh -s --"
+            SELF_ROOT="curl -fsSL $INSTALL_URL | sudo sh -s --"
+            ;;
+        *)
+            SELF="$0"
+            SELF_ROOT="sudo $0"
+            ;;
+    esac
 else
     SELF="curl -fsSL $INSTALL_URL | sh -s --"
     SELF_ROOT="curl -fsSL $INSTALL_URL | sudo sh -s --"
@@ -615,6 +623,10 @@ upgrade() {
 # account's own service first, then the system one; OpenRC has one script for
 # both, told apart by where the binary is. With none, nothing is changed.
 detect_installed_mode() {
+    if [ -z "${HOME:-}" ]; then
+        HOME=$(awk -F: -v u="$(id -u)" '$3 == u { print $6; exit }' /etc/passwd 2>/dev/null || true)
+        [ -n "$HOME" ] && export HOME
+    fi
     if [ "$INIT" = "systemd" ]; then
         if [ "$(id -u)" -ne 0 ] && [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$SERVICE" ]; then
             MODE="user"

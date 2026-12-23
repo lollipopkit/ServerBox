@@ -182,11 +182,34 @@ async fn newest(fetch: &dyn Fetch) -> Result<Option<String>, String> {
     Ok(None)
 }
 
-/// How this agent was installed, from where its binary is.
+/// How this agent was installed, from where its binary is and whether an
+/// `install.sh`-managed service unit actually exists on this host.
 pub fn install_kind() -> InstallKind {
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let container = ["/.dockerenv", "/run/.containerenv"].iter().any(|p| std::path::Path::new(p).exists());
-    agent::install_kind(&exe, container)
+    let kind = agent::install_kind(&exe, container);
+    if kind == InstallKind::Script && !has_installer_service() {
+        return InstallKind::Other;
+    }
+    kind
+}
+
+/// Whether the service unit matching the current process account managed by
+/// `monitor/install.sh` exists, mirroring `detect_installed_mode()` and
+/// `start_update_script()`.
+fn has_installer_service() -> bool {
+    if std::path::Path::new("/run/systemd/system").is_dir() {
+        if crate::agent_mode::prompt::is_root() {
+            return std::path::Path::new("/etc/systemd/system/server_box_monitor.service").is_file();
+        }
+        let user_unit = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| std::path::PathBuf::from(h).join(".config")))
+            .map(|dir| dir.join("systemd/user/server_box_monitor.service"));
+        return user_unit.is_some_and(|p| p.is_file());
+    }
+    std::path::Path::new("/etc/init.d/server-box-monitor").is_file()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

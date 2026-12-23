@@ -74,7 +74,7 @@ fi
 pkg=""
 [ -n "${{SBM_INSTALL_PKG:-}}" ] && pkg="SBM_INSTALL_PKG='$SBM_INSTALL_PKG'"
 cat > "$runner" <<RUNNER
-if [ "\${{1:-}}" = sudo ]; then sudo -k -S -p '' env $pkg sh '$installer' upgrade; else env $pkg sh '$installer' upgrade </dev/null; fi
+if [ "\${{1:-}}" = sudo ]; then sudo -k -S -p '' env SBM_INVOKED_BY_AGENT=1 $pkg sh '$installer' upgrade; else env SBM_INVOKED_BY_AGENT=1 $pkg sh '$installer' upgrade </dev/null; fi
 echo "{EXIT_MARK}\$?"
 rm -f '$installer' '$runner'
 RUNNER

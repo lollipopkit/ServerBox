@@ -697,7 +697,7 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(why),
                 UIs.height13,
@@ -778,6 +778,7 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
   List<Widget> _buildProgress(_UpdateDialogStateData s) {
     final scheme = Theme.of(context).colorScheme;
     final run = s.run;
+    final failed = s.phase == _Phase.ended && run?.state != MonitorUpdateRunState.done;
     final (Widget icon, String text) = switch ((s.phase, run?.state)) {
       (_Phase.ended, MonitorUpdateRunState.done) => (
         const Icon(Icons.check_circle_outline, color: Colors.green, size: 20),
@@ -790,11 +791,11 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
       ),
     };
     final lines = run?.lines ?? const <String>[];
+    final command = _command;
     return [
-      Row(children: [icon, UIs.width7, Expanded(child: Text(text))]),
       if (lines.isNotEmpty) ...[
-        UIs.height13,
         Container(
+          width: double.infinity,
           constraints: const BoxConstraints(maxHeight: 220),
           decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(9)),
           padding: const EdgeInsets.all(9),
@@ -803,16 +804,49 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
             child: SelectableText(lines.join('\n'), style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
           ),
         ),
+        UIs.height13,
       ],
-      UIs.height7,
-      Text(l10n.monitorUpdateAfter, style: UIs.text12Grey),
+      Row(children: [icon, UIs.width7, Expanded(child: Text(text))]),
+      if (failed && command != null) ...[
+        UIs.height13,
+        Text(l10n.monitorUpdateRunHint, style: UIs.text12Grey),
+        UIs.height7,
+        _CommandBox(command),
+      ] else if (s.phase == _Phase.running) ...[
+        UIs.height7,
+        Text(l10n.monitorUpdateAfter, style: UIs.text12Grey),
+      ],
     ];
   }
 
+  Widget _openInTerminalButton(String command) => FilledButton.icon(
+    icon: const Icon(Icons.terminal, size: 18),
+    label: Text(l10n.monitorUpdateInTerminal),
+    onPressed: () {
+      final page = context;
+      context.popSheet();
+      SSHPage.route.go(
+        page,
+        SshPageArgs(
+          source: ServerSource(widget.spi),
+          initCmd: command,
+          initCmdSudo: command.contains('sudo '),
+        ),
+      );
+    },
+  );
+
   Widget? _buildAction(_UpdateDialogStateData s) {
-    if (s.phase != _Phase.idle && s.phase != _Phase.starting) return null;
     final command = _command;
     if (command == null) return null;
+    if (s.phase == _Phase.ended) {
+      final failed = s.run?.state != MonitorUpdateRunState.done;
+      if (failed && SpiRouteQuery.hasEnabledKind(widget.spi, NodeKind.ssh)) {
+        return _openInTerminalButton(command);
+      }
+      return null;
+    }
+    if (s.phase != _Phase.idle && s.phase != _Phase.starting) return null;
     return switch (_way) {
       _Way.agent || _Way.legacy => FilledButton.icon(
         icon: s.phase == _Phase.starting
@@ -832,22 +866,7 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
                 ),
               ),
       ),
-      _Way.ssh => FilledButton.icon(
-        icon: const Icon(Icons.terminal, size: 18),
-        label: Text(l10n.monitorUpdateInTerminal),
-        onPressed: () {
-          final page = context;
-          context.popSheet();
-          SSHPage.route.go(
-            page,
-            SshPageArgs(
-              source: ServerSource(widget.spi),
-              initCmd: command,
-              initCmdSudo: command.contains('sudo '),
-            ),
-          );
-        },
-      ),
+      _Way.ssh => _openInTerminalButton(command),
       _Way.shown => null,
     };
   }
