@@ -351,6 +351,9 @@ class SSHPageState extends ConsumerState<SSHPage>
   /// disabled in their place rather than left out: a key left out moved every
   /// one after it, and the last row came up a key short of the others.
   final Set<VirtualKey> _virtKeysUnavailable = {};
+
+  /// The session's account [_virtKeysUnavailable] was worked out for.
+  String? _virtKeysUser;
   late final _termKey =
       widget.args.terminalKey ?? GlobalKey<TerminalViewState>();
 
@@ -616,6 +619,7 @@ class SSHPageState extends ConsumerState<SSHPage>
       _sess.removeTypedListener(announcer.onTyped);
       announcer.dispose();
     }
+    _sess.titleMeta.removeListener(_onSessionMeta);
     _virtKeyLongPressTimer?.cancel();
     final introListener = _introVisibilityListener;
     if (introListener != null) {
@@ -714,6 +718,7 @@ class SSHPageState extends ConsumerState<SSHPage>
     // Computed after `_sess.adopt` so adopted backends (SSH/Mosh/Monitor) are
     // reflected on the first frame without waiting for settings changes.
     _reloadVirtKeys();
+    _sess.titleMeta.addListener(_onSessionMeta);
     _sess.onForegroundDone = _foregroundDoneHandler;
     _sess.onSwitched = _followBottom;
     _sess.onMoshWriteError = _onMoshWriteError;
@@ -1803,6 +1808,12 @@ class SSHPageState extends ConsumerState<SSHPage>
       AgentScreen.pageRouteChanges.removeListener(listener);
     }
     _visibilityListener = null;
+  }
+
+  /// The sudo key follows the account of the shell typed into, which a
+  /// Monitor names only once that shell is open.
+  void _onSessionMeta() {
+    if (_virtKeysUser != _sess.connectedUser) _handleVirtKeySettingsChanged();
   }
 
   void _handleVirtKeySettingsChanged() {

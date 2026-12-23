@@ -329,8 +329,7 @@ extension _Actions on _FileBrowserPageState {
       context,
       ref,
       backend: backend,
-      dir: _path.path,
-      refOf: refOf,
+      dir: refOf(_path.path),
       paths: [for (final f in files) f.path],
     );
     // On Android a drop arrives as copies the app made (`DropListener`),

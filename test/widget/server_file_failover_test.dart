@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
+import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
@@ -15,6 +17,7 @@ import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/system.dart';
+import 'package:server_box/data/provider/file_transfer.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -52,7 +55,7 @@ class _Handle implements FileBrowserHandle {
   _Handle(this.path);
 
   @override
-  final String path;
+  String path;
 
   @override
   FileBackend get backend => throw UnimplementedError();
@@ -62,6 +65,22 @@ class _Handle implements FileBrowserHandle {
 
   @override
   Future<void> goTo(String path) async {}
+}
+
+/// Keeps what is queued and runs none of it.
+class _Queue extends FileTransferNotifier {
+  final jobs = <FileTransfer>[];
+
+  @override
+  int add(
+    FileTransfer job, {
+    Completer<bool>? completer,
+    FileBackend Function(FileRef ref)? backendFactory,
+  }) {
+    jobs.add(job);
+    completer?.complete(false);
+    return jobs.length;
+  }
 }
 
 void main() {
@@ -143,12 +162,14 @@ void main() {
     required ServerState initialState,
     required _TestServerNotifier notifier,
     MonitorFileCapabilitiesProbe? probe,
+    FileTransferNotifier Function()? queue,
   }) async {
     late ProviderContainer container;
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           serverProvider(initialState.spi.id).overrideWith(() => notifier),
+          if (queue != null) fileTransferProvider.overrideWith(queue),
         ],
         child: MaterialApp(
           locale: const Locale('en'),
@@ -308,12 +329,16 @@ void main() {
 
   group("a Monitor's files", () {
     late List<SshPageArgs> terminals;
+    late Future<String?> Function() pickLocal;
+    late _Queue queue;
 
     setUp(() {
       terminals = [];
+      queue = _Queue();
+      pickLocal = () async => null;
       AppRoutes.register(
         openSsh: (_, args) async => terminals.add(args),
-        openLocalFiles: (_, _) async => null,
+        openLocalFiles: (_, _) => pickLocal(),
         openServerFiles: (_, _) async => null,
       );
     });
@@ -335,6 +360,7 @@ void main() {
         tester,
         initialState: initial,
         notifier: _TestServerNotifier(initial),
+        queue: () => queue,
       );
       await tester.pump(const Duration(milliseconds: 200));
       final element = find.byType(FileBrowserPage).evaluate().single;
@@ -385,6 +411,40 @@ void main() {
       expect(terminals, hasLength(1));
       await tester.pump(const Duration(seconds: 5));
       await close(tester);
+    });
+
+    testWidgets('are uploaded to the directory shown when asked', (tester) async {
+      final page = await open(tester);
+      final shown = _Handle('/srv');
+      pickLocal = () async {
+        // The listing moved on while the picker was open.
+        shown.path = '/etc';
+        return '/tmp/new.conf';
+      };
+      final done = page.uploadInto(shown);
+      // The first frame only starts the sheet's way in.
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text(libL10n.inner));
+      // It answers once it is gone.
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      for (var i = 0; i < 40 && queue.jobs.isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      final to = queue.jobs.single.to as MonitorFileRef;
+      expect(to.path, '/srv/new.conf');
+      expect(to.pinnedNodeId, isNotNull);
+      expect(queue.jobs.single.replace, isFalse);
+      await tester.pump(const Duration(seconds: 1));
+      await done;
+      await close(tester);
+      // The agent's client is kept a while for the next one to ask.
+      await tester.pump(const Duration(minutes: 2));
     });
 
     testWidgets('are not unpacked where there is no POSIX shell', (tester) async {

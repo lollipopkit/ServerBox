@@ -884,17 +884,26 @@ class _MonitorFilePageState extends ConsumerState<_MonitorFilePage>
 
   @override
   Future<void> uploadInto(FileBrowserHandle handle) async {
-    final dir = handle.path;
+    // Where the file goes is what was on screen when it was asked for: while
+    // the picker is open the listing can move to another directory, or answer
+    // from another route.
+    final dir = serverRefOf(handle.path);
+    if (dir is! MonitorFileRef) return;
     final local = await pickLocalFile(context);
     if (local == null || !mounted) return;
-    final ends = await queueUploads(
-      context,
-      ref,
-      backend: handle.backend,
-      dir: dir,
-      refOf: serverRefOf,
-      paths: [local],
-    );
+    final target = MonitorFileBackend.forRef(dir);
+    final List<Future<bool>> ends;
+    try {
+      ends = await queueUploads(
+        context,
+        ref,
+        backend: target,
+        dir: dir,
+        paths: [local],
+      );
+    } finally {
+      target.close().ignore();
+    }
     if ((await Future.wait(ends)).contains(true) && mounted) {
       await handle.refresh();
     }

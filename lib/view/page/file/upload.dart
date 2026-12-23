@@ -5,7 +5,6 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/file/transfer.dart';
-import 'package:server_box/data/model/file/browse_path.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/provider/file_transfer.dart';
@@ -45,7 +44,7 @@ Future<String?> pickLocalFile(BuildContext context) async {
   };
 }
 
-/// Queues this device's files at [paths] into [dir] of [backend], asking about
+/// Queues this device's files at [paths] into [dir], on [backend], asking about
 /// the names already taken there. Answers how each queued transfer ends.
 ///
 /// Through a Monitor, what was asked about is where the files go: the
@@ -54,8 +53,7 @@ Future<List<Future<bool>>> queueUploads(
   BuildContext context,
   WidgetRef ref, {
   required FileBackend backend,
-  required String dir,
-  required FileRef Function(String path) refOf,
+  required FileRef dir,
   required List<String> paths,
 }) async {
   final queue = ref.read(fileTransferProvider.notifier);
@@ -68,7 +66,7 @@ Future<List<Future<bool>>> queueUploads(
       skippedInvalid = true;
       continue;
     }
-    final destination = refOf(BrowsePath.join(dir, source.name));
+    final destination = dir.child(source.name);
     final isDir = await FileSystemEntity.isDirectory(path);
     if (!canTransferEntry(source, destination, isDir: isDir)) continue;
     outgoing.add((source: source, destination: destination, isDir: isDir));
