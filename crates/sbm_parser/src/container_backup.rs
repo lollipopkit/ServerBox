@@ -94,6 +94,12 @@ impl Mount {
             Mount::Bind { source, .. } => {
                 let trimmed = source.trim_end_matches('/');
                 let norm = if trimmed.is_empty() { "/" } else { trimmed };
+                // Where macOS keeps `/etc`, `/tmp` and `/var`, once resolved.
+                let norm = match norm.strip_prefix("/private") {
+                    Some("") => "/",
+                    Some(rest) if ["/etc", "/tmp", "/var"].iter().any(|dir| rest == *dir || is_below(rest, dir)) => rest,
+                    _ => norm,
+                };
                 // Unresolved, so where it leads cannot be told from its text.
                 norm.split('/').any(|part| part == "..")
                     || SYSTEM_DIRS.contains(&norm)
@@ -274,10 +280,13 @@ mod tests {
             "/usr/local/../share",
             "/srv/../etc",
             "/home",
+            "/private",
+            "/private/etc",
+            "/private/var/run/docker.sock",
         ] {
             assert!(Mount::Bind { source: source.into(), destination: "/x".into() }.is_system(), "{source}");
         }
-        for source in ["/srv/photos", "/home/lk/photos", "/etc/nginx", "/developer", "/running", "/usr/local/etc/app", "/run/media/lk/disk"] {
+        for source in ["/srv/photos", "/home/lk/photos", "/etc/nginx", "/private/etc/nginx", "/private/photos", "/developer", "/running", "/usr/local/etc/app", "/run/media/lk/disk"] {
             assert!(!Mount::Bind { source: source.into(), destination: "/x".into() }.is_system(), "{source}");
         }
         assert!(!Mount::Volume { name: "etc".into(), destination: "/etc".into() }.is_system());

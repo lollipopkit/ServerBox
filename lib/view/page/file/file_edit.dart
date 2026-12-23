@@ -592,9 +592,9 @@ Future<void> pruneServerStagingDir({
   } catch (_) {}
 }
 
-final _taggedLocalPartRe = RegExp(r'-[0-9a-z]{7}$', caseSensitive: false);
+final _taggedLocalPartRe = RegExp(r'~[0-9a-z]{7}$', caseSensitive: false);
 const _maxLocalPartBytes = 255;
-const _localPartTagBytes = 8; // `-${7-char base36 tag}`
+const _localPartTagBytes = 8; // `~${7-char base36 tag}`
 
 /// Truncates [text] so its UTF-8 encoding fits within [maxBytes] without
 /// splitting a Unicode codepoint.
@@ -617,12 +617,14 @@ String _truncateUtf8(String text, int maxBytes) {
 /// A remote name may be anything the far side allows, and this app files
 /// downloads under the path they came from — so a name Windows reserves, or
 /// one with a separator in it, has to be flattened before it becomes a local
-/// directory. Inputs that already match the escaped `-<tag>` form are tagged
+/// directory. Inputs that already match the escaped `~<tag>` form are tagged
 /// again so distinct server IDs or remote segments cannot map to the same path,
-/// while keeping the final component within the 255-byte filesystem limit.
+/// while keeping the final component within the 255-byte filesystem limit. A
+/// `~` rather than a `-`: `docker-compose` and `sites-enabled` are ordinary
+/// names and must be kept.
 String _safeLocalPathPart(String part) {
   if (part.isEmpty || part == '.' || part == '..') {
-    return '_-${_partTag(part)}';
+    return '_~${_partTag(part)}';
   }
   var safe = part.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_');
   safe = safe.replaceAll(RegExp(r'[ .]+$'), '');
@@ -641,7 +643,7 @@ String _safeLocalPathPart(String part) {
   var prefix = _truncateUtf8(safe, _maxLocalPartBytes - _localPartTagBytes);
   prefix = prefix.replaceAll(RegExp(r'[ .]+$'), '');
   if (prefix.isEmpty) prefix = '_';
-  return '$prefix-${_partTag(part)}';
+  return '$prefix~${_partTag(part)}';
 }
 
 /// A short, stable tag for [part], to tell apart two names that flatten to one.

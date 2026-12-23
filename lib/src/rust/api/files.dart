@@ -212,6 +212,26 @@ String filesSudoAtomicWriteScript({
   password: password,
 );
 
+String filesUploadStagingDirCommand() =>
+    RustLib.instance.api.crateApiFilesFilesUploadStagingDirCommand();
+
+/// The directory `files_upload_staging_dir_command` made, or none.
+String? filesParseUploadStagingDir({required String output}) => RustLib
+    .instance
+    .api
+    .crateApiFilesFilesParseUploadStagingDir(output: output);
+
+/// Run as root through `files_sudo_command`.
+String filesInstallStagedCommand({
+  required String staging,
+  required String path,
+  required bool replace,
+}) => RustLib.instance.api.crateApiFilesFilesInstallStagedCommand(
+  staging: staging,
+  path: path,
+  replace: replace,
+);
+
 /// What came after the opening mark, or all of `output` without one.
 String filesAfterOutMark({required String output}) =>
     RustLib.instance.api.crateApiFilesFilesAfterOutMark(output: output);

@@ -164,6 +164,10 @@ void main() {
       final sep = Pfs.seperator;
       final local = serverLocalPath('srv-1', '/etc/nginx/nginx.conf');
       expect(local, endsWith('${sep}srv-1${sep}etc${sep}nginx${sep}nginx.conf'));
+      // Seven letters after a dash are no escape tag.
+      for (final name in ['docker-compose', 'node-modules', 'sites-enabled']) {
+        expect(serverLocalPath('srv-1', '/$name/a'), endsWith('$sep$name${sep}a'));
+      }
     });
 
     test('sanitizes traversal, reserved Windows names, and distinguishes collisions', () {
@@ -173,16 +177,16 @@ void main() {
       expect(traversal.contains('$sep.$sep'), isFalse);
 
       final reserved = serverLocalPath('srv-1', '/CON.txt');
-      expect(reserved, contains('_CON.txt-'));
+      expect(reserved, contains('_CON.txt~'));
 
       final spacedReserved = serverLocalPath('srv-1', '/CON .txt');
-      expect(spacedReserved, contains('_CON .txt-'));
+      expect(spacedReserved, contains('_CON .txt~'));
 
       final colon = serverLocalPath('srv-1', '/a:b');
       final question = serverLocalPath('srv-1', '/a?b');
       expect(colon, isNot(question));
-      expect(colon, contains('a_b-'));
-      expect(question, contains('a_b-'));
+      expect(colon, contains('a_b~'));
+      expect(question, contains('a_b~'));
 
       // Escaped forms remain injective, including across case-insensitive
       // filesystems (APFS/NTFS).
@@ -197,7 +201,7 @@ void main() {
 
       // A 255-byte component matching the tag suffix stays within 255 bytes
       // after re-tagging and stays distinct from its truncated prefix.
-      final maxTagged = '${'a' * 247}-abcdefg';
+      final maxTagged = '${'a' * 247}~abcdefg';
       final taggedPath = serverLocalPath('srv-1', '/$maxTagged');
       final taggedSeg = p.split(taggedPath).last;
       expect(utf8.encode(taggedSeg).length, lessThanOrEqualTo(255));

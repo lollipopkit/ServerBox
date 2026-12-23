@@ -552,6 +552,81 @@ mod shell {
     }
 
     #[test]
+    fn upload_staging_dir_is_private_and_only_its_own_shape_is_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let out = Command::new("/bin/sh")
+            .env("TMPDIR", tmp.path())
+            .arg("-c")
+            .arg(upload_staging_dir_command())
+            .output()
+            .unwrap();
+        let dir = parse_upload_staging_dir(&String::from_utf8_lossy(&out.stdout)).expect("a directory");
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        for bad in ["/", "/tmp", "/tmp/sb-upload.", "/tmp/sb-upload.a/../..", "sb-upload.abc", "/tmp/\nsb-upload.abc", "/tmp/sb-upload.a b"] {
+            assert_eq!(parse_upload_staging_dir(&format!("{OUT_MARK}{bad}{OK_MARK}")), None, "{bad}");
+        }
+        assert_eq!(parse_upload_staging_dir("banner"), None);
+    }
+
+    /// As root's own upload (`SUDO_UID=0`), which needs no other account.
+    #[test]
+    fn install_staged_replaces_keeps_mode_and_refuses_what_is_taken() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let staged = dir.path().join("staged it's");
+        let dest = dir.path().join("dest");
+        let install = |to: &std::path::Path, replace: bool| {
+            std::fs::write(&staged, b"new").unwrap();
+            let out = Command::new("/bin/sh")
+                .env("SUDO_UID", "0")
+                .arg("-c")
+                .arg(install_staged_command(staged.to_str().unwrap(), to.to_str().unwrap(), replace))
+                .output()
+                .unwrap();
+            (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+        };
+
+        let (ok, err) = install(&dest, false);
+        assert!(ok, "{err}");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new");
+        assert!(!staged.exists());
+
+        std::fs::write(&dest, b"old").unwrap();
+        let (ok, err) = install(&dest, false);
+        assert!(!ok && err.contains("exists"), "{err}");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"old");
+
+        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let (ok, err) = install(&dest, true);
+        assert!(ok, "{err}");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new");
+        assert_eq!(std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777, 0o640);
+
+        let taken = dir.path().join("folder");
+        std::fs::create_dir(&taken).unwrap();
+        for replace in [false, true] {
+            let (ok, err) = install(&taken, replace);
+            assert!(!ok && err.contains("is a directory"), "{err}");
+        }
+        assert_eq!(std::fs::read_dir(&taken).unwrap().count(), 0);
+
+        // A link where the upload was staged is refused, not read.
+        let secret = dir.path().join("secret");
+        std::fs::write(&secret, b"root's").unwrap();
+        std::fs::remove_file(&staged).unwrap();
+        std::os::unix::fs::symlink(&secret, &staged).unwrap();
+        let out = Command::new("/bin/sh")
+            .env("SUDO_UID", "0")
+            .arg("-c")
+            .arg(install_staged_command(staged.to_str().unwrap(), dest.to_str().unwrap(), true))
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new");
+    }
+
+    #[test]
     fn sudo_atomic_write_preserves_symlinks_newlines_and_mode_order() {
         use std::io::Write;
         use std::os::unix::fs::PermissionsExt;
@@ -646,8 +721,8 @@ mod shell {
 
         // 4. `chown` runs before `chmod` so set-ID bits are not cleared by Linux chown.
         let script = sudo_atomic_write_script("/etc/app", "YWJj", "pw");
-        let chown_pos = script.find("chown \"$owner\"").expect("chown");
-        let chmod_pos = script.rfind("chmod \"$mode\"").expect("chmod");
+        let chown_pos = script.find("chown -- \"$owner\"").expect("chown");
+        let chmod_pos = script.rfind("chmod -- \"$mode\"").expect("chmod");
         assert!(chown_pos < chmod_pos, "chown must precede chmod: {script}");
     }
 }

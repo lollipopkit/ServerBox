@@ -547,6 +547,167 @@ pub fn parse_sudo_read(output: &str, max_bytes: u64) -> Result<(u64, Vec<u8>), S
     Ok((data.len() as u64, data))
 }
 
+/// `$pdir`, the directory of `$p`, and a refusal when `$p` is itself one.
+const INSTALL_PARENT: &str = r#"pdir=${p%/*}; [ "$pdir" = "$p" ] && pdir=.; [ -z "$pdir" ] && pdir=/
+if [ ! -d "$pdir" ]; then printf '%s: No such file or directory\n' "$pdir" >&2; exit 1; fi
+if [ -d "$p" ]; then printf '%s: is a directory\n' "$p" >&2; exit 1; fi"#;
+
+/// Gives `$tmp` the owner and mode of the file at `$p`, or root's default mode
+/// when there is none. The owner first, so set-ID bits survive `chown`.
+const INSTALL_ATTRS: &str = r#"owner=; mode=
+if [ -f "$p" ] && [ ! -L "$p" ]; then
+  mode=$(stat -c %a "$p" 2>/dev/null || stat -f '%Mp%Lp' "$p" 2>/dev/null) || mode=
+  owner=$(stat -c %u:%g "$p" 2>/dev/null || stat -f %u:%g "$p" 2>/dev/null) || owner=
+  if [ -z "$owner" ] || [ -z "$mode" ]; then printf 'warn: could not read owner/mode of %s\n' "$p"; fi
+else
+  mode=$(printf '%o' $(( 0666 & ~0$(umask) ))) || mode=
+fi
+if [ -n "$owner" ]; then chown -- "$owner" "$tmp" 2>/dev/null || printf 'warn: chown %s failed\n' "$owner"; fi
+if [ -n "$mode" ]; then chmod -- "$mode" "$tmp" 2>/dev/null || printf 'warn: chmod %s failed\n' "$mode"; fi"#;
+
+/// What the commits below share: `ino`, `$tmp`'s inode, and `not_inside`, which
+/// refuses when a directory that took `$p` meanwhile swallowed `$tmp`.
+const INSTALL_COMMIT_GUARD: &str = r#"inode() { i=$(ls -di -- "$1" 2>/dev/null) || i=; i=${i#"${i%%[! ]*}"}; printf '%s' "${i%% *}"; }
+ino=$(inode "$tmp"); [ -n "$ino" ] || exit 1
+inside="${p%/}/${tmp##*/}"
+not_inside() {
+  if [ -d "$p" ] && { [ -e "$inside" ] || [ "$(inode "$inside")" = "$ino" ]; }; then
+    rm -f -- "$inside" 2>/dev/null || :
+    printf '%s: is a directory\n' "$p" >&2; exit 1
+  fi
+}"#;
+
+/// `$tmp` over `$p`. `-T` where `mv` has it.
+const INSTALL_REPLACE: &str = r#"if mv -f -T -- "$tmp" "$p" 2>/dev/null; then :
+elif [ -d "$p" ]; then printf '%s: is a directory\n' "$p" >&2; exit 1
+else mv -f -- "$tmp" "$p" || exit 1; not_inside
+fi"#;
+
+/// `$tmp` to `$p`, refusing when anything is there: a hard link fails on a
+/// taken name in one step; `mv -n` is for a filesystem without them.
+const INSTALL_NEW: &str = r#"taken() { printf '%s: exists\n' "$p" >&2; exit 1; }
+linked=
+if ln -- "$tmp" "$p" 2>/dev/null; then linked=1
+elif [ -d "$p" ]; then printf '%s: is a directory\n' "$p" >&2; exit 1
+elif [ -e "$p" ] || [ -L "$p" ]; then taken
+else mv -n -- "$tmp" "$p" || { if [ -e "$p" ] || [ -L "$p" ]; then taken; fi; mv -- "$tmp" "$p" || exit 1; }
+fi
+not_inside
+if [ -n "$linked" ]; then rm -f -- "$tmp" || exit 1
+elif [ -e "$tmp" ]; then taken
+fi"#;
+
+const STAGING_DIR_PREFIX: &str = "sb-upload.";
+
+/// Creates a private (`0700`) directory of this user's under `$TMPDIR` or
+/// `/tmp` for an upload [`install_staged_command`] then puts in place, framed
+/// for [`parse_upload_staging_dir`].
+pub fn upload_staging_dir_command() -> String {
+    format!(
+        "base=\"${{TMPDIR:-/tmp}}\"; base=\"${{base%/}}\"; [ -n \"$base\" ] || base=/tmp; \
+         d=$(mktemp -d \"$base/{STAGING_DIR_PREFIX}XXXXXX\") && chmod 700 \"$d\" && printf '%s%s%s' {OUT_MARK} \"$d\" {OK_MARK}"
+    )
+}
+
+/// The directory [`upload_staging_dir_command`] made. `None` for anything that
+/// is not one, since it is later removed with everything in it.
+pub fn parse_upload_staging_dir(output: &str) -> Option<String> {
+    let (_, rest) = output.split_once(OUT_MARK)?;
+    let (dir, _) = rest.split_once(OK_MARK)?;
+    is_upload_staging_dir(dir).then(|| dir.to_owned())
+}
+
+/// Whether `dir` is a path [`upload_staging_dir_command`] could have made.
+fn is_upload_staging_dir(dir: &str) -> bool {
+    dir.starts_with('/')
+        && !dir.contains(['\0', '\n', '\r'])
+        && !dir.split('/').any(|part| part == "." || part == "..")
+        && dir.rsplit('/').next().and_then(|leaf| leaf.strip_prefix(STAGING_DIR_PREFIX)).is_some_and(|tag| {
+            !tag.is_empty() && tag.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        })
+}
+
+/// Puts the upload at `staging`, a file of the invoking user's, at `path` as
+/// root ([`sudo_command`]): copied into a root-owned file, given the owner and
+/// mode of what it replaces, then renamed over it.
+///
+/// The user can change what is at `staging` until it is read, so it is read
+/// (and removed) as that user: root would follow a link swapped in to a file
+/// the user may not read. For the same reason the copy is made beside `path`
+/// only where no other user can rename a directory on the way to it, else in a
+/// root-only directory under `/tmp`.
+pub fn install_staged_command(staging: &str, path: &str, replace: bool) -> String {
+    let head = format!("set -e\nexec </dev/null\ns={}\np={}", quote(&operand(staging)), quote(&operand(path)));
+    let check = r#"sdir=${s%/*}; [ "$sdir" = "$s" ] && sdir=.; [ -z "$sdir" ] && sdir=/
+if [ -L "$sdir" ] || [ -L "$s" ] || [ ! -f "$s" ]; then printf '%s: invalid staging file\n' "$s" >&2; exit 1; fi"#;
+    let vacant = r#"if [ -e "$p" ] || [ -L "$p" ]; then printf '%s: exists\n' "$p" >&2; exit 1; fi"#;
+    let copy = r##"pdir_safe=0
+case "$pdir" in
+  */../*|*/./*|*/..|*/.) ;;
+  /*)
+    cur="$pdir"; pdir_safe=1
+    while :; do
+      if [ -L "$cur" ] || [ ! -d "$cur" ]; then pdir_safe=0; break; fi
+      co=$(stat -c %u "$cur" 2>/dev/null || stat -f %u "$cur" 2>/dev/null) || co=
+      cm=$(stat -c %a "$cur" 2>/dev/null || stat -f %Lp "$cur" 2>/dev/null) || cm=
+      if [ "$co" != 0 ]; then pdir_safe=0; break; fi
+      if [ ! -k "$cur" ]; then
+        case "$cm" in
+          ''|*[!0-7]*) pdir_safe=0; break ;;
+          *) if [ $(( 0$cm & 022 )) -ne 0 ]; then pdir_safe=0; break; fi ;;
+        esac
+      fi
+      [ "$cur" = / ] && break
+      cur=${cur%/*}; [ -n "$cur" ] || cur=/
+    done ;;
+esac
+drop=; uid=; user=
+if [ "${SUDO_UID:-}" = 0 ]; then drop=root
+else
+  case "${SUDO_UID:-}" in ''|*[!0-9]*) ;; *) uid="$SUDO_UID" ;; esac
+  user="${SUDO_USER:-${DOAS_USER:-}}"
+  [ "$user" = root ] && user=
+  if [ -n "$uid" ] && sudo -n -u "#$uid" -- true 2>/dev/null; then drop=sudo
+  elif [ -n "$user" ] && command -v runuser >/dev/null 2>&1 && runuser -u "$user" -- true 2>/dev/null; then drop=runuser
+  elif [ -n "$user" ] && su -s /bin/sh -c true "$user" 2>/dev/null; then drop=su_s
+  elif [ -n "$user" ] && SHELL=/bin/sh su -m "$user" -c true 2>/dev/null; then drop=su_m
+  else printf '%s: cannot drop privileges to read staging file\n' "$s" >&2; exit 1
+  fi
+fi
+on_staged() {
+  case "$drop" in
+    root) $1 -- "$s" ;;
+    sudo) sudo -n -u "#$uid" -- $1 -- "$s" ;;
+    runuser) runuser -u "$user" -- $1 -- "$s" ;;
+    su_s) SB_S="$s" su -s /bin/sh -c "$1 -- \"\$SB_S\"" "$user" ;;
+    su_m) SHELL=/bin/sh SB_S="$s" su -m "$user" -c "$1 -- \"\$SB_S\"" ;;
+  esac
+}
+tdir=
+trap 'if [ -n "$tdir" ]; then rm -rf -- "$tdir" 2>/dev/null || :; fi' EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+if [ "$pdir_safe" = 1 ]; then troot="$pdir"
+else troot=$(cd -P -- /tmp 2>/dev/null && pwd -P) || troot=/tmp
+fi
+tdir=$(umask 077; mktemp -d "${troot%/}/.sb-up.XXXXXX")
+tmp="$tdir/${tdir##*/}"
+(umask 077; : > "$tmp")
+on_staged cat > "$tmp""##;
+    let tail = "on_staged 'rm -f' 2>/dev/null || :";
+    let mut steps = vec![head.as_str(), check, INSTALL_PARENT];
+    if !replace {
+        steps.push(vacant);
+    }
+    steps.extend([
+        copy,
+        INSTALL_ATTRS,
+        INSTALL_COMMIT_GUARD,
+        if replace { INSTALL_REPLACE } else { INSTALL_NEW },
+        tail,
+    ]);
+    steps.join("\n")
+}
+
 /// Script fed on `stdin` to `cat | sh` (`SshExec.runSudo`), so the base64
 /// payload stays out of both the remote login shell's and `sudo`'s `argv`
 /// (`MAX_ARG_STRLEN`), stages into an exclusive `0600` file, resolves symlinks
@@ -581,33 +742,25 @@ if [ -L "$p" ]; then
   printf '%s: too many levels of symbolic links\n' "$p" >&2
   exit 1
 fi
-pdir=${p%/*}; [ "$pdir" = "$p" ] && pdir=.; [ -z "$pdir" ] && pdir=/
-if [ ! -d "$pdir" ]; then
-  printf '%s: No such file or directory\n' "$pdir" >&2
-  exit 1
-fi
-if [ -d "$p" ]; then printf '%s: is a directory\n' "$p" >&2; exit 1; fi
+__PARENT__
 tmp=$(mktemp "$p.XXXXXX")
 trap 'rm -f -- "$tmp"' EXIT HUP INT TERM
 cp -- "$staged" "$tmp"
-owner=
-if [ -f "$p" ]; then
-  mode=$(stat -c %a "$p" 2>/dev/null || stat -f '%Mp%Lp' "$p" 2>/dev/null) || mode=
-  owner=$(stat -c %u:%g "$p" 2>/dev/null || stat -f %u:%g "$p" 2>/dev/null) || owner=
-else
-  mode=$(printf '%o' $(( 0666 & ~0$(umask) ))) || mode=
-fi
-if [ -n "$owner" ]; then chown "$owner" "$tmp" || :; fi
-if [ -n "$mode" ]; then chmod "$mode" "$tmp" || :; fi
+__ATTRS__
 meta=$(stat -c '%a %s %Y' "$tmp" 2>/dev/null || stat -f '%Mp%Lp %z %m' "$tmp" 2>/dev/null) || meta=
-mv -f -- "$tmp" "$p"
+__GUARD__
+__REPLACE__
 trap - EXIT HUP INT TERM
 if [ -n "$meta" ]; then
   name=${p##*/}; [ -n "$name" ] || name=/
   perm=${meta%% *}; rest=${meta#* }; size=${rest%% *}; mtime=${rest##* }
   printf '%s%s\0%s\0f\0%s\0%s\0%s' '__OUT__' "$name" "$perm" "$size" "$mtime" '__OK__'
 fi"#
-        // Markers first: a destination named `__OUT__` must stay that name.
+        // The path last: a destination named `__OUT__` must stay that name.
+        .replace("__PARENT__", INSTALL_PARENT)
+        .replace("__ATTRS__", INSTALL_ATTRS)
+        .replace("__GUARD__", INSTALL_COMMIT_GUARD)
+        .replace("__REPLACE__", INSTALL_REPLACE)
         .replace("__OUT__", OUT_MARK)
         .replace("__OK__", OK_MARK)
         .replace("__PATH__", &q);
