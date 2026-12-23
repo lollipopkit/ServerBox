@@ -108,8 +108,11 @@ impl AgentUpdate {
         }
     }
 
-    fn install(&self) -> InstallKind {
-        (*self.install.read_locked()).unwrap_or_else(install_kind)
+    async fn install(&self) -> InstallKind {
+        if let Some(kind) = *self.install.read_locked() {
+            return kind;
+        }
+        tokio::task::spawn_blocking(install_kind).await.unwrap_or(InstallKind::Other)
     }
 
     fn dir(&self) -> std::path::PathBuf {
@@ -269,14 +272,17 @@ pub async fn get(
     if read {
         notice(&state, &checked).await;
     }
-    let install = state.update.install();
+    let (install, needs_pwd) = (
+        state.update.install().await,
+        tokio::task::spawn_blocking(needs_password).await.unwrap_or(false),
+    );
     Ok(HttpResponse::Ok().json(&UpdateView {
         version: VERSION,
         outdated: checked.latest.as_deref().is_some_and(|l| agent::outdated(VERSION, l)),
         checked,
         install,
         command: (install == InstallKind::Script).then(agent::upgrade_command),
-        needs_password: needs_password(),
+        needs_password: needs_pwd,
         run: state.update.run().await,
     }))
 }
@@ -309,7 +315,7 @@ pub async fn start(
     let refused = |status: ntex::http::StatusCode, error: &str| {
         HttpResponse::builder(status).json(&serde_json::json!({ "error": error }))
     };
-    if state.update.install() != InstallKind::Script {
+    if state.update.install().await != InstallKind::Script {
         return Ok(refused(ntex::http::StatusCode::CONFLICT, "not_script"));
     }
     let _starting = state.update.starting.lock().await;

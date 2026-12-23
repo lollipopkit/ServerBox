@@ -454,6 +454,12 @@ void main() {
       url: 'https://pending.example.com',
       pwd: 'pw',
     );
+    final failedOverviewSpi = seedMonitorServer(
+      id: 'failed-overview-cap',
+      name: 'failed-box',
+      url: 'https://failed.example.com',
+      pwd: 'pw',
+    );
 
     var releaseCalls = 0;
     var overviewBuilds = 0;
@@ -482,6 +488,15 @@ void main() {
             ),
           ),
         ),
+        serverProvider(failedOverviewSpi.id).overrideWith(
+          () => _FakeServerNotifier(
+            _onlineMonitorState(
+              failedOverviewSpi,
+              version: '0.4.0',
+              features: const {MonitorFeature.update},
+            ),
+          ),
+        ),
         monitorOverviewProvider(oldMonSpi.id).overrideWith(() {
           overviewBuilds++;
           return _FakeMonitorOverviewNotifier(const MonitorOverviewState());
@@ -489,6 +504,14 @@ void main() {
         monitorOverviewProvider(pendingMonSpi.id).overrideWith(
           () => _FakeMonitorOverviewNotifier(
             const MonitorOverviewState(features: {MonitorFeature.update}),
+          ),
+        ),
+        monitorOverviewProvider(failedOverviewSpi.id).overrideWith(
+          () => _FakeMonitorOverviewNotifier(
+            const MonitorOverviewState(
+              features: {MonitorFeature.update},
+              error: 'overview read failed',
+            ),
           ),
         ),
         monitorLatestReleaseProvider.overrideWith((_) async {
@@ -521,6 +544,14 @@ void main() {
     expect((prompt!.reason as MonitorOutdated).latest, '0.5.1');
     expect(releaseCalls, 1);
     expect(overviewBuilds, 0);
+
+    // Update-capable agent whose overview read failed falls back to the app
+    // release lookup instead of staying silent forever.
+    final failedPrompt = container.read(
+      monitorAgentUpdateProvider(failedOverviewSpi.id),
+    );
+    expect(failedPrompt?.reason, isA<MonitorOutdated>());
+    expect((failedPrompt!.reason as MonitorOutdated).latest, '0.5.1');
   });
 
   test('formatMonitorVersion normalizes leading v prefix', () {

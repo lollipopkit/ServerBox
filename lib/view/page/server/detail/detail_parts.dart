@@ -816,10 +816,7 @@ class DetailMatrixCharts extends StatelessWidget {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final (i, m) in chosen.indexed) ...[
-                if (i > 0) UIs.height7,
-                tile(m),
-              ],
+              for (final m in chosen) tile(m),
             ],
           );
         }
@@ -832,7 +829,6 @@ class DetailMatrixCharts extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(child: tile(chosen[i])),
-                const SizedBox(width: 9),
                 if (second != null)
                   Expanded(child: tile(second))
                 else
@@ -840,9 +836,6 @@ class DetailMatrixCharts extends StatelessWidget {
               ],
             ),
           );
-          if (i + 2 < chosen.length) {
-            rows.add(const SizedBox(height: 9));
-          }
         }
 
         return Column(children: rows);

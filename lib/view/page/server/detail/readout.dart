@@ -522,10 +522,7 @@ class ServerDetailCardGrid extends StatelessWidget {
     if (cards.isEmpty) return UIs.placeholder;
     return LayoutBuilder(
       builder: (_, cons) {
-        const gap = 13.0;
-        final columns = ((cons.maxWidth + gap) / (_kCardColumnWidth + gap))
-            .floor()
-            .clamp(1, 2);
+        final columns = (cons.maxWidth / _kCardColumnWidth).floor().clamp(1, 2);
         if (columns == 1) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -535,8 +532,7 @@ class ServerDetailCardGrid extends StatelessWidget {
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (var col = 0; col < columns; col++) ...[
-              if (col > 0) const SizedBox(width: gap),
+            for (var col = 0; col < columns; col++)
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -545,7 +541,6 @@ class ServerDetailCardGrid extends StatelessWidget {
                   ],
                 ),
               ),
-            ],
           ],
         );
       },
@@ -568,9 +563,7 @@ class SliverServerDetailCardGrid extends StatelessWidget {
     }
     return SliverLayoutBuilder(
       builder: (_, cons) {
-        const gap = 13.0;
-        final columns = ((cons.crossAxisExtent + gap) /
-                (_kCardColumnWidth + gap))
+        final columns = (cons.crossAxisExtent / _kCardColumnWidth)
             .floor()
             .clamp(1, 2);
         if (columns == 1) {
@@ -591,8 +584,7 @@ class SliverServerDetailCardGrid extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (var col = 0; col < columns; col++) ...[
-                if (col > 0) const SizedBox(width: gap),
+              for (var col = 0; col < columns; col++)
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -602,7 +594,6 @@ class SliverServerDetailCardGrid extends StatelessWidget {
                     ],
                   ),
                 ),
-              ],
             ],
           ),
         );

@@ -244,7 +244,6 @@ extension on _ServerDetailPageState {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildMatrixHeader(srv),
-          UIs.height7,
           DetailMatrixCharts(
             metrics: views,
             window: window,
@@ -285,10 +284,7 @@ extension on _ServerDetailPageState {
           LayoutBuilder(
             builder: (context, cons) {
               final minHeroH = widget.barHostsControls ? 292.0 : 324.0;
-              final sideWidth = math.max(
-                0.0,
-                (cons.maxWidth - 11.0) * 10 / 26,
-              );
+              final sideWidth = math.max(0.0, cons.maxWidth * 10 / 26);
               final duration = context.motion(Durations.medium2);
               Widget? sideCompanion;
               Widget? fullCompanion;
@@ -335,18 +331,13 @@ extension on _ServerDetailPageState {
                                   ignoring: promoteCoresFullWidth,
                                   child: Opacity(
                                     opacity: sideFactor,
-                                    child: Padding(
-                                      padding: const EdgeInsetsDirectional.only(
-                                        start: 11,
-                                      ),
-                                      child: SizedBox(
-                                        width: sideWidth,
-                                        child: ConstrainedBox(
-                                          constraints: BoxConstraints(
-                                            minHeight: minHeroH,
-                                          ),
-                                          child: sideCompanion,
+                                    child: SizedBox(
+                                      width: sideWidth,
+                                      child: ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                          minHeight: minHeroH,
                                         ),
+                                        child: sideCompanion,
                                       ),
                                     ),
                                   ),

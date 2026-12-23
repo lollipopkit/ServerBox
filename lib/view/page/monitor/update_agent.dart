@@ -239,6 +239,7 @@ final monitorAgentUpdateProvider = Provider.autoDispose
       MonitorUpdate? update;
       String? updateNodeId;
       RouteGraph? updateGraph;
+      var overviewFailed = false;
       if (agent.offersUpdate) {
         final overview = ref.watch(
           monitorOverviewProvider(serverId).select(
@@ -246,12 +247,14 @@ final monitorAgentUpdateProvider = Provider.autoDispose
               update: s.update,
               nodeId: s.updateNodeId,
               graph: s.updateGraph,
+              failed: s.error != null,
             ),
           ),
         );
         update = overview.update;
         updateNodeId = overview.nodeId;
         updateGraph = overview.graph;
+        overviewFailed = overview.failed;
       }
 
       final effectiveRunning = _effectiveRunningVersion(
@@ -281,8 +284,8 @@ final monitorAgentUpdateProvider = Provider.autoDispose
       }
 
       // Wait for an update-capable agent's first `/update` response instead of
-      // hitting GitHub immediately on mount.
-      if (agent.offersUpdate && update == null) return null;
+      // hitting GitHub immediately on mount; fall back once that read fails.
+      if (agent.offersUpdate && update == null && !overviewFailed) return null;
 
       final appLatest = ref.watch(monitorLatestReleaseProvider).value;
       if (appLatest == null || !monitorOutdated(effectiveRunning, appLatest)) {
@@ -775,10 +778,15 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
     ];
   }
 
+  bool _canOfferManualFallback(_UpdateDialogStateData s) =>
+      s.phase == _Phase.ended &&
+      (s.run?.state == MonitorUpdateRunState.failed ||
+          s.run?.state == MonitorUpdateRunState.interrupted);
+
   List<Widget> _buildProgress(_UpdateDialogStateData s) {
     final scheme = Theme.of(context).colorScheme;
     final run = s.run;
-    final failed = s.phase == _Phase.ended && run?.state != MonitorUpdateRunState.done;
+    final canFallback = _canOfferManualFallback(s);
     final (Widget icon, String text) = switch ((s.phase, run?.state)) {
       (_Phase.ended, MonitorUpdateRunState.done) => (
         const Icon(Icons.check_circle_outline, color: Colors.green, size: 20),
@@ -807,7 +815,7 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
         UIs.height13,
       ],
       Row(children: [icon, UIs.width7, Expanded(child: Text(text))]),
-      if (failed && command != null) ...[
+      if (canFallback && command != null) ...[
         UIs.height13,
         Text(l10n.monitorUpdateRunHint, style: UIs.text12Grey),
         UIs.height7,
@@ -840,8 +848,8 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
     final command = _command;
     if (command == null) return null;
     if (s.phase == _Phase.ended) {
-      final failed = s.run?.state != MonitorUpdateRunState.done;
-      if (failed && SpiRouteQuery.hasEnabledKind(widget.spi, NodeKind.ssh)) {
+      if (_canOfferManualFallback(s) &&
+          SpiRouteQuery.hasEnabledKind(widget.spi, NodeKind.ssh)) {
         return _openInTerminalButton(command);
       }
       return null;

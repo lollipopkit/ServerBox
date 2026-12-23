@@ -558,9 +558,8 @@ class _MonitorUpdateBannerState extends ConsumerState<_MonitorUpdateBanner> {
       ],
     );
 
-    return Padding(
+    return KeyedSubtree(
       key: const ValueKey('detail_monitor_update_banner'),
-      padding: const EdgeInsets.only(bottom: 6),
       child: CardX(
         radius: BorderRadius.circular(14),
         child: Padding(
