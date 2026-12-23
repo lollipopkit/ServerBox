@@ -32,6 +32,7 @@ import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/model/virt/virt.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/bmc/selection.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/selection.dart';
 import 'package:server_box/data/provider/server/single.dart';
@@ -1115,17 +1116,12 @@ void main() {
         await _pumpFor(tester, const Duration(milliseconds: 1100));
       }
 
-      Future<void> pushAndSnap(
+      Future<void> pushPageAndSnap(
         String name,
-        Spi? spi,
-        Future<void> Function(BuildContext ctx, Spi spi) open, {
+        Future<void> Function(BuildContext ctx) open, {
         Duration extraWait = const Duration(seconds: 2),
       }) async {
         if (!wanted.contains(name)) return;
-        if (spi == null) {
-          recordFailure(name, 'no server');
-          return;
-        }
         await _popIfPossible(tester);
         final ctx = AppNavigator.context;
         if (ctx == null || !ctx.mounted) {
@@ -1133,7 +1129,7 @@ void main() {
           return;
         }
         try {
-          unawaited(open(ctx, spi));
+          unawaited(open(ctx));
           await _pumpFor(tester, const Duration(milliseconds: 800));
           final ready = await _waitForSpinnersGone(tester);
           if (!ready) {
@@ -1151,18 +1147,61 @@ void main() {
         }
       }
 
+      Future<void> pushAndSnap(
+        String name,
+        Spi? spi,
+        Future<void> Function(BuildContext ctx, Spi spi) open, {
+        Duration extraWait = const Duration(seconds: 2),
+      }) async {
+        if (!wanted.contains(name)) return;
+        if (spi == null) {
+          recordFailure(name, 'no server');
+          return;
+        }
+        await pushPageAndSnap(
+          name,
+          (ctx) => open(ctx, spi),
+          extraWait: extraWait,
+        );
+      }
+
       // A plugin's page on a server. Its data comes after its layout, a probe
       // over the server at a time, hence the longer wait.
-      Future<void> pushPluginAndSnap(String name, Spi? spi, String pluginId) =>
-          pushAndSnap(
-            name,
-            spi,
-            (ctx, spi) => PluginRunPage.route.go(
-              ctx,
-              args: PluginRunArgs(pluginId, initialServerId: spi.id),
-            ),
-            extraWait: const Duration(seconds: 6),
-          );
+      Future<void> pushPluginAndSnap(
+        String name,
+        Spi? spi,
+        String pluginId,
+      ) async {
+        if (!wanted.contains(name)) return;
+        // Missing when the checkout has no `assets/plugins/*.fsba`: its page
+        // would be an empty one.
+        final held = container.listen(pluginsProvider, (_, _) {});
+        final installed = await _pumpUntil(
+          tester,
+          () =>
+              container
+                  .read(pluginsProvider)
+                  .value
+                  ?.plugins
+                  .any((p) => p.id == pluginId && p.enabled) ??
+              false,
+          timeout: const Duration(seconds: 15),
+        );
+        held.close();
+        if (!installed) {
+          recordFailure(name, '$pluginId is not installed');
+          return;
+        }
+        await pushAndSnap(
+          name,
+          spi,
+          (ctx, spi) => PluginRunPage.route.go(
+            ctx,
+            args: PluginRunArgs(pluginId, initialServerId: spi.id),
+          ),
+          extraWait: const Duration(seconds: 6),
+        );
+      }
 
       // 1. home (server list with primary card expanded)
       if (wanted.contains('home')) {
@@ -1547,10 +1586,9 @@ void main() {
       await pushPluginAndSnap('firewall', secondary, 'serverbox.firewall');
       await pushPluginAndSnap('shares', primary, 'serverbox.shares');
       await pushPluginAndSnap('scheduled-tasks', primary, 'serverbox.cron');
-      await pushAndSnap(
+      await pushPageAndSnap(
         'plugins',
-        primary,
-        (ctx, _) => Navigator.of(ctx).push(
+        (ctx) => Navigator.of(ctx).push(
           AppPageRoute<void>(builder: (_) => const PluginsPage()),
         ),
       );
