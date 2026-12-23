@@ -603,7 +603,11 @@ final class _Link {
   late RouteMonitorHolder _holder = _createHolder(spi);
 
   static RouteMonitorHolder _createHolder(Spi spi) => RouteMonitorHolder(
-    (cancel) => RouteDialService.acquireMonitor(spi, cancel: cancel),
+    (cancel) => RouteDialService.acquireMonitor(
+      spi,
+      cancel: cancel,
+      allowProxyCommandPrompt: false,
+    ),
   );
 
   final events = StreamController<MonitorAgentEvent>.broadcast();

@@ -422,6 +422,7 @@ class _PluginTimeSeriesChartWidgetState
         spi,
         preferNodeId: preferNodeId,
         cancel: cancel,
+        allowProxyCommandPrompt: false,
       );
       if (!mounted || bindingSeq != _bindingSeq || reqSeq != _reqSeq) return;
       final client = lease.client;

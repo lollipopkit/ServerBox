@@ -129,6 +129,7 @@ class MonitorOverviewNotifier extends _$MonitorOverviewNotifier {
         spi,
         preferNodeId: ref.mounted ? ref.read(serverProvider(serverId)).activeRouteNodeId : null,
         cancel: cancel,
+        allowProxyCommandPrompt: false,
       ),
     );
     // A disposed notifier answers nothing more: what was asked before it went

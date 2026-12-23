@@ -80,6 +80,12 @@ class ServersNotifier extends _$ServersNotifier {
 
   @override
   ServersState build() {
+    if (getIt.isRegistered<SettingStore>()) {
+      final approvals = Stores.setting.approvedProxyCommands.listenable();
+      void onApprovalsChanged() => _reconcileApprovalParking();
+      approvals.addListener(onApprovalsChanged);
+      ref.onDispose(() => approvals.removeListener(onApprovalsChanged));
+    }
     return _load();
   }
 
@@ -131,16 +137,33 @@ class ServersNotifier extends _$ServersNotifier {
 
     final newTags = _calculateTags(newServers);
 
-    return stateOrNull?.copyWith(
-          servers: newServers,
-          serverOrder: newServerOrder,
-          tags: newTags,
-        ) ??
-        ServersState(
-          servers: newServers,
-          serverOrder: newServerOrder,
-          tags: newTags,
-        );
+    final prev = stateOrNull;
+    if (prev != null) {
+      var nextManual = prev.manualDisconnectedIds;
+      if (_approvalParkedIds.isNotEmpty) {
+        final copy = Set<String>.from(nextManual);
+        var changed = false;
+        for (final id in _approvalParkedIds.toList()) {
+          final spi = newServers[id];
+          if (spi == null || !_reachesUnapprovedCommandNode(spi)) {
+            _approvalParkedIds.remove(id);
+            if (copy.remove(id)) changed = true;
+          }
+        }
+        if (changed) nextManual = copy;
+      }
+      return prev.copyWith(
+        servers: newServers,
+        serverOrder: newServerOrder,
+        tags: newTags,
+        manualDisconnectedIds: nextManual,
+      );
+    }
+    return ServersState(
+      servers: newServers,
+      serverOrder: newServerOrder,
+      tags: newTags,
+    );
   }
 
   Set<String> _calculateTags(Map<String, Spi> servers) {
@@ -183,12 +206,52 @@ class ServersNotifier extends _$ServersNotifier {
 
   final _manualDisconnectGenerations = <String, int>{};
 
+  /// Server IDs parked in `state.manualDisconnectedIds` solely because an
+  /// add/update/topology change left them reaching an unapproved `CommandNode`
+  /// (as opposed to an explicit user disconnect via [markManualDisconnected]).
+  final _approvalParkedIds = <String>{};
+
   int manualDisconnectGeneration(String id) =>
       _manualDisconnectGenerations[id] ?? 0;
+
+  void _parkForApproval(String id, Set<String> manualDisconnected) {
+    if (manualDisconnected.add(id)) {
+      _approvalParkedIds.add(id);
+    }
+  }
+
+  void _unparkIfApprovalDerived(String id, Set<String> manualDisconnected) {
+    if (_approvalParkedIds.remove(id)) {
+      manualDisconnected.remove(id);
+    }
+  }
+
+  void _reconcileApprovalParking() {
+    if (!ref.mounted || _approvalParkedIds.isEmpty) return;
+    final current = stateOrNull;
+    if (current == null) return;
+    final nextManual = Set<String>.from(current.manualDisconnectedIds);
+    var changed = false;
+    for (final id in _approvalParkedIds.toList()) {
+      final spi = current.servers[id];
+      if (spi == null) {
+        _approvalParkedIds.remove(id);
+        continue;
+      }
+      if (!_reachesUnapprovedCommandNode(spi)) {
+        _approvalParkedIds.remove(id);
+        if (nextManual.remove(id)) changed = true;
+      }
+    }
+    if (changed) {
+      state = current.copyWith(manualDisconnectedIds: nextManual);
+    }
+  }
 
   void markManualDisconnected(String id) {
     _manualDisconnectGenerations[id] =
         (_manualDisconnectGenerations[id] ?? 0) + 1;
+    _approvalParkedIds.remove(id);
     if (state.manualDisconnectedIds.contains(id)) return;
     state = state.copyWith(
       manualDisconnectedIds: {...state.manualDisconnectedIds, id},
@@ -196,6 +259,7 @@ class ServersNotifier extends _$ServersNotifier {
   }
 
   void clearManualDisconnected(String id) {
+    _approvalParkedIds.remove(id);
     if (!state.manualDisconnectedIds.contains(id)) return;
     final next = Set<String>.from(state.manualDisconnectedIds)..remove(id);
     state = state.copyWith(manualDisconnectedIds: next);
@@ -628,13 +692,20 @@ class ServersNotifier extends _$ServersNotifier {
     List<String> newOrder, {
     bool autoRefresh = true,
   }) {
-    final skipRefresh = !autoRefresh || _reachesUnapprovedCommandNode(spi);
+    final unapproved = _reachesUnapprovedCommandNode(spi);
+    final skipRefresh = !autoRefresh || unapproved;
     final newServers = Map<String, Spi>.from(state.servers)..[spi.id] = spi;
     final newTags = _calculateTags(newServers);
     final newManualDisconnected = Set<String>.from(state.manualDisconnectedIds);
     if (skipRefresh) {
-      newManualDisconnected.add(spi.id);
+      if (unapproved) {
+        _parkForApproval(spi.id, newManualDisconnected);
+      } else {
+        _approvalParkedIds.remove(spi.id);
+        newManualDisconnected.add(spi.id);
+      }
     } else {
+      _approvalParkedIds.remove(spi.id);
       newManualDisconnected.remove(spi.id);
     }
     state = state.copyWith(
@@ -780,6 +851,9 @@ class ServersNotifier extends _$ServersNotifier {
       if (newManualDisconnected.remove(old.id)) {
         newManualDisconnected.add(newSpi.id);
       }
+      if (_approvalParkedIds.remove(old.id)) {
+        _approvalParkedIds.add(newSpi.id);
+      }
       ref.read(workspacesProvider.notifier).renameServer(old.id, newSpi.id);
       if (!Stores.selfAddr.rename(old.id, newSpi.id)) {
         Loggers.app.warning(
@@ -804,13 +878,19 @@ class ServersNotifier extends _$ServersNotifier {
         old.id != newSpi.id ||
         old.dialMode != newSpi.dialMode ||
         !listEquals(old.routes, newSpi.routes);
-    if (shouldCheckUnapproved && _reachesUnapprovedCommandNode(newSpi)) {
-      newManualDisconnected.add(newSpi.id);
+    final newReachesUnapproved = _reachesUnapprovedCommandNode(newSpi);
+    if (shouldCheckUnapproved && newReachesUnapproved) {
+      _parkForApproval(newSpi.id, newManualDisconnected);
+    } else if (!newReachesUnapproved) {
+      _unparkIfApprovalDerived(newSpi.id, newManualDisconnected);
     }
     for (final sid in indirectIds) {
       final dep = newServers[sid];
-      if (dep != null && _reachesUnapprovedCommandNode(dep)) {
-        newManualDisconnected.add(sid);
+      if (dep == null) continue;
+      if (_reachesUnapprovedCommandNode(dep)) {
+        _parkForApproval(sid, newManualDisconnected);
+      } else {
+        _unparkIfApprovalDerived(sid, newManualDisconnected);
       }
     }
 
@@ -1134,6 +1214,7 @@ class ServersNotifier extends _$ServersNotifier {
     }
 
     final newTags = _calculateTags(newServers);
+    _approvalParkedIds.remove(id);
     final newManualDisconnected = Set<String>.from(state.manualDisconnectedIds)
       ..remove(id);
 
@@ -1142,8 +1223,11 @@ class ServersNotifier extends _$ServersNotifier {
     // a mark for a server that no longer exists.
     for (final sid in affectedIds) {
       final dep = newServers[sid];
-      if (dep != null && _reachesUnapprovedCommandNode(dep)) {
-        newManualDisconnected.add(sid);
+      if (dep == null) continue;
+      if (_reachesUnapprovedCommandNode(dep)) {
+        _parkForApproval(sid, newManualDisconnected);
+      } else {
+        _unparkIfApprovalDerived(sid, newManualDisconnected);
       }
     }
     Stores.serverDist.remove(id);

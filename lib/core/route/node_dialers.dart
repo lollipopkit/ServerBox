@@ -262,6 +262,26 @@ final class RouteDialContext {
     return false;
   }
 
+  /// Whether this dial may not prompt for an unapproved [CommandNode] on
+  /// [hop]'s `via` chain.
+  bool declinesProxyCommandPromptFor(Node hop) {
+    if (unattended != null || allowsInteractiveProxyCommandPrompt) return false;
+    final visited = <String>{};
+    Node? cur = hop;
+    while (cur != null && visited.add(cur.id)) {
+      if (cur is CommandNode &&
+          !ProxyCommandTrust.isApproved(
+            cur.id,
+            cur.command,
+            snapshot: approvedProxyCommands,
+          )) {
+        return true;
+      }
+      cur = cur.via == null ? null : nodesById[cur.via!];
+    }
+    return false;
+  }
+
   final PromptQueue promptQueue;
   final HopPool<SSHClient> sshHopPool;
   final HopPool<MonitorHttpClient> monitorHopPool;
@@ -954,7 +974,10 @@ final class CommandNodeDialer implements NodeDialer {
     )) {
       if (!context.allowsInteractiveProxyCommandPrompt) {
         context.unattended?.decline();
-        throw SshInteractionRequired();
+        throw ProxyCommandApprovalRequiredException(
+          node.id,
+          ProxyCommandTrust.digestOf(node.command),
+        );
       }
       final resolved = expandCommand(node, next: next, context: context);
       final endpoint = next.host.contains(':')
@@ -991,7 +1014,7 @@ final class CommandNodeDialer implements NodeDialer {
           }
         }
         return ok;
-      });
+      }, cancel: cancel);
       cancel.throwIfCancelled();
       if (!accepted) {
         throw const ProxyCommandRejectedException();
@@ -1218,6 +1241,7 @@ final class SshHopDialer implements NodeDialer {
           identityFiles[route.SshCredential.identityFileRef(path, sshNode.id)],
       unattended: context.unattended != null,
       noBrowser: context.declinesBrowserSignInFor(node),
+      noProxyCommandPrompt: context.declinesProxyCommandPromptFor(node),
     );
 
     bool clientAlive(SSHClient c) => !c.isClosed;
@@ -1381,6 +1405,7 @@ final class MonitorHopDialer implements NodeDialer {
           identityFiles[route.SshCredential.identityFileRef(path, sshNode.id)],
       unattended: context.unattended != null,
       noBrowser: context.declinesBrowserSignInFor(node),
+      noProxyCommandPrompt: context.declinesProxyCommandPromptFor(node),
     );
 
     final HopLease<MonitorHttpClient> lease;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
@@ -5,14 +6,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/failures.dart';
+import 'package:server_box/core/route/hop_pool.dart';
 import 'package:server_box/core/route/node_dialers.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/ssh/config.dart';
 import 'package:server_box/core/ssh/dial_hooks.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
+import 'package:server_box/data/file/prompt_queue.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
+import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
@@ -20,6 +25,7 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/ssh_credential.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/lifecycle.dart';
+import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/backup/import_actions.dart';
@@ -27,6 +33,37 @@ import 'package:server_box/view/page/backup/service.dart';
 
 import '../../helpers/route_fixture.dart';
 import '../../helpers/test_db.dart';
+
+final class _BlockingCommandDialer implements NodeDialer {
+  _BlockingCommandDialer({this.onOpen});
+
+  final Future<RouteTransport> Function(
+    CommandNode node,
+    RouteDialContext context,
+    DialCancel cancel,
+  )?
+  onOpen;
+
+  @override
+  Future<RouteTransport> open(
+    Node node, {
+    required DialTarget next,
+    required RouteDialContext context,
+    RouteTransport? via,
+    required DialCancel cancel,
+  }) {
+    if (onOpen != null) {
+      return onOpen!(node as CommandNode, context, cancel);
+    }
+    return const CommandNodeDialer().open(
+      node,
+      next: next,
+      context: context,
+      via: via,
+      cancel: cancel,
+    );
+  }
+}
 
 final class _RecordingDialHooks implements SshDialHooks {
   final opened = <String>[];
@@ -167,7 +204,15 @@ void main() {
           context: ctx,
           cancel: DialCancel(),
         ),
-        throwsA(isA<SshInteractionRequired>()),
+        throwsA(
+          isA<ProxyCommandApprovalRequiredException>()
+              .having((e) => e.nodeId, 'nodeId', cmdNode.id)
+              .having(
+                (e) => e.commandDigest,
+                'commandDigest',
+                ProxyCommandTrust.digestOf(cmdNode.command),
+              ),
+        ),
       );
       expect(prompted, isFalse);
     });
@@ -510,6 +555,505 @@ Host serverbox-proxycommand-poc
         extracted.map((e) => e.command),
         containsAll(['nc %h %p', 'sh -c evil-legacy']),
       );
+    });
+  });
+
+  group('HopPool prompt-policy isolation & approval-parking lifecycle', () {
+    test('HopPoolKey & declinesProxyCommandPromptFor split non-prompting flights from prompting ones', () async {
+      final cmdHop = const CommandNode(
+        id: 'hop-cmd-1',
+        name: 'Shared Cmd',
+        command: 'nc %h %p',
+      );
+      final sshHop = const SshNode(
+        id: 'hop-ssh-1',
+        name: 'Bastion',
+        host: '10.0.0.1',
+        credentialId: 'cred-1',
+        via: 'hop-cmd-1',
+      );
+      final cred = const route.SshCredential(
+        id: 'cred-1',
+        name: 'Bastion Cred',
+        user: 'demo',
+      );
+      final nodes = <String, Node>{cmdHop.id: cmdHop, sshHop.id: sshHop};
+      final creds = <String, route.Credential>{cred.id: cred};
+
+      final bgCtx = RouteDialContext(
+        spi: const Spi(id: 's1', name: 's1'),
+        nodesById: nodes,
+        credentialsById: creds,
+        allowProxyCommandPrompt: false,
+      );
+      final fgCtx = RouteDialContext(
+        spi: const Spi(id: 's1', name: 's1'),
+        nodesById: nodes,
+        credentialsById: creds,
+        allowProxyCommandPrompt: true,
+      );
+
+      expect(bgCtx.declinesProxyCommandPromptFor(sshHop), isTrue);
+      expect(fgCtx.declinesProxyCommandPromptFor(sshHop), isFalse);
+
+      final bgKey = HopPoolKey.forNode(
+        sshHop,
+        nodesById: nodes,
+        credentialsById: creds,
+        tailscaleAccountsById: const {},
+        noProxyCommandPrompt: bgCtx.declinesProxyCommandPromptFor(sshHop),
+      );
+      final fgKey = HopPoolKey.forNode(
+        sshHop,
+        nodesById: nodes,
+        credentialsById: creds,
+        tailscaleAccountsById: const {},
+        noProxyCommandPrompt: fgCtx.declinesProxyCommandPromptFor(sshHop),
+      );
+      expect(bgKey.configDigest, fgKey.configDigest);
+      expect(bgKey, isNot(fgKey));
+      expect(bgKey.partition, 'no-proxy-cmd');
+      expect(fgKey.partition, isEmpty);
+
+      // Once approved, background and interactive collapse back to the same key.
+      await ProxyCommandTrust.approve(cmdHop.id, cmdHop.command);
+      expect(bgCtx.declinesProxyCommandPromptFor(sshHop), isFalse);
+      final bgKeyApproved = HopPoolKey.forNode(
+        sshHop,
+        nodesById: nodes,
+        credentialsById: creds,
+        tailscaleAccountsById: const {},
+        noProxyCommandPrompt: bgCtx.declinesProxyCommandPromptFor(sshHop),
+      );
+      expect(bgKeyApproved, fgKey);
+    });
+
+    test('interactive acquireMonitor does not join pending background non-prompting flight', () async {
+      await RouteDialService.resetPoolsForTesting();
+      addTearDown(RouteDialService.resetPoolsForTesting);
+
+      final cmdHop = const CommandNode(
+        id: 'mon-cmd-hop',
+        ownerServerId: 'srv-mon-flight',
+        command: 'nc %h %p',
+      );
+      final sshHopCred = const route.SshCredential(
+        id: 'mon-ssh-cred',
+        ownerServerId: 'srv-mon-flight',
+        user: 'demo',
+      );
+      final sshHop = const SshNode(
+        id: 'mon-ssh-hop',
+        ownerServerId: 'srv-mon-flight',
+        host: '127.0.0.1',
+        credentialId: 'mon-ssh-cred',
+        via: 'mon-cmd-hop',
+      );
+      final monCred = const route.MonitorCredential(
+        id: 'mon-cred',
+        ownerServerId: 'srv-mon-flight',
+        pwd: 'secret',
+      );
+      final monNode = MonitorNode(
+        id: 'mon-node',
+        ownerServerId: 'srv-mon-flight',
+        url: Uri.parse('https://127.0.0.1:3770'),
+        credentialId: monCred.id,
+        via: sshHop.id,
+      );
+      final spi = Spi(
+        id: 'srv-mon-flight',
+        name: 'mon-flight',
+        routes: [ServerRoute(nodeId: monNode.id)],
+      );
+      Stores.server.saveWithOwned(
+        spi,
+        credentials: [sshHopCred, monCred],
+        nodes: [cmdHop, sshHop, monNode],
+      );
+
+      final bgStarted = Completer<void>();
+      final releaseBg = Completer<void>();
+      final seenPolicies = <bool>[];
+      final dialers = NodeDialerRegistry(
+        command: _BlockingCommandDialer(
+          onOpen: (node, ctx, cancel) async {
+            seenPolicies.add(ctx.allowsInteractiveProxyCommandPrompt);
+            if (!ctx.allowsInteractiveProxyCommandPrompt) {
+              if (!bgStarted.isCompleted) bgStarted.complete();
+              await releaseBg.future;
+              throw ProxyCommandApprovalRequiredException(
+                node.id,
+                ProxyCommandTrust.digestOf(node.command),
+              );
+            }
+            throw const ProxyCommandRejectedException();
+          },
+        ),
+      );
+
+      final bgFuture = RouteDialService.acquireMonitor(
+        spi,
+        allowProxyCommandPrompt: false,
+        dialers: dialers,
+      );
+      await bgStarted.future;
+
+      // Interactive acquire starts concurrently while background dial is pending:
+      // must NOT join the background flight and must run with prompting enabled.
+      await expectLater(
+        RouteDialService.acquireMonitor(
+          spi,
+          allowProxyCommandPrompt: true,
+          dialers: dialers,
+        ),
+        throwsA(isA<ProxyCommandRejectedException>()),
+      );
+      expect(seenPolicies, [false, true]);
+
+      releaseBg.complete();
+      await expectLater(
+        bgFuture,
+        throwsA(isA<ProxyCommandApprovalRequiredException>()),
+      );
+    });
+
+    test('approval-derived parking clears on route removal or approval while preserving manual disconnects', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final refreshedIds = <String>[];
+      final unregister = container.read(serverLifecycleProvider).onRefresh(({
+        Spi? spi,
+        bool onlyFailed = false,
+      }) async {
+        if (spi != null) refreshedIds.add(spi.id);
+      });
+      addTearDown(unregister);
+
+      final notifier = container.read(serversProvider.notifier);
+
+      // Seed an existing direct server.
+      final credA = const route.SshCredential(
+        id: 'c-a',
+        ownerServerId: 'srv-a',
+        user: 'demo',
+      );
+      final sshDirectA = SshNode(
+        id: 'n-ssh-a',
+        ownerServerId: 'srv-a',
+        host: '127.0.0.1',
+        credentialId: credA.id,
+      );
+      final spiA = Spi(
+        id: 'srv-a',
+        name: 'srv-a',
+        routes: [ServerRoute(nodeId: sshDirectA.id)],
+      );
+      await notifier.save(
+        null,
+        spiA,
+        ownedCredentials: [credA],
+        ownedNodes: [sshDirectA],
+      );
+      expect(refreshedIds, ['srv-a']);
+      refreshedIds.clear();
+
+      // 1. Update srv-a to route through an unapproved CommandNode -> parks srv-a.
+      final cmdA = const CommandNode(
+        id: 'n-cmd-a',
+        ownerServerId: 'srv-a',
+        command: 'nc %h %p',
+      );
+      final sshViaCmdA = sshDirectA.copyWith(via: () => cmdA.id);
+      await notifier.save(
+        spiA,
+        spiA,
+        expectedOwnedCredentials: {credA.id: credA},
+        expectedOwnedNodes: {sshDirectA.id: sshDirectA},
+        ownedCredentials: [credA],
+        ownedNodes: [cmdA, sshViaCmdA],
+      );
+      expect(refreshedIds, isEmpty);
+      expect(
+        container.read(serversProvider).manualDisconnectedIds,
+        contains('srv-a'),
+      );
+
+      // 2. Remove the CommandNode and save -> approval parking clears and refresh resumes!
+      await notifier.save(
+        spiA,
+        spiA,
+        expectedOwnedCredentials: {credA.id: credA},
+        expectedOwnedNodes: {cmdA.id: cmdA, sshViaCmdA.id: sshViaCmdA},
+        ownedCredentials: [credA],
+        ownedNodes: [sshDirectA],
+      );
+      expect(
+        container.read(serversProvider).manualDisconnectedIds,
+        isNot(contains('srv-a')),
+      );
+      expect(refreshedIds, ['srv-a']);
+      refreshedIds.clear();
+
+      // 3. Re-add unapproved CommandNode, then approve it -> approval parking clears automatically!
+      await notifier.save(
+        spiA,
+        spiA,
+        expectedOwnedCredentials: {credA.id: credA},
+        expectedOwnedNodes: {sshDirectA.id: sshDirectA},
+        ownedCredentials: [credA],
+        ownedNodes: [cmdA, sshViaCmdA],
+      );
+      expect(
+        container.read(serversProvider).manualDisconnectedIds,
+        contains('srv-a'),
+      );
+      await ProxyCommandTrust.approve(cmdA.id, cmdA.command);
+      expect(
+        container.read(serversProvider).manualDisconnectedIds,
+        isNot(contains('srv-a')),
+      );
+
+      // 4. User-requested disconnect must stay parked across adding & removing an unapproved command.
+      notifier.markManualDisconnected('srv-a');
+      expect(
+        container.read(serversProvider).manualDisconnectedIds,
+        contains('srv-a'),
+      );
+      final cmdA2 = const CommandNode(
+        id: 'n-cmd-a2',
+        ownerServerId: 'srv-a',
+        command: 'nc -w 5 %h %p',
+      );
+      final sshViaCmdA2 = sshDirectA.copyWith(via: () => cmdA2.id);
+      await notifier.save(
+        spiA,
+        spiA,
+        expectedOwnedCredentials: {credA.id: credA},
+        expectedOwnedNodes: {cmdA.id: cmdA, sshViaCmdA.id: sshViaCmdA},
+        ownedCredentials: [credA],
+        ownedNodes: [cmdA2, sshViaCmdA2],
+      );
+      await notifier.save(
+        spiA,
+        spiA,
+        expectedOwnedCredentials: {credA.id: credA},
+        expectedOwnedNodes: {cmdA2.id: cmdA2, sshViaCmdA2.id: sshViaCmdA2},
+        ownedCredentials: [credA],
+        ownedNodes: [sshDirectA],
+      );
+      expect(
+        container.read(serversProvider).manualDisconnectedIds,
+        contains('srv-a'),
+      );
+      expect(refreshedIds, isEmpty);
+    });
+
+    test('closeConnection cancels superseded interactive SSH dial before ProxyCommand runs', () async {
+      final spi = seedSshServer(
+        id: 'srv-cancel-ssh',
+        name: 'cancel-ssh',
+        proxyCommand: 'nc %h %p',
+        approveProxyCommand: false,
+      );
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final promptEntered = Completer<void>();
+      final promptCancelled = Completer<void>();
+      final hooks = _RecordingDialHooks();
+      final prevHooks = SshDialHooks.current;
+      final prevSheet = ProxyCommandSheet.show;
+      SshDialHooks.current = hooks;
+      ProxyCommandSheet.show = (info, _) {
+        final completer = Completer<bool>();
+        if (!promptEntered.isCompleted) promptEntered.complete();
+        info.cancel?.listen(() {
+          if (!promptCancelled.isCompleted) promptCancelled.complete();
+          if (!completer.isCompleted) completer.complete(false);
+        });
+        return completer.future;
+      };
+      addTearDown(() {
+        SshDialHooks.current = prevHooks;
+        ProxyCommandSheet.show = prevSheet;
+      });
+
+      final serverNotifier = container.read(serverProvider(spi.id).notifier);
+      final dialFuture = serverNotifier.ensureShellClient();
+      final dialExpectation = expectLater(
+        dialFuture,
+        throwsA(isA<ServerChangedConcurrently>()),
+      );
+      await promptEntered.future;
+
+      // Disconnect while prompt is open: must cancel the in-flight dial.
+      serverNotifier.closeConnection();
+      await promptCancelled.future;
+      await dialExpectation;
+
+      expect(hooks.opened, isEmpty);
+      expect(ProxyCommandTrust.isApproved('srv-cancel-ssh:cmd', 'nc %h %p'), isFalse);
+    });
+
+    test('closeConnection cancels superseded interactive Monitor acquisition before ProxyCommand runs', () async {
+      await RouteDialService.resetPoolsForTesting();
+      addTearDown(RouteDialService.resetPoolsForTesting);
+
+      final cmdHop = const CommandNode(
+        id: 'mon-cancel-cmd',
+        ownerServerId: 'srv-cancel-mon',
+        command: 'nc %h %p',
+      );
+      final sshHopCred = const route.SshCredential(
+        id: 'mon-cancel-ssh-cred',
+        ownerServerId: 'srv-cancel-mon',
+        user: 'demo',
+      );
+      final sshHop = const SshNode(
+        id: 'mon-cancel-ssh',
+        ownerServerId: 'srv-cancel-mon',
+        host: '127.0.0.1',
+        credentialId: 'mon-cancel-ssh-cred',
+        via: 'mon-cancel-cmd',
+      );
+      final monCred = const route.MonitorCredential(
+        id: 'mon-cancel-cred',
+        ownerServerId: 'srv-cancel-mon',
+        pwd: 'secret',
+      );
+      final monNode = MonitorNode(
+        id: 'mon-cancel-node',
+        ownerServerId: 'srv-cancel-mon',
+        url: Uri.parse('https://127.0.0.1:3770'),
+        credentialId: monCred.id,
+        via: sshHop.id,
+      );
+      final spi = Spi(
+        id: 'srv-cancel-mon',
+        name: 'cancel-mon',
+        routes: [ServerRoute(nodeId: monNode.id)],
+      );
+      Stores.server.saveWithOwned(
+        spi,
+        credentials: [sshHopCred, monCred],
+        nodes: [cmdHop, sshHop, monNode],
+      );
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final promptEntered = Completer<void>();
+      final promptCancelled = Completer<void>();
+      final hooks = _RecordingDialHooks();
+      final prevHooks = SshDialHooks.current;
+      final prevSheet = ProxyCommandSheet.show;
+      SshDialHooks.current = hooks;
+      ProxyCommandSheet.show = (info, _) {
+        final completer = Completer<bool>();
+        if (!promptEntered.isCompleted) promptEntered.complete();
+        info.cancel?.listen(() {
+          if (!promptCancelled.isCompleted) promptCancelled.complete();
+          if (!completer.isCompleted) completer.complete(false);
+        });
+        return completer.future;
+      };
+      addTearDown(() {
+        SshDialHooks.current = prevHooks;
+        ProxyCommandSheet.show = prevSheet;
+      });
+
+      final serverNotifier = container.read(serverProvider(spi.id).notifier);
+      final execFuture = serverNotifier.ensureExec();
+      final execExpectation = expectLater(
+        execFuture,
+        throwsA(isA<ServerChangedConcurrently>()),
+      );
+      await promptEntered.future;
+
+      serverNotifier.closeConnection();
+      await promptCancelled.future;
+      await execExpectation;
+
+      expect(hooks.opened, isEmpty);
+      expect(ProxyCommandTrust.isApproved(cmdHop.id, cmdHop.command), isFalse);
+    });
+
+    test('CommandNodeDialer cancels immediately while waiting behind another PromptQueue item', () async {
+      final queue = PromptQueue();
+      final headEntered = Completer<void>();
+      final releaseHead = Completer<void>();
+      final headFuture = queue.add(() async {
+        headEntered.complete();
+        await releaseHead.future;
+      });
+      await headEntered.future;
+
+      var secondPromptShown = false;
+      final cmdNode = const CommandNode(
+        id: 'cmd-queued-cancel',
+        ownerServerId: 'srv-q',
+        command: 'nc %h %p',
+      );
+      final ctx = RouteDialContext(
+        spi: const Spi(id: 'srv-q', name: 'queued-srv'),
+        nodesById: {cmdNode.id: cmdNode},
+        credentialsById: const {},
+        promptQueue: queue,
+        onProxyCommandPrompt: (_) async {
+          secondPromptShown = true;
+          return true;
+        },
+      );
+      final cancel = DialCancel();
+      final openFuture = const CommandNodeDialer().open(
+        cmdNode,
+        next: const DialTarget(host: '127.0.0.1', port: 22, user: 'demo'),
+        context: ctx,
+        cancel: cancel,
+      );
+      final openExpectation = expectLater(
+        openFuture,
+        throwsA(isA<DialCancelledException>()),
+      );
+
+      // Cancel while head prompt is still open; openFuture must complete immediately.
+      cancel.cancel();
+      await openExpectation;
+      expect(secondPromptShown, isFalse);
+
+      releaseHead.complete();
+      await headFuture;
+    });
+
+    test('ServerNotifier.updateSpi clears stale ProxyCommand interactiveAuth error when route changes', () async {
+      final spi = seedSshServer(
+        id: 'srv-stale-err',
+        name: 'stale-err',
+        proxyCommand: 'nc %h %p',
+        approveProxyCommand: false,
+      );
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final serverNotifier = container.read(serverProvider(spi.id).notifier);
+      // Background refresh hits unapproved CommandNode -> interactiveAuth error.
+      await serverNotifier.refresh(interactive: false);
+      final failedErr = container.read(serverProvider(spi.id)).status.err;
+      expect(failedErr, isA<SSHErr>());
+      expect((failedErr as SSHErr).type, SSHErrType.interactiveAuth);
+      expect(failedErr.cause, isA<ProxyCommandApprovalRequiredException>());
+
+      // Route changed to direct -> updateSpi(reconnect: true) must clear stale error.
+      final sshNode = Stores.node
+          .fetchOwnedBy(spi.id)
+          .whereType<SshNode>()
+          .single;
+      final directNode = sshNode.copyWith(via: () => null);
+      Stores.node.update(sshNode, directNode);
+      serverNotifier.updateSpi(spi);
+      expect(container.read(serverProvider(spi.id)).status.err, isNull);
     });
   });
 }

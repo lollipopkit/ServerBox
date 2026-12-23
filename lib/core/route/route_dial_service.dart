@@ -743,6 +743,19 @@ abstract final class RouteDialService {
     final effectiveHostKeys = graph?.knownHostFingerprints ?? liveHostKeys;
     final effectiveKeysForPool =
         preloadedKeyMap ?? capturedStoredKeyMap ?? liveStoredKeys;
+    final effectiveApproved =
+        graph?.approvedProxyCommands ?? ProxyCommandTrust.loadAll();
+    final effectiveAllowPrompt =
+        allowProxyCommandPrompt ?? (unattended == null);
+    final noProxyCommandPrompt =
+        unattended == null &&
+        !effectiveAllowPrompt &&
+        _monitorReachesUnapprovedCommandNode(
+          effectiveSpi,
+          planner,
+          allowedNodeIds: effectiveAllowed,
+          approvedSnapshot: effectiveApproved,
+        );
 
     final baseKey = _monitorPoolKey(
       effectiveSpi,
@@ -750,6 +763,8 @@ abstract final class RouteDialService {
       allowedNodeIds: effectiveAllowed,
       knownHostFingerprints: effectiveHostKeys,
       privateKeysByKeyId: effectiveKeysForPool,
+      unattended: unattended != null,
+      noProxyCommandPrompt: noProxyCommandPrompt,
     );
     final HopPoolKey key;
     if (graph != null || preloadedKeyMap != null) {
@@ -1000,8 +1015,17 @@ abstract final class RouteDialService {
     final currentTime = now ?? DateTime.now();
     final (:effectiveSpi, :planner, :serverNames, :hookServers) =
         _prepareFromSpi(spi);
-    final key = _monitorPoolKey(effectiveSpi, planner);
-    if (key != lease._lease.key) return false;
+    final baseKey = _monitorPoolKey(effectiveSpi, planner);
+    final leaseKey = lease._lease.key;
+    final promotablePartition =
+        leaseKey.partition.isEmpty ||
+        leaseKey.partition == 'unattended' ||
+        leaseKey.partition == 'no-proxy-cmd';
+    if (leaseKey.nodeId != baseKey.nodeId ||
+        leaseKey.configDigest != baseKey.configDigest ||
+        !promotablePartition) {
+      return false;
+    }
     String refusalKey(RouteCandidate c) => routeConfigDigest(
       routeChainPayload(
         c.destination,
@@ -1110,7 +1134,7 @@ abstract final class RouteDialService {
       cancel: cancel,
     );
     return pool.install(
-      key,
+      leaseKey,
       conn,
       dialEpoch: dialEpoch,
       isAlive: (c) => c.client.isAlive,
@@ -1143,12 +1167,46 @@ abstract final class RouteDialService {
     } catch (_) {}
   }
 
+  static bool _monitorReachesUnapprovedCommandNode(
+    Spi spi,
+    RoutePlanner planner, {
+    Set<String>? allowedNodeIds,
+    required Map<String, String> approvedSnapshot,
+  }) {
+    final visited = <String>{};
+    for (final r in spi.routes) {
+      if (!r.enabled) continue;
+      if (allowedNodeIds != null && !allowedNodeIds.contains(r.nodeId)) {
+        continue;
+      }
+      final dest = planner.nodesById[r.nodeId];
+      if (dest is! MonitorNode) continue;
+      String? curId = dest.via;
+      while (curId != null && visited.add(curId)) {
+        final hop = planner.nodesById[curId];
+        if (hop == null) break;
+        if (hop is CommandNode &&
+            !ProxyCommandTrust.isApproved(
+              hop.id,
+              hop.command,
+              snapshot: approvedSnapshot,
+            )) {
+          return true;
+        }
+        curId = hop.via;
+      }
+    }
+    return false;
+  }
+
   static HopPoolKey _monitorPoolKey(
     Spi spi,
     RoutePlanner planner, {
     Set<String>? allowedNodeIds,
     Map<String, String>? knownHostFingerprints,
     Map<String, String>? privateKeysByKeyId,
+    bool unattended = false,
+    bool noProxyCommandPrompt = false,
   }) {
     // Always hash the full enabled Monitor route configuration (plus SSH hop
     // host-key trust and stored key material) regardless of `allowedNodeIds`
@@ -1194,13 +1252,15 @@ abstract final class RouteDialService {
           },
       ],
     };
-    final String partition;
-    if (allowedNodeIds == null) {
-      partition = '';
-    } else {
-      final sorted = allowedNodeIds.toList()..sort();
-      partition = 'pin:${jsonEncode(sorted)}';
-    }
+    final parts = <String>[
+      if (allowedNodeIds != null)
+        'pin:${jsonEncode(allowedNodeIds.toList()..sort())}',
+      if (unattended)
+        'unattended'
+      else if (noProxyCommandPrompt)
+        'no-proxy-cmd',
+    ];
+    final partition = parts.join('|');
     return HopPoolKey(
       nodeId: spi.id,
       configDigest: routeConfigDigest(payload),

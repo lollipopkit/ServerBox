@@ -156,6 +156,7 @@ final class HopPoolKey {
     String? Function(SshNode node, String path)? identityFileOf,
     bool unattended = false,
     bool noBrowser = false,
+    bool noProxyCommandPrompt = false,
   }) => HopPoolKey(
     nodeId: hopNode.id,
     configDigest: routeConfigDigest(
@@ -172,12 +173,14 @@ final class HopPoolKey {
     ),
     // A dial that may not ask is never joined by one that may, nor the
     // other way round, without evicting the other partition's pooled session.
-    // [noBrowser] splits the same way for a chain whose sign-in is a browser.
+    // [noBrowser] and [noProxyCommandPrompt] split the same way for chains
+    // that need interactive browser sign-in or ProxyCommand approval.
     partition: unattended
         ? 'unattended'
-        : noBrowser
-        ? 'no-browser'
-        : '',
+        : [
+            if (noBrowser) 'no-browser',
+            if (noProxyCommandPrompt) 'no-proxy-cmd',
+          ].join('+'),
   );
 
   @override

@@ -6,6 +6,7 @@ import 'package:server_box/core/local/server.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/ssh/agent.dart';
 import 'package:server_box/core/ssh/control_master.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/core/tailscale/tailcat_addr.dart';
 import 'package:server_box/core/utils/app_auth.dart';
@@ -1669,13 +1670,23 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
       ownerServerId: widget.serverId,
       command: command,
     );
+    final commandChanged =
+        existing is! CommandNode || existing.command.trim() != command;
+    final wasApproved =
+        existing is CommandNode &&
+        ProxyCommandTrust.isApproved(existing.id, existing.command);
+    final wasAuthoredThisSession =
+        existing is CommandNode &&
+        _draft.authoredProxyCommands[existing.id]?.trim() ==
+            existing.command.trim();
+    final authored = {..._draft.authoredProxyCommands}..remove(nodeId);
+    if (commandChanged || wasApproved || wasAuthoredThisSession) {
+      authored[nodeId] = command;
+    }
     setState(() {
       _draft = _draft.copyWith(
         ownedNodes: {..._draft.ownedNodes, nodeId: cmdNode},
-        authoredProxyCommands: {
-          ..._draft.authoredProxyCommands,
-          nodeId: command,
-        },
+        authoredProxyCommands: authored,
       );
       _viaNodeId = nodeId;
     });

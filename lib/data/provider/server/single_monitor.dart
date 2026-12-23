@@ -8,9 +8,16 @@ mixin _MonitorStatus on _ScriptStatus {
   /// [ScriptDataSource] made per refresh, as what it reads through is this
   /// notifier's.
   MonitorHttpDataSource? _monitorSource;
-  Future<MonitorHttpDataSource>? _openingMonitorSource;
-  List<ServerRoute>? _openingMonitorRoutes;
-  String? _openingMonitorDigest;
+  final Map<
+    ({bool unattended, bool allowPrompt}),
+    ({
+      Future<MonitorHttpDataSource> future,
+      List<ServerRoute> routes,
+      String digest,
+    })
+  >
+  _openingMonitorSources = {};
+  final Set<DialCancel> _openingMonitorCancels = {};
 
   /// How often a connected monitor agent's `/capabilities` is re-queried.
   ///
@@ -40,67 +47,84 @@ mixin _MonitorStatus on _ScriptStatus {
       return existing;
     }
 
+    final isUnattended = unattended != null;
+    final allowPrompt = !isUnattended && interactive;
+    final policy = (unattended: isUnattended, allowPrompt: allowPrompt);
     final targetDigest = RouteDialService.monitorConfigDigest(spi);
-    final inFlight = _openingMonitorSource;
-    final inFlightRoutes = _openingMonitorRoutes;
+    final inFlight = _openingMonitorSources[policy];
     if (inFlight != null &&
-        _openingMonitorDigest == targetDigest &&
-        listEquals(inFlightRoutes, spi.routes)) {
-      return inFlight;
+        inFlight.digest == targetDigest &&
+        listEquals(inFlight.routes, spi.routes)) {
+      return inFlight.future;
     }
 
     final openGen = _operationGeneration;
+    final dialCancel = DialCancel();
+    _openingMonitorCancels.add(dialCancel);
     late final Future<MonitorHttpDataSource> opening;
     opening = () async {
       Future<RouteMonitorLease> acquire() => RouteDialService.acquireMonitor(
         spi,
         preferNodeId: state.activeRouteNodeId,
+        cancel: dialCancel,
         timeout: _timeout,
         unattended: unattended,
-        allowProxyCommandPrompt: unattended == null && interactive,
+        allowProxyCommandPrompt: allowPrompt,
       );
-      var lease = await acquire();
-      // Superseded while this waited (a network change): never installed,
-      // and avoid dialing again if the notifier was disposed or edited.
-      if (!lease.isAlive) {
-        lease.release();
+      try {
+        var lease = await acquire();
+        // Superseded while this waited (a network change): never installed,
+        // and avoid dialing again if the notifier was disposed or edited.
+        if (!lease.isAlive) {
+          lease.release();
+          if (dialCancel.isCancelled ||
+              !ref.mounted ||
+              openGen != _operationGeneration) {
+            throw const ServerChangedConcurrently();
+          }
+          lease = await acquire();
+        }
+        if (dialCancel.isCancelled ||
+            !ref.mounted ||
+            openGen != _operationGeneration ||
+            !lease.isAlive) {
+          lease.release();
+          throw const ServerChangedConcurrently();
+        }
+        final current = _monitorSource;
+        if (current != null && current.matches(spi)) {
+          lease.release();
+          return current;
+        }
+        final src = MonitorHttpDataSource.fromRouteLease(
+          lease,
+          spi: spi,
+          clock: _clock,
+        );
+        _monitorSource = src;
+        _lastCapabilitiesAt = null;
+        _monitorRecheckAt = null;
+        current?.close();
+        return src;
+      } on DialCancelledException {
         if (!ref.mounted || openGen != _operationGeneration) {
           throw const ServerChangedConcurrently();
         }
-        lease = await acquire();
+        rethrow;
+      } finally {
+        _openingMonitorCancels.remove(dialCancel);
       }
-      if (!ref.mounted ||
-          openGen != _operationGeneration ||
-          !lease.isAlive) {
-        lease.release();
-        throw const ServerChangedConcurrently();
-      }
-      final current = _monitorSource;
-      if (current != null && current.matches(spi)) {
-        lease.release();
-        return current;
-      }
-      final src = MonitorHttpDataSource.fromRouteLease(
-        lease,
-        spi: spi,
-        clock: _clock,
-      );
-      _monitorSource = src;
-      _lastCapabilitiesAt = null;
-      _monitorRecheckAt = null;
-      current?.close();
-      return src;
     }();
-    _openingMonitorSource = opening;
-    _openingMonitorRoutes = spi.routes;
-    _openingMonitorDigest = targetDigest;
+    _openingMonitorSources[policy] = (
+      future: opening,
+      routes: spi.routes,
+      digest: targetDigest,
+    );
     try {
       return await opening;
     } finally {
-      if (identical(_openingMonitorSource, opening)) {
-        _openingMonitorSource = null;
-        _openingMonitorRoutes = null;
-        _openingMonitorDigest = null;
+      if (identical(_openingMonitorSources[policy]?.future, opening)) {
+        _openingMonitorSources.remove(policy);
       }
     }
   }

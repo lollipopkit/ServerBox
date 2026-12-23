@@ -2165,6 +2165,7 @@ final class PluginService {
         spi,
         preferNodeId: preferNodeId,
         cancel: dialCancel,
+        allowProxyCommandPrompt: false,
       );
       if (cancel?.isCancelled ?? false) {
         return const ffi.PluginHostReply.cancelled();

@@ -83,6 +83,7 @@ class WebAppsNotifier extends _$WebAppsNotifier {
         spi,
         preferNodeId: ref.mounted ? ref.read(serverProvider(serverId)).activeRouteNodeId : null,
         cancel: cancel,
+        allowProxyCommandPrompt: false,
       ),
     );
     final poll = _poll = AgentPoll(

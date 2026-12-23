@@ -4,11 +4,24 @@ import 'dart:convert';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
+import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
+
+/// Thrown when a non-interactive dial reaches an unapproved `ProxyCommand`.
+final class ProxyCommandApprovalRequiredException
+    extends SshInteractionRequired {
+  const ProxyCommandApprovalRequiredException(this.nodeId, this.commandDigest);
+
+  final String nodeId;
+  final String commandDigest;
+
+  @override
+  String toString() => 'ProxyCommandApprovalRequiredException($nodeId)';
+}
 
 /// Thrown when the user refuses execution of an unapproved `ProxyCommand`.
 final class ProxyCommandRejectedException implements Exception {

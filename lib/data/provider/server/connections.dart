@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/utils/refresh_interval.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/server.dart';
@@ -116,7 +117,8 @@ final class ServerConnections {
       if (error is SSHErr &&
           (error.type == SSHErrType.interactiveAuth ||
               error.type == SSHErrType.passwordChangeRequired) &&
-          !_cloudflareTokenSavedSince(error)) {
+          !_cloudflareTokenSavedSince(error) &&
+          !_proxyCommandApprovedSince(error)) {
         continue;
       }
 
@@ -153,6 +155,14 @@ final class ServerConnections {
     return revision != null &&
         getIt.isRegistered<CloudflareTokenStore>() &&
         Stores.cloudflareToken.revision != revision;
+  }
+
+  /// Whether [error] was raised because a non-interactive dial hit an
+  /// unapproved `ProxyCommand` that has since been approved on this device.
+  static bool _proxyCommandApprovedSince(SSHErr error) {
+    final cause = error.cause;
+    if (cause is! ProxyCommandApprovalRequiredException) return false;
+    return ProxyCommandTrust.loadAll()[cause.nodeId] == cause.commandDigest;
   }
 
   /// Connects every server, including manually disconnected and non-autoConnect
