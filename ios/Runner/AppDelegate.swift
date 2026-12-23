@@ -61,6 +61,7 @@ import UserNotifications
     private static let alternateIconMap: [(id: String, name: String)] = [
         ("pride", "AppIconPride"),
         ("berry", "AppIconBerry"),
+        ("snow", "AppIconSnow"),
     ]
     private static let defaultIconId = "clean"
     private static let maxLegacyIconMigrationAttempts = 3

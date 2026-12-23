@@ -7158,6 +7158,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get snippetBatchSent => '已发送';
 
   @override
+  String get snowEffect => '首页下雪';
+
+  @override
+  String get snowIntro => '下雪了';
+
+  @override
+  String get visualEffects => '特效';
+
+  @override
   String get proxyCommandApprovalTitle => '允许运行 ProxyCommand？';
 
   @override
@@ -14341,6 +14350,15 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get snippetBatchSent => '已傳送';
+
+  @override
+  String get snowEffect => '首頁下雪';
+
+  @override
+  String get snowIntro => '下雪了';
+
+  @override
+  String get visualEffects => '特效';
 
   @override
   String get proxyCommandApprovalTitle => '允許執行 ProxyCommand？';

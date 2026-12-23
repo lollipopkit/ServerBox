@@ -12851,6 +12851,24 @@ abstract class AppLocalizations {
   /// **'Sent'**
   String get snippetBatchSent;
 
+  /// Switch for snow falling over the home page and piling up on its bottom bar.
+  ///
+  /// In en, this message translates to:
+  /// **'Snow on the home page'**
+  String get snowEffect;
+
+  /// Title of the winter page of the intro, over falling snow.
+  ///
+  /// In en, this message translates to:
+  /// **'It\'s snowing'**
+  String get snowIntro;
+
+  /// No description provided for @visualEffects.
+  ///
+  /// In en, this message translates to:
+  /// **'Effects'**
+  String get visualEffects;
+
   /// Dialog title asking the user to approve running a local ProxyCommand.
   ///
   /// In en, this message translates to:

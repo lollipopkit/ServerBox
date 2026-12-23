@@ -9038,6 +9038,15 @@
   "@snippetBatchSent": {
     "description": "Status for an interactive PTY snippet step whose keystrokes were sent without an observable exit code."
   },
+  "snowEffect": "Snow on the home page",
+  "@snowEffect": {
+    "description": "Switch for snow falling over the home page and piling up on its bottom bar."
+  },
+  "snowIntro": "It's snowing",
+  "@snowIntro": {
+    "description": "Title of the winter page of the intro, over falling snow."
+  },
+  "visualEffects": "Effects",
   "proxyCommandApprovalTitle": "Allow ProxyCommand?",
   "@proxyCommandApprovalTitle": {
     "description": "Dialog title asking the user to approve running a local ProxyCommand."

@@ -8,6 +8,7 @@ import 'package:server_box/core/chan.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/app/motion.dart';
 import 'package:server_box/data/res/build_data.dart';
+import 'package:server_box/data/res/season.dart';
 import 'package:server_box/data/res/setting_range.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -50,12 +51,19 @@ final class LocaleTile extends StatelessWidget {
 final class AppIconTile extends StatefulWidget {
   const AppIconTile({
     super.key,
+    this.winterOnly = false,
     @visibleForTesting this.loadIcon,
     @visibleForTesting this.saveIcon,
   });
 
+  /// The winter icon beside the one in use, and no title: the intro's page.
+  final bool winterOnly;
+
   final Future<AppIconStyle?> Function()? loadIcon;
   final Future<AppIconSetResult> Function(AppIconStyle style)? saveIcon;
+
+  @visibleForTesting
+  static void resetForTest() => _AppIconTileState._beforeSnow = null;
 
   @override
   State<AppIconTile> createState() => _AppIconTileState();
@@ -63,6 +71,13 @@ final class AppIconTile extends StatefulWidget {
 
 final class _AppIconTileState extends State<AppIconTile> {
   AppIconStyle? _selected;
+
+  /// What was in use when this opened.
+  AppIconStyle? _initial;
+
+  /// What was in use before the winter icon was chosen, kept for the launch:
+  /// the intro builds its page again on the way back to it.
+  static AppIconStyle? _beforeSnow;
   bool _loading = true;
   bool _applying = false;
 
@@ -76,7 +91,8 @@ final class _AppIconTileState extends State<AppIconTile> {
     final current = await (widget.loadIcon?.call() ?? MethodChans.getAppIcon());
     if (!mounted) return;
     setState(() {
-      _selected = current;
+      _selected = _initial = current;
+      if (current != null && current != AppIconStyle.snow) _beforeSnow = current;
       _loading = false;
     });
   }
@@ -104,6 +120,7 @@ final class _AppIconTileState extends State<AppIconTile> {
     AppIconStyle.clean => l10n.appIconClean,
     AppIconStyle.pride => 'Pride',
     AppIconStyle.berry => 'Berry',
+    AppIconStyle.snow => 'Snow',
   };
 
   /// Background matches `values*/ic_launcher_background.xml` on Android and
@@ -164,6 +181,10 @@ final class _AppIconTileState extends State<AppIconTile> {
           fit: BoxFit.cover,
         ),
       ),
+      AppIconStyle.snow => ClipRRect(
+        borderRadius: radius,
+        child: Image.asset(_snowAsset(isDark), fit: BoxFit.cover),
+      ),
     };
     return SizedBox(width: 56, height: 56, child: image);
   }
@@ -172,15 +193,25 @@ final class _AppIconTileState extends State<AppIconTile> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final isDark = context.isDark;
-    const order = [
-      AppIconStyle.pride,
-      AppIconStyle.berry,
-      AppIconStyle.clean,
-    ];
+    final order = widget.winterOnly
+        ? [
+            _beforeSnow ?? AppIconStyle.clean,
+            AppIconStyle.snow,
+          ]
+        : [
+            AppIconStyle.pride,
+            AppIconStyle.berry,
+            // Out of season only for whoever still has it on.
+            if (Season.winter ||
+                _selected == AppIconStyle.snow ||
+                _initial == AppIconStyle.snow)
+              AppIconStyle.snow,
+            AppIconStyle.clean,
+          ];
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        ListTile(
+        if (!widget.winterOnly) ListTile(
           leading: const Icon(Icons.apps_rounded),
           title: Text(l10n.appIcon),
           trailing: (_loading || _applying)
@@ -192,12 +223,18 @@ final class _AppIconTileState extends State<AppIconTile> {
               : null,
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          padding: EdgeInsets.fromLTRB(16, widget.winterOnly ? 16 : 0, 16, 12),
           child: Row(
             children: [
               for (var i = 0; i < order.length; i++) ...[
                 if (i > 0) const SizedBox(width: 8),
-                Expanded(child: _buildOption(order[i], cs, isDark)),
+                Expanded(
+                  // Which icon the first is, is not known until it is read.
+                  child: Visibility.maintain(
+                    visible: !widget.winterOnly || !_loading,
+                    child: _buildOption(order[i], cs, isDark),
+                  ),
+                ),
               ],
             ],
           ),
@@ -253,6 +290,33 @@ final class _AppIconTileState extends State<AppIconTile> {
       ),
     );
   }
+}
+
+/// The winter icon as the launcher draws it in this theme.
+String _snowAsset(bool isDark) =>
+    isDark ? 'assets/app_icon_snow_dark.png' : 'assets/app_icon_snow.png';
+
+/// The winter icon at the head of a page.
+final class SnowIconMark extends StatelessWidget {
+  const SnowIconMark({super.key});
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(15),
+    child: Image.asset(_snowAsset(context.isDark), width: 64, height: 64),
+  );
+}
+
+/// Whether it snows on the home page. Offered in winter ([Season.winter]).
+final class SnowEffectTile extends StatelessWidget {
+  const SnowEffectTile({super.key});
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    leading: const Icon(Icons.ac_unit),
+    title: Text(l10n.snowEffect),
+    trailing: StoreSwitch(prop: Stores.setting.snowEffect),
+  );
 }
 
 /// Shows the installed version against the newest release and triggers a

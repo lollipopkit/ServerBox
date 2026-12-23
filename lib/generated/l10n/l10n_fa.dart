@@ -7598,6 +7598,15 @@ class AppLocalizationsFa extends AppLocalizations {
   String get snippetBatchSent => 'ارسال شد';
 
   @override
+  String get snowEffect => 'برف در صفحهٔ اصلی';
+
+  @override
+  String get snowIntro => 'برف می‌بارد';
+
+  @override
+  String get visualEffects => 'جلوه‌ها';
+
+  @override
   String get proxyCommandApprovalTitle => 'اجازه اجرای ProxyCommand داده شود؟';
 
   @override

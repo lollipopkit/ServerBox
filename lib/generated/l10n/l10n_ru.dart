@@ -7637,6 +7637,15 @@ class AppLocalizationsRu extends AppLocalizations {
   String get snippetBatchSent => 'Отправлено';
 
   @override
+  String get snowEffect => 'Снег на главной';
+
+  @override
+  String get snowIntro => 'Идёт снег';
+
+  @override
+  String get visualEffects => 'Эффекты';
+
+  @override
   String get proxyCommandApprovalTitle => 'Разрешить ProxyCommand?';
 
   @override

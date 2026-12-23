@@ -15,7 +15,8 @@ enum AppIconSetResult { failed, applied, pending }
 enum AppIconStyle {
   clean,
   pride,
-  berry;
+  berry,
+  snow;
 
   String get id => name;
 

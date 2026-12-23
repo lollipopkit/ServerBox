@@ -24,6 +24,7 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/connections.dart';
 import 'package:server_box/data/provider/virt/virt.dart';
 import 'package:server_box/data/res/build_data.dart';
+import 'package:server_box/data/res/season.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/agent/screen.dart';
@@ -43,6 +44,7 @@ import 'package:server_box/view/page/setting/entry.dart';
 import 'package:server_box/view/tray.dart';
 import 'package:server_box/view/widget/nav_bar.dart';
 import 'package:server_box/view/widget/nav_rail.dart';
+import 'package:server_box/view/widget/snow/view.dart';
 
 part 'home/lifecycle.dart';
 part 'home/nav.dart';
@@ -133,6 +135,10 @@ class _HomePageState extends ConsumerState<HomePage>
   late final PageController _pageController;
 
   final _selectIndex = ValueNotifier(0);
+
+  /// Looked at again whenever the app comes back: it can be left open from one
+  /// season into the next.
+  final _winter = ValueNotifier(Season.winter);
 
   bool _switchingPage = false;
   bool _shouldAuth = false;
@@ -245,6 +251,7 @@ class _HomePageState extends ConsumerState<HomePage>
     _selectIndex.removeListener(_publishCurrentTab);
     _selectIndex.removeListener(_dropFocus);
     _selectIndex.dispose();
+    _winter.dispose();
     super.dispose();
   }
 
@@ -386,6 +393,7 @@ class _HomePageState extends ConsumerState<HomePage>
     // is the *only* edge this ever arrives on, since everything below returns
     // before it.
     if (state == AppLifecycleState.resumed) {
+      _winter.value = Season.winter;
       unawaited(_consumePending());
       unawaited(_notifier.checkNetworkChange());
       if (mounted) {

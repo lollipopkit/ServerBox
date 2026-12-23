@@ -7533,6 +7533,15 @@ class AppLocalizationsTr extends AppLocalizations {
   String get snippetBatchSent => 'Gönderildi';
 
   @override
+  String get snowEffect => 'Ana sayfada kar';
+
+  @override
+  String get snowIntro => 'Kar yağıyor';
+
+  @override
+  String get visualEffects => 'Efektler';
+
+  @override
   String get proxyCommandApprovalTitle => 'ProxyCommand izin verilsin mi?';
 
   @override

@@ -27,13 +27,35 @@ extension _HomePageSettings on _HomePageState {
           return ExcludeFocus(excluding: settingsOpen, child: child!);
         },
         child: ScaffoldMessenger(
-          child: Scaffold(
-            backgroundColor: Colors.transparent,
-            body: _buildTabPages(),
-            bottomNavigationBar: bar,
+          child: _buildSnow(
+            hasBar: bar != null,
+            child: Scaffold(
+              backgroundColor: Colors.transparent,
+              body: _buildTabPages(),
+              bottomNavigationBar: bar,
+            ),
           ),
         ),
       ),
+    );
+  }
+
+  /// Snow over the tabs and on the bar. It falls on the servers alone: over a
+  /// terminal or a file it is in the way, and the pile on the bar stays.
+  Widget _buildSnow({required bool hasBar, required Widget child}) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        _selectIndex,
+        _winter,
+        Stores.setting.snowEffect.listenable(),
+      ]),
+      builder: (_, child) => SnowScene(
+        enabled: _winter.value && Stores.setting.snowEffect.fetch(),
+        snowing: _tabs.elementAtOrNull(_selectIndex.value) == AppTab.server,
+        barKey: hasBar ? _navKey : null,
+        child: child!,
+      ),
+      child: child,
     );
   }
 

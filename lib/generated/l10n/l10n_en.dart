@@ -7583,6 +7583,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get snippetBatchSent => 'Sent';
 
   @override
+  String get snowEffect => 'Snow on the home page';
+
+  @override
+  String get snowIntro => 'It\'s snowing';
+
+  @override
+  String get visualEffects => 'Effects';
+
+  @override
   String get proxyCommandApprovalTitle => 'Allow ProxyCommand?';
 
   @override

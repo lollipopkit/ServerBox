@@ -7632,6 +7632,15 @@ class AppLocalizationsUk extends AppLocalizations {
   String get snippetBatchSent => 'Надіслано';
 
   @override
+  String get snowEffect => 'Сніг на головній';
+
+  @override
+  String get snowIntro => 'Йде сніг';
+
+  @override
+  String get visualEffects => 'Ефекти';
+
+  @override
   String get proxyCommandApprovalTitle => 'Дозволити ProxyCommand?';
 
   @override
