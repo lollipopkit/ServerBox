@@ -574,59 +574,62 @@ class _TailscalePeersSheetState extends ConsumerState<_TailscalePeersSheet> {
       );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.only(bottom: 16),
-      itemCount: shown.length,
-      separatorBuilder: (_, _) => Divider(
-        height: Hairline.thickness,
-        thickness: Hairline.thickness,
-        indent: 16,
-        endIndent: 16,
-        color: Hairline.color(context),
-      ),
-      itemBuilder: (context, index) {
-        final peer = shown[index];
-        final addr = peer.addressFor(effectiveKind) ?? '';
-        if (widget._picking) {
+    return Material(
+      type: MaterialType.transparency,
+      child: ListView.separated(
+        padding: const EdgeInsets.only(bottom: 16),
+        itemCount: shown.length,
+        separatorBuilder: (_, _) => Divider(
+          height: Hairline.thickness,
+          thickness: Hairline.thickness,
+          indent: 16,
+          endIndent: 16,
+          color: Hairline.color(context),
+        ),
+        itemBuilder: (context, index) {
+          final peer = shown[index];
+          final addr = peer.addressFor(effectiveKind) ?? '';
+          if (widget._picking) {
+            return TailscalePeerTile(
+              peer: peer,
+              addressKind: effectiveKind,
+              trailing: const Icon(Icons.chevron_right, size: 18),
+              onTap: () {
+                final PickedTailscalePeer picked = (
+                  peer: peer,
+                  address: addr,
+                  kind: effectiveKind,
+                );
+                context.popSheet(picked);
+              },
+            );
+          }
           return TailscalePeerTile(
             peer: peer,
             addressKind: effectiveKind,
-            trailing: const Icon(Icons.chevron_right, size: 18),
+            trailing: peer.isMobile
+                ? null
+                : Btn.icon(
+                    text: libL10n.add,
+                    icon: const Icon(Icons.add, size: 20),
+                    onTap: addr.isEmpty
+                        ? null
+                        : () {
+                            final TailscalePeerSheetAction action =
+                                AddTailscalePeerServerAction(
+                                  peer: peer,
+                                  address: addr,
+                                );
+                            context.popSheet(action);
+                          },
+                  ),
             onTap: () {
-              final PickedTailscalePeer picked = (
-                peer: peer,
-                address: addr,
-                kind: effectiveKind,
-              );
-              context.popSheet(picked);
+              Pfs.copy(addr);
+              Toast.show('$addr (${libL10n.copy})');
             },
           );
-        }
-        return TailscalePeerTile(
-          peer: peer,
-          addressKind: effectiveKind,
-          trailing: peer.isMobile
-              ? null
-              : Btn.icon(
-                  text: libL10n.add,
-                  icon: const Icon(Icons.add, size: 20),
-                  onTap: addr.isEmpty
-                      ? null
-                      : () {
-                          final TailscalePeerSheetAction action =
-                              AddTailscalePeerServerAction(
-                                peer: peer,
-                                address: addr,
-                              );
-                          context.popSheet(action);
-                        },
-                ),
-          onTap: () {
-            Pfs.copy(addr);
-            Toast.show('$addr (${libL10n.copy})');
-          },
-        );
-      },
+        },
+      ),
     );
   }
 }

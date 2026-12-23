@@ -322,54 +322,59 @@ Future<({bool stopOnError})?> _showBatchConfirmSheet(
       notifiers: [stopOnError],
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 420),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                l10n.snippetBatchOrder,
-                style: UIs.text12Grey.copyWith(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 6),
-              for (var i = 0; i < snippets.length; i++) ...[
-                _BatchConfirmSnippetRow(index: i + 1, snippet: snippets[i]),
-                if (i + 1 < snippets.length) const SizedBox(height: 5),
-              ],
-              const SizedBox(height: 12),
-              Text(
-                '${libL10n.server} (${servers.length})',
-                style: UIs.text12Grey.copyWith(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final spi in servers)
-                    _BatchConfirmHostChip(
-                      spi: spi,
-                      error: errors[spi.id]?.message,
-                    ),
-                ],
-              ),
-              if (snippets.length > 1) ...[
-                const SizedBox(height: 12),
-                ValBuilder(
-                  listenable: stopOnError,
-                  builder: (stop) => SwitchListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                    dense: true,
-                    title: Text(
-                      l10n.snippetBatchStopOnError,
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                    value: stop,
-                    onChanged: (v) => stopOnError.value = v,
-                  ),
+        child: Material(
+          type: MaterialType.transparency,
+          animationDuration: Duration.zero,
+          textStyle: DefaultTextStyle.of(context).style,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  l10n.snippetBatchOrder,
+                  style: UIs.text12Grey.copyWith(fontWeight: FontWeight.w600),
                 ),
+                const SizedBox(height: 6),
+                for (var i = 0; i < snippets.length; i++) ...[
+                  _BatchConfirmSnippetRow(index: i + 1, snippet: snippets[i]),
+                  if (i + 1 < snippets.length) const SizedBox(height: 5),
+                ],
+                const SizedBox(height: 12),
+                Text(
+                  '${libL10n.server} (${servers.length})',
+                  style: UIs.text12Grey.copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final spi in servers)
+                      _BatchConfirmHostChip(
+                        spi: spi,
+                        error: errors[spi.id]?.message,
+                      ),
+                  ],
+                ),
+                if (snippets.length > 1) ...[
+                  const SizedBox(height: 12),
+                  ValBuilder(
+                    listenable: stopOnError,
+                    builder: (stop) => SwitchListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      dense: true,
+                      title: Text(
+                        l10n.snippetBatchStopOnError,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      value: stop,
+                      onChanged: (v) => stopOnError.value = v,
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

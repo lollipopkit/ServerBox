@@ -674,21 +674,24 @@ extension SshSettingEntries on AppSettingsHost {
           if (list.isEmpty) {
             return Text(libL10n.empty, style: UIs.textGrey);
           }
-          return ListView(
-            shrinkWrap: true,
-            children: [
-              for (final (index, ca) in list.indexed)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(_hostCertAuthorityLabel(ca)),
-                  subtitle: Text(ca.hosts, style: UIs.textGrey),
-                  trailing: Btn.icon(
-                    text: libL10n.delete,
-                    icon: const Icon(Icons.delete_outline),
-                    onTap: () => _removeHostCertAuthority(index, ca),
+          return Material(
+            type: MaterialType.transparency,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final (index, ca) in list.indexed)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(_hostCertAuthorityLabel(ca)),
+                    subtitle: Text(ca.hosts, style: UIs.textGrey),
+                    trailing: Btn.icon(
+                      text: libL10n.delete,
+                      icon: const Icon(Icons.delete_outline),
+                      onTap: () => _removeHostCertAuthority(index, ca),
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           );
         }),
       ),

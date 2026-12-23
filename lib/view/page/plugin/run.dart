@@ -713,55 +713,63 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
                     .where((m) => m.kind == ffi.PluginExportKind.api)
                     .toList(growable: false) ??
                 const <ffi.PluginMethodInfo>[];
-            return SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 10,
-                children: [
-                  if (plugin == null || apiMethods.isEmpty)
-                    Text(libL10n.empty, style: UIs.text13Grey)
-                  else
-                    for (final m in apiMethods)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.play_arrow_rounded),
-                        title: Text(
-                          m.name,
-                          style: const TextStyle(fontFamily: 'monospace'),
+            return Material(
+              type: MaterialType.transparency,
+              animationDuration: Duration.zero,
+              textStyle: DefaultTextStyle.of(ctx).style,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 10,
+                  children: [
+                    if (plugin == null || apiMethods.isEmpty)
+                      Text(libL10n.empty, style: UIs.text13Grey)
+                    else
+                      for (final m in apiMethods)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.play_arrow_rounded),
+                          title: Text(
+                            m.name,
+                            style: const TextStyle(fontFamily: 'monospace'),
+                          ),
+                          subtitle: m.params.isEmpty
+                              ? null
+                              : Text(
+                                  m.params.join(', '),
+                                  style: UIs.text12Grey,
+                                ),
+                          enabled: plugin.enabled && !_calling,
+                          onTap: () => _callApiMethod(plugin, m),
                         ),
-                        subtitle: m.params.isEmpty
-                            ? null
-                            : Text(m.params.join(', '), style: UIs.text12Grey),
-                        enabled: plugin.enabled && !_calling,
-                        onTap: () => _callApiMethod(plugin, m),
+                    if (_calling)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Center(child: LoadingRing.small),
                       ),
-                  if (_calling)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 8),
-                      child: Center(child: LoadingRing.small),
-                    ),
-                  if (_lastCallError case final err?)
-                    Text(
-                      err,
-                      style: TextStyle(color: Theme.of(ctx).colorScheme.error),
-                    ),
-                  if (_lastCallOutput case final out?)
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Theme.of(ctx).colorScheme.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(10),
+                    if (_lastCallError case final err?)
+                      Text(
+                        err,
+                        style: TextStyle(color: Theme.of(ctx).colorScheme.error),
                       ),
-                      child: SelectableText(
-                        out,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 12,
+                    if (_lastCallOutput case final out?)
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Theme.of(ctx).colorScheme.surfaceContainerHigh,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: SelectableText(
+                          out,
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                          ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             );
           },
@@ -1010,11 +1018,11 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     required String? selectedLabel,
     required List<(String id, String label)> choices,
   }) {
-    Widget wrapWithIcon(Widget content) {
+    Widget wrapWithIcon(Widget content, {double spacing = 8}) {
       if (plugin == null) return content;
       return Row(
         mainAxisSize: MainAxisSize.min,
-        spacing: 8,
+        spacing: spacing,
         children: [
           PluginGlyphBadge.fromInfo(plugin, size: 24),
           Flexible(child: content),
@@ -1038,68 +1046,69 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     final scheme = Theme.of(context).colorScheme;
     final subColor = scheme.onSurfaceVariant;
     return wrapWithIcon(
+      spacing: 2,
       Tooltip(
-      message: libL10n.server,
-      child: Semantics(
-        button: true,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: () => _pickServer(plugin),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              minHeight: CustomAppBar.appBarHeight,
-              minWidth: 44,
-            ),
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(end: 6),
-              child: MediaQuery.withClampedTextScaling(
-                maxScaleFactor: 1.15,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        height: 1.1,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 2),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            selectedLabel,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              height: 1.15,
-                              color: subColor,
-                              fontWeight: FontWeight.w400,
-                            ),
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+        message: libL10n.server,
+        child: Semantics(
+          button: true,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => _pickServer(plugin),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minHeight: CustomAppBar.appBarHeight,
+                minWidth: 44,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 1.15,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          height: 1.1,
+                          fontWeight: FontWeight.w600,
                         ),
-                        const SizedBox(width: 2),
-                        Icon(Icons.expand_more, size: 13, color: subColor),
-                      ],
-                    ),
-                  ],
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              selectedLabel,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                height: 1.15,
+                                color: subColor,
+                                fontWeight: FontWeight.w400,
+                              ),
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(Icons.expand_more, size: 13, color: subColor),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
       ),
-    ),
     );
   }
 

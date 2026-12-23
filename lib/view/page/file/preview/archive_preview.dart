@@ -200,49 +200,54 @@ class _ArchivePreviewViewState extends ConsumerState<ArchivePreviewView> {
         Expanded(
           child: items.isEmpty
               ? Center(child: Text(libL10n.empty))
-              : ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  itemCount: items.length,
-                  separatorBuilder: (context, _) => Divider(
-                    height: Hairline.thickness,
-                    color: Hairline.color(context),
-                  ),
-                  itemBuilder: (context, index) {
-                    final item = items[index];
-                    final displayName = item.path.split('/').last;
-                    return ListTile(
-                      dense: true,
-                      leading: Icon(
-                        item.isDir
-                            ? Icons.folder_outlined
-                            : Icons.insert_drive_file_outlined,
-                        size: 20,
-                        color: item.hasTraversal
-                            ? cs.error
-                            : (item.isDir ? cs.primary : cs.onSurfaceVariant),
-                      ),
-                      title: Text(
-                        displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: item.isDir
-                          ? Icon(
-                              Icons.chevron_right,
-                              size: 18,
-                              color: cs.onSurfaceVariant,
-                            )
-                          : Text(
-                              item.size.bytes2Str,
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              : Material(
+                  type: MaterialType.transparency,
+                  child: ListView.separated(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    itemCount: items.length,
+                    separatorBuilder: (context, _) => Divider(
+                      height: Hairline.thickness,
+                      color: Hairline.color(context),
+                    ),
+                    itemBuilder: (context, index) {
+                      final item = items[index];
+                      final displayName = item.path.split('/').last;
+                      return ListTile(
+                        dense: true,
+                        leading: Icon(
+                          item.isDir
+                              ? Icons.folder_outlined
+                              : Icons.insert_drive_file_outlined,
+                          size: 20,
+                          color: item.hasTraversal
+                              ? cs.error
+                              : (item.isDir ? cs.primary : cs.onSurfaceVariant),
+                        ),
+                        title: Text(
+                          displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: item.isDir
+                            ? Icon(
+                                Icons.chevron_right,
+                                size: 18,
                                 color: cs.onSurfaceVariant,
+                              )
+                            : Text(
+                                item.size.bytes2Str,
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: cs.onSurfaceVariant),
                               ),
-                            ),
-                      onTap: item.isDir
-                          ? () => notifier.setCurrentDir(item.path)
-                          : null,
-                    );
-                  },
+                        onTap: item.isDir
+                            ? () => notifier.setCurrentDir(item.path)
+                            : null,
+                      );
+                    },
+                  ),
                 ),
         ),
       ],

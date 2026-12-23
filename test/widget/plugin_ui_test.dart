@@ -1056,7 +1056,17 @@ void main() {
       );
       final chevronRect = tester.getRect(find.byIcon(Icons.expand_more));
       expect(chevronRect.right, lessThanOrEqualTo(appBarRect.right));
-      final semantics = tester.getSemantics(find.byType(InkWell).first);
+      final switcherInk = find.byType(InkWell).first;
+      final inkRect = tester.getRect(switcherInk);
+      final contentRight = titleRect.right > chevronRect.right
+          ? titleRect.right
+          : chevronRect.right;
+      expect(
+        titleRect.left - inkRect.left,
+        closeTo(inkRect.right - contentRight, 0.5),
+      );
+      expect(titleRect.left - inkRect.left, greaterThan(0));
+      final semantics = tester.getSemantics(switcherInk);
       final data = semantics.getSemanticsData();
       expect(semantics.flagsCollection.isButton, isTrue);
       expect(data.hasAction(SemanticsAction.tap), isTrue);

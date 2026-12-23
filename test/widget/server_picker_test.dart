@@ -608,4 +608,75 @@ void main() {
     expect(find.text('beta'), findsOneWidget);
     await close(tester);
   });
+
+  testWidgets('selected tile ink is clipped to the list viewport when scrolled', (
+    tester,
+  ) async {
+    for (var i = 0; i < 12; i++) {
+      seedSshServer(id: 's$i', name: 'srv-$i', host: '10.0.1.$i');
+    }
+
+    await open(tester, selectedId: 'a');
+
+    // Scroll the selected first tile above the top edge while keeping it in
+    // ListView's cacheExtent so its InkDecoration stays registered.
+    await tester.drag(find.byType(ListView), const Offset(0, -100));
+    await tester.pump();
+
+    final tagStripRect = tester.getRect(
+      find.byKey(const ValueKey('server-picker-tag-strip')),
+    );
+    final listRect = tester.getRect(find.byType(ListView));
+    final selectedTileFinder = find.ancestor(
+      of: find.text('alpha'),
+      matching: find.byType(ListTile),
+    );
+    expect(tester.getRect(selectedTileFinder).top, lessThan(listRect.top));
+
+    final selectedTileElement = tester.element(selectedTileFinder);
+    final inkMaterial = selectedTileElement
+        .findAncestorWidgetOfExactType<Material>();
+    expect(inkMaterial, isNotNull);
+    expect(inkMaterial!.type, MaterialType.transparency);
+
+    final inkMaterialElement = selectedTileElement
+        .findAncestorStateOfType<State<Material>>()!
+        .context;
+    final inkRect = tester.getRect(
+      find.byElementPredicate((e) => e == inkMaterialElement),
+    );
+    expect(inkRect, listRect);
+    expect(inkRect.top, greaterThanOrEqualTo(tagStripRect.bottom));
+    expect(
+      Material.of(selectedTileElement),
+      paints..clipRect(rect: Offset.zero & listRect.size),
+    );
+    await close(tester);
+  });
+
+  testWidgets('multi-select list ink stays above the footer', (tester) async {
+    for (var i = 0; i < 12; i++) {
+      seedSshServer(id: 's$i', name: 'srv-$i', host: '10.0.1.$i');
+    }
+
+    await raise(
+      tester,
+      (ctx) => pickServers(ctx, initial: const ['a']),
+    );
+
+    final listRect = tester.getRect(find.byType(ListView));
+    final footerRect = tester.getRect(find.text(l10n.selected(1)));
+    final selectedTileElement = tester.element(
+      find.ancestor(of: find.text('alpha'), matching: find.byType(ListTile)),
+    );
+    final inkMaterialElement = selectedTileElement
+        .findAncestorStateOfType<State<Material>>()!
+        .context;
+    final inkRect = tester.getRect(
+      find.byElementPredicate((e) => e == inkMaterialElement),
+    );
+    expect(inkRect, listRect);
+    expect(inkRect.bottom, lessThanOrEqualTo(footerRect.top));
+    await close(tester);
+  });
 }

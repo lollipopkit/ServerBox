@@ -246,18 +246,23 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
       title: llmL10n.model,
       childBuilder: (dialogContext) => SizedBox(
         width: 360,
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            for (final m in choices.models)
-              ListTile(
-                dense: true,
-                title: Text(m.label),
-                subtitle: Text(m.provider),
-                trailing: m.same(current) ? const Icon(Icons.check, size: 18) : null,
-                onTap: () => dialogContext.pop(m),
-              ),
-          ],
+        child: Material(
+          type: MaterialType.transparency,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final m in choices.models)
+                ListTile(
+                  dense: true,
+                  title: Text(m.label),
+                  subtitle: Text(m.provider),
+                  trailing: m.same(current)
+                      ? const Icon(Icons.check, size: 18)
+                      : null,
+                  onTap: () => dialogContext.pop(m),
+                ),
+            ],
+          ),
         ),
       ),
     );

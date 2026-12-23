@@ -990,177 +990,184 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
             final uniqueLabels =
                 endpoints.map((e) => e.label).toSet().length == endpoints.length;
 
-            return SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 10,
-                children: [
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      running && activeHost != null
-                          ? 'http://$activeHost:${server.port}'
-                          : l10n.syncOff,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                      ),
-                    ),
-                    trailing: SwitchX(
-                      value: running,
-                      onChanged: toggling
-                          ? null
-                          : (enable) async {
-                              toggling = true;
-                              if (ctx.mounted) setSheetState(() {});
-                              try {
-                                if (enable) {
-                                  await startServer(allowLan);
-                                } else {
-                                  await server.stop();
-                                }
-                              } catch (e) {
-                                Toast.error(e.toString());
-                              } finally {
-                                toggling = false;
-                                if (ctx.mounted) setSheetState(() {});
-                              }
-                            },
-                    ),
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(l10n.lan),
-                    trailing: SwitchX(
-                      value: allowLan,
-                      onChanged: toggling
-                          ? null
-                          : (next) async {
-                              final prevAllowLan = allowLan;
-                              allowLan = next;
-                              if (!running) {
-                                if (ctx.mounted) setSheetState(() {});
-                                return;
-                              }
-                              toggling = true;
-                              if (ctx.mounted) setSheetState(() {});
-                              try {
-                                await startServer(allowLan);
-                              } catch (e) {
-                                allowLan = prevAllowLan;
-                                Toast.error(e.toString());
-                              } finally {
-                                toggling = false;
-                                if (ctx.mounted) setSheetState(() {});
-                              }
-                            },
-                    ),
-                  ),
-                  if (running && endpoints.length > 1)
-                    if (endpoints.length == 2 && uniqueLabels)
-                      SegmentedTabs<String>(
-                        expand: true,
-                        segments: [
-                          for (final ep in endpoints)
-                            SegmentedTab(value: ep.host, label: ep.label),
-                        ],
-                        selected: activeHost ?? endpoints.first.host,
-                        onSelected: (next) =>
-                            setSheetState(() => selectedHost = next),
-                      )
-                    else
-                      ChoiceWidget<String>(
-                        multi: false,
-                        clearable: false,
-                        items: [for (final ep in endpoints) ep.host],
-                        selected: activeHost != null ? [activeHost] : const [],
-                        display: (host) {
-                          final ep = endpoints.firstWhere(
-                            (e) => e.host == host,
-                            orElse: () => endpoints.first,
-                          );
-                          return '${ep.label} · ${ep.host}';
-                        },
-                        onChanged: (next) {
-                          if (next.isNotEmpty) {
-                            setSheetState(() => selectedHost = next.first);
-                          }
-                        },
-                      ),
-                  if (cliCmd != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Theme.of(ctx).colorScheme.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: SelectableText(
-                        cliCmd,
+            return Material(
+              type: MaterialType.transparency,
+              animationDuration: Duration.zero,
+              textStyle: DefaultTextStyle.of(ctx).style,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 10,
+                  children: [
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        running && activeHost != null
+                            ? 'http://$activeHost:${server.port}'
+                            : l10n.syncOff,
                         style: const TextStyle(
                           fontFamily: 'monospace',
-                          fontSize: 11,
+                          fontSize: 12,
                         ),
                       ),
+                      trailing: SwitchX(
+                        value: running,
+                        onChanged: toggling
+                            ? null
+                            : (enable) async {
+                                toggling = true;
+                                if (ctx.mounted) setSheetState(() {});
+                                try {
+                                  if (enable) {
+                                    await startServer(allowLan);
+                                  } else {
+                                    await server.stop();
+                                  }
+                                } catch (e) {
+                                  Toast.error(e.toString());
+                                } finally {
+                                  toggling = false;
+                                  if (ctx.mounted) setSheetState(() {});
+                                }
+                              },
+                      ),
                     ),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        Btn.text(
-                          text: '${libL10n.copy} CLI',
-                          onTap: () {
-                            Pfs.copy(cliCmd);
-                            Toast.show(libL10n.copy);
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(l10n.lan),
+                      trailing: SwitchX(
+                        value: allowLan,
+                        onChanged: toggling
+                            ? null
+                            : (next) async {
+                                final prevAllowLan = allowLan;
+                                allowLan = next;
+                                if (!running) {
+                                  if (ctx.mounted) setSheetState(() {});
+                                  return;
+                                }
+                                toggling = true;
+                                if (ctx.mounted) setSheetState(() {});
+                                try {
+                                  await startServer(allowLan);
+                                } catch (e) {
+                                  allowLan = prevAllowLan;
+                                  Toast.error(e.toString());
+                                } finally {
+                                  toggling = false;
+                                  if (ctx.mounted) setSheetState(() {});
+                                }
+                              },
+                      ),
+                    ),
+                    if (running && endpoints.length > 1)
+                      if (endpoints.length == 2 && uniqueLabels)
+                        SegmentedTabs<String>(
+                          expand: true,
+                          segments: [
+                            for (final ep in endpoints)
+                              SegmentedTab(value: ep.host, label: ep.label),
+                          ],
+                          selected: activeHost ?? endpoints.first.host,
+                          onSelected: (next) =>
+                              setSheetState(() => selectedHost = next),
+                        )
+                      else
+                        ChoiceWidget<String>(
+                          multi: false,
+                          clearable: false,
+                          items: [for (final ep in endpoints) ep.host],
+                          selected: activeHost != null
+                              ? [activeHost]
+                              : const [],
+                          display: (host) {
+                            final ep = endpoints.firstWhere(
+                              (e) => e.host == host,
+                              orElse: () => endpoints.first,
+                            );
+                            return '${ep.label} · ${ep.host}';
+                          },
+                          onChanged: (next) {
+                            if (next.isNotEmpty) {
+                              setSheetState(() => selectedHost = next.first);
+                            }
                           },
                         ),
-                        if (curlCmd != null)
+                    if (cliCmd != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Theme.of(ctx).colorScheme.surfaceContainerHigh,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: SelectableText(
+                          cliCmd,
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
                           Btn.text(
-                            text: '${libL10n.copy} curl',
+                            text: '${libL10n.copy} CLI',
                             onTap: () {
-                              Pfs.copy(curlCmd);
+                              Pfs.copy(cliCmd);
                               Toast.show(libL10n.copy);
                             },
                           ),
-                      ],
-                    ),
-                    server.logRevisionListenable.listenVal((_) {
-                      final logs = server.recentLogs;
-                      if (logs.isEmpty) return const SizedBox.shrink();
-                      return Container(
-                        constraints: const BoxConstraints(maxHeight: 120),
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: Theme.of(ctx)
-                              .colorScheme
-                              .surfaceContainerLowest,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: ListView.builder(
-                          shrinkWrap: true,
-                          itemCount: logs.length,
-                          itemBuilder: (_, i) {
-                            final evt = logs[logs.length - 1 - i];
-                            final lvl = (evt['level'] ?? 'info')
-                                .toString()
-                                .toUpperCase();
-                            final pid = evt['pluginId'] ?? '';
-                            final msg = evt['message'] ?? '';
-                            return Text(
-                              '[$lvl] $pid $msg',
-                              style: const TextStyle(
-                                fontFamily: 'monospace',
-                                fontSize: 10.5,
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            );
-                          },
-                        ),
-                      );
-                    }),
+                          if (curlCmd != null)
+                            Btn.text(
+                              text: '${libL10n.copy} curl',
+                              onTap: () {
+                                Pfs.copy(curlCmd);
+                                Toast.show(libL10n.copy);
+                              },
+                            ),
+                        ],
+                      ),
+                      server.logRevisionListenable.listenVal((_) {
+                        final logs = server.recentLogs;
+                        if (logs.isEmpty) return const SizedBox.shrink();
+                        return Container(
+                          constraints: const BoxConstraints(maxHeight: 120),
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Theme.of(
+                              ctx,
+                            ).colorScheme.surfaceContainerLowest,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: ListView.builder(
+                            shrinkWrap: true,
+                            itemCount: logs.length,
+                            itemBuilder: (_, i) {
+                              final evt = logs[logs.length - 1 - i];
+                              final lvl = (evt['level'] ?? 'info')
+                                  .toString()
+                                  .toUpperCase();
+                              final pid = evt['pluginId'] ?? '';
+                              final msg = evt['message'] ?? '';
+                              return Text(
+                                '[$lvl] $pid $msg',
+                                style: const TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 10.5,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              );
+                            },
+                          ),
+                        );
+                      }),
+                    ],
                   ],
-                ],
+                ),
               ),
             );
           },

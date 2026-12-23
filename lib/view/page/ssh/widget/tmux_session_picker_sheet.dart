@@ -87,46 +87,49 @@ Future<TmuxSessionPickerResult?> showTmuxSessionPickerSheet(
   );
   return showResizableSheet<TmuxSessionPickerResult>(
     context,
-    builder: (sheetContext) => ListView(
-      shrinkWrap: true,
-      padding: const EdgeInsets.only(bottom: 17),
-      children: [
-        _TmuxNewSessionRow(
-          suggestedSessionName: suggestedName,
-          existingNames: existingNames,
-        ),
-        if (sessions.isNotEmpty) const Divider(height: 1),
-        for (final session in sessions)
-          _TmuxSessionTile(
-            session: session,
-            selected: session.id == selectedSessionId,
-            onTap: () => Navigator.of(sheetContext).pop(
-              TmuxPickExisting(
-                sessionId: session.id,
-                sessionName: session.name,
+    builder: (sheetContext) => Material(
+      type: MaterialType.transparency,
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.only(bottom: 17),
+        children: [
+          _TmuxNewSessionRow(
+            suggestedSessionName: suggestedName,
+            existingNames: existingNames,
+          ),
+          if (sessions.isNotEmpty) const Divider(height: 1),
+          for (final session in sessions)
+            _TmuxSessionTile(
+              session: session,
+              selected: session.id == selectedSessionId,
+              onTap: () => Navigator.of(sheetContext).pop(
+                TmuxPickExisting(
+                  sessionId: session.id,
+                  sessionName: session.name,
+                ),
               ),
             ),
-          ),
-        if (showDetach) ...[
-          const Divider(height: 1),
-          SheetChoiceTile(
-            icon: Icons.link_off_outlined,
-            title: context.l10n.disconnect,
-            selected: false,
-            onTap: () =>
-                Navigator.of(sheetContext).pop(const TmuxPickDetach()),
-          ),
+          if (showDetach) ...[
+            const Divider(height: 1),
+            SheetChoiceTile(
+              icon: Icons.link_off_outlined,
+              title: context.l10n.disconnect,
+              selected: false,
+              onTap: () =>
+                  Navigator.of(sheetContext).pop(const TmuxPickDetach()),
+            ),
+          ],
+          if (showSkip) ...[
+            const Divider(height: 1),
+            SheetChoiceTile(
+              icon: Icons.close_outlined,
+              title: context.l10n.tmuxSkip,
+              selected: false,
+              onTap: () => Navigator.of(sheetContext).pop(const TmuxPickSkip()),
+            ),
+          ],
         ],
-        if (showSkip) ...[
-          const Divider(height: 1),
-          SheetChoiceTile(
-            icon: Icons.close_outlined,
-            title: context.l10n.tmuxSkip,
-            selected: false,
-            onTap: () => Navigator.of(sheetContext).pop(const TmuxPickSkip()),
-          ),
-        ],
-      ],
+      ),
     ),
   );
 }

@@ -733,16 +733,19 @@ class _QuickOpenState extends ConsumerState<_QuickOpen> {
                     label: l10n.workspaceNoMatch,
                   ),
                 )
-              : ListView(
-                  children: [
-                    for (final it in items)
-                      ListTile(
-                        leading: ThemedIcon(it.icon),
-                        title: Text(it.title),
-                        subtitle: Text(it.subtitle, style: UIs.text12Grey),
-                        onTap: it.run,
-                      ),
-                  ],
+              : Material(
+                  type: MaterialType.transparency,
+                  child: ListView(
+                    children: [
+                      for (final it in items)
+                        ListTile(
+                          leading: ThemedIcon(it.icon),
+                          title: Text(it.title),
+                          subtitle: Text(it.subtitle, style: UIs.text12Grey),
+                          onTap: it.run,
+                        ),
+                    ],
+                  ),
                 ),
         ),
       ],

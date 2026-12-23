@@ -797,57 +797,64 @@ extension _SnapshotActions on _VirtSnapshotsViewState {
           final startChecked = sheetRef.watch(
             _virtRevertStartProvider(startKey),
           );
-          return SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(l10n.virtSnapshotRevertAsk(guest.name, snap.name)),
-                if (diff is List<VirtSnapDiff>) ...[
-                  UIs.height13,
-                  if (diff.isEmpty)
-                    Text(l10n.virtSnapshotDiffNone, style: UIs.text12Grey)
-                  else ...[
-                    Text(
-                      l10n.virtSnapshotDiffAsk(snap.name),
-                      style: UIs.text12Bold,
-                    ),
-                    UIs.height7,
-                    for (final d in diff)
+          return Material(
+            type: MaterialType.transparency,
+            animationDuration: Duration.zero,
+            textStyle: DefaultTextStyle.of(context).style,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(l10n.virtSnapshotRevertAsk(guest.name, snap.name)),
+                  if (diff is List<VirtSnapDiff>) ...[
+                    UIs.height13,
+                    if (diff.isEmpty)
+                      Text(l10n.virtSnapshotDiffNone, style: UIs.text12Grey)
+                    else ...[
                       Text(
-                        '${d.key}: ${_diffLine(d)}',
-                        style: const TextStyle(fontSize: 12),
+                        l10n.virtSnapshotDiffAsk(snap.name),
+                        style: UIs.text12Bold,
                       ),
+                      UIs.height7,
+                      for (final d in diff)
+                        Text(
+                          '${d.key}: ${_diffLine(d)}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                    ],
+                  ] else ...[
+                    UIs.height13,
+                    Text(
+                      l10n.virtSnapshotDiffHost('$diff'),
+                      style: UIs.text12Grey,
+                    ),
                   ],
-                ] else ...[
-                  UIs.height13,
-                  Text(
-                    l10n.virtSnapshotDiffHost('$diff'),
-                    style: UIs.text12Grey,
-                  ),
+                  if (stops) ...[
+                    UIs.height13,
+                    Text(
+                      l10n.virtSnapshotRevertStops(guest.name),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                    CheckboxListTile(
+                      key: const ValueKey('snapshot:startAfter'),
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: startChecked,
+                      title: Text(l10n.virtSnapshotStartAfter),
+                      onChanged: (v) {
+                        final next = v ?? false;
+                        start = next;
+                        sheetRef
+                            .read(_virtRevertStartProvider(startKey).notifier)
+                            .set(next);
+                      },
+                    ),
+                  ],
                 ],
-                if (stops) ...[
-                  UIs.height13,
-                  Text(
-                    l10n.virtSnapshotRevertStops(guest.name),
-                    style: TextStyle(color: Theme.of(context).colorScheme.error),
-                  ),
-                  CheckboxListTile(
-                    key: const ValueKey('snapshot:startAfter'),
-                    contentPadding: EdgeInsets.zero,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    value: startChecked,
-                    title: Text(l10n.virtSnapshotStartAfter),
-                    onChanged: (v) {
-                      final next = v ?? false;
-                      start = next;
-                      sheetRef
-                          .read(_virtRevertStartProvider(startKey).notifier)
-                          .set(next);
-                    },
-                  ),
-                ],
-              ],
+              ),
             ),
           );
         },
