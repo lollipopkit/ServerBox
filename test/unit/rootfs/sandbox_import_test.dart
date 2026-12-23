@@ -227,7 +227,7 @@ void main() {
     expect(File('${dest.path}/user.hive').readAsStringSync(), 'keep-me');
   }, skip: Platform.isWindows);
 
-  test('failed import keeps retryable marker without wiping later destination edits', () async {
+  test('failed staging retries cleanly when destination stays empty', () async {
     await write(src, 'box.hive', 'from-src');
     var deep = src;
     for (var i = 0; i < 66; i++) {
@@ -236,22 +236,53 @@ void main() {
     }
     await File('${deep.path}/leaf.txt').writeAsString('too-deep');
 
-    // First attempt fails inside staging without polluting dest.
+    // First attempt fails inside staging without polluting dest or leaving a
+    // commit marker.
     expect(await import(), SandboxImportResult.failed);
     expect(exists('box.hive'), isFalse);
-    expect(exists(SandboxImport.busyMarker), isTrue);
+    expect(exists(SandboxImport.busyMarker), isFalse);
     expect(exists(SandboxImport.doneMarker), isFalse);
 
-    // User saves data in dest on this launch; next failed retry must keep it.
-    await write(dest, SqliteDb.fileName, 'user-saved');
-    expect(await import(), SandboxImportResult.failed);
-    expect(File('${dest.path}/${SqliteDb.fileName}').readAsStringSync(), 'user-saved');
-
-    // Once the offending deep directory is removed, the retry succeeds.
+    // Once the offending deep directory is removed, the next launch retries.
     await Directory('${src.path}/d').delete(recursive: true);
     expect(await import(), SandboxImportResult.imported);
     expect(File('${dest.path}/box.hive').readAsStringSync(), 'from-src');
     expect(exists(SandboxImport.doneMarker), isTrue);
+    expect(exists(SandboxImport.busyMarker), isFalse);
+  }, skip: Platform.isWindows);
+
+  test('data saved after a failed staging attempt is never wiped on later launches', () async {
+    await write(src, 'box.hive', 'from-src');
+    var deep = src;
+    for (var i = 0; i < 66; i++) {
+      deep = Directory('${deep.path}/d');
+      await deep.create();
+    }
+    await File('${deep.path}/leaf.txt').writeAsString('too-deep');
+
+    expect(await import(), SandboxImportResult.failed);
+    expect(exists(SandboxImport.busyMarker), isFalse);
+    expect(exists(SandboxImport.doneMarker), isFalse);
+
+    // User saves/restores data into dest on the failed-import launch.
+    await write(dest, SqliteDb.fileName, 'user-saved');
+    await write(dest, '${SqliteDb.fileName}-wal', 'user-wal');
+
+    // Subsequent launches must skip and preserve the saved database and sidecar
+    // even after the source issue is fixed.
+    expect(await import(), SandboxImportResult.skipped);
+    await Directory('${src.path}/d').delete(recursive: true);
+    expect(await import(), SandboxImportResult.skipped);
+    expect(
+      File('${dest.path}/${SqliteDb.fileName}').readAsStringSync(),
+      'user-saved',
+    );
+    expect(
+      File('${dest.path}/${SqliteDb.fileName}-wal').readAsStringSync(),
+      'user-wal',
+    );
+    expect(exists('box.hive'), isFalse);
+    expect(exists(SandboxImport.doneMarker), isFalse);
     expect(exists(SandboxImport.busyMarker), isFalse);
   }, skip: Platform.isWindows);
 
@@ -272,5 +303,33 @@ void main() {
     expect(await victim.readAsString(), 'untouched');
     expect(File('${dest.path}/${SqliteDb.fileName}').readAsStringSync(), 'user-saved');
     expect(exists(SandboxImport.doneMarker), isFalse);
+  }, skip: Platform.isWindows);
+
+  test('commit failure rolls back destination data and drops busyMarker', () async {
+    final uid = (await Process.run('id', ['-u'])).stdout.toString().trim();
+    if (uid == '0') return;
+
+    await write(src, 'box.hive', 'from-src');
+    await write(src, 'font/term.ttf', 'font-data');
+    final roFontDir = await Directory('${dest.path}/font').create(recursive: true);
+    expect((await Process.run('chmod', ['555', roFontDir.path])).exitCode, 0);
+    addTearDown(() async {
+      await Process.run('chmod', ['755', roFontDir.path]);
+    });
+
+    expect(await import(), SandboxImportResult.failed);
+    expect(exists('box.hive'), isFalse);
+    expect(exists(SandboxImport.busyMarker), isFalse);
+    expect(exists(SandboxImport.doneMarker), isFalse);
+    expect(Directory('${dest.path}/.sandbox_import_stage').existsSync(), isFalse);
+
+    // User data saved after a rolled-back commit must also be preserved.
+    await write(dest, SqliteDb.fileName, 'user-saved');
+    expect((await Process.run('chmod', ['755', roFontDir.path])).exitCode, 0);
+    expect(await import(), SandboxImportResult.skipped);
+    expect(
+      File('${dest.path}/${SqliteDb.fileName}').readAsStringSync(),
+      'user-saved',
+    );
   }, skip: Platform.isWindows);
 }

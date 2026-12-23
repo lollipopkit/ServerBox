@@ -62,13 +62,14 @@ abstract final class SandboxImport {
   /// overwritten by a container that has since gone stale.
   static const doneMarker = '.imported_from_sandbox';
 
-  /// Written before the copy starts, atomically renamed to [doneMarker] after.
-  /// Left behind, it says the last attempt failed or crashed and should retry.
+  /// Written right before mutating [dest] and atomically renamed to [doneMarker]
+  /// after commit completes. Left behind, it says the last commit died halfway
+  /// and what is in [dest] may be a torn mixture that must be cleared on retry.
   static const busyMarker = '.importing_from_sandbox';
 
-  /// Hidden staging directory under [dest] where the copy is assembled before
-  /// committing into [dest], so a failed import never pollutes [dest] or wipes
-  /// data saved after a prior failure.
+  /// Hidden staging directory under [dest] where the copy is assembled and
+  /// validated before [busyMarker] is written or [dest] is mutated, so a failed
+  /// staging attempt leaves [dest] clean and never wipes data saved afterwards.
   static const _stageDirName = '.sandbox_import_stage';
 
   /// fl_lib's pre-keychain home for the box encryption key. Still read as a
@@ -215,9 +216,8 @@ abstract final class SandboxImport {
     }
 
     final stage = Directory(destStagePath);
-    var destTouched = false;
+    var committing = false;
     try {
-      await File(destBusyPath).writeAsString(src.path);
       final stageType = FileSystemEntity.typeSync(
         destStagePath,
         followLinks: false,
@@ -238,10 +238,18 @@ abstract final class SandboxImport {
       final watch = Stopwatch()..start();
       await _copyInto(src: src, dest: stage);
       // Verify every destination path before mutating `dest` so a symlink in
-      // `dest` aborts cleanly without wiping previously saved user data.
+      // `dest` aborts cleanly without writing `busyMarker` or wiping user data.
       await _validateCommitTargets(stage: stage, dest: dest);
-      destTouched = true;
-      if (resuming) await _clear(dest);
+      // Only write `busyMarker` once staging & validation succeed and we are
+      // actually about to mutate `dest`.
+      await File(destBusyPath).writeAsString(src.path);
+      committing = true;
+      if (resuming && !await _clear(dest)) {
+        throw FileSystemException(
+          'Failed to clear destination before resuming import',
+          dest.path,
+        );
+      }
       await _commitStage(stage: stage, dest: dest);
       Loggers.app.info(
         'Sandbox import: ${_copiedBytes ~/ 1024}KiB in ${watch.elapsedMilliseconds}ms',
@@ -257,11 +265,29 @@ abstract final class SandboxImport {
       return SandboxImportResult.imported;
     } catch (e, s) {
       Loggers.app.warning('Sandbox import', e, s);
-      // Drop the unfinished staging tree while leaving `busyMarker` intact so
-      // a later launch retries. Only clear `dest` if commit already started
-      // mutating it, so user edits survive repeated staging failures.
+      // Only clear `dest` if commit already started mutating it; once torn
+      // data files are cleared (or if writing `busyMarker` itself partially
+      // failed on a fresh import), drop `busyMarker` so subsequent user edits
+      // in `dest` are never wiped.
+      var dropBusyMarker = !committing && !resuming;
+      if (committing) {
+        try {
+          dropBusyMarker = await _clear(dest);
+        } catch (ce, cs) {
+          Loggers.app.warning('Sandbox import rollback', ce, cs);
+        }
+      }
+      if (dropBusyMarker) {
+        try {
+          if (FileSystemEntity.typeSync(destBusyPath, followLinks: false) ==
+              FileSystemEntityType.file) {
+            await File(destBusyPath).delete();
+          }
+        } catch (ce, cs) {
+          Loggers.app.warning('Sandbox import marker cleanup', ce, cs);
+        }
+      }
       try {
-        if (destTouched) await _clear(dest);
         if (FileSystemEntity.typeSync(destStagePath, followLinks: false) ==
             FileSystemEntityType.directory) {
           await stage.delete(recursive: true);
