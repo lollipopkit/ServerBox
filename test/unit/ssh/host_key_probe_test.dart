@@ -5,6 +5,7 @@ import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/ssh/host_key_probe.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/res/default.dart';
 import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/stores.dart';
 
@@ -52,10 +53,9 @@ void main() {
     );
 
     Stores.setting.timeout.put(0);
-    expect(RouteDialService.resolveTimeout(), const Duration(seconds: 5));
-    expect(
-      RouteDialService.resolveTimeout(null, const Duration(seconds: 15)),
-      const Duration(seconds: 15),
-    );
+    expect(RouteDialService.resolveTimeout(), kConnectTimeout);
+
+    Stores.setting.timeout.remove();
+    expect(RouteDialService.resolveTimeout(), kConnectTimeout);
   });
 }

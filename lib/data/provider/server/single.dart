@@ -43,6 +43,7 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/monitor_http_source.dart';
 import 'package:server_box/data/provider/server/script_source.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
+import 'package:server_box/data/res/default.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/persistent_shell.dart';
@@ -445,7 +446,7 @@ class ServerNotifier extends _$ServerNotifier
   /// this in step with [ServerState.client].
   SSHClient? _client;
 
-  int _cachedTimeout = 5;
+  int _cachedTimeout = kConnectTimeout.inSeconds;
 
   @override
   ServerState build(String serverId) {
@@ -542,8 +543,7 @@ class ServerNotifier extends _$ServerNotifier
   }
 
   @override
-  Duration get _timeout =>
-      Duration(seconds: _cachedTimeout <= 0 ? 5 : _cachedTimeout);
+  Duration get _timeout => connectTimeoutOf(_cachedTimeout);
 
   @override
   void updateConnection(ServerConn conn) {

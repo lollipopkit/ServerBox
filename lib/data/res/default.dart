@@ -4,3 +4,11 @@ abstract final class Defaults {
   static const editorTheme = 'a11y-light';
   static const editorDarkTheme = 'monokai';
 }
+
+/// How long each step of reaching a server (connect, handshake, sign in) may
+/// take where the user set nothing.
+const kConnectTimeout = Duration(seconds: 15);
+
+/// [seconds] of the `timeOut` setting, or [kConnectTimeout] when not positive.
+Duration connectTimeoutOf(int seconds) =>
+    seconds > 0 ? Duration(seconds: seconds) : kConnectTimeout;

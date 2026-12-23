@@ -29,7 +29,6 @@ import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/redrawing_shell.dart';
 import 'package:server_box/data/terminal/terminal_output_buffer.dart';
 import 'package:server_box/data/terminal/terminal_platform.dart';
@@ -655,17 +654,11 @@ class TerminalSession {
       }
       checkCancelled(client);
     } else {
-      var timeoutSeconds = 5;
-      try {
-        final configured = Stores.setting.timeout.fetch();
-        if (configured > 0) timeoutSeconds = configured;
-      } catch (_) {}
       final dialCancel = DialCancel();
       _dialCancels.add(dialCancel);
       try {
         sshConn = await RouteDialService.dialSsh(
           server,
-          timeout: Duration(seconds: timeoutSeconds),
           onKeyboardInteractive: onKi,
           cancel: dialCancel,
         );

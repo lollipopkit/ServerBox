@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/utils/tcp_connect.dart';
+import 'package:server_box/data/res/default.dart';
 
 /// Bridges any [RouteTransport] onto a loopback `dart:io` [Socket] pair so
 /// APIs requiring a native [Socket] (`HttpClient.connectionFactory`,
@@ -27,7 +28,7 @@ abstract final class LoopbackSocketBridge {
   /// if TLS handshake or connection setup times out or is cancelled).
   static Future<({Socket socket, void Function() abort})> bridge(
     RouteTransport transport, {
-    Duration timeout = const Duration(seconds: 5),
+    Duration timeout = kConnectTimeout,
     DialCancel? cancel,
   }) async {
     if (cancel != null && cancel.isCancelled) {
@@ -230,7 +231,7 @@ abstract final class LoopbackSocketBridge {
   /// [ConnectionTask] suitable for `HttpClient.connectionFactory`.
   static ConnectionTask<Socket> startConnect(
     Future<RouteTransport> Function(DialCancel cancel) openTransport, {
-    Duration bridgeTimeout = const Duration(seconds: 5),
+    Duration bridgeTimeout = kConnectTimeout,
     DialCancel? parentCancel,
   }) {
     final cancel = DialCancel.child(parentCancel);

@@ -28,6 +28,7 @@ import 'package:server_box/data/model/server/ssh_credential.dart';
 import 'package:server_box/data/model/server/ssh_proxy.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/model/server/wol_cfg.dart';
+import 'package:server_box/data/res/default.dart';
 import 'package:server_box/data/res/misc.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/store/sync_records.dart';
@@ -110,7 +111,7 @@ void main() {
     final written = await write('remote.json');
     expect(written, remote.path);
     await becomeAnotherDevice();
-    expect(Stores.setting.timeout.fetch(), 5);
+    expect(Stores.setting.timeout.fetch(), kConnectTimeout.inSeconds);
 
     final rs = _FileRemote(remote);
     await bakSync.sync(throttleMilli: 0, rs: rs);
@@ -183,7 +184,7 @@ void main() {
 
     await bakSync.sync(throttleMilli: 0, rs: _FileRemote(remote));
 
-    expect(Stores.setting.timeout.fetch(), 5);
+    expect(Stores.setting.timeout.fetch(), kConnectTimeout.inSeconds);
   });
 
   test('a device that leaves the settings out carries them on', () async {
@@ -201,7 +202,7 @@ void main() {
     final carried = await uploaded();
     expect(carried.settings['timeOut'], 17);
     expect(carried.snippets, contains('sn1'));
-    expect(Stores.setting.timeout.fetch(), 5);
+    expect(Stores.setting.timeout.fetch(), kConnectTimeout.inSeconds);
   });
 
   test("the Agent's settings sync, by their own switch", () async {

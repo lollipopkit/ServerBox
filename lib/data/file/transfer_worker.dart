@@ -28,6 +28,7 @@ import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/route/node.dart' show NodeKind;
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/res/default.dart';
 import 'package:server_box/src/rust/frb_generated.dart';
 
 const _sftpChunkSize = 32 * 1024;
@@ -161,7 +162,7 @@ Duration _idleTimeout(FileTransfer job) {
 }
 
 Duration _connectTimeout(FileTransfer job) =>
-    Duration(seconds: job.timeoutSeconds <= 0 ? 5 : job.timeoutSeconds);
+    connectTimeoutOf(job.timeoutSeconds);
 
 Future<SSHClient> _connectSsh(
   SshTransferCreds creds,
