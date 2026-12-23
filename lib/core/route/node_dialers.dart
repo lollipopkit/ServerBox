@@ -973,7 +973,8 @@ final class CommandNodeDialer implements NodeDialer {
       snapshot: context.approvedProxyCommands,
     )) {
       if (!context.allowsInteractiveProxyCommandPrompt) {
-        context.unattended?.decline();
+        // Without `unattended.decline()`: another route may yet connect, or
+        // fail for a reason of its own.
         throw ProxyCommandApprovalRequiredException(
           node.id,
           ProxyCommandTrust.digestOf(node.command),

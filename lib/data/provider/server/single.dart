@@ -1199,10 +1199,11 @@ class ServerNotifier extends _$ServerNotifier
             isTransportFailoverBlocked(fallbackFailure.err) ||
             (fallbackFailure.cause != null &&
                 isTransportFailoverBlocked(fallbackFailure.cause!));
-        final surfacedFailure = fallbackActionable
+        final surfacedFailure =
+            fallbackActionable || isCommandApprovalRequired(primaryFailure.err)
             ? fallbackFailure
             : primaryFailure;
-        final secondaryFailure = fallbackActionable
+        final secondaryFailure = identical(surfacedFailure, fallbackFailure)
             ? primaryFailure
             : fallbackFailure;
         if (secondOutcome.closeClient &&

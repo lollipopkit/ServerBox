@@ -41,6 +41,9 @@ bool isSshAuthCancelled(Object error) => switch (error) {
 /// `userDecision` (dialing stops), `certUnconfirmed` is `firstContact`.
 bool isTransportFailoverBlocked(Object error) => switch (error) {
   ServerChangedConcurrently() => true,
+  // Raised only where nobody may be asked. The other transport does not run
+  // the command, so it needs no answer.
+  ProxyCommandApprovalRequiredException() => false,
   SSHHostkeyError() => true,
   SshInteractionRequired() => true,
   SshAuthCancelled() => true,
@@ -59,6 +62,15 @@ bool isTransportFailoverBlocked(Object error) => switch (error) {
     MonitorHttpErrType.cancelled => true,
     _ => false,
   },
+  _ => false,
+};
+
+/// Whether [error] is only that a `ProxyCommand` awaits approval: not what to
+/// report once another transport was tried and failed for a reason of its own.
+bool isCommandApprovalRequired(Object? error) => switch (error) {
+  ProxyCommandApprovalRequiredException() => true,
+  SSHErr(:final cause?) => isCommandApprovalRequired(cause),
+  ServerTcpErr(:final cause?) => isCommandApprovalRequired(cause),
   _ => false,
 };
 
@@ -119,15 +131,17 @@ Future<ServerTransportAttemptResult<T>> tryServerTransports<T>(
       onSuccess?.call(current, value);
       return (transport: current, value: value, failedOver: i > 0);
     } catch (e, s) {
-      firstError ??= e;
-      firstStack ??= s;
+      if (firstError == null || isCommandApprovalRequired(firstError)) {
+        firstError = e;
+        firstStack = s;
+      }
       final canContinue =
           hasNext &&
           !isTransportFailoverBlocked(e) &&
           (shouldFallback?.call(e) ?? true);
       if (!canContinue) {
         if (rethrowFirst && !isTransportFailoverBlocked(e)) {
-          Error.throwWithStackTrace(firstError, firstStack);
+          Error.throwWithStackTrace(firstError, firstStack ?? s);
         }
         rethrow;
       }
@@ -145,5 +159,5 @@ Future<ServerTransportAttemptResult<T>> tryServerTransports<T>(
     }
   }
 
-  Error.throwWithStackTrace(firstError!, firstStack!);
+  Error.throwWithStackTrace(firstError!, firstStack ?? StackTrace.current);
 }

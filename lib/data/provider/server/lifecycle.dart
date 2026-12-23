@@ -5,7 +5,7 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 typedef ServerLifecycleHook = Future<void> Function(String serverId);
 typedef ServerRenameHook = Future<void> Function(String oldId, String newId);
 typedef ServerRefreshHandler =
-    Future<void> Function({Spi? spi, bool onlyFailed});
+    Future<void> Function({Spi? spi, bool onlyFailed, bool interactive});
 
 /// Container-scoped lifecycle hooks for server deletion, rename, and refresh.
 ///
@@ -75,7 +75,12 @@ final class ServerLifecycle {
     }
   }
 
-  Future<void> requestRefresh({Spi? spi, bool onlyFailed = false}) async {
+  /// [interactive] is whether a refresh of [spi] may ask the person anything.
+  Future<void> requestRefresh({
+    Spi? spi,
+    bool onlyFailed = false,
+    bool interactive = true,
+  }) async {
     final handler = _refreshHandler;
     if (handler == null) {
       Loggers.app.warning(
@@ -83,7 +88,11 @@ final class ServerLifecycle {
       );
       return;
     }
-    await handler(spi: spi, onlyFailed: onlyFailed);
+    await handler(
+      spi: spi,
+      onlyFailed: onlyFailed,
+      interactive: interactive,
+    );
   }
 }
 

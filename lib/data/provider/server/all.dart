@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/plugin/plugin_metrics.dart';
-import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/route_planner.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/service/scoped_token.dart';
@@ -671,17 +670,27 @@ class ServersNotifier extends _$ServersNotifier {
     }
   }
 
-  /// Whether dialing [spi] comes to a `ProxyCommand` nobody approved on this
-  /// device before anything else: through its first route, or, raced, through
-  /// every one, since a race leaves commands for last. A command that is only
-  /// a fallback stops nothing: what is ahead of it may well connect.
+  /// Whether every way to [spi] runs a `ProxyCommand` nobody approved on this
+  /// device, so that nothing connects until someone does. With any other way
+  /// it is polled over that one ([DialFailureClass.unapprovedCommand]).
   static bool _awaitsCommandApproval(Spi spi) {
     if (!getIt.isRegistered<NodeStore>()) return false;
     final enabled = spi.routes.where((r) => r.enabled);
-    if (enabled.isEmpty) return false;
-    return RouteDialService.resolveDialMode(null, spi.dialMode) == DialMode.race
-        ? enabled.every((r) => _runsUnapprovedCommand(r.nodeId))
-        : _runsUnapprovedCommand(enabled.first.nodeId);
+    return enabled.isNotEmpty &&
+        enabled.every((r) => _runsUnapprovedCommand(r.nodeId));
+  }
+
+  /// Connects [spi] after it was added or changed: asking what the person has
+  /// to answer, except to approve a command, which waits until they connect it.
+  void _refreshChanged(Spi spi) {
+    final asksForCommand =
+        getIt.isRegistered<NodeStore>() &&
+        spi.routes.any((r) => r.enabled && _runsUnapprovedCommand(r.nodeId));
+    unawaited(
+      ref
+          .read(serverLifecycleProvider)
+          .requestRefresh(spi: spi, interactive: !asksForCommand),
+    );
   }
 
   /// Whether the way to [nodeId] runs an unapproved `ProxyCommand`.
@@ -731,7 +740,7 @@ class ServersNotifier extends _$ServersNotifier {
       manualDisconnectedIds: newManualDisconnected,
     );
     if (!skipRefresh) {
-      unawaited(ref.read(serverLifecycleProvider).requestRefresh(spi: spi));
+      _refreshChanged(spi);
     }
   }
 
@@ -982,9 +991,7 @@ class ServersNotifier extends _$ServersNotifier {
       TryLimiter.reset(newSpi.id);
       if (!newManualDisconnected.contains(newSpi.id) &&
           !_awaitsCommandApproval(newSpi)) {
-        unawaited(
-          ref.read(serverLifecycleProvider).requestRefresh(spi: newSpi),
-        );
+        _refreshChanged(newSpi);
       }
     }
     for (final sid in indirectIds) {
@@ -993,7 +1000,7 @@ class ServersNotifier extends _$ServersNotifier {
           !newManualDisconnected.contains(sid) &&
           !_awaitsCommandApproval(dep)) {
         TryLimiter.reset(sid);
-        unawaited(ref.read(serverLifecycleProvider).requestRefresh(spi: dep));
+        _refreshChanged(dep);
       }
     }
   }
@@ -1273,7 +1280,7 @@ class ServersNotifier extends _$ServersNotifier {
           !newManualDisconnected.contains(sid) &&
           !_awaitsCommandApproval(dep)) {
         TryLimiter.reset(sid);
-        unawaited(lifecycle.requestRefresh(spi: dep));
+        _refreshChanged(dep);
       }
     }
 

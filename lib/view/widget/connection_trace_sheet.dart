@@ -2076,7 +2076,8 @@ String _networkLabel(DialNetworkKind kind) => switch (kind) {
 String _failureClassLabel(DialFailureClass cls) => switch (cls) {
   DialFailureClass.unreachable => l10n.traceFailUnreachable,
   DialFailureClass.verificationMismatch => l10n.traceFailVerifyMismatch,
-  DialFailureClass.firstContact => l10n.traceFailFirstContact,
+  DialFailureClass.firstContact ||
+  DialFailureClass.unapprovedCommand => l10n.traceFailFirstContact,
   DialFailureClass.authentication => l10n.traceFailAuth,
   DialFailureClass.proxyDenial => l10n.traceFailProxyDenial,
   DialFailureClass.userDecision => l10n.traceFailUserDecision,

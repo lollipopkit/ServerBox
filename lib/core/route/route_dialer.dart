@@ -63,7 +63,7 @@ typedef MonitorCandidateAuthenticator =
 /// - Slow-start device hops (`TailcatNode` or cold `TailscaleNode`) launch
 ///   after fast candidates in a race.
 /// - Failures prune remaining candidates by typed class: host key mismatch /
-///   proxy denial exclude by node; auth failure excludes by credential; user
+///   proxy denial / a command awaiting approval exclude by node; auth failure excludes by credential; user
 ///   decision / configuration stop immediately.
 final class RouteDialer {
   /// Every SSH destination among [candidates]: a host key one of them pins is
@@ -1725,7 +1725,8 @@ final class RouteDialer {
     switch (failureClass) {
       case DialFailureClass.userDecision || DialFailureClass.configuration:
         return true;
-      case DialFailureClass.verificationMismatch:
+      case DialFailureClass.verificationMismatch ||
+          DialFailureClass.unapprovedCommand:
         excludedNodes.add(failingNodeId);
         return false;
       case DialFailureClass.proxyDenial:

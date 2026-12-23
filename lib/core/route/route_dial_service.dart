@@ -866,8 +866,11 @@ abstract final class RouteDialService {
           // Nothing but the link failing, whichever hop (SSH, Tailscale, a
           // proxy) said so: what a Monitor caller knows as a network error.
           if (err is! MonitorHttpErr &&
+              err is! ProxyCommandApprovalRequiredException &&
               e.failures.every(
-                (f) => f.failureClass == DialFailureClass.unreachable,
+                (f) =>
+                    f.failureClass == DialFailureClass.unreachable ||
+                    f.failureClass == DialFailureClass.unapprovedCommand,
               )) {
             Error.throwWithStackTrace(
               MonitorHttpErr(type: MonitorHttpErrType.net, message: '$err'),

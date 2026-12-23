@@ -174,7 +174,8 @@ void main() {
         ),
         throwsA(isA<SshInteractionRequired>()),
       );
-      expect(unattended.needsUser, isTrue);
+      // Says nothing of the routes after it.
+      expect(unattended.needsUser, isFalse);
       expect(prompted, isFalse);
       expect(marker.existsSync(), isFalse);
     }, skip: Platform.isWindows);
@@ -407,6 +408,7 @@ Host serverbox-proxycommand-poc
       final unregister = container.read(serverLifecycleProvider).onRefresh(({
         Spi? spi,
         bool onlyFailed = false,
+        bool interactive = true,
       }) async {
         if (spi != null) refreshedIds.add(spi.id);
       });
@@ -718,80 +720,142 @@ Host serverbox-proxycommand-poc
       );
     });
 
-    test('a server is parked only when a dial would reach the unapproved command first', () async {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-      final refreshed = <String>[];
-      addTearDown(
-        container.read(serverLifecycleProvider).onRefresh(({
-          Spi? spi,
-          bool onlyFailed = false,
-        }) async {
-          if (spi != null) refreshed.add(spi.id);
-        }),
-      );
+    group('an unapproved command beside another way in', () {
+      late ProviderContainer container;
+      late _RecordingDialHooks hooks;
+      late Map<String, bool> refreshed;
 
-      Future<bool> parked(
-        String id, {
-        required bool directFirst,
-        DialMode? mode,
-      }) async {
-        final cred = route.SshCredential(
-          id: 'c-$id',
-          ownerServerId: id,
+      setUp(() {
+        container = ProviderContainer();
+        addTearDown(container.dispose);
+        refreshed = {};
+        addTearDown(
+          container.read(serverLifecycleProvider).onRefresh(({
+            Spi? spi,
+            bool onlyFailed = false,
+            bool interactive = true,
+          }) async {
+            if (spi != null) refreshed[spi.id] = interactive;
+          }),
+        );
+        hooks = _RecordingDialHooks();
+        final previous = SshDialHooks.current;
+        SshDialHooks.current = hooks;
+        addTearDown(() => SshDialHooks.current = previous);
+      });
+
+      /// A server reached through a command first, then as [direct] says.
+      Future<Spi> save({required bool direct}) async {
+        const cred = route.SshCredential(
+          id: 'c-x',
+          ownerServerId: 'x',
           user: 'demo',
         );
-        final cmd = CommandNode(
-          id: 'cmd-$id',
-          ownerServerId: id,
+        const cmd = CommandNode(
+          id: 'cmd-x',
+          ownerServerId: 'x',
           command: 'nc %h %p',
         );
-        final direct = SshNode(
-          id: 'direct-$id',
-          ownerServerId: id,
-          host: '10.0.0.1',
-          credentialId: cred.id,
-        );
-        final proxied = SshNode(
-          id: 'proxied-$id',
-          ownerServerId: id,
+        const proxied = SshNode(
+          id: 'proxied-x',
+          ownerServerId: 'x',
           host: '10.0.0.2',
-          credentialId: cred.id,
-          via: cmd.id,
+          credentialId: 'c-x',
+          via: 'cmd-x',
         );
-        final order = directFirst ? [direct, proxied] : [proxied, direct];
+        const plain = SshNode(
+          id: 'plain-x',
+          ownerServerId: 'x',
+          host: '10.0.0.1',
+          credentialId: 'c-x',
+        );
+        final spi = Spi(
+          id: 'x',
+          name: 'x',
+          routes: [
+            const ServerRoute(nodeId: 'proxied-x'),
+            if (direct) const ServerRoute(nodeId: 'plain-x'),
+          ],
+          dialMode: DialMode.sequential,
+        );
         await container.read(serversProvider.notifier).save(
           null,
-          Spi(
-            id: id,
-            name: id,
-            routes: [for (final n in order) ServerRoute(nodeId: n.id)],
-            dialMode: mode,
-          ),
+          spi,
           ownedCredentials: [cred],
-          ownedNodes: [cmd, direct, proxied],
+          ownedNodes: [cmd, proxied, if (direct) plain],
         );
-        final isParked = container
-            .read(serversProvider)
-            .manualDisconnectedIds
-            .contains(id);
-        expect(refreshed.contains(id), !isParked);
-        return isParked;
+        return spi;
       }
 
-      expect(
-        await parked('a', directFirst: true, mode: DialMode.sequential),
-        isFalse,
-      );
-      expect(
-        await parked('b', directFirst: false, mode: DialMode.sequential),
-        isTrue,
-      );
-      // A race runs a command only after everything else failed.
-      expect(
-        await parked('c', directFirst: false, mode: DialMode.race),
-        isFalse,
-      );
+      bool parked() =>
+          container.read(serversProvider).manualDisconnectedIds.contains('x');
+
+      test('is polled over that one, never asking', () async {
+        final spi = await save(direct: true);
+        expect(parked(), isFalse);
+        expect(refreshed, {'x': false});
+
+        // What failed is the way that was tried: polling goes on, where an
+        // approval nobody gave would end it.
+        await expectLater(
+          RouteDialService.dialSsh(spi, allowProxyCommandPrompt: false),
+          throwsA(isNot(isA<SshInteractionRequired>())),
+        );
+        expect(hooks.opened, ['']);
+        hooks.opened.clear();
+        final unattended = NonInteractiveSsh();
+        await expectLater(
+          RouteDialService.dialSsh(spi, unattended: unattended),
+          throwsA(isNot(isA<SshInteractionRequired>())),
+        );
+        expect(hooks.opened, ['']);
+        expect(unattended.needsUser, isFalse);
+      });
+
+      test('waits when there is no other', () async {
+        final spi = await save(direct: false);
+        expect(parked(), isTrue);
+        expect(refreshed, isEmpty);
+        await expectLater(
+          RouteDialService.dialSsh(spi, allowProxyCommandPrompt: false),
+          throwsA(isA<ProxyCommandApprovalRequiredException>()),
+        );
+        expect(hooks.opened, isEmpty);
+      });
+
+      test('goes on to the other transport, whose failure is the one told', () async {
+        const approval = ProxyCommandApprovalRequiredException('cmd-x', 'd');
+        const both = [ServerTransport.ssh, ServerTransport.monitorHttp];
+        final reached = await tryServerTransports<String>(
+          both,
+          run: (transport, {required hasNext}) async =>
+              transport == ServerTransport.ssh ? throw approval : 'agent',
+        );
+        expect(reached.value, 'agent');
+
+        const down = SocketException('agent down');
+        await expectLater(
+          tryServerTransports<String>(
+            both,
+            run: (transport, {required hasNext}) async =>
+                throw transport == ServerTransport.ssh ? approval : down,
+          ),
+          throwsA(same(down)),
+        );
+        // A person's refusal still ends it.
+        var tried = 0;
+        await expectLater(
+          tryServerTransports<String>(
+            both,
+            run: (transport, {required hasNext}) async {
+              tried++;
+              throw const ProxyCommandRejectedException();
+            },
+          ),
+          throwsA(isA<ProxyCommandRejectedException>()),
+        );
+        expect(tried, 1);
+      });
     });
 
     test('approval-derived parking clears on route removal or approval while preserving manual disconnects', () async {
@@ -802,6 +866,7 @@ Host serverbox-proxycommand-poc
       final unregister = container.read(serverLifecycleProvider).onRefresh(({
         Spi? spi,
         bool onlyFailed = false,
+        bool interactive = true,
       }) async {
         if (spi != null) refreshedIds.add(spi.id);
       });

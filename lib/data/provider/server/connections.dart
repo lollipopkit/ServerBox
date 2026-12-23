@@ -70,7 +70,8 @@ final class ServerConnections {
         },
       );
 
-  /// If [spi] is specified, refreshes only that server interactively.
+  /// If [spi] is specified, refreshes only that server, asking what the person
+  /// has to answer unless [interactive] is false.
   /// If [onlyFailed] is true, refreshes only failed servers.
   /// If [shouldContinue] is supplied and returns false after the network probe,
   /// the sweep is skipped.
@@ -80,6 +81,7 @@ final class ServerConnections {
     Spi? spi,
     bool onlyFailed = false,
     bool skipInFlight = false,
+    bool interactive = true,
     bool Function()? shouldContinue,
   }) async {
     if (spi != null) {
@@ -94,7 +96,7 @@ final class ServerConnections {
       _ref.read(serversProvider.notifier).clearManualDisconnected(spi.id);
       TryLimiter.reset(spi.id);
       final serverNotifier = _ref.read(serverProvider(spi.id).notifier);
-      await serverNotifier.refresh(interactive: true);
+      await serverNotifier.refresh(interactive: interactive);
       return;
     }
     // Before the snapshot: a poll must not start on routes a detected change

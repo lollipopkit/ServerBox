@@ -47,6 +47,11 @@ enum DialFailureClass {
   /// remaining candidate traversing that proxy node.
   proxyDenial,
 
+  /// A `ProxyCommand` nobody approved on this device, met by a dial that may
+  /// not ask -> exclude every remaining candidate that runs it. Not
+  /// [userDecision]: nothing was refused, and the next route needs no answer.
+  unapprovedCommand,
+
   /// Explicit user refusal or cancellation (`SSHHostkeyRejected`,
   /// `SshAuthCancelled`, `SshInteractionRequired`, `MonitorHttpErrType.cancelled`,
   /// `DialCancelledException`) -> stop the entire dial immediately.
@@ -140,7 +145,13 @@ final class RouteDialException implements Exception {
     for (final f in latestByRoute.values) {
       if (CloudflareAccessErr.loginRequiredIn(f.error) != null) return f;
     }
-    return failures.last;
+    // An unapproved command is why nothing connected only when it is all there
+    // was: beside a route that was tried and failed, that one is, and a poll
+    // keeps trying it.
+    return failures.lastWhere(
+      (f) => f.failureClass != DialFailureClass.unapprovedCommand,
+      orElse: () => failures.last,
+    );
   }
 
   /// Representative underlying error for callers that surface a single error
@@ -224,6 +235,8 @@ DialFailureClass classifyDialFailure(
         ServerChangedConcurrently() ||
         PrivateKeyChangedException():
       return DialFailureClass.configuration;
+    case ProxyCommandApprovalRequiredException():
+      return DialFailureClass.unapprovedCommand;
     case DialCancelledException() ||
         SshAuthCancelled() ||
         SshInteractionRequired() ||

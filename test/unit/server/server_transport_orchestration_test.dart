@@ -15,6 +15,7 @@ import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/exec.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/server.dart';
@@ -1151,6 +1152,43 @@ void main() {
       expect(TryLimiter.canTry('${spi.id}#shell'), isTrue);
     });
 
+    test('an unapproved ProxyCommand leaves the status to Monitor, and keeps polling it while down', () async {
+      final spi = seedDualStatus(preferred: ServerTransport.ssh);
+      final container = ProviderContainer(
+        overrides: [
+          serverProvider(spi.id).overrideWith(
+            () => ServerNotifier(
+              sshClientFactory: (
+                spi, {
+                required timeout,
+                onKeyboardInteractive,
+                unattended,
+              }) async => throw const ProxyCommandApprovalRequiredException(
+                'cmd',
+                'digest',
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(serversProvider);
+      final notifier = container.read(serverProvider(spi.id).notifier);
+
+      metricsFails = true;
+      await notifier.refresh();
+      final down = container.read(serverProvider(spi.id));
+      expect(down.conn, ServerConn.failed);
+      // An error of this type is what a poll skips a server for.
+      expect(down.status.err, isA<MonitorHttpErr>());
+
+      metricsFails = false;
+      await notifier.refresh();
+      final up = container.read(serverProvider(spi.id));
+      expect(up.conn, ServerConn.finished);
+      expect(up.activeTransport, ServerTransport.monitorHttp);
+    });
+
     test('TryLimiter counts only once when both primary and fallback fail', () async {
       Stores.setting.maxRetryCount.put(2);
       metricsFails = true;
@@ -1510,10 +1548,10 @@ void main() {
       await lifecycle.requestRefresh();
 
       final seen = <String>[];
-      final unreg1 = lifecycle.onRefresh(({spi, onlyFailed = false}) async {
+      final unreg1 = lifecycle.onRefresh(({spi, onlyFailed = false, interactive = true}) async {
         seen.add('h1:$onlyFailed');
       });
-      final unreg2 = lifecycle.onRefresh(({spi, onlyFailed = false}) async {
+      final unreg2 = lifecycle.onRefresh(({spi, onlyFailed = false, interactive = true}) async {
         seen.add('h2:$onlyFailed');
       });
 
