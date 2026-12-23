@@ -13,6 +13,7 @@ import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/terminal/redrawing_shell.dart';
+import 'package:server_box/data/terminal/shell_pin.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 
@@ -857,6 +858,68 @@ void main() {
         throwsA(isA<TerminalSessionClosed>()),
       );
       expect(dialCalled, isFalse);
+    });
+
+    group('pinned to the connection a listing came over', () {
+      late Spi dual;
+
+      TerminalSession pinned(ShellPin pin) {
+        final session = TerminalSession(
+          source: ServerSource(dual),
+          sshDialer: (_, {onKeyboardInteractive}) async =>
+              throw StateError('dials nothing of its own'),
+        )..pin = pin;
+        addTearDown(session.close);
+        return session;
+      }
+
+      setUp(() {
+        dual = seedDualServer(
+          id: 'dual-pinned',
+          name: 'dual',
+          host: '10.0.0.1',
+          user: 'root',
+          monitorUrl: 'http://127.0.0.1:1',
+        );
+      });
+
+      test('takes that SSH connection and leaves it open', () async {
+        final listed = SSHClient(IdleSshSocket(), username: 'root');
+        final poller = SSHClient(IdleSshSocket(), username: 'root');
+        addTearDown(listed.close);
+        addTearDown(poller.close);
+
+        final adopting = pinned(SshShellPin(listed));
+        // Neither the poller's connection nor the route it is on by now.
+        adopting.adopt(
+          poller,
+          granted: MonitorAccess.granted,
+          activeTransport: ServerTransport.monitorHttp,
+          viaHop: false,
+        );
+        expect(adopting.client, same(listed));
+
+        final connecting = pinned(SshShellPin(listed));
+        await connecting.connect(activeTransport: ServerTransport.monitorHttp);
+        expect(connecting.client, same(listed));
+        connecting.close();
+        adopting.close();
+        expect(listed.isClosed, isFalse);
+      });
+
+      test('takes the Monitor though the server is on SSH', () async {
+        final poller = SSHClient(IdleSshSocket(), username: 'root');
+        addTearDown(poller.close);
+        final session = pinned(const MonitorShellPin(nodeId: 'gone'));
+        session.adopt(
+          poller,
+          activeTransport: ServerTransport.ssh,
+          viaHop: false,
+        );
+        expect(session.backend, isA<MonitorShellBackend>());
+        // The node that listed is not there: refused, not opened elsewhere.
+        await expectLater(session.openShell(), throwsA(anything));
+      });
     });
 
     test(

@@ -11,7 +11,8 @@ extension _Init on SSHPageState {
     bool allowAdoptMonitor = true,
   }) async {
     final spi = widget.args.spi;
-    final shared = excludeTransports.contains(ServerTransport.ssh)
+    final shared =
+        excludeTransports.contains(ServerTransport.ssh) || _sess.pin != null
         ? null
         : await _awaitServerClient();
     if (!mounted) throw const TerminalSessionClosed();
@@ -233,6 +234,9 @@ extension _Init on SSHPageState {
               : null;
           _bindForegroundSession(session, startupInputRunId: startupRunId);
           _setConnectionStep(TerminalConnectionStep.ready);
+          // The command goes into the shell just opened; whatever a reconnect
+          // opens later is not for it.
+          _sess.pin = null;
           if (startupRunId != null) {
             unawaited(_runStartupInput(runId: startupRunId));
           }
@@ -248,6 +252,7 @@ extension _Init on SSHPageState {
           // failing after capabilities passed, or a stale adopted backend),
           // exclude it and immediately try the remaining enabled transport.
           if (spi != null &&
+              _sess.pin == null &&
               SpiRouteQuery.fallbackTransportOf(spi) != null &&
               !isTransportFailoverBlocked(error)) {
             if (failedTransport != null &&

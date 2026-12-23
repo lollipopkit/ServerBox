@@ -5,6 +5,7 @@ import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/terminal/session_manager.dart';
+import 'package:server_box/data/terminal/shell_pin.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:xterm_plus/ui.dart' show TerminalViewState;
@@ -45,6 +46,9 @@ final class SshPageArgs {
   /// Whether [initCmd] starts with sudo, whose prompt is then answered from
   /// the session's sudo password (`TerminalSession.answersSudo`).
   final bool initCmdSudo;
+
+  /// The only connection [initCmd] may run on (`TerminalSession.pin`).
+  final ShellPin? pin;
   final Snippet? initSnippet;
 
   /// What ends the program [initCmd] started without ending the shell under
@@ -100,6 +104,7 @@ final class SshPageArgs {
     this.initCmd,
     this.reenter = false,
     this.initCmdSudo = false,
+    this.pin,
     this.initSnippet,
     this.detachInput,
     this.session,
@@ -133,6 +138,7 @@ final class SshPageArgs {
     initCmd: initCmd,
     reenter: reenter,
     initCmdSudo: initCmdSudo,
+    pin: pin,
     initSnippet: initSnippet,
     detachInput: detachInput,
     session: session,

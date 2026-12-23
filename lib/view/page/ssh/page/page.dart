@@ -259,7 +259,8 @@ class SSHPageState extends ConsumerState<SSHPage>
       widget.args.session ??
       (TerminalSession(source: widget.args.source)
         ..reenter = widget.args.reenter ? widget.args.initCmd : null
-        ..answersSudo = widget.args.initCmdSudo);
+        ..answersSudo = widget.args.initCmdSudo
+        ..pin = widget.args.pin);
 
   late final TmuxPageController _tmuxPageController = TmuxPageController(
     session: _sess,

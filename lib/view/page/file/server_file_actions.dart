@@ -10,6 +10,7 @@ import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/shell_pin.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/src/rust/api/files.dart' as files;
 import 'package:server_box/view/page/file/download.dart';
@@ -37,6 +38,9 @@ mixin ServerFileActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
     String path, {
     required bool forceEditor,
   });
+
+  /// The connection the listing came over, which commands about it run on.
+  ShellPin get shellPin;
 
   /// Whether the terminal editor is started with sudo.
   bool get editsWithSudo => false;
@@ -101,6 +105,7 @@ mixin ServerFileActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
     final sudo = editsWithSudo;
     await _inTerminal(
       handle,
+      shellPin,
       files.filesEditorCommand(editor: editor, path: path, sudo: sudo),
       sudo: sudo,
     );
@@ -145,6 +150,8 @@ mixin ServerFileActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
     if (!_typable(path) || !_typable(dir)) return;
     final cmd = files.filesExtractCommand(path: path);
     if (cmd == null) return;
+    // Before the question, as [_download]'s source is.
+    final pin = shellPin;
     final confirm = await context.showSheet<bool>(
       title: libL10n.attention,
       child: SelectableText(
@@ -156,11 +163,16 @@ mixin ServerFileActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
     if (confirm != true || !mounted) return;
     // In a terminal rather than silently: unpacking can take a while, can ask
     // about overwriting, and can fail in ways only its own output explains.
-    await _inTerminal(handle, files.filesInDirCommand(dir: dir, command: cmd));
+    await _inTerminal(
+      handle,
+      pin,
+      files.filesInDirCommand(dir: dir, command: cmd),
+    );
   }
 
   Future<void> _inTerminal(
     FileBrowserHandle handle,
+    ShellPin pin,
     String command, {
     bool sudo = false,
   }) async {
@@ -170,6 +182,7 @@ mixin ServerFileActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
         source: ServerSource(fileServer),
         initCmd: command,
         initCmdSudo: sudo,
+        pin: pin,
       ),
     );
     if (mounted) await handle.refresh();

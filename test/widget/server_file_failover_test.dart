@@ -21,6 +21,7 @@ import 'package:server_box/data/provider/file_transfer.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/shell_pin.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/file/file_browser.dart';
 import 'package:server_box/view/page/file/send_to.dart';
@@ -405,6 +406,8 @@ void main() {
       await page.openServerFile(handle(), conf, '/srv/a.conf', forceEditor: false);
       expect(terminals.single.initCmd, "vim '/srv/a.conf'");
       expect(terminals.single.initCmdSudo, isFalse);
+      // On what listed the file, whatever route the server is on by then.
+      expect(terminals.single.pin, isA<MonitorShellPin>());
 
       // Typed into a shell, a newline is Enter.
       await page.openServerFile(handle(), conf, '/srv/a\nb', forceEditor: true);

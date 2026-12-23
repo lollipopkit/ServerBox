@@ -25,6 +25,7 @@ import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/shell_pin.dart';
 import 'package:server_box/view/page/file/download.dart';
 import 'package:server_box/view/page/file/file_browser.dart';
 import 'package:server_box/view/page/file/file_edit.dart';
@@ -870,6 +871,10 @@ class _MonitorFilePageState extends ConsumerState<_MonitorFilePage>
 
   @override
   Spi get fileServer => _spi;
+
+  @override
+  ShellPin get shellPin =>
+      MonitorShellPin(nodeId: _displayedNodeId, graph: _displayedGraph);
 
   @override
   FileRef serverRefOf(String path) =>

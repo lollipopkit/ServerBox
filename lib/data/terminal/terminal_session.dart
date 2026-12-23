@@ -30,6 +30,7 @@ import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/terminal/redrawing_shell.dart';
+import 'package:server_box/data/terminal/shell_pin.dart';
 import 'package:server_box/data/terminal/terminal_output_buffer.dart';
 import 'package:server_box/data/terminal/terminal_platform.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
@@ -244,6 +245,11 @@ class TerminalSession {
     if (changed) _titleMeta.bump();
   }
 
+  /// The only connection a shell may be opened on. Until the command it is for
+  /// has been typed: a reconnect after that types nothing, and may take any
+  /// route.
+  ShellPin? pin;
+
   /// The live tmux control client and restore metadata owned by this session.
   final tmux = TerminalTmuxState();
 
@@ -382,6 +388,12 @@ class TerminalSession {
     String? activeRouteNodeId,
   }) {
     if (_backend != null) return;
+    if (pin case final pin?) {
+      final (backend, owned) = _pinnedBackend(pin, agentCapabilities);
+      _backend = backend;
+      _ownsBackend = owned;
+      return;
+    }
     // A console is opened for itself, by [connect]: nobody else holds one.
     if (source is ConsoleSource) return;
     // Nothing to adopt on this device: there is no connection anybody else
@@ -445,7 +457,7 @@ class TerminalSession {
     // Owned from the moment it is installed, and installed only if the
     // session is still open: a close while this was connecting has already
     // let go of the backend, and is not called again for this one.
-    ShellBackend install(ShellBackend backend) {
+    ShellBackend install(ShellBackend backend, {bool owned = true}) {
       if (closes != _closes) {
         try {
           backend.close();
@@ -462,8 +474,13 @@ class TerminalSession {
           Loggers.app.warning('Failed to close replaced shell backend', e, st);
         }
       }
-      _ownsBackend = true;
+      _ownsBackend = owned;
       return _backend = backend;
+    }
+
+    if (pin case final pin?) {
+      final (backend, owned) = _pinnedBackend(pin, agentCapabilities);
+      return install(backend, owned: owned);
     }
 
     if (source case final ConsoleSource console) {
@@ -789,6 +806,25 @@ class TerminalSession {
   }
 
   /// The agent's own shell, when [serverShellUsesAgent] says it is the one.
+  /// The backend [pin] names, and whether it is this session's to close.
+  (ShellBackend, bool) _pinnedBackend(
+    ShellPin pin,
+    MonitorCapabilities? agentCapabilities,
+  ) => switch (pin) {
+    SshShellPin(:final client) => (SshShellBackend(client), false),
+    MonitorShellPin(:final nodeId, :final graph) => (
+      MonitorShellBackend.forServer(
+        spi!,
+        onlyNodeId: nodeId,
+        routeGraph: graph,
+        supportsTmux:
+            agentCapabilities?.features.contains(MonitorFeature.tmuxControl) ??
+            false,
+      ),
+      true,
+    ),
+  };
+
   ShellBackend? _grantedBackend(
     MonitorAccess? granted, {
     MonitorCapabilities? agentCapabilities,
