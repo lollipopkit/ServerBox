@@ -116,8 +116,7 @@ class _SwitcherSheetState extends ConsumerState<_SwitcherSheet> {
             ),
           ),
           Flexible(
-            child: Material(
-              type: MaterialType.transparency,
+            child: InkBoundary(
               child: ListView(
                 shrinkWrap: true,
                 padding: const EdgeInsets.only(bottom: 17),

@@ -546,8 +546,7 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
                     ),
                   ],
                 )
-              : Material(
-                  type: MaterialType.transparency,
+              : InkBoundary(
                   child: ListView.builder(
                     padding: context.padBottom(
                       const EdgeInsets.symmetric(vertical: 4),

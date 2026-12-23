@@ -574,8 +574,7 @@ class _TailscalePeersSheetState extends ConsumerState<_TailscalePeersSheet> {
       );
     }
 
-    return Material(
-      type: MaterialType.transparency,
+    return InkBoundary(
       child: ListView.separated(
         padding: const EdgeInsets.only(bottom: 16),
         itemCount: shown.length,

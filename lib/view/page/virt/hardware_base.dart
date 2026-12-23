@@ -380,20 +380,17 @@ Future<String?> showVirtCpuTypeSheet(BuildContext context, VirtHardware hw) {
     child: SizedBox(
       width: 400,
       height: 420,
-      child: Material(
-        type: MaterialType.transparency,
-        child: ListView(
-          children: [
-            for (final t in hw.cpuTypes)
-              ListTile(
-                key: ValueKey('hw:cputype:$t'),
-                dense: true,
-                title: Text(t, style: UIs.text13),
-                selected: t == hw.cpu.type,
-                onTap: () => context.popSheet(t),
-              ),
-          ],
-        ),
+      child: ListView(
+        children: [
+          for (final t in hw.cpuTypes)
+            ListTile(
+              key: ValueKey('hw:cputype:$t'),
+              dense: true,
+              title: Text(t, style: UIs.text13),
+              selected: t == hw.cpu.type,
+              onTap: () => context.popSheet(t),
+            ),
+        ],
       ),
     ),
     actions: [Btn.cancel()],

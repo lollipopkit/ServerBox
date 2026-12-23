@@ -713,63 +713,55 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
                     .where((m) => m.kind == ffi.PluginExportKind.api)
                     .toList(growable: false) ??
                 const <ffi.PluginMethodInfo>[];
-            return Material(
-              type: MaterialType.transparency,
-              animationDuration: Duration.zero,
-              textStyle: DefaultTextStyle.of(ctx).style,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 10,
-                  children: [
-                    if (plugin == null || apiMethods.isEmpty)
-                      Text(libL10n.empty, style: UIs.text13Grey)
-                    else
-                      for (final m in apiMethods)
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.play_arrow_rounded),
-                          title: Text(
-                            m.name,
-                            style: const TextStyle(fontFamily: 'monospace'),
-                          ),
-                          subtitle: m.params.isEmpty
-                              ? null
-                              : Text(
-                                  m.params.join(', '),
-                                  style: UIs.text12Grey,
-                                ),
-                          enabled: plugin.enabled && !_calling,
-                          onTap: () => _callApiMethod(plugin, m),
+            return SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 10,
+                children: [
+                  if (plugin == null || apiMethods.isEmpty)
+                    Text(libL10n.empty, style: UIs.text13Grey)
+                  else
+                    for (final m in apiMethods)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.play_arrow_rounded),
+                        title: Text(
+                          m.name,
+                          style: const TextStyle(fontFamily: 'monospace'),
                         ),
-                    if (_calling)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 8),
-                        child: Center(child: LoadingRing.small),
+                        subtitle: m.params.isEmpty
+                            ? null
+                            : Text(m.params.join(', '), style: UIs.text12Grey),
+                        enabled: plugin.enabled && !_calling,
+                        onTap: () => _callApiMethod(plugin, m),
                       ),
-                    if (_lastCallError case final err?)
-                      Text(
-                        err,
-                        style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                  if (_calling)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Center(child: LoadingRing.small),
+                    ),
+                  if (_lastCallError case final err?)
+                    Text(
+                      err,
+                      style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                    ),
+                  if (_lastCallOutput case final out?)
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Theme.of(ctx).colorScheme.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(10),
                       ),
-                    if (_lastCallOutput case final out?)
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: Theme.of(ctx).colorScheme.surfaceContainerHigh,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: SelectableText(
-                          out,
-                          style: const TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 12,
-                          ),
+                      child: SelectableText(
+                        out,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
             );
           },

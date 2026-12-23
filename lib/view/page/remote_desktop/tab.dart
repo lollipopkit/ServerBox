@@ -702,55 +702,52 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     await showResizableSheet<void>(
       context,
       builder: (sheetContext) => SafeArea(
-        child: Material(
-          type: MaterialType.transparency,
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              for (final session in state.ordered)
-                ListTile(
-                  selected: session.id == state.activeId,
-                  leading: Semantics(
-                    label: _connectionStateLabel(session.connectionState),
-                    excludeSemantics: true,
-                    child: Tooltip(
-                      message: _connectionStateLabel(session.connectionState),
-                      child: const Icon(Icons.desktop_windows_outlined),
-                    ),
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final session in state.ordered)
+              ListTile(
+                selected: session.id == state.activeId,
+                leading: Semantics(
+                  label: _connectionStateLabel(session.connectionState),
+                  excludeSemantics: true,
+                  child: Tooltip(
+                    message: _connectionStateLabel(session.connectionState),
+                    child: const Icon(Icons.desktop_windows_outlined),
                   ),
-                  title: Text(session.profile.name),
-                  subtitle: Text(_sessionDetail(session)),
-                  trailing: Btn.icon(
-                    text: libL10n.close,
-                    icon: const Icon(Icons.close),
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      ref
-                          .read(remoteDesktopSessionsProvider.notifier)
-                          .close(session.id);
-                    },
-                  ),
+                ),
+                title: Text(session.profile.name),
+                subtitle: Text(_sessionDetail(session)),
+                trailing: Btn.icon(
+                  text: libL10n.close,
+                  icon: const Icon(Icons.close),
                   onTap: () {
+                    Navigator.of(sheetContext).pop();
                     ref
                         .read(remoteDesktopSessionsProvider.notifier)
-                        .select(session.id);
-                    Navigator.of(sheetContext).pop();
+                        .close(session.id);
                   },
                 ),
-              const Divider(height: 17, indent: 17, endIndent: 17),
-              // Last, as in the terminal's sheet: back to the picker, under the
-              // name its entry in the strip has. No icon, as there; the space
-              // keeps the name in line with the sessions above.
-              ListTile(
-                leading: const SizedBox.square(dimension: 24),
-                title: Text(libL10n.select),
                 onTap: () {
+                  ref
+                      .read(remoteDesktopSessionsProvider.notifier)
+                      .select(session.id);
                   Navigator.of(sheetContext).pop();
-                  _openPicker();
                 },
               ),
-            ],
-          ),
+            const Divider(height: 17, indent: 17, endIndent: 17),
+            // Last, as in the terminal's sheet: back to the picker, under the
+            // name its entry in the strip has. No icon, as there; the space
+            // keeps the name in line with the sessions above.
+            ListTile(
+              leading: const SizedBox.square(dimension: 24),
+              title: Text(libL10n.select),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                _openPicker();
+              },
+            ),
+          ],
         ),
       ),
     );

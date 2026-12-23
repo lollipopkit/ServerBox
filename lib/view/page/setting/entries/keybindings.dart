@@ -140,8 +140,7 @@ class _KeybindingsPageState extends ConsumerState<KeybindingsPage> {
           ),
         ),
         Expanded(
-          child: Material(
-            type: MaterialType.transparency,
+          child: InkBoundary(
             child: ListView(
               padding: context.padBottom(
                 const EdgeInsets.symmetric(horizontal: 7),

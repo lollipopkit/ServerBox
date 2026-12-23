@@ -733,8 +733,7 @@ class _QuickOpenState extends ConsumerState<_QuickOpen> {
                     label: l10n.workspaceNoMatch,
                   ),
                 )
-              : Material(
-                  type: MaterialType.transparency,
+              : InkBoundary(
                   child: ListView(
                     children: [
                       for (final it in items)

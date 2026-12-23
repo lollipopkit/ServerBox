@@ -715,8 +715,7 @@ extension _Widgets on _ServerPickerSheetState {
     final lead = extras.length + (divided ? 1 : 0);
     // Isolate ListTile ink (selectedTileColor, hover/splash) to the list
     // viewport so scrolled tiles cannot paint behind the header or footer.
-    return Material(
-      type: MaterialType.transparency,
+    return InkBoundary(
       child: ListView.builder(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         itemCount: lead + shown.length,

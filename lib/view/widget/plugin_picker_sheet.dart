@@ -274,8 +274,7 @@ class _PluginPickerSheetState extends State<_PluginPickerSheet> {
                       ),
                     ),
                   )
-                : Material(
-                    type: MaterialType.transparency,
+                : InkBoundary(
                     child: ListView.builder(
                       shrinkWrap: true,
                       padding: const EdgeInsets.symmetric(vertical: 4),

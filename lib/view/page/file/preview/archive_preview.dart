@@ -200,8 +200,7 @@ class _ArchivePreviewViewState extends ConsumerState<ArchivePreviewView> {
         Expanded(
           child: items.isEmpty
               ? Center(child: Text(libL10n.empty))
-              : Material(
-                  type: MaterialType.transparency,
+              : InkBoundary(
                   child: ListView.separated(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
