@@ -180,4 +180,21 @@ void main() {
 
     expect(SandboxImport.leftBehind, isNull);
   });
+
+  test('symlinks inside the sandbox container are never followed', () async {
+    final outside = await Directory.systemTemp.createTemp('sb-outside-');
+    addTearDown(() => outside.delete(recursive: true));
+    final secret = File('${outside.path}/secret.txt');
+    await secret.writeAsString('do-not-copy');
+
+    await write(src, 'box.hive');
+    await Link('${src.path}/leak.txt').create(secret.path);
+    await Link('${src.path}/leak-dir').create(outside.path);
+
+    expect(await import(), SandboxImportResult.imported);
+
+    expect(exists('box.hive'), isTrue);
+    expect(exists('leak.txt'), isFalse);
+    expect(exists('leak-dir'), isFalse);
+  }, skip: Platform.isWindows);
 }

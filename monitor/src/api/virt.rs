@@ -62,6 +62,9 @@ pub struct VirtState {
     /// told when the configuration changes.
     pve: tokio::sync::Mutex<Option<Arc<Client>>>,
     libvirt: tokio::sync::Mutex<LibvirtState>,
+    /// Serializes cloud-init seed updates within this agent so a non-root run
+    /// and a sudo-elevated retry never overlap on different per-account locks.
+    pub(crate) seed_update: tokio::sync::Mutex<()>,
     /// Consoles resolved by `POST /virt/console`, by the ticket that opens
     /// each — what `/virt/console/ws` connects to. Never sent anywhere.
     consoles: std::sync::Mutex<std::collections::HashMap<String, PendingConsole>>,

@@ -338,12 +338,24 @@ abstract final class SandboxImport {
   /// The directory the copy did not bring across, for the notice to name.
   static String? get leftBehind => _leftBehind;
 
+  static const _maxCopyDepth = 64;
+
   static Future<void> _copyInto({
     required Directory src,
     required Directory dest,
+    int depth = 0,
   }) async {
-    await for (final entity in src.list()) {
+    if (depth > _maxCopyDepth) return;
+    await for (final entity in src.list(followLinks: false)) {
+      if (entity is Link) continue;
       final name = _basename(entity.path);
+      if (name.isEmpty ||
+          name == '.' ||
+          name == '..' ||
+          name.contains('/') ||
+          name.contains('\x00')) {
+        continue;
+      }
 
       // Markers, `.DS_Store`, and whatever else is not the app's.
       if (name.startsWith('.')) continue;
@@ -355,14 +367,15 @@ abstract final class SandboxImport {
         if (_skipDirs.contains(name)) {
           // Only what the user would look for. An empty downloads directory is
           // not something to tell anyone about.
-          if (name != 'cache' && await entity.list().isEmpty == false) {
+          if (name != 'cache' &&
+              await entity.list(followLinks: false).isEmpty == false) {
             _leftBehind ??= _parentOf(entity.path);
           }
           continue;
         }
         final child = Directory(dest.path.joinPath(name));
         await child.create(recursive: true);
-        await _copyInto(src: entity, dest: child);
+        await _copyInto(src: entity, dest: child, depth: depth + 1);
         continue;
       }
 

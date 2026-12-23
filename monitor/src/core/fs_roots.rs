@@ -21,7 +21,7 @@
 //! swapped link reaches, the account could reach anyway.
 
 use crate::utils::lock::RwLockExt;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 
 /// Why a path was refused. Kept apart from "the operation failed" so the API
@@ -79,9 +79,82 @@ pub struct FsRoots {
 #[derive(Debug, Clone, Default)]
 pub struct Protected {
     trees: Vec<PathBuf>,
+    /// A directory and every sibling entry in the same parent whose name starts
+    /// with the same prefix (e.g. `custom_cmds` covering `.bak`, `.old`, `.new`,
+    /// `.lock` and all of their subtrees).
+    tree_prefixes: Vec<(PathBuf, OsString)>,
     named: Vec<(PathBuf, OsString)>,
     /// A name in every subdirectory of a directory (`stacks/*/.env`).
     each: Vec<(PathBuf, OsString)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ComponentKey {
+    Utf8(String),
+    Raw(Vec<u8>),
+    RootDir,
+    CurDir,
+    ParentDir,
+}
+
+fn component_key(component: Component<'_>) -> ComponentKey {
+    match component {
+        Component::Normal(s) => match s.to_str() {
+            Some(utf8) => ComponentKey::Utf8(utf8.to_lowercase()),
+            None => ComponentKey::Raw(s.as_encoded_bytes().to_vec()),
+        },
+        Component::Prefix(p) => {
+            #[cfg(windows)]
+            {
+                use std::path::Prefix;
+                match p.kind() {
+                    Prefix::VerbatimDisk(d) | Prefix::Disk(d) => {
+                        return ComponentKey::Utf8(format!("{}:", (d as char).to_ascii_lowercase()));
+                    }
+                    _ => {}
+                }
+            }
+            match p.as_os_str().to_str() {
+                Some(utf8) => ComponentKey::Utf8(utf8.to_lowercase()),
+                None => ComponentKey::Raw(p.as_os_str().as_encoded_bytes().to_vec()),
+            }
+        }
+        Component::RootDir => ComponentKey::RootDir,
+        Component::CurDir => ComponentKey::CurDir,
+        Component::ParentDir => ComponentKey::ParentDir,
+    }
+}
+
+fn path_eq_ci(a: &Path, b: &Path) -> bool {
+    let mut ca = a.components();
+    let mut cb = b.components();
+    loop {
+        match (ca.next(), cb.next()) {
+            (Some(x), Some(y)) if component_key(x) == component_key(y) => {}
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+fn path_starts_with_ci(path: &Path, prefix: &Path) -> bool {
+    let mut cp = path.components();
+    for want in prefix.components() {
+        let Some(got) = cp.next() else {
+            return false;
+        };
+        if component_key(got) != component_key(want) {
+            return false;
+        }
+    }
+    true
+}
+
+fn name_starts_with_ci(name: &OsStr, prefix: &OsStr) -> bool {
+    match (name.to_str(), prefix.to_str()) {
+        (Some(n), Some(p)) => n.to_lowercase().starts_with(&p.to_lowercase()),
+        _ => name.as_encoded_bytes().starts_with(prefix.as_encoded_bytes()),
+    }
 }
 
 impl Protected {
@@ -100,6 +173,17 @@ impl Protected {
         self.trees.push(settled(dir));
     }
 
+    /// Protects [dir] and every sibling file or directory in the same parent
+    /// whose name begins with [dir]'s leaf name (and everything under them).
+    pub fn tree_prefix(&mut self, dir: &Path) {
+        let path = settled(dir);
+        if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+            self.tree_prefixes.push((parent.to_path_buf(), name.to_os_string()));
+        } else {
+            self.trees.push(path);
+        }
+    }
+
     /// Protects [name] (and names beginning with it) in every subdirectory of
     /// [dir], those made later included: one per deployed web app.
     pub fn in_each(&mut self, dir: &Path, name: &str) {
@@ -108,17 +192,28 @@ impl Protected {
 
     /// Whether [path] — canonical — is protected state.
     pub fn covers(&self, path: &Path) -> bool {
-        if self.trees.iter().any(|tree| path.starts_with(tree)) || runtime_trees().iter().any(|tree| path.starts_with(tree)) {
+        if self.trees.iter().any(|tree| path_starts_with_ci(path, tree))
+            || runtime_trees().iter().any(|tree| path_starts_with_ci(path, tree))
+        {
             return true;
         }
-        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
-            return false;
-        };
-        let name = name.as_encoded_bytes();
-        self.named.iter().any(|(protected_dir, prefix)| {
-            dir == protected_dir && name.starts_with(prefix.as_encoded_bytes())
-        }) || self.each.iter().any(|(parent, prefix)| {
-            dir.parent() == Some(parent.as_path()) && name.starts_with(prefix.as_encoded_bytes())
+        // Check every ancestor as well as the leaf so a caller cannot create
+        // directories beneath a non-existent protected file name (e.g.
+        // `stacks/app/.env/sub` or `config.toml.bak/sub`).
+        path.ancestors().any(|anc| {
+            let (Some(dir), Some(name)) = (anc.parent(), anc.file_name()) else {
+                return false;
+            };
+            self.tree_prefixes
+                .iter()
+                .any(|(prot_parent, prefix)| path_eq_ci(dir, prot_parent) && name_starts_with_ci(name, prefix))
+                || self
+                    .named
+                    .iter()
+                    .any(|(protected_dir, prefix)| path_eq_ci(dir, protected_dir) && name_starts_with_ci(name, prefix))
+                || self.each.iter().any(|(parent, prefix)| {
+                    dir.parent().is_some_and(|p| path_eq_ci(p, parent)) && name_starts_with_ci(name, prefix)
+                })
         })
     }
 
@@ -126,10 +221,14 @@ impl Protected {
     /// state: it is protected, or a directory something protected is in.
     pub fn holds(&self, path: &Path) -> bool {
         self.covers(path)
-            || self.trees.iter().any(|tree| tree.starts_with(path))
-            || runtime_trees().iter().any(|tree| tree.starts_with(path))
-            || self.named.iter().any(|(dir, _)| dir.starts_with(path))
-            || self.each.iter().any(|(dir, _)| dir.starts_with(path) || path.parent() == Some(dir.as_path()))
+            || self.trees.iter().any(|tree| path_starts_with_ci(tree, path))
+            || runtime_trees().iter().any(|tree| path_starts_with_ci(tree, path))
+            || self.tree_prefixes.iter().any(|(parent, _)| path_starts_with_ci(parent, path))
+            || self.named.iter().any(|(dir, _)| path_starts_with_ci(dir, path))
+            || self
+                .each
+                .iter()
+                .any(|(dir, _)| path_starts_with_ci(dir, path) || path.parent().is_some_and(|p| path_eq_ci(p, dir)))
     }
 }
 
@@ -266,13 +365,21 @@ impl FsRoots {
         let Some(name) = path.file_name() else {
             return self.resolve_existing(requested);
         };
+        Self::check_component_name(name)?;
         let parent = std::fs::canonicalize(parent).map_err(|_| FsDenied::OutsideRoots)?;
         let mut resolved = self.check_within(parent)?;
         resolved.push(name);
         if self.protected.covers(&resolved) {
             return Err(FsDenied::OutsideRoots);
         }
-        std::fs::symlink_metadata(&resolved).map_err(|_| FsDenied::OutsideRoots)?;
+        let meta = std::fs::symlink_metadata(&resolved).map_err(|_| FsDenied::OutsideRoots)?;
+        if !meta.file_type().is_symlink() {
+            // Canonicalize non-symlinks so case-insensitive filesystems and
+            // Windows 8.3 short names resolve to their true on-disk name before
+            // re-checking `Protected` and roots.
+            let canonical = std::fs::canonicalize(&resolved).map_err(|_| FsDenied::OutsideRoots)?;
+            return self.check_within(canonical);
+        }
         Ok(resolved)
     }
 
@@ -304,23 +411,43 @@ impl FsRoots {
         };
 
         // Built from the anchor outwards, so nothing in the tail can climb
-        // back out of it.
+        // back out of it; check `Protected` at every step so no intermediate
+        // protected filename (like `.env` or `config.toml.bak`) can be created
+        // as a directory.
         let mut resolved = self.check_within(anchor)?;
         for name in tail.into_iter().rev() {
             if name == ".." || name == "." {
                 return Err(FsDenied::Traversal);
             }
+            Self::check_component_name(&name)?;
             resolved.push(name);
-        }
-        // The new name too: writing `jwt.secret` or a `config.toml.bak-*` is
-        // writing the agent's state as surely as overwriting it is.
-        if self.protected.covers(&resolved) {
-            return Err(FsDenied::OutsideRoots);
+            if self.protected.covers(&resolved) {
+                return Err(FsDenied::OutsideRoots);
+            }
         }
         Ok(resolved)
     }
 
+    fn check_component_name(name: &OsStr) -> Result<(), FsDenied> {
+        if name.as_encoded_bytes().contains(&0) {
+            return Err(FsDenied::Traversal);
+        }
+        #[cfg(windows)]
+        {
+            let s = name.to_string_lossy();
+            // Reject NTFS ADS / drive-colon syntax and Win32 stripped trailing
+            // dots/spaces that can alias protected filenames or parent dirs.
+            if s.contains(':') || s.ends_with('.') || s.ends_with(' ') {
+                return Err(FsDenied::OutsideRoots);
+            }
+        }
+        Ok(())
+    }
+
     fn check_absolute(requested: &str) -> Result<PathBuf, FsDenied> {
+        if requested.contains('\0') {
+            return Err(FsDenied::Traversal);
+        }
         let path = PathBuf::from(requested);
         if !path.is_absolute() {
             return Err(FsDenied::NotAbsolute);
@@ -329,8 +456,12 @@ impl FsRoots {
         // never necessary — a client that knows where it wants to go can say
         // so — and refusing it keeps the two resolvers from having to agree
         // about what a partly-resolvable `..` means.
-        if path.components().any(|c| matches!(c, Component::ParentDir)) {
-            return Err(FsDenied::Traversal);
+        for c in path.components() {
+            match c {
+                Component::ParentDir => return Err(FsDenied::Traversal),
+                Component::Normal(name) => Self::check_component_name(name)?,
+                _ => {}
+            }
         }
         Ok(path)
     }
@@ -345,10 +476,93 @@ impl FsRoots {
         if self.protected.covers(&path) {
             return Err(FsDenied::OutsideRoots);
         }
-        if self.roots.iter().any(|root| path.starts_with(root)) {
+        // Allow-list root matching stays exact on Unix so case-sensitive
+        // filesystems never fail open to sibling directories with different
+        // casing; Windows normalizes drive casing and `\\?\` verbatim prefixes.
+        let within = self.roots.iter().any(|root| {
+            #[cfg(windows)]
+            {
+                path_starts_with_ci(&path, root)
+            }
+            #[cfg(not(windows))]
+            {
+                path.starts_with(root)
+            }
+        });
+        if within {
             Ok(path)
         } else {
             Err(FsDenied::OutsideRoots)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protected_tree_prefix_covers_backup_siblings_and_holds_parent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("server_box");
+        std::fs::create_dir_all(&cfg).unwrap();
+        let custom_cmds = cfg.join("custom_cmds");
+
+        let mut protected = Protected::default();
+        protected.tree_prefix(&custom_cmds);
+        let roots = FsRoots::from_canonical(vec![std::fs::canonicalize(tmp.path()).unwrap()])
+            .protecting(protected);
+
+        let canon_cfg = std::fs::canonicalize(&cfg).unwrap();
+        for blocked in [
+            canon_cfg.join("custom_cmds"),
+            canon_cfg.join("custom_cmds/00100_a"),
+            canon_cfg.join("custom_cmds.bak"),
+            canon_cfg.join("custom_cmds.bak/00100_a"),
+            canon_cfg.join("custom_cmds.old/00100_a"),
+            canon_cfg.join("custom_cmds.new/00100_a"),
+            canon_cfg.join("custom_cmds.lock"),
+            canon_cfg.join("CUSTOM_CMDS.BAK/00100_a"),
+        ] {
+            assert!(
+                roots.resolve_new(blocked.to_str().unwrap()).is_err(),
+                "must block {}",
+                blocked.display()
+            );
+        }
+
+        // Unrelated sibling in the same config directory stays reachable.
+        let other = canon_cfg.join("notes.txt");
+        assert!(roots.resolve_new(other.to_str().unwrap()).is_ok());
+        // Renaming or removing the parent directory holding custom_cmds is blocked.
+        assert!(roots.check_mutable(&canon_cfg).is_err());
+    }
+
+    #[test]
+    fn protected_matching_is_case_insensitive_for_existing_and_new_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let secret = base.join("jwt.secret");
+        std::fs::write(&secret, b"top-secret").unwrap();
+        let stacks = base.join("stacks");
+        std::fs::create_dir_all(stacks.join("app")).unwrap();
+
+        let mut protected = Protected::default();
+        protected.file(&secret);
+        protected.file(&base.join("config.toml"));
+        protected.in_each(&stacks, ".env");
+
+        let roots = FsRoots::from_canonical(vec![base.clone()]).protecting(protected);
+
+        // New paths with uppercase variants are refused.
+        assert!(roots.resolve_new(base.join("CONFIG.TOML").to_str().unwrap()).is_err());
+        assert!(roots.resolve_new(base.join("JWT.SECRET").to_str().unwrap()).is_err());
+        assert!(roots.resolve_new(stacks.join("app/.ENV").to_str().unwrap()).is_err());
+        // Subdirectories beneath non-existent protected file names are refused.
+        assert!(roots.resolve_new(stacks.join("app/.env/sub").to_str().unwrap()).is_err());
+        assert!(roots.resolve_new(base.join("config.toml.bak/sub").to_str().unwrap()).is_err());
+        // Existing secret cannot be resolved via case variants through resolve_entry.
+        assert!(roots.resolve_entry(base.join("JWT.SECRET").to_str().unwrap()).is_err());
+        assert!(roots.resolve_entry(secret.to_str().unwrap()).is_err());
     }
 }

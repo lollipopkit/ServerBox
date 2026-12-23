@@ -73,7 +73,7 @@ fn bin_dir(tag: &str, iso_tool: Option<&str>) -> PathBuf {
     std::fs::create_dir_all(&d).unwrap();
     for tool in [
         "mktemp", "rm", "wc", "tr", "cat", "cp", "ls", "dirname", "chmod", "sh", "sed", "cksum", "base64", "head", "od",
-        "sleep",
+        "sleep", "id", "mkdir", "stat",
     ] {
         let found = ["/usr/bin", "/bin"]
             .iter()
@@ -1259,5 +1259,30 @@ fn overlapping_seed_updates_do_not_both_write() {
     assert!(matches!(ci::parse_seed_update(&b), Err(VirtError::Conflict { .. })), "{b}");
     let uploads = read(&d, "uploads");
     assert!(uploads.contains("sbx-first") && !uploads.contains("sbx-second"), "{uploads}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[cfg(unix)]
+#[test]
+fn seed_update_falls_back_to_private_tmpdir_when_home_unwritable() {
+    use std::io::Write;
+    let seed = "/pool/unwritable-home-cidata.iso";
+    let (d, rev) = update_dir("nohome");
+    let script = ci::seed_update_script(seed, &rev, &cloud_init(), ci::SEED_TOOLS).unwrap();
+    let mut child = Command::new("/bin/sh")
+        .env("PATH", &d)
+        .env("HOME", "/nonexistent-readonly-home")
+        .env_remove("XDG_RUNTIME_DIR")
+        .env("TMPDIR", &d)
+        .current_dir(&d)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let raw = String::from_utf8(out.stdout).unwrap();
+    ci::parse_seed_update(&raw).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }

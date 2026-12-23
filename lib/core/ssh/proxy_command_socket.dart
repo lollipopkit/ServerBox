@@ -715,7 +715,7 @@ class ProxyCommandSocket implements HalfClosableSshSocket {
   /// Nothing that names a real host or user is refused here.
   @visibleForTesting
   static String checkSubstitutable(String what, String value) {
-    if (_substitutable.hasMatch(value)) return value;
+    if (!value.startsWith('-') && _substitutable.hasMatch(value)) return value;
     throw SSHErr(
       type: SSHErrType.connect,
       message:

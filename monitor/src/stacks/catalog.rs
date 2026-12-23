@@ -773,10 +773,13 @@ fn read_cache(cache: &Path) -> BTreeMap<String, Entry> {
     let mut out = BTreeMap::new();
     let Ok(dirs) = std::fs::read_dir(cache) else { return out };
     for dir in dirs.flatten() {
-        let path = dir.path();
-        if !path.is_dir() {
+        let Ok(ft) = dir.file_type() else {
+            continue;
+        };
+        if !ft.is_dir() {
             continue;
         }
+        let path = dir.path();
         let repo = std::fs::read_to_string(path.with_extension(SOURCE_FILE)).ok().map(|s| s.trim().to_string());
         match Package::read_dir(&path) {
             Ok(p) => {
@@ -810,7 +813,8 @@ fn write_cache(cache: &Path, entries: &BTreeMap<String, Entry>) -> std::io::Resu
         let id = name.strip_suffix(&format!(".{SOURCE_FILE}")).unwrap_or(&name);
         if !entries.contains_key(id) {
             let path = dir.path();
-            let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+            let is_real_dir = dir.file_type().is_ok_and(|ft| ft.is_dir());
+            let _ = if is_real_dir { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
         }
     }
     Ok(())
@@ -823,10 +827,13 @@ fn read_local(dir: &Path) -> BTreeMap<String, Arc<Package>> {
         return out;
     };
     for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_dir() {
             continue;
         }
+        let path = entry.path();
         match Package::read_dir(&path) {
             Ok(p) => {
                 tracing::info!("local app {} from {}", p.manifest.id, path.display());

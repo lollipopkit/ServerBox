@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/model/app/bak/backup_reader.dart';
+import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
@@ -183,11 +184,14 @@ abstract final class BackupImportActions {
       final rawPrepared = <({LegacySpiData data, PveConfig? pve})>[];
       for (final (:data, :pve) in records) {
         final id = data.base.id.trim();
+        final invalidId = id.isEmpty || !isValidFileEntryName(id);
         final hitsHeld =
-            id.isNotEmpty && !usedIds.contains(id) && isHeldServerId(id);
-        final isIdUsed = id.isEmpty || usedIds.contains(id) || hitsHeld;
+            !invalidId && !usedIds.contains(id) && isHeldServerId(id);
+        final isIdUsed = invalidId || usedIds.contains(id) || hitsHeld;
         final resolvedId = isIdUsed ? freshServerId(usedIds) : id;
-        if (hitsHeld) remappedHeldServerIds[id] = resolvedId;
+        if (hitsHeld || (invalidId && id.isNotEmpty)) {
+          remappedHeldServerIds.putIfAbsent(id, () => resolvedId);
+        }
         final resolved = resolvedId == data.base.id
             ? data
             : data.withId(resolvedId);

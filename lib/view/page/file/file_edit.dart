@@ -542,9 +542,13 @@ Future<FileEntry?> resolveRegularFile(
 /// Where a server's file at [remotePath] is kept on this device when explicitly
 /// downloaded: under the user-visible files directory (`Paths.file`).
 String serverLocalPath(String serverId, String remotePath) {
-  final parts = remotePath.split('/').where((part) => part.isNotEmpty);
+  final parts = remotePath.split('/').where((part) => part.isNotEmpty).toList();
+  final safeServerId = _safeLocalPathPart(serverId);
+  if (parts.isEmpty) {
+    return Paths.file.joinPath(safeServerId).joinPath('_');
+  }
   return parts.fold(
-    Paths.file.joinPath(serverId),
+    Paths.file.joinPath(safeServerId),
     (path, part) => path.joinPath(_safeLocalPathPart(part)),
   );
 }
@@ -554,9 +558,14 @@ String serverLocalPath(String serverId, String remotePath) {
 /// [Paths.file] and from iOS iCloud backup) so previewing or editing never
 /// clobbers a user's downloaded copy.
 String serverStagingPath(String serverId, String remotePath) {
-  final parts = remotePath.split('/').where((part) => part.isNotEmpty);
+  final parts = remotePath.split('/').where((part) => part.isNotEmpty).toList();
+  final safeServerId = _safeLocalPathPart(serverId);
+  final root = Paths.cache.joinPath('file_staging').joinPath(safeServerId);
+  if (parts.isEmpty) {
+    return root.joinPath('_');
+  }
   return parts.fold(
-    Paths.cache.joinPath('file_staging').joinPath(serverId),
+    root,
     (path, part) => path.joinPath(_safeLocalPathPart(part)),
   );
 }
@@ -582,24 +591,30 @@ Future<void> pruneServerStagingDir({
   } catch (_) {}
 }
 
+final _taggedLocalPartRe = RegExp(r'-[0-9a-z]{7}$', caseSensitive: false);
+
 /// A path component that is safe to write on this device.
 ///
 /// A remote name may be anything the far side allows, and this app files
 /// downloads under the path they came from — so a name Windows reserves, or
 /// one with a separator in it, has to be flattened before it becomes a local
-/// directory.
+/// directory. Inputs that already match the escaped `-<tag>` form are tagged
+/// again so distinct server IDs or remote segments cannot map to the same path.
 String _safeLocalPathPart(String part) {
-  if (part == '.' || part == '..') return '_';
+  if (part.isEmpty || part == '.' || part == '..') {
+    return '_-${_partTag(part)}';
+  }
   var safe = part.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_');
   safe = safe.replaceAll(RegExp(r'[ .]+$'), '');
-  if (safe.isEmpty) return '_';
+  if (safe.isEmpty) safe = '_';
 
-  final baseName = safe.split('.').first.toUpperCase();
+  final baseName = safe.split('.').first.trimRight().toUpperCase();
   final isReservedDeviceName = RegExp(
-    r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$',
+    r'^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])$',
   ).hasMatch(baseName);
   if (isReservedDeviceName) safe = '_$safe';
-  return safe == part ? safe : '$safe-${_partTag(part)}';
+  final needsTag = safe != part || _taggedLocalPartRe.hasMatch(part);
+  return needsTag ? '$safe-${_partTag(part)}' : safe;
 }
 
 /// A short, stable tag for [part], to tell apart two names that flatten to one.

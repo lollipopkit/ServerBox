@@ -319,6 +319,7 @@ async fn libvirt_seed(state: &AppState, pw: Option<&str>, guest: &Guest) -> Resu
 /// A new seed in place of the old, on the same volume, made from the read
 /// the edit was made from — refused as a conflict once the seed changed.
 async fn libvirt_set_cloud_init(state: &AppState, pw: Option<&str>, guest: &Guest, edit: &CloudInitEdit) -> Result<(), VirtError> {
+    let _guard = state.virt.seed_update.lock().await;
     let (info, seed, read) = libvirt_seed(state, pw, guest).await?;
     let new = lh::cloud_init_update(&read, &guest.name, &macs(&info), edit)?;
     let script = ci::seed_update_script(&seed, &read.revision, &new, ci::SEED_TOOLS).map_err(|e| lv::error_of(&e, true))?;

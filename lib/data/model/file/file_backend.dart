@@ -86,7 +86,7 @@ bool isValidFileEntryName(String name) =>
 
 final _windowsInvalidChars = RegExp(r'[:<>"|?*\x00-\x1F]');
 final _windowsReservedNames = RegExp(
-  r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$',
+  r'^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])$',
   caseSensitive: false,
 );
 
@@ -121,6 +121,8 @@ String requireValidFileEntryNameForTarget(
   return name;
 }
 
+final _windowsDrivePrefix = RegExp(r'^[A-Za-z]:$');
+
 /// Validates a full destination [path], rejecting empty paths, root `/`, NUL
 /// bytes, any `.`/`..` traversal segments, and invalid final entry names.
 ///
@@ -135,9 +137,22 @@ void requireValidFileTargetPath(String path, {required bool windows}) {
   if (normalized == '/') {
     throw FileSystemException('Refusing an invalid destination path', path);
   }
-  for (final segment in normalized.split('/')) {
+  final segments = normalized.split('/');
+  for (var i = 0; i < segments.length; i++) {
+    final segment = segments[i];
     if (segment == '.' || segment == '..') {
       throw FileSystemException('Refusing a traversal destination path', path);
+    }
+    if (windows && segment.isNotEmpty) {
+      // Allow a leading Windows drive specifier (e.g. `C:`), but validate all
+      // intermediate directory segments against Windows normalization traps.
+      final isDrivePrefix = i == 0 && _windowsDrivePrefix.hasMatch(segment);
+      if (!isDrivePrefix && !isValidWindowsFileEntryName(segment)) {
+        throw FileSystemException(
+          'Refusing an invalid Windows destination path segment',
+          path,
+        );
+      }
     }
   }
   final (_, targetName) = splitFilePath(normalized);
@@ -270,6 +285,7 @@ Future<void> stageStreamToLocalFile(
   bool isCancelled() => signalFired || (cancelled?.call() ?? false);
 
   if (isCancelled()) throw const FileStageCancelled();
+  requireValidFileTargetPath(localPath, windows: Platform.isWindows);
   final target = File(localPath);
   await target.parent.create(recursive: true);
   final staging = File(stagingNameFor(localPath));

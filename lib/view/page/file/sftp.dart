@@ -22,6 +22,7 @@ import 'package:server_box/data/file/ssh_file_edit.dart';
 import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/app/tab.dart';
+import 'package:server_box/data/model/file/browse_path.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_issue.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
@@ -638,9 +639,14 @@ extension _Actions on _SftpPageState {
     };
     if (local == null || !mounted) return;
 
-    final name = local.split(Platform.pathSeparator).lastOrNull;
-    if (name == null || name.isEmpty) return;
-    final remote = '${handle.path}/$name';
+    final (_, name) = splitFilePath(
+      isWindows ? local.replaceAll(r'\', '/') : local,
+    );
+    if (!isValidFileEntryName(name)) {
+      Toast.error(libL10n.invalid);
+      return;
+    }
+    final remote = BrowsePath.join(handle.path, name);
     Loggers.app.info('SFTP upload local: $local, remote: $remote');
     // Everything below is asked of, and sent to, the server the browser is
     // open on: an answer about one endpoint is no approval for another.
@@ -698,15 +704,26 @@ extension _Actions on _SftpPageState {
     required String name,
     required bool replace,
   }) async {
-    final pwd = await _sudoHelper.ensurePassword();
+    final sudoHelper = _sudoHelper;
+    final pwd = await sudoHelper.ensurePassword();
     if (pwd == null ||
         !mounted ||
         !_stillOn(spi, expectedDigest: expectedDigest)) {
       return false;
     }
 
-    final staging = '/tmp/serverbox-upload-'
-        '${DateTime.now().microsecondsSinceEpoch}-$name';
+    final stagingDir = await sudoHelper.prepareUploadStagingDir();
+    if (stagingDir == null) {
+      if (mounted && _stillOn(spi, expectedDigest: expectedDigest)) {
+        Toast.error(libL10n.fail);
+      }
+      return false;
+    }
+    if (!mounted || !_stillOn(spi, expectedDigest: expectedDigest)) {
+      unawaited(sudoHelper.discardUploadStagingDir(stagingDir));
+      return false;
+    }
+    final staging = '$stagingDir/payload';
     final completer = Completer<bool>();
     final reqId = ref
         .read(fileTransferProvider.notifier)
@@ -722,19 +739,25 @@ extension _Actions on _SftpPageState {
       // No timeout: this waits for a transfer, whose length is the file's
       // business and not this dialog's.
       timeout: null,
-      fn: () => _sudoHelper.finishUploadAsRoot(
-        staging,
-        remote,
-        password: pwd,
-        replace: replace,
-        // A failed transfer leaves its error on the row; a cancelled one takes
-        // the row with it, and only the completer's own answer says so.
-        staged: completer.future.then((finished) {
-          final status = ref.read(fileTransferProvider.notifier).get(reqId);
-          if (status?.error != null) throw status!.error!;
-          return finished;
-        }),
-      ),
+      fn: () async {
+        try {
+          return await sudoHelper.finishUploadAsRoot(
+            staging,
+            remote,
+            password: pwd,
+            replace: replace,
+            // A failed transfer leaves its error on the row; a cancelled one takes
+            // the row with it, and only the completer's own answer says so.
+            staged: completer.future.then((finished) {
+              final status = ref.read(fileTransferProvider.notifier).get(reqId);
+              if (status?.error != null) throw status!.error!;
+              return finished;
+            }),
+          );
+        } finally {
+          await sudoHelper.discardUploadStagingDir(stagingDir);
+        }
+      },
     );
     if (moved != true || err != null) return false;
     _sudoMode.value = true;
@@ -756,11 +779,17 @@ extension _Actions on _SftpPageState {
     return false;
   }
 
+  static final _controlChars = RegExp(r'[\x00-\x1F\x7F]');
+
   Future<void> _decompress(
     FileBrowserHandle handle,
     FileEntry entry,
     String fullPath,
   ) async {
+    if (_controlChars.hasMatch(fullPath) || _controlChars.hasMatch(handle.path)) {
+      Toast.error(libL10n.invalid);
+      return;
+    }
     final cmd = _getDecompressCmd(fullPath);
     if (cmd == null) {
       await context.showSheet(
@@ -773,7 +802,10 @@ extension _Actions on _SftpPageState {
 
     final confirm = await context.showSheet<bool>(
       title: libL10n.attention,
-      child: SimpleMarkdown(data: '```sh\n$cmd\n```'),
+      child: SelectableText(
+        cmd,
+        style: const TextStyle(fontFamily: 'monospace'),
+      ),
       actions: Btnx.cancelRedOk,
     );
     if (confirm != true || !mounted) return;
@@ -815,6 +847,10 @@ extension _Edit on _SftpPageState {
 
     final editor = Stores.setting.sftpEditor.fetch();
     if (editor.isNotEmpty && (forceEditor || isTextLike)) {
+      if (_Actions._controlChars.hasMatch(remotePath)) {
+        Toast.error(libL10n.invalid);
+        return;
+      }
       final useSudo = _sudoMode.value && _sudoHelper.enabled;
       final cmd = files.filesEditorCommand(
         editor: editor,

@@ -10,6 +10,7 @@ import 'package:server_box/core/utils/server_dedup.dart';
 import 'package:server_box/data/model/app/share/server_share.dart';
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
+import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
@@ -635,6 +636,7 @@ abstract final class ServerShareInstaller {
     final existing = Stores.server.fetch();
     var spiId = legacy.base.id.trim();
     while (spiId.isEmpty ||
+        !isValidFileEntryName(spiId) ||
         Stores.server.db
             .select('SELECT 1 FROM server WHERE id = ? LIMIT 1;', [spiId])
             .isNotEmpty) {
@@ -822,8 +824,14 @@ abstract final class ServerShareInstaller {
         row['id'] as String,
     };
     var spi = share.spi;
-    if (spi.id.isEmpty || allServerIds.contains(spi.id)) {
-      spi = spi.copyWith(id: ShortId.generate());
+    var spiId = spi.id.trim();
+    while (spiId.isEmpty ||
+        !isValidFileEntryName(spiId) ||
+        allServerIds.contains(spiId)) {
+      spiId = ShortId.generate();
+    }
+    if (spiId != spi.id) {
+      spi = spi.copyWith(id: spiId);
     }
     spi = ServerDeduplication.resolveNameConflicts(
       [spi],

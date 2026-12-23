@@ -19,6 +19,7 @@ import 'package:server_box/core/sync/lkc_prefs.dart';
 import 'package:server_box/core/sync/remotes.dart';
 import 'package:server_box/core/sync/sync.dart';
 import 'package:server_box/core/utils/pending_ops.dart';
+import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/res/misc.dart';
 import 'package:server_box/data/store/schema.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -418,7 +419,10 @@ extension on _BackupPageState {
     }
     remoteLoading.value = true;
     try {
-      final files = await SyncRemotes.webdav.list();
+      final files = [
+        for (final name in await SyncRemotes.webdav.list())
+          if (isValidFileEntryName(name)) name,
+      ];
       if (!context.mounted) return;
       if (files.isEmpty) return Toast.show(l10n.dirEmpty);
 
@@ -427,9 +431,28 @@ extension on _BackupPageState {
         items: files,
       );
       if (fileName == null || !context.mounted) return;
+      if (!isValidFileEntryName(fileName)) {
+        Toast.error(libL10n.invalid);
+        return;
+      }
 
-      await SyncRemotes.webdav.download(relativePath: fileName);
-      final dlFile = await File('${Paths.doc}/$fileName').readAsBytes();
+      // Stage into a private temporary directory under a fixed name so an
+      // untrusted WebDAV listing entry can never escape or overwrite live
+      // files in `Paths.doc` before verification and user confirmation.
+      final tempDir = await Directory.systemTemp.createTemp('sb-webdav-restore-');
+      final Uint8List dlFile;
+      try {
+        final localPath = tempDir.path.joinPath('backup.bin');
+        await SyncRemotes.webdav.download(
+          relativePath: fileName,
+          localPath: localPath,
+        );
+        dlFile = await File(localPath).readAsBytes();
+      } finally {
+        try {
+          if (await tempDir.exists()) await tempDir.delete(recursive: true);
+        } catch (_) {}
+      }
       if (!context.mounted) return;
       await BackupService.restoreData(context, dlFile);
     } catch (e, s) {

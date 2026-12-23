@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/theme.dart';
 import 'package:flutter/foundation.dart';
+import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/res/terminal.dart';
 import 'package:server_box/data/store/stores.dart';
 
@@ -88,7 +89,9 @@ abstract final class PickedFiles {
   /// Sanitizes a picked or synced filename so it stays inside its target
   /// directory while keeping any valid extension (e.g. `.otf`).
   static String safeFileName(String name, {String fallback = 'font'}) {
-    if (plainNamePattern.hasMatch(name)) return name;
+    if (plainNamePattern.hasMatch(name) && isValidWindowsFileEntryName(name)) {
+      return name;
+    }
     final match = extPattern.firstMatch(name);
     final ext = (match != null && match.start > 0) ? match.group(0)! : '';
     return '$fallback$ext';

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/data/file/file_preview.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
@@ -155,6 +156,7 @@ void main() {
     setUpAll(() {
       Paths.doc = Directory.systemTemp.path;
       Paths.file = '${Directory.systemTemp.path}/file';
+      Paths.cache = '${Directory.systemTemp.path}/cache';
     });
 
     test('keeps ordinary path segments unchanged', () {
@@ -172,11 +174,44 @@ void main() {
       final reserved = serverLocalPath('srv-1', '/CON.txt');
       expect(reserved, contains('_CON.txt-'));
 
+      final spacedReserved = serverLocalPath('srv-1', '/CON .txt');
+      expect(spacedReserved, contains('_CON .txt-'));
+
       final colon = serverLocalPath('srv-1', '/a:b');
       final question = serverLocalPath('srv-1', '/a?b');
       expect(colon, isNot(question));
       expect(colon, contains('a_b-'));
       expect(question, contains('a_b-'));
+
+      // Escaped forms remain injective, including across case-insensitive
+      // filesystems (APFS/NTFS).
+      final conPath = serverLocalPath('CON', '/a.txt');
+      final conServerSegment = p.split(conPath)[p.split(conPath).length - 2];
+      final spoofedPath = serverLocalPath(conServerSegment, '/a.txt');
+      final upperSpoofedPath = serverLocalPath(conServerSegment.toUpperCase(), '/a.txt');
+      expect(spoofedPath, isNot(conPath));
+      expect(upperSpoofedPath.toLowerCase(), isNot(conPath.toLowerCase()));
+      expect(serverLocalPath('.', '/a.txt'), isNot(serverLocalPath('..', '/a.txt')));
+      expect(serverLocalPath('.', '/a.txt'), isNot(serverLocalPath('_', '/a.txt')));
+
+      // Malicious serverId cannot escape Paths.file or Paths.cache/file_staging.
+      final escapedLocal = serverLocalPath('../../../../.ssh', '/authorized_keys');
+      expect(p.split(escapedLocal), isNot(contains('..')));
+      expect(p.isWithin(p.normalize(Paths.file), p.normalize(escapedLocal)), isTrue);
+
+      final escapedStage = serverStagingPath('../../../../.ssh', '/authorized_keys');
+      expect(p.split(escapedStage), isNot(contains('..')));
+      expect(
+        p.isWithin(
+          p.normalize(Paths.cache.joinPath('file_staging')),
+          p.normalize(escapedStage),
+        ),
+        isTrue,
+      );
+
+      // Root or empty remotePath produces a placeholder filename inside server dir.
+      final rootLocal = serverLocalPath('srv-1', '/');
+      expect(rootLocal, endsWith('${sep}srv-1${sep}_'));
     });
   });
 

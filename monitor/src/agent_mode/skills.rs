@@ -314,7 +314,7 @@ async fn download(fetch: &dyn Fetch, url: &str) -> Result<BTreeMap<String, Vec<u
 
 /// Whether [seg] is a Windows DOS reserved device name (case-insensitive,
 /// matching the stem before the first `.` after stripping trailing spaces).
-fn is_windows_reserved_name(seg: &str) -> bool {
+pub(super) fn is_windows_reserved_name(seg: &str) -> bool {
     let stem = seg.split('.').next().unwrap_or(seg).trim_end_matches(' ');
     let upper = stem.to_ascii_uppercase();
     matches!(

@@ -167,8 +167,19 @@ impl Files {
                 private_dir(&dir).await?;
             }
             for v in &taken {
-                let name = unique(&v.name, &mut used);
+                let name = unique(&clean_name(&v.name), &mut used);
+                let mut comps = Path::new(&name).components();
+                let is_single_normal = matches!(
+                    (comps.next(), comps.next()),
+                    (Some(std::path::Component::Normal(_)), None)
+                );
                 let path = dir.join(&name);
+                if !is_single_normal || path.parent() != Some(dir.as_path()) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!("unsafe attachment name: {name}"),
+                    ));
+                }
                 tokio::fs::rename(self.uploads().join(&v.id), &path).await?;
                 out.push(Attached { name, mime: v.mime.clone(), size: v.size, path });
             }
@@ -362,13 +373,30 @@ fn size(n: u64) -> String {
     }
 }
 
-/// A file name to keep: the last path part, no control characters, no
-/// leading dot, at most [`MAX_NAME_CHARS`].
+/// A file name to keep: the last path part, no control or Windows-invalid
+/// characters (`:/\<>\"|?*`), no leading/trailing dots or whitespace, never a
+/// Windows reserved DOS device name, and at most [`MAX_NAME_CHARS`].
 fn clean_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
-    let cleaned: String = base.chars().filter(|c| !c.is_control()).take(MAX_NAME_CHARS).collect();
-    let cleaned = cleaned.trim().trim_start_matches('.').trim().to_string();
-    if cleaned.is_empty() { "file".into() } else { cleaned }
+    let cleaned: String = base
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, ':' | '/' | '\\' | '<' | '>' | '"' | '|' | '?' | '*')
+        })
+        .take(MAX_NAME_CHARS)
+        .collect();
+    let cleaned = cleaned
+        .trim_start_matches(|c: char| c == '.' || c.is_whitespace())
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_string();
+    if cleaned.is_empty() {
+        return "file".into();
+    }
+    if super::skills::is_windows_reserved_name(&cleaned) {
+        return format!("_{cleaned}");
+    }
+    cleaned
 }
 
 fn clean_mime(mime: &str) -> String {
@@ -536,5 +564,18 @@ mod tests {
         files.forget();
         assert!(!files.has(1, std::slice::from_ref(&w.id)) && !root.join("uploads").join(&w.id).exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clean_name_neutralizes_windows_drive_ads_reserved_and_trailing_dots() {
+        assert_eq!(clean_name("C:config.toml"), "Cconfig.toml");
+        assert_eq!(clean_name("foo:Zone.Identifier"), "fooZone.Identifier");
+        assert_eq!(clean_name("CON"), "_CON");
+        assert_eq!(clean_name("nul.txt"), "_nul.txt");
+        assert_eq!(clean_name("CON .txt"), "_CON .txt");
+        assert_eq!(clean_name("trailing. "), "trailing");
+        assert_eq!(clean_name(".. "), "file");
+        assert_eq!(clean_name(". .bashrc"), "bashrc");
+        assert_eq!(clean_name(r"..\..\C:evil?.log."), "Cevil.log");
     }
 }

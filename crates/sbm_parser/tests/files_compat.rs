@@ -120,8 +120,29 @@ fn small_commands() {
     assert_eq!(parse_home("lk:x:1000:1000::relative:/bin/sh"), None);
     assert_eq!(fallback_home("root"), "/root");
     assert_eq!(extract_command("/x/a.tar.gz").as_deref(), Some("tar zxvf '/x/a.tar.gz'"));
-    assert_eq!(extract_command("a.gz").as_deref(), Some("gunzip 'a.gz'"));
+    assert_eq!(extract_command("a.gz").as_deref(), Some("gunzip './a.gz'"));
+    assert_eq!(extract_command("attacker.example:a.tar.gz").as_deref(), Some("tar zxvf './attacker.example:a.tar.gz'"));
+    assert_eq!(extract_command("@list.7z").as_deref(), Some("7za x './@list.7z'"));
+    assert_eq!(extract_command("/home/u/[photos]/a.zip").as_deref(), Some("unzip '/home/u/[photos]/a.zip'"));
+    assert_eq!(extract_command("a]1.zip").as_deref(), Some("unzip './a]1.zip'"));
+    assert_eq!(extract_command(r"a\b.zip").as_deref(), Some(r"unzip './a\b.zip'"));
+    assert_eq!(
+        extract_command("a[1]?.zip").as_deref(),
+        Some("if unzip -v 2>/dev/null | grep -qi info-zip; then unzip './a[[]1][?].zip'; else unzip './a[1]?.zip'; fi"),
+    );
+    assert_eq!(
+        extract_command(r"/home/u/[photos]/a[1]\b.zip").as_deref(),
+        Some(r"if unzip -v 2>/dev/null | grep -qi info-zip; then unzip '/home/u/[photos]/a[[]1]\\b.zip'; else unzip '/home/u/[photos]/a[1]\b.zip'; fi"),
+    );
+    assert_eq!(
+        extract_command(r"/home/u/[photos]/a\b.zip").as_deref(),
+        Some(r"if unzip -v 2>/dev/null | grep -qi info-zip; then unzip '/home/u/[photos]/a\\b.zip'; else unzip '/home/u/[photos]/a\b.zip'; fi"),
+    );
+    assert_eq!(extract_command("bad\x03.tar.gz"), None);
     assert_eq!(extract_command("a.txt"), None);
+    assert_eq!(in_dir_command("-", "ls"), "cd -- './-' && ls");
+    assert_eq!(write_base64_command("YQ==", "-a"), "printf '%s' 'YQ==' | base64 -d | tee -- './-a' > /dev/null");
+    assert_eq!(write_base64_command("YQ==", "-"), "printf '%s' 'YQ==' | base64 -d | tee -- './-' > /dev/null");
     assert_eq!(scp_sink_command("/a b"), "scp -t '/a b'");
 }
 

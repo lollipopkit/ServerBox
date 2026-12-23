@@ -448,7 +448,7 @@ pub fn read_command(path: &str) -> String {
 /// Writes base64 `data` to `path` through `tee`, so it works under `sudo`
 /// where a redirection would be the unprivileged shell's.
 pub fn write_base64_command(data: &str, path: &str) -> String {
-    format!("printf '%s' {} | base64 -d | tee {} > /dev/null", quote(data), quote(path))
+    format!("printf '%s' {} | base64 -d | tee -- {} > /dev/null", quote(data), quote(&operand(path)))
 }
 
 /// `inner` run as root, the password on `sudo -S`'s stdin through `printf`, a
@@ -658,7 +658,7 @@ pub fn writable_command(dir: &str) -> String {
 
 /// `command` in `dir`, for a terminal opened there.
 pub fn in_dir_command(dir: &str, command: &str) -> String {
-    format!("cd {} && {command}", quote(dir))
+    format!("cd -- {} && {command}", quote(&operand(dir)))
 }
 
 /// The user's configured editor on `path`. The editor is a command line the
@@ -711,13 +711,71 @@ const EXTRACT: &[(&str, &str)] = &[
     ("zpaq", "zpaq x FILE"),
 ];
 
+/// Escapes Info-ZIP archive-name wildcard characters in the final path
+/// component when it contains a wildcard initiator (`[`, `*`, or `?`).
+///
+/// Info-ZIP only expands wildcards on the basename, and only when an unescaped
+/// `[`, `*`, or `?` is present; backslash-escaping brackets suppresses wildcard
+/// mode and causes `unzip` to look for literal backslashes. Using bracket
+/// classes (`[[]`, `[*]`, `[?]`) keeps Info-ZIP in pattern mode while matching
+/// the exact filename, and doubling `\` protects literal backslashes inside
+/// pattern mode. Returns `None` when the basename has no wildcard initiators
+/// (so both Info-ZIP and BusyBox open the path literally).
+fn escape_unzip_glob(path: &str) -> Option<String> {
+    let (dir, base) = match path.rfind('/') {
+        Some(idx) => (&path[..=idx], &path[idx + 1..]),
+        None => ("", path),
+    };
+    let has_wild = |s: &str| s.chars().any(|ch| matches!(ch, '[' | '*' | '?'));
+    // Info-ZIP's `iswild()` checks the full path, then `do_wild()` opens the
+    // parent literally and runs `match()` on the basename (where `\` escapes).
+    if !has_wild(base) && !(has_wild(dir) && base.contains('\\')) {
+        return None;
+    }
+    let mut out = String::with_capacity(path.len() + 8);
+    out.push_str(dir);
+    for ch in base.chars() {
+        match ch {
+            '[' => out.push_str("[[]"),
+            '*' => out.push_str("[*]"),
+            '?' => out.push_str("[?]"),
+            '\\' => out.push_str("\\\\"),
+            _ => out.push(ch),
+        }
+    }
+    Some(out)
+}
+
 /// The command that unpacks `path` where it is, or `None` for a file this does
-/// not know how to unpack.
+/// not know how to unpack or whose name contains control characters.
+///
+/// Relative paths are always prefixed with `./` so tools never interpret
+/// `-flag` options, GNU `tar`/`cpio` `host:file` remote archive specs, or
+/// `7za`/`unrar` `@listfile` directives.
 pub fn extract_command(path: &str) -> Option<String> {
+    if path.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return None;
+    }
+    let normalized = if path.starts_with('/') || path.starts_with("./") {
+        path.to_owned()
+    } else {
+        format!("./{path}")
+    };
     EXTRACT
         .iter()
         .find(|(ext, _)| path.ends_with(&format!(".{ext}")))
-        .map(|(_, command)| command.replace("FILE", &quote(&operand(path))))
+        .map(|(_, command)| {
+            if command.starts_with("unzip ")
+                && let Some(escaped) = escape_unzip_glob(&normalized)
+            {
+                let info_zip = command.replace("FILE", &quote(&escaped));
+                let literal = command.replace("FILE", &quote(&normalized));
+                return format!(
+                    "if unzip -v 2>/dev/null | grep -qi info-zip; then {info_zip}; else {literal}; fi"
+                );
+            }
+            command.replace("FILE", &quote(&normalized))
+        })
 }
 
 /// The far side of an SCP download: `scp -f` sends `path` over the channel.

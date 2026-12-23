@@ -65,6 +65,8 @@ void main() {
         'h"',
         'h%p',
         r'ad\user',
+        '-oProxyCommand=evil',
+        '-V',
       ]) {
         expect(
           () => ProxyCommandSocket.checkSubstitutable('host', value),

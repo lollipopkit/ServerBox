@@ -608,8 +608,28 @@ pub fn seed_update_script(seed: &str, revision: &str, ci: &VirtCloudInit, tools:
 /// under way, then reads as a conflict, which by then it is. Updates by
 /// different accounts of the host do not see each other's locks (each
 /// file is its creator's alone); the app reaches a host as one.
-const SEED_LOCK_SH: &str = "lock=\"${TMPDIR:-/tmp}/sbm-seed-$(printf '%s' \"$seed\" | cksum | tr ' ' -).lock\"\n\
+const SEED_LOCK_SH: &str = "uid=$(id -u 2>/dev/null)\n\
+     case \"$uid\" in ''|*[!0-9]*) printf 'cannot determine uid\\n{RC}1\\n'; exit 0 ;; esac\n\
+     lock_dir=''\n\
+     if [ \"$uid\" -eq 0 ]; then\n\
+       cand='/run/serverbox'\n\
+       if (umask 077; mkdir -p \"$cand\") 2>/dev/null; then\n\
+         owner=$(stat -c %u \"$cand\" 2>/dev/null || stat -f %u \"$cand\" 2>/dev/null)\n\
+         if [ ! -L \"$cand\" ] && [ -d \"$cand\" ] && [ \"$owner\" = \"$uid\" ] && chmod 700 \"$cand\" 2>/dev/null; then lock_dir=\"$cand\"; fi\n\
+       fi\n\
+     else\n\
+       for cand in \"${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/serverbox-locks}\" \"${HOME:+$HOME/.cache/serverbox-locks}\" \"${TMPDIR:-/tmp}/serverbox-locks-$uid\"; do\n\
+         case \"$cand\" in /*) ;; *) continue ;; esac\n\
+         if (umask 077; mkdir -p \"$cand\") 2>/dev/null; then\n\
+           owner=$(stat -c %u \"$cand\" 2>/dev/null || stat -f %u \"$cand\" 2>/dev/null)\n\
+           if [ ! -L \"$cand\" ] && [ -d \"$cand\" ] && [ \"$owner\" = \"$uid\" ] && chmod 700 \"$cand\" 2>/dev/null; then lock_dir=\"$cand\"; break; fi\n\
+         fi\n\
+       done\n\
+     fi\n\
+     if [ -z \"$lock_dir\" ]; then printf 'cannot prepare private lock directory\\n{RC}1\\n'; exit 0; fi\n\
+     lock=\"$lock_dir/sbm-seed-$(printf '%s' \"$seed\" | cksum | tr ' ' -).lock\"\n\
      command -v flock >/dev/null 2>&1 || { printf 'flock not found on the host\\n{RC}1\\n'; exit 0; }\n\
+     if [ -L \"$lock\" ]; then printf 'unsafe lock file %s\\n{RC}1\\n' \"$lock\"; exit 0; fi\n\
      { (umask 077; : >>\"$lock\") && command exec 9>>\"$lock\"; } 2>/dev/null \
      || { printf 'cannot open %s\\n{RC}1\\n' \"$lock\"; exit 0; }\n\
      n=0; until flock -n 9; do n=$((n + 1)); [ \"$n\" -lt 60 ] || { echo '{CONFLICT}'; exit 0; }; sleep 1; done\n";

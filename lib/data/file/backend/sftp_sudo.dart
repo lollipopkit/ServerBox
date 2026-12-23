@@ -231,6 +231,70 @@ final class SftpSudoHelper {
     );
   }
 
+  static const _stagingDirBegin = '__sb_upload_dir__';
+  static const _stagingDirEnd = '__sb_upload_dir_end__';
+  static final _stagingLeafPattern = RegExp(r'^sb-upload\.[A-Za-z0-9._-]+$');
+
+  static bool _isValidUploadStagingDir(String dir) {
+    if (dir.isEmpty ||
+        !dir.startsWith('/') ||
+        dir == '/' ||
+        dir.contains('\x00') ||
+        dir.contains('\n') ||
+        dir.contains('\r')) {
+      return false;
+    }
+    final segments = dir.split('/').where((s) => s.isNotEmpty).toList();
+    if (segments.isEmpty) return false;
+    if (segments.any((s) => s == '.' || s == '..')) return false;
+    return _stagingLeafPattern.hasMatch(segments.last);
+  }
+
+  /// Creates a private (`0700`) remote staging directory under `$TMPDIR` or
+  /// `/tmp` for a sudo upload so the staged file is never world-readable and
+  /// never uses a predictable path.
+  Future<String?> prepareUploadStagingDir() async {
+    try {
+      final result = await _runStdinScript(
+        'base="\${TMPDIR:-/tmp}"; base="\${base%/}"; [ -n "\$base" ] || base=/tmp; '
+        'd=\$(mktemp -d "\$base/sb-upload.XXXXXX") && chmod 700 "\$d" '
+        '&& printf "$_stagingDirBegin%s$_stagingDirEnd" "\$d"',
+      );
+      if (result.exitCode != 0) return null;
+      final out = result.stdout;
+      final start = out.indexOf(_stagingDirBegin);
+      if (start < 0) return null;
+      final bodyStart = start + _stagingDirBegin.length;
+      final end = out.indexOf(_stagingDirEnd, bodyStart);
+      if (end < 0) return null;
+      final dir = out.substring(bodyStart, end);
+      if (!_isValidUploadStagingDir(dir)) return null;
+      return dir;
+    } catch (e, s) {
+      Loggers.app.warning('SFTP sudo: failed to create upload staging dir', e, s);
+      return null;
+    }
+  }
+
+  /// Removes a private upload staging directory created by
+  /// [prepareUploadStagingDir] without asking for sudo.
+  Future<void> discardUploadStagingDir(String stagingDir) async {
+    if (!_isValidUploadStagingDir(stagingDir)) return;
+    try {
+      final result = await _runStdinScript(
+        files.filesRemoveCommand(
+          path: stagingDir,
+          isDir: true,
+          recursive: true,
+          force: true,
+        ),
+      );
+      if (result.exitCode != 0) throw SftpSudoFailed(result.stdout.trim());
+    } catch (e) {
+      Loggers.app.warning('SFTP sudo: staging dir $stagingDir left behind', e);
+    }
+  }
+
   /// Moves an upload staged at [staging] (somewhere this user can write) into
   /// [remote] as root once [staged] says the transfer finished. Answers whether
   /// [remote] now holds it; whatever else happens, the staging copy is removed.
@@ -245,7 +309,12 @@ final class SftpSudoHelper {
       // Renaming after a failed or cancelled transfer would put a partial
       // file, or nothing at all, over the destination as root.
       if (await staged) {
-        await rename(staging, remote, password: password, replace: replace);
+        await _installStagedAsRoot(
+          staging,
+          remote,
+          password: password,
+          replace: replace,
+        );
         return true;
       }
     } catch (_) {
@@ -255,6 +324,56 @@ final class SftpSudoHelper {
     await _discard(staging);
     return false;
   }
+
+  /// Copies [staging] into a root-owned temp file beside [remote], preserves
+  /// existing ownership/mode (or applies root's default umask for new files),
+  /// and atomically installs it onto [remote] rather than `mv`-ing a
+  /// user-owned file straight into a privileged directory.
+  Future<void> _installStagedAsRoot(
+    String staging,
+    String remote, {
+    required bool replace,
+    String? password,
+  }) async {
+    final safeStaging = staging.startsWith('-') ? './$staging' : staging;
+    final safeRemote = remote.startsWith('-') ? './$remote' : remote;
+    final qStaging = _shellQuote(safeStaging);
+    final qRemote = _shellQuote(safeRemote);
+    final replaceGuard = replace
+        ? ''
+        : 'if [ -e "\$p" ] || [ -L "\$p" ]; then printf "%s: exists\\n" "\$p" >&2; exit 1; fi; ';
+    final commitCmd = replace
+        ? 'mv -f -- "\$tmp" "\$p"'
+        : 'if ln -- "\$tmp" "\$p" 2>/dev/null; then rm -f -- "\$tmp"; '
+            'elif [ -e "\$p" ] || [ -L "\$p" ]; then printf "%s: exists\\n" "\$p" >&2; exit 1; '
+            'else mv -n -- "\$tmp" "\$p" && [ ! -e "\$tmp" ]; fi';
+    final inner =
+        'set -e; s=$qStaging; p=$qRemote; '
+        'if [ -L "\$s" ] || [ ! -f "\$s" ]; then printf "%s: invalid staging file\\n" "\$s" >&2; exit 1; fi; '
+        'if [ -d "\$p" ]; then printf "%s: is a directory\\n" "\$p" >&2; exit 1; fi; '
+        '$replaceGuard'
+        'tmp=\$(mktemp "\$p.XXXXXX"); '
+        'trap \'rm -f -- "\$tmp"\' EXIT HUP INT TERM; '
+        'cp -- "\$s" "\$tmp"; '
+        'owner=; mode=; '
+        'if [ -f "\$p" ] && [ ! -L "\$p" ]; then '
+        'mode=\$(stat -c %a "\$p" 2>/dev/null || stat -f "%Mp%Lp" "\$p" 2>/dev/null) || mode=; '
+        'owner=\$(stat -c %u:%g "\$p" 2>/dev/null || stat -f %u:%g "\$p" 2>/dev/null) || owner=; '
+        'if [ -z "\$owner" ] || [ -z "\$mode" ]; then printf "warn: could not read owner/mode of %s\\n" "\$p"; fi; '
+        'else mode=\$(printf "%o" \$(( 0666 & ~0\$(umask) ))) || mode=; fi; '
+        'if [ -n "\$owner" ]; then chown -- "\$owner" "\$tmp" 2>/dev/null || printf "warn: chown %s failed\\n" "\$owner"; fi; '
+        'if [ -n "\$mode" ]; then chmod -- "\$mode" "\$tmp" 2>/dev/null || printf "warn: chmod %s failed\\n" "\$mode"; fi; '
+        '$commitCmd; '
+        'trap - EXIT HUP INT TERM; '
+        'rm -f -- "\$s"';
+    final out = await _runAndRead(inner, password: password);
+    final warnings = out.trim();
+    if (warnings.isNotEmpty) {
+      Loggers.app.warning('SFTP sudo: install $remote: $warnings');
+    }
+  }
+
+  static String _shellQuote(String s) => "'${s.replaceAll("'", "'\\''")}'";
 
   /// The staging copy is this user's own, so no sudo: a cleanup never asks
   /// for a password.

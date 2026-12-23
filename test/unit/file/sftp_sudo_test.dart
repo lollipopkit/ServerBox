@@ -171,6 +171,8 @@ void main() {
 
       expect(moved, isTrue);
       expect(server.scripts.single, contains('/etc/x'));
+      expect(server.scripts.single, contains('mktemp'));
+      expect(server.scripts.single, contains('chown'));
     });
 
     test('a cancelled transfer moves nothing and removes the staging copy', () async {

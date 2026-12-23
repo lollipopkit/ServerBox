@@ -691,8 +691,9 @@ Future<void> _download(
     );
     mainSendPort.send(FileTransferStage.connected);
 
-    final dirPath = to.path.substring(0, to.path.lastIndexOf(Pfs.seperator));
-    await Directory(dirPath).create(recursive: true);
+    await File(LocalFileBackend.nativePath(to.path)).parent.create(
+      recursive: true,
+    );
 
     final openedSftp = await withSftpSessionOpenTimeout(
       'open download session',

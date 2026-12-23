@@ -6,6 +6,7 @@ import 'package:fl_tty/fl_tty.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:icons_plus/icons_plus.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/ssh/key_passphrase.dart';
 import 'package:server_box/data/model/server/host_cert_authority.dart';
@@ -323,13 +324,16 @@ extension SshSettingEntries on AppSettingsHost {
     );
   }
 
+  static final _safeImageExt = RegExp(r'\.[A-Za-z0-9]{1,8}$');
+
   Future<void> _pickBgImage() async {
     final path = await Pfs.pickFilePath();
     if (path == null) return;
 
     final file = File(path);
-    final extIndex = path.lastIndexOf('.');
-    final ext = extIndex != -1 ? path.substring(extIndex) : '';
+    final baseName = p.basename(path);
+    final extMatch = _safeImageExt.firstMatch(baseName);
+    final ext = extMatch != null && extMatch.start > 0 ? extMatch.group(0)! : '';
     // A new name for each picture: one path for every picture leaves the
     // terminal page and Flutter's image cache drawing the one before.
     final newPath = Paths.img.joinPath('ssh_bg_${DateTime.now().millisecondsSinceEpoch}$ext');
@@ -343,9 +347,12 @@ extension SshSettingEntries on AppSettingsHost {
 
   /// The copy [_pickBgImage] made at [path]; never a file of the user's own.
   Future<void> _deleteBgImage(String path) async {
-    if (path.isEmpty || !path.startsWith(Paths.img)) return;
+    if (path.isEmpty) return;
+    final imgDir = p.canonicalize(Paths.img);
+    final target = p.canonicalize(path);
+    if (!p.isWithin(imgDir, target)) return;
     try {
-      await File(path).delete();
+      await File(target).delete();
     } catch (_) {}
   }
 

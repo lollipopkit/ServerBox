@@ -235,7 +235,7 @@ pub(super) fn agent_state(config: &Config) -> crate::core::fs_roots::Protected {
         protected.file(Path::new(&tls.key_path));
     }
     if let Some(dir) = sbm_parser::script::custom_cmd_dir_path() {
-        protected.tree(&dir);
+        protected.tree_prefix(&dir);
     }
     protected
 }

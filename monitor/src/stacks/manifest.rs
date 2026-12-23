@@ -1388,15 +1388,41 @@ impl Package {
 
     /// The package in folder [dir], read from disk.
     pub fn read_dir(dir: &Path) -> Result<Self, Vec<Problem>> {
+        use std::io::Read;
         let mut files = BTreeMap::new();
+        let mut total_bytes: usize = 0;
         let entries = std::fs::read_dir(dir).map_err(|e| vec![problem(dir.display().to_string(), e.to_string())])?;
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let path = entry.path();
-            if !path.is_file() {
+            let ft = entry.file_type().map_err(|e| vec![problem(name.clone(), e.to_string())])?;
+            if !ft.is_file() {
                 return Err(vec![problem(name, "only plain files; no folders or links")]);
             }
-            let bytes = std::fs::read(&path).map_err(|e| vec![problem(name.clone(), e.to_string())])?;
+            if files.len() >= MAX_FILES {
+                return Err(vec![problem("package", format!("more than {MAX_FILES} files"))]);
+            }
+            let path = entry.path();
+            let mut opts = std::fs::OpenOptions::new();
+            opts.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+            }
+            let file = opts.open(&path).map_err(|e| vec![problem(name.clone(), e.to_string())])?;
+            let meta = file.metadata().map_err(|e| vec![problem(name.clone(), e.to_string())])?;
+            if !meta.is_file() {
+                return Err(vec![problem(name, "only plain files; no folders or links")]);
+            }
+            let remaining = MAX_PACKAGE_BYTES.saturating_sub(total_bytes);
+            let mut bytes = Vec::new();
+            file.take((remaining + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|e| vec![problem(name.clone(), e.to_string())])?;
+            total_bytes = total_bytes.saturating_add(bytes.len());
+            if total_bytes > MAX_PACKAGE_BYTES {
+                return Err(vec![problem("package", format!("larger than {MAX_PACKAGE_BYTES} bytes"))]);
+            }
             files.insert(name, bytes);
         }
         let package = Self::read(&files)?;
