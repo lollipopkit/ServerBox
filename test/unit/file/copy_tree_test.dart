@@ -928,6 +928,33 @@ void main() {
           windowsDest: false,
         );
         expect(posixPlan.items, hasLength(1));
+
+        // Literal backslashes in an existing POSIX parent directory stay intact
+        // during staging validation (not normalized into `..` separators).
+        final bsDest = _RecordingDestBackend(windowsPaths: false);
+        const bsStaging = '/tmp/..\\archive/.sb-part-bs-0';
+        const bsTarget = '/tmp/..\\archive/copy';
+        final bsPlan = CopyPlan(
+          dirs: const [bsStaging],
+          items: const [
+            CopyItem(
+              from: '/srv/logs/CON.txt',
+              to: '$bsStaging/CON.txt',
+              size: 4,
+            ),
+          ],
+          totalBytes: 4,
+          staged: (staging: bsStaging, target: bsTarget),
+        );
+        await runCopy(
+          bsPlan,
+          posixSource,
+          bsDest,
+          onProgress: (_) {},
+          replace: true,
+        );
+        expect(bsDest.mkdirs, [bsStaging]);
+        expect(bsDest.writes, ['$bsStaging/CON.txt']);
       },
     );
 

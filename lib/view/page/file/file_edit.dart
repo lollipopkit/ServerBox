@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -592,6 +593,24 @@ Future<void> pruneServerStagingDir({
 }
 
 final _taggedLocalPartRe = RegExp(r'-[0-9a-z]{7}$', caseSensitive: false);
+const _maxLocalPartBytes = 255;
+const _localPartTagBytes = 8; // `-${7-char base36 tag}`
+
+/// Truncates [text] so its UTF-8 encoding fits within [maxBytes] without
+/// splitting a Unicode codepoint.
+String _truncateUtf8(String text, int maxBytes) {
+  if (utf8.encode(text).length <= maxBytes) return text;
+  final buf = StringBuffer();
+  var used = 0;
+  for (final rune in text.runes) {
+    final ch = String.fromCharCode(rune);
+    final len = utf8.encode(ch).length;
+    if (used + len > maxBytes) break;
+    buf.write(ch);
+    used += len;
+  }
+  return buf.toString();
+}
 
 /// A path component that is safe to write on this device.
 ///
@@ -599,7 +618,8 @@ final _taggedLocalPartRe = RegExp(r'-[0-9a-z]{7}$', caseSensitive: false);
 /// downloads under the path they came from — so a name Windows reserves, or
 /// one with a separator in it, has to be flattened before it becomes a local
 /// directory. Inputs that already match the escaped `-<tag>` form are tagged
-/// again so distinct server IDs or remote segments cannot map to the same path.
+/// again so distinct server IDs or remote segments cannot map to the same path,
+/// while keeping the final component within the 255-byte filesystem limit.
 String _safeLocalPathPart(String part) {
   if (part.isEmpty || part == '.' || part == '..') {
     return '_-${_partTag(part)}';
@@ -613,8 +633,15 @@ String _safeLocalPathPart(String part) {
     r'^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])$',
   ).hasMatch(baseName);
   if (isReservedDeviceName) safe = '_$safe';
-  final needsTag = safe != part || _taggedLocalPartRe.hasMatch(part);
-  return needsTag ? '$safe-${_partTag(part)}' : safe;
+  final needsTag =
+      safe != part ||
+      _taggedLocalPartRe.hasMatch(part) ||
+      utf8.encode(safe).length > _maxLocalPartBytes;
+  if (!needsTag) return safe;
+  var prefix = _truncateUtf8(safe, _maxLocalPartBytes - _localPartTagBytes);
+  prefix = prefix.replaceAll(RegExp(r'[ .]+$'), '');
+  if (prefix.isEmpty) prefix = '_';
+  return '$prefix-${_partTag(part)}';
 }
 
 /// A short, stable tag for [part], to tell apart two names that flatten to one.

@@ -30,7 +30,7 @@ use crate::stacks::Refusal;
 use crate::stacks::job::{Job, JobKind, JobState};
 
 const META: &str = "meta.json";
-const MAX_META_BYTES: u64 = 1 << 20;
+const MAX_META_BYTES: u64 = 4 << 20;
 
 fn read_meta_file(dir: &Path) -> Option<Meta> {
     use std::io::Read;
@@ -413,7 +413,17 @@ pub async fn back_up(
             for a in &mut meta.archives {
                 a.bytes = std::fs::metadata(dir.join(&a.file)).map(|m| m.len()).unwrap_or(0);
             }
-            let written = serde_json::to_vec_pretty(&meta).map_err(|e| e.to_string()).and_then(|bytes| std::fs::write(dir.join(META), bytes).map_err(|e| e.to_string()));
+            let written = serde_json::to_vec_pretty(&meta)
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| {
+                    if bytes.len() as u64 > MAX_META_BYTES {
+                        return Err(format!(
+                            "{META} size {} exceeds limit {MAX_META_BYTES}",
+                            bytes.len()
+                        ));
+                    }
+                    std::fs::write(dir.join(META), bytes).map_err(|e| e.to_string())
+                });
             if let Err(e) = written {
                 result = Err(format!("writing {META}: {e}"));
             }
@@ -446,16 +456,28 @@ pub async fn restore(state: &Arc<AppState>, id: &str) -> Result<Arc<Job>, Refusa
     // in some runtimes.
     let present: Vec<Inspected> = present.into_iter().filter(|c| names.contains(&c.name)).collect();
     let running: Vec<String> = present.iter().filter(|c| c.running).map(|c| c.id.clone()).collect();
-    let mut restore_archives = Vec::new();
-    for a in meta.archives.iter().filter(|a| !a.mount.is_system()) {
-        if !valid_archive_file(&a.file) {
-            return Err(refusal(400, "invalidBackupMetadata"));
+    let meta_archives: Vec<(Mount, String)> = meta
+        .archives
+        .iter()
+        .filter(|a| !a.mount.is_system())
+        .map(|a| (a.mount.clone(), a.file.clone()))
+        .collect();
+    let state_for_check = state.clone();
+    let restore_archives = blocking(move || {
+        let mut out = Vec::with_capacity(meta_archives.len());
+        for (mount, file) in meta_archives {
+            if !valid_archive_file(&file) {
+                return Err(refusal(400, "invalidBackupMetadata"));
+            }
+            let Some(resolved_mount) = resolve_restore_mount(&mount, &state_for_check.remote_access.fs.roots) else {
+                return Err(refusal(400, "invalidBackupMetadata"));
+            };
+            out.push((resolved_mount, file));
         }
-        let Some(resolved_mount) = resolve_restore_mount(&a.mount, &state.remote_access.fs.roots) else {
-            return Err(refusal(400, "invalidBackupMetadata"));
-        };
-        restore_archives.push((resolved_mount, a.file.as_str()));
-    }
+        Ok(out)
+    })
+    .await
+    .ok_or_else(|| refusal(500, "internal"))??;
     let job = backups.begin(JobKind::Restore)?;
     let dir = backups.dir(id).to_string_lossy().into_owned();
     let mut steps = Vec::new();
@@ -666,13 +688,22 @@ fn destination_ok(
     Ok(canonical)
 }
 
-pub async fn set_settings(state: &AppState, next: Settings) -> Result<Settings, Refusal> {
-    let active_root = state.container_backups.root();
-    let active_destination = (active_root != state.container_backups.default_root())
-        .then(|| active_root.parent().and_then(|p| std::fs::canonicalize(p).ok()))
-        .flatten();
-    let destination = match next.destination.as_deref().filter(|d| !d.trim().is_empty()) {
-        Some(d) => Some(destination_ok(d.trim(), &state.remote_access.fs.roots, active_destination.as_deref())?),
+pub async fn set_settings(state: &Arc<AppState>, next: Settings) -> Result<Settings, Refusal> {
+    let requested = next.destination.as_deref().map(str::trim).filter(|d| !d.is_empty()).map(str::to_owned);
+    let destination = match requested {
+        Some(d) => {
+            let state_for_check = state.clone();
+            let resolved = blocking(move || {
+                let active_root = state_for_check.container_backups.root();
+                let active_destination = (active_root != state_for_check.container_backups.default_root())
+                    .then(|| active_root.parent().and_then(|p| std::fs::canonicalize(p).ok()))
+                    .flatten();
+                destination_ok(&d, &state_for_check.remote_access.fs.roots, active_destination.as_deref())
+            })
+            .await
+            .ok_or_else(|| refusal(500, "internal"))??;
+            Some(resolved)
+        }
         None => None,
     };
     sqlx::query(
@@ -1005,22 +1036,6 @@ mod tests {
         let mut protected = crate::core::fs_roots::Protected::default();
         protected.tree(&canon.join("secret"));
         let roots = crate::core::fs_roots::FsRoots::from_canonical(vec![canon.clone()]).protecting(protected);
-        std::fs::create_dir_all(canon.join("secret")).unwrap();
-        assert!(destination_ok(canon.join("secret").to_str().unwrap(), &roots, None).is_err());
-        assert!(destination_ok("/tmp/bad:dir", &roots, None).is_err());
-        assert!(destination_ok(r"/tmp/bad\dir", &roots, None).is_err());
-
-        // Saving settings again for the already-active destination must still
-        // succeed (e.g. changing retention `keep`), while selecting its clean
-        // parent remains rejected solely by runtime protection.
-        let mnt = canon.join("mnt");
-        let disk = mnt.join("disk");
-        std::fs::create_dir_all(&disk).unwrap();
-        let saved = destination_ok(disk.to_str().unwrap(), &roots, None).unwrap();
-        backups.use_destination(Some(&saved));
-        assert!(destination_ok(disk.to_str().unwrap(), &roots, Some(&saved)).is_ok());
-        assert!(destination_ok(mnt.to_str().unwrap(), &roots, Some(&saved)).is_err());
-        backups.use_destination(None);
 
         // Volume names like `.`, `..`, `~`, or `-x` must be rejected.
         for bad_vol in [".", "..", "~", "-bad", "a/b", "a:b", ""] {
@@ -1040,6 +1055,35 @@ mod tests {
             )
             .is_some()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_destination_and_system_bind_checks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("sbm.db");
+        let backups = ContainerBackups::new(Some(&db));
+        let canon = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut protected = crate::core::fs_roots::Protected::default();
+        protected.tree(&canon.join("secret"));
+        let roots = crate::core::fs_roots::FsRoots::from_canonical(vec![canon.clone()]).protecting(protected);
+        std::fs::create_dir_all(canon.join("secret")).unwrap();
+        assert!(destination_ok(canon.join("secret").to_str().unwrap(), &roots, None).is_err());
+        assert!(destination_ok("/tmp/bad:dir", &roots, None).is_err());
+        assert!(destination_ok(r"/tmp/bad\dir", &roots, None).is_err());
+
+        // Saving settings again for the already-active destination must still
+        // succeed (e.g. changing retention `keep`), while selecting its clean
+        // parent remains rejected solely by runtime protection.
+        let mnt = canon.join("mnt");
+        let disk = mnt.join("disk");
+        std::fs::create_dir_all(&disk).unwrap();
+        let saved = destination_ok(disk.to_str().unwrap(), &roots, None).unwrap();
+        backups.use_destination(Some(&saved));
+        assert!(destination_ok(disk.to_str().unwrap(), &roots, Some(&saved)).is_ok());
+        assert!(destination_ok(mnt.to_str().unwrap(), &roots, Some(&saved)).is_err());
+        backups.use_destination(None);
+
         // Non-canonical system paths like `//etc` and `/./etc` must be rejected.
         let whole_roots = crate::core::fs_roots::FsRoots::whole_filesystem();
         for bad_bind in ["//etc", "/./etc", "/etc"] {

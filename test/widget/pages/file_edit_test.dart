@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
@@ -193,6 +194,14 @@ void main() {
       expect(upperSpoofedPath.toLowerCase(), isNot(conPath.toLowerCase()));
       expect(serverLocalPath('.', '/a.txt'), isNot(serverLocalPath('..', '/a.txt')));
       expect(serverLocalPath('.', '/a.txt'), isNot(serverLocalPath('_', '/a.txt')));
+
+      // A 255-byte component matching the tag suffix stays within 255 bytes
+      // after re-tagging and stays distinct from its truncated prefix.
+      final maxTagged = '${'a' * 247}-abcdefg';
+      final taggedPath = serverLocalPath('srv-1', '/$maxTagged');
+      final taggedSeg = p.split(taggedPath).last;
+      expect(utf8.encode(taggedSeg).length, lessThanOrEqualTo(255));
+      expect(taggedPath, isNot(serverLocalPath('srv-1', '/${'a' * 247}')));
 
       // Malicious serverId cannot escape Paths.file or Paths.cache/file_staging.
       final escapedLocal = serverLocalPath('../../../../.ssh', '/authorized_keys');

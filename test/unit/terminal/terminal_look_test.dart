@@ -309,5 +309,23 @@ void main() {
       expect(result, managed);
       expect(prop.fetch(), managed);
     });
+
+    test('safeFileName keeps Windows-reserved font names distinct and idempotent', () {
+      final con = PickedFiles.safeFileName('CON.ttf');
+      final nul = PickedFiles.safeFileName('NUL.ttf');
+      expect(con, endsWith('.ttf'));
+      expect(nul, endsWith('.ttf'));
+      expect(con, isNot(nul));
+      expect(con, isNot('font.ttf'));
+      expect(nul, isNot('font.ttf'));
+      // Idempotent across repeated persistFile/sync cycles.
+      expect(PickedFiles.safeFileName(con), con);
+      expect(PickedFiles.safeFileName(nul), nul);
+      // Common font names including 7-char `-Regular` suffixes stay untouched.
+      expect(
+        PickedFiles.safeFileName('JetBrainsMono-Regular.ttf'),
+        'JetBrainsMono-Regular.ttf',
+      );
+    });
   });
 }

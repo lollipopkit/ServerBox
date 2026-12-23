@@ -345,7 +345,12 @@ abstract final class SandboxImport {
     required Directory dest,
     int depth = 0,
   }) async {
-    if (depth > _maxCopyDepth) return;
+    if (depth > _maxCopyDepth) {
+      throw FileSystemException(
+        'Sandbox import exceeded maximum directory depth ($_maxCopyDepth)',
+        src.path,
+      );
+    }
     await for (final entity in src.list(followLinks: false)) {
       if (entity is Link) continue;
       final name = _basename(entity.path);

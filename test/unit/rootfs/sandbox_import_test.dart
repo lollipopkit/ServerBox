@@ -195,6 +195,9 @@ void main() {
 
     expect(exists('box.hive'), isTrue);
     expect(exists('leak.txt'), isFalse);
-    expect(exists('leak-dir'), isFalse);
+    expect(
+      FileSystemEntity.typeSync('${dest.path}/leak-dir', followLinks: false),
+      FileSystemEntityType.notFound,
+    );
   }, skip: Platform.isWindows);
 }

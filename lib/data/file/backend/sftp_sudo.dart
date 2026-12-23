@@ -343,10 +343,27 @@ final class SftpSudoHelper {
         ? ''
         : 'if [ -e "\$p" ] || [ -L "\$p" ]; then printf "%s: exists\\n" "\$p" >&2; exit 1; fi; ';
     final commitCmd = replace
-        ? 'mv -f -- "\$tmp" "\$p"'
-        : 'if ln -- "\$tmp" "\$p" 2>/dev/null; then rm -f -- "\$tmp"; '
+        ? 'ino=\$(ls -di -- "\$tmp") || exit 1; '
+            'ino=\${ino#"\${ino%%[! ]*}"}; ino=\${ino%% *}; '
+            'base=\${tmp##*/}; inside="\${p%/}/\$base"; '
+            'if mv -f -T -- "\$tmp" "\$p" 2>/dev/null; then :; '
+            'elif [ -d "\$p" ]; then printf "%s: is a directory\\n" "\$p" >&2; exit 1; '
+            'else mv -f -- "\$tmp" "\$p" || exit 1; '
+            'ins=\$(ls -di -- "\$inside" 2>/dev/null) || ins=; '
+            'ins=\${ins#"\${ins%%[! ]*}"}; ins=\${ins%% *}; '
+            'if [ -n "\$ino" ] && [ "\$ins" = "\$ino" ]; then rm -f -- "\$inside" 2>/dev/null || :; printf "%s: is a directory\\n" "\$p" >&2; exit 1; fi; fi'
+        : 'ino=\$(ls -di -- "\$tmp") || exit 1; '
+            'ino=\${ino#"\${ino%%[! ]*}"}; ino=\${ino%% *}; '
+            'base=\${tmp##*/}; inside="\${p%/}/\$base"; linked=; '
+            'if ln -- "\$tmp" "\$p" 2>/dev/null; then linked=1; '
+            'elif [ -d "\$p" ]; then printf "%s: is a directory\\n" "\$p" >&2; exit 1; '
             'elif [ -e "\$p" ] || [ -L "\$p" ]; then printf "%s: exists\\n" "\$p" >&2; exit 1; '
-            'else mv -n -- "\$tmp" "\$p" && [ ! -e "\$tmp" ]; fi';
+            'else mv -n -- "\$tmp" "\$p" || exit 1; fi; '
+            'ins=\$(ls -di -- "\$inside" 2>/dev/null) || ins=; '
+            'ins=\${ins#"\${ins%%[! ]*}"}; ins=\${ins%% *}; '
+            'if [ -n "\$ino" ] && [ "\$ins" = "\$ino" ]; then rm -f -- "\$inside" 2>/dev/null || :; printf "%s: is a directory\\n" "\$p" >&2; exit 1; fi; '
+            'if [ -n "\$linked" ]; then rm -f -- "\$tmp" || exit 1; '
+            'elif [ -e "\$tmp" ]; then printf "%s: exists\\n" "\$p" >&2; exit 1; fi';
     final inner =
         'set -e; s=$qStaging; p=$qRemote; '
         'if [ -L "\$s" ] || [ ! -f "\$s" ]; then printf "%s: invalid staging file\\n" "\$s" >&2; exit 1; fi; '

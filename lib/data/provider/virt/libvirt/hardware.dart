@@ -137,7 +137,7 @@ mixin _Hardware on _LibvirtCore, _Storage {
     VirtGuest guest,
     VirtCloudInitState base,
     VirtCloudInitEdit edit,
-  ) async {
+  ) => _serializeSeedUpdate(() async {
     final seed = await _seedRead(guest);
     final ci = _rule(
       () => hw.virtLibvirtCloudInitUpdate(
@@ -162,7 +162,7 @@ mixin _Hardware on _LibvirtCore, _Storage {
       },
       action: true,
     );
-  }
+  });
 
   /// The host's USB and PCI devices (`nodedev-list`), for giving one to a
   /// guest. See `sbm_virt::libvirt::host_devices_script`.

@@ -87,14 +87,56 @@ abstract final class PickedFiles {
   }
 
   /// Sanitizes a picked or synced filename so it stays inside its target
-  /// directory while keeping any valid extension (e.g. `.otf`).
+  /// directory, avoids Windows normalization/reserved-name traps, stays
+  /// idempotent across repeated `persistFile`/sync cycles, and keeps distinct
+  /// Windows-invalid names separate while preserving any valid extension.
   static String safeFileName(String name, {String fallback = 'font'}) {
-    if (plainNamePattern.hasMatch(name) && isValidWindowsFileEntryName(name)) {
-      return name;
-    }
     final match = extPattern.firstMatch(name);
     final ext = (match != null && match.start > 0) ? match.group(0)! : '';
-    return '$fallback$ext';
+    if (!plainNamePattern.hasMatch(name)) {
+      return '$fallback$ext';
+    }
+    if (isValidWindowsFileEntryName(name)) {
+      return name;
+    }
+    final rawStem = ext.isNotEmpty
+        ? name.substring(0, name.length - ext.length)
+        : name;
+    var stem = rawStem
+        .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_')
+        .replaceAll(RegExp(r'^[ .]+|[ .]+$'), '');
+    if (stem.isEmpty) stem = fallback;
+    if (!isValidWindowsFileEntryName('$stem$ext')) {
+      stem = '_$stem';
+    }
+    // Budget UTF-8 bytes (not UTF-16 code units) with headroom for `-<7-char>`,
+    // the extension, and `.part` temp suffixes used during atomic writes.
+    final maxStemBytes = (96 - ext.length).clamp(1, 96);
+    stem = _truncateUtf8(stem, maxStemBytes).replaceAll(RegExp(r'[ .]+$'), '');
+    if (stem.isEmpty) stem = fallback;
+    return '$stem-${_nameTag(name)}$ext';
+  }
+
+  static String _truncateUtf8(String text, int maxBytes) {
+    if (utf8.encode(text).length <= maxBytes) return text;
+    final buf = StringBuffer();
+    var used = 0;
+    for (final rune in text.runes) {
+      final ch = String.fromCharCode(rune);
+      final len = utf8.encode(ch).length;
+      if (used + len > maxBytes) break;
+      buf.write(ch);
+      used += len;
+    }
+    return buf.toString();
+  }
+
+  static String _nameTag(String name) {
+    var hash = 0x811c9dc5;
+    for (final unit in name.codeUnits) {
+      hash = ((hash ^ unit) * 0x01000193) & 0xFFFFFFFF;
+    }
+    return hash.toRadixString(36).padLeft(7, '0');
   }
 
   /// Stamps each role whose file changed here since it was last seen. One

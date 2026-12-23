@@ -378,25 +378,64 @@ fn size(n: u64) -> String {
 /// Windows reserved DOS device name, and at most [`MAX_NAME_CHARS`].
 fn clean_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
-    let cleaned: String = base
+    let filtered: String = base
         .chars()
         .filter(|c| {
             !c.is_control()
                 && !matches!(c, ':' | '/' | '\\' | '<' | '>' | '"' | '|' | '?' | '*')
         })
-        .take(MAX_NAME_CHARS)
         .collect();
-    let cleaned = cleaned
+    let trimmed = filtered
         .trim_start_matches(|c: char| c == '.' || c.is_whitespace())
-        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
-        .to_string();
-    if cleaned.is_empty() {
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+    if trimmed.is_empty() {
         return "file".into();
     }
-    if super::skills::is_windows_reserved_name(&cleaned) {
-        return format!("_{cleaned}");
+    let prefixed = if super::skills::is_windows_reserved_name(trimmed) {
+        format!("_{trimmed}")
+    } else {
+        trimmed.to_string()
+    };
+    let bounded = if prefixed.chars().count() <= MAX_NAME_CHARS {
+        prefixed
+    } else {
+        // Preserve a reasonable extension when truncating so repeated
+        // `clean_name` calls stay idempotent and keep the file type intact.
+        match prefixed.rsplit_once('.') {
+            Some((stem, ext))
+                if !stem.is_empty() && !ext.is_empty() && ext.chars().count() <= 16 =>
+            {
+                let ext_chars = ext.chars().count() + 1; // include '.'
+                let stem_budget = MAX_NAME_CHARS.saturating_sub(ext_chars);
+                let short_stem: String = stem.chars().take(stem_budget).collect();
+                let short_stem = short_stem.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+                if short_stem.is_empty() {
+                    prefixed.chars().take(MAX_NAME_CHARS).collect()
+                } else {
+                    format!("{short_stem}.{ext}")
+                }
+            }
+            _ => prefixed.chars().take(MAX_NAME_CHARS).collect(),
+        }
+    };
+    let final_name = bounded
+        .trim_start_matches(|c: char| c == '.' || c.is_whitespace())
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+    if final_name.is_empty() {
+        return "file".into();
     }
-    cleaned
+    // Re-check after truncation and trimming (e.g. `"CON" + " "*120 + "a.txt"`
+    // or non-ASCII trailing whitespace) so reserved DOS names can never emerge
+    // post-truncation.
+    if super::skills::is_windows_reserved_name(final_name) {
+        let mut safe = format!("_{final_name}");
+        if safe.chars().count() > MAX_NAME_CHARS {
+            safe = safe.chars().take(MAX_NAME_CHARS).collect();
+            safe = safe.trim_end_matches(|c: char| c == '.' || c.is_whitespace()).to_string();
+        }
+        return if safe.is_empty() { "file".into() } else { safe };
+    }
+    final_name.to_string()
 }
 
 fn clean_mime(mime: &str) -> String {
@@ -455,6 +494,22 @@ mod tests {
         assert_eq!(clean_name("C:\\logs\\a.log"), "a.log");
         assert_eq!(clean_name(".env"), "env");
         assert_eq!(clean_name("..\u{0}"), "file");
+        let long_reserved = format!("CON.{}.txt", "a".repeat(112));
+        let cleaned = clean_name(&long_reserved);
+        assert!(cleaned.chars().count() <= MAX_NAME_CHARS, "len={}", cleaned.chars().count());
+        assert!(cleaned.starts_with("_CON."), "{cleaned}");
+        assert!(cleaned.ends_with(".txt"), "{cleaned}");
+        assert_eq!(clean_name(&cleaned), cleaned);
+        for sneaky in [
+            format!("CON{}a.txt", " ".repeat(120)),
+            format!("CON{}a", " ".repeat(120)),
+            "CON\u{00A0}.txt".to_string(),
+        ] {
+            let out = clean_name(&sneaky);
+            assert!(!crate::agent_mode::skills::is_windows_reserved_name(&out), "{sneaky:?} -> {out:?}");
+            assert!(out.chars().count() <= MAX_NAME_CHARS, "{out:?}");
+            assert_eq!(clean_name(&out), out, "{sneaky:?} -> {out:?}");
+        }
         let mut used = HashSet::new();
         assert_eq!(unique("a.log", &mut used), "a.log");
         assert_eq!(unique("a.log", &mut used), "a (2).log");

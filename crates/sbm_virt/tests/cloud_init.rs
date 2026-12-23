@@ -1266,12 +1266,26 @@ fn overlapping_seed_updates_do_not_both_write() {
 #[test]
 fn seed_update_falls_back_to_private_tmpdir_when_home_unwritable() {
     use std::io::Write;
+    let uid = String::from_utf8(
+        Command::new("id").arg("-u").output().unwrap().stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+    if uid == "0" {
+        // Root intentionally uses `/run/serverbox` and never falls back to TMPDIR.
+        return;
+    }
     let seed = "/pool/unwritable-home-cidata.iso";
     let (d, rev) = update_dir("nohome");
+    // A test-owned regular file as HOME guarantees `mkdir -p "$HOME/.cache/..."` fails
+    // independently of host filesystem permissions.
+    let fake_home = d.join("home_is_file");
+    std::fs::write(&fake_home, "").unwrap();
     let script = ci::seed_update_script(seed, &rev, &cloud_init(), ci::SEED_TOOLS).unwrap();
     let mut child = Command::new("/bin/sh")
         .env("PATH", &d)
-        .env("HOME", "/nonexistent-readonly-home")
+        .env("HOME", &fake_home)
         .env_remove("XDG_RUNTIME_DIR")
         .env("TMPDIR", &d)
         .current_dir(&d)
@@ -1284,5 +1298,12 @@ fn seed_update_falls_back_to_private_tmpdir_when_home_unwritable() {
     let out = child.wait_with_output().unwrap();
     let raw = String::from_utf8(out.stdout).unwrap();
     ci::parse_seed_update(&raw).unwrap();
+    let lock_dir = d.join(format!("serverbox-locks-{uid}"));
+    assert!(lock_dir.is_dir(), "expected TMPDIR fallback lock dir at {}", lock_dir.display());
+    let has_lock = std::fs::read_dir(&lock_dir)
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().ends_with(".lock"));
+    assert!(has_lock, "expected .lock file inside {}", lock_dir.display());
     let _ = std::fs::remove_dir_all(&d);
 }

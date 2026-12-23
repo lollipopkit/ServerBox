@@ -126,18 +126,18 @@ fn small_commands() {
     assert_eq!(extract_command("/home/u/[photos]/a.zip").as_deref(), Some("unzip '/home/u/[photos]/a.zip'"));
     assert_eq!(extract_command("a]1.zip").as_deref(), Some("unzip './a]1.zip'"));
     assert_eq!(extract_command(r"a\b.zip").as_deref(), Some(r"unzip './a\b.zip'"));
-    assert_eq!(
-        extract_command("a[1]?.zip").as_deref(),
-        Some("if unzip -v 2>/dev/null | grep -qi info-zip; then unzip './a[[]1][?].zip'; else unzip './a[1]?.zip'; fi"),
-    );
-    assert_eq!(
-        extract_command(r"/home/u/[photos]/a[1]\b.zip").as_deref(),
-        Some(r"if unzip -v 2>/dev/null | grep -qi info-zip; then unzip '/home/u/[photos]/a[[]1]\\b.zip'; else unzip '/home/u/[photos]/a[1]\b.zip'; fi"),
-    );
-    assert_eq!(
-        extract_command(r"/home/u/[photos]/a\b.zip").as_deref(),
-        Some(r"if unzip -v 2>/dev/null | grep -qi info-zip; then unzip '/home/u/[photos]/a\\b.zip'; else unzip '/home/u/[photos]/a\b.zip'; fi"),
-    );
+    let a_zip = extract_command("a[1]?.zip").unwrap();
+    assert!(a_zip.starts_with("sh -c "), "{a_zip}");
+    assert!(a_zip.contains("./a[[]1][?].zip"), "{a_zip}");
+    assert!(a_zip.contains("./a[1]?.zip"), "{a_zip}");
+    let dir_wild_zip = extract_command(r"/home/u/[photos]/a[1]\b.zip").unwrap();
+    assert!(dir_wild_zip.starts_with("sh -c "), "{dir_wild_zip}");
+    assert!(dir_wild_zip.contains(r"/home/u/[photos]/a[[]1]\\b.zip"), "{dir_wild_zip}");
+    assert!(dir_wild_zip.contains(r"/home/u/[photos]/a[1]\b.zip"), "{dir_wild_zip}");
+    let dir_slash_zip = extract_command(r"/home/u/[photos]/a\b.zip").unwrap();
+    assert!(dir_slash_zip.starts_with("sh -c "), "{dir_slash_zip}");
+    assert!(dir_slash_zip.contains(r"/home/u/[photos]/a\\b.zip"), "{dir_slash_zip}");
+    assert!(dir_slash_zip.contains(r"/home/u/[photos]/a\b.zip"), "{dir_slash_zip}");
     assert_eq!(extract_command("bad\x03.tar.gz"), None);
     assert_eq!(extract_command("a.txt"), None);
     assert_eq!(in_dir_command("-", "ls"), "cd -- './-' && ls");

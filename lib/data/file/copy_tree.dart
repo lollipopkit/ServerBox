@@ -680,8 +680,8 @@ bool _isValidStagingRoot(
 }) {
   if (staging.isEmpty || target.isEmpty) return false;
   if (staging.contains('\x00') || target.contains('\x00')) return false;
-  final normStaging = staging.replaceAll(r'\', '/');
-  final normTarget = target.replaceAll(r'\', '/');
+  final normStaging = windowsDest ? staging.replaceAll(r'\', '/') : staging;
+  final normTarget = windowsDest ? target.replaceAll(r'\', '/') : target;
   if (normStaging == '/' || normTarget == '/') return false;
   if (normStaging == normTarget ||
       (windowsDest && normStaging.toLowerCase() == normTarget.toLowerCase())) {
@@ -712,7 +712,8 @@ bool _isPathWithinStaging(
   required bool windowsDest,
 }) {
   if (path == staging) return allowEqual;
-  final prefix = staging.endsWith('/') || staging.endsWith(r'\')
+  final prefix =
+      staging.endsWith('/') || (windowsDest && staging.endsWith(r'\'))
       ? staging
       : '$staging/';
   if (!path.startsWith(prefix)) return false;

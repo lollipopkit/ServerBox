@@ -770,9 +770,9 @@ pub fn extract_command(path: &str) -> Option<String> {
             {
                 let info_zip = command.replace("FILE", &quote(&escaped));
                 let literal = command.replace("FILE", &quote(&normalized));
-                return format!(
+                return posix(&format!(
                     "if unzip -v 2>/dev/null | grep -qi info-zip; then {info_zip}; else {literal}; fi"
-                );
+                ));
             }
             command.replace("FILE", &quote(&normalized))
         })

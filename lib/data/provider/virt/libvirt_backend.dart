@@ -253,6 +253,23 @@ abstract class _LibvirtCore implements VirtBackend {
   String? _sudoPassword;
   String? _transientSudoPassword;
 
+  /// Serializes cloud-init seed updates on this backend so a non-root run and
+  /// a sudo-elevated retry never contend on separate per-UID host lock dirs.
+  Future<void> _seedUpdateQueue = Future<void>.value();
+
+  Future<T> _serializeSeedUpdate<T>(Future<T> Function() fn) {
+    final prev = _seedUpdateQueue;
+    final done = Completer<void>();
+    _seedUpdateQueue = done.future;
+    return prev.then((_) async {
+      try {
+        return await fn();
+      } finally {
+        done.complete();
+      }
+    });
+  }
+
   /// The sudo password known before this backend asks: one typed for this
   /// server elsewhere this session, or saved with it (`SudoPassword`).
   final String? Function()? _knownSudoPassword;
