@@ -162,7 +162,9 @@ String revealCommand(String command) => command
     )
     .replaceAllMapped(
       _longBlank,
-      (m) => ' \u27E8\u2423\u00D7${m[0]!.length}\u27E9 ',
+      // The line break stays: it ends a comment, and starts another command.
+      (m) => '${m[0]!.contains('\n') ? '\n' : ' '}'
+          '\u27E8\u2423\u00D7${m[0]!.length}\u27E9 ',
     );
 
 /// Control and format characters, those Unicode says may be drawn as nothing,

