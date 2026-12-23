@@ -30,6 +30,7 @@ import 'package:server_box/data/model/server/monitor/monitor_overview.dart';
 import 'package:server_box/data/model/server/monitor/monitor_push.dart';
 import 'package:server_box/data/model/server/monitor/monitor_settings.dart';
 import 'package:server_box/data/model/server/monitor/monitor_stack.dart';
+import 'package:server_box/data/res/default.dart';
 import 'package:server_box/src/rust/api/bmc.dart' show certPinAccepts;
 import 'package:server_box/src/rust/api/protocol.dart';
 
@@ -76,7 +77,7 @@ class MonitorHttpClient {
     this.node, {
     this.pwd,
     this.transportOpener,
-    this.connectTimeout = _defaultConnectTimeout,
+    this.connectTimeout = kConnectTimeout,
     int? deviceGeneration,
   }) : _legacyUser = null,
        _initialDeviceGen =
@@ -92,11 +93,10 @@ class MonitorHttpClient {
     this.pwd,
     this._legacyUser,
     this.transportOpener,
-  }) : connectTimeout = _defaultConnectTimeout,
+  }) : connectTimeout = kConnectTimeout,
        _protocolChecked = true,
        _initialDeviceGen = MonitorLoginDevices.generationOf(node.id);
 
-  static const _defaultConnectTimeout = Duration(seconds: 10);
   static const _sendTimeout = Duration(seconds: 30);
   static const _receiveTimeout = Duration(seconds: 30);
   // `/api/v1/exec` enforces its own server-side timeout (60s default, often

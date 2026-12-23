@@ -252,6 +252,15 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
 }
 
 void main() {
+  test('argvCommand runs under every sh, dash included', () async {
+    final command = PluginService.argvCommand(['printf', '%s|', "it's", r'$HOME', '-x']);
+    final shells = ['/bin/sh', if (File('/bin/dash').existsSync()) '/bin/dash'];
+    for (final shell in shells) {
+      final res = await Process.run(shell, ['-c', command]);
+      expect((res.exitCode, res.stdout), (0, r"it's|$HOME|-x|"), reason: '$shell: ${res.stderr}');
+    }
+  }, skip: Platform.isWindows);
+
   test('pluginOsMatches mirrors Rust TargetOs::matches_str', () {
     expect(pluginOsMatches(const [], 'linux'), isTrue);
     expect(pluginOsMatches(const ['linux', 'macos'], 'macos'), isTrue);

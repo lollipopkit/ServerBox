@@ -46,7 +46,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
   }
 
   /// Timeout for server connections and related operations.
-  late final timeout = propertyDefault('timeOut', 5);
+  late final timeout = propertyDefault('timeOut', kConnectTimeout.inSeconds);
 
   /// Whether to remember previously opened SFTP paths.
   late final recordHistory = propertyDefault('recordHistory', true);

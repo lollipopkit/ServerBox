@@ -42,6 +42,7 @@ import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/ssh_proxy.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
+import 'package:server_box/data/res/default.dart';
 import 'package:server_box/data/store/private_key.dart';
 import 'package:server_box/data/store/stores.dart';
 
@@ -132,7 +133,7 @@ final class RouteDialContext {
     this.serverNamesById = const {},
     this.hookServersById = const {},
     this.tailscaleStateRoot,
-    this.timeout = const Duration(seconds: 5),
+    this.timeout = kConnectTimeout,
     this.onStatus,
     this.onKeyboardInteractive,
     this.onHostKeyAccepted,

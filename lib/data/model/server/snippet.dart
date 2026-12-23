@@ -137,13 +137,17 @@ extension SnippetX on Snippet {
   ///
   /// Throws a [SnippetException], before typing anything, for a placeholder
   /// [spi] cannot answer — a password on a key-authenticated server, say.
-  Future<void> runInTerm(
+  ///
+  /// Answers whether all of it was typed; nothing is where [alive] already
+  /// says no.
+  Future<bool> runInTerm(
     Terminal terminal,
     Spi? spi, {
     bool autoEnter = false,
     bool Function()? alive,
   }) async {
     final steps = _call(() => ffi.snippetPlan(script: script, context: _context(spi)));
+    if (alive != null && !alive()) return false;
 
     // That one ran, and whether it was parameterised — never the script, the
     // name or the server. `interactive` is a snippet typed in pieces, which is
@@ -167,7 +171,7 @@ extension SnippetX on Snippet {
           terminal.textInput(rest);
         case ffi.Step_Sleep(:final seconds):
           await Future.delayed(Duration(seconds: seconds.toInt()));
-          if (alive != null && !alive()) return;
+          if (alive != null && !alive()) return false;
         case ffi.Step_Enter(:final times):
           for (var i = 0; i < times; i++) {
             terminal.keyInput(TerminalKey.enter);
@@ -176,6 +180,7 @@ extension SnippetX on Snippet {
     }
 
     if (autoEnter) terminal.keyInput(TerminalKey.enter);
+    return true;
   }
 
   /// The six `${…}` a server answers, for the editor's help text.

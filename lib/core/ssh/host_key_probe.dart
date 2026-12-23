@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/node_dialers.dart';
+import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/ssh/algorithms.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
@@ -10,11 +11,11 @@ import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
+import 'package:server_box/data/res/default.dart';
 import 'package:server_box/data/store/credential.dart';
 import 'package:server_box/data/store/node.dart';
 import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/server.dart';
-import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/store/tailscale_account.dart';
 
@@ -46,18 +47,11 @@ Future<HostKeyId?> probeHostKey(
   final slowStart = _chainOf(node, nodes).any(
     (n) => n is TailscaleNode || n is TailcatNode || n is CloudflareNode,
   );
-  final effectiveTimeout = timeout ??
-      () {
-        final configured = getIt.isRegistered<SettingStore>()
-            ? Stores.setting.timeout.fetch()
-            : null;
-        if (configured != null && configured > 0) {
-          return Duration(
-            seconds: slowStart && configured < 15 ? 15 : configured,
-          );
-        }
-        return Duration(seconds: slowStart ? 15 : 4);
-      }();
+  final resolved = RouteDialService.resolveTimeout(timeout);
+  final effectiveTimeout =
+      timeout == null && slowStart && resolved < kConnectTimeout
+      ? kConnectTimeout
+      : resolved;
   final credentials =
       credentialsById ??
       (getIt.isRegistered<CredentialStore>()

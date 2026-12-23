@@ -32,6 +32,7 @@ import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
+import 'package:server_box/data/res/default.dart';
 import 'package:server_box/data/store/cloudflare_token.dart';
 import 'package:server_box/data/store/credential.dart';
 import 'package:server_box/data/store/node.dart';
@@ -676,10 +677,7 @@ abstract final class RouteDialService {
     RouteDialer dialer = defaultDialer,
     NonInteractiveSsh? unattended,
   }) async {
-    final effectiveTimeout = resolveTimeout(
-      timeout,
-      const Duration(seconds: 15),
-    );
+    final effectiveTimeout = resolveTimeout(timeout);
     final Set<String>? effectiveAllowed = onlyNodeId != null
         ? (allowedNodeIds == null
             ? {onlyNodeId}
@@ -989,10 +987,7 @@ abstract final class RouteDialService {
     Duration? timeout,
     DateTime? now,
   }) async {
-    final effectiveTimeout = resolveTimeout(
-      timeout,
-      const Duration(seconds: 15),
-    );
+    final effectiveTimeout = resolveTimeout(timeout);
     final currentTime = now ?? DateTime.now();
     final (:effectiveSpi, :planner, :serverNames, :hookServers) =
         _prepareFromSpi(spi);
@@ -1213,10 +1208,7 @@ abstract final class RouteDialService {
     Map<String, TailscaleAccount>? tailscaleAccountsById,
     Duration? timeout,
   }) async {
-    final effectiveTimeout = resolveTimeout(
-      timeout,
-      const Duration(seconds: 15),
-    );
+    final effectiveTimeout = resolveTimeout(timeout);
     final accounts = <String, TailscaleAccount>{...?tailscaleAccountsById};
     if (getIt.isRegistered<TailscaleAccountStore>()) {
       for (final a in Stores.tailscaleAccount.fetch()) {
@@ -1317,21 +1309,16 @@ abstract final class RouteDialService {
     return DialMode.sequential;
   }
 
-  /// Resolves the effective connection timeout for [overrideTimeout], falling
-  /// back to the global `SettingStore.timeout` setting (when positive) and then
-  /// [fallback].
-  static Duration resolveTimeout([
-    Duration? overrideTimeout,
-    Duration fallback = const Duration(seconds: 5),
-  ]) {
+  /// [overrideTimeout], else the global `SettingStore.timeout` setting (when
+  /// positive), else [kConnectTimeout].
+  static Duration resolveTimeout([Duration? overrideTimeout]) {
     if (overrideTimeout != null) return overrideTimeout;
     if (getIt.isRegistered<SettingStore>()) {
       try {
-        final seconds = Stores.setting.timeout.fetch();
-        if (seconds > 0) return Duration(seconds: seconds);
+        return connectTimeoutOf(Stores.setting.timeout.fetch());
       } catch (_) {}
     }
-    return fallback;
+    return kConnectTimeout;
   }
 
   /// Dials [spi] through [RoutePlanner] + [RouteDialer] using the live stores

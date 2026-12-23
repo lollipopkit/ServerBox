@@ -42,6 +42,15 @@ const SYSTEM_PREFIXES: &[&str] = &[
     "/var/lib/containers",
 ];
 
+/// What the operator puts inside [`SYSTEM_PREFIXES`]: locally installed
+/// software's own data and removable drives. The directories themselves stay
+/// protected.
+const USER_PREFIXES: &[&str] = &["/usr/local", "/run/media"];
+
+fn is_below(path: &str, prefix: &str) -> bool {
+    path.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/'))
+}
+
 /// One container, as the backup needs it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inspected {
@@ -85,13 +94,11 @@ impl Mount {
             Mount::Bind { source, .. } => {
                 let trimmed = source.trim_end_matches('/');
                 let norm = if trimmed.is_empty() { "/" } else { trimmed };
-                SYSTEM_DIRS.contains(&norm)
-                    || SYSTEM_PREFIXES.iter().any(|prefix| {
-                        norm == *prefix
-                            || norm
-                                .strip_prefix(prefix)
-                                .is_some_and(|rest| rest.starts_with('/'))
-                    })
+                // Unresolved, so where it leads cannot be told from its text.
+                norm.split('/').any(|part| part == "..")
+                    || SYSTEM_DIRS.contains(&norm)
+                    || (SYSTEM_PREFIXES.iter().any(|prefix| norm == *prefix || is_below(norm, prefix))
+                        && !USER_PREFIXES.iter().any(|prefix| is_below(norm, prefix)))
             }
             Mount::Volume { .. } => false,
         }
@@ -261,11 +268,16 @@ mod tests {
             "/sys/fs/cgroup",
             "/var/lib/docker/volumes",
             "/usr/share/zoneinfo",
+            "/usr/local",
+            "/usr/local/",
+            "/run/media",
+            "/usr/local/../share",
+            "/srv/../etc",
             "/home",
         ] {
             assert!(Mount::Bind { source: source.into(), destination: "/x".into() }.is_system(), "{source}");
         }
-        for source in ["/srv/photos", "/home/lk/photos", "/etc/nginx", "/developer", "/running"] {
+        for source in ["/srv/photos", "/home/lk/photos", "/etc/nginx", "/developer", "/running", "/usr/local/etc/app", "/run/media/lk/disk"] {
             assert!(!Mount::Bind { source: source.into(), destination: "/x".into() }.is_system(), "{source}");
         }
         assert!(!Mount::Volume { name: "etc".into(), destination: "/etc".into() }.is_system());

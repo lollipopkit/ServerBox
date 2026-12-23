@@ -527,6 +527,13 @@ enum _BatchStepStatus { queued, running, ok, sent, failed, skipped }
 
 enum _BatchFilter { all, running, done, failed }
 
+/// One step's input, its own object so that a snippet still waiting out a
+/// `${sleep}` answers for the step that typed it and no later one.
+final class _StepInput {
+  /// Whether all of it reached the shell.
+  bool typed = false;
+}
+
 final class _HostBatchRun {
   _HostBatchRun({
     required this.spi,
@@ -550,6 +557,9 @@ final class _HostBatchRun {
   int generation = 0;
   final Stopwatch stopwatch = Stopwatch();
   VoidCallback? cancelActiveStep;
+
+  /// The running step's input.
+  var stepInput = _StepInput();
 
   void cancelStep() {
     final cancel = cancelActiveStep;
@@ -644,6 +654,13 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     super.dispose();
   }
 
+  /// Whether any host is still running or waiting for its turn.
+  bool get _anyUnfinished => _runs.values.any(
+    (r) =>
+        r.status == _BatchHostStatus.running ||
+        r.status == _BatchHostStatus.queued,
+  );
+
   void _ensureTicker() {
     _elapsedTicker ??= Timer.periodic(const Duration(milliseconds: 250), (_) {
       if (!mounted) return;
@@ -729,11 +746,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     await Future.wait([for (var i = 0; i < workerCount; i++) worker()]);
     if (!mounted || _batchEpoch != epoch) return;
     setState(() {
-      _running = _runs.values.any(
-        (r) =>
-            r.status == _BatchHostStatus.running ||
-            r.status == _BatchHostStatus.queued,
-      );
+      _running = _anyUnfinished;
     });
   }
 
@@ -923,7 +936,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
         _bindForegroundPreservingOutput(session, opened);
         ptyShell = opened;
         await _waitForInitialPrompt(run, session, opened, isActive);
-        return opened;
+        return isActive() ? opened : null;
       }
 
       var anyStepFailed = false;
@@ -932,6 +945,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
         final snippet = widget.args.snippets[i];
         run.stepIndex = i;
         run.stepStates[i] = _BatchStepStatus.running;
+        run.stepInput = _StepInput();
         run.lastLine = snippet.name;
         refresh();
 
@@ -1262,6 +1276,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     required bool Function() isActive,
   }) async {
     final cancelled = Completer<void>();
+    final input = run.stepInput;
 
     void onOutput(String chunk) {
       if (!isActive()) return;
@@ -1276,12 +1291,14 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
       final singleCommand = canObserveSinglePtyCommand(snippet, run.spi);
       return await observeOsc133PtyStep(
         shellStatus: session.status.shell,
-        sendInput: () => snippet.runInTerm(
-          session.terminal,
-          run.spi,
-          autoEnter: true,
-          alive: () => isActive() && identical(session.foreground, shell),
-        ),
+        sendInput: () async {
+          input.typed = await snippet.runInTerm(
+            session.terminal,
+            run.spi,
+            autoEnter: true,
+            alive: () => isActive() && identical(session.foreground, shell),
+          );
+        },
         shellDone: shell.done,
         cancelled: cancelled.future,
         isAlive: () =>
@@ -1404,13 +1421,29 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
       run.session = null;
       if (run.status == _BatchHostStatus.running) {
         run.status = _BatchHostStatus.done;
+        for (var k = 0; k < run.stepStates.length; k++) {
+          run.stepStates[k] = switch (run.stepStates[k]) {
+            _BatchStepStatus.running =>
+              run.stepInput.typed ? _BatchStepStatus.sent : _BatchStepStatus.failed,
+            _BatchStepStatus.queued => _BatchStepStatus.skipped,
+            final settled => settled,
+          };
+        }
       }
 
       ref
           .read(terminalRequestsProvider.notifier)
           .add(run.spi, session: session);
       ref.read(homeTabRequestProvider.notifier).go(AppTab.ssh);
-      context.pop();
+      if (_anyUnfinished) {
+        // Leaving would end every other host's run with this page: the
+        // terminal is on the tab under it once they finish.
+        run.handingOver = false;
+        setState(() {});
+        Toast.success(libL10n.success);
+      } else {
+        context.pop();
+      }
     } catch (e) {
       handoffFailure = '$e';
       if (mounted &&
@@ -1427,11 +1460,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
         }
         if (mounted) {
           setState(() {
-            _running = _runs.values.any(
-              (r) =>
-                  r.status == _BatchHostStatus.running ||
-                  r.status == _BatchHostStatus.queued,
-            );
+            _running = _anyUnfinished;
           });
         }
       }

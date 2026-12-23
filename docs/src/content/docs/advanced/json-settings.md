@@ -23,7 +23,7 @@ directly in **Settings → Server → General → Behaviour → Connection timeo
 {"timeOut": 10}
 ```
 
-**Type:** integer　**Default:** `5`
+**Type:** integer　**Default:** `15`
 
 Use a positive timeout that suits your network.
 

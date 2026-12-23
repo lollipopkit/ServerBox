@@ -9,6 +9,7 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_tty/fl_tty.dart' show LocalExec;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:server_box/core/local/device.dart';
@@ -2469,6 +2470,14 @@ final class PluginService {
   static String _shellQuoteUnix(String s) =>
       "'${s.replaceAll("'", "'\\''")}'";
 
+  /// The `sh` command replacing the shell with [argv].
+  ///
+  /// No `--` after `exec`: dash (`sh` on Debian and Ubuntu) takes it for the
+  /// program's name. [_handleExecArgv] refuses a program starting with `-`.
+  @visibleForTesting
+  static String argvCommand(List<String> argv) =>
+      'exec ${argv.map(_shellQuoteUnix).join(' ')}';
+
   Future<ffi.PluginHostReply> _handleExecArgv(
     ProviderContainer container,
     String? serverId,
@@ -2477,14 +2486,15 @@ final class PluginService {
     String? pluginId,
     PluginCancelHandle? cancel,
   }) async {
-    if (argv.isEmpty || argv.any((a) => a.contains('\x00'))) {
+    if (argv.isEmpty ||
+        argv.first.startsWith('-') ||
+        argv.any((a) => a.contains('\x00'))) {
       return const ffi.PluginHostReply.invalidArgument(detail: 'Invalid argv');
     }
-    final command = 'exec -- ${argv.map(_shellQuoteUnix).join(' ')}';
     return _handleExec(
       container,
       serverId,
-      command,
+      argvCommand(argv),
       stdin,
       pluginId: pluginId,
       cancel: cancel,

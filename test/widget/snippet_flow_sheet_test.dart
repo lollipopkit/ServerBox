@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/data/model/server/snippet.dart';
+import 'package:server_box/data/res/default.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
 import 'package:server_box/view/page/ssh/snippet_run.dart';
@@ -333,7 +334,7 @@ void main() {
       await tester.tap(find.byTooltip(libL10n.close));
       await tester.pumpAndSettle();
       // Drain the 5s socket connect timeout started by the run view.
-      await tester.pump(const Duration(seconds: 6));
+      await tester.pump(kConnectTimeout + const Duration(seconds: 1));
     }
   });
 
