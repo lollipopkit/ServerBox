@@ -56,6 +56,7 @@ mixin _SshStatus on _ScriptStatus {
   /// client, then read the status and apply it.
   Future<_RefreshOutcome> _refreshStatusSsh({
     required bool interactive,
+    required bool approveCommands,
     required int operation,
     required bool hasFallback,
   }) async {
@@ -71,6 +72,7 @@ mixin _SshStatus on _ScriptStatus {
       final connectStop = await _connectSsh(
         spi,
         interactive: interactive,
+        approveCommands: approveCommands,
         operation: operation,
       );
       if (connectStop != null) return connectStop;
@@ -131,6 +133,7 @@ mixin _SshStatus on _ScriptStatus {
   Future<_RefreshOutcome?> _connectSsh(
     Spi spi, {
     required bool interactive,
+    required bool approveCommands,
     required int operation,
   }) async {
     var keyboardInteractiveRequested = false;
@@ -160,7 +163,7 @@ mixin _SshStatus on _ScriptStatus {
         spi,
         timeout: _timeout,
         allowBrowserAuth: interactive,
-        allowProxyCommandPrompt: interactive,
+        allowProxyCommandPrompt: approveCommands,
         onKeyboardInteractive: (server, request, cancel) {
           keyboardInteractiveRequested = true;
           if (!interactive) return null;

@@ -156,9 +156,12 @@ final class ProxyCommandListView extends StatelessWidget {
 String revealCommand(String command) => command
     .replaceAllMapped(
       _hiddenChars,
-      (m) => '\u27E8U+'
-          '${m[0]!.runes.first.toRadixString(16).toUpperCase().padLeft(4, '0')}'
-          '\u27E9',
+      (m) {
+        final runes = m[0]!.runes;
+        final code = runes.first.toRadixString(16).toUpperCase().padLeft(4, '0');
+        final times = runes.length > 1 ? '\u00D7${runes.length}' : '';
+        return '\u27E8U+$code$times\u27E9';
+      },
     )
     .replaceAllMapped(
       _longBlank,
@@ -168,9 +171,9 @@ String revealCommand(String command) => command
     );
 
 /// Control and format characters, those Unicode says may be drawn as nothing,
-/// and the braille blank; bar the tab and newline, which show as blanks.
+/// and the braille blank, a run of one as one match; bar the tab and newline, which show as blanks.
 final _hiddenChars = RegExp(
-  r'(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]',
+  r'(?![\t\n])([\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800])\1*',
   unicode: true,
 );
 final _longBlank = RegExp(r'\s{8,}');

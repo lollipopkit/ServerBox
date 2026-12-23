@@ -88,7 +88,10 @@ final class _StubServerNotifier extends ServerNotifier {
   }
 
   @override
-  Future<void> refresh({bool interactive = false}) async {}
+  Future<void> refresh({
+    bool interactive = false,
+    bool approveCommands = true,
+  }) async {}
 }
 
 void main() {

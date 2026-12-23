@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
@@ -83,6 +84,10 @@ final class _RecordingDialHooks implements SshDialHooks {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // The binding answers every request 400; some of these make real ones.
+  HttpOverrides.global = null;
+
   setUp(openTestDb);
   tearDown(closeTestDb);
 
@@ -408,7 +413,7 @@ Host serverbox-proxycommand-poc
       final unregister = container.read(serverLifecycleProvider).onRefresh(({
         Spi? spi,
         bool onlyFailed = false,
-        bool interactive = true,
+        bool approveCommands = true,
       }) async {
         if (spi != null) refreshedIds.add(spi.id);
       });
@@ -733,9 +738,9 @@ Host serverbox-proxycommand-poc
           container.read(serverLifecycleProvider).onRefresh(({
             Spi? spi,
             bool onlyFailed = false,
-            bool interactive = true,
+            bool approveCommands = true,
           }) async {
-            if (spi != null) refreshed[spi.id] = interactive;
+            if (spi != null) refreshed[spi.id] = approveCommands;
           }),
         );
         hooks = _RecordingDialHooks();
@@ -823,6 +828,38 @@ Host serverbox-proxycommand-poc
         expect(hooks.opened, isEmpty);
       });
 
+      test('a refresh after an edit may ask, but not to approve it', () async {
+        final spi = await save(direct: false);
+        var asked = 0;
+        final sheet = ProxyCommandSheet.show;
+        addTearDown(() => ProxyCommandSheet.show = sheet);
+        ProxyCommandSheet.show = (_, _) async {
+          asked++;
+          return false;
+        };
+        final notifier = container.read(serverProvider(spi.id).notifier);
+
+        // It shows it is connecting, and waits for the frame that does.
+        Future<void> refresh({required bool approveCommands}) {
+          final done = notifier.refresh(
+            interactive: true,
+            approveCommands: approveCommands,
+          );
+          SchedulerBinding.instance.handleBeginFrame(Duration.zero);
+          SchedulerBinding.instance.handleDrawFrame();
+          return done;
+        }
+
+        await refresh(approveCommands: false);
+        expect(asked, 0);
+        final err = container.read(serverProvider(spi.id)).status.err;
+        expect((err as SSHErr).cause, isA<ProxyCommandApprovalRequiredException>());
+
+        await refresh(approveCommands: true);
+        expect(asked, 1);
+        expect(hooks.opened, isEmpty);
+      });
+
       test('goes on to the other transport, whose failure is the one told', () async {
         const approval = ProxyCommandApprovalRequiredException('cmd-x', 'd');
         const both = [ServerTransport.ssh, ServerTransport.monitorHttp];
@@ -866,7 +903,7 @@ Host serverbox-proxycommand-poc
       final unregister = container.read(serverLifecycleProvider).onRefresh(({
         Spi? spi,
         bool onlyFailed = false,
-        bool interactive = true,
+        bool approveCommands = true,
       }) async {
         if (spi != null) refreshedIds.add(spi.id);
       });

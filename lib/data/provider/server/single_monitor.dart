@@ -168,7 +168,7 @@ mixin _MonitorStatus on _ScriptStatus {
   /// server's other configured transport before counting a retry failure.
   Future<_RefreshOutcome> _refreshStatusMonitorHttp(
     int operation, {
-    bool interactive = false,
+    bool approveCommands = false,
   }) async {
     final spi = state.spi;
     final sid = spi.id;
@@ -178,7 +178,10 @@ mixin _MonitorStatus on _ScriptStatus {
     }
 
     try {
-      final source = await _ensureMonitorSource(spi, interactive: interactive);
+      final source = await _ensureMonitorSource(
+        spi,
+        interactive: approveCommands,
+      );
       if (!_isRefreshCurrent(operation, spi)) return const _RefreshStopped();
       if (state.conn != ServerConn.finished) {
         updateConnection(ServerConn.loading);

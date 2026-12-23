@@ -42,7 +42,10 @@ class _Server extends ServerNotifier {
   );
 
   @override
-  Future<void> refresh({bool interactive = false}) async => _refreshed++;
+  Future<void> refresh({
+    bool interactive = false,
+    bool approveCommands = true,
+  }) async => _refreshed++;
 }
 
 void main() {

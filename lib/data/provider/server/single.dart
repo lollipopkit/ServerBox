@@ -1013,8 +1013,13 @@ class ServerNotifier extends _$ServerNotifier
   /// [interactive] means a person is waiting on this one — the Retry button on
   /// a failed card or on the detail page — as opposed to the poll timer. It
   /// decides both whether keyboard-interactive auth may raise a prompt and
-  /// whether the wait is shown before the work starts.
-  Future<void> refresh({bool interactive = false}) async {
+  /// whether the wait is shown before the work starts. [approveCommands] is
+  /// whether it may also ask to approve a `ProxyCommand`: not when the person
+  /// changed a server rather than connected this one.
+  Future<void> refresh({
+    bool interactive = false,
+    bool approveCommands = true,
+  }) async {
     final operation = _operationGeneration;
     // Two refreshes of the *same* generation are the overlap worth stopping.
     if (_refreshingOperation == operation) return;
@@ -1052,7 +1057,11 @@ class ServerNotifier extends _$ServerNotifier
         await SchedulerBinding.instance.endOfFrame;
         if (!_isRefreshCurrent(operation, spi)) return;
       }
-      await _refreshStatus(interactive: interactive, operation: operation);
+      await _refreshStatus(
+        interactive: interactive,
+        approveCommands: interactive && approveCommands,
+        operation: operation,
+      );
     } finally {
       // Only if it is still ours: a newer refresh may have taken over while
       // this one was finding out it had been superseded.
@@ -1105,6 +1114,7 @@ class ServerNotifier extends _$ServerNotifier
   /// API (credentials there are configured up front, never prompted for).
   Future<void> _refreshStatus({
     required bool interactive,
+    required bool approveCommands,
     required int operation,
   }) async {
     final spi = state.spi;
@@ -1127,6 +1137,7 @@ class ServerNotifier extends _$ServerNotifier
       final outcome = await _tryRefreshTransport(
         first,
         interactive: interactive,
+        approveCommands: approveCommands,
         operation: operation,
         hasFallback: false,
       );
@@ -1139,6 +1150,7 @@ class ServerNotifier extends _$ServerNotifier
     final firstOutcome = await _tryRefreshTransport(
       first,
       interactive: interactive,
+      approveCommands: approveCommands,
       operation: operation,
       hasFallback: true,
     );
@@ -1175,6 +1187,7 @@ class ServerNotifier extends _$ServerNotifier
     final secondOutcome = await _tryRefreshTransport(
       second,
       interactive: interactive,
+      approveCommands: approveCommands,
       operation: operation,
       hasFallback: true,
     );
@@ -1234,17 +1247,19 @@ class ServerNotifier extends _$ServerNotifier
   Future<_RefreshOutcome> _tryRefreshTransport(
     ServerTransport transport, {
     required bool interactive,
+    required bool approveCommands,
     required int operation,
     required bool hasFallback,
   }) => switch (transport) {
     ServerTransport.ssh => _refreshStatusSsh(
       interactive: interactive,
+      approveCommands: approveCommands,
       operation: operation,
       hasFallback: hasFallback,
     ),
     ServerTransport.monitorHttp => _refreshStatusMonitorHttp(
       operation,
-      interactive: interactive,
+      approveCommands: approveCommands,
     ),
     ServerTransport.local => Future.value(const _RefreshStopped()),
   };

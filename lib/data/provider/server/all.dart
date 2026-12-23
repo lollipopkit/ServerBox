@@ -689,7 +689,7 @@ class ServersNotifier extends _$ServersNotifier {
     unawaited(
       ref
           .read(serverLifecycleProvider)
-          .requestRefresh(spi: spi, interactive: !asksForCommand),
+          .requestRefresh(spi: spi, approveCommands: !asksForCommand),
     );
   }
 

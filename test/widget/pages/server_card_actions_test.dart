@@ -28,7 +28,10 @@ class _FakeServerNotifier extends ServerNotifier {
   ServerState build(String id) => _state;
 
   @override
-  Future<void> refresh({bool interactive = false}) async {
+  Future<void> refresh({
+    bool interactive = false,
+    bool approveCommands = true,
+  }) async {
     refreshCalls++;
   }
 

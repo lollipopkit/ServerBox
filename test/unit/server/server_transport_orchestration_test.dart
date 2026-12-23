@@ -1548,10 +1548,10 @@ void main() {
       await lifecycle.requestRefresh();
 
       final seen = <String>[];
-      final unreg1 = lifecycle.onRefresh(({spi, onlyFailed = false, interactive = true}) async {
+      final unreg1 = lifecycle.onRefresh(({spi, onlyFailed = false, approveCommands = true}) async {
         seen.add('h1:$onlyFailed');
       });
-      final unreg2 = lifecycle.onRefresh(({spi, onlyFailed = false, interactive = true}) async {
+      final unreg2 = lifecycle.onRefresh(({spi, onlyFailed = false, approveCommands = true}) async {
         seen.add('h2:$onlyFailed');
       });
 
@@ -1762,7 +1762,10 @@ final class _RecordingServerNotifier extends ServerNotifier {
   }
 
   @override
-  Future<void> refresh({bool interactive = false}) async {
+  Future<void> refresh({
+    bool interactive = false,
+    bool approveCommands = true,
+  }) async {
     calls.add((id, interactive));
   }
 }
@@ -1918,7 +1921,10 @@ final class _ConnectedPollNotifier extends ServerNotifier {
   }
 
   @override
-  Future<void> refresh({bool interactive = false}) async {
+  Future<void> refresh({
+    bool interactive = false,
+    bool approveCommands = true,
+  }) async {
     calls.add(calls.length + 1);
   }
 }
@@ -1931,7 +1937,10 @@ final class _HangingDialNotifier extends ServerNotifier {
   final Future<void> hang;
 
   @override
-  Future<void> refresh({bool interactive = false}) async {
+  Future<void> refresh({
+    bool interactive = false,
+    bool approveCommands = true,
+  }) async {
     calls.add(calls.length + 1);
     await hang;
   }
@@ -1945,7 +1954,10 @@ final class _GatedServerNotifier extends ServerNotifier {
   final Future<void> gate;
 
   @override
-  Future<void> refresh({bool interactive = false}) async {
+  Future<void> refresh({
+    bool interactive = false,
+    bool approveCommands = true,
+  }) async {
     started.add(id);
     await gate;
   }
