@@ -6,14 +6,12 @@ import 'package:fl_tty/fl_tty.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/local/files.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/file/backend/monitor.dart';
 import 'package:server_box/data/file/file_preview.dart';
-import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
@@ -24,10 +22,10 @@ import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/system.dart';
-import 'package:server_box/data/provider/file_transfer.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/view/page/file/download.dart';
 import 'package:server_box/view/page/file/file_browser.dart';
 import 'package:server_box/view/page/file/file_edit.dart';
 import 'package:server_box/view/page/file/send_to.dart';
@@ -950,21 +948,7 @@ class _MonitorFilePageState extends ConsumerState<_MonitorFilePage> {
         required String? nodeId,
         required RouteGraph? graph,
       }) async {
-        try {
-          await LocalFiles.ensure();
-        } catch (e, s) {
-          Loggers.app.warning('Prepare ${Paths.file}', e, s);
-          if (mounted) context.showErrSheet(e, s);
-          return;
-        }
         if (!mounted) return;
-        final destPath = serverLocalPath(_spi.id, path);
-        final settled = await settleTakenNames(
-          context,
-          const LocalFileBackend(),
-          [(name: entry.name, isDir: false, path: destPath)],
-        );
-        if (settled == null || settled.go.isEmpty || !mounted) return;
         final MonitorFileRef sourceRef;
         if (nodeId != null && graph != null) {
           sourceRef = MonitorFileRef.fromGraph(
@@ -979,15 +963,14 @@ class _MonitorFilePageState extends ConsumerState<_MonitorFilePage> {
               ? baseRef
               : baseRef.withPinnedNode(nodeId, routeGraph: graph);
         }
-        ref.read(fileTransferProvider.notifier).add(
-          FileTransfer(
-            from: sourceRef,
-            to: LocalFileRef(destPath),
-            replace: settled.replacing.containsKey(destPath),
-            approved: settled.replacing[destPath],
-          ),
+        await queueServerDownload(
+          context,
+          ref,
+          serverId: _spi.id,
+          name: entry.name,
+          remotePath: path,
+          source: sourceRef,
         );
-        Toast.show(libL10n.download);
       }
 
       Future<void> openChunkedFor({

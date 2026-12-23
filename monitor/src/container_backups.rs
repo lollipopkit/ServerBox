@@ -294,6 +294,17 @@ async fn audit(state: &AppState, outcome: Outcome, detail: String) {
     Event::new(Kind::Machine, Action::Write, outcome).detail(detail).record(&state.db).await;
 }
 
+/// A mount to archive.
+struct Planned {
+    container: String,
+    /// As the container names it, which is what a backup records: a link moved
+    /// to another disk since is followed there by a restore.
+    mount: Mount,
+    /// Where that was found to be, which is what is read: the link may change
+    /// after it was checked.
+    from: Mount,
+}
+
 /// Backs up [ids] (with [whole_project], every container of their compose
 /// project), stopping them meanwhile when [stop].
 /// [keep]: backups of this label kept (the oldest past it removed once this
@@ -342,7 +353,7 @@ pub async fn back_up(
     let containers_for_plan = containers.clone();
     let state_for_plan = state.clone();
     let (planned_archives, skipped) = blocking(move || {
-        let mut planned_archives: Vec<(String, Mount)> = Vec::new();
+        let mut planned_archives: Vec<Planned> = Vec::new();
         let mut skipped = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for c in &containers_for_plan {
@@ -350,9 +361,9 @@ pub async fn back_up(
                 if !seen.insert(m.source().to_string()) {
                     continue;
                 }
-                match skip_reason(m, &shared_root, &state_for_plan.remote_access.fs.roots) {
-                    Some(why) => skipped.push(Skipped { container: c.name.clone(), mount: m.clone(), why: why.into() }),
-                    None => planned_archives.push((c.name.clone(), m.clone())),
+                match archivable(m, &shared_root, &state_for_plan.remote_access.fs.roots) {
+                    Err(why) => skipped.push(Skipped { container: c.name.clone(), mount: m.clone(), why: why.into() }),
+                    Ok(from) => planned_archives.push(Planned { container: c.name.clone(), mount: m.clone(), from }),
                 }
             }
         }
@@ -360,7 +371,7 @@ pub async fn back_up(
     })
     .await
     .ok_or_else(|| refusal(500, "internal"))?;
-    let mounts: Vec<&Mount> = planned_archives.iter().map(|(_, m)| m).collect();
+    let mounts: Vec<&Mount> = planned_archives.iter().map(|p| &p.from).collect();
     if let (Some(need), Some(free)) = (estimate(state, runtime, &mounts).await, free_bytes(state).await)
         && need > free
     {
@@ -383,18 +394,18 @@ pub async fn back_up(
         return Err(refusal(500, "writeFailed"));
     }
     set_private(&dir);
-    let archives: Vec<Archive> = planned_archives
+    let (archives, sources): (Vec<Archive>, Vec<Mount>) = planned_archives
         .into_iter()
         .enumerate()
-        .map(|(i, (container, mount))| Archive { file: format!("m{}.tar.gz", i + 1), container, mount, bytes: 0 })
-        .collect();
+        .map(|(i, Planned { container, mount, from })| (Archive { file: format!("m{}.tar.gz", i + 1), container, mount, bytes: 0 }, from))
+        .unzip();
     let running: Vec<String> = containers.iter().filter(|c| c.running).map(|c| c.id.clone()).collect();
     let dir_text = dir.to_string_lossy().into_owned();
     let mut steps = Vec::new();
     if stop && !running.is_empty() {
         steps.push(cb::lifecycle_command(runtime, &running, false));
     }
-    steps.extend(archives.iter().map(|a| cb::archive_command(runtime, &a.mount, &dir_text, &a.file)));
+    steps.extend(archives.iter().zip(&sources).map(|(a, from)| cb::archive_command(runtime, from, &dir_text, &a.file)));
     let restart = (stop && !running.is_empty()).then(|| cb::lifecycle_command(runtime, &running, true));
     let mut meta = Meta {
         id: id.clone(),
@@ -959,22 +970,26 @@ fn is_shared(source: &Path, shared_root: &Path) -> bool {
         }
 }
 
-fn skip_reason(
+/// [mount] as it is to be read ([`resolve_restore_mount`]), or why it is left
+/// out.
+fn archivable(
     mount: &Mount,
     shared_root: &Path,
     fs_roots: &crate::core::fs_roots::FsRoots,
-) -> Option<&'static str> {
+) -> Result<Mount, &'static str> {
     if mount.is_system() {
-        Some("system")
-    } else if matches!(mount, Mount::Bind { source, .. } if !Path::new(source).is_dir()) {
-        Some("notFolder")
-    } else if matches!(mount, Mount::Bind { source, .. } if is_shared(Path::new(source), shared_root)) {
-        Some("shared")
-    } else if resolve_restore_mount(mount, fs_roots).is_none() {
-        Some("system")
-    } else {
-        None
+        return Err("system");
     }
+    if let Mount::Bind { source, .. } = mount {
+        let source = Path::new(source);
+        if !source.is_dir() {
+            return Err("notFolder");
+        }
+        if is_shared(source, shared_root) {
+            return Err("shared");
+        }
+    }
+    resolve_restore_mount(mount, fs_roots).ok_or("system")
 }
 
 /// Parses `du -sb` stdout (apparent bytes) into bytes.
@@ -1136,13 +1151,14 @@ mod tests {
         std::os::unix::fs::symlink(&target_dir, &sym_bind).unwrap();
         let bind = |source: String| Mount::Bind { source, destination: "/data".into() };
         for source in [sym_bind.to_str().unwrap().to_owned(), format!("{}/", sym_bind.display())] {
-            assert_eq!(skip_reason(&bind(source.clone()), &mnt.join("shared"), &roots), None);
-            assert_eq!(resolve_restore_mount(&bind(source), &roots), Some(bind(target_dir.to_str().unwrap().into())));
+            let real = bind(target_dir.to_str().unwrap().into());
+            assert_eq!(archivable(&bind(source.clone()), &mnt.join("shared"), &roots), Ok(real.clone()));
+            assert_eq!(resolve_restore_mount(&bind(source), &roots), Some(real));
         }
         let shared = mnt.join("shared");
         std::fs::create_dir(&shared).unwrap();
         std::os::unix::fs::symlink(&shared, mnt.join("to_shared")).unwrap();
-        assert_eq!(skip_reason(&bind(mnt.join("to_shared").to_str().unwrap().into()), &shared, &roots), Some("shared"));
+        assert_eq!(archivable(&bind(mnt.join("to_shared").to_str().unwrap().into()), &shared, &roots), Err("shared"));
         // Not one that leads to the agent's state, to a system folder, or nowhere.
         for (name, to) in [("to_secret", canon.join("secret")), ("to_etc", "/etc".into()), ("dangling", mnt.join("gone"))] {
             let link = mnt.join(name);
@@ -1157,12 +1173,8 @@ mod tests {
             }
         }
         assert_eq!(
-            skip_reason(
-                &Mount::Bind { source: target_dir.to_str().unwrap().into(), destination: "/data".into() },
-                &mnt.join("shared"),
-                &roots,
-            ),
-            None,
+            archivable(&bind(target_dir.to_str().unwrap().into()), &mnt.join("shared"), &roots),
+            Ok(bind(target_dir.to_str().unwrap().into())),
         );
 
         // Non-canonical system paths like `//etc` and `/./etc` must be rejected.

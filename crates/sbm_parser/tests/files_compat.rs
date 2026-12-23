@@ -555,14 +555,20 @@ mod shell {
     fn upload_staging_dir_is_private_and_only_its_own_shape_is_read() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
-        let out = Command::new("/bin/sh")
-            .env("TMPDIR", tmp.path())
-            .arg("-c")
-            .arg(upload_staging_dir_command())
-            .output()
-            .unwrap();
-        let dir = parse_upload_staging_dir(&String::from_utf8_lossy(&out.stdout)).expect("a directory");
-        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        // One spelling the closing mark after what looks like a staging directory.
+        let marked = tmp.path().join(format!("sb-upload.keep{OK_MARK}"));
+        std::fs::create_dir(&marked).unwrap();
+        for base in [tmp.path(), &marked] {
+            let out = Command::new("/bin/sh")
+                .env("TMPDIR", base)
+                .arg("-c")
+                .arg(upload_staging_dir_command())
+                .output()
+                .unwrap();
+            let dir = parse_upload_staging_dir(&String::from_utf8_lossy(&out.stdout)).expect("a directory");
+            assert_eq!(std::path::Path::new(&dir).parent(), Some(base));
+            assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        }
         for bad in ["/", "/tmp", "/tmp/sb-upload.", "/tmp/sb-upload.a/../..", "sb-upload.abc", "/tmp/\nsb-upload.abc", "/tmp/sb-upload.a b"] {
             assert_eq!(parse_upload_staging_dir(&format!("{OUT_MARK}{bad}{OK_MARK}")), None, "{bad}");
         }

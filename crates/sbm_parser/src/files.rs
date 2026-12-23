@@ -613,7 +613,9 @@ pub fn upload_staging_dir_command() -> String {
 /// is not one, since it is later removed with everything in it.
 pub fn parse_upload_staging_dir(output: &str) -> Option<String> {
     let (_, rest) = output.split_once(OUT_MARK)?;
-    let (dir, _) = rest.split_once(OK_MARK)?;
+    // The last mark: `$TMPDIR` may spell it too, and what is before that one
+    // could be another directory.
+    let (dir, _) = rest.rsplit_once(OK_MARK)?;
     is_upload_staging_dir(dir).then(|| dir.to_owned())
 }
 

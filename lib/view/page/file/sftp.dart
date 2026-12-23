@@ -6,13 +6,11 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/local/files.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/auth.dart';
 import 'package:server_box/core/ssh/exec.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
-import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/file/backend/sftp_escalation.dart';
 import 'package:server_box/data/file/backend/sftp_sudo.dart';
 import 'package:server_box/data/file/backend/sftp_timeout.dart';
@@ -36,6 +34,7 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/src/rust/api/files.dart' as files;
 import 'package:server_box/view/page/file/args.dart';
+import 'package:server_box/view/page/file/download.dart';
 import 'package:server_box/view/page/file/file_browser.dart';
 import 'package:server_box/view/page/file/file_edit.dart';
 import 'package:server_box/view/page/file/send_to.dart';
@@ -579,31 +578,19 @@ extension _Actions on _SftpPageState {
         Btn.cancel(),
         Btn.text(
           text: libL10n.download,
-          onTap: () async {
+          onTap: () {
             context.popSheet();
-            // The transfer worker creates the destination itself, but it runs
-            // in an isolate — and on desktop the first write into
-            // [Paths.file] is what raises the documents-folder prompt. Doing
-            // it here means a refusal is answered by this page, in front of
-            // the user who just asked for the download.
-            try {
-              await LocalFiles.ensure();
-            } catch (e, s) {
-              Loggers.app.warning('Prepare ${Paths.file}', e, s);
-              if (mounted) context.showErrSheet(e, s);
-              return;
-            }
             if (!mounted) return;
-            ref
-                .read(fileTransferProvider.notifier)
-                .add(
-                  FileTransfer(
-                    from: _refOf(fullPath),
-                    to: LocalFileRef(serverLocalPath(_spi.id, fullPath)),
-                    // This app's own copy of the server's file.
-                    replace: true,
-                  ),
-                );
+            unawaited(
+              queueServerDownload(
+                context,
+                ref,
+                serverId: _spi.id,
+                name: entry.name,
+                remotePath: fullPath,
+                source: _refOf(fullPath),
+              ),
+            );
           },
         ),
       ],
@@ -877,32 +864,14 @@ extension _Edit on _SftpPageState {
     // confirmations so later downloads use the exact endpoint that was opened.
     final sourceRef = _refOf(remotePath);
 
-    Future<void> queueDownload() async {
-      try {
-        await LocalFiles.ensure();
-      } catch (e, s) {
-        Loggers.app.warning('Prepare ${Paths.file}', e, s);
-        if (mounted) context.showErrSheet(e, s);
-        return;
-      }
-      if (!mounted) return;
-      final destPath = serverLocalPath(_spi.id, remotePath);
-      final settled = await settleTakenNames(
-        context,
-        const LocalFileBackend(),
-        [(name: entry.name, isDir: false, path: destPath)],
-      );
-      if (settled == null || settled.go.isEmpty || !mounted) return;
-      ref.read(fileTransferProvider.notifier).add(
-        FileTransfer(
-          from: sourceRef,
-          to: LocalFileRef(destPath),
-          replace: settled.replacing.containsKey(destPath),
-          approved: settled.replacing[destPath],
-        ),
-      );
-      Toast.show(libL10n.download);
-    }
+    Future<void> queueDownload() => queueServerDownload(
+      context,
+      ref,
+      serverId: _spi.id,
+      name: entry.name,
+      remotePath: remotePath,
+      source: sourceRef,
+    );
 
     // Known binary formats stream directly in the chunked hex inspector instead
     // of downloading up to 20 MB first. Probe via `withoutEscalation()` so
