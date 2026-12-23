@@ -418,6 +418,8 @@ void main() {
   testWidgets("an agent's own answer says how it is updated, and it runs the update", (tester) async {
     _seedAgent('c', 'docker');
     _seedAgent('d', 'script');
+    _features['c'] = {..._allFeatures, MonitorFeature.update};
+    _features['d'] = {..._allFeatures, MonitorFeature.update};
     _overviews['c'] = MonitorOverviewState(
       features: MonitorOverviewNotifier.watched,
       update: const MonitorUpdate(version: '0.3.0', latest: '0.5.0', outdated: true, install: MonitorInstall.container),

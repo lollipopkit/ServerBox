@@ -120,6 +120,13 @@ class MonitorOverviewNotifier extends _$MonitorOverviewNotifier {
         (s) => ([...?s.agentCapabilities?.features.where(watched.contains)]..sort()).join(','),
       ),
     );
+    // Rebuild when the reported agent version changes (e.g. after an upgrade)
+    // so cached `/update` state does not stay stale until the next poll cycle.
+    ref.watch(
+      serverProvider(serverId).select(
+        (s) => s.agentCapabilities?.version ?? s.agentVersion,
+      ),
+    );
     final features = offered.isEmpty ? const <String>{} : offered.split(',').toSet();
     _features = features;
     if (spi == null || features.isEmpty) return const MonitorOverviewState();

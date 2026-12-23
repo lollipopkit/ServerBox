@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:fl_lib/fl_lib.dart';
+import 'package:fl_lib/fl_lib.dart' hide Provider;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
@@ -12,10 +12,13 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
+import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/monitor/monitor_overview.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/provider/monitor_release.dart';
 import 'package:server_box/data/provider/server/connections.dart';
+import 'package:server_box/data/provider/server/monitor_overview.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
 import 'package:server_box/data/res/url.dart';
@@ -32,6 +35,12 @@ sealed class MonitorUpdateReason {
 /// alone.
 final class MonitorTooOld extends MonitorUpdateReason {
   const MonitorTooOld();
+
+  @override
+  bool operator ==(Object other) => other is MonitorTooOld;
+
+  @override
+  int get hashCode => (MonitorTooOld).hashCode;
 }
 
 /// It answers, and a newer release is out.
@@ -44,7 +53,252 @@ final class MonitorOutdated extends MonitorUpdateReason {
   /// The agent's own answer (`GET /api/v1/update`); null for one too old to
   /// give it.
   final MonitorUpdate? update;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MonitorOutdated &&
+          other.running == running &&
+          other.latest == latest &&
+          _sameMonitorUpdate(other.update, update);
+
+  @override
+  int get hashCode => Object.hash(running, latest, _monitorUpdateHash(update));
 }
+
+bool _sameMonitorUpdate(MonitorUpdate? a, MonitorUpdate? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null) return false;
+  return a.version == b.version &&
+      a.latest == b.latest &&
+      a.outdated == b.outdated &&
+      a.install == b.install &&
+      a.command == b.command &&
+      a.needsPassword == b.needsPassword &&
+      a.error == b.error;
+}
+
+int _monitorUpdateHash(MonitorUpdate? u) => u == null
+    ? 0
+    : Object.hash(
+        u.version,
+        u.latest,
+        u.outdated,
+        u.install,
+        u.command,
+        u.needsPassword,
+        u.error,
+      );
+
+/// Resolved Monitor update prompt for a server, shared by the Monitor tab and
+/// the Status detail page so both apply the exact same detection rules.
+final class MonitorUpdatePrompt {
+  const MonitorUpdatePrompt({
+    required this.reason,
+    this.access,
+    this.agentNodeId,
+    this.agentGraph,
+  });
+
+  final MonitorUpdateReason reason;
+  final MonitorAccess? access;
+  final String? agentNodeId;
+  final RouteGraph? agentGraph;
+
+  bool get isTooOld => reason is MonitorTooOld;
+
+  /// Launches the shared Monitor update flow for [spi].
+  Future<void> open(BuildContext context, Spi spi) => showMonitorUpdate(
+    context,
+    spi,
+    reason,
+    access: access,
+    agentNodeId: agentNodeId,
+    agentGraph: agentGraph,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MonitorUpdatePrompt &&
+          other.reason == reason &&
+          other.access == access &&
+          other.agentNodeId == agentNodeId &&
+          identical(other.agentGraph, agentGraph);
+
+  @override
+  int get hashCode =>
+      Object.hash(reason, access, agentNodeId, identityHashCode(agentGraph));
+}
+
+/// Formats a Monitor version string with a single leading `v` for compact UI.
+String formatMonitorVersion(String version) {
+  final normalized = normalizeMonitorVersion(version);
+  if (normalized.isEmpty) return '';
+  return 'v$normalized';
+}
+
+/// How the update is run, shared by the update sheet and the detail banner so
+/// action labels always match what the sheet can execute.
+enum MonitorUpdateWay {
+  /// The agent starts it (`POST /update/run`).
+  agent,
+
+  /// An agent from before one account starts it through `/exec`, signed in
+  /// to with the account name it still wants.
+  ///
+  /// TODO: remove with `MonitorHttpClient.toUpdate`.
+  legacy,
+
+  /// A terminal over SSH.
+  ssh,
+
+  /// The command or instructions, for the operator to run.
+  shown,
+}
+
+/// Resolves which update execution path [showMonitorUpdate] will offer.
+MonitorUpdateWay resolveMonitorUpdateWay({
+  required Spi spi,
+  required MonitorUpdateReason reason,
+  MonitorAccess? access,
+  ServerTransport? effectiveTransport,
+}) {
+  final update = switch (reason) {
+    MonitorOutdated(:final update) => update,
+    MonitorTooOld() => null,
+  };
+  final install = update?.install ?? MonitorInstall.other;
+  if (install == MonitorInstall.container || install == MonitorInstall.nix) {
+    return MonitorUpdateWay.shown;
+  }
+  final hasMonitor = SpiRouteQuery.hasEnabledKind(spi, NodeKind.monitor);
+  final hasSsh = SpiRouteQuery.hasEnabledKind(spi, NodeKind.ssh);
+  final transport = effectiveTransport ?? SpiRouteQuery.primaryTransportOf(spi);
+  final monitorActive = transport == ServerTransport.monitorHttp;
+  if (update != null &&
+      install == MonitorInstall.script &&
+      hasMonitor &&
+      (access?.ok == true || (access == null && (!hasSsh || monitorActive)))) {
+    return MonitorUpdateWay.agent;
+  }
+  if (reason is MonitorTooOld &&
+      hasMonitor &&
+      SpiRouteQuery.directMonitorEndpointsOf(spi).isNotEmpty &&
+      (!hasSsh || monitorActive)) {
+    return MonitorUpdateWay.legacy;
+  }
+  if (hasSsh) return MonitorUpdateWay.ssh;
+  return MonitorUpdateWay.shown;
+}
+
+/// Picks the newer of the capabilities version and `/update` version when an
+/// in-place upgrade causes one cache to refresh ahead of the other.
+String _effectiveRunningVersion(String capVersion, String? updateVersion) {
+  if (updateVersion == null || updateVersion.isEmpty) return capVersion;
+  if (normalizeMonitorVersion(capVersion) ==
+      normalizeMonitorVersion(updateVersion)) {
+    return capVersion;
+  }
+  return monitorOutdated(capVersion, updateVersion) ? updateVersion : capVersion;
+}
+
+/// Whether [serverId]'s Monitor agent should offer an update, and the context
+/// needed to run it via [showMonitorUpdate].
+///
+/// Uses the agent's own `GET /api/v1/update` reading when supported, and falls
+/// back to [monitorLatestReleaseProvider] for agents too old to offer `/update`
+/// or unable to reach GitHub themselves.
+final monitorAgentUpdateProvider = Provider.autoDispose
+    .family<MonitorUpdatePrompt?, String>((ref, serverId) {
+      final tooOld = ref.watch(
+        serverProvider(serverId).select((s) {
+          final err = s.status.err;
+          return err is MonitorHttpErr &&
+              err.type == MonitorHttpErrType.agentTooOld;
+        }),
+      );
+      if (tooOld) {
+        return const MonitorUpdatePrompt(reason: MonitorTooOld());
+      }
+
+      final agent = ref.watch(
+        serverProvider(serverId).select((s) {
+          final caps = s.agentCapabilities;
+          if (caps == null) return null;
+          return (
+            version: caps.version ?? s.agentVersion,
+            offersUpdate: caps.features.contains(MonitorFeature.update),
+            access: caps.access,
+          );
+        }),
+      );
+      final version = agent?.version;
+      if (agent == null || version == null || version.isEmpty) return null;
+
+      MonitorUpdate? update;
+      String? updateNodeId;
+      RouteGraph? updateGraph;
+      if (agent.offersUpdate) {
+        final overview = ref.watch(
+          monitorOverviewProvider(serverId).select(
+            (s) => (
+              update: s.update,
+              nodeId: s.updateNodeId,
+              graph: s.updateGraph,
+            ),
+          ),
+        );
+        update = overview.update;
+        updateNodeId = overview.nodeId;
+        updateGraph = overview.graph;
+      }
+
+      final effectiveRunning = _effectiveRunningVersion(
+        version,
+        update?.version,
+      );
+
+      final agentLatest = update?.latest;
+      if (agentLatest != null) {
+        final sameVersion =
+            normalizeMonitorVersion(update!.version) ==
+            normalizeMonitorVersion(effectiveRunning);
+        final isOutdated = sameVersion
+            ? update.outdated
+            : monitorOutdated(effectiveRunning, agentLatest);
+        if (!isOutdated) return null;
+        return MonitorUpdatePrompt(
+          reason: MonitorOutdated(
+            running: effectiveRunning,
+            latest: agentLatest,
+            update: update,
+          ),
+          access: agent.access,
+          agentNodeId: updateNodeId,
+          agentGraph: updateGraph,
+        );
+      }
+
+      // Wait for an update-capable agent's first `/update` response instead of
+      // hitting GitHub immediately on mount.
+      if (agent.offersUpdate && update == null) return null;
+
+      final appLatest = ref.watch(monitorLatestReleaseProvider).value;
+      if (appLatest == null || !monitorOutdated(effectiveRunning, appLatest)) {
+        return null;
+      }
+      return MonitorUpdatePrompt(
+        reason: MonitorOutdated(
+          running: effectiveRunning,
+          latest: appLatest,
+          update: update,
+        ),
+        access: agent.access,
+        agentNodeId: updateNodeId,
+        agentGraph: updateGraph,
+      );
+    });
 
 /// How to update [spi]'s agent, and doing it.
 ///
@@ -75,23 +329,8 @@ Future<void> showMonitorUpdate(
   );
 }
 
-/// How the update is run.
-enum _Way {
-  /// The agent starts it (`POST /update/run`).
-  agent,
-
-  /// An agent from before one account starts it through `/exec`, signed in
-  /// to with the account name it still wants.
-  ///
-  /// TODO: remove with `MonitorHttpClient.toUpdate`.
-  legacy,
-
-  /// A terminal over SSH.
-  ssh,
-
-  /// The command, for the operator to run.
-  shown,
-}
+/// How the update is run (internal alias to [MonitorUpdateWay]).
+typedef _Way = MonitorUpdateWay;
 
 enum _Phase { idle, starting, running, ended }
 
@@ -370,9 +609,16 @@ final class _UpdateDialogNotifier extends Notifier<_UpdateDialogStateData> {
     _timer = null;
     state = state.copyWith(phase: _Phase.ended, error: error);
     // The server reconnects now rather than when its back-off allows: its
-    // agent is a new one.
+    // agent is a new one. Clear cached `/capabilities` throttle first so the
+    // immediate refresh picks up the upgraded version and features right away.
+    if (ref.read(serverProvider(spi.id).exists)) {
+      ref.read(serverProvider(spi.id).notifier).invalidateAgentCapabilities();
+    }
     TryLimiter.reset(spi.id);
     unawaited(ref.read(serverConnectionsProvider).refresh(spi: spi));
+    if (ref.read(monitorOverviewProvider(spi.id).exists)) {
+      ref.invalidate(monitorOverviewProvider(spi.id));
+    }
   }
 }
 
@@ -420,32 +666,13 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
   }
 
   _Way _pickWay() {
-    final hasMonitor = SpiRouteQuery.hasEnabledKind(
-      widget.spi,
-      NodeKind.monitor,
-    );
-    final hasSsh = SpiRouteQuery.hasEnabledKind(widget.spi, NodeKind.ssh);
-    if (_command == null) return _Way.shown;
     final server = _readServerState();
-    final access = widget.access ?? server?.agentAccess;
-    final effectiveTransport =
-        server?.effectiveTransport ?? SpiRouteQuery.primaryTransportOf(widget.spi);
-    final monitorActive = effectiveTransport == ServerTransport.monitorHttp;
-    if (_update != null &&
-        _install == MonitorInstall.script &&
-        hasMonitor &&
-        (access?.ok == true ||
-            (access == null && (!hasSsh || monitorActive)))) {
-      return _Way.agent;
-    }
-    if (widget.reason is MonitorTooOld &&
-        hasMonitor &&
-        SpiRouteQuery.directMonitorEndpointsOf(widget.spi).isNotEmpty &&
-        (!hasSsh || monitorActive)) {
-      return _Way.legacy;
-    }
-    if (hasSsh) return _Way.ssh;
-    return _Way.shown;
+    return resolveMonitorUpdateWay(
+      spi: widget.spi,
+      reason: widget.reason,
+      access: widget.access ?? server?.agentAccess,
+      effectiveTransport: server?.effectiveTransport,
+    );
   }
 
   @override

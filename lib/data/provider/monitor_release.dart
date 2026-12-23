@@ -44,9 +44,22 @@ Future<String?> _read() async {
   return null;
 }
 
+/// Strips a single leading `v`/`V` prefix so semver comparisons accept both
+/// `0.5.1` and `v0.5.1`.
+String normalizeMonitorVersion(String version) {
+  final trimmed = version.trim();
+  if (trimmed.length > 1 && (trimmed.startsWith('v') || trimmed.startsWith('V'))) {
+    return trimmed.substring(1);
+  }
+  return trimmed;
+}
+
 /// Whether an agent reporting [running] is older than [latest]; false when
 /// either is unknown or unreadable.
 bool monitorOutdated(String? running, String? latest) {
   if (running == null || latest == null) return false;
-  return rust.monitorOutdated(running: running, latest: latest);
+  return rust.monitorOutdated(
+    running: normalizeMonitorVersion(running),
+    latest: normalizeMonitorVersion(latest),
+  );
 }

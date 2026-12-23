@@ -17,17 +17,32 @@ import '../../helpers/route_fixture.dart';
 import '../../helpers/test_db.dart';
 
 class _Server extends ServerNotifier {
+  _Server([this._version = '0.4.0']);
+  final String _version;
+
   @override
   ServerState build(String id) => ServerState(
     spi: Stores.server.fetch().firstWhere((s) => s.id == id),
     status: InitStatus.status,
     conn: ServerConn.finished,
-    agentCapabilities: const MonitorCapabilities(
+    agentVersion: _version,
+    agentCapabilities: MonitorCapabilities(
       access: MonitorAccess.granted,
-      features: {'audit', 'live'},
-      version: '0.4.0',
+      features: const {'audit', 'live'},
+      version: _version,
     ),
   );
+
+  void setVersion(String next) {
+    state = state.copyWith(
+      agentVersion: next,
+      agentCapabilities: MonitorCapabilities(
+        access: MonitorAccess.granted,
+        features: const {'audit', 'live'},
+        version: next,
+      ),
+    );
+  }
 }
 
 void main() {
@@ -56,5 +71,26 @@ void main() {
     await container.read(monitorOverviewProvider('a').notifier).refresh();
     await Future<void>.delayed(Duration.zero);
     expect(container.read(monitorOverviewProvider('a')).error, isNull);
+  });
+
+  test('rebuilds when reported agent version changes', () {
+    seedMonitorServer(
+      id: 'b',
+      name: 'box-b',
+      url: 'http://127.0.0.1:9',
+      pwd: 'pw',
+    );
+    final server = _Server('0.4.0');
+    final container = ProviderContainer(overrides: [serverProvider('b').overrideWith(() => server)]);
+    addTearDown(container.dispose);
+
+    var emissions = 0;
+    container.listen(monitorOverviewProvider('b'), (_, _) => emissions++);
+    final initial = container.read(monitorOverviewProvider('b'));
+    expect(initial.features, {'audit', 'live'});
+
+    server.setVersion('0.5.1');
+    container.read(monitorOverviewProvider('b'));
+    expect(emissions, 1);
   });
 }

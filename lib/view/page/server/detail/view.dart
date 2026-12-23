@@ -14,6 +14,7 @@ import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/core/route.dart';
 import 'package:server_box/core/route/dial_trace_exporter.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/app/feature.dart';
 import 'package:server_box/data/model/app/server_detail_card.dart';
 import 'package:server_box/data/model/app/tab.dart';
@@ -48,6 +49,7 @@ import 'package:server_box/src/rust/api/bmc.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/bmc/common.dart';
 import 'package:server_box/view/page/bmc/panel.dart';
+import 'package:server_box/view/page/monitor/update_agent.dart';
 import 'package:server_box/view/page/plugin/run.dart';
 import 'package:server_box/view/page/server/card/chart_hero.dart';
 import 'package:server_box/view/page/server/card/name_hero.dart';
@@ -885,6 +887,10 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
           byCard: serverCardStaleSince(srv) != null,
           from: const Offset(0, 16),
         ),
+      _entering(
+        _MonitorUpdateBanner(spi: srv.spi),
+        from: const Offset(0, 14),
+      ),
       _entering(
         _buildMetrics(
           srv,

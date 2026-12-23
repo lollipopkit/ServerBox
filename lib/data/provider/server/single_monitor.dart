@@ -28,6 +28,13 @@ mixin _MonitorStatus on _ScriptStatus {
 
   DateTime? _lastCapabilitiesAt;
 
+  /// Clears the `/capabilities` refresh throttle so the next monitor poll
+  /// re-queries version, access, and features immediately (e.g. after an
+  /// in-place Monitor upgrade).
+  void invalidateAgentCapabilities() {
+    _lastCapabilitiesAt = null;
+  }
+
   /// When a fallback Monitor route's lease next checks the routes ahead of it.
   DateTime? _monitorRecheckAt;
   Future<void>? _monitorRecheck;

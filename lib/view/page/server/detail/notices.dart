@@ -27,7 +27,18 @@ extension on _ServerDetailPageState {
         bmcState != null && bmcState.failure == null && bmcState.hasData
         ? bmcState.powerState
         : null;
-    final notice = ServerNotice.of(srv, bmcPower: bmcPower);
+    final rawNotice = ServerNotice.of(srv, bmcPower: bmcPower);
+    // When the agent is too old, this page offers the update button directly
+    // underneath, so don't repeat the tip pointing back to the Monitor tab.
+    final notice =
+        rawNotice.kind == ServerNoticeKind.failed && _isMonitorTooOld(srv)
+        ? ServerNotice(
+            kind: rawNotice.kind,
+            glyph: Icons.system_update_alt,
+            title: srv.status.err?.message ?? rawNotice.title,
+            hint: rawNotice.hint,
+          )
+        : rawNotice;
     final bmcCard = _buildBmc(srv);
 
     final showTopStrip =
@@ -198,7 +209,21 @@ extension on _ServerDetailPageState {
         edit,
       ],
       ServerNoticeKind.failed => [
-        if (srv.needsPasswordChange) ...[
+        if (_isMonitorTooOld(srv)) ...[
+          Btn.elevated(
+            text: l10n.monitorUpdateAgent,
+            icon: const Icon(Icons.system_update_alt, size: 18),
+            mainAxisSize: MainAxisSize.min,
+            gap: 8,
+            onTap: () => unawaited(
+              showMonitorUpdate(context, srv.spi, const MonitorTooOld()),
+            ),
+          ),
+          Btn.text(
+            text: libL10n.retry,
+            onTap: () => _reconnect(srv),
+          ),
+        ] else if (srv.needsPasswordChange) ...[
           Btn.elevated(
             text: libL10n.terminal,
             icon: const Icon(Icons.terminal, size: 18),
@@ -370,6 +395,16 @@ ${err.message ?? 'null'}
       title: libL10n.error,
       child: SingleChildScrollView(child: SimpleMarkdown(data: md)),
       actions: [
+        if (err is MonitorHttpErr && err.type == MonitorHttpErrType.agentTooOld)
+          Btn.text(
+            onTap: () {
+              context.popSheet();
+              unawaited(
+                showMonitorUpdate(context, srv.spi, const MonitorTooOld()),
+              );
+            },
+            text: l10n.monitorUpdateAgent,
+          ),
         if (srv.needsPasswordChange)
           Btn.text(
             onTap: () {
@@ -418,6 +453,151 @@ ${err.message ?? 'null'}
         Btn.text(onTap: () => Pfs.copy(md), text: libL10n.copy),
         Btn.text(onTap: () => context.popSheet(), text: libL10n.close),
       ],
+    );
+  }
+
+  bool _isMonitorTooOld(ServerState srv) => switch (srv.status.err) {
+    final MonitorHttpErr err => err.type == MonitorHttpErrType.agentTooOld,
+    _ => false,
+  };
+}
+
+/// Compact Monitor upgrade banner shown at the top of [ServerDetailPage]
+/// whenever the shared [monitorAgentUpdateProvider] reports a newer release,
+/// launching [showMonitorUpdate].
+///
+/// Only renders for [MonitorOutdated] so previously-populated pages that turn
+/// `agentTooOld` do not stack a second card under [_buildErrCard] (whose detail
+/// sheet already offers the update action).
+class _MonitorUpdateBanner extends ConsumerStatefulWidget {
+  const _MonitorUpdateBanner({required this.spi});
+
+  final Spi spi;
+
+  @override
+  ConsumerState<_MonitorUpdateBanner> createState() =>
+      _MonitorUpdateBannerState();
+}
+
+class _MonitorUpdateBannerState extends ConsumerState<_MonitorUpdateBanner> {
+  var _opening = false;
+
+  Future<void> _openUpdate(MonitorUpdatePrompt prompt) async {
+    if (_opening) return;
+    _opening = true;
+    try {
+      await prompt.open(context, widget.spi);
+    } finally {
+      _opening = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final prompt = ref.watch(monitorAgentUpdateProvider(widget.spi.id));
+    final reason = switch (prompt?.reason) {
+      final MonitorOutdated r => r,
+      _ => null,
+    };
+    if (prompt == null || reason == null) return UIs.placeholder;
+
+    final effectiveTransport = ref.watch(
+      serverProvider(widget.spi.id).select((s) => s.effectiveTransport),
+    );
+    final way = resolveMonitorUpdateWay(
+      spi: widget.spi,
+      reason: reason,
+      access: prompt.access,
+      effectiveTransport: effectiveTransport,
+    );
+    final scheme = Theme.of(context).colorScheme;
+    final label =
+        'Monitor ${formatMonitorVersion(reason.running)} → ${formatMonitorVersion(reason.latest)}';
+    final actionLabel = way == MonitorUpdateWay.shown
+        ? l10n.monitorHowToUpdate
+        : l10n.monitorUpdateNow;
+
+    final button = Btn.row(
+      icon: Icon(
+        way == MonitorUpdateWay.shown
+            ? Icons.info_outline
+            : Icons.arrow_upward,
+        size: 16,
+        color: scheme.primary,
+      ),
+      text: actionLabel,
+      gap: 6,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      textStyle: TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w600,
+        color: scheme.primary,
+      ),
+      mainAxisSize: MainAxisSize.min,
+      onTap: () => unawaited(_openUpdate(prompt)),
+    );
+
+    final titleRow = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.system_update_alt, size: 17, color: scheme.primary),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurface,
+              fontFeatures: kTabularFigures,
+            ),
+          ),
+        ),
+      ],
+    );
+
+    return Padding(
+      key: const ValueKey('detail_monitor_update_banner'),
+      padding: const EdgeInsets.only(bottom: 6),
+      child: CardX(
+        radius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 9, 10, 9),
+          child: LayoutBuilder(
+            builder: (context, cons) {
+              final scale =
+                  (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(
+                    1.0,
+                    2.5,
+                  );
+              final stack = cons.maxWidth < 340 * scale;
+              if (stack) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    titleRow,
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: button,
+                    ),
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: titleRow),
+                  const SizedBox(width: 10),
+                  button,
+                ],
+              );
+            },
+          ),
+        ),
+      ),
     );
   }
 }

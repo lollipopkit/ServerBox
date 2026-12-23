@@ -5,12 +5,10 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/monitor/monitor_overview.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/provider/monitor_release.dart';
 import 'package:server_box/data/provider/server/monitor_overview.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/provider/server/web_apps.dart';
@@ -37,27 +35,13 @@ class MonitorOverviewView extends ConsumerWidget {
     var firing = 0;
     var unread = 0;
     var updates = 0;
-    // Whether an agent cannot say its newest release itself: too old to sign
-    // in to, or to have `/update`.
-    var unsaid = false;
     for (final spi in servers) {
       if (_answers(ref.watch(serverProvider(spi.id).select((s) => s.conn)))) online++;
-      unsaid |= ref.watch(
-        serverProvider(spi.id).select((s) {
-          final err = s.status.err;
-          if (err is MonitorHttpErr && err.type == MonitorHttpErrType.agentTooOld) return true;
-          return s.agentCapabilities?.features.contains(MonitorFeature.update) == false;
-        }),
-      );
       final overview = ref.watch(monitorOverviewProvider(spi.id));
       firing += overview.alerts?.alerts.length ?? 0;
       unread += overview.notices?.unread ?? 0;
       updates += ref.watch(webAppsProvider(spi.id)).apps?.where((a) => a.updatable).length ?? 0;
     }
-
-    // Read from GitHub only for such an agent. A failed lookup is no newer
-    // release: nothing to say, rather than an error on every card.
-    final latest = unsaid ? ref.watch(monitorLatestReleaseProvider).value : null;
 
     Future<void> refresh() => Future.wait([
       for (final spi in servers) ref.read(monitorOverviewProvider(spi.id).notifier).refresh(),
@@ -88,7 +72,7 @@ class MonitorOverviewView extends ConsumerWidget {
           _Grid(
             children: [
               for (final spi in servers)
-                _AgentCard(key: ValueKey(spi.id), spi: spi, latest: latest, onOpen: onOpen),
+                _AgentCard(key: ValueKey(spi.id), spi: spi, onOpen: onOpen),
             ],
           ),
         ],
@@ -175,11 +159,9 @@ class _Grid extends StatelessWidget {
 }
 
 class _AgentCard extends ConsumerWidget {
-  const _AgentCard({super.key, required this.spi, required this.latest, required this.onOpen});
+  const _AgentCard({super.key, required this.spi, required this.onOpen});
 
   final Spi spi;
-  /// The newest release as this app read it, for an agent too old to say.
-  final String? latest;
   final void Function(MonitorSection section, String serverId) onOpen;
 
   @override
@@ -191,11 +173,11 @@ class _AgentCard extends ConsumerWidget {
     final version = ref.watch(serverProvider(spi.id).select((s) => s.agentCapabilities?.version));
     final overview = ref.watch(monitorOverviewProvider(spi.id));
     final apps = ref.watch(webAppsProvider(spi.id)).apps ?? const [];
-    // The agent's own answer where it gives one; this app's read otherwise.
-    final update = overview.update;
-    final (outdated, newest) = update?.latest != null
-        ? (update!.outdated, update.latest)
-        : (monitorOutdated(version, latest), latest);
+    final updatePrompt = ref.watch(monitorAgentUpdateProvider(spi.id));
+    final outdatedReason = switch (updatePrompt?.reason) {
+      final MonitorOutdated r => r,
+      _ => null,
+    };
 
     final updates = apps.where((a) => a.updatable).length;
     final unwell = apps.where((a) => const {'unhealthy', 'down'}.contains(a.health)).length;
@@ -203,7 +185,7 @@ class _AgentCard extends ConsumerWidget {
 
     final alerts = overview.alerts;
     final err = ref.watch(serverProvider(spi.id).select((s) => s.status.err));
-    final tooOld = err is MonitorHttpErr && err.type == MonitorHttpErrType.agentTooOld;
+    final tooOld = updatePrompt?.isTooOld ?? false;
     final Widget rules;
     if (!reached) {
       // Not reached: why, rather than an answer that never comes.
@@ -253,22 +235,13 @@ class _AgentCard extends ConsumerWidget {
                     ),
                   ),
                   if (version != null) MonitorTag(version),
-                  if (outdated) ...[
+                  if (outdatedReason != null && updatePrompt != null) ...[
                     const SizedBox(width: 5),
                     MonitorTag(
-                      l10n.monitorAgentUpdate(newest!),
+                      l10n.monitorAgentUpdate(outdatedReason.latest),
                       icon: Icons.arrow_upward,
                       color: scheme.primary,
-                      onTap: () => unawaited(
-                        showMonitorUpdate(
-                          context,
-                          spi,
-                          MonitorOutdated(running: version!, latest: newest, update: update),
-                          access: ref.read(serverProvider(spi.id)).agentCapabilities?.access,
-                          agentNodeId: overview.updateNodeId,
-                          agentGraph: overview.updateGraph,
-                        ),
-                      ),
+                      onTap: () => unawaited(updatePrompt.open(context, spi)),
                     ),
                   ],
                 ],
@@ -277,7 +250,7 @@ class _AgentCard extends ConsumerWidget {
           ),
           const Divider(height: 1),
           Padding(padding: const EdgeInsets.fromLTRB(15, 9, 15, 9), child: rules),
-          if (tooOld)
+          if (tooOld && updatePrompt != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(15, 0, 15, 13),
               child: Align(
@@ -285,7 +258,7 @@ class _AgentCard extends ConsumerWidget {
                 child: FilledButton.tonalIcon(
                   icon: const Icon(Icons.system_update_alt, size: 18),
                   label: Text(l10n.monitorHowToUpdate),
-                  onPressed: () => unawaited(showMonitorUpdate(context, spi, const MonitorTooOld())),
+                  onPressed: () => unawaited(updatePrompt.open(context, spi)),
                 ),
               ),
             ),
