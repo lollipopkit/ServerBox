@@ -40,7 +40,7 @@
 <table>
   <tr>
     <td><img width="180" loading="lazy" src="https://cdn.lollipopkit.com/serverbox/screenshot/iphone/home.jpg?v=20261208" alt="iPhone 服务器列表"></td>
-    <td><img width="180" loading="lazy" src="https://cdn.lollipopkit.com/serverbox/screenshot/iphone/server-details.jpg?v=20261208" alt="iPhone 服务器详情"></td>
+    <td><img width="180" loading="lazy" src="https://cdn.lollipopkit.com/serverbox/screenshot/iphone/server-details.jpg?v=20261224" alt="iPhone 服务器详情"></td>
     <td><img width="180" loading="lazy" src="https://cdn.lollipopkit.com/serverbox/screenshot/iphone/terminal.jpg?v=20261208" alt="iPhone 终端"></td>
     <td><img width="180" loading="lazy" src="https://cdn.lollipopkit.com/serverbox/screenshot/iphone/files.jpg?v=20261208" alt="iPhone 文件"></td>
   </tr>

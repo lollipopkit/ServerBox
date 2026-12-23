@@ -38,9 +38,12 @@ import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/provider/uptimer/selection.dart';
 import 'package:server_box/data/provider/virt/virt.dart';
 import 'package:server_box/data/res/build_data.dart';
+import 'package:server_box/data/res/season.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/main.dart' as app_main;
 import 'package:server_box/view/page/container/container.dart';
+import 'package:server_box/view/page/plugin/list.dart';
+import 'package:server_box/view/page/plugin/run.dart';
 import 'package:server_box/view/page/port_forward.dart';
 import 'package:xterm_plus/ui.dart' hide TerminalThemes;
 
@@ -81,6 +84,9 @@ const kAllScreenshotFeatures = <String>[
   'terminal',
   'files',
   'container',
+  'process',
+  'services',
+  'users',
   'agent',
   'virt',
   'settings',
@@ -88,6 +94,11 @@ const kAllScreenshotFeatures = <String>[
   'monitor',
   'workspace',
   'remote-desktop',
+  'storage',
+  'firewall',
+  'shares',
+  'scheduled-tasks',
+  'plugins',
   'snippets',
   'port-forward',
   'globe',
@@ -910,6 +921,9 @@ void main() {
       failed.add(entry);
     }
 
+    // The same shots all year: no winter page over them, no snow in them.
+    Season.clock = () => DateTime(2026, 6);
+
     try {
       if (prevIntroVer == 0) {
         Stores.setting.introVer.put(BuildData.build);
@@ -1073,6 +1087,9 @@ void main() {
       Future<void> snap(String name) async {
         try {
           await _pumpFor(tester, const Duration(milliseconds: 500));
+          if (find.byType(IntroPage).evaluate().isNotEmpty) {
+            throw StateError('the intro is over the page');
+          }
           final pngBytes = _kSendBytes
               ? await _captureBoundaryPng(tester, shotKey)
               : const <int>[];
@@ -1133,6 +1150,19 @@ void main() {
           await _popIfPossible(tester);
         }
       }
+
+      // A plugin's page on a server. Its data comes after its layout, a probe
+      // over the server at a time, hence the longer wait.
+      Future<void> pushPluginAndSnap(String name, Spi? spi, String pluginId) =>
+          pushAndSnap(
+            name,
+            spi,
+            (ctx, spi) => PluginRunPage.route.go(
+              ctx,
+              args: PluginRunArgs(pluginId, initialServerId: spi.id),
+            ),
+            extraWait: const Duration(seconds: 6),
+          );
 
       // 1. home (server list with primary card expanded)
       if (wanted.contains('home')) {
@@ -1276,7 +1306,11 @@ void main() {
         (ctx, spi) => ContainerPage.route.go(ctx, SpiRequiredArgs(spi)),
       );
 
-      // 6. process, 7. services & 8. users migrated to plugins (serverbox.process, serverbox.services, serverbox.users)
+      // 6. process, 7. services (systemd host), 8. users
+      await pushPluginAndSnap('process', secondary, 'serverbox.process');
+      await pushPluginAndSnap('services', primary, 'serverbox.services');
+      await pushPluginAndSnap('users', primary, 'serverbox.users');
+
       // 9. agent
       if (wanted.contains('agent')) {
         await goTab(AppTab.agent);
@@ -1292,7 +1326,6 @@ void main() {
         await snap('agent');
       }
 
-      // 10. bench migrated to plugin (serverbox.benchmark)
       // 11. virt (PVE node)
       if (wanted.contains('virt')) {
         await goTab(AppTab.virt);
@@ -1508,7 +1541,20 @@ void main() {
         await snap('remote-desktop');
       }
 
-      // 17. storage, 18. firewall, 19. shares & 20. scheduled-tasks migrated to plugins (serverbox.storage, serverbox.firewall, serverbox.shares, serverbox.cron)
+      // 17. storage, 18. firewall (ufw host with in-memory sudo password),
+      // 19. shares, 20. scheduled-tasks, and the installed plugins
+      await pushPluginAndSnap('storage', primary, 'serverbox.storage');
+      await pushPluginAndSnap('firewall', secondary, 'serverbox.firewall');
+      await pushPluginAndSnap('shares', primary, 'serverbox.shares');
+      await pushPluginAndSnap('scheduled-tasks', primary, 'serverbox.cron');
+      await pushAndSnap(
+        'plugins',
+        primary,
+        (ctx, _) => Navigator.of(ctx).push(
+          AppPageRoute<void>(builder: (_) => const PluginsPage()),
+        ),
+      );
+
       // 21. snippets
       if (wanted.contains('snippets')) {
         await goTab(AppTab.snippet);
