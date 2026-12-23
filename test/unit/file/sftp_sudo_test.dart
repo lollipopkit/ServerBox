@@ -170,9 +170,14 @@ void main() {
       );
 
       expect(moved, isTrue);
-      expect(server.scripts.single, contains('/etc/x'));
-      expect(server.scripts.single, contains('mktemp'));
-      expect(server.scripts.single, contains('chown'));
+      final script = server.scripts.single;
+      expect(script, contains('/etc/x'));
+      expect(script, contains('mktemp'));
+      expect(script, contains('chown'));
+      expect(script, contains('exec </dev/null'));
+      expect(script, contains('pdir_safe'));
+      expect(script, contains('cannot drop privileges'));
+      expect(script, contains('runuser'));
     });
 
     test('a cancelled transfer moves nothing and removes the staging copy', () async {

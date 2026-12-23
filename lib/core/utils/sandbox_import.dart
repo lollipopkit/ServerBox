@@ -62,9 +62,14 @@ abstract final class SandboxImport {
   /// overwritten by a container that has since gone stale.
   static const doneMarker = '.imported_from_sandbox';
 
-  /// Written before the copy starts, removed after. Left behind, it says the
-  /// last attempt died halfway and what is in the directory is a mixture.
+  /// Written before the copy starts, atomically renamed to [doneMarker] after.
+  /// Left behind, it says the last attempt failed or crashed and should retry.
   static const busyMarker = '.importing_from_sandbox';
+
+  /// Hidden staging directory under [dest] where the copy is assembled before
+  /// committing into [dest], so a failed import never pollutes [dest] or wipes
+  /// data saved after a prior failure.
+  static const _stageDirName = '.sandbox_import_stage';
 
   /// fl_lib's pre-keychain home for the box encryption key. Still read as a
   /// fallback (`_HiveEnc._encryptionKey`), so an install old enough to have it
@@ -156,9 +161,12 @@ abstract final class SandboxImport {
   }) async {
     final destDonePath = dest.path.joinPath(doneMarker);
     final destBusyPath = dest.path.joinPath(busyMarker);
+    final destStagePath = dest.path.joinPath(_stageDirName);
     if (FileSystemEntity.typeSync(destDonePath, followLinks: false) ==
             FileSystemEntityType.link ||
         FileSystemEntity.typeSync(destBusyPath, followLinks: false) ==
+            FileSystemEntityType.link ||
+        FileSystemEntity.typeSync(destStagePath, followLinks: false) ==
             FileSystemEntityType.link) {
       return SandboxImportResult.failed;
     }
@@ -206,36 +214,60 @@ abstract final class SandboxImport {
       return SandboxImportResult.noKey;
     }
 
+    final stage = Directory(destStagePath);
+    var destTouched = false;
     try {
       await File(destBusyPath).writeAsString(src.path);
-      if (resuming) await _clear(dest);
+      final stageType = FileSystemEntity.typeSync(
+        destStagePath,
+        followLinks: false,
+      );
+      if (stageType == FileSystemEntityType.directory) {
+        await stage.delete(recursive: true);
+      } else if (stageType == FileSystemEntityType.file) {
+        await File(destStagePath).delete();
+      } else if (stageType != FileSystemEntityType.notFound) {
+        throw FileSystemException(
+          'Refusing non-directory staging entry',
+          destStagePath,
+        );
+      }
+      await stage.create(recursive: true);
       _copiedBytes = 0;
       _leftBehind = null;
       final watch = Stopwatch()..start();
-      await _copyInto(src: src, dest: dest);
+      await _copyInto(src: src, dest: stage);
+      // Verify every destination path before mutating `dest` so a symlink in
+      // `dest` aborts cleanly without wiping previously saved user data.
+      await _validateCommitTargets(stage: stage, dest: dest);
+      destTouched = true;
+      if (resuming) await _clear(dest);
+      await _commitStage(stage: stage, dest: dest);
       Loggers.app.info(
         'Sandbox import: ${_copiedBytes ~/ 1024}KiB in ${watch.elapsedMilliseconds}ms',
       );
-      await File(destDonePath).writeAsString(src.path);
+      // Publish `doneMarker` by atomically renaming `busyMarker` (which already
+      // holds `src.path`) before best-effort removing the now-empty staging dir.
+      await File(destBusyPath).rename(destDonePath);
       try {
-        await File(destBusyPath).delete();
+        await stage.delete(recursive: true);
       } catch (e, s) {
-        Loggers.app.warning('Sandbox import clear busy marker', e, s);
+        Loggers.app.warning('Sandbox import stage cleanup', e, s);
       }
       return SandboxImportResult.imported;
     } catch (e, s) {
       Loggers.app.warning('Sandbox import', e, s);
-      // Roll back the partial copy and only clear `busyMarker` once cleanup
-      // succeeded so startup neither opens a torn copy nor wipes later edits.
+      // Drop the unfinished staging tree while leaving `busyMarker` intact so
+      // a later launch retries. Only clear `dest` if commit already started
+      // mutating it, so user edits survive repeated staging failures.
       try {
-        if (await _clear(dest)) {
-          if (FileSystemEntity.typeSync(destBusyPath, followLinks: false) ==
-              FileSystemEntityType.file) {
-            await File(destBusyPath).delete();
-          }
+        if (destTouched) await _clear(dest);
+        if (FileSystemEntity.typeSync(destStagePath, followLinks: false) ==
+            FileSystemEntityType.directory) {
+          await stage.delete(recursive: true);
         }
       } catch (ce, cs) {
-        Loggers.app.warning('Sandbox import rollback', ce, cs);
+        Loggers.app.warning('Sandbox import stage cleanup', ce, cs);
       }
       return SandboxImportResult.failed;
     }
@@ -377,6 +409,71 @@ abstract final class SandboxImport {
   static String? get leftBehind => _leftBehind;
 
   static const _maxCopyDepth = 64;
+
+  /// Read-only pre-flight check verifying no path under [dest] corresponding
+  /// to [stage] is a symbolic link before [dest] is modified.
+  static Future<void> _validateCommitTargets({
+    required Directory stage,
+    required Directory dest,
+  }) async {
+    await for (final entity in stage.list(followLinks: false)) {
+      final name = _basename(entity.path);
+      final targetPath = dest.path.joinPath(name);
+      final targetType = FileSystemEntity.typeSync(
+        targetPath,
+        followLinks: false,
+      );
+      if (targetType == FileSystemEntityType.link) {
+        throw FileSystemException(
+          'Refusing to write through destination symlink',
+          targetPath,
+        );
+      }
+      if (entity is Directory && targetType == FileSystemEntityType.directory) {
+        await _validateCommitTargets(
+          stage: entity,
+          dest: Directory(targetPath),
+        );
+      }
+    }
+  }
+
+  /// Moves completed files and subdirectories from [stage] into [dest],
+  /// refusing to write through any symbolic link present in [dest].
+  static Future<void> _commitStage({
+    required Directory stage,
+    required Directory dest,
+  }) async {
+    await for (final entity in stage.list(followLinks: false)) {
+      final name = _basename(entity.path);
+      final targetPath = dest.path.joinPath(name);
+      final targetType = FileSystemEntity.typeSync(
+        targetPath,
+        followLinks: false,
+      );
+      if (targetType == FileSystemEntityType.link) {
+        throw FileSystemException(
+          'Refusing to write through destination symlink',
+          targetPath,
+        );
+      }
+      if (entity is Directory) {
+        if (targetType == FileSystemEntityType.notFound) {
+          await entity.rename(targetPath);
+        } else if (targetType == FileSystemEntityType.directory) {
+          await _commitStage(stage: entity, dest: Directory(targetPath));
+        } else {
+          await File(targetPath).delete();
+          await entity.rename(targetPath);
+        }
+      } else if (entity is File) {
+        if (targetType == FileSystemEntityType.directory) {
+          await Directory(targetPath).delete(recursive: true);
+        }
+        await entity.rename(targetPath);
+      }
+    }
+  }
 
   static Future<void> _copyInto({
     required Directory src,

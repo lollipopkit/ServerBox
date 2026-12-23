@@ -227,7 +227,7 @@ void main() {
     expect(File('${dest.path}/user.hive').readAsStringSync(), 'keep-me');
   }, skip: Platform.isWindows);
 
-  test('failed import rolls back partial copy and clears busyMarker', () async {
+  test('failed import keeps retryable marker without wiping later destination edits', () async {
     await write(src, 'box.hive', 'from-src');
     var deep = src;
     for (var i = 0; i < 66; i++) {
@@ -236,9 +236,41 @@ void main() {
     }
     await File('${deep.path}/leaf.txt').writeAsString('too-deep');
 
+    // First attempt fails inside staging without polluting dest.
     expect(await import(), SandboxImportResult.failed);
     expect(exists('box.hive'), isFalse);
+    expect(exists(SandboxImport.busyMarker), isTrue);
+    expect(exists(SandboxImport.doneMarker), isFalse);
+
+    // User saves data in dest on this launch; next failed retry must keep it.
+    await write(dest, SqliteDb.fileName, 'user-saved');
+    expect(await import(), SandboxImportResult.failed);
+    expect(File('${dest.path}/${SqliteDb.fileName}').readAsStringSync(), 'user-saved');
+
+    // Once the offending deep directory is removed, the retry succeeds.
+    await Directory('${src.path}/d').delete(recursive: true);
+    expect(await import(), SandboxImportResult.imported);
+    expect(File('${dest.path}/box.hive').readAsStringSync(), 'from-src');
+    expect(exists(SandboxImport.doneMarker), isTrue);
     expect(exists(SandboxImport.busyMarker), isFalse);
+  }, skip: Platform.isWindows);
+
+  test('destination file symlink aborts before clearing resumed user data', () async {
+    final outside = await Directory.systemTemp.createTemp('sb-dest-link-');
+    addTearDown(() => outside.delete(recursive: true));
+    final victim = File('${outside.path}/victim.txt');
+    await victim.writeAsString('untouched');
+
+    await write(src, 'box.hive', 'from-src');
+    await write(src, 'font/term.ttf', 'font-data');
+    await write(dest, SandboxImport.busyMarker, src.path);
+    await write(dest, SqliteDb.fileName, 'user-saved');
+    await Directory('${dest.path}/font').create(recursive: true);
+    await Link('${dest.path}/font/term.ttf').create(victim.path);
+
+    expect(await import(), SandboxImportResult.failed);
+    expect(await victim.readAsString(), 'untouched');
+    expect(File('${dest.path}/${SqliteDb.fileName}').readAsStringSync(), 'user-saved');
     expect(exists(SandboxImport.doneMarker), isFalse);
   }, skip: Platform.isWindows);
 }

@@ -367,42 +367,67 @@ final class SftpSudoHelper {
             'if [ -n "\$linked" ]; then rm -f -- "\$tmp" || exit 1; '
             'elif [ -e "\$tmp" ]; then printf "%s: exists\\n" "\$p" >&2; exit 1; fi';
     final inner =
-        'set -e; s=$qStaging; p=$qRemote; '
+        // Close stdin immediately so a cached/NOPASSWD `sudo -S` password
+        // sitting in the pipe buffer can never be read by any child process.
+        'set -e; exec </dev/null; s=$qStaging; p=$qRemote; '
         'sdir=\${s%/*}; [ "\$sdir" = "\$s" ] && sdir=.; [ -z "\$sdir" ] && sdir=/; '
         'if [ -L "\$sdir" ] || [ -L "\$s" ] || [ ! -f "\$s" ]; then printf "%s: invalid staging file\\n" "\$s" >&2; exit 1; fi; '
         'if [ -d "\$p" ]; then printf "%s: is a directory\\n" "\$p" >&2; exit 1; fi; '
         '$replaceGuard'
         'pdir=\${p%/*}; [ "\$pdir" = "\$p" ] && pdir=.; [ -z "\$pdir" ] && pdir=/; '
-        // Quarantine the user-controlled staging entry into a root-private
-        // 0700 directory inside a known root-owned sticky temp root (`/tmp` or
-        // `/var/tmp`) so user-controlled ancestor symlinks can never redirect
-        // root operations.
-        'sparent=\${sdir%/*}; [ "\$sparent" = "\$sdir" ] && sparent=.; [ -z "\$sparent" ] && sparent=/; '
-        'if { [ "\$sparent" = "/tmp" ] || [ "\$sparent" = "/var/tmp" ]; } && [ -k "\$sparent" ] && [ ! -L "\$sparent" ]; then '
-        'rdir=\$(umask 077; mktemp -d "\$sparent/.sb-root.XXXXXX"); '
-        'else rdir=\$(umask 077; mktemp -d "/tmp/.sb-root.XXXXXX"); fi; '
-        'tdir=; '
-        'trap \'rm -rf -- "\$rdir" 2>/dev/null || :; if [ -n "\$tdir" ]; then rm -rf -- "\$tdir" 2>/dev/null || :; fi\' EXIT; '
-        'trap \'exit 129\' HUP; trap \'exit 130\' INT; trap \'exit 143\' TERM; '
-        'mv -f -- "\$s" "\$rdir/src"; '
-        'if [ -L "\$rdir/src" ] || [ ! -f "\$rdir/src" ]; then printf "%s: invalid staging file\\n" "\$s" >&2; exit 1; fi; '
-        // Stage the root-owned copy with a unique random basename inside a
-        // 0700 dir the SSH user cannot unlink or redirect via ancestor links:
-        // inside `$pdir` only when `$pdir` is canonical, root-owned, and
-        // non-writable (or sticky); otherwise inside `$rdir` in `/tmp`.
-        'pdir_real=\$(cd -P -- "\$pdir" 2>/dev/null && pwd -P) || pdir_real=; '
-        'p_owner=\$(stat -c %u "\$pdir" 2>/dev/null || stat -f %u "\$pdir" 2>/dev/null) || p_owner=; '
-        'p_mode=\$(stat -c %a "\$pdir" 2>/dev/null || stat -f %Lp "\$pdir" 2>/dev/null) || p_mode=; '
+        // Walk every ancestor of `$pdir` up to `/` so `$tdir` is only placed in
+        // `$pdir` when NO non-root user can rename `$pdir` or any ancestor of
+        // it (canonical absolute path where every ancestor is a real root-owned
+        // dir that is sticky or not group/other-writable). Otherwise stage
+        // inside a root-private 0700 dir under canonical `/tmp`.
         'pdir_safe=0; '
-        'if [ -n "\$pdir_real" ] && [ "\$pdir_real" = "\$pdir" ] && [ "\$p_owner" = "0" ] && [ ! -L "\$pdir" ]; then '
-        'if [ -k "\$pdir" ]; then pdir_safe=1; '
-        'else case "\$p_mode" in \'\'|*[!0-7]*) ;; *) if [ \$(( 0\$p_mode & 022 )) -eq 0 ]; then pdir_safe=1; fi ;; esac; fi; '
+        'case "\$pdir" in '
+        '*/../*|*/./*|*/..|*/.) pdir_safe=0 ;; '
+        '/*) cur="\$pdir"; pdir_safe=1; '
+        'while :; do '
+        'if [ -L "\$cur" ] || [ ! -d "\$cur" ]; then pdir_safe=0; break; fi; '
+        'co=\$(stat -c %u "\$cur" 2>/dev/null || stat -f %u "\$cur" 2>/dev/null) || co=; '
+        'cm=\$(stat -c %a "\$cur" 2>/dev/null || stat -f %Lp "\$cur" 2>/dev/null) || cm=; '
+        'if [ "\$co" != "0" ]; then pdir_safe=0; break; fi; '
+        'if [ ! -k "\$cur" ]; then '
+        'case "\$cm" in \'\'|*[!0-7]*) pdir_safe=0; break ;; *) if [ \$(( 0\$cm & 022 )) -ne 0 ]; then pdir_safe=0; break; fi ;; esac; '
         'fi; '
+        'if [ "\$cur" = "/" ]; then break; fi; '
+        'cur=\${cur%/*}; [ -n "\$cur" ] || cur=/; '
+        'done ;; esac; '
+        'tdir=; '
+        'trap \'if [ -n "\$tdir" ]; then rm -rf -- "\$tdir" 2>/dev/null || :; fi\' EXIT; '
+        'trap \'exit 129\' HUP; trap \'exit 130\' INT; trap \'exit 143\' TERM; '
         'if [ "\$pdir_safe" = "1" ]; then '
-        'tdir=\$(umask 077; mktemp -d "\${pdir%/}/.sb-up.XXXXXX"); tmp="\$tdir/\${tdir##*/}"; '
-        'else tmp="\$rdir/\${rdir##*/}"; fi; '
-        '(umask 077; cp -- "\$rdir/src" "\$tmp"); '
-        'rm -f -- "\$rdir/src" 2>/dev/null || :; '
+        'tdir=\$(umask 077; mktemp -d "\${pdir%/}/.sb-up.XXXXXX"); '
+        'else tmp_root=\$(cd -P -- /tmp 2>/dev/null && pwd -P) || tmp_root=/tmp; '
+        'tdir=\$(umask 077; mktemp -d "\${tmp_root%/}/.sb-up.XXXXXX"); fi; '
+        'tmp="\$tdir/\${tdir##*/}"; '
+        // Fail closed when reading and removing the user-staged file: only read
+        // as root when the invoking user is explicitly root (`SUDO_UID=0`).
+        // Otherwise probe one drop-privilege mechanism (sudo -u, runuser, GNU/
+        // BusyBox `su -s`, or BSD/macOS `su -m`) and use it for both reading
+        // `$s` and best-effort removing `$s`, preserving real `cat` stderr.
+        '(umask 077; : > "\$tmp"); '
+        'drop_mode=; drop_uid=; drop_user=; '
+        'if [ "\${SUDO_UID:-}" = "0" ]; then drop_mode=root; '
+        'else '
+        'case "\${SUDO_UID:-}" in \'\'|*[!0-9]*) ;; *) drop_uid="\$SUDO_UID" ;; esac; '
+        'drop_user="\${SUDO_USER:-\${DOAS_USER:-}}"; '
+        'if [ "\$drop_user" = "root" ]; then drop_user=; fi; '
+        'if [ -n "\$drop_uid" ] && sudo -n -u "#\$drop_uid" -- true </dev/null 2>/dev/null; then drop_mode=sudo; '
+        'elif [ -n "\$drop_user" ] && command -v runuser >/dev/null 2>&1 && runuser -u "\$drop_user" -- true </dev/null 2>/dev/null; then drop_mode=runuser; '
+        'elif [ -n "\$drop_user" ] && su -s /bin/sh -c true "\$drop_user" </dev/null 2>/dev/null; then drop_mode=su_s; '
+        'elif [ -n "\$drop_user" ] && SHELL=/bin/sh su -m "\$drop_user" -c true </dev/null 2>/dev/null; then drop_mode=su_m; '
+        'else printf "%s: cannot drop privileges to read staging file\\n" "\$s" >&2; exit 1; fi; '
+        'fi; '
+        'case "\$drop_mode" in '
+        'root) cp -- "\$s" "\$tmp" ;; '
+        'sudo) sudo -n -u "#\$drop_uid" -- cat -- "\$s" </dev/null > "\$tmp" ;; '
+        'runuser) runuser -u "\$drop_user" -- cat -- "\$s" </dev/null > "\$tmp" ;; '
+        'su_s) SB_S="\$s" su -s /bin/sh -c \'exec cat -- "\$SB_S"\' "\$drop_user" </dev/null > "\$tmp" ;; '
+        'su_m) SHELL=/bin/sh SB_S="\$s" su -m "\$drop_user" -c \'exec cat -- "\$SB_S"\' </dev/null > "\$tmp" ;; '
+        'esac; '
         'owner=; mode=; '
         'if [ -f "\$p" ] && [ ! -L "\$p" ]; then '
         'mode=\$(stat -c %a "\$p" 2>/dev/null || stat -f "%Mp%Lp" "\$p" 2>/dev/null) || mode=; '
@@ -413,9 +438,14 @@ final class SftpSudoHelper {
         'if [ -n "\$mode" ]; then chmod -- "\$mode" "\$tmp" 2>/dev/null || printf "warn: chmod %s failed\\n" "\$mode"; fi; '
         '$commitCmd; '
         'trap - EXIT HUP INT TERM; '
-        'rm -rf -- "\$rdir" 2>/dev/null || :; '
         'if [ -n "\$tdir" ]; then rm -rf -- "\$tdir" 2>/dev/null || :; fi; '
-        'rm -f -- "\$s" 2>/dev/null || :';
+        'case "\$drop_mode" in '
+        'root) rm -f -- "\$s" 2>/dev/null || : ;; '
+        'sudo) sudo -n -u "#\$drop_uid" -- rm -f -- "\$s" </dev/null 2>/dev/null || : ;; '
+        'runuser) runuser -u "\$drop_user" -- rm -f -- "\$s" </dev/null 2>/dev/null || : ;; '
+        'su_s) SB_S="\$s" su -s /bin/sh -c \'rm -f -- "\$SB_S"\' "\$drop_user" </dev/null 2>/dev/null || : ;; '
+        'su_m) SHELL=/bin/sh SB_S="\$s" su -m "\$drop_user" -c \'rm -f -- "\$SB_S"\' </dev/null 2>/dev/null || : ;; '
+        'esac';
     final out = await _runAndRead(inner, password: password);
     final warnings = out.trim();
     if (warnings.isNotEmpty) {
