@@ -231,6 +231,7 @@ List<SettingsNode> buildSettingsNodes() {
           title: l10n.sharedCredentials,
           icon: Icons.badge_outlined,
           keywords: 'ssh monitor proxy credential password shared',
+          fillWidth: true,
           page: () => const SharedCredentialsPage(),
         ),
         SettingsNode.leaf(
@@ -238,6 +239,7 @@ List<SettingsNode> buildSettingsNodes() {
           title: l10n.privateKey,
           icon: Icons.key_outlined,
           keywords: 'ssh key ed25519 rsa pem passphrase',
+          fillWidth: true,
           page: () => const PrivateKeysListPage(),
         ),
         SettingsNode.leaf(
@@ -245,6 +247,7 @@ List<SettingsNode> buildSettingsNodes() {
           title: l10n.bmcAccounts,
           icon: Icons.developer_board,
           keywords: 'bmc ipmi redfish account',
+          fillWidth: true,
           page: () => const BmcCredentialsListPage(),
         ),
         SettingsNode.leaf(
@@ -252,6 +255,7 @@ List<SettingsNode> buildSettingsNodes() {
           title: l10n.sshKnownHostKeys,
           icon: Icons.verified_user_outlined,
           keywords: 'known_hosts fingerprint host key trust',
+          fillWidth: true,
           page: () => const KnownHostsPage(embedded: true),
         ),
       ],
@@ -266,6 +270,7 @@ List<SettingsNode> buildSettingsNodes() {
           title: l10n.sharedNodes,
           icon: Icons.alt_route,
           keywords: 'ssh monitor proxy socks5 http tailcat command node hop jump',
+          fillWidth: true,
           page: () => const SharedNodesPage(),
         ),
         SettingsNode.leaf(
@@ -273,6 +278,7 @@ List<SettingsNode> buildSettingsNodes() {
           title: l10n.tailscaleAccounts,
           icon: Icons.hub_outlined,
           keywords: 'tailscale headscale tsnet vpn tailnet mesh',
+          fillWidth: true,
           page: () => const TailscaleAccountsListPage(),
         ),
       ],

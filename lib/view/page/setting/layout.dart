@@ -295,18 +295,23 @@ extension _SettingsLayout on _SettingsPageState {
   /// panel in the middle rather than in from the edge. The `Material` stays
   /// full width for the same reason — it is the background the transition is
   /// drawn against.
-  Widget _opaque(Widget child) => Material(
-    color: Theme.of(context).scaffoldBackgroundColor,
+  Widget _opaque(Widget child, {bool fillWidth = false}) {
     // Told to expand inside the cap: a `Center` hands down loose constraints,
     // under which a page's list takes the height of its content rather than
     // the height of the pane.
-    child: Center(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: _kContentMaxWidth),
-        child: SizedBox.expand(child: child),
-      ),
-    ),
-  );
+    final page = SizedBox.expand(child: child);
+    return Material(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: fillWidth
+          ? page
+          : Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: _kContentMaxWidth),
+                child: page,
+              ),
+            ),
+    );
+  }
 
   /// Out of the settings, rather than out of the level on screen: what the
   /// content holds is asked first, then the settings' route goes whatever
@@ -378,6 +383,7 @@ extension _SettingsLayout on _SettingsPageState {
     }
 
     final level = _levelFor(nodes, selected.id);
+    final fillsWidth = level.where((e) => e.isLeaf).any((e) => e.fillWidth);
 
     final navigator = Navigator(
       key: _contentNav,
@@ -387,7 +393,7 @@ extension _SettingsLayout on _SettingsPageState {
           // navigator, not as a page of it — see where they are laid out.
           AppPage<void>(
             key: ValueKey(level.firstOrNull?.id ?? 'root'),
-            child: _opaque(pagesOf(level)),
+            child: _opaque(pagesOf(level), fillWidth: fillsWidth),
           )
         else ...[
           // What settings there are, which is where a narrow window starts.

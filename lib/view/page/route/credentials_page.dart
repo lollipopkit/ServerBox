@@ -17,6 +17,7 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/server/edit/edit.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/search_pill.dart';
+import 'package:server_box/view/widget/wrapping_segmented_tabs.dart';
 
 String credentialKindLabel(rc.CredentialKind kind) => switch (kind) {
   rc.CredentialKind.ssh => 'SSH',
@@ -167,9 +168,20 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
               ),
             );
 
+        final listWidth = cons.maxWidth >= UIs.pageColumnWidth * 2
+            ? UIs.pageColumnWidth
+            : 288.0;
         return Row(
           children: [
-            SizedBox(width: 288, child: listPane),
+            SizedBox(
+              width: listWidth,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: (listWidth - 288) / 2,
+                ),
+                child: listPane,
+              ),
+            ),
             VerticalDivider(
               width: Hairline.thickness,
               thickness: Hairline.thickness,
@@ -213,17 +225,14 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SegmentedTabs<rc.CredentialKind?>(
-              selected: _kindFilter,
-              onSelected: (v) => setState(() => _kindFilter = v),
-              segments: [
-                SegmentedTab(value: null, label: libL10n.all),
-                for (final kind in rc.CredentialKind.values)
-                  SegmentedTab(value: kind, label: credentialKindLabel(kind)),
-              ],
-            ),
+          child: WrappingSegmentedTabs<rc.CredentialKind?>(
+            selected: _kindFilter,
+            onSelected: (v) => setState(() => _kindFilter = v),
+            segments: [
+              SegmentedTab(value: null, label: libL10n.all),
+              for (final kind in rc.CredentialKind.values)
+                SegmentedTab(value: kind, label: credentialKindLabel(kind)),
+            ],
           ),
         ),
         Divider(

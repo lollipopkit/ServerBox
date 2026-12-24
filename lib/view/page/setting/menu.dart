@@ -45,6 +45,10 @@ final class SettingsNode {
   /// menu and list.
   final String? groupTitle;
 
+  /// Whether this page lays out its own full-width content instead of the
+  /// settings form's centred, capped column.
+  final bool fillWidth;
+
   /// Whether [feature] is still in beta.
   bool get beta => feature?.beta ?? false;
 
@@ -68,6 +72,7 @@ final class SettingsNode {
     this.badge,
     this.keywords,
     this.groupTitle,
+    this.fillWidth = false,
   }) : builder = page,
        children = const [];
 
@@ -82,7 +87,8 @@ final class SettingsNode {
   }) : builder = null,
        feature = null,
        leading = null,
-       subtitle = null;
+       subtitle = null,
+       fillWidth = false;
 
   bool get isLeaf => builder != null;
 

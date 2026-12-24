@@ -25,6 +25,7 @@ import 'package:server_box/view/widget/cert_sheet.dart';
 import 'package:server_box/view/widget/cloudflare_node_fields.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/search_pill.dart';
+import 'package:server_box/view/widget/wrapping_segmented_tabs.dart';
 
 const _editableSharedNodeKinds = [
   NodeKind.ssh,
@@ -193,9 +194,23 @@ class _SharedNodesPageState extends ConsumerState<SharedNodesPage> {
               ),
             );
 
+        // Beside the rail a master-detail page gets the full content pane.
+        // The list keeps its 288pt controls in a full column so it does not
+        // sit against the right edge of the centred settings form cap.
+        final listWidth = cons.maxWidth >= UIs.pageColumnWidth * 2
+            ? UIs.pageColumnWidth
+            : 288.0;
         return Row(
           children: [
-            SizedBox(width: 288, child: listPane),
+            SizedBox(
+              width: listWidth,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: (listWidth - 288) / 2,
+                ),
+                child: listPane,
+              ),
+            ),
             VerticalDivider(
               width: Hairline.thickness,
               thickness: Hairline.thickness,
@@ -237,10 +252,9 @@ class _SharedNodesPageState extends ConsumerState<SharedNodesPage> {
             ],
           ),
         ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-          child: SegmentedTabs<NodeKind?>(
+          child: WrappingSegmentedTabs<NodeKind?>(
             selected: _kindFilter,
             onSelected: (v) => setState(() => _kindFilter = v),
             segments: [

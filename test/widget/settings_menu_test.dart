@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:fl_lib/fl_lib.dart';
@@ -21,6 +22,7 @@ import 'package:server_box/view/page/agent/settings.dart';
 import 'package:server_box/view/page/plugin/list.dart';
 import 'package:server_box/view/page/plugin/run.dart';
 import 'package:server_box/view/page/route/credentials_page.dart';
+import 'package:server_box/view/page/route/nodes_page.dart';
 import 'package:server_box/view/page/setting/app_page.dart';
 import 'package:server_box/view/page/setting/entries/terminal_palette_studio.dart';
 import 'package:server_box/view/page/setting/entry.dart';
@@ -29,6 +31,7 @@ import 'package:server_box/view/page/setting/nodes.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
 import 'package:server_box/view/widget/edge_fade_scroll.dart';
 import 'package:server_box/view/widget/nav_rail.dart';
+import 'package:server_box/view/widget/wrapping_segmented_tabs.dart';
 
 import '../helpers/test_db.dart';
 
@@ -1159,6 +1162,81 @@ void main() {
     await settle(tester, 20);
     expect(headerTab(l10n.sharedNodes), findsOneWidget);
     expect(headerTab(l10n.tailscaleAccounts), findsOneWidget);
+  });
+
+  testWidgets('shared node and credential filters wrap without clipping', (
+    tester,
+  ) async {
+    await pump(tester, width: 1800);
+
+    void expectWrapped(Finder page, List<String> labels) {
+      final filters = find.descendant(
+        of: page,
+        matching: find.byWidgetPredicate((w) => w is WrappingSegmentedTabs),
+      );
+      expect(filters, findsOneWidget);
+      final pageRect = tester.getRect(page);
+      final bounds = tester.getRect(filters);
+      expect(pageRect.width, greaterThan(1025));
+      expect(
+        bounds.center.dx,
+        closeTo(pageRect.left + UIs.pageColumnWidth / 2, 0.5),
+      );
+      final font = Theme.of(tester.element(filters)).textTheme.bodyMedium;
+      final rows = <double, List<Rect>>{};
+      for (final label in labels) {
+        final text = find.descendant(of: filters, matching: find.text(label));
+        expect(text, findsOneWidget, reason: '$label should be a filter');
+        final rect = tester.getRect(text);
+        expect(rect.left, greaterThanOrEqualTo(bounds.left));
+        expect(rect.right, lessThanOrEqualTo(bounds.right));
+        rows.putIfAbsent(rect.top, () => []).add(rect);
+        final style = tester
+            .widget<AnimatedDefaultTextStyle>(
+              find
+                  .ancestor(
+                    of: text,
+                    matching: find.byType(AnimatedDefaultTextStyle),
+                  )
+                  .first,
+            )
+            .style;
+        expect(style.fontFamily, font?.fontFamily);
+        expect(style.fontSize, 12);
+        expect(
+          style.fontWeight,
+          label == labels.first ? FontWeight.w500 : FontWeight.normal,
+        );
+      }
+      expect(rows.length, greaterThan(1));
+      for (final row in rows.values) {
+        final left = row.map((rect) => rect.left).reduce(math.min);
+        final right = row.map((rect) => rect.right).reduce(math.max);
+        expect((left + right) / 2, closeTo(bounds.center.dx, 0.5));
+      }
+    }
+
+    await tester.tap(menuRow(l10n.settingsCredentials));
+    await settle(tester, 20);
+    expectWrapped(find.byType(SharedCredentialsPage), [
+      libL10n.all,
+      'SSH',
+      l10n.monitorAgent,
+      l10n.sshProxy,
+      'Cloudflare',
+    ]);
+
+    await tester.tap(menuRow(l10n.settingsNetwork));
+    await settle(tester, 20);
+    expectWrapped(find.byType(SharedNodesPage), [
+      libL10n.all,
+      'SSH',
+      l10n.monitorAgent,
+      l10n.sshProxy,
+      l10n.sshRouteTailcat,
+      l10n.sshRouteCloudflare,
+      l10n.sshRouteCommand,
+    ]);
   });
 
   testWidgets('full screen is folded into Appearance instead of its own tab', (
