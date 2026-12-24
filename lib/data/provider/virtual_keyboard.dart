@@ -106,7 +106,8 @@ class VirtualKeyboard extends _$VirtualKeyboard implements TerminalInputHandler 
 /// A program that does not report the wheel is sent arrow keys instead, by the
 /// same call a pressed arrow takes, in the same turn as the wheel it refused
 /// here. They are not typed, so no modifier belongs on them.
-// TODO: remove once xterm_plus marks a simulated scroll on the key event.
+// TODO(lollipopkit/xterm.dart#60): remove once xterm_plus marks a simulated
+// scroll on the key event.
 final class _ScrollWatcher implements TerminalMouseHandler {
   const _ScrollWatcher(this._keyboard);
 

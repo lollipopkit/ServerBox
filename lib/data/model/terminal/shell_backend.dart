@@ -66,7 +66,7 @@ class SshShellBackend implements ShellBackend {
 ///
 /// Not the Monitor's: its agent goes on reading the program for a client that
 /// has stopped, and starts it over from a replay that no longer holds it all.
-// TODO: once the agent holds the PTY back while an attached client's queue is
+// TODO(#2317): once the agent holds the PTY back while an attached client's queue is
 // full (`Session::publish`), `MonitorShellSession` can be one too.
 abstract interface class PausableShell implements ShellSession {}
 
