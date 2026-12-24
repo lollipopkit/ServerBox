@@ -1563,8 +1563,13 @@ class TerminalSession {
   void drainOutput() {
     _flushTimer?.cancel();
     _flushTimer = null;
-    while (_buffer.hasPending) {
-      _flush(scheduleNext: false);
+    try {
+      while (_buffer.hasPending) {
+        _flush(scheduleNext: false);
+      }
+    } finally {
+      // Left by a write that threw.
+      if (_buffer.hasPending) _scheduleFlush();
     }
   }
 }

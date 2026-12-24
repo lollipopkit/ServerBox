@@ -4,8 +4,9 @@ final class TerminalOutputBuffer {
   /// The last resort, for a shell that cannot be held back: one that can is
   /// paused long before ([TerminalSession]), since what is dropped is lost to
   /// the scrollback and may take half an escape sequence with it. A backlog
-  /// has to be drawn before what Ctrl+C prints, which is what bounds it.
-  static const maxBufferedChars = 1024 * 1024;
+  /// has to be drawn before what Ctrl+C prints, which bounds it from above, and
+  /// an agent's replay (2 MiB at most) has to fit.
+  static const maxBufferedChars = 4 * 1024 * 1024;
 
   final ListQueue<_Pending> _chunks = ListQueue<_Pending>();
 

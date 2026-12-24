@@ -274,6 +274,30 @@ void main() {
       session.dispose();
     });
 
+    test('a write that throws leaves the rest to be drawn', () async {
+      final session = TerminalSession(source: ServerSource(ssh));
+      final shell = _Printer(lines: 9000);
+      session.bindForeground(shell);
+      while (shell.pauses == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      // Throws out of the first write that changes the screen.
+      var throws = 1;
+      void failing() {
+        if (throws-- > 0) throw StateError('a bad write');
+      }
+
+      session.terminal.addListener(failing);
+      try {
+        session.drainOutput();
+      } catch (_) {}
+      session.terminal.removeListener(failing);
+      await shell.done;
+      await flushed();
+      expect(linesOf(session).last, _Printer.line(8999));
+      session.dispose();
+    });
+
     test('the scrollback is as long as set', () async {
       final scrollback = TerminalSession.scrollback;
       addTearDown(() => TerminalSession.scrollback = scrollback);
