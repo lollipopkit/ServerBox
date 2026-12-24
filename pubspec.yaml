@@ -54,10 +54,10 @@ dependencies:
   # Storage layer over the same encrypted connection: `NativeDatabase.opened`
   # takes the `sqlite3` Database this app already opens and keys itself, so
   # sqlite3mc and the build-hook bundling below are untouched.
-  drift: ^2.35.4
+  drift: ^2.36.0
   wakelock_plus: ^1.8.0
   wake_on_lan: ^4.1.1+3
-  webdav_client_plus: ^3.0.1
+  webdav_client_plus: ^3.1.0
   # Already here through fl_lib, which does the syncing; named directly only
   # so the crash-report filter can recognise its "not signed in to iCloud"
   # exception by type.
@@ -149,7 +149,7 @@ dev_dependencies:
   # is a y/n prompt — or a failed build when nothing is there to answer.
   build_runner: ^2.17.1
   # Same minor as `drift`, whose generated code it writes.
-  drift_dev: ">=2.35.3 <2.36.0"
+  drift_dev: ">=2.36.0 <2.37.0"
   flutter_lints: ^6.0.0
   json_serializable: ^6.15.2
   freezed: ^4.0.1

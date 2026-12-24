@@ -537,7 +537,23 @@ pub async fn start_server(app_state: Arc<AppState>) -> Result<()> {
     let server = match &server_config.tls {
         Some(tls) => {
             info!("Starting web server on {} (TLS)", bind_addr);
-            server.bind_rustls(&bind_addr, &load_rustls_config(tls)?, SharedCfg::default())?
+            #[cfg(not(windows))]
+            {
+                server.bind_tls(
+                    &bind_addr,
+                    &load_ntex_tls_config(tls)?,
+                    ntex::tls::Rustls,
+                    SharedCfg::default(),
+                )?
+            }
+            // TODO: migrate Windows to `bind_tls` once `ntex-tls`'s `Identity`
+            // stops importing Rustls identities through Windows CNG/Schannel
+            // (which persists keys to the user store and rejects Ed25519).
+            #[cfg(windows)]
+            #[allow(deprecated)]
+            {
+                server.bind_rustls(&bind_addr, &load_rustls_config(tls)?, SharedCfg::default())?
+            }
         }
         None => {
             info!("Starting web server on {}", bind_addr);
@@ -549,16 +565,82 @@ pub async fn start_server(app_state: Arc<AppState>) -> Result<()> {
     Ok(())
 }
 
-/// Builds the rustls server config from a PEM certificate and key using the
-/// aws-lc-rs provider.
-pub(crate) fn load_rustls_config(tls: &crate::core::config::TlsConfig) -> Result<rustls::ServerConfig> {
-    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+fn load_pem_certs_and_key(
+    tls: &crate::core::config::TlsConfig,
+) -> Result<(
+    Vec<rustls::pki_types::CertificateDer<'static>>,
+    rustls::pki_types::PrivateKeyDer<'static>,
+)> {
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 
     let certs = CertificateDer::pem_file_iter(&tls.cert_path)
         .and_then(|certs| certs.collect::<std::result::Result<Vec<_>, _>>())
         .map_err(|e| anyhow::anyhow!("TLS certificate {}: {e}", tls.cert_path))?;
     let key = PrivateKeyDer::from_pem_file(&tls.key_path)
         .map_err(|e| anyhow::anyhow!("TLS private key {}: {e}", tls.key_path))?;
+    Ok((certs, key))
+}
+
+/// Normalizes PKCS#8, PKCS#1 (RSA), or SEC1 (EC) private keys into PKCS#8 DER
+/// for `ntex::tls::x509::Identity`, which only imports PKCS#8.
+#[cfg(not(windows))]
+fn private_key_to_pkcs8_der(
+    key: &rustls::pki_types::PrivateKeyDer<'_>,
+) -> anyhow::Result<zeroize::Zeroizing<Vec<u8>>> {
+    use aws_lc_rs::{
+        agreement::{self, ECDH_P256, ECDH_P384, ECDH_P521},
+        encoding::{AsDer, Pkcs8V1Der},
+        rsa,
+    };
+    use rustls::pki_types::PrivateKeyDer;
+
+    match key {
+        PrivateKeyDer::Pkcs8(der) => Ok(zeroize::Zeroizing::new(der.secret_pkcs8_der().to_vec())),
+        PrivateKeyDer::Pkcs1(der) => {
+            let kp = rsa::KeyPair::from_der(der.secret_pkcs1_der())
+                .map_err(|e| anyhow::anyhow!("Invalid PKCS#1 RSA private key: {e}"))?;
+            let pkcs8 = AsDer::<Pkcs8V1Der>::as_der(&kp)
+                .map_err(|_| anyhow::anyhow!("Failed to encode RSA private key as PKCS#8"))?;
+            Ok(zeroize::Zeroizing::new(pkcs8.as_ref().to_vec()))
+        }
+        PrivateKeyDer::Sec1(der) => {
+            for alg in [&ECDH_P256, &ECDH_P384, &ECDH_P521] {
+                if let Ok(pk) =
+                    agreement::PrivateKey::from_private_key_der(alg, der.secret_sec1_der())
+                {
+                    let pkcs8 = AsDer::<Pkcs8V1Der>::as_der(&pk).map_err(|_| {
+                        anyhow::anyhow!("Failed to encode EC private key as PKCS#8")
+                    })?;
+                    return Ok(zeroize::Zeroizing::new(pkcs8.as_ref().to_vec()));
+                }
+            }
+            Err(anyhow::anyhow!("Unsupported or invalid SEC1 EC private key"))
+        }
+        _ => Err(anyhow::anyhow!("Unsupported TLS private key format")),
+    }
+}
+
+/// Builds the ntex TLS server config from a PEM certificate and key using the
+/// aws-lc-rs provider.
+#[cfg(not(windows))]
+fn load_ntex_tls_config(
+    tls: &crate::core::config::TlsConfig,
+) -> Result<ntex::tls::server::TlsServerConfig> {
+    let (certs, key) = load_pem_certs_and_key(tls)?;
+    let pkcs8 = private_key_to_pkcs8_der(&key)
+        .map_err(|e| anyhow::anyhow!("TLS private key {}: {e}", tls.key_path))?;
+    let cert_slices: Vec<&[u8]> = certs.iter().map(AsRef::as_ref).collect();
+    let provider = Arc::new(crypto_provider());
+    let identity =
+        ntex::tls::x509::Identity::from_der_with_provider(&cert_slices, &pkcs8, provider.clone())
+            .map_err(|e| anyhow::anyhow!("Invalid TLS cert/key: {e}"))?;
+    Ok(ntex::tls::server::TlsServerConfig::new(identity).rustls_provider(provider))
+}
+
+/// Builds the rustls server config from a PEM certificate and key using the
+/// aws-lc-rs provider.
+pub(crate) fn load_rustls_config(tls: &crate::core::config::TlsConfig) -> Result<rustls::ServerConfig> {
+    let (certs, key) = load_pem_certs_and_key(tls)?;
 
     let config = rustls::ServerConfig::builder_with_provider(Arc::new(
         crypto_provider(),
@@ -801,13 +883,61 @@ pub(crate) fn bearer_token(req: &HttpRequest) -> Result<&str> {
 
 #[cfg(test)]
 mod tls_tests {
+    #[cfg(not(windows))]
+    use super::load_ntex_tls_config;
     use super::load_rustls_config;
     use crate::core::config::TlsConfig;
+    #[cfg(not(windows))]
+    use aws_lc_rs::{
+        agreement::{self, ECDH_P256, ECDH_P384},
+        encoding::{AsDer, EcPrivateKeyRfc5915Der},
+    };
+    #[cfg(not(windows))]
+    use base64::Engine as _;
 
     fn write(dir: &tempfile::TempDir, name: &str, body: &str) -> String {
         let path = dir.path().join(name);
         std::fs::write(&path, body).unwrap();
         path.to_string_lossy().into_owned()
+    }
+
+    #[cfg(not(windows))]
+    fn assert_ntex_loads(tls: &TlsConfig) {
+        let ntex_cfg = load_ntex_tls_config(tls).expect("load ntex");
+        ntex::tls::server::TlsServerAcceptor::new(&ntex_cfg, ntex::tls::Rustls)
+            .expect("build ntex rustls acceptor");
+    }
+
+    #[cfg(not(windows))]
+    fn read_der_tlv(input: &[u8]) -> (u8, &[u8], &[u8]) {
+        let tag = input[0];
+        let (len, hdr) = if input[1] & 0x80 == 0 {
+            (input[1] as usize, 2)
+        } else {
+            let n = (input[1] & 0x7f) as usize;
+            let mut len = 0usize;
+            for &b in &input[2..2 + n] {
+                len = (len << 8) | b as usize;
+            }
+            (len, 2 + n)
+        };
+        (tag, &input[hdr..hdr + len], &input[hdr + len..])
+    }
+
+    /// Extracts the inner `privateKey` OCTET STRING (RFC 8017 PKCS#1 DER for
+    /// RSA keys) from a PKCS#8 `PrivateKeyInfo` DER sequence.
+    #[cfg(not(windows))]
+    fn pkcs8_inner_key_der(pkcs8: &[u8]) -> &[u8] {
+        let (tag, body, rest) = read_der_tlv(pkcs8);
+        assert_eq!(tag, 0x30);
+        assert!(rest.is_empty());
+        let (ver_tag, _, after_ver) = read_der_tlv(body);
+        assert_eq!(ver_tag, 0x02);
+        let (alg_tag, _, after_alg) = read_der_tlv(after_ver);
+        assert_eq!(alg_tag, 0x30);
+        let (key_tag, key_bytes, _) = read_der_tlv(after_alg);
+        assert_eq!(key_tag, 0x04);
+        key_bytes
     }
 
     #[test]
@@ -819,7 +949,79 @@ mod tls_tests {
             cert_path: write(&dir, "cert.pem", &cert.pem()),
             key_path: write(&dir, "key.pem", &signing_key.serialize_pem()),
         };
-        load_rustls_config(&tls).expect("load");
+        load_rustls_config(&tls).expect("load rustls");
+        #[cfg(not(windows))]
+        assert_ntex_loads(&tls);
+    }
+
+    #[test]
+    fn an_ed25519_key_loads() {
+        let signing_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ED25519).unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["localhost".into()])
+            .unwrap()
+            .self_signed(&signing_key)
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let tls = TlsConfig {
+            cert_path: write(&dir, "cert.pem", &cert.pem()),
+            key_path: write(&dir, "ed25519.pem", &signing_key.serialize_pem()),
+        };
+        load_rustls_config(&tls).expect("load rustls ed25519");
+        #[cfg(not(windows))]
+        assert_ntex_loads(&tls);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_pkcs1_rsa_key_loads_for_ntex() {
+        let signing_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256).unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["localhost".into()])
+            .unwrap()
+            .self_signed(&signing_key)
+            .unwrap();
+        let pkcs8_der = signing_key.serialize_der();
+        let pkcs1_der = pkcs8_inner_key_der(&pkcs8_der);
+        let pkcs1_pem = format!(
+            "-----BEGIN RSA PRIVATE KEY-----\n{}\n-----END RSA PRIVATE KEY-----\n",
+            base64::engine::general_purpose::STANDARD.encode(pkcs1_der),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let tls = TlsConfig {
+            cert_path: write(&dir, "cert.pem", &cert.pem()),
+            key_path: write(&dir, "rsa-pkcs1.pem", &pkcs1_pem),
+        };
+        load_rustls_config(&tls).expect("load rustls pkcs1");
+        assert_ntex_loads(&tls);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn sec1_ec_keys_load_for_ntex() {
+        for (rcgen_alg, ec_alg, name) in [
+            (&rcgen::PKCS_ECDSA_P256_SHA256, &ECDH_P256, "p256"),
+            (&rcgen::PKCS_ECDSA_P384_SHA384, &ECDH_P384, "p384"),
+        ] {
+            let signing_key = rcgen::KeyPair::generate_for(rcgen_alg).unwrap();
+            let cert = rcgen::CertificateParams::new(vec!["localhost".into()])
+                .unwrap()
+                .self_signed(&signing_key)
+                .unwrap();
+            let ec_key =
+                agreement::PrivateKey::from_private_key_der(ec_alg, &signing_key.serialize_der())
+                    .unwrap();
+            let sec1 = AsDer::<EcPrivateKeyRfc5915Der>::as_der(&ec_key).unwrap();
+            let sec1_pem = format!(
+                "-----BEGIN EC PRIVATE KEY-----\n{}\n-----END EC PRIVATE KEY-----\n",
+                base64::engine::general_purpose::STANDARD.encode(sec1.as_ref()),
+            );
+            let dir = tempfile::tempdir().unwrap();
+            let tls = TlsConfig {
+                cert_path: write(&dir, "cert.pem", &cert.pem()),
+                key_path: write(&dir, &format!("sec1-{name}.pem"), &sec1_pem),
+            };
+            load_rustls_config(&tls).expect("load rustls sec1");
+            assert_ntex_loads(&tls);
+        }
     }
 
     #[test]
@@ -833,6 +1035,49 @@ mod tls_tests {
         };
         let error = load_rustls_config(&tls).unwrap_err().to_string();
         assert!(error.contains("key.pem"), "{error}");
+        #[cfg(not(windows))]
+        {
+            let ntex_error = load_ntex_tls_config(&tls).unwrap_err().to_string();
+            assert!(ntex_error.contains("key.pem"), "{ntex_error}");
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn malformed_pkcs1_and_sec1_keys_report_path() {
+        let rcgen::CertifiedKey { cert, .. } =
+            rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cert_path = write(&dir, "cert.pem", &cert.pem());
+        for (file, label) in [
+            ("bad-rsa.pem", "RSA PRIVATE KEY"),
+            ("bad-ec.pem", "EC PRIVATE KEY"),
+        ] {
+            let bad_pem = format!(
+                "-----BEGIN {label}-----\n{}\n-----END {label}-----\n",
+                base64::engine::general_purpose::STANDARD.encode(b"not-valid-der"),
+            );
+            let tls = TlsConfig {
+                cert_path: cert_path.clone(),
+                key_path: write(&dir, file, &bad_pem),
+            };
+            let error = load_ntex_tls_config(&tls).unwrap_err().to_string();
+            assert!(error.contains(file), "{error}");
+        }
+    }
+
+    #[test]
+    fn mismatched_cert_and_key_are_refused() {
+        let first = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let second = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let tls = TlsConfig {
+            cert_path: write(&dir, "cert.pem", &first.cert.pem()),
+            key_path: write(&dir, "key.pem", &second.signing_key.serialize_pem()),
+        };
+        assert!(load_rustls_config(&tls).is_err());
+        #[cfg(not(windows))]
+        assert!(load_ntex_tls_config(&tls).is_err());
     }
 }
 
