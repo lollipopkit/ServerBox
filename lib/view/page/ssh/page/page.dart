@@ -1210,7 +1210,10 @@ class SSHPageState extends ConsumerState<SSHPage>
               child: GuideView(
                 steps: [for (final step in steps) step.guide],
                 step: step,
-                onStep: setIntroStep,
+                onStep: (step) {
+                  setIntroStep(step);
+                  _focusTerminal();
+                },
                 onDone: _endVirtKeyIntro,
               ),
             ),

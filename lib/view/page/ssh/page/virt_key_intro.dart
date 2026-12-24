@@ -128,8 +128,8 @@ class _VirtKeyIntroFocusState extends State<VirtKeyIntroFocus> {
     LogicalKeyboardKey.space,
   };
 
-  /// The one of [_keys] that went down here.
-  LogicalKeyboardKey? _down;
+  /// The one of [_keys] that went down here, and what was focused then.
+  (LogicalKeyboardKey, FocusNode?)? _down;
 
   /// Acts as the key comes up. Closing focuses the terminal, which would be
   /// typed the rest of a press still held, and a held Enter would run through
@@ -139,9 +139,11 @@ class _VirtKeyIntroFocusState extends State<VirtKeyIntroFocus> {
     if (!_keys.contains(key)) return KeyEventResult.ignored;
     switch (event) {
       case KeyDownEvent():
-        _down = key;
-      case KeyUpEvent() when _down == key:
+        _down = (key, primaryFocus);
+      case KeyUpEvent() when _down == (key, primaryFocus):
         _down = null;
+        // Made up for a release nobody saw: not an answer.
+        if (event.synthesized) break;
         if (key == LogicalKeyboardKey.escape) {
           widget.onClose();
         } else if (primaryFocus?.context case final focused?) {
