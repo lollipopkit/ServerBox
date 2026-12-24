@@ -265,7 +265,7 @@ class _MyAppState extends ConsumerState<MyApp> {
           child: MotionScope(
             child: ThemeSplashGate(
               child: AppBackground(
-                child: LinuxRendererWarmup(child: content),
+                child: isLinux ? LinuxRendererWarmup(child: content) : content,
               ),
             ),
           ),
