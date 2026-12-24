@@ -260,14 +260,21 @@ class _RenderLinuxRendererWarmup extends RenderProxyBox {
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1.5,
         );
-        canvas.drawCircle(
-          primaryRect.center,
-          3,
-          Paint()
-            ..color = baseColor
-            ..colorFilter = ColorFilter.mode(baseColor, BlendMode.srcIn),
-        );
+        canvas.drawCircle(primaryRect.center, 3, Paint()..color = baseColor);
         _ensureTextPainter(baseColor).paint(canvas, offset + const Offset(2, 2));
+      } finally {
+        canvas.restore();
+      }
+
+      // Exercise the GPU color-filter pipeline on a subpass texture; solid
+      // primitives fold ColorFilter.mode on the CPU in Impeller.
+      final filterRect = offset & const Size.square(12);
+      final filterLayerPaint = Paint()
+        ..color = const Color.fromARGB(1, 255, 255, 255)
+        ..colorFilter = ColorFilter.mode(baseColor, BlendMode.srcIn);
+      canvas.saveLayer(filterRect, filterLayerPaint);
+      try {
+        canvas.drawCircle(filterRect.center, 3, Paint()..color = baseColor);
       } finally {
         canvas.restore();
       }
