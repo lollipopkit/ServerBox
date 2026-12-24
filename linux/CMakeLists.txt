@@ -76,6 +76,12 @@ add_executable(${BINARY_NAME}
 apply_standard_settings(${BINARY_NAME})
 
 # Add dependency libraries. Add any application-specific dependencies here.
+# First, ahead of Flutter's: `libflutter_linux_gtk.so` exports part of LLVM's
+# unwinder, and found before libgcc's it mixes the two, so an exception a
+# plugin throws ends the process instead of reaching its `catch`. Without a
+# Secret Service running, the first read of the keyring is one.
+target_link_libraries(${BINARY_NAME} PRIVATE
+  "-Wl,--push-state,--no-as-needed,-lgcc_s,--pop-state")
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::APPINDICATOR)

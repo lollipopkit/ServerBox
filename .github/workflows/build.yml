@@ -933,6 +933,14 @@ jobs:
         if: needs.reproducibilityCheck.outputs.isRelease != 'true'
         shell: bash
         run: dart run fl_build -p linux
+      # See `linux/CMakeLists.txt`: behind Flutter's library, no plugin's
+      # exception is caught.
+      - name: Check the unwinder comes first
+        shell: bash
+        run: |
+          first="$(readelf -d build/linux/x64/release/bundle/ServerBox | awk '/NEEDED/{print $NF; exit}')"
+          echo "$first"
+          [ "$first" = "[libgcc_s.so.1]" ]
       - name: Rename
         shell: bash
         run: |
