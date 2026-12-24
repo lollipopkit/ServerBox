@@ -1196,7 +1196,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get sshVirtualKeyAutoOff =>
-      'Desactivación automática de teclas virtuales';
+      'Ctrl, Alt y Mayús se aplican a una sola tecla';
 
   @override
   String get supportFmtArgs => 'Soporta los siguientes argumentos de formato:';
@@ -1296,11 +1296,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'En los ajustes de la terminal puedes reordenarlas, activar más (archivos, sudo, F1–F12…) u ocultar las que no uses.';
 
   @override
+  String get modifierLocked => 'Bloqueada';
+
+  @override
   String get virtKeyIntroModifiers => 'Modificadores';
 
   @override
   String get virtKeyIntroModifiersTip =>
-      'Pulsa una para activarla y luego una letra del teclado. Se aplica solo a esa tecla.';
+      'Pulsa una para activarla y luego una letra del teclado. Se aplica solo a esa tecla. Pulsa dos veces para bloquearla.';
 
   @override
   String get virtKeyIntroNav => 'Navegación';

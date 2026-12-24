@@ -1125,7 +1125,7 @@ class AppLocalizationsKo extends AppLocalizations {
       '터미널이 스크롤 가능할 때, 가로로 드래그하면 텍스트를 선택할 수 있습니다. 키보드 버튼을 누르면 키보드가 켜지거나 꺼집니다. 파일 아이콘은 현재 경로를 SFTP로 엽니다. 클립보드 버튼은 텍스트가 선택되어 있을 때 내용을 복사하고, 텍스트가 선택되어 있지 않고 클립보드에 내용이 있을 때 터미널에 붙여넣습니다. 코드 아이콘은 코드 스니펫을 터미널에 붙여넣고 실행합니다.';
 
   @override
-  String get sshVirtualKeyAutoOff => '가상 키 자동 전환';
+  String get sshVirtualKeyAutoOff => 'Ctrl, Alt, Shift를 한 키에만 적용';
 
   @override
   String get supportFmtArgs => '다음 형식 매개변수가 지원됩니다:';
@@ -1220,11 +1220,14 @@ class AppLocalizationsKo extends AppLocalizations {
       '터미널 설정에서 순서를 바꾸거나, 키를 더 켜거나(파일, sudo, F1–F12 등), 쓰지 않는 키를 숨길 수 있습니다.';
 
   @override
+  String get modifierLocked => '잠김';
+
+  @override
   String get virtKeyIntroModifiers => '조합 키';
 
   @override
   String get virtKeyIntroModifiersTip =>
-      '한 번 눌러 켠 다음 키보드의 글자를 누르세요. 바로 다음 한 키에만 적용됩니다.';
+      '한 번 눌러 켠 다음 키보드의 글자를 누르세요. 바로 다음 한 키에만 적용됩니다. 두 번 누르면 잠깁니다.';
 
   @override
   String get virtKeyIntroNav => '커서 이동';

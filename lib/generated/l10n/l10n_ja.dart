@@ -1122,7 +1122,7 @@ class AppLocalizationsJa extends AppLocalizations {
       'ターミナルがスクロール可能な場合、横にドラッグするとテキストを選択できます。キーボードボタンをクリックするとキーボードのオン/オフが切り替わります。ファイルアイコンは現在のパスSFTPを開きます。クリップボードボタンは、テキストが選択されているときに内容をコピーし、テキストが選択されておらずクリップボードに内容がある場合には、その内容をターミナルに貼り付けます。コードアイコンは、コードスニペットをターミナルに貼り付けて実行します。';
 
   @override
-  String get sshVirtualKeyAutoOff => '仮想キーの自動オフ';
+  String get sshVirtualKeyAutoOff => 'Ctrl・Alt・Shift を 1 キーだけに適用';
 
   @override
   String get supportFmtArgs => '以下のフォーマット引数がサポートされています：';
@@ -1216,11 +1216,14 @@ class AppLocalizationsJa extends AppLocalizations {
       'ターミナル設定で並べ替えたり、キーを追加したり（ファイル、sudo、F1–F12 など）、使わないキーを隠したりできます。';
 
   @override
+  String get modifierLocked => 'ロック中';
+
+  @override
   String get virtKeyIntroModifiers => '修飾キー';
 
   @override
   String get virtKeyIntroModifiersTip =>
-      'タップして有効にしてから、キーボードの文字をタップします。有効なのは次の 1 キーだけです。';
+      'タップして有効にしてから、キーボードの文字をタップします。有効なのは次の 1 キーだけです。ダブルタップでロックします。';
 
   @override
   String get virtKeyIntroNav => 'カーソル移動';

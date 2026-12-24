@@ -2,7 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
+import 'package:server_box/data/model/terminal/modifier_latch.dart';
 import 'package:server_box/view/page/remote_desktop/input.dart';
+import 'package:server_box/view/page/ssh/widget/virtual_key_semantics.dart';
 
 typedef RemoteDesktopSendKey = void Function(
   int code,
@@ -13,19 +15,34 @@ typedef RemoteDesktopSendKey = void Function(
 enum RemoteDesktopStickyMod { ctrl, alt, meta }
 
 final class RemoteDesktopKeybarModNotifier
-    extends Notifier<Set<RemoteDesktopStickyMod>> {
+    extends Notifier<Map<RemoteDesktopStickyMod, ModifierLatch>> {
   RemoteDesktopKeybarModNotifier(this._scopeKey);
 
   // ignore: unused_field
   final Object _scopeKey;
 
-  @override
-  Set<RemoteDesktopStickyMod> build() => const {};
+  final _taps = ModifierTaps();
 
-  void toggle(RemoteDesktopStickyMod mod) {
-    final next = Set<RemoteDesktopStickyMod>.of(state);
-    if (!next.remove(mod)) next.add(mod);
-    state = Set.unmodifiable(next);
+  /// The ones that are on.
+  @override
+  Map<RemoteDesktopStickyMod, ModifierLatch> build() => const {};
+
+  void tap(RemoteDesktopStickyMod mod) {
+    final next = _taps.tap(mod, state[mod] ?? ModifierLatch.off);
+    state = {
+      for (final e in state.entries)
+        if (e.key != mod) e.key: e.value,
+      if (next.isOn) mod: next,
+    };
+  }
+
+  /// After a key was sent with them: the locked ones stay.
+  void release() {
+    if (!ref.mounted || !state.containsValue(ModifierLatch.once)) return;
+    state = {
+      for (final e in state.entries)
+        if (e.value.used.isOn) e.key: e.value,
+    };
   }
 
   void clear() {
@@ -34,13 +51,17 @@ final class RemoteDesktopKeybarModNotifier
 }
 
 final remoteDesktopKeybarModsProvider = NotifierProvider.autoDispose
-    .family<RemoteDesktopKeybarModNotifier, Set<RemoteDesktopStickyMod>, Object>(
+    .family<
+      RemoteDesktopKeybarModNotifier,
+      Map<RemoteDesktopStickyMod, ModifierLatch>,
+      Object
+    >(
       RemoteDesktopKeybarModNotifier.new,
     );
 
 /// Sends [key] wrapped in [activeMods] press/release events for [protocol].
 void sendRemoteDesktopKeyChord({
-  required Set<RemoteDesktopStickyMod> activeMods,
+  required Iterable<RemoteDesktopStickyMod> activeMods,
   required RemoteDesktopProtocol protocol,
   required RemoteDesktopKey key,
   required RemoteDesktopSendKey onSendKey,
@@ -66,7 +87,8 @@ void sendRemoteDesktopKeyChord({
 ///
 /// Sticky modifiers (`Ctrl`, `Alt`, `Win`) stay lit until the next key tap or
 /// soft-keyboard character, then send the full chord (modifiers down -> key
-/// down/up -> modifiers up) and release automatically.
+/// down/up -> modifiers up) and release automatically. Tapped twice, one is
+/// locked until tapped again.
 class RemoteDesktopKeybar extends ConsumerWidget {
   const RemoteDesktopKeybar({
     super.key,
@@ -106,7 +128,7 @@ class RemoteDesktopKeybar extends ConsumerWidget {
   };
 
   void _sendChord(
-    Set<RemoteDesktopStickyMod> activeMods,
+    Iterable<RemoteDesktopStickyMod> activeMods,
     RemoteDesktopKeybarModNotifier notifier,
     RemoteDesktopKey key,
   ) {
@@ -117,7 +139,7 @@ class RemoteDesktopKeybar extends ConsumerWidget {
       key: key,
       onSendKey: onSendKey,
     );
-    notifier.clear();
+    notifier.release();
   }
 
   RemoteDesktopKey _k(int rdp, int vnc, {bool rdpExtended = false}) =>
@@ -127,11 +149,11 @@ class RemoteDesktopKeybar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final activeMods = ref.watch(remoteDesktopKeybarModsProvider(scopeKey));
+    final mods = ref.watch(remoteDesktopKeybarModsProvider(scopeKey));
     final modNotifier = ref.read(
       remoteDesktopKeybarModsProvider(scopeKey).notifier,
     );
-    if (!enabled && activeMods.isNotEmpty) {
+    if (!enabled && mods.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) => modNotifier.clear());
     }
     final scheme = Theme.of(context).colorScheme;
@@ -141,17 +163,15 @@ class RemoteDesktopKeybar extends ConsumerWidget {
       key: ValueKey('rd:key:${id ?? label.toLowerCase()}'),
       label: label,
       enabled: enabled,
-      active: false,
-      onTap: () => _sendChord(activeMods, modNotifier, key),
+      onTap: () => _sendChord(mods.keys, modNotifier, key),
     );
 
     Widget modBtn(String label, RemoteDesktopStickyMod mod) => _KeyCap(
       key: ValueKey('rd:key:mod:${mod.name}'),
       label: label,
       enabled: enabled,
-      active: activeMods.contains(mod),
-      isToggle: true,
-      onTap: () => modNotifier.toggle(mod),
+      latch: mods[mod] ?? ModifierLatch.off,
+      onTap: () => modNotifier.tap(mod),
     );
 
     Widget sep() => Container(
@@ -191,7 +211,6 @@ class RemoteDesktopKeybar extends ConsumerWidget {
                   key: const ValueKey('rd:key:rclick'),
                   label: l10n.remoteDesktopRightClick,
                   enabled: enabled,
-                  active: false,
                   onTap: () => click(4),
                 ),
                 const SizedBox(width: 5),
@@ -199,7 +218,6 @@ class RemoteDesktopKeybar extends ConsumerWidget {
                   key: const ValueKey('rd:key:mclick'),
                   label: l10n.remoteDesktopMiddleClick,
                   enabled: enabled,
-                  active: false,
                   onTap: () => click(2),
                 ),
               ],
@@ -218,9 +236,8 @@ class RemoteDesktopKeybar extends ConsumerWidget {
                 key: const ValueKey('rd:key:cad'),
                 label: 'Ctrl+Alt+Del',
                 enabled: enabled,
-                active: false,
                 onTap: () {
-                  modNotifier.clear();
+                  modNotifier.release();
                   onSendCtrlAltDelete();
                 },
               ),
@@ -283,26 +300,28 @@ class _KeyCap extends StatelessWidget {
     super.key,
     required this.label,
     required this.enabled,
-    required this.active,
-    this.isToggle = false,
+    this.latch,
     required this.onTap,
   });
 
   final String label;
   final bool enabled;
-  final bool active;
-  final bool isToggle;
+
+  /// Null for a key that is no modifier.
+  final ModifierLatch? latch;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final active = latch?.isOn ?? false;
     final bg = active ? scheme.primary : scheme.surfaceContainer;
     final fg = active ? scheme.onPrimary : scheme.onSurface;
     return Semantics(
       button: true,
       enabled: enabled,
-      toggled: isToggle ? active : null,
+      toggled: latch?.isOn,
+      value: latch?.semanticValue,
       child: Opacity(
         opacity: enabled ? 1 : 0.4,
         child: Material(
@@ -329,6 +348,9 @@ class _KeyCap extends StatelessWidget {
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
                   color: fg,
+                  decoration: latch?.decoration,
+                  decorationColor: fg,
+                  decorationThickness: 2,
                 ),
               ),
             ),

@@ -877,6 +877,13 @@ class SettingStore extends SqliteStore with ThemeSettings {
   /// there to walk through.
   late final virtualKeyIntroShown = propertyDefault('virtKeyIntroShown', false);
 
+  /// Whether locking a modifier with a double tap has been told, in the
+  /// walkthrough over the virtual keys or on its own.
+  ///
+  /// On its own to whoever ran that walkthrough before there was a lock, and
+  /// over the remote desktop's keys. One flag: the gesture is the same.
+  late final modifierLockGuided = propertyDefault('modifierLockGuided', false);
+
   /// How many rows of virtual keys the terminal shows at once, 0 for all.
   ///
   /// Rows past that go on a page of their own, swiped sideways. It replaced a

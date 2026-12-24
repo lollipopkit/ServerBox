@@ -1191,7 +1191,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get sshVirtualKeyAutoOff =>
-      'Activation automatique des touches virtuelles';
+      'Ctrl, Alt et Maj valent pour une seule touche';
 
   @override
   String get supportFmtArgs =>
@@ -1293,11 +1293,14 @@ class AppLocalizationsFr extends AppLocalizations {
       'Les réglages du terminal permettent de les réordonner, d’en activer d’autres (fichiers, sudo, F1–F12…) ou de masquer celles dont vous ne vous servez jamais.';
 
   @override
+  String get modifierLocked => 'Verrouillée';
+
+  @override
   String get virtKeyIntroModifiers => 'Modificateurs';
 
   @override
   String get virtKeyIntroModifiersTip =>
-      'Touchez-en une pour l\'armer, puis une lettre du clavier. Elle ne vaut que pour cette touche-là.';
+      'Touchez-en une pour l\'armer, puis une lettre du clavier. Elle ne vaut que pour cette touche-là. Touchez deux fois pour la verrouiller.';
 
   @override
   String get virtKeyIntroNav => 'Navigation';

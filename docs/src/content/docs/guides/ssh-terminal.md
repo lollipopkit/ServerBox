@@ -9,7 +9,7 @@ ServerBox includes a native SSH and Mosh terminal built for both touch screens a
 
 Running interactive tools such as `vim`, `htop`, and `tmux` on a phone requires quick access to control sequences. ServerBox provides:
 
-- **Customizable virtual key bar**: Tap `Ctrl`, `Alt`, `Esc`, `Tab`, arrow keys, and extra shortcuts directly above the keyboard, with customizable key order and auto-release for modifiers.
+- **Customizable virtual key bar**: Tap `Ctrl`, `Alt`, `Esc`, `Tab`, arrow keys, and extra shortcuts directly above the keyboard, with customizable key order and modifiers that apply to one key, or stay on after a double tap.
 - **Multiple terminal tabs and workspaces**: Keep several hosts or shells open simultaneously and switch between them without dropping active sessions. On iPad and desktop, arrange terminals side by side in [Multi-Pane Workspaces](/docs/advanced/workspace/).
 - **Terminal palettes and custom fonts**: Pick built-in color schemes, import themes from the [Theme Store](https://serverbox.lollipopkit.com/themes/), or load custom monospace fonts.
 

@@ -1190,7 +1190,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get sshVirtualKeyAutoOff =>
-      'Commutazione automatica dei tasti virtuali';
+      'Ctrl, Alt e Maiusc valgono per un solo tasto';
 
   @override
   String get supportFmtArgs =>
@@ -1292,11 +1292,14 @@ class AppLocalizationsIt extends AppLocalizations {
       'Nelle impostazioni del terminale puoi riordinarli, attivarne altri (file, sudo, F1–F12…) o nascondere quelli che non usi mai.';
 
   @override
+  String get modifierLocked => 'Bloccato';
+
+  @override
   String get virtKeyIntroModifiers => 'Modificatori';
 
   @override
   String get virtKeyIntroModifiersTip =>
-      'Toccane uno per attivarlo, poi tocca una lettera sulla tastiera. Vale solo per quel tasto.';
+      'Toccane uno per attivarlo, poi tocca una lettera sulla tastiera. Vale solo per quel tasto. Toccalo due volte per bloccarlo.';
 
   @override
   String get virtKeyIntroNav => 'Navigazione';

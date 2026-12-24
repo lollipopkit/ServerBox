@@ -1185,8 +1185,7 @@ class AppLocalizationsNl extends AppLocalizations {
       'Wanneer het terminal scrollbaar is, kan horizontaal slepen tekst selecteren. Klikken op de toetsenbordknop schakelt het toetsenbord aan/uit. Het bestandsicoon opent de huidige pad SFTP. De klembordknop kopieert de inhoud wanneer tekst is geselecteerd en plakt inhoud van het klembord in de terminal wanneer geen tekst is geselecteerd en er inhoud op het klembord staat. Het code-icoon plakt codefragmenten in de terminal en voert ze uit.';
 
   @override
-  String get sshVirtualKeyAutoOff =>
-      'Automatisch schakelen van virtuele toetsen';
+  String get sshVirtualKeyAutoOff => 'Ctrl, Alt en Shift gelden voor één toets';
 
   @override
   String get supportFmtArgs =>
@@ -1285,11 +1284,14 @@ class AppLocalizationsNl extends AppLocalizations {
       'In de terminalinstellingen kun je ze herschikken, meer aanzetten (bestanden, sudo, F1–F12…) of verbergen wat je nooit gebruikt.';
 
   @override
+  String get modifierLocked => 'Vergrendeld';
+
+  @override
   String get virtKeyIntroModifiers => 'Modificatietoetsen';
 
   @override
   String get virtKeyIntroModifiersTip =>
-      'Tik er een aan om hem in te schakelen en tik daarna een letter op het toetsenbord. Hij geldt voor die ene toets.';
+      'Tik er een aan om hem in te schakelen en tik daarna een letter op het toetsenbord. Hij geldt voor die ene toets. Dubbeltik om hem te vergrendelen.';
 
   @override
   String get virtKeyIntroNav => 'Navigatie';

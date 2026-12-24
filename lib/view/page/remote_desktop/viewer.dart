@@ -198,6 +198,9 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
   final _keyboardKey = GlobalKey();
   final _moreKey = GlobalKey();
   bool _guideHandled = false;
+  final _keybarKey = GlobalKey();
+  Timer? _modifierGuide;
+  bool _modifierGuideUp = false;
 
   /// Where the remote pointer is, in desktop pixels. See [_CursorX].
   final _pointer = ValueNotifier<Offset?>(null);
@@ -258,6 +261,7 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
     WidgetsBinding.instance.removeObserver(this);
     _pendingClick?.cancel();
     _longPress?.cancel();
+    _modifierGuide?.cancel();
     _input?.releaseAll();
     _keyboardFocus.removeListener(_onFocusChanged);
     _keyboardFocus.dispose();
@@ -555,6 +559,9 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
     );
     final keyboardOpen = uiState.keyboardOpen;
     final keybarScopeKey = (_uiKey, session.id);
+    final keybarUp =
+        (uiState.keybarOpen || keyboardOpen) && !session.viewOnly;
+    if (keybarUp && connected) _scheduleModifierGuide();
     // Material rather than a bare colour: the hidden IME field below needs
     // one, and a host page is not obliged to provide it.
     return Material(
@@ -563,8 +570,9 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
         children: [
           if (!widget.fullScreen) toolbar,
           Expanded(child: canvas),
-          if ((uiState.keybarOpen || keyboardOpen) && !session.viewOnly)
+          if (keybarUp)
             RemoteDesktopKeybar(
+              key: _keybarKey,
               scopeKey: keybarScopeKey,
               protocol: session.profile.protocol,
               enabled: connected && !session.viewOnly,
@@ -634,7 +642,9 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
     String text,
   ) {
     final notifier = ref.read(remoteDesktopSessionsProvider.notifier);
-    final activeMods = ref.read(remoteDesktopKeybarModsProvider(keybarScopeKey));
+    final activeMods = ref
+        .read(remoteDesktopKeybarModsProvider(keybarScopeKey))
+        .keys;
     if (activeMods.isNotEmpty && text.length == 1) {
       final key = remoteDesktopKeyForChar(text, session.profile.protocol);
       if (key != null) {
@@ -645,12 +655,12 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
           onSendKey: (code, down, {extended = false}) =>
               notifier.sendKey(session.id, code, down, extended: extended),
         );
-        ref.read(remoteDesktopKeybarModsProvider(keybarScopeKey).notifier).clear();
+        ref.read(remoteDesktopKeybarModsProvider(keybarScopeKey).notifier).release();
         return;
       }
     }
     if (activeMods.isNotEmpty) {
-      ref.read(remoteDesktopKeybarModsProvider(keybarScopeKey).notifier).clear();
+      ref.read(remoteDesktopKeybarModsProvider(keybarScopeKey).notifier).release();
     }
     notifier.sendUnicodeText(session.id, text);
   }

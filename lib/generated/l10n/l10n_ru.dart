@@ -1187,7 +1187,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get sshVirtualKeyAutoOff =>
-      'Автоматическое переключение виртуальных клавиш';
+      'Ctrl, Alt и Shift действуют на одну клавишу';
 
   @override
   String get supportFmtArgs => 'Поддерживаются следующие форматы аргументов:';
@@ -1285,11 +1285,14 @@ class AppLocalizationsRu extends AppLocalizations {
       'В настройках терминала их можно переставить, включить другие (файлы, sudo, F1–F12…) или скрыть те, которыми вы не пользуетесь.';
 
   @override
+  String get modifierLocked => 'Зафиксирована';
+
+  @override
   String get virtKeyIntroModifiers => 'Модификаторы';
 
   @override
   String get virtKeyIntroModifiersTip =>
-      'Нажмите одну, чтобы включить, затем букву на клавиатуре. Она действует ровно на одну клавишу.';
+      'Нажмите одну, чтобы включить, затем букву на клавиатуре. Она действует ровно на одну клавишу. Двойное нажатие фиксирует её.';
 
   @override
   String get virtKeyIntroNav => 'Перемещение курсора';

@@ -1,8 +1,19 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/data/model/terminal/modifier_latch.dart';
 import 'package:server_box/data/model/terminal/virtual_key.dart';
 
+/// What tells a locked modifier from one that is on for a single key.
+extension ModifierLatchView on ModifierLatch {
+  TextDecoration? get decoration =>
+      this == ModifierLatch.locked ? TextDecoration.underline : null;
+
+  String? get semanticValue =>
+      this == ModifierLatch.locked ? l10n.modifierLocked : null;
+}
+
 /// A virtual key as a screen reader sees it: a button named after the key,
-/// whether a modifier is armed, and what a shortcut opens.
+/// whether a modifier is on or locked, and what a shortcut opens.
 ///
 /// [child] is the key's tap target. What it draws goes inside an
 /// [ExcludeSemantics]: the label already says it, and merged in it would be
@@ -11,13 +22,13 @@ final class VirtualKeySemantics extends StatelessWidget {
   const VirtualKeySemantics({
     super.key,
     required this.item,
-    required this.armed,
+    required this.latch,
     required this.child,
     this.enabled = true,
   });
 
   final VirtualKey item;
-  final bool armed;
+  final ModifierLatch latch;
   final bool enabled;
   final Widget child;
 
@@ -31,7 +42,8 @@ final class VirtualKeySemantics extends StatelessWidget {
         // The keyboard and sudo keys are named by what they do, and a hint
         // saying it again was read straight after the name.
         hint: item.help == item.semanticLabel ? null : item.help,
-        toggled: item.toggleable ? armed : null,
+        toggled: item.toggleable ? latch.isOn : null,
+        value: latch.semanticValue,
         child: child,
       ),
     );

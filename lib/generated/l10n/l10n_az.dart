@@ -1180,7 +1180,8 @@ class AppLocalizationsAz extends AppLocalizations {
       'Terminalda sürüşdürmə mümkün olduqda üfüqi sürükləyərək mətn seçə bilərsən. Klaviatura düyməsi klaviaturanı açıb bağlayır. Fayl işarəsi cari yolu SFTP daxilində açır. Mübadilə buferi düyməsi mətn seçildikdə məzmunu kopyalayır; mətn seçilmədikdə və buferdə məzmun olduqda isə onu terminala yapışdırır. Kod işarəsi kod snippetlərini terminala yapışdırır və icra edir.';
 
   @override
-  String get sshVirtualKeyAutoOff => 'Virtual düymələrin avtomatik dəyişməsi';
+  String get sshVirtualKeyAutoOff =>
+      'Ctrl, Alt və Shift bir düyməyə tətbiq olunur';
 
   @override
   String get supportFmtArgs => 'Aşağıdakı formatlama parametrləri dəstəklənir:';
@@ -1279,11 +1280,14 @@ class AppLocalizationsAz extends AppLocalizations {
       'Terminal parametrlərində bu düymələrin sırasını dəyiş, daha çoxunu aç (fayllar, sudo, F1–F12…) və ya istifadə etmədiklərini gizlət.';
 
   @override
+  String get modifierLocked => 'Kilidlənib';
+
+  @override
   String get virtKeyIntroModifiers => 'Dəyişdirici düymələr';
 
   @override
   String get virtKeyIntroModifiersTip =>
-      'Aktivləşdirmək üçün birinə toxun, sonra klaviaturada hərfə toxun. Yalnız həmin bir düymə üçün aktiv qalır.';
+      'Aktivləşdirmək üçün birinə toxun, sonra klaviaturada hərfə toxun. Yalnız həmin bir düymə üçün aktiv qalır. Kilidləmək üçün iki dəfə toxun.';
 
   @override
   String get virtKeyIntroNav => 'Naviqasiya';

@@ -1183,7 +1183,8 @@ class AppLocalizationsId extends AppLocalizations {
       'Ketika terminal dapat digulirkan, menggeser secara horizontal dapat memilih teks. Mengklik tombol keyboard mengaktifkan/menonaktifkan keyboard. Ikon file membuka SFTP jalur saat ini. Tombol papan klip menyalin konten saat teks dipilih, dan menempelkan konten dari papan klip ke terminal saat tidak ada teks yang dipilih dan ada konten di papan klip. Ikon kode menempelkan potongan kode ke terminal dan mengeksekusinya.';
 
   @override
-  String get sshVirtualKeyAutoOff => 'Switching Otomatis Kunci Virtual';
+  String get sshVirtualKeyAutoOff =>
+      'Ctrl, Alt, dan Shift berlaku untuk satu tombol';
 
   @override
   String get supportFmtArgs => 'Parameter pemformatan berikut ini didukung:';
@@ -1282,11 +1283,14 @@ class AppLocalizationsId extends AppLocalizations {
       'Di pengaturan terminal kamu bisa mengubah urutannya, menyalakan tombol lain (file, sudo, F1–F12…), atau menyembunyikan yang tidak pernah dipakai.';
 
   @override
+  String get modifierLocked => 'Terkunci';
+
+  @override
   String get virtKeyIntroModifiers => 'Tombol pengubah';
 
   @override
   String get virtKeyIntroModifiersTip =>
-      'Ketuk satu untuk mengaktifkannya, lalu ketuk huruf di papan ketik. Berlaku untuk satu tombol itu saja.';
+      'Ketuk satu untuk mengaktifkannya, lalu ketuk huruf di papan ketik. Berlaku untuk satu tombol itu saja. Ketuk dua kali untuk menguncinya.';
 
   @override
   String get virtKeyIntroNav => 'Navigasi';

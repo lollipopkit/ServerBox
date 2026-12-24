@@ -123,10 +123,10 @@ extension SshSettingEntries on AppSettingsHost {
       label,
       () => ListTile(
         leading: const Icon(MingCute.hotkey_fill),
-        title: TipText(label, 'Ctrl & Alt'),
+        title: Text(label),
         trailing: StoreSwitch(prop: setting.sshVirtualKeyAutoOff),
       ),
-      keywords: 'Ctrl Alt',
+      keywords: 'Ctrl Alt Shift lock modifier virtual keys',
     );
   }
 

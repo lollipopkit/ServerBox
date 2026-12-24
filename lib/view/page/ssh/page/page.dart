@@ -27,6 +27,7 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/app/keybinding.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/snippet.dart';
+import 'package:server_box/data/model/terminal/modifier_latch.dart';
 import 'package:server_box/data/model/terminal/virtual_key.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
 import 'package:server_box/data/provider/app/keybindings.dart';
@@ -384,6 +385,8 @@ class SSHPageState extends ConsumerState<SSHPage>
   /// can be taken off again if the tab is closed first.
   VoidCallback? _introVisibilityListener;
 
+  final _introFocus = FocusScopeNode(debugLabel: 'virtKeyIntro');
+
   /// Moves the walkthrough, or ends it with a null [step].
   void setIntroStep(int? step, {List<VirtKeyIntroStep>? steps}) {
     if (!mounted) return;
@@ -602,6 +605,7 @@ class SSHPageState extends ConsumerState<SSHPage>
 
   @override
   void dispose() {
+    _introFocus.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _unwatchProgramStatus();
     // The floating window is a view onto this page's session, and draws it
@@ -686,7 +690,7 @@ class SSHPageState extends ConsumerState<SSHPage>
     }
     _terminalShell = ref.read(terminalShellProvider.notifier);
     // Keep physical and virtual keyboard state in one notifier.
-    _terminal.inputHandler = ref.read(virtualKeyboardProvider.notifier);
+    ref.read(virtualKeyboardProvider.notifier).attach(_terminal);
     _attachAgentHost();
     Stores.setting.virtualKeyRows.listenable().addListener(
       _handleVirtKeySettingsChanged,
@@ -1180,27 +1184,42 @@ class SSHPageState extends ConsumerState<SSHPage>
       ],
     );
 
-    Widget terminalContent = terminalWithProgress;
     final step = _introStep;
     final steps = _introSteps;
-    if (step != null && steps != null && step < steps.length) {
-      // Over the terminal and no further: the keys the walkthrough is pointing
-      // at are the `Scaffold`'s bottom bar, outside this body, and so stay lit
-      // while everything it says is below the tmux window bar.
-      terminalContent = Stack(
-        children: [
-          terminalWithProgress,
+    // The same tree with the walkthrough and without: wrapped only while it
+    // ran, the terminal changed parents as its keyboard was coming up, and the
+    // page was left laid out as if there were none.
+    final terminalContent = Stack(
+      fit: StackFit.passthrough,
+      children: [
+        // Not to be focused under the walkthrough, whoever asks meanwhile: the
+        // keyboard would come up over the keys being described.
+        // [_endVirtKeyIntro] focuses it.
+        ExcludeFocus(
+          excluding: _introStep != null,
+          child: terminalWithProgress,
+        ),
+        // Over the terminal and no further: the keys the walkthrough is
+        // pointing at are the `Scaffold`'s bottom bar, outside this body, and
+        // so stay lit while everything it says is below the tmux window bar.
+        if (step != null && steps != null && step < steps.length)
           Positioned.fill(
-            child: GuideView(
-              steps: [for (final step in steps) step.guide],
-              step: step,
-              onStep: setIntroStep,
-              onDone: _endVirtKeyIntro,
+            child: VirtKeyIntroFocus(
+              node: _introFocus,
+              onClose: _endVirtKeyIntro,
+              child: GuideView(
+                steps: [for (final step in steps) step.guide],
+                step: step,
+                onStep: (step) {
+                  setIntroStep(step);
+                  _focusTerminal();
+                },
+                onDone: _endVirtKeyIntro,
+              ),
             ),
           ),
-        ],
-      );
-    }
+      ],
+    );
 
     final dockScope = widget.args.notFromTab
         ? null
@@ -1546,41 +1565,27 @@ class SSHPageState extends ConsumerState<SSHPage>
     VirtualKeyboard virtKeyNotifier, {
     required bool isDark,
   }) {
-    final isModifier =
-        item.key == TerminalKey.control ||
-        item.key == TerminalKey.alt ||
-        item.key == TerminalKey.shift;
-
-    if (isModifier) {
-      return Consumer(
-        builder: (_, innerRef, _) {
-          final selected = innerRef.watch(
-            virtualKeyboardProvider.select(
-              (s) => switch (item.key) {
-                TerminalKey.control => s.ctrl,
-                TerminalKey.alt => s.alt,
-                TerminalKey.shift => s.shift,
-                _ => false,
-              },
-            ),
-          );
-          return _buildVirtKeyTile(
-            item,
-            virtKeyWidth,
-            virtKeyNotifier,
-            selected: selected,
-            isDark: isDark,
-          );
-        },
+    if (!item.toggleable) {
+      return _buildVirtKeyTile(
+        item,
+        virtKeyWidth,
+        virtKeyNotifier,
+        latch: ModifierLatch.off,
+        isDark: isDark,
       );
     }
-
-    return _buildVirtKeyTile(
-      item,
-      virtKeyWidth,
-      virtKeyNotifier,
-      selected: false,
-      isDark: isDark,
+    return Consumer(
+      builder: (_, innerRef, _) => _buildVirtKeyTile(
+        item,
+        virtKeyWidth,
+        virtKeyNotifier,
+        latch:
+            innerRef.watch(
+              virtualKeyboardProvider.select((s) => s.of(item.key)),
+            ) ??
+            ModifierLatch.off,
+        isDark: isDark,
+      ),
     );
   }
 
@@ -1588,14 +1593,14 @@ class SSHPageState extends ConsumerState<SSHPage>
     VirtualKey item,
     double virtKeyWidth,
     VirtualKeyboard virtKeyNotifier, {
-    required bool selected,
+    required ModifierLatch latch,
     required bool isDark,
   }) {
     // While the walkthrough is on a step, only the keys it is about stay lit.
     // The row itself is never dimmed — it is the thing being pointed at.
     final group = _introGroup;
     final available = !_virtKeysUnavailable.contains(item);
-    final baseColor = selected
+    final baseColor = latch.isOn
         ? UIs.primaryColor
         : (isDark ? Colors.white : Colors.black);
     final fgColor = group == null && !available
@@ -1610,7 +1615,16 @@ class SSHPageState extends ConsumerState<SSHPage>
                 ? (isDark ? Colors.white : Colors.black).withValues(alpha: 0.38)
                 : (isDark ? Colors.white : Colors.black),
           )
-        : Text(item.text, style: TextStyle(color: fgColor, fontSize: 15));
+        : Text(
+            item.text,
+            style: TextStyle(
+              color: fgColor,
+              fontSize: 15,
+              decoration: latch.decoration,
+              decorationColor: fgColor,
+              decorationThickness: 2,
+            ),
+          );
 
     Widget content = SizedBox(
       width: virtKeyWidth,
@@ -1633,7 +1647,7 @@ class SSHPageState extends ConsumerState<SSHPage>
 
     return VirtualKeySemantics(
       item: item,
-      armed: selected,
+      latch: latch,
       enabled: available,
       child: InkWell(
         onTap: available ? () => _doVirtualKey(item, virtKeyNotifier) : null,
@@ -1743,6 +1757,8 @@ class SSHPageState extends ConsumerState<SSHPage>
   /// keyboard then came up over whatever they were reading.
   void _focusTerminal({bool keyboard = true}) {
     if (!mounted || !_isVisibleSessionPage) return;
+    // In front of the terminal, and what closes it focuses the terminal.
+    if (_introStep != null) return _introFocus.requestFocus();
     widget.args.focusNode?.requestFocus();
     if (keyboard) _termKey.currentState?.requestKeyboard();
   }
@@ -1763,6 +1779,7 @@ class SSHPageState extends ConsumerState<SSHPage>
       if (visible == lastVisible) return;
       lastVisible = visible;
       if (visible) {
+        if (_introStep != null) _focusTerminal();
         _programStatusSeen();
         TermSessionManager.setActive(_sessionId, hasTerminal: true);
         if (_sess.moshLinkStatus.value?.isStale == true) {

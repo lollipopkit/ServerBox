@@ -1,14 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/data/model/terminal/modifier_latch.dart';
 import 'package:server_box/data/model/terminal/virtual_key.dart';
 import 'package:server_box/view/page/ssh/widget/virtual_key_semantics.dart';
 
-Widget _key(VirtualKey item, {bool armed = false}) => MaterialApp(
+Widget _key(VirtualKey item, {ModifierLatch latch = ModifierLatch.off}) => MaterialApp(
   home: Scaffold(
     body: VirtualKeySemantics(
       item: item,
-      armed: armed,
+      latch: latch,
       child: InkWell(
         onTap: () {},
         child: ExcludeSemantics(
@@ -22,7 +23,7 @@ Widget _key(VirtualKey item, {bool armed = false}) => MaterialApp(
 void main() {
   testWidgets('a modifier says whether it is armed', (tester) async {
     final handle = tester.ensureSemantics();
-    await tester.pumpWidget(_key(VirtualKey.ctrl, armed: true));
+    await tester.pumpWidget(_key(VirtualKey.ctrl, latch: ModifierLatch.once));
     expect(
       tester.getSemantics(find.byType(VirtualKeySemantics)),
       matchesSemantics(
@@ -36,6 +37,16 @@ void main() {
         hasFocusAction: true,
         isFocusable: true,
       ),
+    );
+    handle.dispose();
+  });
+
+  testWidgets('a locked modifier says so', (tester) async {
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(_key(VirtualKey.ctrl, latch: ModifierLatch.locked));
+    expect(
+      tester.getSemantics(find.byType(VirtualKeySemantics)),
+      isSemantics(isToggled: true, value: l10n.modifierLocked),
     );
     handle.dispose();
   });

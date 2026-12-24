@@ -900,6 +900,7 @@ void main() {
     bool? prevGlobeGuided;
     bool? prevRemoteDesktopGuided;
     bool? prevVirtualKeyIntroShown;
+    bool? prevModifierLockGuided;
     bool? prevSshTermHelpShown;
     bool? prevPortForwardBetaWarned;
     bool? prevLinuxBetaWarned;
@@ -950,6 +951,10 @@ void main() {
           Stores.setting.virtualKeyIntroShown.fetch();
       if (!prevVirtualKeyIntroShown) {
         _putNoTs(Stores.setting.virtualKeyIntroShown, true);
+      }
+      prevModifierLockGuided = Stores.setting.modifierLockGuided.fetch();
+      if (!prevModifierLockGuided) {
+        _putNoTs(Stores.setting.modifierLockGuided, true);
       }
       prevSshTermHelpShown = Stores.setting.sshTermHelpShown.fetch();
       if (!prevSshTermHelpShown) {
@@ -1703,6 +1708,11 @@ void main() {
           Stores.setting.virtualKeyIntroShown,
           prevVirtualKeyIntroShown,
         );
+      }
+      if (prevModifierLockGuided != null &&
+          Stores.setting.modifierLockGuided.fetch() !=
+              prevModifierLockGuided) {
+        _putNoTs(Stores.setting.modifierLockGuided, prevModifierLockGuided);
       }
       if (prevSshTermHelpShown != null &&
           Stores.setting.sshTermHelpShown.fetch() != prevSshTermHelpShown) {

@@ -77,6 +77,47 @@ void main() {
     expect(cadCount, 1);
   });
 
+  testWidgets('a modifier tapped twice stays on until tapped again', (
+    tester,
+  ) async {
+    final sent = <int>[];
+    await tester.pumpWidget(
+      _wrapKeybar(
+        RemoteDesktopKeybar(
+          scopeKey: 'rdp-lock',
+          protocol: RemoteDesktopProtocol.rdp,
+          enabled: true,
+          onSendKey: (code, down, {extended = false}) {
+            if (down) sent.add(code);
+          },
+          onSendCtrlAltDelete: () {},
+        ),
+      ),
+    );
+    final ctrl = find.byKey(const ValueKey('rd:key:mod:ctrl'));
+    Future<void> tap(Finder key) async {
+      await tester.tap(key);
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    await tap(ctrl);
+    await tap(ctrl);
+    expect(
+      tester.getSemantics(ctrl).value,
+      app_locale.l10n.modifierLocked,
+    );
+    await tap(find.byKey(const ValueKey('rd:key:mod:alt')));
+    await tap(find.byKey(const ValueKey('rd:key:tab')));
+    await tap(find.byKey(const ValueKey('rd:key:esc')));
+    // Alt was for the first key only.
+    expect(sent, [0x1d, 0x38, 0x0f, 0x1d, 0x01]);
+
+    sent.clear();
+    await tap(ctrl);
+    await tap(find.byKey(const ValueKey('rd:key:esc')));
+    expect(sent, [0x01]);
+  });
+
   testWidgets('RemoteDesktopKeybar uses X11 keysyms for VNC and ignores taps when disabled', (
     tester,
   ) async {

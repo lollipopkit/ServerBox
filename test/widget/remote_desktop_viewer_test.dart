@@ -367,6 +367,44 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
+    Future<void> openKeys(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1000, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      Stores.setting.remoteDesktopGuided.put(true);
+      await _pumpViewer(tester, _RecordingSessions(connected: true));
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.keyboard_alt_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    testWidgets('the key bar tells of its modifiers once', (tester) async {
+      await openKeys(tester);
+      final tip = find.text(AppLocalizationsEn().virtKeyIntroModifiersTip);
+      expect(tip, findsOneWidget);
+      expect(Stores.setting.modifierLockGuided.fetch(), isFalse);
+
+      await tester.tap(find.text(libL10n.done));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(tip, findsNothing);
+      expect(Stores.setting.modifierLockGuided.fetch(), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('nor again to whom the terminal told', (tester) async {
+      Stores.setting.modifierLockGuided.put(true);
+      await openKeys(tester);
+      expect(
+        find.text(AppLocalizationsEn().virtKeyIntroModifiersTip),
+        findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('does not show again', (tester) async {
       Stores.setting.remoteDesktopGuided.put(true);
       await _pumpViewer(tester, _RecordingSessions(connected: true));

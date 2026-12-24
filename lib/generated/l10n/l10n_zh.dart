@@ -1102,7 +1102,7 @@ class AppLocalizationsZh extends AppLocalizations {
       '在终端可滚动时，横向拖动可以选中文字。点击键盘按钮可以开启/关闭键盘。文件图标会打开当前路径 SFTP。剪切板按钮会在有选中文字时复制内容，在未选中并且剪切板有内容时粘贴内容到终端。代码图标会粘贴代码片段到终端并执行。';
 
   @override
-  String get sshVirtualKeyAutoOff => '虚拟按键自动切换';
+  String get sshVirtualKeyAutoOff => 'Ctrl、Alt、Shift 只作用于一个键';
 
   @override
   String get supportFmtArgs => '支持以下格式化参数：';
@@ -1192,10 +1192,13 @@ class AppLocalizationsZh extends AppLocalizations {
       '在终端设置里可以调整顺序、开启更多键（文件、sudo、F1–F12 等），或隐藏用不到的键。';
 
   @override
+  String get modifierLocked => '已锁定';
+
+  @override
   String get virtKeyIntroModifiers => '修饰键';
 
   @override
-  String get virtKeyIntroModifiersTip => '点一下开启，再按键盘上的字母。开启状态只作用于下一个键。';
+  String get virtKeyIntroModifiersTip => '点一下开启，再按键盘上的字母。开启状态只作用于下一个键。双击可锁定。';
 
   @override
   String get virtKeyIntroNav => '光标移动';
@@ -8332,7 +8335,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
       '在終端機可捲動時，橫向拖動可以選中文字。點擊鍵盤按鈕可以開啟/關閉鍵盤。檔案圖示會打開目前路徑 SFTP。剪貼簿按鈕會在有選中文字時複製內容，在未選中並且剪貼簿有內容時貼上內容到終端機。程式碼圖示會貼上程式碼片段到終端機並執行。';
 
   @override
-  String get sshVirtualKeyAutoOff => '虛擬按鍵自動切換';
+  String get sshVirtualKeyAutoOff => 'Ctrl、Alt、Shift 只作用於一個鍵';
 
   @override
   String get supportFmtArgs => '支援以下格式化參數：';
@@ -8422,10 +8425,13 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
       '在終端機設定裡可以調整順序、開啟更多鍵（檔案、sudo、F1–F12 等），或隱藏用不到的鍵。';
 
   @override
+  String get modifierLocked => '已鎖定';
+
+  @override
   String get virtKeyIntroModifiers => '修飾鍵';
 
   @override
-  String get virtKeyIntroModifiersTip => '點一下開啟，再按鍵盤上的字母。開啟狀態只作用於下一個鍵。';
+  String get virtKeyIntroModifiersTip => '點一下開啟，再按鍵盤上的字母。開啟狀態只作用於下一個鍵。點兩下可鎖定。';
 
   @override
   String get virtKeyIntroNav => '游標移動';

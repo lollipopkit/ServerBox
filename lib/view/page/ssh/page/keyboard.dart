@@ -2,6 +2,8 @@ part of 'page.dart';
 
 extension _Keyboard on SSHPageState {
   void _handleEscKeyOrBackButton() {
+    // Out of the walkthrough first, which is what is in front.
+    if (_introStep != null) return _endVirtKeyIntro();
     _terminal.keyInput(TerminalKey.escape);
     HapticFeedback.lightImpact();
   }
@@ -43,6 +45,8 @@ extension _Keyboard on SSHPageState {
     if (!mounted || !_keyboardHandlerActive || !_isVisibleSessionPage) {
       return false;
     }
+    // [VirtKeyIntroFocus] has the keys.
+    if (_introStep != null) return false;
     if (event is KeyDownEvent) {
       // The clipboard chords are deliberately *not* here. `TerminalView` binds
       // all of them already — Cmd+C/V, Ctrl+Shift+C/V and Ctrl+V, in

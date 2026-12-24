@@ -1180,7 +1180,8 @@ class AppLocalizationsTr extends AppLocalizations {
       'Terminal kaydırılabilir olduğunda, yatay olarak sürüklemek metni seçebilir. Klavye düğmesine tıklamak klavyeyi açar/kapar. Dosya simgesi mevcut yolu SFTP\'de açar. Pano düğmesi, metin seçiliyken içeriği kopyalar ve metin seçili değilken panoda içerik varsa terminale yapıştırır. Kod simgesi, kod parçacıklarını terminale yapıştırır ve yürütür.';
 
   @override
-  String get sshVirtualKeyAutoOff => 'Sanal tuşların otomatik geçişi';
+  String get sshVirtualKeyAutoOff =>
+      'Ctrl, Alt ve Shift tek bir tuş için geçerli';
 
   @override
   String get supportFmtArgs =>
@@ -1280,11 +1281,14 @@ class AppLocalizationsTr extends AppLocalizations {
       'Terminal ayarlarından sıralarını değiştirebilir, daha fazlasını açabilir (dosyalar, sudo, F1–F12…) ya da hiç kullanmadıklarınızı gizleyebilirsiniz.';
 
   @override
+  String get modifierLocked => 'Kilitli';
+
+  @override
   String get virtKeyIntroModifiers => 'Değiştirici tuşlar';
 
   @override
   String get virtKeyIntroModifiersTip =>
-      'Birine dokunup etkinleştirin, sonra klavyeden bir harfe dokunun. Yalnızca o tek tuş için geçerlidir.';
+      'Birine dokunup etkinleştirin, sonra klavyeden bir harfe dokunun. Yalnızca o tek tuş için geçerlidir. Kilitlemek için çift dokunun.';
 
   @override
   String get virtKeyIntroNav => 'İmleç hareketi';

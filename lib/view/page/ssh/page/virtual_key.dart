@@ -24,7 +24,7 @@ extension _VirtualKey on SSHPageState {
   void _startVirtKeyIntroWhenVisible() {
     final visible = widget.args.visibleListenable;
     if (visible == null || visible.value) return _startVirtKeyIntro();
-    if (Stores.setting.virtualKeyIntroShown.fetch()) return;
+    if (!VirtKeyIntroStep.isDue(_virtKeysList.expand((e) => e))) return;
 
     void onVisible() {
       if (!mounted || !visible.value) return;
@@ -42,16 +42,23 @@ extension _VirtualKey on SSHPageState {
   /// covers the terminal itself when this does not run.
   void _startVirtKeyIntro() {
     if (_virtKeysHeight == 0) return;
-    if (Stores.setting.virtualKeyIntroShown.fetch()) return;
-    // Written now rather than at the end: a walkthrough that reappears because
-    // the app was killed halfway through is worse than one seen once.
-    Stores.setting.virtualKeyIntroShown.put(true);
-    setIntroStep(0, steps: VirtKeyIntroStep.of(context));
+    final steps = VirtKeyIntroStep.take(
+      context,
+      _virtKeysList.expand((e) => e),
+    );
+    if (steps.isEmpty) return;
+    // To the scope, or excluding the terminal hands the focus to whatever had
+    // it before: another tab's terminal, and its keyboard with it.
+    widget.args.focusNode?.unfocus();
+    setIntroStep(0, steps: steps);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _focusTerminal());
   }
 
   void _endVirtKeyIntro() {
     if (_introStep == null) return;
     setIntroStep(null);
+    // Once the terminal has been built to take the focus again.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _focusTerminal());
   }
 
   /// The keys the step on screen is about, or null while none is.
@@ -95,20 +102,7 @@ extension _VirtualKey on SSHPageState {
   }
 
   void _doVirtualKeyInput(TerminalKey key, VirtualKeyboard virtKeyNotifier) {
-    switch (key) {
-      case TerminalKey.control:
-        virtKeyNotifier.setCtrl(!virtKeyNotifier.ctrl);
-        break;
-      case TerminalKey.alt:
-        virtKeyNotifier.setAlt(!virtKeyNotifier.alt);
-        break;
-      case TerminalKey.shift:
-        virtKeyNotifier.setShift(!virtKeyNotifier.shift);
-        break;
-      default:
-        _terminal.keyInput(key);
-        break;
-    }
+    if (!virtKeyNotifier.tap(key)) _terminal.keyInput(key);
   }
 
   Future<void> _doVirtualKeyFunc(VirtualKeyFunc type) async {

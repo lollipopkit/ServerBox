@@ -1,5 +1,8 @@
+import 'package:clock/clock.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/data/model/terminal/modifier_latch.dart';
+import 'package:server_box/data/model/terminal/virtual_key.dart';
 import 'package:server_box/data/provider/virtual_keyboard.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:xterm_plus/core.dart';
@@ -35,57 +38,114 @@ void main() {
   });
 
   group('VirtualKeyboard', () {
-    test('starts with all modifiers off and updates via setters', () {
-      final notifier = container.read(virtualKeyboardProvider.notifier);
-      expect(notifier.ctrl, isFalse);
-      expect(notifier.alt, isFalse);
-      expect(notifier.shift, isFalse);
+    var now = DateTime(2026);
+    late VirtualKeyboard keyboard;
 
-      var notifications = 0;
-      container.listen(virtualKeyboardProvider, (_, _) => notifications++);
+    setUp(() => keyboard = container.read(virtualKeyboardProvider.notifier));
 
-      notifier.setCtrl(true);
-      notifier.setCtrl(true); // no-op when unchanged
-      notifier.setAlt(true);
-      notifier.setShift(true);
+    /// Taps [key], [later] after the tap before.
+    void tap(TerminalKey key, {Duration later = const Duration(seconds: 1)}) {
+      now = now.add(later);
+      withClock(Clock.fixed(now), () => expect(keyboard.tap(key), isTrue));
+    }
 
-      expect(notifier.ctrl, isTrue);
-      expect(notifier.alt, isTrue);
-      expect(notifier.shift, isTrue);
-      expect(notifications, 3);
-    });
+    VirtKeyState state() => container.read(virtualKeyboardProvider);
+    const quick = Duration(milliseconds: 150);
 
-    test('reset clears only modifiers present on the event', () {
-      final notifier = container.read(virtualKeyboardProvider.notifier);
-      notifier.setCtrl(true);
-      notifier.setAlt(true);
-      notifier.setShift(true);
-
-      notifier.reset(_keyEvent(TerminalKey.keyC, ctrl: true));
-      expect(notifier.ctrl, isFalse);
-      expect(notifier.alt, isTrue);
-      expect(notifier.shift, isTrue);
-    });
-
-    test('call merges virtual modifiers into event and auto-resets when sshVirtualKeyAutoOff is true', () {
-      Stores.setting.sshVirtualKeyAutoOff.putSync(true);
-      final notifier = container.read(virtualKeyboardProvider.notifier);
-      notifier.setCtrl(true);
-
+    test('a tap is for one key, and any other modifier waits its turn', () {
+      tap(TerminalKey.control);
+      expect(state(), const VirtKeyState(ctrl: ModifierLatch.once));
       // Ctrl+C -> ASCII ETX (\x03)
-      final seq = notifier.call(_keyEvent(TerminalKey.keyC));
-      expect(seq, '\x03');
-      expect(notifier.ctrl, isFalse);
+      expect(keyboard.call(_keyEvent(TerminalKey.keyC)), '\x03');
+      expect(state(), const VirtKeyState());
     });
 
-    test('call preserves virtual modifiers when sshVirtualKeyAutoOff is false', () {
-      Stores.setting.sshVirtualKeyAutoOff.putSync(false);
-      final notifier = container.read(virtualKeyboardProvider.notifier);
-      notifier.setCtrl(true);
+    test('a slow second tap turns it off', () {
+      tap(TerminalKey.control);
+      tap(TerminalKey.control);
+      expect(state(), const VirtKeyState());
+    });
 
-      final seq = notifier.call(_keyEvent(TerminalKey.keyC));
-      expect(seq, '\x03');
-      expect(notifier.ctrl, isTrue);
+    test('a quick second tap locks it until the next', () {
+      tap(TerminalKey.control);
+      tap(TerminalKey.control, later: quick);
+      expect(state().ctrl, ModifierLatch.locked);
+      for (var i = 0; i < 3; i++) {
+        expect(keyboard.call(_keyEvent(TerminalKey.keyC)), '\x03');
+      }
+      expect(state().ctrl, ModifierLatch.locked);
+      tap(TerminalKey.control);
+      expect(state(), const VirtKeyState());
+    });
+
+    test('a third quick tap unlocks, and a fourth starts over', () {
+      for (final latch in [
+        ModifierLatch.once,
+        ModifierLatch.locked,
+        ModifierLatch.off,
+        ModifierLatch.once,
+      ]) {
+        tap(TerminalKey.alt, later: quick);
+        expect(state().alt, latch);
+      }
+    });
+
+    test('two modifiers tapped quickly are one tap each', () {
+      tap(TerminalKey.control);
+      tap(TerminalKey.shift, later: quick);
+      tap(TerminalKey.control, later: quick);
+      expect(state(), const VirtKeyState(shift: ModifierLatch.once));
+    });
+
+    test('a locked one outlives one that is not', () {
+      tap(TerminalKey.control);
+      tap(TerminalKey.control, later: quick);
+      tap(TerminalKey.alt);
+      keyboard.call(_keyEvent(TerminalKey.keyC));
+      expect(state(), const VirtKeyState(ctrl: ModifierLatch.locked));
+    });
+
+    test('without auto off, a tap stays on and the next turns it off', () {
+      Stores.setting.sshVirtualKeyAutoOff.putSync(false);
+      tap(TerminalKey.control);
+      expect(keyboard.call(_keyEvent(TerminalKey.keyC)), '\x03');
+      expect(state().ctrl, ModifierLatch.locked);
+      tap(TerminalKey.control, later: quick);
+      expect(state(), const VirtKeyState());
+    });
+
+    test('hiding a locked key releases it, and no other', () {
+      for (final key in [TerminalKey.control, TerminalKey.alt]) {
+        tap(key);
+        tap(key, later: quick);
+      }
+      Stores.setting.sshVirtKeysDisabled.put([VirtualKey.ctrl.name]);
+      expect(state(), const VirtKeyState(alt: ModifierLatch.locked));
+    });
+
+    test('a scroll is sent plain arrows, a pressed one is not', () async {
+      final sent = <String>[];
+      final terminal = Terminal(onOutput: sent.add)..useAltBuffer();
+      keyboard.attach(terminal);
+      tap(TerminalKey.control);
+      tap(TerminalKey.control, later: quick);
+
+      // What xterm_plus does with a line of scroll the program did not ask for.
+      if (!terminal.mouseInput(
+        TerminalMouseButton.wheelUp,
+        TerminalMouseButtonState.down,
+        const CellOffset(0, 0),
+      )) {
+        terminal.keyInput(TerminalKey.arrowUp);
+      }
+      await Future<void>.delayed(Duration.zero);
+      terminal.keyInput(TerminalKey.arrowUp);
+      expect(sent, ['\x1b[A', '\x1b[1;5A']);
+    });
+
+    test('a key that is no modifier is left to the caller', () {
+      expect(keyboard.tap(TerminalKey.escape), isFalse);
+      expect(state(), const VirtKeyState());
     });
   });
 }

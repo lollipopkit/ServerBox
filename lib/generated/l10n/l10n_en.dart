@@ -1174,7 +1174,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'When the terminal is scrollable, dragging horizontally can select text. Clicking the keyboard button turns the keyboard on/off. The file icon opens the current path SFTP. The clipboard button copies the content when text is selected, and pastes content from the clipboard into the terminal when no text is selected and there is content on the clipboard. The code icon pastes code snippets into the terminal and executes them.';
 
   @override
-  String get sshVirtualKeyAutoOff => 'Auto switching of virtual keys';
+  String get sshVirtualKeyAutoOff => 'Ctrl, Alt and Shift apply to one key';
 
   @override
   String get supportFmtArgs =>
@@ -1273,11 +1273,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Reorder these keys, turn on more (the file browser, sudo, F1–F12…), or hide the ones you never reach for, in the terminal settings.';
 
   @override
+  String get modifierLocked => 'Locked';
+
+  @override
   String get virtKeyIntroModifiers => 'Modifiers';
 
   @override
   String get virtKeyIntroModifiersTip =>
-      'Tap one to arm it, then tap a letter on the keyboard. It stays on for that one key.';
+      'Tap one to arm it, then tap a letter on the keyboard. It stays on for that one key. Double tap to lock it.';
 
   @override
   String get virtKeyIntroNav => 'Navigation';

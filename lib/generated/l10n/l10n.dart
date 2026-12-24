@@ -2145,7 +2145,7 @@ abstract class AppLocalizations {
   /// User-facing label or message for SSH virtual key auto off.
   ///
   /// In en, this message translates to:
-  /// **'Auto switching of virtual keys'**
+  /// **'Ctrl, Alt and Shift apply to one key'**
   String get sshVirtualKeyAutoOff;
 
   /// User-facing label or message for support fmt args.
@@ -2316,6 +2316,12 @@ abstract class AppLocalizations {
   /// **'Reorder these keys, turn on more (the file browser, sudo, F1–F12…), or hide the ones you never reach for, in the terminal settings.'**
   String get virtKeyIntroCustomizeTip;
 
+  /// Screen reader value of a Ctrl, Alt or Shift key that stays on until tapped again.
+  ///
+  /// In en, this message translates to:
+  /// **'Locked'**
+  String get modifierLocked;
+
   /// User-facing label or message for virt key intro modifiers.
   ///
   /// In en, this message translates to:
@@ -2325,7 +2331,7 @@ abstract class AppLocalizations {
   /// Help text for the virt key intro modifiers setting or action.
   ///
   /// In en, this message translates to:
-  /// **'Tap one to arm it, then tap a letter on the keyboard. It stays on for that one key.'**
+  /// **'Tap one to arm it, then tap a letter on the keyboard. It stays on for that one key. Double tap to lock it.'**
   String get virtKeyIntroModifiersTip;
 
   /// User-facing label or message for virt key intro nav.

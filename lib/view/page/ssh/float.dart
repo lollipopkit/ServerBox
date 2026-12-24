@@ -8,6 +8,7 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/monitor/terminal.dart';
 import 'package:server_box/data/model/app/keybinding.dart';
 import 'package:server_box/data/model/app/tab.dart';
+import 'package:server_box/data/model/terminal/modifier_latch.dart';
 import 'package:server_box/data/model/terminal/virtual_key.dart';
 import 'package:server_box/data/provider/app/keybindings.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
@@ -253,7 +254,7 @@ extension _Widgets on _FloatTerminalState {
         // The modifiers are the terminal's, not the strip's, and while this
         // window is up the tab is drawing a placeholder — so nothing else is
         // setting this.
-        _terminal.inputHandler = notifier;
+        notifier.attach(_terminal);
 
         final keys = _keys;
         if (keys.isEmpty) return const SizedBox.shrink();
@@ -277,17 +278,12 @@ extension _Widgets on _FloatTerminalState {
     VirtualKeyboard notifier,
     bool isDark,
   ) {
-    final armed = switch (item.key) {
-      TerminalKey.control => state.ctrl,
-      TerminalKey.alt => state.alt,
-      TerminalKey.shift => state.shift,
-      _ => false,
-    };
+    final latch = state.of(item.key) ?? ModifierLatch.off;
     final color = isDark ? Colors.white : Colors.black;
 
     return VirtualKeySemantics(
       item: item,
-      armed: armed,
+      latch: latch,
       child: InkWell(
         onTap: () => _press(item, notifier),
         child: SizedBox(
@@ -301,7 +297,9 @@ extension _Widgets on _FloatTerminalState {
                       item.text,
                       style: TextStyle(
                         fontSize: 15,
-                        color: armed ? UIs.primaryColor : color,
+                        color: latch.isOn ? UIs.primaryColor : color,
+                        decoration: latch.decoration,
+                        decorationThickness: 2,
                       ),
                     ),
             ),
@@ -334,16 +332,7 @@ extension _Actions on _FloatTerminalState {
 
     if (item.key case final key?) {
       HapticFeedback.mediumImpact();
-      switch (key) {
-        case TerminalKey.control:
-          notifier.setCtrl(!notifier.ctrl);
-        case TerminalKey.alt:
-          notifier.setAlt(!notifier.alt);
-        case TerminalKey.shift:
-          notifier.setShift(!notifier.shift);
-        default:
-          _terminal.keyInput(key);
-      }
+      if (!notifier.tap(key)) _terminal.keyInput(key);
     }
     if (item.inputRaw case final raw?) {
       HapticFeedback.mediumImpact();

@@ -1189,7 +1189,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get sshVirtualKeyAutoOff =>
-      'Automatische Umschaltung der virtuellen Tasten';
+      'Strg, Alt und Umschalt gelten für eine Taste';
 
   @override
   String get supportFmtArgs =>
@@ -1291,11 +1291,14 @@ class AppLocalizationsDe extends AppLocalizations {
       'In den Terminal-Einstellungen lässt sich die Reihenfolge ändern, mehr einschalten (Dateien, sudo, F1–F12 …) oder ausblenden, was du nie brauchst.';
 
   @override
+  String get modifierLocked => 'Gesperrt';
+
+  @override
   String get virtKeyIntroModifiers => 'Modifikatoren';
 
   @override
   String get virtKeyIntroModifiersTip =>
-      'Tippe eine an, um sie scharfzuschalten, und dann einen Buchstaben auf der Tastatur. Sie gilt für genau diese eine Taste.';
+      'Tippe eine an, um sie scharfzuschalten, und dann einen Buchstaben auf der Tastatur. Sie gilt für genau diese eine Taste. Doppeltippen hält sie fest.';
 
   @override
   String get virtKeyIntroNav => 'Navigation';

@@ -15,7 +15,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$VirtKeyState {
 
- bool get ctrl; bool get alt; bool get shift;
+ ModifierLatch get ctrl; ModifierLatch get alt; ModifierLatch get shift;
 /// Create a copy of VirtKeyState
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -51,7 +51,7 @@ abstract mixin class $VirtKeyStateCopyWith<$Res>  {
   factory $VirtKeyStateCopyWith(VirtKeyState value, $Res Function(VirtKeyState) _then) = _$VirtKeyStateCopyWithImpl;
 @useResult
 $Res call({
- bool ctrl, bool alt, bool shift
+ ModifierLatch ctrl, ModifierLatch alt, ModifierLatch shift
 });
 
 
@@ -71,9 +71,9 @@ class _$VirtKeyStateCopyWithImpl<$Res>
 @pragma('vm:prefer-inline') @override $Res call({Object? ctrl = null,Object? alt = null,Object? shift = null,}) {
   return _then(VirtKeyState(
 ctrl: null == ctrl ? _self.ctrl : ctrl // ignore: cast_nullable_to_non_nullable
-as bool,alt: null == alt ? _self.alt : alt // ignore: cast_nullable_to_non_nullable
-as bool,shift: null == shift ? _self.shift : shift // ignore: cast_nullable_to_non_nullable
-as bool,
+as ModifierLatch,alt: null == alt ? _self.alt : alt // ignore: cast_nullable_to_non_nullable
+as ModifierLatch,shift: null == shift ? _self.shift : shift // ignore: cast_nullable_to_non_nullable
+as ModifierLatch,
   ));
 }
 
@@ -158,7 +158,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool ctrl,  bool alt,  bool shift)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( ModifierLatch ctrl,  ModifierLatch alt,  ModifierLatch shift)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _VirtKeyState() when $default != null:
 return $default(_that.ctrl,_that.alt,_that.shift);case _:
@@ -179,7 +179,7 @@ return $default(_that.ctrl,_that.alt,_that.shift);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool ctrl,  bool alt,  bool shift)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( ModifierLatch ctrl,  ModifierLatch alt,  ModifierLatch shift)  $default,) {final _that = this;
 switch (_that) {
 case _VirtKeyState():
 return $default(_that.ctrl,_that.alt,_that.shift);case _:
@@ -199,7 +199,7 @@ return $default(_that.ctrl,_that.alt,_that.shift);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool ctrl,  bool alt,  bool shift)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( ModifierLatch ctrl,  ModifierLatch alt,  ModifierLatch shift)?  $default,) {final _that = this;
 switch (_that) {
 case _VirtKeyState() when $default != null:
 return $default(_that.ctrl,_that.alt,_that.shift);case _:
@@ -213,13 +213,13 @@ return $default(_that.ctrl,_that.alt,_that.shift);case _:
 /// @nodoc
 
 
-class _VirtKeyState implements VirtKeyState {
-  const _VirtKeyState({this.ctrl = false, this.alt = false, this.shift = false});
+class _VirtKeyState extends VirtKeyState {
+  const _VirtKeyState({this.ctrl = ModifierLatch.off, this.alt = ModifierLatch.off, this.shift = ModifierLatch.off}): super._();
   
 
-@override@JsonKey() final  bool ctrl;
-@override@JsonKey() final  bool alt;
-@override@JsonKey() final  bool shift;
+@override@JsonKey() final  ModifierLatch ctrl;
+@override@JsonKey() final  ModifierLatch alt;
+@override@JsonKey() final  ModifierLatch shift;
 
 /// Create a copy of VirtKeyState
 /// with the given fields replaced by the non-null parameter values.
@@ -253,7 +253,7 @@ abstract mixin class _$VirtKeyStateCopyWith<$Res> implements $VirtKeyStateCopyWi
   factory _$VirtKeyStateCopyWith(_VirtKeyState value, $Res Function(_VirtKeyState) _then) = __$VirtKeyStateCopyWithImpl;
 @override @useResult
 $Res call({
- bool ctrl, bool alt, bool shift
+ ModifierLatch ctrl, ModifierLatch alt, ModifierLatch shift
 });
 
 
@@ -273,9 +273,9 @@ class __$VirtKeyStateCopyWithImpl<$Res>
 @override @pragma('vm:prefer-inline') $Res call({Object? ctrl = null,Object? alt = null,Object? shift = null,}) {
   return _then(_VirtKeyState(
 ctrl: null == ctrl ? _self.ctrl : ctrl // ignore: cast_nullable_to_non_nullable
-as bool,alt: null == alt ? _self.alt : alt // ignore: cast_nullable_to_non_nullable
-as bool,shift: null == shift ? _self.shift : shift // ignore: cast_nullable_to_non_nullable
-as bool,
+as ModifierLatch,alt: null == alt ? _self.alt : alt // ignore: cast_nullable_to_non_nullable
+as ModifierLatch,shift: null == shift ? _self.shift : shift // ignore: cast_nullable_to_non_nullable
+as ModifierLatch,
   ));
 }
 
