@@ -209,7 +209,7 @@ impl Session {
     /// Signals the session driver to terminate immediately without blocking on
     /// a potentially full `input` channel.
     pub fn request_close(&self) {
-        let _ = self.close_signal.send(true);
+        self.close_signal.send_replace(true);
     }
 
     /// Completes once [`Session::request_close`] (or [`Session::close`]) has
@@ -978,5 +978,28 @@ mod tests {
             output.recv().await,
             Some(SessionOutput::Revoked("password_changed"))
         ));
+    }
+
+    #[tokio::test]
+    async fn request_close_is_observed_before_wait_closed_and_after_cancellation() {
+        // Case 1: request_close before any wait_closed subscriber exists.
+        let s1 = session();
+        s1.request_close();
+        tokio::time::timeout(Duration::from_secs(1), s1.wait_closed())
+            .await
+            .expect("wait_closed must complete when request_close ran with no waiter");
+
+        // Case 2: a prior wait_closed future is cancelled (dropping its receiver),
+        // then request_close runs with 0 receivers, then wait_closed is called again.
+        let s2 = session();
+        {
+            let waiter = s2.wait_closed();
+            tokio::pin!(waiter);
+            let _ = tokio::time::timeout(Duration::from_millis(1), &mut waiter).await;
+        }
+        s2.request_close();
+        tokio::time::timeout(Duration::from_secs(1), s2.wait_closed())
+            .await
+            .expect("wait_closed must complete after a prior waiter was cancelled");
     }
 }
