@@ -1,4 +1,5 @@
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/terminal/virtual_key.dart';
@@ -98,4 +99,54 @@ final class VirtKeyIntroStep {
     if (_tapIsForOneKey) setting.modifierLockGuided.put(true);
     return first ? of(context) : [_modifiers(context.l10n)];
   }
+}
+
+/// Keeps a hardware keyboard with the walkthrough while it is up: Tab goes
+/// round its buttons and not the keys it describes, Escape closes it.
+class VirtKeyIntroFocus extends StatefulWidget {
+  const VirtKeyIntroFocus({
+    super.key,
+    required this.onClose,
+    required this.child,
+  });
+
+  final VoidCallback onClose;
+  final Widget child;
+
+  @override
+  State<VirtKeyIntroFocus> createState() => _VirtKeyIntroFocusState();
+}
+
+class _VirtKeyIntroFocusState extends State<VirtKeyIntroFocus> {
+  final _scope = FocusScopeNode(debugLabel: 'virtKeyIntro');
+  var _escaping = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _scope.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _scope.dispose();
+    super.dispose();
+  }
+
+  /// On the way up: closing focuses the terminal, where the rest of a held
+  /// press would be typed.
+  KeyEventResult _onKey(FocusNode _, KeyEvent event) {
+    if (event.logicalKey != LogicalKeyboardKey.escape) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) _escaping = true;
+    if (event is KeyUpEvent && _escaping) widget.onClose();
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      FocusScope(node: _scope, onKeyEvent: _onKey, child: widget.child);
 }

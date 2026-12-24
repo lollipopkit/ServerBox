@@ -1190,9 +1190,8 @@ class SSHPageState extends ConsumerState<SSHPage>
       fit: StackFit.passthrough,
       children: [
         // Not to be focused under the walkthrough, whoever asks meanwhile: the
-        // keyboard would come up over the keys being described, and a hardware
-        // one type into a shell nobody is looking at. [_endVirtKeyIntro]
-        // focuses it.
+        // keyboard would come up over the keys being described.
+        // [_endVirtKeyIntro] focuses it.
         ExcludeFocus(
           excluding: _introStep != null,
           child: terminalWithProgress,
@@ -1202,11 +1201,14 @@ class SSHPageState extends ConsumerState<SSHPage>
         // so stay lit while everything it says is below the tmux window bar.
         if (step != null && steps != null && step < steps.length)
           Positioned.fill(
-            child: GuideView(
-              steps: [for (final step in steps) step.guide],
-              step: step,
-              onStep: setIntroStep,
-              onDone: _endVirtKeyIntro,
+            child: VirtKeyIntroFocus(
+              onClose: _endVirtKeyIntro,
+              child: GuideView(
+                steps: [for (final step in steps) step.guide],
+                step: step,
+                onStep: setIntroStep,
+                onDone: _endVirtKeyIntro,
+              ),
             ),
           ),
       ],

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
@@ -66,5 +67,77 @@ void main() {
     Stores.setting.virtualKeyIntroShown.put(true);
     expect(await take(tester, [VirtualKey.esc, VirtualKey.up]), isEmpty);
     expect(await take(tester, [VirtualKey.ctrl]), [lock]);
+  });
+
+  testWidgets('a hardware keyboard stays with the walkthrough', (tester) async {
+    final terminal = FocusNode();
+    final typed = <KeyEvent>[];
+    addTearDown(terminal.dispose);
+    var up = false;
+    late StateSetter setState;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (_, set) {
+            setState = set;
+            return Material(
+              child: Column(
+                children: [
+                  ExcludeFocus(
+                    excluding: up,
+                    child: Focus(
+                      focusNode: terminal,
+                      autofocus: true,
+                      onKeyEvent: (_, event) {
+                        typed.add(event);
+                        return KeyEventResult.handled;
+                      },
+                      child: const SizedBox(height: 10),
+                    ),
+                  ),
+                  if (up)
+                    VirtKeyIntroFocus(
+                      onClose: () => set(() => up = false),
+                      child: TextButton(
+                        onPressed: () {},
+                        child: const Text('next'),
+                      ),
+                    ),
+                  TextButton(onPressed: () {}, child: const Text('Ctrl')),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(terminal.hasFocus, isTrue);
+
+    terminal.unfocus();
+    setState(() => up = true);
+    await tester.pump();
+    await tester.pump();
+    terminal.requestFocus();
+    await tester.pump();
+    expect(terminal.hasFocus, isFalse);
+
+    FocusNode of(String text) => Focus.of(tester.element(find.text(text)));
+    for (var i = 0; i < 3; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(of('next').hasFocus, isTrue);
+      expect(of('Ctrl').hasFocus, isFalse);
+    }
+
+    // Held a while: it closes on the way up, with nothing left to type.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(up, isTrue);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(up, isFalse);
+    expect(typed, isEmpty);
   });
 }

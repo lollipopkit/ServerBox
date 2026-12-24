@@ -45,14 +45,8 @@ extension _Keyboard on SSHPageState {
     if (!mounted || !_keyboardHandlerActive || !_isVisibleSessionPage) {
       return false;
     }
-    if (_introStep != null) {
-      if (event is! KeyDownEvent ||
-          event.logicalKey != LogicalKeyboardKey.escape) {
-        return false;
-      }
-      _handleEscKeyOrBackButton();
-      return true;
-    }
+    // [VirtKeyIntroFocus] has the keys.
+    if (_introStep != null) return false;
     if (event is KeyDownEvent) {
       // The clipboard chords are deliberately *not* here. `TerminalView` binds
       // all of them already — Cmd+C/V, Ctrl+Shift+C/V and Ctrl+V, in

@@ -46,7 +46,11 @@ extension _VirtualKey on SSHPageState {
       context,
       _virtKeysList.expand((e) => e),
     );
-    if (steps.isNotEmpty) setIntroStep(0, steps: steps);
+    if (steps.isEmpty) return;
+    // To the scope, or excluding the terminal hands the focus to whatever had
+    // it before: another tab's terminal, and its keyboard with it.
+    widget.args.focusNode?.unfocus();
+    setIntroStep(0, steps: steps);
   }
 
   void _endVirtKeyIntro() {
