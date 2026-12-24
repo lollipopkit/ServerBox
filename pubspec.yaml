@@ -42,7 +42,6 @@ dependencies:
   json_annotation: ^4.12.0
   logging: ^1.3.0
   meta: ^1.18.0
-  responsive_framework: ^1.5.1
   riverpod: ^3.2.1
   riverpod_annotation: ^4.0.2
   # Direct, though `SqliteStore` lives in fl_lib: `hooks.user_defines` below is
