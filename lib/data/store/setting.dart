@@ -170,6 +170,9 @@ class SettingStore extends SqliteStore with ThemeSettings {
   /// otherwise send ^C) in terminals.
   late final termCtrlAC = propertyDefault('termCtrlAC', false);
 
+  /// Lines a terminal keeps above the screen. Read as one is opened.
+  late final termScrollback = propertyDefault('termScrollback', 10000);
+
   late final editorFontSize = propertyDefault('editorFontSize', 12.5);
 
   late final editorFontFamily = propertyDefault('editorFontFamily', '');
@@ -686,6 +689,8 @@ class SettingStore extends SqliteStore with ThemeSettings {
     'approvedProxyCommands',
     // Keyboard convention per OS/device (e.g. Windows vs macOS Cmd+A/C).
     'termCtrlAC',
+    // As much as this device has the memory for.
+    'termScrollback',
     // Sized for this device's screen: a phone's and a desktop's differ.
     'textFactor',
     'termFontSize',

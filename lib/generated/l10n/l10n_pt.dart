@@ -7552,6 +7552,13 @@ class AppLocalizationsPt extends AppLocalizations {
       'Novos dados usam ML-KEM-768 + X25519. Outros dispositivos devem atualizar antes de sincronizar; dados antigos continuam legíveis por até 3 rotações de chave. A descriptografia offline requer age ≥ 1.3.0.';
 
   @override
+  String get termScrollback => 'Linhas de histórico';
+
+  @override
+  String get termScrollbackTip =>
+      'Vale para os terminais abertos a partir de agora. Mais linhas usam mais memória.';
+
+  @override
   String get termCtrlACTip =>
       'Ctrl+C copia quando há texto selecionado (caso contrário envia ^C); Ctrl+A seleciona tudo.';
 

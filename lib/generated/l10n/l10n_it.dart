@@ -7566,6 +7566,13 @@ class AppLocalizationsIt extends AppLocalizations {
       'I nuovi dati usano ML-KEM-768 + X25519. Gli altri dispositivi devono aggiornarsi prima di sincronizzare; i dati precedenti restano leggibili fino a 3 rotazioni della chiave. La decifrazione offline richiede age ≥ 1.3.0.';
 
   @override
+  String get termScrollback => 'Righe di cronologia';
+
+  @override
+  String get termScrollbackTip =>
+      'Vale per i terminali aperti da ora in poi. Più righe usano più memoria.';
+
+  @override
   String get termCtrlACTip =>
       'Ctrl+C copia se c\'è testo selezionato (altrimenti invia ^C); Ctrl+A seleziona tutto.';
 

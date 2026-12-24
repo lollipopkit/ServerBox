@@ -373,7 +373,7 @@ class MonitorShellBackend implements ShellBackend {
 }
 
 /// One PTY on the agent, kept alive across reconnects.
-class MonitorShellSession implements ShellSession {
+class MonitorShellSession implements PausableShell {
   MonitorShellSession._route(
     Spi spi, {
     String? Function()? preferNodeId,
@@ -431,7 +431,20 @@ class MonitorShellSession implements ShellSession {
   // Single-subscription so bytes arriving right after `ready` (such as tmux's
   // initial `-CC` DCS handshake and `%begin`/`%end` block) are buffered until
   // the consumer subscribes rather than dropped by an unlistened broadcast.
-  final _output = StreamController<Uint8List>();
+  // Paused, it stops reading the socket, and the agent stops being able to
+  // write to it.
+  late final _output = StreamController<Uint8List>(
+    onPause: () {
+      _outputPaused = true;
+      _socketSub?.pause();
+    },
+    onResume: () {
+      _outputPaused = false;
+      _armWatchdog();
+      _socketSub?.resume();
+    },
+  );
+  bool _outputPaused = false;
   final _done = Completer<void>();
 
   WebSocket? _socket;
@@ -543,6 +556,7 @@ class MonitorShellSession implements ShellSession {
       onDone: _onDisconnect,
       cancelOnError: true,
     );
+    if (_outputPaused) _socketSub?.pause();
     _armWatchdog();
 
     final handle = _handle;

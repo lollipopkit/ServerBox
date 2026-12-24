@@ -7440,6 +7440,13 @@ class AppLocalizationsTr extends AppLocalizations {
       'Yeni veriler ML-KEM-768 + X25519 kullanır. Diğer cihazların eşitlemeden önce güncellenmesi gerekir; eski veriler en fazla 3 anahtar yenilemesine kadar okunabilir kalır. Çevrimdışı şifre çözme için age ≥ 1.3.0 gerekir.';
 
   @override
+  String get termScrollback => 'Geri kaydırma satırları';
+
+  @override
+  String get termScrollbackTip =>
+      'Bundan sonra açılan terminallerde geçerlidir. Daha çok satır daha çok bellek kullanır.';
+
+  @override
   String get termCtrlACTip =>
       'Metin seçiliyse Ctrl+C kopyalar (değilse ^C gönderir); Ctrl+A tümünü seçer.';
 

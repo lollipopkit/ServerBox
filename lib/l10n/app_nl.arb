@@ -2094,6 +2094,8 @@
   "syncKeyUpgradePq": "Synchronisatiesleutel upgraden naar PQ",
   "syncKeyUpgradeHint": "Vervang om naar ML-KEM-768 + X25519 te gaan",
   "syncKeyPqCompatTip": "Nieuwe gegevens gebruiken ML-KEM-768 + X25519. Andere apparaten moeten eerst updaten; oudere gegevens blijven tot 3 sleutelrotaties leesbaar. Offline ontsleutelen vereist age ≥ 1.3.0.",
+  "termScrollback": "Regels terugscrollen",
+  "termScrollbackTip": "Geldt voor terminals die vanaf nu worden geopend. Meer regels gebruiken meer geheugen.",
   "termCtrlACTip": "Ctrl+C kopieert bij selectie (stuurt anders ^C); Ctrl+A selecteert alles.",
   "autoCheckUpdate": "Automatisch controleren op updates",
   "checkNow": "Controleren",

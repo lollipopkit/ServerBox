@@ -7441,6 +7441,13 @@ class AppLocalizationsAz extends AppLocalizations {
       'Yeni məlumatlar ML-KEM-768 + X25519 istifadə edir. Digər cihazlar əvvəlcə tətbiqi yeniləməlidir; köhnə məlumatlar ən çoxu 3 açar yenilənməsinə qədər oxunaqlı qalır. Oflayn deşifrə üçün age ≥ 1.3.0 lazımdır.';
 
   @override
+  String get termScrollback => 'Geri sürüşdürmə sətirləri';
+
+  @override
+  String get termScrollbackTip =>
+      'Bundan sonra açılan terminallara tətbiq olunur. Daha çox sətir daha çox yaddaş istifadə edir.';
+
+  @override
   String get termCtrlACTip =>
       'Mətn seçildikdə Ctrl+C kopyalayır (əks halda ^C göndərir); Ctrl+A hamısını seçir.';
 

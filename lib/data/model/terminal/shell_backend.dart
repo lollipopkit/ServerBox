@@ -60,8 +60,13 @@ class SshShellBackend implements ShellBackend {
   void close() => client.close();
 }
 
-/// [ShellSession] over an SSH channel.
-class SshShellSession implements ShellSession {
+/// A [ShellSession] whose program waits while its output streams are paused:
+/// the pause reaches the far end, where another shell's bytes would only pile
+/// up in memory on this one.
+abstract interface class PausableShell implements ShellSession {}
+
+/// [ShellSession] over an SSH channel, whose window closes while paused.
+class SshShellSession implements PausableShell {
   SshShellSession(this.session);
 
   final SSHSession session;

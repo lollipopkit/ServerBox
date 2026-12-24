@@ -12701,6 +12701,18 @@ abstract class AppLocalizations {
   /// **'New data uses ML-KEM-768 + X25519. Other devices must update before syncing; older data stays readable across up to 3 key rotations. Offline decryption needs age ≥ 1.3.0.'**
   String get syncKeyPqCompatTip;
 
+  /// Setting: how many lines a terminal keeps above the screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Scrollback lines'**
+  String get termScrollback;
+
+  /// Help text for the scrollback lines setting.
+  ///
+  /// In en, this message translates to:
+  /// **'Applies to terminals opened from now on. More lines use more memory.'**
+  String get termScrollbackTip;
+
   /// Tooltip describing the terminal Ctrl+A/C shortcut option (smart Ctrl+C copy when selected, Ctrl+A select all).
   ///
   /// In en, this message translates to:

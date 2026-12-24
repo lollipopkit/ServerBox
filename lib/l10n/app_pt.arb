@@ -2094,6 +2094,8 @@
   "syncKeyUpgradePq": "Atualizar chave de sincronização para PQ",
   "syncKeyUpgradeHint": "Substituir para migrar para ML-KEM-768 + X25519",
   "syncKeyPqCompatTip": "Novos dados usam ML-KEM-768 + X25519. Outros dispositivos devem atualizar antes de sincronizar; dados antigos continuam legíveis por até 3 rotações de chave. A descriptografia offline requer age ≥ 1.3.0.",
+  "termScrollback": "Linhas de histórico",
+  "termScrollbackTip": "Vale para os terminais abertos a partir de agora. Mais linhas usam mais memória.",
   "termCtrlACTip": "Ctrl+C copia quando há texto selecionado (caso contrário envia ^C); Ctrl+A seleciona tudo.",
   "autoCheckUpdate": "Verificar atualizações automaticamente",
   "checkNow": "Verificar",

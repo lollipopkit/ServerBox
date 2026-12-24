@@ -7522,6 +7522,13 @@ class AppLocalizationsUk extends AppLocalizations {
       'Нові дані використовують ML-KEM-768 + X25519. Інші пристрої мають оновитися перед синхронізацією; старі дані залишаються читабельними в межах останніх 3 ротацій ключа. Для офлайн-розшифрування потрібен age ≥ 1.3.0.';
 
   @override
+  String get termScrollback => 'Рядки прокручування';
+
+  @override
+  String get termScrollbackTip =>
+      'Діє для терміналів, відкритих після зміни. Що більше рядків, то більше пам’яті.';
+
+  @override
   String get termCtrlACTip =>
       'Ctrl+C копіює за наявності виділення (інакше надсилає ^C); Ctrl+A виділяє все.';
 

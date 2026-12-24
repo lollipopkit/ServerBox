@@ -1,7 +1,10 @@
 import 'dart:collection';
 
 final class TerminalOutputBuffer {
-  static const maxBufferedChars = 32 * 1024;
+  /// The last resort, for a shell that cannot be held back: one that can is
+  /// paused long before ([TerminalSession]), since what is dropped is lost to
+  /// the scrollback and may take half an escape sequence with it.
+  static const maxBufferedChars = 4 * 1024 * 1024;
 
   final ListQueue<_Pending> _chunks = ListQueue<_Pending>();
 

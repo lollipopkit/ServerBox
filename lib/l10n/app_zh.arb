@@ -2094,6 +2094,8 @@
   "syncKeyUpgradePq": "升级同步密钥至抗量子",
   "syncKeyUpgradeHint": "更换以升级为 ML-KEM-768 + X25519",
   "syncKeyPqCompatTip": "新数据使用 ML-KEM-768 + X25519。其他设备需先更新应用，最近 3 次密钥轮换内的旧数据仍可解密。离线解密需 age ≥ 1.3.0。",
+  "termScrollback": "回滚行数",
+  "termScrollbackTip": "对之后打开的终端生效。行数越多，占用内存越多。",
   "termCtrlACTip": "选中文本时 Ctrl+C 复制（无选区则发送 ^C），Ctrl+A 全选。",
   "autoCheckUpdate": "自动检查更新",
   "checkNow": "检查",

@@ -43,6 +43,7 @@ extension SshSettingEntries on AppSettingsHost {
         _buildSSHWakeLock(),
         _buildSSHVirtualKeyAutoOff(),
         _buildTermCtrlAC(),
+        _buildTermScrollback(),
         _buildProgramStatusAlerts(),
         _buildTermMetricsBar(),
       ]),
@@ -139,6 +140,38 @@ extension SshSettingEntries on AppSettingsHost {
         trailing: StoreSwitch(prop: setting.termCtrlAC),
       ),
       keywords: 'Ctrl+C Ctrl+A Ctrl+V copy paste select all windows shortcuts',
+    );
+  }
+
+  SettingsRow _buildTermScrollback() {
+    const choices = [1000, 5000, 10000, 50000, 100000];
+    final label = l10n.termScrollback;
+    final prop = setting.termScrollback;
+    return SettingsRow(
+      label,
+      () => ListTile(
+        leading: const Icon(Icons.history),
+        title: TipText(label, l10n.termScrollbackTip),
+        onTap: () async {
+          final current = prop.fetch();
+          final picked = await context.showPickSingleSheet(
+            title: label,
+            items: [
+              ...choices,
+              // Set some other way, by a tool or an import.
+              if (!choices.contains(current)) current,
+            ],
+            initial: current,
+            display: (lines) => '$lines',
+          );
+          if (picked != null) prop.put(picked);
+        },
+        trailing: ValBuilder(
+          listenable: prop.listenable(),
+          builder: (lines) => settingTrailingText('$lines'),
+        ),
+      ),
+      keywords: 'scrollback history buffer lines output truncated',
     );
   }
 

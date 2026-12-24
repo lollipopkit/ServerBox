@@ -8891,6 +8891,14 @@
   "@syncKeyPqCompatTip": {
     "description": "Compatibility notice shown before rotating a sync key to hybrid PQ."
   },
+  "termScrollback": "Scrollback lines",
+  "@termScrollback": {
+    "description": "Setting: how many lines a terminal keeps above the screen."
+  },
+  "termScrollbackTip": "Applies to terminals opened from now on. More lines use more memory.",
+  "@termScrollbackTip": {
+    "description": "Help text for the scrollback lines setting."
+  },
   "termCtrlACTip": "Ctrl+C copies when text is selected (otherwise sends ^C); Ctrl+A selects all.",
   "@termCtrlACTip": {
     "description": "Tooltip describing the terminal Ctrl+A/C shortcut option (smart Ctrl+C copy when selected, Ctrl+A select all)."

@@ -12,6 +12,7 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
+import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/redrawing_shell.dart';
 import 'package:server_box/data/terminal/shell_pin.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
@@ -23,6 +24,61 @@ import '../../helpers/idle_ssh_socket.dart';
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
 import '../../helpers/test_db.dart';
+
+/// A program printing numbered lines as fast as it is let, and exiting.
+class _Printer implements PausableShell {
+  _Printer({required this.lines, this.endsAhead = false});
+
+  final int lines;
+
+  /// Whether [done] comes as the last line is sent rather than read, as an SSH
+  /// channel's does.
+  final bool endsAhead;
+
+  static String line(int i) => 'route $i via 192.168.1.1 dev PPPoE0 ${'x' * 40}';
+
+  var _next = 0;
+  int pauses = 0;
+  final _done = Completer<void>();
+
+  late final StreamController<Uint8List> _out = StreamController(
+    onListen: _print,
+    onPause: () => pauses++,
+    onResume: _print,
+  );
+
+  void _print() {
+    while (_next < lines && !_out.isPaused) {
+      _out.add(utf8.encode([for (var n = 0; n < 200 && _next < lines; n++) '${line(_next++)}\r\n'].join()));
+      if (endsAhead && _next >= lines) _done.complete();
+      if (_next < lines) return scheduleMicrotask(_print);
+    }
+    if (_next < lines || _out.isClosed) return;
+    unawaited(
+      _out.close().then((_) {
+        if (!_done.isCompleted) _done.complete();
+      }),
+    );
+  }
+
+  @override
+  Stream<Uint8List> get stdout => _out.stream;
+
+  @override
+  Stream<Uint8List>? get stderr => null;
+
+  @override
+  Future<void> get done => _done.future;
+
+  @override
+  void write(List<int> data) {}
+
+  @override
+  void resizeTerminal(int width, int height) {}
+
+  @override
+  void close() {}
+}
 
 /// A shell whose bytes the test writes itself.
 class _FakeShell implements ShellSession {
@@ -183,6 +239,47 @@ void main() {
 
       expect(session.terminal.buffer.currentLine.toString().trim(), 'hello');
       expect(session.outputTail, 'hello');
+      session.dispose();
+    });
+
+    /// Every line [shell] printed, as the terminal holds them.
+    List<String> linesOf(TerminalSession session) => [
+      for (var i = 0; i < session.terminal.buffer.lines.length; i++)
+        session.terminal.buffer.lines[i].toString().trim(),
+    ].where((e) => e.isNotEmpty).toList();
+
+    test('a program printing faster than it is drawn loses nothing', () async {
+      final session = TerminalSession(source: ServerSource(ssh));
+      final shell = _Printer(lines: 9000);
+      session.bindForeground(shell);
+      await shell.done;
+      await flushed();
+
+      expect(shell.pauses, greaterThan(0));
+      expect(linesOf(session), [for (var i = 0; i < 9000; i++) _Printer.line(i)]);
+      session.dispose();
+    });
+
+    test('one that ends while held back is read to its end first', () async {
+      final session = TerminalSession(source: ServerSource(ssh));
+      final shell = _Printer(lines: 9000, endsAhead: true);
+      List<String>? atEnd;
+      session.onForegroundDone = (_) => atEnd = linesOf(session);
+      session.bindForeground(shell);
+      while (atEnd == null) {
+        await flushed();
+      }
+
+      expect(atEnd, hasLength(9000));
+      expect(atEnd!.last, _Printer.line(8999));
+      session.dispose();
+    });
+
+    test('the scrollback is as long as set', () async {
+      Stores.setting.termScrollback.put(2000);
+      final session = TerminalSession(source: ServerSource(ssh));
+      session.bindForeground(_Printer(lines: 5000));
+      expect(session.terminal.maxLines, 2000);
       session.dispose();
     });
 

@@ -7069,6 +7069,12 @@ class AppLocalizationsZh extends AppLocalizations {
       '新数据使用 ML-KEM-768 + X25519。其他设备需先更新应用，最近 3 次密钥轮换内的旧数据仍可解密。离线解密需 age ≥ 1.3.0。';
 
   @override
+  String get termScrollback => '回滚行数';
+
+  @override
+  String get termScrollbackTip => '对之后打开的终端生效。行数越多，占用内存越多。';
+
+  @override
   String get termCtrlACTip => '选中文本时 Ctrl+C 复制（无选区则发送 ^C），Ctrl+A 全选。';
 
   @override
@@ -14305,6 +14311,12 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   @override
   String get syncKeyPqCompatTip =>
       '新資料使用 ML-KEM-768 + X25519。其他裝置需先更新應用程式，最近 3 次金鑰輪換內的舊資料仍可解密。離線解密需 age ≥ 1.3.0。';
+
+  @override
+  String get termScrollback => '回捲行數';
+
+  @override
+  String get termScrollbackTip => '對之後開啟的終端生效。行數越多，占用記憶體越多。';
 
   @override
   String get termCtrlACTip => '選取文字時 Ctrl+C 複製（無選取則傳送 ^C），Ctrl+A 全選。';

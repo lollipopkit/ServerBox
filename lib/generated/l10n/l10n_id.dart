@@ -7434,6 +7434,13 @@ class AppLocalizationsId extends AppLocalizations {
       'Data baru menggunakan ML-KEM-768 + X25519. Perangkat lain harus diperbarui sebelum menyinkronkan; data lama tetap dapat dibaca hingga 3 rotasi kunci. Dekripsi luring memerlukan age ≥ 1.3.0.';
 
   @override
+  String get termScrollback => 'Baris riwayat gulir';
+
+  @override
+  String get termScrollbackTip =>
+      'Berlaku untuk terminal yang dibuka mulai sekarang. Lebih banyak baris memakai lebih banyak memori.';
+
+  @override
   String get termCtrlACTip =>
       'Ctrl+C menyalin saat teks dipilih (jika tidak, mengirim ^C); Ctrl+A memilih semua.';
 

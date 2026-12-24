@@ -7580,6 +7580,13 @@ class AppLocalizationsDe extends AppLocalizations {
       'Neue Daten nutzen ML-KEM-768 + X25519. Andere Geräte müssen zuerst aktualisiert werden; ältere Daten bleiben bis zu 3 Schlüsselrotationen lang lesbar. Offline-Entschlüsselung erfordert age ≥ 1.3.0.';
 
   @override
+  String get termScrollback => 'Zeilen im Verlauf';
+
+  @override
+  String get termScrollbackTip =>
+      'Gilt für Terminals, die ab jetzt geöffnet werden. Mehr Zeilen brauchen mehr Speicher.';
+
+  @override
   String get termCtrlACTip =>
       'Strg+C kopiert bei Auswahl (sendet sonst ^C); Strg+A wählt alles aus.';
 

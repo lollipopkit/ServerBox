@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/core/monitor/terminal.dart';
@@ -242,7 +243,8 @@ final class TmuxPageController {
 
     final controlClient = TmuxControlClient(
       rawSession,
-      maxScrollbackLines: session.terminal.maxLines,
+      // Sent whole each time a pane is shown, unlike the terminal's own.
+      maxScrollbackLines: math.min(session.terminal.maxLines, 2000),
     );
     controlClient.onCommandError = (failedCommand, error) {
       Loggers.app.warning('tmux control command failed: $failedCommand', error);

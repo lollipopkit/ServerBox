@@ -29,6 +29,7 @@ import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
+import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/redrawing_shell.dart';
 import 'package:server_box/data/terminal/shell_pin.dart';
 import 'package:server_box/data/terminal/terminal_output_buffer.dart';
@@ -175,6 +176,7 @@ class TerminalSession {
   };
 
   final terminal = Terminal(
+    maxLines: Stores.setting.termScrollback.fetch().clamp(1000, 1000000),
     platform: hostTerminalPlatform,
     colorScheme: colorScheme.value,
   );
@@ -1162,6 +1164,15 @@ class TerminalSession {
   Future<void> _awaitDone(ShellSession session) async {
     await session.done;
     if (!identical(_foreground, session)) return;
+    // Held back, the end of what it printed is still on its way.
+    if (_outputPaused) {
+      _resumeOutput();
+      await Future.wait(_outputEnds).timeout(
+        _endTimeout,
+        onTimeout: () => const [],
+      );
+      if (!identical(_foreground, session)) return;
+    }
     _detachMoshCallbacks();
     _detachMonitorCallbacks();
     terminal.onOutput = null;
@@ -1295,12 +1306,25 @@ class TerminalSession {
 
   static const _flushInterval = Duration(milliseconds: 16);
   static const _flushCharLimit = 32768;
+
+  /// How long one flush may keep writing, out of a frame's 16 ms.
+  static const _flushBudget = Duration(milliseconds: 6);
+
+  /// Output waiting to be written at which a [PausableShell] is paused, and
+  /// that at which it goes on. Little enough that Ctrl+C is seen soon.
+  static const _pauseAt = 256 * 1024;
+  static const _resumeAt = 64 * 1024;
+  static const _endTimeout = Duration(seconds: 5);
   static const _tailCharLimit = 8192;
   static const _screenTextLineLimit = 256;
 
   final _buffer = TerminalOutputBuffer();
   Timer? _flushTimer;
   final List<StreamSubscription<ShellOutput>> _subscriptions = [];
+
+  /// One for each of [_subscriptions], done when its stream is.
+  final List<Future<void>> _outputEnds = [];
+  bool _outputPaused = false;
   final _tailChunks = ListQueue<String>();
   int _tailLength = 0;
 
@@ -1420,6 +1444,7 @@ class TerminalSession {
       return text;
     }
 
+    final ended = Completer<void>();
     final subscription = stream.listen(
       (chunk) {
         // A character left unfinished before a redraw is one it erases.
@@ -1442,10 +1467,12 @@ class TerminalSession {
         utf8Sink.close();
         final text = take();
         if (text.isNotEmpty) _queue(text);
+        ended.complete();
       },
       cancelOnError: false,
     );
     _subscriptions.add(subscription);
+    _outputEnds.add(ended.future);
   }
 
   void _cancelOutputSubscriptions() {
@@ -1453,11 +1480,30 @@ class TerminalSession {
       subscription.cancel();
     }
     _subscriptions.clear();
+    _outputEnds.clear();
+    _outputPaused = false;
+  }
+
+  void _pauseOutput() {
+    if (_outputPaused || _foreground is! PausableShell) return;
+    _outputPaused = true;
+    for (final subscription in _subscriptions) {
+      subscription.pause();
+    }
+  }
+
+  void _resumeOutput() {
+    if (!_outputPaused) return;
+    _outputPaused = false;
+    for (final subscription in _subscriptions) {
+      subscription.resume();
+    }
   }
 
   void _queue(String data) {
     _buffer.add(data);
     _appendTail(data);
+    if (_buffer.pendingChars >= _pauseAt) _pauseOutput();
     _scheduleFlush();
   }
 
@@ -1490,18 +1536,19 @@ class TerminalSession {
   void _flush({bool scheduleNext = true}) {
     _flushTimer = null;
     if (!_buffer.hasPending) return;
-    final output = _buffer.take(_flushCharLimit);
-    if (output.isNotEmpty) {
-      _writingOutput = true;
-      try {
-        terminal.write(output);
-      } finally {
-        _writingOutput = false;
-      }
-      if (_foreground case final MoshShellSession mosh) {
-        _syncMoshCursor(mosh);
-      }
+    final spent = Stopwatch()..start();
+    _writingOutput = true;
+    try {
+      do {
+        terminal.write(_buffer.take(_flushCharLimit));
+      } while (_buffer.hasPending && spent.elapsed < _flushBudget);
+    } finally {
+      _writingOutput = false;
     }
+    if (_foreground case final MoshShellSession mosh) {
+      _syncMoshCursor(mosh);
+    }
+    if (_buffer.pendingChars <= _resumeAt) _resumeOutput();
     if (scheduleNext && _buffer.hasPending) _scheduleFlush();
   }
 
