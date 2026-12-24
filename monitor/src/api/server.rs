@@ -546,7 +546,7 @@ pub async fn start_server(app_state: Arc<AppState>) -> Result<()> {
                     SharedCfg::default(),
                 )?
             }
-            // TODO: migrate Windows to `bind_tls` once `ntex-tls`'s `Identity`
+            // TODO(#2314): migrate Windows to `bind_tls` once `ntex-tls`'s `Identity`
             // stops importing Rustls identities through Windows CNG/Schannel
             // (which persists keys to the user store and rejects Ed25519).
             #[cfg(windows)]
