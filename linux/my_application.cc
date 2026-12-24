@@ -12,7 +12,54 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  gboolean disable_impeller;
 };
+
+static gboolean is_truthy_flag(const gchar* value) {
+  if (value == nullptr || *value == '\0') {
+    return FALSE;
+  }
+  return g_ascii_strcasecmp(value, "1") == 0 ||
+         g_ascii_strcasecmp(value, "true") == 0 ||
+         g_ascii_strcasecmp(value, "yes") == 0 ||
+         g_ascii_strcasecmp(value, "on") == 0;
+}
+
+static gboolean is_falsy_flag(const gchar* value) {
+  if (value == nullptr || *value == '\0') {
+    return FALSE;
+  }
+  return g_ascii_strcasecmp(value, "0") == 0 ||
+         g_ascii_strcasecmp(value, "false") == 0 ||
+         g_ascii_strcasecmp(value, "no") == 0 ||
+         g_ascii_strcasecmp(value, "off") == 0;
+}
+
+static void resolve_impeller_from_env(gboolean* disable_impeller,
+                                      gboolean* override_requested) {
+  *disable_impeller = FALSE;
+  *override_requested = FALSE;
+
+  const gchar* no_impeller_env = g_getenv("SERVERBOX_NO_IMPELLER");
+  if (is_truthy_flag(no_impeller_env)) {
+    *disable_impeller = TRUE;
+    *override_requested = TRUE;
+  } else if (is_falsy_flag(no_impeller_env)) {
+    *disable_impeller = FALSE;
+    *override_requested = TRUE;
+  }
+
+  // `SERVERBOX_IMPELLER` takes precedence over `SERVERBOX_NO_IMPELLER` so a
+  // per-invocation `SERVERBOX_IMPELLER=1` can override a shell-wide opt-out.
+  const gchar* impeller_env = g_getenv("SERVERBOX_IMPELLER");
+  if (is_falsy_flag(impeller_env)) {
+    *disable_impeller = TRUE;
+    *override_requested = TRUE;
+  } else if (is_truthy_flag(impeller_env)) {
+    *disable_impeller = FALSE;
+    *override_requested = TRUE;
+  }
+}
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
@@ -92,6 +139,9 @@ static void my_application_activate(GApplication* application) {
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(project, self->dart_entrypoint_arguments);
+  if (self->disable_impeller) {
+    fl_dart_project_set_enable_impeller(project, FALSE);
+  }
 
   FlView* view = fl_view_new(project);
   gtk_widget_show(GTK_WIDGET(view));
@@ -111,14 +161,69 @@ static void my_application_activate(GApplication* application) {
 // Implements GApplication::local_command_line.
 static gboolean my_application_local_command_line(GApplication* application, gchar*** arguments, int* exit_status) {
   MyApplication* self = MY_APPLICATION(application);
-  // Strip out the first argument as it is the binary name.
-  self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
+  // Strip out the first argument (binary name) and runner-only renderer flags.
+  GPtrArray* forwarded = g_ptr_array_new();
+  gboolean after_double_dash = FALSE;
+  gboolean disable_impeller = FALSE;
+  gboolean renderer_override_requested = FALSE;
+  resolve_impeller_from_env(&disable_impeller, &renderer_override_requested);
+
+  constexpr gchar kEnableImpellerPrefix[] = "--enable-impeller=";
+  constexpr gsize kEnableImpellerPrefixLen = sizeof(kEnableImpellerPrefix) - 1;
+
+  if (arguments != nullptr && *arguments != nullptr && **arguments != nullptr) {
+    for (gchar** arg = *arguments + 1; *arg != nullptr; ++arg) {
+      if (!after_double_dash) {
+        if (g_strcmp0(*arg, "--") == 0) {
+          after_double_dash = TRUE;
+          g_ptr_array_add(forwarded, g_strdup(*arg));
+          continue;
+        }
+        if (g_strcmp0(*arg, "--no-impeller") == 0 ||
+            g_strcmp0(*arg, "--no-enable-impeller") == 0) {
+          disable_impeller = TRUE;
+          renderer_override_requested = TRUE;
+          continue;
+        }
+        if (g_strcmp0(*arg, "--enable-impeller") == 0) {
+          disable_impeller = FALSE;
+          renderer_override_requested = TRUE;
+          continue;
+        }
+        if (g_str_has_prefix(*arg, kEnableImpellerPrefix)) {
+          const gchar* value = *arg + kEnableImpellerPrefixLen;
+          if (is_falsy_flag(value)) {
+            disable_impeller = TRUE;
+            renderer_override_requested = TRUE;
+            continue;
+          }
+          if (is_truthy_flag(value)) {
+            disable_impeller = FALSE;
+            renderer_override_requested = TRUE;
+            continue;
+          }
+        }
+      }
+      g_ptr_array_add(forwarded, g_strdup(*arg));
+    }
+  }
+  g_ptr_array_add(forwarded, nullptr);
+  self->disable_impeller = disable_impeller;
+  g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+  self->dart_entrypoint_arguments =
+      reinterpret_cast<char**>(g_ptr_array_free(forwarded, FALSE));
 
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {
      g_warning("Failed to register: %s", error->message);
      *exit_status = 1;
      return TRUE;
+  }
+
+  if (renderer_override_requested && g_application_get_is_remote(application)) {
+    g_warning(
+        "Another ServerBox instance is already running; quit it before "
+        "changing the Impeller renderer setting.");
   }
 
   g_application_activate(application);
