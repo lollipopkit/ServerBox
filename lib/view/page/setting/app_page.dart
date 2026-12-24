@@ -285,7 +285,6 @@ final class _AppSettingsNotifier extends Notifier<_AppSettingsState> {
   /// The installed systems, then what they could be updated to.
   Future<void> refreshRootfs() async {
     await Rootfs.refresh();
-    if (ref.mounted) bumpRevision();
     final changed = await RootfsManifestSource.refresh();
     if (changed && ref.mounted) bumpRevision();
   }
@@ -511,12 +510,15 @@ final class _AppSettingsPageState extends AppSettingsHost<AppSettingsPage> {
     );
 
     // See [LinuxSettingEntries.buildLinuxSettings]: its rows are about
-    // whichever profile is selected, and nothing else here notifies when that
-    // changes.
+    // whichever profile is selected and which there are, and nothing else here
+    // notifies when either changes.
     if (widget.section != SettingsSection.linux) return grid();
-    return ValBuilder(
-      listenable: setting.linuxProfile.listenable(),
-      builder: (_) => grid(),
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        setting.linuxProfile.listenable(),
+        Rootfs.changed,
+      ]),
+      builder: (_, _) => grid(),
     );
   }
 

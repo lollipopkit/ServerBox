@@ -232,7 +232,11 @@ Future<bool> _confirmBeta(BuildContext context) async {
 /// Everything installed inside it goes too, which is why this asks in the same
 /// words as deleting anything else. The others are untouched.
 Future<bool> removeRootfs(BuildContext context, {LinuxProfile? profile}) async {
-  final target = profile ?? Rootfs.selected;
+  // As it is now: the caller's may predate an upgrade from inside, and
+  // `removeProfile` refuses one that no longer matches.
+  final target = profile == null
+      ? Rootfs.selected
+      : Rootfs.profiles.firstWhereOrNull((e) => e.id == profile.id) ?? profile;
   if (target == null) return false;
 
   // Asked before the confirmation, not after. Detaching hangs up whatever is
