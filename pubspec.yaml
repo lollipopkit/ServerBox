@@ -71,7 +71,7 @@ dependencies:
     git:
       url: https://github.com/lollipopkit/icons_plus
       ref: main
-  xterm_plus: ^4.1.0
+  xterm_plus: ^4.2.0
   watch_connectivity:
     path: packages/watch_connectivity
   plain_notification_token:

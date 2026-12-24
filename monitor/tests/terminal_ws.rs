@@ -1161,3 +1161,117 @@ async fn tmux_control_targets_validate_inputs_end_to_end() {
     assert_eq!(err2["code"], "invalid_input");
     assert_eq!(err2["issue"], "name_separator");
 }
+
+#[cfg(unix)]
+#[ntex::test]
+async fn a_burst_larger_than_the_output_queue_is_held_back_without_lagging() {
+    // Scrollback far smaller than the burst: if the agent lagged the client
+    // instead of holding back the PTY, the replay would be truncated and
+    // output_lagged would be delivered.
+    let state = state_with(|remote| remote.terminal.scrollback_bytes = Some(64 * 1024)).await;
+    let ticket = state.tickets.issue(Purpose::Terminal).unwrap();
+    let srv = test_server(state).await;
+    let (io, codec, _handle) = open_shell(&srv, &ticket).await;
+
+    // ~2.1 MiB (> pty 512 KiB + OUTPUT_QUEUE 512 KiB + OS loopback TCP buffer,
+    // and far larger than the 64 KiB scrollback). Split the sentinel string in
+    // awk so the PTY's command echo does not match `BURST-END` early.
+    let cmd = "awk 'BEGIN{for(i=0;i<36000;i++) printf \"row-%05d %048d\\n\", i, i; print \"BURST\" \"-END\"}'\n";
+    io.send(
+        ws::Message::Binary(ntex::util::Bytes::from(cmd.as_bytes().to_vec())),
+        &codec,
+    )
+    .await
+    .unwrap();
+
+    let mut received = Vec::new();
+    let mut frames = 0usize;
+    let mut done = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !done {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "timed out waiting for BURST-END (frames={frames}, got {} bytes, tail={:?})",
+            received.len(),
+            String::from_utf8_lossy(&received[received.len().saturating_sub(200)..])
+        );
+        let frame = timeout(remaining, io.recv(&codec))
+            .await
+            .expect("frame should arrive before deadline")
+            .unwrap()
+            .expect("connection should stay open without lagging");
+        match frame {
+            ws::Frame::Binary(bytes) => {
+                let start = received.len().saturating_sub(8);
+                received.extend_from_slice(&bytes);
+                if received[start..].windows(9).any(|w| w == b"BURST-END") {
+                    done = true;
+                }
+                frames += 1;
+                // Deliberately pause right after the first frame so the agent's
+                // output queue fills and exercises PTY backpressure without
+                // stalling past BACKPRESSURE_TIMEOUT.
+                if frames == 1 {
+                    ntex::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            ws::Frame::Text(text) => {
+                let value: serde_json::Value = serde_json::from_slice(&text).unwrap();
+                assert_ne!(
+                    value["code"], "output_lagged",
+                    "backpressure should hold PTY back instead of lagging: {value}"
+                );
+                assert_ne!(
+                    value["code"], "gap_truncated",
+                    "no truncation should occur: {value}"
+                );
+            }
+            _ => {}
+        }
+    }
+
+    assert!(received.windows(9).any(|w| w == b"row-00000"));
+    assert!(received.windows(9).any(|w| w == b"row-35999"));
+}
+
+#[cfg(unix)]
+#[ntex::test]
+async fn close_remains_responsive_under_output_backpressure() {
+    let state = app_state().await;
+    let sessions = state.sessions.clone();
+    let ticket = state.tickets.issue(Purpose::Terminal).unwrap();
+    let srv = test_server(state).await;
+    let (io, codec, handle) = open_shell(&srv, &ticket).await;
+    let session = sessions.get(&handle).unwrap();
+
+    // Flood stdout without reading any frames so the client queue fills up and
+    // `drive_local_shell` enters `wait_for_room`.
+    let flood = "yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n";
+    io.send(
+        ws::Message::Binary(ntex::util::Bytes::from(flood.as_bytes().to_vec())),
+        &codec,
+    )
+    .await
+    .unwrap();
+    ntex::time::sleep(Duration::from_millis(250)).await;
+
+    // Explicit close must terminate the session driver promptly (well under the
+    // 10s BACKPRESSURE_TIMEOUT) even while `drive_local_shell` is holding back
+    // PTY reads. Checking `session.input.closed()` proves the driver itself
+    // dropped its receiver, not just that the close handler removed the handle.
+    io.send(
+        ws::Message::Text(ByteString::from_static(r#"{"type":"close"}"#)),
+        &codec,
+    )
+    .await
+    .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(3), session.input.closed())
+        .await
+        .expect("shell driver should stop and drop input_rx well before BACKPRESSURE_TIMEOUT");
+    assert!(
+        sessions.get(&handle).is_err(),
+        "closed session should be removed from store"
+    );
+}

@@ -123,24 +123,27 @@ void main() {
       expect(state(), const VirtKeyState(alt: ModifierLatch.locked));
     });
 
-    test('a scroll is sent plain arrows, a pressed one is not', () async {
+    test('a scroll is sent plain arrows, a pressed one is not', () {
       final sent = <String>[];
       final terminal = Terminal(onOutput: sent.add)..useAltBuffer();
       keyboard.attach(terminal);
       tap(TerminalKey.control);
       tap(TerminalKey.control, later: quick);
 
-      // What xterm_plus does with a line of scroll the program did not ask for.
-      if (!terminal.mouseInput(
-        TerminalMouseButton.wheelUp,
-        TerminalMouseButtonState.down,
-        const CellOffset(0, 0),
-      )) {
-        terminal.keyInput(TerminalKey.arrowUp);
-      }
-      await Future<void>.delayed(Duration.zero);
+      // Alternate scroll mode (DECSET 1007) via mouseInput and explicit
+      // simulatedScroll keyInput both leave sticky modifiers untouched.
+      terminal.setAltBufferMouseScrollMode(true);
+      expect(
+        terminal.mouseInput(
+          TerminalMouseButton.wheelUp,
+          TerminalMouseButtonState.down,
+          const CellOffset(0, 0),
+        ),
+        isTrue,
+      );
+      terminal.keyInput(TerminalKey.arrowDown, simulatedScroll: true);
       terminal.keyInput(TerminalKey.arrowUp);
-      expect(sent, ['\x1b[A', '\x1b[1;5A']);
+      expect(sent, ['\x1b[A', '\x1b[B', '\x1b[1;5A']);
     });
 
     test('a key that is no modifier is left to the caller', () {

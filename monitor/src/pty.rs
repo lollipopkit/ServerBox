@@ -25,9 +25,10 @@ pub enum ShellEvent {
 
 /// A running local shell.
 pub struct LocalShell {
-    /// Kept for resizing; the reader and writer are split out below.
+    /// Kept for resizing; the reader and writer each run on their own thread so
+    /// blocking PTY I/O never stalls an async worker.
     master: Box<dyn MasterPty + Send>,
-    writer: Mutex<Box<dyn Write + Send>>,
+    writer: mpsc::Sender<Vec<u8>>,
     child: Arc<Mutex<Box<dyn portable_pty::Child + Send + Sync>>>,
 }
 
@@ -255,12 +256,37 @@ impl LocalShell {
             .map_err(|e| SpawnError(e.to_string()))?;
 
         let (tx, rx) = mpsc::channel(64);
+        let (write_tx, mut write_rx) = mpsc::channel::<Vec<u8>>(64);
         let child = Arc::new(Mutex::new(child));
-        let reader_done = Arc::new((Mutex::new(false), Condvar::new()));
+        struct ReaderProgress {
+            done: bool,
+            /// True while blocked in `blocking_send` under downstream backpressure.
+            sending: bool,
+        }
+        let reader_done = Arc::new((
+            Mutex::new(ReaderProgress {
+                done: false,
+                sending: false,
+            }),
+            Condvar::new(),
+        ));
         // Data and exit share this gate so an exit closes data delivery before
         // it is enqueued. Holding it across blocking_send also lets any data
         // already under backpressure finish before the exit notification.
         let delivery_closed = Arc::new(Mutex::new(false));
+
+        // A PTY write can block when the child stops reading stdin (e.g. while
+        // blocked on stdout under client backpressure). Run writes on a
+        // dedicated thread so the async session driver stays responsive to
+        // backpressure deadlines and Close.
+        let mut pty_writer = writer;
+        std::thread::spawn(move || {
+            while let Some(data) = write_rx.blocking_recv() {
+                if pty_writer.write_all(&data).is_err() || pty_writer.flush().is_err() {
+                    break;
+                }
+            }
+        });
 
         // A PTY read is blocking, so it gets a thread rather than a task. One
         // thread per open terminal, bounded by `terminal_max_sessions`.
@@ -269,6 +295,7 @@ impl LocalShell {
         let reader_delivery_closed = delivery_closed.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 8 * 1024];
+            let (progress, ready) = &*reader_finished;
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
@@ -278,16 +305,32 @@ impl LocalShell {
                         if *delivery_closed {
                             break;
                         }
-                        if reader_tx.blocking_send(ShellEvent::Data(buf[..n].to_vec())).is_err() {
+                        {
+                            let mut state = progress.locked();
+                            state.sending = true;
+                        }
+                        // Wake the reaper immediately if it is sleeping on the
+                        // post-exit drain budget so backpressure time is never
+                        // charged against that budget.
+                        ready.notify_one();
+                        let sent = reader_tx
+                            .blocking_send(ShellEvent::Data(buf[..n].to_vec()))
+                            .is_ok();
+                        {
+                            let mut state = progress.locked();
+                            state.sending = false;
+                        }
+                        ready.notify_one();
+                        if !sent {
                             break;
                         }
                     }
                 }
             }
-            let (done, ready) = &*reader_finished;
             {
-                let mut done = done.locked();
-                *done = true;
+                let mut state = progress.locked();
+                state.done = true;
+                state.sending = false;
             }
             ready.notify_one();
         });
@@ -310,16 +353,31 @@ impl LocalShell {
             };
             if let Some(status) = exit {
                 // Preserve the usual PTY contract that the last output comes
-                // before the exit notification. Unix readers normally reach
-                // EOF immediately; ConPTY gets a short drain window and then
-                // exit is delivered even if its read handle stays open.
-                let (done, ready) = &*reader_done;
-                let done = done.locked();
-                drop(ready.wait_timeout_while(
-                    done,
-                    std::time::Duration::from_millis(100),
-                    |done| !*done,
-                ));
+                // before the exit notification. Keep a finite 100ms post-exit
+                // drain budget so a surviving descendant writing periodically
+                // cannot postpone Exit indefinitely, while excluding time spent
+                // blocked in `blocking_send` under downstream backpressure.
+                let (progress, ready) = &*reader_done;
+                let mut state = progress.locked();
+                let mut drain_budget = std::time::Duration::from_millis(100);
+                while !state.done {
+                    if state.sending {
+                        state = ready
+                            .wait_while(state, |s| !s.done && s.sending)
+                            .unwrap_or_else(|e| e.into_inner());
+                        continue;
+                    }
+                    if drain_budget.is_zero() {
+                        break;
+                    }
+                    let started = std::time::Instant::now();
+                    let (next, _) = ready
+                        .wait_timeout_while(state, drain_budget, |s| !s.done && !s.sending)
+                        .unwrap_or_else(|e| e.into_inner());
+                    state = next;
+                    drain_budget = drain_budget.saturating_sub(started.elapsed());
+                }
+                drop(state);
                 let mut delivery_closed = exit_delivery_closed
                     .locked();
                 *delivery_closed = true;
@@ -332,17 +390,27 @@ impl LocalShell {
         Ok((
             Self {
                 master: pty.master,
-                writer: Mutex::new(writer),
+                writer: write_tx,
                 child,
             },
             rx,
         ))
     }
 
+    /// Sender to the dedicated PTY writer thread.
+    pub fn writer(&self) -> mpsc::Sender<Vec<u8>> {
+        self.writer.clone()
+    }
+
     pub fn write(&self, data: &[u8]) -> std::io::Result<()> {
-        let mut writer = self.writer.locked();
-        writer.write_all(data)?;
-        writer.flush()
+        self.writer.try_send(data.to_vec()).map_err(|err| match err {
+            mpsc::error::TrySendError::Full(_) => {
+                std::io::Error::new(std::io::ErrorKind::WouldBlock, "PTY write queue is full")
+            }
+            mpsc::error::TrySendError::Closed(_) => {
+                std::io::Error::new(std::io::ErrorKind::BrokenPipe, "PTY writer closed")
+            }
+        })
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
@@ -610,5 +678,64 @@ mod tests {
 
         shell.kill();
         assert!(ok, "expected {expected:?} to be running; saw {seen:?}");
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn exit_drains_all_output_under_backpressure_past_reaper_window() {
+        // Print >700 KiB (> 64 * 8 KiB channel capacity) and exit immediately.
+        let cmd = "awk 'BEGIN{for(i=0;i<14000;i++) printf \"row-%05d %048d\\n\", i, i; print \"PTY-TAIL-OK\"}'";
+        let (shell, mut rx) = LocalShell::spawn_command("xterm-256color", 80, 24, cmd).unwrap();
+
+        // Hold back reading longer than the 100ms ConPTY idle drain window so
+        // the child exits while the reader is blocked in `blocking_send`.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+        let mut received = Vec::new();
+        let mut saw_exit = None;
+        let drained = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            while let Some(event) = rx.recv().await {
+                match event {
+                    ShellEvent::Data(data) => received.extend_from_slice(&data),
+                    ShellEvent::Exit(status) => {
+                        saw_exit = Some(status);
+                        break;
+                    }
+                }
+            }
+        })
+        .await;
+
+        shell.kill();
+        assert!(drained.is_ok(), "timed out draining PTY output");
+        assert_eq!(saw_exit, Some(Some(0)));
+        assert!(received.windows(9).any(|w| w == b"row-00000"));
+        assert!(received.windows(9).any(|w| w == b"row-13999"));
+        assert!(
+            received.windows(11).any(|w| w == b"PTY-TAIL-OK"),
+            "tail output must not be truncated by reaper timeout under backpressure"
+        );
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn exit_is_not_postponed_forever_by_chattering_descendant() {
+        // A surviving descendant keeps writing every 25ms after the shell exits.
+        // The finite 100ms post-exit drain budget must still deliver Exit promptly.
+        let cmd = "(i=0; while [ $i -lt 80 ]; do echo tick; sleep 0.025; i=$((i+1)); done) & exit 0";
+        let (shell, mut rx) = LocalShell::spawn_command("xterm-256color", 80, 24, cmd).unwrap();
+
+        let exit = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while let Some(event) = rx.recv().await {
+                if let ShellEvent::Exit(status) = event {
+                    return Some(status);
+                }
+            }
+            None
+        })
+        .await;
+
+        shell.kill();
+        assert_eq!(exit.expect("Exit should arrive within finite drain budget"), Some(Some(0)));
     }
 }

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:server_box/core/monitor/ws_frames.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
@@ -373,7 +374,7 @@ class MonitorShellBackend implements ShellBackend {
 }
 
 /// One PTY on the agent, kept alive across reconnects.
-class MonitorShellSession implements ShellSession {
+class MonitorShellSession implements PausableShell {
   MonitorShellSession._route(
     Spi spi, {
     String? Function()? preferNodeId,
@@ -384,7 +385,9 @@ class MonitorShellSession implements ShellSession {
     this._target,
     this._controlMode = false,
     this.onGapTruncated,
-  }) : _pinnedNodeId = onlyNodeId {
+  }) : _pinnedNodeId = onlyNodeId,
+       _openSocket = null,
+       _deadLinkTimeout = _deadLink {
     _routeGraph = routeGraph;
     _holder = RouteMonitorHolder(
       (cancel) => RouteDialService.acquireMonitor(
@@ -396,6 +399,37 @@ class MonitorShellSession implements ShellSession {
       ),
     );
   }
+
+  MonitorShellSession._test(
+    this._openSocket, {
+    required this._cols,
+    required this._rows,
+    required Duration deadLink,
+  }) : _holder = null,
+       _pinnedNodeId = null,
+       _target = null,
+       _controlMode = false,
+       _deadLinkTimeout = deadLink;
+
+  @visibleForTesting
+  static Future<MonitorShellSession> openForTest({
+    required Future<WebSocket> Function() openSocket,
+    int cols = 80,
+    int rows = 24,
+    Duration deadLink = _deadLink,
+  }) async {
+    final session = MonitorShellSession._test(
+      openSocket,
+      cols: cols,
+      rows: rows,
+      deadLink: deadLink,
+    );
+    await session._start();
+    return session;
+  }
+
+  @visibleForTesting
+  bool get isSocketPausedForTest => _socketPaused;
 
   /// Missing this much heartbeat means the link is gone. The agent sends one
   /// every 15s; three misses rather than one, so a stalled radio isn't
@@ -410,7 +444,9 @@ class MonitorShellSession implements ShellSession {
   /// screen isn't a silent mix of old and new output.
   static const _reset = [0x1b, 0x63];
 
-  late final RouteMonitorHolder _holder;
+  late final RouteMonitorHolder? _holder;
+  final Future<WebSocket> Function()? _openSocket;
+  final Duration _deadLinkTimeout;
   String? _pinnedNodeId;
   RouteGraph? _routeGraph;
   final Map<String, dynamic>? _target;
@@ -431,11 +467,18 @@ class MonitorShellSession implements ShellSession {
   // Single-subscription so bytes arriving right after `ready` (such as tmux's
   // initial `-CC` DCS handshake and `%begin`/`%end` block) are buffered until
   // the consumer subscribes rather than dropped by an unlistened broadcast.
-  final _output = StreamController<Uint8List>();
+  // Propagates pause/resume to the WebSocket subscription so TCP backpressure
+  // reaches the agent's PTY reader.
+  late final _output = StreamController<Uint8List>(
+    onPause: _onOutputPause,
+    onResume: _onOutputResume,
+  );
   final _done = Completer<void>();
 
   WebSocket? _socket;
   StreamSubscription<dynamic>? _socketSub;
+  bool _socketPaused = false;
+  bool _awaitingReady = false;
   Timer? _watchdog;
   Timer? _retry;
   int _attempt = 0;
@@ -505,35 +548,42 @@ class MonitorShellSession implements ShellSession {
   Future<void> _connect() async {
     if (_finished) return;
     final WebSocket socket;
-    final holder = _holder;
-    // Once a PTY handle is established, reconnects must stay on the exact
-    // agent node that issued the handle so another agent never responds
-    // `session_gone` and terminates recovery.
-    if (_handle != null &&
-        _pinnedNodeId != null &&
-        holder.currentLease != null &&
-        holder.currentLease!.route.nodeId != _pinnedNodeId) {
-      holder.dropLease();
-    }
-    // A reference of its own across the open: a failover or the holder's
-    // release meanwhile would otherwise dispose the client under it.
-    final lease = await holder.retainCurrent();
-    try {
-      if (_finished) return;
-      _pinnedNodeId ??= lease.route.nodeId;
-      _routeGraph ??= lease.connection.dialedGraph;
-      socket = await lease.client.openTerminal();
-    } catch (e) {
-      if (RouteDialService.isMonitorTransportError(e)) lease.invalidate();
-      rethrow;
-    } finally {
-      lease.release();
+    final openSocket = _openSocket;
+    if (openSocket != null) {
+      socket = await openSocket();
+    } else {
+      final holder = _holder!;
+      // Once a PTY handle is established, reconnects must stay on the exact
+      // agent node that issued the handle so another agent never responds
+      // `session_gone` and terminates recovery.
+      if (_handle != null &&
+          _pinnedNodeId != null &&
+          holder.currentLease != null &&
+          holder.currentLease!.route.nodeId != _pinnedNodeId) {
+        holder.dropLease();
+      }
+      // A reference of its own across the open: a failover or the holder's
+      // release meanwhile would otherwise dispose the client under it.
+      final lease = await holder.retainCurrent();
+      try {
+        if (_finished) return;
+        _pinnedNodeId ??= lease.route.nodeId;
+        _routeGraph ??= lease.connection.dialedGraph;
+        socket = await lease.client.openTerminal();
+      } catch (e) {
+        if (RouteDialService.isMonitorTransportError(e)) lease.invalidate();
+        rethrow;
+      } finally {
+        lease.release();
+      }
     }
     if (_finished) {
       unawaited(socket.close());
       return;
     }
     _socket = socket;
+    _socketPaused = false;
+    _awaitingReady = true;
     _socketSub = socket.listen(
       _onFrame,
       onError: (Object e, StackTrace s) {
@@ -606,8 +656,10 @@ class MonitorShellSession implements ShellSession {
           onUserChanged?.call();
         }
         _attempt = 0;
+        _awaitingReady = false;
         _ready?.complete();
         _ready = null;
+        if (_output.hasListener && _output.isPaused) _pauseSocket();
       case 'error':
         _onError(msg);
       case 'exit':
@@ -693,6 +745,8 @@ class MonitorShellSession implements ShellSession {
   void _onDisconnect() {
     _watchdog?.cancel();
     _watchdog = null;
+    _socketPaused = false;
+    _awaitingReady = false;
     unawaited(_socketSub?.cancel());
     _socketSub = null;
     _socket = null;
@@ -733,12 +787,32 @@ class MonitorShellSession implements ShellSession {
 
   /// Restarted on every frame, control or data: any traffic proves the link.
   void _armWatchdog() {
+    if (_socketPaused) return;
     _watchdog?.cancel();
-    _watchdog = Timer(_deadLink, () {
+    _watchdog = Timer(_deadLinkTimeout, () {
       Loggers.app.info('Monitor terminal heartbeat lost, reconnecting');
       unawaited(_socket?.close());
       _onDisconnect();
     });
+  }
+
+  void _pauseSocket() {
+    if (_finished || _awaitingReady || _socketPaused) return;
+    final sub = _socketSub;
+    if (sub == null) return;
+    _socketPaused = true;
+    sub.pause();
+    _watchdog?.cancel();
+    _watchdog = null;
+  }
+
+  void _onOutputPause() => _pauseSocket();
+
+  void _onOutputResume() {
+    if (_finished || !_socketPaused) return;
+    _socketPaused = false;
+    _socketSub?.resume();
+    if (_socket != null) _armWatchdog();
   }
 
   void _send(Map<String, dynamic> msg) {
@@ -798,7 +872,10 @@ class MonitorShellSession implements ShellSession {
     onUserChanged = null;
     _retry?.cancel();
     _watchdog?.cancel();
+    _socketPaused = false;
+    _awaitingReady = false;
     unawaited(_socketSub?.cancel());
+    _socketSub = null;
     unawaited(_socket?.close());
     _socket = null;
     _ready?.completeError(
@@ -809,7 +886,7 @@ class MonitorShellSession implements ShellSession {
     );
     _ready = null;
     unawaited(_output.close());
-    _holder.release();
+    _holder?.release();
     if (!_done.isCompleted) _done.complete();
   }
 }

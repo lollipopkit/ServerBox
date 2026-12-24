@@ -63,10 +63,16 @@ use super::ticket::Purpose;
 use crate::api::server::AppState;
 use crate::pty::{LocalShell, ShellEvent};
 
-/// How many output messages may queue for a slow client before the live copy
-/// is dropped. Nothing is lost: the scrollback still has it, so the client
-/// recovers the same way it recovers from a disconnect.
+/// How many output messages may queue for a slow client before the PTY is held
+/// back. Once the queue stays full for [`BACKPRESSURE_TIMEOUT`], the live copy
+/// is dropped and the client recovers from scrollback via `output_lagged`.
 const OUTPUT_QUEUE: usize = 64;
+
+/// How long an attached client whose output queue is full may hold back PTY
+/// reads before it is flagged `output_lagged`. Keeps a slow but actively
+/// rendering client from losing output while ensuring a stalled client cannot
+/// block the program indefinitely.
+const BACKPRESSURE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Input queued towards the shell. Keystrokes are tiny and a human generates
 /// them slowly; this only needs to absorb a paste.
@@ -415,7 +421,8 @@ async fn on_control(
                 // Dropped from the store as well as closed: an explicit close
                 // must not leave something a later `attach` could rejoin
                 ctx.state.sessions.remove(&handle);
-                let _ = session.input.send(SessionInput::Close).await;
+                session.request_close();
+                let _ = session.input.try_send(SessionInput::Close);
             }
             *phase.borrow_mut() = Phase::Done;
             Some(Message::Close(Some(CloseCode::Normal.into())))
@@ -651,7 +658,8 @@ async fn open_local(
             handle: handle.clone(),
         },
     ) {
-        let _ = session.input.send(SessionInput::Close).await;
+        session.request_close();
+        let _ = session.input.try_send(SessionInput::Close);
         ctx.state.sessions.remove(&handle);
         return None;
     }
@@ -739,8 +747,12 @@ fn known_user(user: &str) -> Option<&str> {
 
 /// Moves bytes between the session and a local shell.
 ///
-/// Ends by removing the session, so a dead shell's handle stops working at
-/// once rather than at the next reap.
+/// Holds PTY reads back while an attached client's output queue is full (up to
+/// [`BACKPRESSURE_TIMEOUT`] per stalled chunk) while still servicing client
+/// input (`Ctrl+C`, resize, close) through the shell's dedicated writer thread
+/// so blocking PTY writes never stall the async driver. Ends by removing the
+/// session, so a dead shell's handle stops working at once rather than at the
+/// next reap.
 fn drive_local_shell(
     shell: LocalShell,
     mut events: mpsc::Receiver<ShellEvent>,
@@ -750,29 +762,114 @@ fn drive_local_shell(
     handle: String,
 ) {
     spawn(async move {
+        let write_tx = shell.writer();
+        let mut pending_output: Option<SessionOutput> = None;
+        let mut pending_write: Option<Vec<u8>> = None;
+        let mut stall_deadline: Option<tokio::time::Instant> = None;
+        let mut exiting = false;
+
         loop {
+            // Enforce the backpressure deadline even under continuous input so
+            // the `biased` select below can never postpone fallback indefinitely.
+            if let Some(deadline) = stall_deadline
+                && tokio::time::Instant::now() >= deadline
+                && let Some(output) = pending_output.take()
+            {
+                session.publish(output);
+                stall_deadline = None;
+                if exiting {
+                    break;
+                }
+            }
+
+            let deadline = pending_output.as_ref().map(|_| {
+                *stall_deadline
+                    .get_or_insert_with(|| tokio::time::Instant::now() + BACKPRESSURE_TIMEOUT)
+            });
+
             tokio::select! {
-                input = input_rx.recv() => match input {
+                biased;
+
+                // Always honor explicit close / revocation / reap immediately,
+                // even if both stdin (`pending_write`) and stdout (`pending_output`)
+                // are backpressured.
+                () = session.wait_closed() => break,
+
+                permit = write_tx.reserve(), if pending_write.is_some() && !exiting => {
+                    match permit {
+                        Ok(permit) => {
+                            if let Some(data) = pending_write.take() {
+                                permit.send(data);
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+
+                input = input_rx.recv(), if pending_write.is_none() || exiting => match input {
                     Some(SessionInput::Data(data)) => {
-                        if shell.write(&data).is_err() {
-                            break;
+                        if !exiting {
+                            match write_tx.try_send(data) {
+                                Ok(()) => {}
+                                Err(mpsc::error::TrySendError::Full(data)) => {
+                                    pending_write = Some(data);
+                                }
+                                Err(mpsc::error::TrySendError::Closed(_)) => break,
+                            }
                         }
                     }
-                    Some(SessionInput::Resize { cols, rows }) => shell.resize(cols, rows),
+                    Some(SessionInput::Resize { cols, rows }) => {
+                        if !exiting {
+                            shell.resize(cols, rows);
+                        }
+                    }
                     Some(SessionInput::Close) | None => break,
                 },
-                event = events.recv() => match event {
+
+                () = session.wait_for_room(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => {
+                    if let Some(output) = pending_output.take() {
+                        match session.try_publish(output) {
+                            Ok(()) => {
+                                stall_deadline = None;
+                                if exiting {
+                                    break;
+                                }
+                            }
+                            Err(still_pending) => {
+                                if deadline.is_some_and(|d| tokio::time::Instant::now() >= d) {
+                                    session.publish(still_pending);
+                                    stall_deadline = None;
+                                    if exiting {
+                                        break;
+                                    }
+                                } else {
+                                    pending_output = Some(still_pending);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                event = events.recv(), if pending_output.is_none() => match event {
                     Some(ShellEvent::Data(data)) => {
-                        session.publish(SessionOutput::Data(data));
+                        if let Err(output) = session.try_publish(SessionOutput::Data(data)) {
+                            pending_output = Some(output);
+                        }
                     }
                     Some(ShellEvent::Exit(status)) => {
-                        session.publish(SessionOutput::Exit(status));
-                        break;
+                        exiting = true;
+                        pending_write = None;
+                        if let Err(output) = session.try_publish(SessionOutput::Exit(status)) {
+                            pending_output = Some(output);
+                        } else {
+                            break;
+                        }
                     }
                     None => break,
                 },
             }
         }
+        drop(write_tx);
         shell.kill();
         sessions.remove(&handle);
     });

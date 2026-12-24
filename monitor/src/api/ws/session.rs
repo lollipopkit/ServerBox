@@ -24,7 +24,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc, watch};
 
 use crate::utils::error::Result;
 use crate::utils::secrets::{constant_time_eq, random_hex};
@@ -167,6 +167,8 @@ pub struct Session {
     /// Feeds the shell side. Dropping every clone of this ends the session.
     pub input: mpsc::Sender<SessionInput>,
     attachment: Mutex<AttachmentState>,
+    attachment_changed: Notify,
+    close_signal: watch::Sender<bool>,
 }
 
 impl Session {
@@ -198,47 +200,136 @@ impl Session {
                 closed: false,
                 replay_requested: false,
             }),
+            attachment_changed: Notify::new(),
+            close_signal: watch::channel(false).0,
         };
         (session, input_rx)
+    }
+
+    /// Signals the session driver to terminate immediately without blocking on
+    /// a potentially full `input` channel.
+    pub fn request_close(&self) {
+        let _ = self.close_signal.send(true);
+    }
+
+    /// Completes once [`Session::request_close`] (or [`Session::close`]) has
+    /// been called. Cancel-safe and never misses a prior signal.
+    pub async fn wait_closed(&self) {
+        let mut rx = self.close_signal.subscribe();
+        let _ = rx.wait_for(|&closed| closed).await;
+    }
+
+    /// Tries to publish output to whoever is attached, and to the scrollback.
+    ///
+    /// Returns `Err(output)` without touching the scrollback when an attached
+    /// client's queue is full, so the caller can hold the PTY back via
+    /// [`Session::wait_for_room`] before retrying or falling back to
+    /// [`Session::publish`].
+    pub fn try_publish(&self, output: SessionOutput) -> std::result::Result<(), SessionOutput> {
+        self.publish_inner(output, false)
     }
 
     /// Publishes output to whoever is attached, and always to the scrollback.
     ///
     /// Buffering unconditionally is the point: output produced while nobody is
-    /// attached is exactly what reattaching needs to replay.
+    /// attached is exactly what reattaching needs to replay. If an attached
+    /// client's queue is full, flags `ReplayRequired` (`output_lagged`) so the
+    /// client reconnects and replays from scrollback.
     pub fn publish(&self, output: SessionOutput) {
-        // `attached` is taken first and held across the scrollback write, so
+        let _ = self.publish_inner(output, true);
+    }
+
+    fn publish_inner(
+        &self,
+        output: SessionOutput,
+        lag_if_full: bool,
+    ) -> std::result::Result<(), SessionOutput> {
+        // `attachment` is taken first and held across the scrollback write, so
         // that [`Session::attach`] can read the scrollback and install its
         // sender as one atomic step. Otherwise output produced in between
         // would land in the buffer *after* the replay was computed and go to
         // a sender that is about to be replaced — visible to nobody.
         let mut attachment = self.attachment.locked();
-        if let SessionOutput::Data(data) = &output {
-            self.scrollback
-                .locked()
-                .push(data);
-        }
         if attachment.replay_requested {
-            return;
+            if let SessionOutput::Data(data) = &output {
+                self.scrollback.locked().push(data);
+            }
+            return Ok(());
         }
         let Some(tx) = attachment.current.as_ref().map(|(_, tx)| tx.clone()) else {
-            return;
+            if let SessionOutput::Data(data) = &output {
+                self.scrollback.locked().push(data);
+            }
+            return Ok(());
         };
-        match tx.try_send(output) {
-            Ok(()) => {}
-            Err(mpsc::error::TrySendError::Full(_)) => {
+        match tx.try_reserve() {
+            Ok(permit) => {
+                if let SessionOutput::Data(data) = &output {
+                    self.scrollback.locked().push(data);
+                }
+                permit.send(output);
+                Ok(())
+            }
+            Err(mpsc::error::TrySendError::Full(())) => {
+                if !lag_if_full {
+                    return Err(output);
+                }
+                if let SessionOutput::Data(data) = &output {
+                    self.scrollback.locked().push(data);
+                }
                 // Stop adding live output until the client reconnects. The
                 // scrollback above remains authoritative, and this marker is
                 // queued behind everything the client can still render.
                 attachment.replay_requested = true;
+                let tx = tx.clone();
                 tokio::spawn(async move {
                     let _ = tx.send(SessionOutput::ReplayRequired).await;
                 });
+                Ok(())
             }
-            Err(mpsc::error::TrySendError::Closed(_)) => {
+            Err(mpsc::error::TrySendError::Closed(())) => {
                 attachment.current = None;
                 attachment.detached_at = Some(Instant::now());
+                if let SessionOutput::Data(data) = &output {
+                    self.scrollback.locked().push(data);
+                }
+                Ok(())
             }
+        }
+    }
+
+    /// Waits until the attached client's queue has room, the attachment
+    /// changes (detach, takeover, close), or `deadline` elapses.
+    ///
+    /// Cancel-safe: dropping the future leaves session state untouched so the
+    /// caller can `select!` it against shell input (`Ctrl+C`, resize, close).
+    pub async fn wait_for_room(&self, deadline: tokio::time::Instant) {
+        let notified = self.attachment_changed.notified();
+        tokio::pin!(notified);
+        // Register the waiter before inspecting state under the lock so no
+        // attach/detach/close notification can be missed in between.
+        notified.as_mut().enable();
+
+        let tx = {
+            let attachment = self.attachment.locked();
+            if attachment.replay_requested {
+                return;
+            }
+            match attachment.current.as_ref() {
+                Some((_, tx)) => {
+                    if tx.capacity() > 0 {
+                        return;
+                    }
+                    tx.clone()
+                }
+                None => return,
+            }
+        };
+
+        tokio::select! {
+            _ = tx.reserve() => {}
+            () = notified => {}
+            () = tokio::time::sleep_until(deadline) => {}
         }
     }
 
@@ -270,6 +361,8 @@ impl Session {
         attachment.current = Some((id, tx));
         attachment.detached_at = None;
         attachment.replay_requested = false;
+        drop(attachment);
+        self.attachment_changed.notify_waiters();
         Some((id, rx, replay, start_seq))
     }
 
@@ -280,6 +373,8 @@ impl Session {
         }
         attachment.current = None;
         attachment.detached_at = Some(Instant::now());
+        drop(attachment);
+        self.attachment_changed.notify_waiters();
         true
     }
 
@@ -287,7 +382,11 @@ impl Session {
         let mut attachment = self.attachment.locked();
         attachment.closed = true;
         attachment.detached_at = Some(Instant::now());
-        attachment.current.take().map(|(_, sender)| sender)
+        let sender = attachment.current.take().map(|(_, sender)| sender);
+        drop(attachment);
+        self.request_close();
+        self.attachment_changed.notify_waiters();
+        sender
     }
 }
 
@@ -415,8 +514,13 @@ impl SessionStore {
     }
 
     fn end(session: &Arc<Session>, code: &'static str) {
-        if let Some(output) = session.close() {
-            let _ = output.try_send(SessionOutput::Revoked(code));
+        if let Some(output) = session.close()
+            && let Err(mpsc::error::TrySendError::Full(revoked)) =
+                output.try_send(SessionOutput::Revoked(code))
+        {
+            tokio::spawn(async move {
+                let _ = output.send(revoked).await;
+            });
         }
         if let Err(mpsc::error::TrySendError::Full(close)) =
             session.input.try_send(SessionInput::Close)
@@ -730,6 +834,148 @@ mod tests {
         assert!(matches!(local_input.recv().await, Some(SessionInput::Close)));
         assert!(matches!(
             local_output.recv().await,
+            Some(SessionOutput::Revoked("password_changed"))
+        ));
+    }
+
+    #[tokio::test]
+    async fn try_publish_holds_output_until_room_opens_without_lagging() {
+        let session = Arc::new(session());
+        let (_, mut output, _, _) = session.attach(0, 1).unwrap();
+
+        assert!(session.try_publish(SessionOutput::Data(b"first".to_vec())).is_ok());
+        // Queue is full: second chunk is held back without touching scrollback.
+        let held = session
+            .try_publish(SessionOutput::Data(b"second".to_vec()))
+            .expect_err("full queue should hold output back");
+        assert_eq!(session.scrollback.locked().next_seq(), 5);
+
+        let waiter_session = session.clone();
+        let waiter = tokio::spawn(async move {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            waiter_session.wait_for_room(deadline).await;
+            waiter_session.try_publish(held)
+        });
+
+        // Client drains the first chunk, freeing room.
+        assert!(matches!(
+            output.recv().await,
+            Some(SessionOutput::Data(data)) if data == b"first"
+        ));
+        assert!(waiter.await.unwrap().is_ok());
+
+        // Second chunk arrives cleanly with no ReplayRequired.
+        assert!(matches!(
+            output.recv().await,
+            Some(SessionOutput::Data(data)) if data == b"second"
+        ));
+        assert_eq!(session.scrollback.locked().next_seq(), 11);
+    }
+
+    #[tokio::test]
+    async fn wait_for_room_wakes_immediately_on_detach_and_takeover() {
+        let session = Arc::new(session());
+        let (first_id, _first_rx, _, _) = session.attach(0, 1).unwrap();
+        assert!(session.try_publish(SessionOutput::Data(b"full".to_vec())).is_ok());
+        let held = session
+            .try_publish(SessionOutput::Data(b"after-detach".to_vec()))
+            .unwrap_err();
+
+        let s = session.clone();
+        let waiter = tokio::spawn(async move {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+            s.wait_for_room(deadline).await;
+            s.try_publish(held)
+        });
+        tokio::task::yield_now().await;
+        assert!(session.detach(first_id));
+
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), waiter)
+                .await
+                .expect("wait_for_room should wake promptly on detach")
+                .unwrap()
+                .is_ok()
+        );
+        assert_eq!(
+            session.scrollback.locked().replay_from(4),
+            Replay::Gap(b"after-detach".to_vec())
+        );
+
+        // Takeover while full also wakes immediately and delivers to the new client.
+        let (_, _stalled_rx, _, _) = session.attach(0, 1).unwrap();
+        assert!(session.try_publish(SessionOutput::Data(b"fill".to_vec())).is_ok());
+        let held2 = session
+            .try_publish(SessionOutput::Data(b"for-new".to_vec()))
+            .unwrap_err();
+        let s2 = session.clone();
+        let waiter2 = tokio::spawn(async move {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+            s2.wait_for_room(deadline).await;
+            s2.try_publish(held2)
+        });
+        tokio::task::yield_now().await;
+        let seen = session.scrollback.locked().next_seq();
+        let (_, mut new_rx, _, _) = session.attach(seen, 1).unwrap();
+
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), waiter2)
+                .await
+                .expect("wait_for_room should wake promptly on takeover")
+                .unwrap()
+                .is_ok()
+        );
+        assert!(matches!(
+            new_rx.recv().await,
+            Some(SessionOutput::Data(data)) if data == b"for-new"
+        ));
+    }
+
+    #[tokio::test]
+    async fn wait_for_room_times_out_for_stalled_client_and_falls_back_to_replay() {
+        tokio::time::pause();
+        let session = session();
+        let (_, mut output, _, _) = session.attach(0, 1).unwrap();
+
+        assert!(session.try_publish(SessionOutput::Data(b"first".to_vec())).is_ok());
+        let held = session
+            .try_publish(SessionOutput::Data(b"second".to_vec()))
+            .unwrap_err();
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        session.wait_for_room(deadline).await;
+        assert!(tokio::time::Instant::now() >= deadline);
+        // Client is still stalled: fall back to unconditional publish (lags client).
+        session.publish(held);
+
+        assert!(matches!(
+            output.recv().await,
+            Some(SessionOutput::Data(data)) if data == b"first"
+        ));
+        assert!(matches!(
+            output.recv().await,
+            Some(SessionOutput::ReplayRequired)
+        ));
+        let (_, _, replay, _) = session.attach(5, 1).unwrap();
+        assert_eq!(replay, Replay::Gap(b"second".to_vec()));
+    }
+
+    #[tokio::test]
+    async fn closing_session_delivers_revoked_even_when_client_queue_is_full() {
+        let store = SessionStore::new(4, Duration::from_secs(300));
+        let (local, _local_input) = Session::new("local", 1024, 8);
+        let (_, local) = store.insert(local).unwrap().unwrap();
+        let (_, mut output, _, _) = local.attach(0, 1).unwrap();
+
+        assert!(local.try_publish(SessionOutput::Data(b"full".to_vec())).is_ok());
+        assert_eq!(store.close_all("password_changed"), 1);
+
+        assert!(matches!(
+            output.recv().await,
+            Some(SessionOutput::Data(data)) if data == b"full"
+        ));
+        assert!(matches!(
+            output.recv().await,
             Some(SessionOutput::Revoked("password_changed"))
         ));
     }
