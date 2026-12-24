@@ -1612,10 +1612,10 @@ packages:
     dependency: transitive
     description:
       name: rage
-      sha256: "72f6639e6056a0b8490a72281909b21f08ae90e41173deaeba23421b8403964b"
+      sha256: "12b06e175210c5240fab28d3239795c54a82d0f4b183e6beb1849318884a8921"
       url: "https://pub.dev"
     source: hosted
-    version: "0.1.2"
+    version: "0.1.3"
   re_editor:
     dependency: transitive
     description:
@@ -2185,10 +2185,10 @@ packages:
     dependency: "direct main"
     description:
       name: webdav_client_plus
-      sha256: "696065e90c68ac04ddc3dedb0fc95d06a88f3cfd7bdaa9578f8c32b20ac6e4ec"
+      sha256: "0b90ba3b1580d30abd91a3c0ceaa7aab53645c3726877ab52883375ffb6c7dca"
       url: "https://pub.dev"
     source: hosted
-    version: "3.0.1"
+    version: "3.1.0"
   webdriver:
     dependency: transitive
     description:
