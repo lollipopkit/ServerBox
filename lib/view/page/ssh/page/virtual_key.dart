@@ -51,13 +51,13 @@ extension _VirtualKey on SSHPageState {
     // it before: another tab's terminal, and its keyboard with it.
     widget.args.focusNode?.unfocus();
     setIntroStep(0, steps: steps);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _focusTerminal());
   }
 
   void _endVirtKeyIntro() {
     if (_introStep == null) return;
     setIntroStep(null);
-    // Once the terminal has been built to take input again.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _focusTerminal());
+    whenKeysAreUp(_focusTerminal);
   }
 
   /// The keys the step on screen is about, or null while none is.

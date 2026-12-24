@@ -385,6 +385,8 @@ class SSHPageState extends ConsumerState<SSHPage>
   /// can be taken off again if the tab is closed first.
   VoidCallback? _introVisibilityListener;
 
+  final _introFocus = FocusScopeNode(debugLabel: 'virtKeyIntro');
+
   /// Moves the walkthrough, or ends it with a null [step].
   void setIntroStep(int? step, {List<VirtKeyIntroStep>? steps}) {
     if (!mounted) return;
@@ -603,6 +605,7 @@ class SSHPageState extends ConsumerState<SSHPage>
 
   @override
   void dispose() {
+    _introFocus.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _unwatchProgramStatus();
     // The floating window is a view onto this page's session, and draws it
@@ -1202,6 +1205,7 @@ class SSHPageState extends ConsumerState<SSHPage>
         if (step != null && steps != null && step < steps.length)
           Positioned.fill(
             child: VirtKeyIntroFocus(
+              node: _introFocus,
               onClose: _endVirtKeyIntro,
               child: GuideView(
                 steps: [for (final step in steps) step.guide],
@@ -1750,6 +1754,8 @@ class SSHPageState extends ConsumerState<SSHPage>
   /// keyboard then came up over whatever they were reading.
   void _focusTerminal({bool keyboard = true}) {
     if (!mounted || !_isVisibleSessionPage) return;
+    // In front of the terminal, and what closes it focuses the terminal.
+    if (_introStep != null) return _introFocus.requestFocus();
     widget.args.focusNode?.requestFocus();
     if (keyboard) _termKey.currentState?.requestKeyboard();
   }
@@ -1770,6 +1776,7 @@ class SSHPageState extends ConsumerState<SSHPage>
       if (visible == lastVisible) return;
       lastVisible = visible;
       if (visible) {
+        if (_introStep != null) _focusTerminal();
         _programStatusSeen();
         TermSessionManager.setActive(_sessionId, hasTerminal: true);
         if (_sess.moshLinkStatus.value?.isStale == true) {

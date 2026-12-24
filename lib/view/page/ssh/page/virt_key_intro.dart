@@ -101,52 +101,52 @@ final class VirtKeyIntroStep {
   }
 }
 
-/// Keeps a hardware keyboard with the walkthrough while it is up: Tab goes
-/// round its buttons and not the keys it describes, Escape closes it.
-class VirtKeyIntroFocus extends StatefulWidget {
+/// Keeps a hardware keyboard with the walkthrough while [node] has the focus,
+/// which is the page's to give: Tab goes round its buttons and not the keys it
+/// describes, Escape closes it.
+class VirtKeyIntroFocus extends StatelessWidget {
   const VirtKeyIntroFocus({
     super.key,
+    required this.node,
     required this.onClose,
     required this.child,
   });
 
+  final FocusScopeNode node;
   final VoidCallback onClose;
   final Widget child;
 
-  @override
-  State<VirtKeyIntroFocus> createState() => _VirtKeyIntroFocusState();
-}
-
-class _VirtKeyIntroFocusState extends State<VirtKeyIntroFocus> {
-  final _scope = FocusScopeNode(debugLabel: 'virtKeyIntro');
-  var _escaping = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _scope.requestFocus();
-    });
-  }
-
-  @override
-  void dispose() {
-    _scope.dispose();
-    super.dispose();
-  }
-
-  /// On the way up: closing focuses the terminal, where the rest of a held
-  /// press would be typed.
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
-    if (event.logicalKey != LogicalKeyboardKey.escape) {
+    // One press, one button: a held Enter would run through every step.
+    if (event is KeyRepeatEvent) return KeyEventResult.handled;
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.escape) {
       return KeyEventResult.ignored;
     }
-    if (event is KeyDownEvent) _escaping = true;
-    if (event is KeyUpEvent && _escaping) widget.onClose();
+    onClose();
     return KeyEventResult.handled;
   }
 
   @override
   Widget build(BuildContext context) =>
-      FocusScope(node: _scope, onKeyEvent: _onKey, child: widget.child);
+      FocusScope(node: node, onKeyEvent: _onKey, child: child);
+}
+
+/// Runs [then] in the next frame, or once no key is held: focused under one,
+/// a terminal is typed the rest of the press.
+void whenKeysAreUp(VoidCallback then) {
+  final keyboard = HardwareKeyboard.instance;
+  void next() => WidgetsBinding.instance
+    ..addPostFrameCallback((_) => then())
+    ..scheduleFrame();
+  if (keyboard.logicalKeysPressed.isEmpty) return next();
+  late final KeyEventCallback handler;
+  handler = (_) {
+    if (keyboard.logicalKeysPressed.isEmpty) {
+      keyboard.removeHandler(handler);
+      next();
+    }
+    return false;
+  };
+  keyboard.addHandler(handler);
 }

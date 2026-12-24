@@ -72,7 +72,9 @@ void main() {
   testWidgets('a hardware keyboard stays with the walkthrough', (tester) async {
     final terminal = FocusNode();
     final typed = <KeyEvent>[];
+    final intro = FocusScopeNode();
     addTearDown(terminal.dispose);
+    addTearDown(intro.dispose);
     var up = false;
     late StateSetter setState;
     await tester.pumpWidget(
@@ -97,7 +99,11 @@ void main() {
                   ),
                   if (up)
                     VirtKeyIntroFocus(
-                      onClose: () => set(() => up = false),
+                      node: intro,
+                      onClose: () {
+                        set(() => up = false);
+                        whenKeysAreUp(terminal.requestFocus);
+                      },
                       child: TextButton(
                         onPressed: () {},
                         child: const Text('next'),
@@ -117,6 +123,7 @@ void main() {
     terminal.unfocus();
     setState(() => up = true);
     await tester.pump();
+    intro.requestFocus();
     await tester.pump();
     terminal.requestFocus();
     await tester.pump();
@@ -130,14 +137,17 @@ void main() {
       expect(of('Ctrl').hasFocus, isFalse);
     }
 
-    // Held a while: it closes on the way up, with nothing left to type.
+    // Held past closing it: the terminal is focused after, and typed nothing.
     await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
-    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.escape);
-    await tester.pump();
-    expect(up, isTrue);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
     await tester.pump();
     expect(up, isFalse);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(terminal.hasFocus, isFalse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump();
+    expect(terminal.hasFocus, isTrue);
     expect(typed, isEmpty);
   });
 }
