@@ -76,6 +76,7 @@ void main() {
     addTearDown(terminal.dispose);
     addTearDown(intro.dispose);
     var up = false;
+    var next = 0;
     late StateSetter setState;
     await tester.pumpWidget(
       MaterialApp(
@@ -102,10 +103,12 @@ void main() {
                       node: intro,
                       onClose: () {
                         set(() => up = false);
-                        whenKeysAreUp(terminal.requestFocus);
+                        WidgetsBinding.instance.addPostFrameCallback(
+                          (_) => terminal.requestFocus(),
+                        );
                       },
                       child: TextButton(
-                        onPressed: () {},
+                        onPressed: () => next++,
                         child: const Text('next'),
                       ),
                     ),
@@ -137,15 +140,24 @@ void main() {
       expect(of('Ctrl').hasFocus, isFalse);
     }
 
-    // Held past closing it: the terminal is focused after, and typed nothing.
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
-    await tester.pump();
-    expect(up, isFalse);
-    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.escape);
-    await tester.pump();
-    expect(terminal.hasFocus, isFalse);
+    // However long it is held, a key acts once, as it comes up.
+    Future<void> hold(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(key);
+      await tester.sendKeyRepeatEvent(key);
+      await tester.sendKeyRepeatEvent(key);
+      await tester.pump();
+    }
+
+    await hold(LogicalKeyboardKey.enter);
+    expect(next, 0);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    expect(next, 1);
+
+    await hold(LogicalKeyboardKey.escape);
+    expect(up, isTrue);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
     await tester.pump();
+    expect(up, isFalse);
     await tester.pump();
     expect(terminal.hasFocus, isTrue);
     expect(typed, isEmpty);

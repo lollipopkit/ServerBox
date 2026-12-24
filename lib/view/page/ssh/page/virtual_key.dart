@@ -57,7 +57,8 @@ extension _VirtualKey on SSHPageState {
   void _endVirtKeyIntro() {
     if (_introStep == null) return;
     setIntroStep(null);
-    whenKeysAreUp(_focusTerminal);
+    // Once the terminal has been built to take the focus again.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _focusTerminal());
   }
 
   /// The keys the step on screen is about, or null while none is.
