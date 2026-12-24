@@ -1125,14 +1125,19 @@ class SSHPageState extends ConsumerState<SSHPage>
           // meanwhile: it would come up over the keys being described.
           // [_endVirtKeyIntro] raises it.
           readOnly: _introStep != null,
-          onKeyEvent: (focusNode, event) => _ctrlACShortcuts.handle(
-            focusNode: focusNode,
-            event: event,
-            controller: _terminalController,
-            termKey: _termKey,
-            onSelectAll: _onTerminalSelectAll,
-            customShortcuts: appShortcuts,
-          ),
+          onKeyEvent: (focusNode, event) {
+            // A hardware keyboard's Enter and Ctrl chords do not go by
+            // [readOnly], and half of what is typed is worse than none.
+            if (_introStep != null) return KeyEventResult.handled;
+            return _ctrlACShortcuts.handle(
+              focusNode: focusNode,
+              event: event,
+              controller: _terminalController,
+              termKey: _termKey,
+              onSelectAll: _onTerminalSelectAll,
+              customShortcuts: appShortcuts,
+            );
+          },
           // The app's own chords, ahead of the shell: one whose command has
           // somewhere to run above this page — the workspace's, inside a
           // workspace — is the app's, and the rest still reach the shell.
