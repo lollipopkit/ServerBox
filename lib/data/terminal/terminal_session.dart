@@ -29,7 +29,6 @@ import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/redrawing_shell.dart';
 import 'package:server_box/data/terminal/shell_pin.dart';
 import 'package:server_box/data/terminal/terminal_output_buffer.dart';
@@ -152,6 +151,10 @@ class TerminalSession {
   /// session answers before one shows it, and while none does.
   static final colorScheme = ValueNotifier(TerminalColorScheme.defaultDark);
 
+  /// How many lines the next session's terminal keeps: the setting, handed in
+  /// at launch.
+  static int Function() scrollback = () => 10000;
+
   void _syncColorScheme() => terminal.updateColorScheme(colorScheme.value);
 
   static int _serials = 0;
@@ -176,7 +179,7 @@ class TerminalSession {
   };
 
   final terminal = Terminal(
-    maxLines: Stores.setting.termScrollback.fetch().clamp(1000, 1000000),
+    maxLines: scrollback().clamp(1000, 1000000),
     platform: hostTerminalPlatform,
     colorScheme: colorScheme.value,
   );

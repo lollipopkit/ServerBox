@@ -56,6 +56,7 @@ import 'package:server_box/data/store/sync_skills.dart';
 import 'package:server_box/data/store/sync_themes.dart';
 import 'package:server_box/data/store/tables.dart';
 import 'package:server_box/data/terminal/session_manager.dart';
+import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/hive/legacy_adapters.dart';
 import 'package:server_box/src/rust/frb_generated.dart';
 import 'package:server_box/view/agent/host.dart';
@@ -310,6 +311,7 @@ Future<void> initApp(
   // Phase 3: initialize Agent runtime, motion setting, and Linux rootfs check
   // concurrently before the first frame.
   configFlTty();
+  TerminalSession.scrollback = Stores.setting.termScrollback.fetch;
   await Future.wait([
     LlmHost.init(),
     AppMotion.init(),

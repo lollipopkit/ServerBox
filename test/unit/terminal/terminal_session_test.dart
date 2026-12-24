@@ -12,7 +12,6 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/redrawing_shell.dart';
 import 'package:server_box/data/terminal/shell_pin.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
@@ -276,7 +275,9 @@ void main() {
     });
 
     test('the scrollback is as long as set', () async {
-      Stores.setting.termScrollback.put(2000);
+      final scrollback = TerminalSession.scrollback;
+      addTearDown(() => TerminalSession.scrollback = scrollback);
+      TerminalSession.scrollback = () => 2000;
       final session = TerminalSession(source: ServerSource(ssh));
       session.bindForeground(_Printer(lines: 5000));
       expect(session.terminal.maxLines, 2000);
