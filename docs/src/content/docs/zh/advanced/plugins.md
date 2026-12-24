@@ -5,7 +5,7 @@ description: 在 ServerBox 中安装、管理与自定义 WebAssembly（.fsba）
 
 ServerBox 内置了 App 端与 [ServerBox Monitor](/docs/zh/advanced/monitor-agent/) 统一的 **WebAssembly Component Model** 插件系统（`.fsba`）。
 
-插件运行在沙箱化的 `wasmtime` 运行时中：在 macOS、Linux、Windows 与 Android 上使用 Cranelift 编译执行，在 iOS 上通过 Pulley64 字节码解释器运行（无 JIT、不下载原生二进制）。导出声明式 `sbm:app/ui@0.1.0` 接口的插件在 App 中直接使用原生 Flutter 组件渲染，在 Monitor 中使用原生 `desk/lk` 组件渲染。
+插件运行在沙箱化的 `wasmtime` 运行时中：Monitor 以及 Linux、Windows 与 Android 上的 App 使用 Cranelift 编译执行，iOS 与 macOS 上的 App 通过 Pulley64 字节码解释器运行（无 JIT、不下载原生二进制）。导出声明式 `sbm:app/ui@0.1.0` 接口的插件在 App 中直接使用原生 Flutter 组件渲染，在 Monitor 中使用原生 `desk/lk` 组件渲染。
 
 ## 内置插件
 

@@ -1,6 +1,6 @@
 //! Shared Wasmtime engine with platform-appropriate execution backend
-//! (Pulley bytecode interpreter on iOS and 32-bit targets, Cranelift native
-//! elsewhere) and race-free disk-backed `.cwasm` caching.
+//! (Pulley bytecode interpreter on iOS, in the macOS app and on 32-bit targets,
+//! Cranelift native elsewhere) and race-free disk-backed `.cwasm` caching.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -50,11 +50,17 @@ impl Drop for EpochActivityGuard {
     }
 }
 
-/// Whether this target platform must run under the Pulley bytecode interpreter.
+/// Whether this build must run under the Pulley bytecode interpreter.
+///
+/// macOS: the app ships with the hardened runtime, which kills a process that
+/// executes pages it wrote (`CODESIGNING, Invalid Page`). `allow-jit` covers
+/// `MAP_JIT` memory only, which Wasmtime does not use, and
+/// `allow-unsigned-executable-memory` would lift the protection for the whole
+/// app. The Monitor is not hardened, builds without `pulley` and stays native.
 pub const fn platform_requires_pulley() -> bool {
     cfg!(target_os = "ios")
+        || cfg!(all(target_os = "macos", feature = "pulley"))
         || cfg!(target_pointer_width = "32")
-        || cfg!(all(target_arch = "arm", target_os = "android"))
 }
 
 const fn pulley_target_name() -> &'static str {
@@ -133,7 +139,7 @@ pub fn shared_engine() -> &'static Engine {
     ENGINE.get_or_init(|| build_engine(false).expect("wasmtime engine"))
 }
 
-fn cache_path_for(engine: &Engine, digest: &str, cache: &Path) -> PathBuf {
+pub(crate) fn cache_path_for(engine: &Engine, digest: &str, cache: &Path) -> PathBuf {
     if engine.is_pulley() {
         cache.join(format!("{digest}-{}.cwasm", pulley_target_name()))
     } else {

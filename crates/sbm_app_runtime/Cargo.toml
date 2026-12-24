@@ -6,8 +6,9 @@ publish = false
 
 [features]
 default = []
-# Bytecode interpreter backend required on iOS (no JIT / W^X) and 32-bit
-# Android (`armv7-linux-androideabi`, unsupported by Cranelift native).
+# The app's build. Bytecode interpreter backend, required on iOS (no JIT / W^X),
+# in the macOS app (hardened runtime, see `platform_requires_pulley`) and on
+# 32-bit Android (`armv7-linux-androideabi`, unsupported by Cranelift native).
 pulley = ["wasmtime/pulley"]
 
 [dependencies]

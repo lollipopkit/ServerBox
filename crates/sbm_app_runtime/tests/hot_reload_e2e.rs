@@ -2016,6 +2016,17 @@ fn cached_metadata_restores_lazily_and_prunes_orphan_cwasm_cache() {
     let cache_dir = root.join("cache");
     let orphan = cache_dir.join("0000000000000000-pulley64.cwasm");
     std::fs::write(&orphan, b"stale-cache").unwrap();
+    // One the active plugin left under another backend goes too.
+    let other_backend = cache_dir.join(format!("{active_digest}-other.cwasm"));
+    std::fs::write(&other_backend, b"stale-cache").unwrap();
+    let compiled = || {
+        std::fs::read_dir(&cache_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "cwasm"))
+            .count()
+    };
+    assert_eq!(compiled(), 3);
 
     let mgr2 = PluginManager::new(root.clone()).unwrap();
     let listed = mgr2.list("en");
@@ -2023,6 +2034,8 @@ fn cached_metadata_restores_lazily_and_prunes_orphan_cwasm_cache() {
     assert_eq!(listed[0].id, "lk.lazy_probe");
     assert_eq!(listed[0].wasm_digest, active_digest);
     assert!(!orphan.exists(), "orphan .cwasm cache file should be pruned on restore");
+    assert!(!other_backend.exists(), "another backend's .cwasm should be pruned on restore");
+    assert_eq!(compiled(), 1, "the active plugin's own .cwasm stays");
 }
 
 #[test]

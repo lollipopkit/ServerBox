@@ -208,7 +208,7 @@
 - [RDP 和 VNC](https://serverbox.lollipopkit.com/docs/zh/advanced/remote-desktop/)，可以连服务器本身，也可以连它能访问到的其他桌面。
 - Docker 与 Podman、电源控制、端口转发和代码片段。
 - 管理 libvirt 和 Proxmox VE 上的虚拟机与容器（快照、硬件配置、备份、VNC 与串口控制台），以及通过 Redfish 管理服务器硬件（[BMC](https://serverbox.lollipopkit.com/docs/zh/advanced/bmc/)：传感器、电源、日志、磁盘、启动项与虚拟介质）。
-- **统一插件系统（`.fsba`）：** 基于 WebAssembly Component Model 的跨端插件系统，可在 App（含 iOS，通过 Wasmtime Pulley64 字节码解释器运行）与 Monitor 中原生运行。默认内置 12 款官方插件（进程、systemd 系统服务、用户与组、防火墙规则、存储、传感器、GPU、电池、网络共享、定时任务、`iperf`、YABS 性能基准），支持将摘要直接融入服务器详情卡片，并提供显式权限审批、卡片位置控制、可搜索/排序的快捷插件面板与开发热重载（[插件系统](https://serverbox.lollipopkit.com/docs/zh/advanced/plugins/)）。
+- **统一插件系统（`.fsba`）：** 基于 WebAssembly Component Model 的跨端插件系统，可在 App（含 iOS 与 macOS，通过 Wasmtime Pulley64 字节码解释器运行）与 Monitor 中原生运行。默认内置 12 款官方插件（进程、systemd 系统服务、用户与组、防火墙规则、存储、传感器、GPU、电池、网络共享、定时任务、`iperf`、YABS 性能基准），支持将摘要直接融入服务器详情卡片，并提供显式权限审批、卡片位置控制、可搜索/排序的快捷插件面板与开发热重载（[插件系统](https://serverbox.lollipopkit.com/docs/zh/advanced/plugins/)）。
 - **Monitor 网页面板：** 桌面风格 Web 界面，内置常用服务器管理工具，支持 Docker Compose [Monitor 应用](https://serverbox.lollipopkit.com/docs/zh/advanced/monitor-apps/)、沙箱化的第三方[桌面应用](https://serverbox.lollipopkit.com/docs/zh/advanced/monitor-desk-apps/)（`.fsba`）、加密的 [Monitor 配置备份](https://serverbox.lollipopkit.com/docs/zh/advanced/monitor-backup/) 以及 [Monitor Agent 模式](https://serverbox.lollipopkit.com/docs/zh/advanced/monitor-agent-mode/)。
 
 **AI 与自动化**

@@ -14,7 +14,7 @@ use thiserror::Error;
 use tokio::sync::{broadcast, watch};
 use wasmtime::Engine;
 
-use crate::engine::{atomic_write_unique, remove_cached_component, shared_engine};
+use crate::engine::{atomic_write_unique, cache_path_for, remove_cached_component, shared_engine};
 use crate::hooks::{HookEvent, HookKind};
 use crate::image::{MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES};
 use crate::metrics::MetricStore;
@@ -1006,34 +1006,31 @@ impl PluginManager {
         self.prune_orphan_cache_files();
     }
 
-    /// Removes orphaned `.cwasm` artifacts in `cache/` not referenced by any
-    /// currently installed or unresolved plugin record.
+    /// Removes `.cwasm` artifacts in `cache/` that no installed or unresolved
+    /// plugin record references, or that another engine backend compiled.
     fn prune_orphan_cache_files(&self) {
-        let active_digests: BTreeSet<String> = {
+        let cache = self.cache_dir();
+        let active: BTreeSet<PathBuf> = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let mut set: BTreeSet<String> = st
+            let mut set: BTreeSet<PathBuf> = st
                 .plugins
                 .values()
-                .map(|p| p.wasm_digest.clone())
+                .map(|p| cache_path_for(&self.engine, &p.wasm_digest, &cache))
                 .collect();
             for u in st.unresolved.values() {
                 if let Some(meta) = u.record.cached_meta.as_ref() {
-                    set.insert(meta.wasm_digest.clone());
+                    set.insert(cache_path_for(&self.engine, &meta.wasm_digest, &cache));
                 }
             }
             set
         };
-        let Ok(entries) = std::fs::read_dir(self.cache_dir()) else { return };
+        let Ok(entries) = std::fs::read_dir(&cache) else { return };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) != Some("cwasm") {
                 continue;
             }
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let digest = stem.split('-').next().unwrap_or(stem);
-            if !active_digests.contains(digest) {
+            if !active.contains(&path) {
                 let _ = std::fs::remove_file(&path);
             }
         }

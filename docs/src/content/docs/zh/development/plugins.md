@@ -3,7 +3,7 @@ title: 插件开发指南
 description: 构建、热重载并打包面向 ServerBox App 与 Monitor 的跨端 WebAssembly（.fsba）插件
 ---
 
-ServerBox 插件是基于 **WebAssembly Component Model** 的 `.fsba` 归档包（gzipped tar），目标为 `wasm32-wasip2`。同一份插件包可同时运行在 Flutter App（macOS、Linux、Windows、Android 使用 Cranelift；iOS 使用 Wasmtime Pulley64 字节码解释器）与 [ServerBox Monitor](/docs/zh/advanced/monitor-agent/) 中。
+ServerBox 插件是基于 **WebAssembly Component Model** 的 `.fsba` 归档包（gzipped tar），目标为 `wasm32-wasip2`。同一份插件包可同时运行在 Flutter App（Linux、Windows、Android 使用 Cranelift；iOS 与 macOS 使用 Wasmtime Pulley64 字节码解释器）与 [ServerBox Monitor](/docs/zh/advanced/monitor-agent/) 中。
 
 如需编写仅面向 Monitor 网页桌面的自定义 HTML/iframe 桌面应用，请参阅[开发桌面应用](/docs/zh/development/desk-apps/)。
 

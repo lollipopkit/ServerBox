@@ -451,8 +451,8 @@ async fn bench_mode(label: &str, force_pulley: bool, iterations: usize) {
 }
 
 #[tokio::test]
-async fn benchmark_ephemeral_vs_resident_native_and_pulley() {
-    bench_mode("cranelift-native", false, 50).await;
+async fn benchmark_ephemeral_vs_resident_default_and_pulley() {
+    bench_mode("platform-default", false, 50).await;
     #[cfg(feature = "pulley")]
-    bench_mode("pulley64-ios-interp", true, 50).await;
+    bench_mode("pulley64", true, 50).await;
 }

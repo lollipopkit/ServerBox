@@ -332,6 +332,13 @@ jobs:
         with:
           name: bundled-plugins
           path: assets/plugins
+      # The app below is signed ad-hoc, without the hardened runtime a release
+      # has: whether plugins survive it is asked of a test binary signed with it.
+      - name: Run a plugin under the hardened runtime
+        if: matrix.arch == 'arm64'
+        run: |
+          rustup target add wasm32-wasip2
+          cargo test --locked -p sbm_app_runtime --features pulley --test hardened_runtime
       - name: Sign locally
         shell: bash
         run: |

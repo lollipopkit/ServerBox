@@ -936,6 +936,13 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      # The app below is signed ad-hoc, without the hardened runtime a release
+      # has: whether plugins survive it is asked of a test binary signed with it.
+      - name: Run a plugin under the hardened runtime
+        run: |
+          rustup target add wasm32-wasip2
+          cargo test --locked -p sbm_app_runtime --features pulley --test hardened_runtime
+
       # No signing identity here, and none needed: the app is signed ad-hoc so
       # it can run at all. The entitlements go with it — trimmed to the ones
       # that do not need a provisioning profile, keeping the only one these

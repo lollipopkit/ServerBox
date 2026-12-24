@@ -5,7 +5,7 @@ description: Install, manage, and customize WebAssembly (.fsba) plugins in Serve
 
 ServerBox includes a unified **WebAssembly Component Model** plugin system (`.fsba`) shared between the Flutter App and [ServerBox Monitor](/docs/advanced/monitor-agent/).
 
-Plugins execute inside a sandboxed `wasmtime` runtime — using Cranelift on macOS, Linux, Windows, and Android, and the Pulley64 bytecode interpreter on iOS (no JIT, no downloaded native binaries). Plugins exporting the declarative `sbm:app/ui@0.1.0` interface render directly with native Flutter widgets in the App and native `desk/lk` components in Monitor.
+Plugins execute inside a sandboxed `wasmtime` runtime — using Cranelift in Monitor and in the App on Linux, Windows, and Android, and the Pulley64 bytecode interpreter in the App on iOS and macOS (no JIT, no downloaded native binaries). Plugins exporting the declarative `sbm:app/ui@0.1.0` interface render directly with native Flutter widgets in the App and native `desk/lk` components in Monitor.
 
 ## Built-in plugins
 
