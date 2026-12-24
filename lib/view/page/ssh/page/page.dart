@@ -1121,23 +1121,14 @@ class SSHPageState extends ConsumerState<SSHPage>
           ),
           hideScrollBar: false,
           focusNode: widget.args.focusNode,
-          // No keyboard under the walkthrough, whoever focuses the terminal
-          // meanwhile: it would come up over the keys being described.
-          // [_endVirtKeyIntro] raises it.
-          readOnly: _introStep != null,
-          onKeyEvent: (focusNode, event) {
-            // A hardware keyboard's Enter and Ctrl chords do not go by
-            // [readOnly], and half of what is typed is worse than none.
-            if (_introStep != null) return KeyEventResult.handled;
-            return _ctrlACShortcuts.handle(
-              focusNode: focusNode,
-              event: event,
-              controller: _terminalController,
-              termKey: _termKey,
-              onSelectAll: _onTerminalSelectAll,
-              customShortcuts: appShortcuts,
-            );
-          },
+          onKeyEvent: (focusNode, event) => _ctrlACShortcuts.handle(
+            focusNode: focusNode,
+            event: event,
+            controller: _terminalController,
+            termKey: _termKey,
+            onSelectAll: _onTerminalSelectAll,
+            customShortcuts: appShortcuts,
+          ),
           // The app's own chords, ahead of the shell: one whose command has
           // somewhere to run above this page — the workspace's, inside a
           // workspace — is the app's, and the rest still reach the shell.
@@ -1198,7 +1189,14 @@ class SSHPageState extends ConsumerState<SSHPage>
     final terminalContent = Stack(
       fit: StackFit.passthrough,
       children: [
-        terminalWithProgress,
+        // Not to be focused under the walkthrough, whoever asks meanwhile: the
+        // keyboard would come up over the keys being described, and a hardware
+        // one type into a shell nobody is looking at. [_endVirtKeyIntro]
+        // focuses it.
+        ExcludeFocus(
+          excluding: _introStep != null,
+          child: terminalWithProgress,
+        ),
         // Over the terminal and no further: the keys the walkthrough is
         // pointing at are the `Scaffold`'s bottom bar, outside this body, and
         // so stay lit while everything it says is below the tmux window bar.

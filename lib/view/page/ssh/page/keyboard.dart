@@ -2,6 +2,8 @@ part of 'page.dart';
 
 extension _Keyboard on SSHPageState {
   void _handleEscKeyOrBackButton() {
+    // Out of the walkthrough first, which is what is in front.
+    if (_introStep != null) return _endVirtKeyIntro();
     _terminal.keyInput(TerminalKey.escape);
     HapticFeedback.lightImpact();
   }
@@ -42,6 +44,14 @@ extension _Keyboard on SSHPageState {
     // handled as many times as there were tabs.
     if (!mounted || !_keyboardHandlerActive || !_isVisibleSessionPage) {
       return false;
+    }
+    if (_introStep != null) {
+      if (event is! KeyDownEvent ||
+          event.logicalKey != LogicalKeyboardKey.escape) {
+        return false;
+      }
+      _handleEscKeyOrBackButton();
+      return true;
     }
     if (event is KeyDownEvent) {
       // The clipboard chords are deliberately *not* here. `TerminalView` binds
