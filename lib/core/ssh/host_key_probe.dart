@@ -12,7 +12,6 @@ import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
-import 'package:server_box/data/res/default.dart';
 import 'package:server_box/data/store/credential.dart';
 import 'package:server_box/data/store/node.dart';
 import 'package:server_box/data/store/pending_ref.dart';
@@ -49,9 +48,12 @@ Future<HostKeyId?> probeHostKey(
     (n) => n is TailscaleNode || n is TailcatNode || n is CloudflareNode,
   );
   final resolved = RouteDialService.resolveTimeout(timeout);
+  // A tunnel takes a while to come up: a shorter timeout the user set would
+  // end before it does.
+  const minTunnelTimeout = Duration(seconds: 15);
   final effectiveTimeout =
-      timeout == null && slowStart && resolved < kConnectTimeout
-      ? kConnectTimeout
+      timeout == null && slowStart && resolved < minTunnelTimeout
+      ? minTunnelTimeout
       : resolved;
   final credentials =
       credentialsById ??

@@ -58,4 +58,12 @@ void main() {
     Stores.setting.timeout.remove();
     expect(RouteDialService.resolveTimeout(), kConnectTimeout);
   });
+
+  test('the timeout defaults to 60s, stored only once chosen', () {
+    expect(RouteDialService.resolveTimeout(), const Duration(seconds: 60));
+    expect(Stores.setting.get<int>('timeOut'), isNull);
+
+    Stores.setting.timeout.put(5);
+    expect(RouteDialService.resolveTimeout(), const Duration(seconds: 5));
+  });
 }
