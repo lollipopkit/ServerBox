@@ -733,7 +733,8 @@ void main() {
       tester,
     ) async {
       // The card is an `InkWell` and the dot is hit-tested by hand, so they are
-      // two ways to one place -- and past `labelLimit` the dot is the only one.
+      // two ways to one place -- and for dots beyond the visible card cap, the
+      // dot is how their card is revealed.
       addServer('a', '8.8.8.8', name: 'washington');
       await show(tester, ['a']);
       await tester.tap(find.text('washington'));

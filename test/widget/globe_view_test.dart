@@ -27,9 +27,10 @@ void main() {
     WidgetTester tester,
     List<GlobeItem> items, {
     void Function(String)? onTap,
-    int labelLimit = 14,
+    int? labelLimit,
     GeoCoord? initial,
     bool reduceMotion = false,
+    Size viewport = const Size(400, 600),
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -40,8 +41,8 @@ void main() {
             ).copyWith(disableAnimations: reduceMotion),
             child: Scaffold(
               body: SizedBox(
-                width: 400,
-                height: 600,
+                width: viewport.width,
+                height: viewport.height,
                 child: GlobeView(
                   items: items,
                   cardSize: cardSize,
@@ -90,14 +91,58 @@ void main() {
     }
   });
 
-  testWidgets('past the limit, nothing is labelled until something is tapped', (
+  testWidgets('past the limit, the frontmost cards stay visible rather than vanishing', (
     tester,
   ) async {
-    final items = [for (var i = 0; i < 6; i++) item('s$i', i * 3.0, i * 3.0)];
+    final items = [for (var i = 0; i < 6; i++) item('s$i', i * 10.0, i * 10.0)];
     await show(tester, items, labelLimit: 3);
-    for (var i = 0; i < 6; i++) {
+    // The three closest to the camera centre keep their cards; the rest stay as dots.
+    for (var i = 0; i < 3; i++) {
+      expect(find.byKey(ValueKey('card-s$i')), findsOneWidget);
+    }
+    for (var i = 3; i < 6; i++) {
       expect(find.byKey(ValueKey('card-s$i')), findsNothing);
     }
+  });
+
+  testWidgets('more than 14 total servers never wipes out cards on the near side', (
+    tester,
+  ) async {
+    // 10 visible near the camera and 10 on the far side (20 total > old cap of 14).
+    final items = [
+      for (var i = 0; i < 10; i++) item('near-$i', (i - 5) * 6.0, (i - 5) * 5.0),
+      for (var i = 0; i < 10; i++) item('far-$i', (i - 5) * 6.0, 180.0 - i * 4.0),
+    ];
+    await show(tester, items, reduceMotion: true);
+    for (var i = 0; i < 10; i++) {
+      expect(find.byKey(ValueKey('card-near-$i')), findsOneWidget);
+    }
+    for (var i = 0; i < 10; i++) {
+      expect(find.byKey(ValueKey('card-far-$i')), findsNothing);
+    }
+  });
+
+  testWidgets('a larger viewport automatically shows more cards than a smaller one', (
+    tester,
+  ) async {
+    final items = [
+      for (var i = 0; i < 20; i++)
+        item('s$i', ((i % 5) - 2) * 14.0, ((i ~/ 5) - 2) * 14.0),
+    ];
+    await show(tester, items, viewport: const Size(320, 420), reduceMotion: true);
+    final smallCount = [
+      for (var i = 0; i < 20; i++)
+        if (find.byKey(ValueKey('card-s$i')).evaluate().isNotEmpty) i,
+    ].length;
+
+    await show(tester, items, viewport: const Size(1200, 800), reduceMotion: true);
+    final largeCount = [
+      for (var i = 0; i < 20; i++)
+        if (find.byKey(ValueKey('card-s$i')).evaluate().isNotEmpty) i,
+    ].length;
+
+    expect(smallCount, greaterThan(0));
+    expect(largeCount, greaterThan(smallCount));
   });
 
   testWidgets('under the limit, everything is labelled', (tester) async {
@@ -108,7 +153,7 @@ void main() {
     }
   });
 
-  testWidgets('tapping a dot opens the server when everything is labelled', (
+  testWidgets('tapping a dot opens the server when it is already labelled', (
     tester,
   ) async {
     String? opened;
@@ -120,17 +165,57 @@ void main() {
     expect(opened, 'a');
   });
 
-  testWidgets('past the limit a tap labels first and opens second', (
+  testWidgets('tapping an unlabelled dot labels it first and opens it second', (
     tester,
   ) async {
     String? opened;
-    // `s0` sits at the camera's own coordinate, so it is what the middle of
-    // the disc hits; the rest are far enough away not to be nearer.
+    // `s0` is at the centre (labelled), `s1` is at 25 deg (labelled), and `s2`
+    // at 55 deg is unlabelled under `labelLimit: 2`.
     final items = [
       item('s0', 0, 0),
-      for (var i = 1; i < 6; i++) item('s$i', 0, i * 25.0),
+      item('s1', 0, 25),
+      item('s2', 0, 55),
     ];
-    await show(tester, items, onTap: (id) => opened = id, labelLimit: 3);
+    await show(
+      tester,
+      items,
+      onTap: (id) => opened = id,
+      labelLimit: 2,
+      reduceMotion: true,
+    );
+    expect(find.byKey(const ValueKey('card-s0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card-s1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card-s2')), findsNothing);
+
+    // Radius for 400x600 is 400 / 2 * 0.62 = 124; lon 55 deg projects to
+    // center.dx + sin(55 deg) * 124 ≈ center.dx + 101.6.
+    final center = tester.getCenter(find.byType(GlobeView));
+    final s2Dot = center + const Offset(101.6, 0);
+
+    await tester.tapAt(s2Dot);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opened, isNull, reason: 'the first tap reveals its card');
+    expect(find.byKey(const ValueKey('card-s2')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card-s0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card-s1')), findsNothing);
+
+    await tester.tapAt(s2Dot);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opened, 's2', reason: 'the second tap opens it');
+  });
+
+  testWidgets('at labelLimit 0 a tap labels first and opens second', (
+    tester,
+  ) async {
+    String? opened;
+    final items = [
+      item('s0', 0, 0),
+      for (var i = 1; i < 4; i++) item('s$i', 0, i * 25.0),
+    ];
+    await show(tester, items, onTap: (id) => opened = id, labelLimit: 0);
+    for (var i = 0; i < 4; i++) {
+      expect(find.byKey(ValueKey('card-s$i')), findsNothing);
+    }
 
     final center = tester.getCenter(find.byType(GlobeView));
     await tester.tapAt(center);
@@ -143,15 +228,199 @@ void main() {
     expect(opened, 's0', reason: 'the second opens it');
   });
 
+  testWidgets('tapping co-located dots cycles through hidden servers', (
+    tester,
+  ) async {
+    String? opened;
+    final items = [
+      item('a', 0, 0),
+      item('b', 0, 0),
+      item('c', 0, 0),
+    ];
+    await show(
+      tester,
+      items,
+      onTap: (id) => opened = id,
+      labelLimit: 1,
+      reduceMotion: true,
+    );
+    // `a` is labelled initially; `b` and `c` are hidden behind the same dot.
+    expect(find.byKey(const ValueKey('card-a')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card-b')), findsNothing);
+    expect(find.byKey(const ValueKey('card-c')), findsNothing);
+
+    final center = tester.getCenter(find.byType(GlobeView));
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opened, isNull);
+    expect(find.byKey(const ValueKey('card-b')), findsOneWidget);
+
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opened, isNull);
+    expect(find.byKey(const ValueKey('card-c')), findsOneWidget);
+
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opened, isNull);
+    expect(find.byKey(const ValueKey('card-a')), findsOneWidget);
+  });
+
+  testWidgets('tap jitter across nearby clustered dots still cycles every server', (
+    tester,
+  ) async {
+    String? opened;
+    // Radius for 400x600 is 124; 0, 1.8, 3.6 deg lon project to +0, +3.9, +7.8 px.
+    final items = [
+      item('a', 0, 0),
+      item('b', 0, 1.8),
+      item('c', 0, 3.6),
+    ];
+    await show(
+      tester,
+      items,
+      onTap: (id) => opened = id,
+      labelLimit: 1,
+      reduceMotion: true,
+    );
+    expect(find.byKey(const ValueKey('card-a')), findsOneWidget);
+
+    final center = tester.getCenter(find.byType(GlobeView));
+    // First tap near `a` -> selects closest unlabelled (`b`).
+    await tester.tapAt(center + const Offset(1, 0));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byKey(const ValueKey('card-b')), findsOneWidget);
+
+    // Second tap jitters over toward `c` -> canonical cycling still picks `c`.
+    await tester.tapAt(center + const Offset(7, 0));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byKey(const ValueKey('card-c')), findsOneWidget);
+
+    // Third tap jitters back toward `a` -> cycles to `a`.
+    await tester.tapAt(center + const Offset(1, 0));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byKey(const ValueKey('card-a')), findsOneWidget);
+    expect(opened, isNull);
+  });
+
+  testWidgets('partially labelled cluster cycles through hidden co-located servers', (
+    tester,
+  ) async {
+    String? opened;
+    final items = [
+      item('a', 0, 0),
+      item('b', 0, 0),
+      item('c', 0, 0),
+    ];
+    await show(
+      tester,
+      items,
+      onTap: (id) => opened = id,
+      labelLimit: 2,
+      reduceMotion: true,
+    );
+    // `a` and `b` are labelled initially; `c` is unlabelled.
+    expect(find.byKey(const ValueKey('card-a')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card-b')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card-c')), findsNothing);
+
+    final center = tester.getCenter(find.byType(GlobeView));
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opened, isNull);
+    expect(find.byKey(const ValueKey('card-c')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card-a')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card-b')), findsNothing);
+
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opened, isNull);
+    expect(find.byKey(const ValueKey('card-b')), findsOneWidget);
+  });
+
+  testWidgets('tapping a nearby already-labelled neighbour opens it instead of a prior selection', (
+    tester,
+  ) async {
+    String? opened;
+    // `a` at 0 deg, `b` at 3.6 deg (~7.8 px apart, within cluster radius).
+    final items = [
+      item('a', 0, 0),
+      item('b', 0, 3.6),
+    ];
+    // Start at labelLimit 1 and select `b`, then widen to labelLimit 2 so both
+    // are labelled while `_selected` still points at `b`.
+    await show(
+      tester,
+      items,
+      onTap: (id) => opened = id,
+      labelLimit: 1,
+      reduceMotion: true,
+    );
+    final center = tester.getCenter(find.byType(GlobeView));
+    await tester.tapAt(center + const Offset(7.8, 0));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byKey(const ValueKey('card-b')), findsOneWidget);
+
+    await show(
+      tester,
+      items,
+      onTap: (id) => opened = id,
+      labelLimit: 2,
+      reduceMotion: true,
+    );
+    expect(find.byKey(const ValueKey('card-a')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card-b')), findsOneWidget);
+
+    // Direct tap right on `a` opens `a`, not `b`.
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opened, 'a');
+  });
+
+  testWidgets('a selected server rotated to the far side does not consume a near-side slot', (
+    tester,
+  ) async {
+    // `s0` at (0,0), `s1` at (0,30) initially visible; `far` at (0,180) on back.
+    final items = [
+      item('s0', 0, 0),
+      item('s1', 0, 30),
+      item('far', 0, 180),
+    ];
+    await show(
+      tester,
+      items,
+      labelLimit: 1,
+      reduceMotion: true,
+    );
+    // Select `s1` (lon 30 deg -> center.dx + sin(30 deg) * 124 = center.dx + 62).
+    final center = tester.getCenter(find.byType(GlobeView));
+    await tester.tapAt(center + const Offset(62, 0));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byKey(const ValueKey('card-s1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card-far')), findsNothing);
+
+    // Drag half a turn so `s1` goes to the far side and `far` comes into view.
+    final gesture = await tester.startGesture(center);
+    for (var i = 0; i < 40; i++) {
+      await gesture.moveBy(const Offset(10, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await gesture.up();
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('card-s1')), findsNothing);
+    expect(find.byKey(const ValueKey('card-far')), findsOneWidget);
+  });
+
   testWidgets('tapping nothing clears the selection rather than opening', (
     tester,
   ) async {
     String? opened;
     final items = [
       item('s0', 0, 0),
-      for (var i = 1; i < 6; i++) item('s$i', 0, i * 25.0),
+      for (var i = 1; i < 4; i++) item('s$i', 0, i * 25.0),
     ];
-    await show(tester, items, onTap: (id) => opened = id, labelLimit: 3);
+    await show(tester, items, onTap: (id) => opened = id, labelLimit: 0);
 
     final center = tester.getCenter(find.byType(GlobeView));
     await tester.tapAt(center);
@@ -163,6 +432,30 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.byKey(const ValueKey('card-s0')), findsNothing);
     expect(opened, isNull);
+  });
+
+  testWidgets('removing a selected server clears selection cleanly', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      [item('s0', 0, 0), item('s1', 0, 30)],
+      labelLimit: 0,
+      reduceMotion: true,
+    );
+    await tester.tapAt(tester.getCenter(find.byType(GlobeView)));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byKey(const ValueKey('card-s0')), findsOneWidget);
+
+    await show(
+      tester,
+      [item('s1', 0, 30)],
+      labelLimit: 0,
+      reduceMotion: true,
+    );
+    expect(find.byKey(const ValueKey('card-s0')), findsNothing);
+    expect(find.byKey(const ValueKey('card-s1')), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('dragging turns the globe', (tester) async {

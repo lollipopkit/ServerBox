@@ -7,6 +7,7 @@ import 'package:server_box/core/diag.dart';
 import 'package:server_box/data/model/server/geo.dart';
 import 'package:server_box/view/widget/globe/controller.dart';
 import 'package:server_box/view/widget/globe/land.dart';
+import 'package:server_box/view/widget/globe/layout.dart';
 import 'package:server_box/view/widget/globe/overlay.dart';
 import 'package:server_box/view/widget/globe/painter.dart';
 import 'package:server_box/view/widget/globe/projection.dart';
@@ -25,12 +26,12 @@ class GlobeView extends StatefulWidget {
     required this.cardSize,
     this.onTapItem,
     this.initialCoord,
-    this.labelLimit = 14,
+    this.labelLimit,
     this.unplaced = const [],
     this.unplacedLabel,
     this.unplacedAction,
     this.action,
-  });
+  }) : assert(labelLimit == null || labelLimit >= 0);
 
   final List<GlobeItem> items;
 
@@ -94,13 +95,14 @@ class GlobeView extends StatefulWidget {
   /// the thing the user came to look at is the thing in the middle.
   final GeoCoord? initialCoord;
 
-  /// Above this many servers, cards give way to dots.
+  /// Maximum number of cards shown simultaneously on the near hemisphere.
   ///
-  /// Not a rendering limit — the painter would happily draw two hundred. It is
-  /// the point past which the de-overlap has to push cards so far from their
-  /// points that the leader lines cross and the picture stops meaning
-  /// anything. Past it, tapping a dot labels that one.
-  final int labelLimit;
+  /// When null, [globeLabelCapacity] chooses a cap from the available viewport
+  /// and [cardSize]. Extra visible servers remain as dots rather than clearing
+  /// all cards; tapping an unlabelled dot reveals its card, and a second tap
+  /// (or tapping the card) opens it. Set to 0 to keep all cards hidden until
+  /// tapped.
+  final int? labelLimit;
 
   @override
   State<GlobeView> createState() => _GlobeViewState();
@@ -111,6 +113,40 @@ class _GlobeViewState extends State<GlobeView> with TickerProviderStateMixin {
 
   /// Which server is labelled when there are too many to label them all.
   String? _selected;
+
+  /// Previous-frame layout memory used to keep card positions and Top-K
+  /// membership continuous across drag frames without teleporting.
+  Size? _lastViewportSize;
+  Size? _lastCardSize;
+  Map<String, Offset> _lastCenters = const {};
+  Map<String, Offset> _lastAnchors = const {};
+  Set<String> _lastLabelledIds = const {};
+
+  /// Cached layout inputs & result so unrelated rebuilds (shader/land load,
+  /// theme change, status colour updates) reuse the settled placements instead
+  /// of re-running warm-start relaxation on a stationary globe.
+  ({
+    GlobeCamera camera,
+    Size size,
+    Size cardSize,
+    double unplacedHeight,
+    Size actionSize,
+    int maxLabels,
+    String? selectedId,
+    List<({String id, GeoCoord coord})> itemCoords,
+  })? _lastLayoutKey;
+  List<GlobePlacement> _lastPlacements = const [];
+
+  bool _sameItemCoords(
+    List<({String id, GeoCoord coord})> a,
+    List<GlobeItem> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id || a[i].coord != b[i].coord) return false;
+    }
+    return true;
+  }
 
   late final AnimationController _entrance = AnimationController(
     vsync: this,
@@ -221,6 +257,9 @@ class _GlobeViewState extends State<GlobeView> with TickerProviderStateMixin {
     if ((old.action == null) != (widget.action == null)) {
       _scheduleActionMeasure();
     }
+    if (_selected != null && !widget.items.any((i) => i.id == _selected)) {
+      _selected = null;
+    }
     final start = widget.initialCoord ?? widget.items.firstOrNull?.coord;
     if (_controller.faceIfUnfaced(start)) {
       _controller.syncAutoRotation();
@@ -268,42 +307,79 @@ class _GlobeViewState extends State<GlobeView> with TickerProviderStateMixin {
     setState(() => _land = land);
   }
 
-  void _onTapUp(TapUpDetails details, double radius, Offset center) {
+  void _onTapUp(
+    TapUpDetails details,
+    GlobeProjection projection,
+    Set<String> labelledIds,
+    Map<String, GlobeItem> byId,
+  ) {
     // Here as well as in `onScaleStart`, because a tap that never moves does
     // not start a scale gesture at all — the tap recognizer takes the arena.
     // Without this the globe kept turning the tapped server out of view,
     // which is the app taking back what the tap had just done.
     _controller.stopAutoRotation();
-    final hit = _controller.hitTest(
+    final cluster = _controller.hitTestCluster(
       details.localPosition,
-      radius,
-      center,
+      projection.camera.radius,
+      projection.camera.center,
       widget.items,
     );
-    if (hit == null) {
+    if (cluster.isEmpty) {
       if (_selected != null) setState(() => _selected = null);
       return;
     }
-    if (_labelsEverything) {
-      widget.onTapItem?.call(hit);
-    } else {
-      // With too many to label, the first tap names one and a second opens it.
-      setState(() => _selected = _selected == hit ? null : hit);
-      if (_selected == null) widget.onTapItem?.call(hit);
+    if (cluster.length == 1) {
+      final hit = cluster.single;
+      if (labelledIds.contains(hit)) {
+        if (_selected == hit) setState(() => _selected = null);
+        widget.onTapItem?.call(hit);
+      } else {
+        setState(() => _selected = hit);
+      }
+      return;
     }
-  }
 
-  bool get _labelsEverything => widget.items.length <= widget.labelLimit;
+    // Multiple overlapping dots share this tap target: cycle through any
+    // unlabelled server in the cluster so co-located hosts stay reachable.
+    final unlabelled = <String>{
+      for (final id in cluster)
+        if (!labelledIds.contains(id)) id,
+    };
+    if (unlabelled.isEmpty) {
+      var target = cluster.first;
+      if (_selected != null && cluster.contains(_selected)) {
+        final selectedItem = byId[_selected!];
+        final firstItem = byId[cluster.first];
+        if (selectedItem != null && firstItem != null) {
+          final delta =
+              projection.project(selectedItem.coord).offset -
+              projection.project(firstItem.coord).offset;
+          // Only prefer `_selected` when it is genuinely co-located with the
+          // tapped dot; otherwise honour a direct tap on a nearby neighbour.
+          if (delta.distance <= 2.0) target = _selected!;
+        }
+      }
+      if (_selected == target) setState(() => _selected = null);
+      widget.onTapItem?.call(target);
+      return;
+    }
 
-  /// Which servers get a card rather than only a dot.
-  ///
-  /// Everything, until there are more than [GlobeView.labelLimit] of them —
-  /// past which it is whichever one was tapped, and nothing if none was.
-  List<GlobeItem> _labelledItems() {
-    if (_labelsEverything) return widget.items;
-    final selected = _selected;
-    if (selected == null) return const [];
-    return widget.items.where((item) => item.id == selected).toList();
+    // First tap on a cluster picks the closest unlabelled dot; subsequent taps
+    // while already cycling step in a tap-independent id order so finger jitter
+    // between nearby dots can never oscillate and skip a third member.
+    String next = unlabelled.first;
+    if (_selected != null && cluster.contains(_selected)) {
+      final canonical = [...cluster]..sort();
+      final currentIdx = canonical.indexOf(_selected!);
+      for (var step = 1; step <= canonical.length; step++) {
+        final candidate = canonical[(currentIdx + step) % canonical.length];
+        if (unlabelled.contains(candidate)) {
+          next = candidate;
+          break;
+        }
+      }
+    }
+    setState(() => _selected = next);
   }
 
   @override
@@ -313,22 +389,76 @@ class _GlobeViewState extends State<GlobeView> with TickerProviderStateMixin {
       builder: (context, constraints) {
         final size = Size(constraints.maxWidth, constraints.maxHeight);
         final center = Offset(size.width / 2, size.height / 2);
-        // A disc that leaves room around it for the cards, which sit outside
-        // the globe rather than on its face.
-        final radius = size.shortestSide / 2 * 0.62 * _controller.zoom;
+        // A disc sized to leave comfortable breathing room around the perimeter
+        // while still giving clusters on the face space to spread clearly.
+        final radius =
+            size.shortestSide / 2 * kGlobeBaseRadiusFraction * _controller.zoom;
         final camera = _controller.cameraFor(radius, center);
         final projection = GlobeProjection(camera);
 
-        final labelled = _labelledItems();
-        final placements = placeGlobeItems(
-          items: labelled,
-          projection: projection,
-          size: size,
-          center: center,
-          cardSize: widget.cardSize,
-          unplacedHeight: _unplacedHeight,
-          actionSize: _actionSize,
-        );
+        final maxLabels =
+            widget.labelLimit ??
+            globeLabelCapacity(
+              size: size,
+              cardSize: widget.cardSize,
+              unplacedHeight: _unplacedHeight,
+            );
+        final prevKey = _lastLayoutKey;
+        final inputsUnchanged =
+            prevKey != null &&
+            prevKey.camera == camera &&
+            prevKey.size == size &&
+            prevKey.cardSize == widget.cardSize &&
+            prevKey.unplacedHeight == _unplacedHeight &&
+            prevKey.actionSize == _actionSize &&
+            prevKey.maxLabels == maxLabels &&
+            prevKey.selectedId == _selected &&
+            _sameItemCoords(prevKey.itemCoords, widget.items);
+
+        final List<GlobePlacement> placements;
+        if (inputsUnchanged) {
+          placements = _lastPlacements;
+        } else {
+          final sameViewport =
+              _lastViewportSize == size && _lastCardSize == widget.cardSize;
+          placements = placeGlobeItems(
+            items: widget.items,
+            projection: projection,
+            size: size,
+            center: center,
+            cardSize: widget.cardSize,
+            unplacedHeight: _unplacedHeight,
+            actionSize: _actionSize,
+            maxLabels: maxLabels,
+            selectedId: _selected,
+            stickyIds: sameViewport ? _lastLabelledIds : const {},
+            previousCenters: sameViewport ? _lastCenters : null,
+            previousAnchors: sameViewport ? _lastAnchors : null,
+          );
+          _lastViewportSize = size;
+          _lastCardSize = widget.cardSize;
+          _lastLabelledIds = {for (final p in placements) p.id};
+          _lastCenters = {for (final p in placements) p.id: p.rect.center};
+          _lastAnchors = {for (final p in placements) p.id: p.anchor};
+          _lastPlacements = placements;
+          _lastLayoutKey = (
+            camera: camera,
+            size: size,
+            cardSize: widget.cardSize,
+            unplacedHeight: _unplacedHeight,
+            actionSize: _actionSize,
+            maxLabels: maxLabels,
+            selectedId: _selected,
+            itemCoords: [
+              for (final item in widget.items)
+                (id: item.id, coord: item.coord),
+            ],
+          );
+        }
+        final labelledIds = _lastLabelledIds;
+        final selectedLeaderIdx = _selected == null
+            ? -1
+            : placements.indexWhere((p) => p.id == _selected);
         final byId = {for (final item in widget.items) item.id: item};
 
         return AnimatedBuilder(
@@ -345,7 +475,7 @@ class _GlobeViewState extends State<GlobeView> with TickerProviderStateMixin {
                 onScaleStart: _controller.onScaleStart,
                 onScaleUpdate: (d) => _controller.onScaleUpdate(d, radius),
                 onScaleEnd: (d) => _controller.onScaleEnd(d, radius),
-                onTapUp: (d) => _onTapUp(d, radius, center),
+                onTapUp: (d) => _onTapUp(d, projection, labelledIds, byId),
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
@@ -364,35 +494,42 @@ class _GlobeViewState extends State<GlobeView> with TickerProviderStateMixin {
                                 ? 1
                                 : 0.86 + 0.14 * t,
                             child: CustomPaint(
-                            painter: GlobePainter(
-                              projection: projection,
-                              land: _land,
-                              markers: [
-                                for (final item in widget.items)
-                                  (
-                                    id: item.id,
-                                    coord: item.coord,
-                                    color: item.color,
-                                  ),
-                              ],
-                              leaders: [
-                                for (final p in placements)
-                                  (
-                                    card: p.rect,
-                                    anchor: p.anchor,
-                                    fade: horizonFadeAt(p.depth),
-                                  ),
-                              ],
-                              palette: palette,
-                              shader: _shader,
-                              opacity: t,
+                              painter: GlobePainter(
+                                projection: projection,
+                                land: _land,
+                                markers: [
+                                  for (final item in widget.items)
+                                    (
+                                      id: item.id,
+                                      coord: item.coord,
+                                      color: item.color,
+                                    ),
+                                ],
+                                leaders: [
+                                  for (final p in placements)
+                                    (
+                                      card: p.rect,
+                                      anchor: p.anchor,
+                                      fade: horizonFadeAt(p.depth),
+                                    ),
+                                ],
+                                palette: palette,
+                                shader: _shader,
+                                opacity: t,
+                                labelledIds: labelledIds,
+                                selectedId: _selected,
+                                selectedLeaderIndex: selectedLeaderIdx >= 0
+                                    ? selectedLeaderIdx
+                                    : null,
+                              ),
                             ),
                           ),
                         ),
-                        ),
                       ),
                     ),
-                    for (final placement in placements)
+                    // Reversed so the selected and frontmost cards paint on top
+                    // and win taps if a crowded viewport forces slight overlap.
+                    for (final placement in placements.reversed)
                       Positioned(
                         // Keyed, and it is not decoration: the placements are
                         // sorted front to back, so two servers swapping depth

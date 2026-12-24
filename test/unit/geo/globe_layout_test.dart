@@ -115,6 +115,21 @@ void main() {
     );
   });
 
+  test('prioritizedId claims the ideal spot even at lower depth', () {
+    final placed = layoutGlobeCards(
+      anchors: [
+        anchor('front', const Offset(200, 140), 0.95),
+        anchor('picked', const Offset(200, 140), 0.10),
+      ],
+      bounds: bounds,
+      globeCenter: globeCenter,
+      prioritizedId: 'picked',
+    );
+    final solo = run([anchor('picked', const Offset(200, 140), 0.10)]).single;
+    expect(placed.first.id, 'picked');
+    expect(placed.first.rect, solo.rect);
+  });
+
   test('everything stays inside the bounds', () {
     // Anchored in a corner, where separation and clamping fight each other.
     final placed = run([
@@ -224,6 +239,117 @@ void main() {
     expect(
       placed.map((p) => p.anchor).toSet(),
       {const Offset(120, 160), const Offset(124, 164)},
+    );
+  });
+
+  test('cards fan around a local marker cluster without covering any marker', () {
+    // Four nearby points near the middle of a generous viewport: cards should
+    // ring the cluster rather than sitting on top of any dot (including extra
+    // unlabelled markers passed in `markers`).
+    const bigBounds = Rect.fromLTWH(0, 0, 800, 800);
+    const bigCenter = Offset(400, 400);
+    final dots = const [
+      Offset(390, 390),
+      Offset(415, 392),
+      Offset(392, 415),
+      Offset(418, 412),
+      Offset(404, 404), // extra unlabelled dot in the middle
+    ];
+    final placed = layoutGlobeCards(
+      anchors: [
+        anchor('a', dots[0], 0.9),
+        anchor('b', dots[1], 0.88),
+        anchor('c', dots[2], 0.86),
+        anchor('d', dots[3], 0.84),
+      ],
+      bounds: bigBounds,
+      globeCenter: bigCenter,
+      markers: dots,
+    );
+    expect(anyOverlap(placed), isFalse);
+    for (final p in placed) {
+      for (final dot in dots) {
+        expect(
+          p.rect.contains(dot),
+          isFalse,
+          reason: '${p.id} covered marker $dot',
+        );
+      }
+    }
+  });
+
+  test('warm start places a newly entering card into free space without shoving existing cards', () {
+    const bigBounds = Rect.fromLTWH(0, 0, 800, 800);
+    const bigCenter = Offset(400, 400);
+    final initial = layoutGlobeCards(
+      anchors: [
+        anchor('a', const Offset(360, 360), 0.9),
+        anchor('b', const Offset(430, 360), 0.88),
+      ],
+      bounds: bigBounds,
+      globeCenter: bigCenter,
+    );
+    final prevCenters = {for (final p in initial) p.id: p.rect.center};
+    final prevAnchors = {for (final p in initial) p.id: p.anchor};
+
+    final next = layoutGlobeCards(
+      anchors: [
+        anchor('a', const Offset(361, 360), 0.9),
+        anchor('b', const Offset(431, 360), 0.88),
+        // Newcomer right next to `a`
+        anchor('c', const Offset(362, 361), 0.85),
+      ],
+      bounds: bigBounds,
+      globeCenter: bigCenter,
+      previousCenters: prevCenters,
+      previousAnchors: prevAnchors,
+    );
+
+    expect(anyOverlap(next), isFalse);
+    for (final id in const ['a', 'b']) {
+      final before = prevCenters[id]!;
+      final after = next.firstWhere((p) => p.id == id).rect.center;
+      expect(
+        (after - before).distance,
+        lessThan(10.0),
+        reason: 'settled card $id was shoved by newcomer',
+      );
+    }
+  });
+
+  test('a lone card near the top edge moves clear of its own marker dot', () {
+    final placed = run([anchor('edge', const Offset(200, 6))]).single;
+    expect(
+      placed.rect.contains(const Offset(200, 6)),
+      isFalse,
+      reason: 'clamping to the top edge must not leave the card covering its own dot',
+    );
+  });
+
+  test('warm start clears a newly appearing unlabelled marker without creeping back over it', () {
+    final first = run([anchor('a', const Offset(200, 200))]).single;
+    final coveredSpot = first.rect.center;
+    var prevCenters = {'a': first.rect.center};
+    final prevAnchors = {'a': first.anchor};
+
+    late GlobePlacement latest;
+    for (var frame = 0; frame < 6; frame++) {
+      latest = layoutGlobeCards(
+        anchors: [anchor('a', const Offset(200, 200))],
+        bounds: bounds,
+        globeCenter: globeCenter,
+        markers: [const Offset(200, 200), coveredSpot],
+        prioritizedId: 'a',
+        previousCenters: prevCenters,
+        previousAnchors: prevAnchors,
+      ).single;
+      prevCenters = {'a': latest.rect.center};
+    }
+
+    expect(
+      latest.rect.contains(coveredSpot),
+      isFalse,
+      reason: 'warm-start relaxation must stay clear of markers across frames',
     );
   });
 }

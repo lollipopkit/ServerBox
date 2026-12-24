@@ -48,6 +48,9 @@ void main() {
     List<GlobeMarker> markers = const [],
     List<GlobeLeader> leaders = const [],
     double opacity = 1,
+    Set<String>? labelledIds,
+    String? selectedId,
+    int? selectedLeaderIndex,
   }) => GlobePainter(
     projection: projection ?? facing(0, 0),
     land: land,
@@ -56,6 +59,9 @@ void main() {
     palette: palette,
     shader: null,
     opacity: opacity,
+    labelledIds: labelledIds,
+    selectedId: selectedId,
+    selectedLeaderIndex: selectedLeaderIndex,
   );
 
   /// Paints [p] and hands back the pixels, ARGB-per-int at 1x.
@@ -227,6 +233,64 @@ void main() {
       );
       expect(faded.redAt(200, 200), lessThan(full.redAt(200, 200)));
     });
+
+    test('an unlabelled dot gets an extra ring so it stays easy to spot', () async {
+      final labelled = await render(
+        painter(
+          markers: [(id: 'a', coord: at(0, 0), color: const Color(0xFFFF0000))],
+          labelledIds: const {'a'},
+        ),
+      );
+      final unlabelled = await render(
+        painter(
+          markers: [(id: 'a', coord: at(0, 0), color: const Color(0xFFFF0000))],
+          labelledIds: const {},
+        ),
+      );
+      expect(unlabelled.sameAs(labelled), isFalse);
+    });
+
+    test('the selected marker paints on top of co-located markers', () async {
+      // Both at (0, 0); red is listed first, blue second, so without selection
+      // blue covers red. Selecting red brings it on top.
+      final markers = [
+        (id: 'first', coord: at(0, 0), color: const Color(0xFFFF0000)),
+        (id: 'second', coord: at(0, 0), color: const Color(0xFF0000FF)),
+      ];
+      final unselected = await render(painter(markers: markers));
+      final selected = await render(
+        painter(markers: markers, selectedId: 'first'),
+      );
+      expect(unselected.blueAt(200, 200), greaterThan(unselected.redAt(200, 200)));
+      expect(selected.redAt(200, 200), greaterThan(selected.blueAt(200, 200)));
+    });
+
+    test('co-located labelled and unlabelled dots render identically regardless of list order', () async {
+      final labelled = (
+        id: 'labelled',
+        coord: at(0, 0),
+        color: const Color(0xFF00FF00),
+      );
+      final unlabelled = (
+        id: 'unlabelled',
+        coord: at(0, 0),
+        color: const Color(0xFFFF0000),
+      );
+      final forward = await render(
+        painter(
+          markers: [labelled, unlabelled],
+          labelledIds: const {'labelled'},
+        ),
+      );
+      final reversed = await render(
+        painter(
+          markers: [unlabelled, labelled],
+          labelledIds: const {'labelled'},
+        ),
+      );
+      expect(forward.sameAs(reversed), isTrue);
+      expect(forward.redAt(200, 200), greaterThan(forward.greenAt(200, 200)));
+    });
   });
 
   group('the leader lines', () {
@@ -296,6 +360,55 @@ void main() {
     test('no leaders is not an error', () async {
       final pixels = await render(painter(leaders: const []));
       expect(pixels.alphaAt(200, 200), greaterThan(0));
+    });
+
+    test('selectedLeaderIndex renders the selected leader brighter and thicker', () async {
+      final leaders = [
+        (
+          card: const Rect.fromLTWH(20, 20, 100, 40),
+          anchor: const Offset(200, 200),
+          fade: 1.0,
+        ),
+      ];
+      final normal = await render(painter(leaders: leaders));
+      final highlighted = await render(
+        painter(leaders: leaders, selectedLeaderIndex: 0),
+      );
+      expect(highlighted.sameAs(normal), isFalse);
+    });
+
+    test('purely radial leader stays straight across radial alignment without flipping', () async {
+      // Card directly above globeCenter (200, 200) and anchor on the same ray
+      // slightly left vs right of x=200: both lines should stay near x=200
+      // rather than bowing +/-16px across the axis.
+      final plain = await render(painter());
+      final left = await render(
+        painter(
+          leaders: [
+            (
+              card: const Rect.fromLTWH(150, 20, 100, 40),
+              anchor: const Offset(199.5, 160),
+              fade: 1.0,
+            ),
+          ],
+        ),
+      );
+      final right = await render(
+        painter(
+          leaders: [
+            (
+              card: const Rect.fromLTWH(150, 20, 100, 40),
+              anchor: const Offset(200.5, 160),
+              fade: 1.0,
+            ),
+          ],
+        ),
+      );
+      // Midpoint is at y = 110; an unscaled flip would bow to x ≈ 184 / 216.
+      expect(left.sameAs(plain, x: 185, y: 110), isTrue);
+      expect(right.sameAs(plain, x: 215, y: 110), isTrue);
+      expect(left.differsFrom(plain, 200, 110), isTrue);
+      expect(right.differsFrom(plain, 200, 110), isTrue);
     });
   });
 
@@ -371,6 +484,39 @@ void main() {
 
     test('says yes when the land arrives', () {
       expect(painter(land: _land(const [])).shouldRepaint(base()), isTrue);
+    });
+
+    test('tracks selectedId, selectedLeaderIndex, and labelledIds by value', () {
+      final a = painter(
+        labelledIds: const {'a'},
+        selectedId: 'a',
+        selectedLeaderIndex: 0,
+      );
+      final same = painter(
+        labelledIds: {'a'},
+        selectedId: 'a',
+        selectedLeaderIndex: 0,
+      );
+      final diffSelected = painter(
+        labelledIds: const {'a'},
+        selectedId: 'b',
+        selectedLeaderIndex: 0,
+      );
+      final diffLeader = painter(
+        labelledIds: const {'a'},
+        selectedId: 'a',
+        selectedLeaderIndex: 1,
+      );
+      final diffLabelled = painter(
+        labelledIds: const {'a', 'b'},
+        selectedId: 'a',
+        selectedLeaderIndex: 0,
+      );
+
+      expect(a.shouldRepaint(same), isFalse);
+      expect(a.shouldRepaint(diffSelected), isTrue);
+      expect(a.shouldRepaint(diffLeader), isTrue);
+      expect(a.shouldRepaint(diffLabelled), isTrue);
     });
   });
 
@@ -489,6 +635,7 @@ class _Pixels {
   int _at(int x, int y, int channel) => bytes[(y * width + x) * 4 + channel];
 
   int redAt(int x, int y) => _at(x, y, 0);
+  int greenAt(int x, int y) => _at(x, y, 1);
   int blueAt(int x, int y) => _at(x, y, 2);
   int alphaAt(int x, int y) => _at(x, y, 3);
 

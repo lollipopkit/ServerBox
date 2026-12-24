@@ -308,26 +308,70 @@ class GlobeController extends ChangeNotifier {
     syncAutoRotation();
   }
 
+  /// Radius (in logical pixels) within which projected markers are treated as
+  /// overlapping and cycled through on repeated taps.
+  static const _kClusterRadius = 10.0;
+
+  /// Finds visible items in the tapped cluster within a finger's radius of
+  /// [localPosition], ordered deterministically from closest to furthest.
+  ///
+  /// When several servers share a coordinate (or project within
+  /// [_kClusterRadius] of the nearest hit), all of them are returned so the
+  /// caller can cycle through unlabelled ones instead of locking onto the
+  /// first item in list order.
+  List<String> hitTestCluster(
+    Offset localPosition,
+    double radius,
+    Offset center,
+    List<GlobeItem> items,
+  ) {
+    if (!radius.isFinite || radius <= 0 || items.isEmpty) return const [];
+    final projection = GlobeProjection(cameraFor(radius, center));
+    final visible = <({String id, Offset offset, double depth, double dist})>[];
+    ({String id, Offset offset, double depth, double dist})? nearest;
+
+    for (final item in items) {
+      final point = projection.project(item.coord);
+      if (!point.visible) continue;
+      final dist = (point.offset - localPosition).distance;
+      final entry = (
+        id: item.id,
+        offset: point.offset,
+        depth: point.depth,
+        dist: dist,
+      );
+      visible.add(entry);
+      // A dot is ~3-4 px; the target around it is a finger.
+      if (dist > 24) continue;
+      if (nearest == null || _compareHit(entry, nearest) < 0) {
+        nearest = entry;
+      }
+    }
+    if (nearest == null) return const [];
+
+    final cluster = [
+      for (final entry in visible)
+        if ((entry.offset - nearest.offset).distance <= _kClusterRadius) entry,
+    ]..sort(_compareHit);
+    return [for (final entry in cluster) entry.id];
+  }
+
   /// Finds the nearest visible item within a finger's radius of [localPosition].
   String? hitTest(
     Offset localPosition,
     double radius,
     Offset center,
     List<GlobeItem> items,
+  ) => hitTestCluster(localPosition, radius, center, items).firstOrNull;
+
+  static int _compareHit(
+    ({String id, Offset offset, double depth, double dist}) a,
+    ({String id, Offset offset, double depth, double dist}) b,
   ) {
-    final projection = GlobeProjection(cameraFor(radius, center));
-    String? hit;
-    var best = double.infinity;
-    for (final item in items) {
-      final point = projection.project(item.coord);
-      if (!point.visible) continue;
-      final distance = (point.offset - localPosition).distance;
-      // A dot is 3 px; the target around it is a finger.
-      if (distance > 24 || distance >= best) continue;
-      best = distance;
-      hit = item.id;
-    }
-    return hit;
+    final byDist = a.dist.compareTo(b.dist);
+    if (byDist != 0) return byDist;
+    final byDepth = b.depth.compareTo(a.depth);
+    return byDepth != 0 ? byDepth : a.id.compareTo(b.id);
   }
 
   static double _wrapLon(double lon) {

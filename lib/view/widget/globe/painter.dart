@@ -58,7 +58,7 @@ final class GlobePalette {
       glow: scheme.primary.withValues(alpha: dark ? 0.30 : 0.18),
       land: scheme.onSurface.withValues(alpha: dark ? 0.55 : 0.45),
       graticule: scheme.onSurface.withValues(alpha: 0.08),
-      leader: scheme.onSurface.withValues(alpha: 0.35),
+      leader: scheme.onSurface.withValues(alpha: dark ? 0.55 : 0.50),
     );
   }
 
@@ -90,6 +90,9 @@ class GlobePainter extends CustomPainter {
     required this.palette,
     required this.shader,
     required this.opacity,
+    this.labelledIds,
+    this.selectedId,
+    this.selectedLeaderIndex,
   });
 
   final GlobeProjection projection;
@@ -103,6 +106,18 @@ class GlobePainter extends CustomPainter {
   final ui.FragmentShader? shader;
 
   final double opacity;
+
+  /// Ids of markers that currently have a floating card. When non-null, dots
+  /// without a card get a subtle ring so they stay easy to spot and tap.
+  final Set<String>? labelledIds;
+
+  /// Id of the marker explicitly selected by a tap, drawn on top with a focus
+  /// ring.
+  final String? selectedId;
+
+  /// Index into [leaders] for the currently selected card, drawn thicker and
+  /// brighter so its anchor link stands out cleanly.
+  final int? selectedLeaderIndex;
 
   /// Where the light comes from, in the projection's own frame: x right, y up,
   /// z toward the viewer.
@@ -241,29 +256,43 @@ class GlobePainter extends CustomPainter {
     if (leaders.isEmpty) return;
     final paint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
+      ..strokeCap = StrokeCap.round
       ..isAntiAlias = true;
+    final globeCenter = projection.camera.center;
 
     // One draw per leader rather than one path for all of them, because each
-    // now carries its own opacity. At most a dozen are ever on screen — the
-    // land outline is 127 rings and *that* is the one worth batching.
-    for (final leader in leaders) {
-      final alpha = palette.leader.a * opacity * leader.fade;
-      if (alpha <= 0.004) continue;
-      paint.color = palette.leader.withValues(alpha: alpha);
+    // carries its own opacity. Paint the selected leader last so it stays crisp
+    // above any neighbouring line.
+    void drawLeader(GlobeLeader leader, {required bool isSelected}) {
+      final baseAlpha = isSelected
+          ? math.max(palette.leader.a, 0.85)
+          : palette.leader.a;
+      final alpha = baseAlpha * opacity * leader.fade;
+      if (alpha <= 0.004) return;
+      paint
+        ..strokeWidth = isSelected ? 2.0 : 1.25
+        ..color = palette.leader.withValues(alpha: alpha);
       final path = Path();
       final from = _edgeToward(leader.card, leader.anchor);
-      // A quadratic with the control point pushed off the straight line, so
-      // several leaders leaving the same crowd of cards stay told apart. The
-      // bulge is a fraction of the length, so a short leader is nearly
-      // straight and a long one curves.
       final mid = (from + leader.anchor) / 2;
       final along = leader.anchor - from;
-      final normal = Offset(-along.dy, along.dx);
       final length = along.distance;
-      final control = length < 1
-          ? mid
-          : mid + normal / length * (length * 0.16);
+      Offset control = mid;
+      if (length >= 1) {
+        // Curve gently outward relative to the globe centre, scaled by how
+        // closely the line's normal aligns with the outward ray so purely
+        // radial leaders stay straight and crossing radial alignment never
+        // flips the curve 180 degrees.
+        final normal = Offset(-along.dy, along.dx) / length;
+        final outward = mid - globeCenter;
+        final outwardLen = outward.distance;
+        if (outwardLen >= 1e-3) {
+          final alignment =
+              (normal.dx * outward.dx + normal.dy * outward.dy) / outwardLen;
+          final bend = math.min(length * 0.12, 16.0) * alignment;
+          control = mid + normal * bend;
+        }
+      }
       path.moveTo(from.dx, from.dy);
       path.quadraticBezierTo(
         control.dx,
@@ -272,6 +301,15 @@ class GlobePainter extends CustomPainter {
         leader.anchor.dy,
       );
       canvas.drawPath(path, paint);
+    }
+
+    for (var i = 0; i < leaders.length; i++) {
+      if (i == selectedLeaderIndex) continue;
+      drawLeader(leaders[i], isSelected: false);
+    }
+    if (selectedLeaderIndex case final idx?
+        when idx >= 0 && idx < leaders.length) {
+      drawLeader(leaders[idx], isSelected: true);
     }
   }
 
@@ -298,20 +336,91 @@ class GlobePainter extends CustomPainter {
   void _paintMarkers(Canvas canvas) {
     if (markers.isEmpty) return;
     final halo = Paint()..isAntiAlias = true;
+    final backing = Paint()..isAntiAlias = true;
     final dot = Paint()..isAntiAlias = true;
+    final ring = Paint()
+      ..style = PaintingStyle.stroke
+      ..isAntiAlias = true;
 
-    for (final marker in markers) {
-      final point = projection.project(marker.coord);
-      if (!point.visible) continue;
+    void paintOne(
+      GlobeMarker marker,
+      GlobePoint point, {
+      required bool isSelected,
+      required bool isUnlabelled,
+    }) {
       // Fade over the last stretch before the horizon, so a server rotating
       // out of view goes rather than blinks.
       final fade = point.horizonFade * opacity;
-      if (fade <= 0.01) continue;
+      if (fade <= 0.01) return;
 
-      halo.color = marker.color.withValues(alpha: 0.22 * fade);
-      canvas.drawCircle(point.offset, 7, halo);
-      dot.color = marker.color.withValues(alpha: fade);
-      canvas.drawCircle(point.offset, 3.2, dot);
+      final colorAlpha = marker.color.a * fade;
+      final shadowAlpha = palette.shadow.a * fade;
+
+      if (isSelected) {
+        halo.color = marker.color.withValues(alpha: 0.30 * colorAlpha);
+        canvas.drawCircle(point.offset, 9.5, halo);
+        backing.color = palette.shadow.withValues(alpha: 0.55 * shadowAlpha);
+        canvas.drawCircle(point.offset, 5.6, backing);
+        ring
+          ..strokeWidth = 1.6
+          ..color = marker.color.withValues(alpha: 0.90 * colorAlpha);
+        canvas.drawCircle(point.offset, 8.0, ring);
+        dot.color = marker.color.withValues(alpha: colorAlpha);
+        canvas.drawCircle(point.offset, 4.2, dot);
+      } else if (isUnlabelled) {
+        halo.color = marker.color.withValues(alpha: 0.24 * colorAlpha);
+        canvas.drawCircle(point.offset, 8.0, halo);
+        backing.color = palette.shadow.withValues(alpha: 0.45 * shadowAlpha);
+        canvas.drawCircle(point.offset, 5.0, backing);
+        ring
+          ..strokeWidth = 1.1
+          ..color = marker.color.withValues(alpha: 0.55 * colorAlpha);
+        canvas.drawCircle(point.offset, 6.6, ring);
+        dot.color = marker.color.withValues(alpha: colorAlpha);
+        canvas.drawCircle(point.offset, 3.8, dot);
+      } else {
+        halo.color = marker.color.withValues(alpha: 0.22 * colorAlpha);
+        canvas.drawCircle(point.offset, 7, halo);
+        dot.color = marker.color.withValues(alpha: colorAlpha);
+        canvas.drawCircle(point.offset, 3.2, dot);
+      }
+    }
+
+    // Paint labelled dots first, then unlabelled dots, then the selected dot so
+    // co-located markers have a deterministic z-order and hidden-dot rings are
+    // never half-covered by a smaller labelled dot.
+    final unlabelled = <({GlobeMarker marker, GlobePoint point})>[];
+    ({GlobeMarker marker, GlobePoint point})? selected;
+    for (final marker in markers) {
+      final point = projection.project(marker.coord);
+      if (!point.visible) continue;
+      if (selectedId != null && marker.id == selectedId) {
+        selected = (marker: marker, point: point);
+        continue;
+      }
+      final isUnlabelled =
+          labelledIds != null && !labelledIds!.contains(marker.id);
+      if (isUnlabelled) {
+        unlabelled.add((marker: marker, point: point));
+        continue;
+      }
+      paintOne(marker, point, isSelected: false, isUnlabelled: false);
+    }
+    for (final entry in unlabelled) {
+      paintOne(
+        entry.marker,
+        entry.point,
+        isSelected: false,
+        isUnlabelled: true,
+      );
+    }
+    if (selected != null) {
+      paintOne(
+        selected.marker,
+        selected.point,
+        isSelected: true,
+        isUnlabelled: false,
+      );
     }
   }
 
@@ -350,6 +459,9 @@ class GlobePainter extends CustomPainter {
       old.palette != palette ||
       !identical(old.shader, shader) ||
       old.opacity != opacity ||
+      old.selectedId != selectedId ||
+      old.selectedLeaderIndex != selectedLeaderIndex ||
+      !setEquals(old.labelledIds, labelledIds) ||
       !listEquals(old.markers, markers) ||
       !listEquals(old.leaders, leaders);
 }

@@ -174,9 +174,8 @@ final class _ServerGlobeNotifier extends Notifier<_ServerGlobeData> {
     Diag.crumb(SbDiag.globe, 'placed', data: data);
   }
 
-  /// One pass, one rebuild: each rebuild re-runs `layoutGlobeCards` (up to
-  /// ninety-six positions per card) during the entrance animation, and nothing
-  /// reads a partial pass.
+  /// One pass, one rebuild: each rebuild re-runs `layoutGlobeCards` during the
+  /// entrance animation, and nothing reads a partial pass.
   Future<void> _resolvePass() async {
     final gen = _geoGen;
     final located = <String, ResolvedGeo>{};
@@ -367,8 +366,8 @@ class _ServerGlobeState extends ConsumerState<ServerGlobe> {
   ///
   /// The dot is painted and hit-tested by hand while the card is an `InkWell`,
   /// so they are two paths to one place — and whether the dots are ever pressed
-  /// decides whether the hit test earns the tolerance it carries. Past
-  /// [GlobeView.labelLimit] the dot is the only path there is.
+  /// decides whether the hit test earns the tolerance it carries. For servers
+  /// beyond the visible card cap, tapping the dot reveals their card first.
   void _openServer(Spi spi, {required String from}) {
     Diag.crumb(SbDiag.globe, 'open server', data: {'from': from});
     widget.onTapServer(spi);
@@ -389,9 +388,9 @@ class _ServerGlobeState extends ConsumerState<ServerGlobe> {
   /// The compact card: a name, and what it is doing.
   ///
   /// Not `_buildEachServerCard`. That one is charts and needs the width of a
-  /// grid column; here there are up to fourteen of them arranged around a
-  /// sphere, and the question a card has to answer is which server it is and
-  /// whether it is all right.
+  /// grid column; here a viewport's worth of cards float around a sphere, and
+  /// the question a card has to answer is which server it is and whether it is
+  /// all right.
   Widget _buildCard(String id, Spi spi) {
     return Consumer(
       builder: (context, ref, _) {

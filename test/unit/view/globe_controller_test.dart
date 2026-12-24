@@ -241,5 +241,94 @@ void main() {
         isNull,
       );
     });
+
+    test('hitTestCluster returns all co-located visible items deterministically and excludes distant ones', () {
+      final ctrl = makeController(initialCoord: coord(0, 0));
+      addTearDown(ctrl.dispose);
+
+      const center = Offset(200, 200);
+      const radius = 150.0;
+      final items = [
+        GlobeItem(
+          id: 'b',
+          coord: coord(0, 0),
+          color: Colors.green,
+          card: const SizedBox.shrink(),
+        ),
+        GlobeItem(
+          id: 'a',
+          coord: coord(0, 0),
+          color: Colors.green,
+          card: const SizedBox.shrink(),
+        ),
+        GlobeItem(
+          id: 'near-same-cluster',
+          // ~2 deg longitude at radius 150 is ~5.2 px away, inside the cluster.
+          coord: coord(0, 2),
+          color: Colors.green,
+          card: const SizedBox.shrink(),
+        ),
+        GlobeItem(
+          id: 'separate',
+          // 8 deg longitude at radius 150 is ~20.9 px away, outside cluster.
+          coord: coord(0, 8),
+          color: Colors.green,
+          card: const SizedBox.shrink(),
+        ),
+        GlobeItem(
+          id: 'back',
+          coord: coord(0, 180),
+          color: Colors.red,
+          card: const SizedBox.shrink(),
+        ),
+      ];
+
+      expect(
+        ctrl.hitTestCluster(center, radius, center, items),
+        ['a', 'b', 'near-same-cluster'],
+      );
+      expect(ctrl.hitTest(center, radius, center, items), 'a');
+      expect(
+        ctrl.hitTestCluster(center + const Offset(40, 0), radius, center, items),
+        ['separate'],
+      );
+      expect(
+        ctrl.hitTestCluster(center + const Offset(80, 0), radius, center, items),
+        isEmpty,
+      );
+      expect(ctrl.hitTestCluster(center, 0, center, items), isEmpty);
+      expect(ctrl.hitTestCluster(center, -10, center, items), isEmpty);
+      expect(ctrl.hitTestCluster(center, double.nan, center, items), isEmpty);
+    });
+
+    test('hitTestCluster ordering is independent of input order for close points', () {
+      final ctrl = makeController(initialCoord: coord(0, 0));
+      addTearDown(ctrl.dispose);
+
+      const center = Offset(200, 200);
+      const radius = 150.0;
+      final a = GlobeItem(
+        id: 'z',
+        coord: coord(0, 0.0001),
+        color: Colors.green,
+        card: const SizedBox.shrink(),
+      );
+      final b = GlobeItem(
+        id: 'b',
+        coord: coord(0, 0.0004),
+        color: Colors.green,
+        card: const SizedBox.shrink(),
+      );
+      final c = GlobeItem(
+        id: 'a',
+        coord: coord(0, 0.0007),
+        color: Colors.green,
+        card: const SizedBox.shrink(),
+      );
+
+      final expected = ctrl.hitTestCluster(center, radius, center, [a, b, c]);
+      expect(ctrl.hitTestCluster(center, radius, center, [c, a, b]), expected);
+      expect(ctrl.hitTestCluster(center, radius, center, [b, c, a]), expected);
+    });
   });
 }
