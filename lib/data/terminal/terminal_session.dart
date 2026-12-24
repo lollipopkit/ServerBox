@@ -1314,7 +1314,8 @@ class TerminalSession {
   static const _flushBudget = Duration(milliseconds: 6);
 
   /// Output waiting to be written at which a [PausableShell] is paused, and
-  /// that at which it goes on. Little enough that Ctrl+C is seen soon.
+  /// that at which it goes on. An SSH channel's window, 2 MiB, may arrive on
+  /// top of it: together what is still drawn after Ctrl+C.
   static const _pauseAt = 256 * 1024;
   static const _resumeAt = 64 * 1024;
   static const _endTimeout = Duration(seconds: 5);
@@ -1547,12 +1548,14 @@ class TerminalSession {
       } while (_buffer.hasPending && spent.elapsed < _flushBudget);
     } finally {
       _writingOutput = false;
+      // Whatever a write threw: paused with no flush to come, the terminal
+      // would never show anything again.
+      if (_buffer.pendingChars <= _resumeAt) _resumeOutput();
+      if (scheduleNext && _buffer.hasPending) _scheduleFlush();
     }
     if (_foreground case final MoshShellSession mosh) {
       _syncMoshCursor(mosh);
     }
-    if (_buffer.pendingChars <= _resumeAt) _resumeOutput();
-    if (scheduleNext && _buffer.hasPending) _scheduleFlush();
   }
 
   /// Writes everything buffered right now, for a reader that cannot wait for
