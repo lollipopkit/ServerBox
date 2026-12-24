@@ -201,7 +201,7 @@
   "rememberPwdInMem": "メモリにパスワードを記憶する",
   "rememberPwdInMemTip": "このパスワードは、コンテナの操作やサスペンドなどに使用します。",
   "remotePath": "リモートパス",
-  "rootfsUpdateTip": "{distro} {installed} がインストールされています。{latest} に更新できます。更新するとコンテナ全体が再ダウンロードされて置き換えられ、{pm} のデータは失われます。",
+  "rootfsUpdateTip": "{distro} {installed} がインストールされています。{latest} に更新できます。更新すると、このシステム内のすべてのファイルが削除され、再インストールされます。ファイルを残すには、システム内で {pm} を使ってアップグレードしてください。",
   "linuxSystemInUse": "{name} のターミナルを閉じてから削除してください",
   "rootfsSubtitle": "この端末上の Linux ユーザーランド",
   "rootfsInstallTip": "{distro} {version}（約 {size} MB）をダウンロードして端末に展開します。",

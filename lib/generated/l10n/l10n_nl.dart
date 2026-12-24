@@ -938,7 +938,7 @@ class AppLocalizationsNl extends AppLocalizations {
     String latest,
     String pm,
   ) {
-    return '$distro $installed is geïnstalleerd. Je kunt bijwerken naar $latest. Daarbij wordt de volledige container opnieuw gedownload en vervangen, waardoor gegevens in $pm verloren gaan.';
+    return '$distro $installed is geïnstalleerd; $latest is beschikbaar. Bijwerken verwijdert alle bestanden in dit systeem en installeert het opnieuw. Wil je ze behouden, voer de upgrade dan binnen het systeem uit met $pm.';
   }
 
   @override

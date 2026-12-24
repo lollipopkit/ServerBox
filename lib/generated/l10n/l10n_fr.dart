@@ -942,7 +942,7 @@ class AppLocalizationsFr extends AppLocalizations {
     String latest,
     String pm,
   ) {
-    return '$distro $installed est installé ; $latest est disponible. La mise à jour retélécharge et remplace tout le conteneur : les données de $pm seront perdues.';
+    return '$distro $installed est installé ; $latest est disponible. La mise à jour supprime tous les fichiers de ce système et le réinstalle. Pour les conserver, fais la mise à niveau avec $pm dans le système.';
   }
 
   @override

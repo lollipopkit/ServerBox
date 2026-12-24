@@ -874,7 +874,7 @@ class AppLocalizationsZh extends AppLocalizations {
     String latest,
     String pm,
   ) {
-    return '当前安装的是 $distro $installed，可更新到 $latest。更新会重新下载并替换整个容器，因此 $pm 中的数据会丢失。';
+    return '当前安装的是 $distro $installed，可更新到 $latest。更新会删除此系统内的所有文件并重新安装。要保留文件，请在系统内使用 $pm 升级。';
   }
 
   @override
@@ -8104,7 +8104,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
     String latest,
     String pm,
   ) {
-    return '當前安裝的是 $distro $installed，可更新到 $latest。更新會重新下載並替換整個Container，因此 $pm 中的資料會丟失。';
+    return '目前安裝的是 $distro $installed，可更新到 $latest。更新會刪除此系統內的所有檔案並重新安裝。要保留檔案，請在系統內使用 $pm 升級。';
   }
 
   @override

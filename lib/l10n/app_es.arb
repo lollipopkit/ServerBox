@@ -201,7 +201,7 @@
   "rememberPwdInMem": "Recordar contraseña en la memoria",
   "rememberPwdInMemTip": "Esta contraseña se necesita para gestionar contenedores, suspender el sistema y otras operaciones.",
   "remotePath": "Ruta remota",
-  "rootfsUpdateTip": "Actualmente está instalado {distro} {installed}; está disponible {latest}. La actualización vuelve a descargar y sustituye todo el contenedor, por lo que se perderán los datos de {pm}.",
+  "rootfsUpdateTip": "Está instalado {distro} {installed}; está disponible {latest}. La actualización borra todos los archivos de este sistema y lo instala de nuevo. Para conservarlos, actualiza con {pm} dentro del sistema.",
   "linuxSystemInUse": "Cierra los terminales de {name} antes de borrarlo",
   "rootfsSubtitle": "Un espacio de usuario Linux en este dispositivo",
   "rootfsInstallTip": "Descarga {distro} {version} (unos {size} MB) y lo descomprime en este dispositivo.",

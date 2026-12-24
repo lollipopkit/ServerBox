@@ -260,7 +260,7 @@
   "rememberPwdInMem": "在内存中记住密码",
   "rememberPwdInMemTip": "容器管理、挂起等操作需要使用此密码。",
   "remotePath": "远端路径",
-  "rootfsUpdateTip": "当前安装的是 {distro} {installed}，可更新到 {latest}。更新会重新下载并替换整个容器，因此 {pm} 中的数据会丢失。",
+  "rootfsUpdateTip": "当前安装的是 {distro} {installed}，可更新到 {latest}。更新会删除此系统内的所有文件并重新安装。要保留文件，请在系统内使用 {pm} 升级。",
   "linuxSystemInUse": "请先关闭 {name} 上的终端，再删除",
   "rootfsSubtitle": "本机上的 Linux 用户空间",
   "rootfsInstallTip": "下载 {distro} {version}(约 {size} MB)并解压到本机。",

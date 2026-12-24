@@ -282,11 +282,12 @@ final class _AppSettingsNotifier extends Notifier<_AppSettingsState> {
     );
   }
 
-  Future<void> refreshRootfsManifest() async {
+  /// The installed systems, then what they could be updated to.
+  Future<void> refreshRootfs() async {
+    await Rootfs.refresh();
+    if (ref.mounted) bumpRevision();
     final changed = await RootfsManifestSource.refresh();
-    if (changed && ref.mounted) {
-      state = state.copyWith(revision: state.revision + 1);
-    }
+    if (changed && ref.mounted) bumpRevision();
   }
 
   void clearSavedCrashReport() {
@@ -350,7 +351,7 @@ final class _AppSettingsPageState extends AppSettingsHost<AppSettingsPage> {
         unawaited(
           ref
               .read(_appSettingsProvider(_stateKey).notifier)
-              .refreshRootfsManifest(),
+              .refreshRootfs(),
         );
       });
     }

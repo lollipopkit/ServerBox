@@ -47,6 +47,12 @@ Future<bool> installRootfs(
   // installed in the old tree, which is a decision and not something to raise
   // in the way of opening a terminal.
   if (present && into == null && !another) return true;
+  if (into != null) {
+    // As the scan above found it: upgraded from inside since the caller drew
+    // it, there is nothing left to replace it with.
+    into = Rootfs.profiles.firstWhereOrNull((e) => e.id == into!.id);
+    if (into == null || !Rootfs.isOutdated(into)) return false;
+  }
   if (!context.mounted) return false;
 
   // Before anything is downloaded, because this is where the feature is first

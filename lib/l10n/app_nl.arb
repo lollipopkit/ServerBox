@@ -201,7 +201,7 @@
   "rememberPwdInMem": "Wachtwoord onthouden in geheugen",
   "rememberPwdInMemTip": "Dit wachtwoord is nodig voor containerbeheer, hervatten en vergelijkbare bewerkingen.",
   "remotePath": "Extern pad",
-  "rootfsUpdateTip": "{distro} {installed} is geïnstalleerd. Je kunt bijwerken naar {latest}. Daarbij wordt de volledige container opnieuw gedownload en vervangen, waardoor gegevens in {pm} verloren gaan.",
+  "rootfsUpdateTip": "{distro} {installed} is geïnstalleerd; {latest} is beschikbaar. Bijwerken verwijdert alle bestanden in dit systeem en installeert het opnieuw. Wil je ze behouden, voer de upgrade dan binnen het systeem uit met {pm}.",
   "linuxSystemInUse": "Sluit de terminals op {name} voordat je het verwijdert",
   "rootfsSubtitle": "Een Linux-userland op dit apparaat",
   "rootfsInstallTip": "Downloadt {distro} {version} (ongeveer {size} MB) en pakt het uit op dit apparaat.",

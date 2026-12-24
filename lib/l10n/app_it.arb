@@ -202,7 +202,7 @@
   "rememberPwdInMem": "Ricorda password in memoria",
   "rememberPwdInMemTip": "Questa password serve per gestire i container, sospendere il sistema e altre operazioni.",
   "remotePath": "Percorso remoto",
-  "rootfsUpdateTip": "È installato {distro} {installed}; è disponibile {latest}. L’aggiornamento scarica di nuovo e sostituisce l’intero container, eliminando i dati di {pm}.",
+  "rootfsUpdateTip": "È installato {distro} {installed}; è disponibile {latest}. L’aggiornamento elimina tutti i file di questo sistema e lo reinstalla. Per conservarli, aggiorna con {pm} all’interno del sistema.",
   "linuxSystemInUse": "Chiudi i terminali su {name} prima di eliminarlo",
   "rootfsSubtitle": "Uno spazio utente Linux su questo dispositivo",
   "rootfsInstallTip": "Scarica {distro} {version} (circa {size} MB) e lo estrae su questo dispositivo.",

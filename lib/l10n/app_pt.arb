@@ -201,7 +201,7 @@
   "rememberPwdInMem": "Lembrar senha na memória",
   "rememberPwdInMemTip": "Esta senha é necessária para gerenciar contêineres, suspender e realizar operações semelhantes.",
   "remotePath": "Caminho remoto",
-  "rootfsUpdateTip": "{distro} {installed} está instalado e pode ser atualizado para {latest}. A atualização baixa e substitui o contêiner inteiro, apagando os dados de {pm}.",
+  "rootfsUpdateTip": "{distro} {installed} está instalado; {latest} está disponível. A atualização apaga todos os arquivos deste sistema e o instala novamente. Para mantê-los, atualize com {pm} dentro do sistema.",
   "linuxSystemInUse": "Feche os terminais em {name} antes de o eliminar",
   "rootfsSubtitle": "Um espaço de usuário Linux neste dispositivo",
   "rootfsInstallTip": "Descarrega {distro} {version} (cerca de {size} MB) e extrai neste dispositivo.",

@@ -931,7 +931,7 @@ class AppLocalizationsEn extends AppLocalizations {
     String latest,
     String pm,
   ) {
-    return '$distro $installed is installed; $latest is available. Updating replaces the whole container: $pm data is lost';
+    return '$distro $installed is installed; $latest is available. Updating deletes every file in this system and installs it again. To keep your files, upgrade with $pm inside the system.';
   }
 
   @override

@@ -935,7 +935,7 @@ class AppLocalizationsId extends AppLocalizations {
     String latest,
     String pm,
   ) {
-    return '$distro $installed sedang terpasang; $latest tersedia. Pembaruan akan mengunduh ulang dan mengganti seluruh kontainer, sehingga data $pm akan hilang.';
+    return '$distro $installed terpasang; $latest tersedia. Pembaruan akan menghapus semua berkas di sistem ini dan memasangnya kembali. Untuk mempertahankannya, tingkatkan dengan $pm dari dalam sistem.';
   }
 
   @override

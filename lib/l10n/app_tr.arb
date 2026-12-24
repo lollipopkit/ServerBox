@@ -201,7 +201,7 @@
   "rememberPwdInMem": "Şifreyi bellekte hatırla",
   "rememberPwdInMemTip": "Bu parola kapsayıcı yönetimi, askıya alma ve benzeri işlemler için gerekir.",
   "remotePath": "Uzak yol",
-  "rootfsUpdateTip": "{distro} {installed} yüklü; {latest} sürümüne güncellenebilir. Güncelleme tüm kapsayıcıyı yeniden indirip değiştirir ve {pm} içindeki verileri siler.",
+  "rootfsUpdateTip": "{distro} {installed} yüklü; {latest} sürümü mevcut. Güncelleme bu sistemdeki tüm dosyaları siler ve sistemi yeniden kurar. Dosyaları korumak için sistemin içinde {pm} ile yükselt.",
   "linuxSystemInUse": "Silmeden önce {name} üzerindeki terminalleri kapat",
   "rootfsSubtitle": "Bu cihazdaki bir Linux kullanıcı alanı",
   "rootfsInstallTip": "{distro} {version} (yaklaşık {size} MB) indirir ve bu cihaza açar.",

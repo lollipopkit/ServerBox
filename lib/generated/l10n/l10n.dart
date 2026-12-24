@@ -1738,7 +1738,7 @@ abstract class AppLocalizations {
   /// Help text for the rootfs update setting or action.
   ///
   /// In en, this message translates to:
-  /// **'{distro} {installed} is installed; {latest} is available. Updating replaces the whole container: {pm} data is lost'**
+  /// **'{distro} {installed} is installed; {latest} is available. Updating deletes every file in this system and installs it again. To keep your files, upgrade with {pm} inside the system.'**
   String rootfsUpdateTip(
     String distro,
     String installed,

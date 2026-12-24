@@ -259,7 +259,7 @@
   "rememberPwdInMem": "在記憶體中記住密碼",
   "rememberPwdInMemTip": "Container管理、掛起等操作需要使用此密碼。",
   "remotePath": "遠端路徑",
-  "rootfsUpdateTip": "當前安裝的是 {distro} {installed}，可更新到 {latest}。更新會重新下載並替換整個Container，因此 {pm} 中的資料會丟失。",
+  "rootfsUpdateTip": "目前安裝的是 {distro} {installed}，可更新到 {latest}。更新會刪除此系統內的所有檔案並重新安裝。要保留檔案，請在系統內使用 {pm} 升級。",
   "linuxSystemInUse": "請先關閉 {name} 上的終端，再刪除",
   "rootfsSubtitle": "本機上的 Linux 使用者空間",
   "rootfsInstallTip": "下載 {distro} {version}（約 {size} MB）並解壓到本機。",

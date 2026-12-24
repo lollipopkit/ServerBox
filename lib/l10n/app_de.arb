@@ -201,7 +201,7 @@
   "rememberPwdInMem": "Passwort im Speicher behalten",
   "rememberPwdInMemTip": "Dieses Passwort wird für die Containerverwaltung, das Anhalten und ähnliche Vorgänge benötigt.",
   "remotePath": "Entfernte Pfade",
-  "rootfsUpdateTip": "Installiert ist {distro} {installed}; verfügbar ist {latest}. Beim Update wird der gesamte Container neu heruntergeladen und ersetzt. Dabei gehen die Daten in {pm} verloren.",
+  "rootfsUpdateTip": "Installiert ist {distro} {installed}; verfügbar ist {latest}. Beim Update werden alle Dateien in diesem System gelöscht und es wird neu installiert. Um die Dateien zu behalten, führe das Upgrade im System mit {pm} durch.",
   "linuxSystemInUse": "Schließe die Terminals auf {name}, bevor du es löschst",
   "rootfsSubtitle": "Eine Linux-Userland-Umgebung auf diesem Gerät",
   "rootfsInstallTip": "Lädt {distro} {version} (etwa {size} MB) und entpackt es auf diesem Gerät.",

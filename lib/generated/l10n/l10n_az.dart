@@ -936,7 +936,7 @@ class AppLocalizationsAz extends AppLocalizations {
     String latest,
     String pm,
   ) {
-    return 'Hazırda $distro $installed quraşdırılıb; $latest versiyasına yeniləmək mümkündür. Yeniləmə bütün konteyneri yenidən endirib əvəz edəcək, buna görə $pm daxilindəki məlumatlar itəcək.';
+    return '$distro $installed quraşdırılıb; $latest versiyası mövcuddur. Yeniləmə bu sistemdəki bütün faylları silir və onu yenidən quraşdırır. Faylları saxlamaq üçün sistemin daxilində $pm ilə yenilə.';
   }
 
   @override

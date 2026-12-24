@@ -893,7 +893,7 @@ class AppLocalizationsKo extends AppLocalizations {
     String latest,
     String pm,
   ) {
-    return '현재 $distro $installed이(가) 설치되어 있으며 $latest(으)로 업데이트할 수 있습니다. 업데이트하면 컨테이너 전체를 다시 다운로드하고 교체하므로 $pm의 데이터가 삭제됩니다.';
+    return '현재 $distro $installed이(가) 설치되어 있으며 $latest(으)로 업데이트할 수 있습니다. 업데이트하면 이 시스템의 모든 파일이 삭제되고 다시 설치됩니다. 파일을 유지하려면 시스템 안에서 $pm(으)로 업그레이드하세요.';
   }
 
   @override

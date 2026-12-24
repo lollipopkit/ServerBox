@@ -937,7 +937,7 @@ class AppLocalizationsUk extends AppLocalizations {
     String latest,
     String pm,
   ) {
-    return 'Установлено $distro $installed; доступне оновлення до $latest. Під час оновлення весь контейнер буде завантажено знову й замінено, тому дані в $pm буде втрачено.';
+    return 'Установлено $distro $installed; доступна версія $latest. Під час оновлення всі файли в цій системі буде видалено, а саму її встановлено заново. Щоб зберегти файли, оновіть її зсередини за допомогою $pm.';
   }
 
   @override

@@ -261,7 +261,7 @@
   "rememberPwdInMem": "Parolu yaddaşda saxla",
   "rememberPwdInMemTip": "Bu parol konteynerləri idarə etmək, sistemi dayandırmaq və digər əməliyyatlar üçün lazımdır.",
   "remotePath": "Uzaq yol",
-  "rootfsUpdateTip": "Hazırda {distro} {installed} quraşdırılıb; {latest} versiyasına yeniləmək mümkündür. Yeniləmə bütün konteyneri yenidən endirib əvəz edəcək, buna görə {pm} daxilindəki məlumatlar itəcək.",
+  "rootfsUpdateTip": "{distro} {installed} quraşdırılıb; {latest} versiyası mövcuddur. Yeniləmə bu sistemdəki bütün faylları silir və onu yenidən quraşdırır. Faylları saxlamaq üçün sistemin daxilində {pm} ilə yenilə.",
   "linuxSystemInUse": "{name} sistemini silməzdən əvvəl ondakı terminalları bağla",
   "rootfsSubtitle": "Bu cihazda Linux istifadəçi mühiti",
   "rootfsInstallTip": "{distro} {version} endirilir (təxminən {size} MB) və bu cihazda arxivdən çıxarılır.",

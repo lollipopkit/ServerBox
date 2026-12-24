@@ -932,7 +932,7 @@ class AppLocalizationsFa extends AppLocalizations {
     String latest,
     String pm,
   ) {
-    return 'نسخه $installed از $distro نصب است و نسخه $latest در دسترس است. با به‌روزرسانی، کل کانتینر دوباره بارگیری و جایگزین می‌شود و داده‌های $pm از بین می‌روند.';
+    return 'نسخه $installed از $distro نصب است و نسخه $latest در دسترس است. به‌روزرسانی همه فایل‌های این سیستم را حذف و آن را دوباره نصب می‌کند. برای نگه‌داشتن فایل‌ها، از داخل سیستم با $pm ارتقا دهید.';
   }
 
   @override

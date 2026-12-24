@@ -201,7 +201,7 @@
   "rememberPwdInMem": "Mémoriser le mot de passe en mémoire",
   "rememberPwdInMemTip": "Ce mot de passe est utilisé pour gérer les conteneurs, suspendre le système et effectuer d’autres opérations.",
   "remotePath": "Chemin distant",
-  "rootfsUpdateTip": "{distro} {installed} est installé ; {latest} est disponible. La mise à jour retélécharge et remplace tout le conteneur : les données de {pm} seront perdues.",
+  "rootfsUpdateTip": "{distro} {installed} est installé ; {latest} est disponible. La mise à jour supprime tous les fichiers de ce système et le réinstalle. Pour les conserver, fais la mise à niveau avec {pm} dans le système.",
   "linuxSystemInUse": "Ferme les terminaux de {name} avant de le supprimer",
   "rootfsSubtitle": "Un espace utilisateur Linux sur cet appareil",
   "rootfsInstallTip": "Télécharge {distro} {version} (environ {size} Mo) et l’extrait sur cet appareil.",

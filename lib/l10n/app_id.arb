@@ -201,7 +201,7 @@
   "rememberPwdInMem": "Ingat kata sandi di dalam memori",
   "rememberPwdInMemTip": "Kata sandi ini digunakan untuk mengelola kontainer, menangguhkan sistem, dan tindakan lainnya.",
   "remotePath": "Jalur jarak jauh",
-  "rootfsUpdateTip": "{distro} {installed} sedang terpasang; {latest} tersedia. Pembaruan akan mengunduh ulang dan mengganti seluruh kontainer, sehingga data {pm} akan hilang.",
+  "rootfsUpdateTip": "{distro} {installed} terpasang; {latest} tersedia. Pembaruan akan menghapus semua berkas di sistem ini dan memasangnya kembali. Untuk mempertahankannya, tingkatkan dengan {pm} dari dalam sistem.",
   "linuxSystemInUse": "Tutup terminal di {name} sebelum menghapusnya",
   "rootfsSubtitle": "Lingkungan pengguna Linux di perangkat ini",
   "rootfsInstallTip": "Mengunduh {distro} {version} (sekitar {size} MB) dan mengekstraknya di perangkat ini.",

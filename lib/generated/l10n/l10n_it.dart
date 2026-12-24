@@ -939,7 +939,7 @@ class AppLocalizationsIt extends AppLocalizations {
     String latest,
     String pm,
   ) {
-    return 'È installato $distro $installed; è disponibile $latest. L’aggiornamento scarica di nuovo e sostituisce l’intero container, eliminando i dati di $pm.';
+    return 'È installato $distro $installed; è disponibile $latest. L’aggiornamento elimina tutti i file di questo sistema e lo reinstalla. Per conservarli, aggiorna con $pm all’interno del sistema.';
   }
 
   @override

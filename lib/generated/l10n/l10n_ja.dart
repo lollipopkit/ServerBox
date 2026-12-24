@@ -891,7 +891,7 @@ class AppLocalizationsJa extends AppLocalizations {
     String latest,
     String pm,
   ) {
-    return '$distro $installed がインストールされています。$latest に更新できます。更新するとコンテナ全体が再ダウンロードされて置き換えられ、$pm のデータは失われます。';
+    return '$distro $installed がインストールされています。$latest に更新できます。更新すると、このシステム内のすべてのファイルが削除され、再インストールされます。ファイルを残すには、システム内で $pm を使ってアップグレードしてください。';
   }
 
   @override

@@ -938,7 +938,7 @@ class AppLocalizationsRu extends AppLocalizations {
     String latest,
     String pm,
   ) {
-    return 'Установлен $distro $installed; доступно обновление до $latest. При обновлении весь контейнер будет загружен заново и заменён, поэтому данные в $pm будут потеряны.';
+    return 'Установлен $distro $installed; доступна версия $latest. При обновлении все файлы в этой системе будут удалены, а сама она установлена заново. Чтобы сохранить файлы, обновите её изнутри с помощью $pm.';
   }
 
   @override

@@ -933,7 +933,7 @@ class AppLocalizationsTr extends AppLocalizations {
     String latest,
     String pm,
   ) {
-    return '$distro $installed yüklü; $latest sürümüne güncellenebilir. Güncelleme tüm kapsayıcıyı yeniden indirip değiştirir ve $pm içindeki verileri siler.';
+    return '$distro $installed yüklü; $latest sürümü mevcut. Güncelleme bu sistemdeki tüm dosyaları siler ve sistemi yeniden kurar. Dosyaları korumak için sistemin içinde $pm ile yükselt.';
   }
 
   @override

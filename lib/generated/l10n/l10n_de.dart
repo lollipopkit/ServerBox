@@ -938,7 +938,7 @@ class AppLocalizationsDe extends AppLocalizations {
     String latest,
     String pm,
   ) {
-    return 'Installiert ist $distro $installed; verfügbar ist $latest. Beim Update wird der gesamte Container neu heruntergeladen und ersetzt. Dabei gehen die Daten in $pm verloren.';
+    return 'Installiert ist $distro $installed; verfügbar ist $latest. Beim Update werden alle Dateien in diesem System gelöscht und es wird neu installiert. Um die Dateien zu behalten, führe das Upgrade im System mit $pm durch.';
   }
 
   @override
