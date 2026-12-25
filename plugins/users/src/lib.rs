@@ -1171,12 +1171,12 @@ mod guest {
         let sys_users_sub = match lang {
             Lang::Zh => format!("{sys_users} 个账号低于 UID {} 或为 {NOBODY_ID}", cat.uid_min),
             Lang::ZhTw => format!("{sys_users} 個帳號低於 UID {} 或為 {NOBODY_ID}", cat.uid_min),
-            _ => format!("{sys_users} accounts below UID {} or {NOBODY_ID}", cat.uid_min),
+            _ => format!("{sys_users} accounts below UID {} or UID {NOBODY_ID}", cat.uid_min),
         };
         let sys_groups_sub = match lang {
             Lang::Zh => format!("{sys_groups} 个用户组低于 GID {} 或为 {NOBODY_ID}", cat.gid_min),
             Lang::ZhTw => format!("{sys_groups} 個群組低於 GID {} 或為 {NOBODY_ID}", cat.gid_min),
-            _ => format!("{sys_groups} groups below GID {} or {NOBODY_ID}", cat.gid_min),
+            _ => format!("{sys_groups} groups below GID {} or GID {NOBODY_ID}", cat.gid_min),
         };
 
         UiActionResult::new()

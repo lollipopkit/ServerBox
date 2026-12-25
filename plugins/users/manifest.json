@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "users",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "api": 2,
   "kind": "wasm",
   "title": {
