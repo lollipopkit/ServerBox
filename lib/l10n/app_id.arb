@@ -1536,6 +1536,7 @@
   "hostCertAuthorityExists": "Sudah ada di daftar",
   "addToHomeScreen": "Tambahkan ke layar utama",
   "transfersActive": "{count} transfer",
+  "transferLeftOut": "{count} item tidak disalin",
   "syncKeyRotate": "Ganti kunci sinkronisasi",
   "remoteDesktopProtocolInvalid": "Protokol tidak didukung.",
   "discoverIntro": "Temukan mesin untuk ditambahkan sebagai server.",

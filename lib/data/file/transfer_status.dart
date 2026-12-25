@@ -143,6 +143,9 @@ class FileTransferStatus {
   int? size;
   Exception? error;
   Duration? spentTime;
+
+  /// What the source holds and the copy does not, by path.
+  List<String> leftOut = const [];
   bool _disposed = false;
 
   /// From queued to [dispose], which every way a transfer ends goes through.
@@ -420,7 +423,10 @@ class FileTransferStatus {
           active.to.path,
           isDir: active.isDir,
           windowsDest: copyDest.traits.windowsPaths,
+          cancelled: () => _cancelled,
         );
+        if (active.move) plan.requireWhole();
+        onNotify(TransferLeftOut(plan.skipped));
         onNotify(plan.totalBytes);
         onNotify(FileTransferStage.loading);
 
@@ -730,6 +736,8 @@ class FileTransferStatus {
       case final TransferStaging val:
         // An empty path means "renamed into place, nothing left to clean up".
         stagingPath = val.path.isEmpty ? null : val.path;
+      case final TransferLeftOut val:
+        leftOut = val.paths;
       case final TransferDestinationFailure val:
         _failTransfer(val.error);
         return;

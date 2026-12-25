@@ -377,7 +377,7 @@ void main() {
     }
   });
 
-  test('reset and account switches dispose stale LkcSync and open a fresh one', () async {
+  test('an account switch and a reset ask for the LkcSync again', () async {
     String? currentUser = 'user-a';
     final created = <_FakeLkcSync>[];
     final scoped = LkcThemeBlobs.forTest(
@@ -399,19 +399,18 @@ void main() {
     expect(created.length, 1);
     expect(created[0].disposed, isFalse);
 
-    // Switching account disposes the old sync handle and creates a new one.
+    // The process has one, which the log and the backup sync go on with: let
+    // go of, never disposed of.
     currentUser = 'user-b';
     expect(utf8.decode(await scoped.get('t1', 'blob-a.age')), 'from-1');
     expect(created.length, 2);
-    expect(created[0].disposed, isTrue);
-    expect(created[1].disposed, isFalse);
-
-    // Explicit reset disposes the active handle as well.
     scoped.reset();
-    expect(created[1].disposed, isTrue);
+    await scoped.get('t1', 'blob-a.age');
+    expect(created.length, 3);
+    expect(created.map((s) => s.disposed), everyElement(isFalse));
   });
 
-  test('concurrent opens coalesce to one LkcSync and in-flight reset disposes stale handle', () async {
+  test('concurrent opens coalesce to one LkcSync, and one of before a reset is not used', () async {
     var factoryCalls = 0;
     final started1 = Completer<void>();
     final started2 = Completer<void>();
@@ -449,9 +448,8 @@ void main() {
     expect(results.map(utf8.decode), ['hello', 'hello']);
     expect(firstSync.disposed, isFalse);
 
-    // Resetting while a new open is in flight disposes the stale handle when it arrives.
     scoped.reset();
-    expect(firstSync.disposed, isTrue);
+    expect(firstSync.disposed, isFalse);
 
     final f3 = scoped.get('t3', 'blob-a.age');
     await started2.future;
@@ -461,6 +459,6 @@ void main() {
     final staleSync = _FakeLkcSync();
     gate2.complete(staleSync);
     await expectLater(f3, throwsA(isA<StateError>()));
-    expect(staleSync.disposed, isTrue);
+    expect(staleSync.disposed, isFalse);
   });
 }

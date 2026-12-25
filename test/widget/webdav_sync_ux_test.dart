@@ -15,6 +15,7 @@ import 'package:server_box/core/sync/file_log.dart';
 import 'package:server_box/core/sync/remotes.dart';
 import 'package:server_box/core/sync/sync.dart';
 import 'package:server_box/data/res/misc.dart';
+import 'package:server_box/data/store/schema.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
@@ -284,6 +285,16 @@ void main() {
     expect(SyncRemotes.hasWebdav, isFalse);
     expect(find.text('$goodUrl · alice'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('a remote that was too new does not hold up the next one', () async {
+    SyncRemotes.setWebdav(url: 'http://127.0.0.1:${server.port}/dav/', user: 'alice', pwd: 'secret');
+    BakSyncer.keyForTest = (_) async => testKeyHandle;
+    BakSyncer.remoteTooNew.value = const SchemaTooNewException(stored: 9, supported: 1);
+
+    expect(await SyncCoordinator.enableDestination(SyncDestination.webdav), isA<SyncEnableOk>());
+    expect(BakSyncer.remoteTooNew.value, isNull);
+    expect(uploaded.where((path) => path.contains(Miscs.bakFileName)), isNotEmpty);
   });
 
   testWidgets('a manual backup leaves no file behind', (tester) async {

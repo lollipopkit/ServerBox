@@ -5656,6 +5656,17 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String transferLeftOut(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count items niet gekopieerd',
+      one: '1 item niet gekopieerd',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get syncKeyRotate => 'Synchronisatiesleutel vervangen';
 
   @override

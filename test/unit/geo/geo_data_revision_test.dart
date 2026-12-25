@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -233,7 +234,7 @@ void main() {
     final bomb = Uint8List.fromList(gzip.encode(Uint8List(64 * 1024)));
 
     expect(
-      () => data.gunzipCapped(bomb, 640, 'ip4_city_v1.bin.gz'),
+      () => GeoData.gunzipCapped(bomb, 640, 'ip4_city_v1.bin.gz'),
       throwsA(
         isA<GeoDownloadFailure>().having(
           (e) => e.message,
@@ -246,7 +247,7 @@ void main() {
 
   test('and an archive of the declared size decodes', () {
     final honest = Uint8List.fromList(gzip.encode(Uint8List(640)));
-    expect(data.gunzipCapped(honest, 640, 'x').length, 640);
+    expect(GeoData.gunzipCapped(honest, 640, 'x').length, 640);
   });
 
   test('a truncated one is refused too, from the other side', () {
@@ -254,7 +255,7 @@ void main() {
     // stops — so the length is still compared once it is done.
     final short = Uint8List.fromList(gzip.encode(Uint8List(320)));
     expect(
-      () => data.gunzipCapped(short, 640, 'x'),
+      () => GeoData.gunzipCapped(short, 640, 'x'),
       throwsA(isA<GeoDownloadFailure>()),
     );
   });
@@ -378,6 +379,29 @@ void main() {
     expect(await Directory('${data.dir}.installing').exists(), isFalse);
     expect(await Directory('${data.dir}.previous').exists(), isFalse);
     expect(seen, 1);
+  });
+
+  test('install succeeds when onProgress captures an unsendable object', () async {
+    final offer = await offerOf('2026-10');
+    clientFactory = () =>
+        Dio()..httpClientAdapter = _RouteAdapter(offer.bodies);
+    // ReceivePort cannot cross isolate boundaries; models UI state in onProgress.
+    final unsendable = ReceivePort();
+    addTearDown(unsendable.close);
+    var calls = 0;
+
+    expect(
+      await data.install(
+        offer.manifest,
+        onProgress: (received, total) {
+          unsendable.sendPort;
+          if (total > 0 && received >= 0) calls++;
+        },
+      ),
+      isTrue,
+    );
+    expect(calls, greaterThan(0));
+    expect(data.installed()?.generated, '2026-10');
   });
 
   test('an invalid primary manifest falls back to a readable one', () async {

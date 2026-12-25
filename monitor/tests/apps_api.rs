@@ -1752,3 +1752,159 @@ async fn catalog_sources_http_api_enforces_auth_reauth_limits_and_audit() {
     assert!(details.iter().any(|d| d == "app catalog source remove https://one.example/index.json"));
     assert!(!details.iter().any(|d| d.contains("token=secret")));
 }
+
+#[ntex::test]
+async fn retired_first_party_key_migrates_one_way_to_mldsa87() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    apps::keep_first_party(&state).await;
+
+    let current: (String, String) = sqlx::query_as(
+        "SELECT version, sha256 FROM desk_app_package WHERE app_id = 'serverbox.agent_tools'",
+    )
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    let fake_old_sha = "0".repeat(64);
+
+    // 1. Simulate a pre-#2259 installation at an older version signed with retired `serverbox-2026`.
+    sqlx::query(
+        "UPDATE desk_app_package SET version = '0.1.0', sha256 = ?, signed_by = 'serverbox-2026' WHERE app_id = 'serverbox.agent_tools'",
+    )
+    .bind(&fake_old_sha)
+    .execute(&state.db)
+    .await
+    .unwrap();
+
+    // Auto-upgrade migrates it seamlessly to the active ML-DSA-87 key and does not retain the retired package for rollback.
+    apps::keep_first_party(&state).await;
+    let migrated: (String, String, Option<String>) = sqlx::query_as(
+        "SELECT version, sha256, signed_by FROM desk_app_package WHERE app_id = 'serverbox.agent_tools'",
+    )
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(migrated.0, current.0);
+    assert_eq!(migrated.1, current.1);
+    assert_eq!(migrated.2.as_deref(), Some("serverbox-plugin-mldsa87-2026"));
+    let kept_prev: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM desk_app_previous WHERE app_id = 'serverbox.agent_tools'",
+    )
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(kept_prev, 0, "retired first-party package must not be retained for rollback");
+
+    // 2. Same-version package still on `serverbox-2026` also auto-migrates (trust upgrade).
+    sqlx::query(
+        "UPDATE desk_app_package SET sha256 = ?, signed_by = 'serverbox-2026' WHERE app_id = 'serverbox.agent_tools'",
+    )
+    .bind(&fake_old_sha)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    apps::keep_first_party(&state).await;
+    let migrated_same: (String, Option<String>) = sqlx::query_as(
+        "SELECT sha256, signed_by FROM desk_app_package WHERE app_id = 'serverbox.agent_tools'",
+    )
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(migrated_same.0, current.1);
+    assert_eq!(migrated_same.1.as_deref(), Some("serverbox-plugin-mldsa87-2026"));
+
+    // 3. Manual catalog install/upgrade from `serverbox-2026` succeeds (no 409 publisherChanged).
+    sqlx::query(
+        "UPDATE desk_app_package SET version = '0.1.0', sha256 = ?, signed_by = 'serverbox-2026' WHERE app_id = 'serverbox.agent_tools'",
+    )
+    .bind(&fake_old_sha)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let r = call(&srv, true, Method::POST, "/api/v1/apps/catalog/serverbox.agent_tools/install", None).await;
+    assert_eq!(r.status, 200, "{}", r.json);
+    assert_eq!(r.json["signed_by"].as_str(), Some("serverbox-plugin-mldsa87-2026"));
+
+    // 4. An unknown signer key is still refused with 409 publisherChanged.
+    sqlx::query(
+        "UPDATE desk_app_package SET version = '0.1.0', sha256 = ?, signed_by = 'unknown-signer' WHERE app_id = 'serverbox.agent_tools'",
+    )
+    .bind(&fake_old_sha)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let r = call(&srv, true, Method::POST, "/api/v1/apps/catalog/serverbox.agent_tools/install", None).await;
+    assert_eq!(r.status, 409, "{}", r.json);
+    assert_eq!(r.json["error"], "publisherChanged");
+
+    // 5. Rollback to a retired `serverbox-2026` previous row is refused with 409 publisherChanged
+    //    from both an active ML-DSA-87 install and a still-retired `serverbox-2026` install.
+    for current_signer in ["serverbox-plugin-mldsa87-2026", "serverbox-2026"] {
+        sqlx::query(
+            "UPDATE desk_app_package SET version = ?, sha256 = ?, signed_by = ? WHERE app_id = 'serverbox.agent_tools'",
+        )
+        .bind(&current.0)
+        .bind(&current.1)
+        .bind(current_signer)
+        .execute(&state.db)
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM desk_app_previous WHERE app_id = 'serverbox.agent_tools'")
+            .execute(&state.db)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO desk_app_previous (app_id, version, manifest, sha256, approved_permissions, installed_at, approved_at, signed_by, publisher_key) \
+             SELECT app_id, '0.1.0', manifest, ?, COALESCE(approved_permissions, '[]'), installed_at, approved_at, 'serverbox-2026', NULL \
+             FROM desk_app_package WHERE app_id = 'serverbox.agent_tools'",
+        )
+        .bind(&fake_old_sha)
+        .execute(&state.db)
+        .await
+        .unwrap();
+        let rb = call(
+            &srv,
+            true,
+            Method::POST,
+            "/api/v1/apps/serverbox.agent_tools/rollback",
+            Some((
+                json!({ "current_password": common::PASSWORD })
+                    .to_string()
+                    .into_bytes(),
+                "application/json",
+            )),
+        )
+        .await;
+        assert_eq!(rb.status, 409, "current_signer={current_signer}: {}", rb.json);
+        assert_eq!(rb.json["error"], "publisherChanged");
+    }
+
+    // 6. Uploading a new package claiming `serverbox-2026` is rejected (never trusted as first-party),
+    //    and an unsigned package cannot replace an installed `serverbox-2026` app.
+    let mut forged_manifest = manifest(&[]);
+    forged_manifest["publisher"] = json!("serverbox");
+    forged_manifest["name"] = json!("forged");
+    let forged = package(&[
+        ("manifest.json", forged_manifest.to_string().into_bytes()),
+        ("ui/index.html", b"x".to_vec()),
+        ("SIGNATURE", br#"{"key":"serverbox-2026","signature":"AAAA"}"#.to_vec()),
+    ]);
+    let up_forged = call(&srv, true, Method::POST, "/api/v1/apps", Some((forged, "application/gzip"))).await;
+    assert_eq!(up_forged.status, 400, "{}", up_forged.json);
+
+    let mut third_manifest = manifest(&[]);
+    third_manifest["publisher"] = json!("example");
+    third_manifest["name"] = json!("legacy_target");
+    let unsigned_pkg = package(&[
+        ("manifest.json", third_manifest.to_string().into_bytes()),
+        ("ui/index.html", b"x".to_vec()),
+    ]);
+    let up1 = call(&srv, true, Method::POST, "/api/v1/apps", Some((unsigned_pkg.clone(), "application/gzip"))).await;
+    assert_eq!(up1.status, 200, "{}", up1.json);
+    sqlx::query("UPDATE desk_app_package SET signed_by = 'serverbox-2026' WHERE app_id = 'example.legacy_target'")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let up2 = call(&srv, true, Method::POST, "/api/v1/apps", Some((unsigned_pkg, "application/gzip"))).await;
+    assert_eq!(up2.status, 409, "{}", up2.json);
+    assert_eq!(up2.json["error"], "publisherChanged");
+}

@@ -5605,6 +5605,11 @@ class AppLocalizationsAz extends AppLocalizations {
   }
 
   @override
+  String transferLeftOut(int count) {
+    return '$count element kopyalanmadı';
+  }
+
+  @override
   String get syncKeyRotate => 'Sinxronizasiya açarını əvəz et';
 
   @override

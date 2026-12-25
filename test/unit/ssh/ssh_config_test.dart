@@ -57,6 +57,39 @@ void main() {
       expect(servers, isEmpty);
     });
 
+    test('a Match block ends the host above it', () async {
+      await configFile.writeAsString('''
+Host web
+  HostName 10.0.0.5
+Match host internal exec "true"
+  User admin
+  ProxyJump bastion
+Match all
+  Port 2200
+Host db
+  HostName 10.0.0.6
+''');
+      final hosts = await SSHConfig.parseConfig(configFile.path);
+      expect(hosts.map((h) => (h.spi.name, h.node.host, h.node.port)), [
+        ('web', '10.0.0.5', 2200),
+        ('db', '10.0.0.6', 2200),
+      ]);
+      expect(hosts.first.credential.user, isNot('admin'));
+      expect(hosts.first.jumpServerIds, isEmpty);
+    });
+
+    test('a keyword and its value may have a = between them', () async {
+      await configFile.writeAsString('''
+Host=web
+  HostName = 10.0.0.5
+  Port=2222
+  User =root
+  SetEnv A=b
+''');
+      final host = (await SSHConfig.parseConfig(configFile.path)).single;
+      expect((host.spi.name, host.node.host, host.node.port, host.credential.user), ('web', '10.0.0.5', 2222, 'root'));
+    });
+
     test('parseConfig parses single host correctly', () async {
       await configFile.writeAsString('''
 Host myserver

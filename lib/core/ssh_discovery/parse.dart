@@ -16,7 +16,7 @@ abstract final class DiscoveryParse {
   /// `<time>  Add  <flags> <if> <domain>  _ssh._tcp.  <instance name>`; the
   /// name is the rest of the line and may hold spaces.
   static final _sshService = RegExp(r'\sAdd\s+\d+\s+\d+\s+\S+\s+_ssh\._tcp\.\s+(.+?)\s*$');
-  static final _dnsSdAddress = RegExp(r'Address\s*=\s*([0-9a-fA-F:\.]+)');
+  static final _dnsSdHost = RegExp(r'can be reached at (\S+?)\.?:\d+');
   static final _avahiAddress = RegExp(r'address = \[(.*?)\]');
 
   /// `ip neigh` / `ip -6 neigh` (Linux): the address leads each line.
@@ -85,10 +85,10 @@ abstract final class DiscoveryParse {
       if (_sshService.firstMatch(l) case final m?) m.group(1)!,
   ];
 
-  /// `dns-sd -L <name> _ssh._tcp local.` (macOS): the addresses it resolves.
-  static Set<InternetAddress> dnsSdAddresses(String out) => {
-    for (final m in _dnsSdAddress.allMatches(out))
-      ?InternetAddress.tryParse(m.group(1)!),
+  /// `dns-sd -L <name> _ssh._tcp local.` (macOS): the hosts the service is on,
+  /// by name. It gives no address.
+  static Set<String> dnsSdHosts(String out) => {
+    for (final m in _dnsSdHost.allMatches(out)) m.group(1)!,
   };
 
   /// `avahi-browse -rat _ssh._tcp` (Linux).

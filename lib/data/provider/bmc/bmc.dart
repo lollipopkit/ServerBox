@@ -5,8 +5,8 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/extension/bmc.dart';
+import 'package:server_box/core/utils/app_foreground.dart';
 import 'package:server_box/data/provider/bmc/endpoint.dart';
-import 'package:server_box/data/provider/server/agent_poll.dart';
 import 'package:server_box/src/rust/api/bmc.dart';
 
 part 'bmc.freezed.dart';

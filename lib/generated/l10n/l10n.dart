@@ -9578,6 +9578,12 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 transfer} other{{count} transfers}}'**
   String transfersActive(int count);
 
+  /// On a finished transfer: how many entries of the folder the copy does not hold (links to nothing, sockets, pipes).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 item not copied} other{{count} items not copied}}'**
+  String transferLeftOut(int count);
+
   /// No description provided for @syncKeyRotate.
   ///
   /// In en, this message translates to:

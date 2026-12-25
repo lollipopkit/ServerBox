@@ -1413,6 +1413,7 @@
       }
     }
   },
+  "transferLeftOut": "{count, plural, =1{1 مورد کپی نشد} other{{count} مورد کپی نشد}}",
   "syncKeyRotate": "جایگزینی کلید همگام‌سازی",
   "remoteDesktopProtocolInvalid": "پروتکل پشتیبانی نمی‌شود.",
   "discoverIntro": "ماشین‌هایی را که می‌توان به‌عنوان سرور افزود پیدا کنید.",

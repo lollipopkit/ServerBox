@@ -5653,6 +5653,19 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
+  String transferLeftOut(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count об’єкта не скопійовано',
+      many: '$count об’єктів не скопійовано',
+      few: '$count об’єкти не скопійовано',
+      one: '$count об’єкт не скопійовано',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get syncKeyRotate => 'Замінити ключ синхронізації';
 
   @override

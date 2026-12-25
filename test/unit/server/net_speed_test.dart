@@ -52,6 +52,21 @@ void main() {
       expect(ns.speedInBytes(0), 1000);
     });
 
+    test('a clock set back starts a new window rather than stopping', () {
+      final ns = _seeded([
+        [_part('eth0', 1000000, 500000, 9000)],
+        [_part('eth0', 2000000, 1000000, 10000)],
+      ]);
+      expect(ns.speedInBytes(0), 1000);
+
+      // NTP corrects a clock that was hours ahead.
+      ns.update([_part('eth0', 3000000, 1500000, 2000)]);
+      expect(ns.speedInBytes(0), isNull, reason: 'no time between the two');
+      expect(ns.sizeInBytes(0), BigInt.from(3000000));
+      ns.update([_part('eth0', 4000000, 2000000, 3000)]);
+      expect(ns.speedInBytes(0), 1000);
+    });
+
     test('no reading when the source has not advanced', () {
       // Same timestamp twice: the second push is rejected by `advances`, so
       // there is still only one sample and therefore no window

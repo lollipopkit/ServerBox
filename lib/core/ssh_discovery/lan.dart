@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
@@ -145,24 +146,39 @@ final class LanSshDiscovery implements SshDiscovery {
     return 0;
   }
 
-  static Future<String?> _run(
+  /// What [exe] prints until it ends, or is ended at [timeout]: `dns-sd`
+  /// answers without ever ending by itself.
+  @visibleForTesting
+  static Future<String?> runTool(
     String exe,
     List<String> args, {
-    Duration? timeout,
+    Duration timeout = const Duration(seconds: 5),
   }) async {
     try {
       final p = await Process.start(exe, args, runInShell: false);
-      final out = await p.stdout
-          .transform(utf8.decoder)
-          .join()
-          .timeout(
-            timeout ?? const Duration(seconds: 5),
-            onTimeout: () {
-              p.kill();
-              return '';
-            },
-          );
-      final code = await p.exitCode;
+      p.stderr.drain<void>().ignore();
+      final printed = BytesBuilder(copy: false);
+      final read = Completer<void>();
+      final reading = p.stdout.listen(
+        printed.add,
+        onDone: read.complete,
+        onError: read.completeError,
+        cancelOnError: true,
+      );
+      final timer = Timer(timeout, p.kill);
+      int? code;
+      try {
+        code = await read.future
+            .then((_) => p.exitCode)
+            .timeout(timeout + const Duration(seconds: 1));
+      } on TimeoutException {
+        // It ignores the signal, or a child of it holds the pipe.
+        p.kill(ProcessSignal.sigkill);
+        reading.cancel().ignore();
+      } finally {
+        timer.cancel();
+      }
+      final out = utf8.decode(printed.takeBytes(), allowMalformed: true);
       if (code == 0) return out;
       // Discovery tools may return partial output with a non-zero exit code.
       if (out.trim().isNotEmpty) return out;
@@ -182,11 +198,11 @@ final class LanSshDiscovery implements SshDiscovery {
 
   static Future<Set<InternetAddress>> _neighborsIPv4() async {
     if (_isLinux) {
-      final s = await _run('ip', ['neigh']);
+      final s = await runTool('ip', ['neigh']);
       return s == null ? {} : DiscoveryParse.ipNeigh(s, InternetAddressType.IPv4);
     }
     if (_isMac) {
-      final s = await _run('/usr/sbin/arp', ['-an']);
+      final s = await runTool('/usr/sbin/arp', ['-an']);
       if (s == null) return {};
       final found = DiscoveryParse.arp(s);
       if (found.isEmpty) {
@@ -202,9 +218,9 @@ final class LanSshDiscovery implements SshDiscovery {
 
   static Future<Set<InternetAddress>> _neighborsIPv6() async {
     final s = _isLinux
-        ? await _run('ip', ['-6', 'neigh'])
+        ? await runTool('ip', ['-6', 'neigh'])
         : _isMac
-        ? await _run('/usr/sbin/ndp', ['-a'])
+        ? await runTool('/usr/sbin/ndp', ['-a'])
         : null;
     return s == null ? {} : DiscoveryParse.ndp(s);
   }
@@ -214,11 +230,11 @@ final class LanSshDiscovery implements SshDiscovery {
       return DiscoveryParse.cidrsFromList(await MethodChans.localIpv4Cidrs());
     }
     if (_isLinux) {
-      final s = await _run('ip', ['-o', '-4', 'addr', 'show', 'scope', 'global']);
+      final s = await runTool('ip', ['-o', '-4', 'addr', 'show', 'scope', 'global']);
       return s == null ? const [] : DiscoveryParse.ipAddr(s);
     }
     if (_isMac) {
-      final s = await _run('/sbin/ifconfig', []);
+      final s = await runTool('/sbin/ifconfig', []);
       return s == null ? const [] : DiscoveryParse.ifconfig(s);
     }
     return const [];
@@ -260,16 +276,23 @@ final class LanSshDiscovery implements SshDiscovery {
         // its whole timeout.
         final details = await Future.wait([
           for (final name in DiscoveryParse.dnsSdServices(lines))
-            _run('/usr/bin/dns-sd', [
+            runTool('/usr/bin/dns-sd', [
               '-L',
               name,
               '_ssh._tcp',
               'local.',
             ], timeout: const Duration(seconds: 3)),
         ]);
-        for (final det in details.nonNulls) {
-          set.addAll(DiscoveryParse.dnsSdAddresses(det));
-        }
+        final hosts = {
+          for (final det in details.nonNulls) ...DiscoveryParse.dnsSdHosts(det),
+        };
+        final found = await Future.wait([
+          for (final host in hosts)
+            InternetAddress.lookup(host)
+                .timeout(const Duration(seconds: 3))
+                .onError<Object>((_, _) => const []),
+        ]);
+        set.addAll(found.expand((addresses) => addresses));
       } catch (e, s) {
         Loggers.app.warning(
           'Failed to discover mDNS SSH candidates on macOS',
@@ -282,7 +305,7 @@ final class LanSshDiscovery implements SshDiscovery {
       // /usr/bin is a guess about the filesystem rather than about the tool —
       // and it is wrong on NixOS, where nothing but /bin/sh and /usr/bin/env
       // live at an FHS path.
-      final s = await _run('avahi-browse', ['-rat', '_ssh._tcp']);
+      final s = await runTool('avahi-browse', ['-rat', '_ssh._tcp']);
       if (s != null) set.addAll(DiscoveryParse.avahiAddresses(s));
     }
     return set;

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -302,25 +303,11 @@ final class GeoData {
           '${asset.bytes}',
         );
       }
-      // Before it is unpacked, and against the *packed* bytes, so what is
-      // checked is what was received. Not a signature: the manifest comes
-      // from the same place as the files, so this catches a corrupted or
-      // truncated transfer rather than a hostile endpoint. What limits the
-      // damage a hostile one could do is that a bundle is coordinates —
-      // there is nothing in it that this app executes.
-      final digest = sha256.convert(packed).toString();
-      if (digest != asset.sha256) {
-        throw GeoDownloadFailure('${asset.name} hashes to $digest');
-      }
-      // Decoded against a ceiling rather than decoded and then measured.
-      // `gzip.decode` materialises the whole output first, so a 64 MB
-      // download declaring 4 MB and expanding to 8 GB was out of memory
-      // before the length check on the next line could refuse it — and the
-      // manifest naming both numbers comes from the same endpoint as the
-      // bytes, so neither is a reason to trust the other.
-      final raw = gunzipCapped(packed, asset.unpackedBytes, asset.name);
       final output = _stagingDir.joinPath(asset.unpackedName);
-      await File(output).writeAsBytes(raw, flush: true);
+      // Tens of megabytes: a frame would wait for all of it here. Launched from
+      // a static helper so the outer closure's [onProgress] (which captures UI
+      // objects) is never pulled into the isolate message.
+      await _unpackInIsolate(packed, asset, output);
       final bundle = GeoBundle.open(output);
       final valid =
           bundle != null &&
@@ -346,6 +333,39 @@ final class GeoData {
       );
     }
     return _activateStaging(manifest);
+  }
+
+  static Future<void> _unpackInIsolate(
+    Uint8List packed,
+    GeoAsset asset,
+    String output,
+  ) {
+    final transferable = TransferableTypedData.fromList([packed]);
+    return Isolate.run(
+      () => _unpack(transferable.materialize().asUint8List(), asset, output),
+    );
+  }
+
+  /// Checks [asset] as it came, [packed], and writes it to [output] unpacked.
+  static void _unpack(Uint8List packed, GeoAsset asset, String output) {
+    // Before it is unpacked, and against the *packed* bytes, so what is
+    // checked is what was received. Not a signature: the manifest comes
+    // from the same place as the files, so this catches a corrupted or
+    // truncated transfer rather than a hostile endpoint. What limits the
+    // damage a hostile one could do is that a bundle is coordinates —
+    // there is nothing in it that this app executes.
+    final digest = sha256.convert(packed).toString();
+    if (digest != asset.sha256) {
+      throw GeoDownloadFailure('${asset.name} hashes to $digest');
+    }
+    // Decoded against a ceiling rather than decoded and then measured.
+    // `gzip.decode` materialises the whole output first, so a 64 MB
+    // download declaring 4 MB and expanding to 8 GB was out of memory
+    // before the length check on the next line could refuse it — and the
+    // manifest naming both numbers comes from the same endpoint as the
+    // bytes, so neither is a reason to trust the other.
+    final raw = gunzipCapped(packed, asset.unpackedBytes, asset.name);
+    File(output).writeAsBytesSync(raw, flush: true);
   }
 
   /// Swaps a validated staging directory into place, rolling the old one back
@@ -463,7 +483,7 @@ final class GeoData {
   /// Exact, not a bound: a bundle that unpacks to anything other than what the
   /// manifest says is not the bundle the manifest describes.
   @visibleForTesting
-  Uint8List gunzipCapped(Uint8List packed, int expected, String name) {
+  static Uint8List gunzipCapped(Uint8List packed, int expected, String name) {
     final out = _CappedBytes(expected, name);
     final sink = gzip.decoder.startChunkedConversion(out);
     sink.add(packed);

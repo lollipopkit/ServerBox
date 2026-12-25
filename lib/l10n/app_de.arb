@@ -1536,6 +1536,7 @@
   "hostCertAuthorityExists": "Bereits in der Liste",
   "addToHomeScreen": "Zum Startbildschirm hinzufügen",
   "transfersActive": "{count, plural, =1{1 Übertragung} other{{count} Übertragungen}}",
+  "transferLeftOut": "{count, plural, =1{1 Element nicht kopiert} other{{count} Elemente nicht kopiert}}",
   "syncKeyRotate": "Sync-Schlüssel ersetzen",
   "remoteDesktopProtocolInvalid": "Nicht unterstütztes Protokoll.",
   "discoverIntro": "Rechner finden, die sich als Server hinzufügen lassen.",

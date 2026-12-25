@@ -367,6 +367,53 @@ void main() {
       );
       expect(await oversized.exists(), isFalse);
     }, skip: skipHostLocal);
+
+    test('write_file writes what a link points at, and keeps the link', () async {
+      await Stores.setting.agentLocalExec.set(true);
+      final target = File('${tempDir.path}/shared.env')..writeAsStringSync('old');
+      if (!Platform.isWindows) {
+        expect((await Process.run('chmod', ['600', target.path])).exitCode, 0);
+      }
+      final link = Link('${tempDir.path}/.env')..createSync('shared.env');
+
+      final result = await service().execute(
+        AgentCommand.forTool(
+          kind: AgentToolKind.writeFile,
+          args: {
+            'server_id': LocalDevice.id,
+            'path': link.path,
+            'content': 'new',
+          },
+        ),
+      );
+
+      expect(result.succeeded, isTrue);
+      expect(target.readAsStringSync(), 'new');
+      expect(FileSystemEntity.isLinkSync(link.path), isTrue);
+      if (!Platform.isWindows) {
+        expect(target.statSync().mode & 0x1ff, 0x180);
+      }
+    }, skip: skipHostLocal);
+
+    test('write_file creates what a link points at', () async {
+      await Stores.setting.agentLocalExec.set(true);
+      final link = Link('${tempDir.path}/new.env')..createSync('created.env');
+
+      final result = await service().execute(
+        AgentCommand.forTool(
+          kind: AgentToolKind.writeFile,
+          args: {
+            'server_id': LocalDevice.id,
+            'path': link.path,
+            'content': 'new',
+          },
+        ),
+      );
+
+      expect(result.succeeded, isTrue);
+      expect(File('${tempDir.path}/created.env').readAsStringSync(), 'new');
+      expect(FileSystemEntity.isLinkSync(link.path), isTrue);
+    }, skip: skipHostLocal);
   });
 
   group('AdHocSshSessions.close', () {

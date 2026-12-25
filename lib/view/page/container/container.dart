@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/core/utils/app_foreground.dart';
 import 'package:server_box/core/utils/refresh_interval.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -19,7 +20,6 @@ import 'package:server_box/data/model/route/node.dart' show NodeKind;
 import 'package:server_box/data/model/server/server_private_info.dart'
     show ServerTransport;
 import 'package:server_box/data/provider/container.dart';
-import 'package:server_box/data/provider/server/agent_poll.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/view/page/container/resource_views.dart';

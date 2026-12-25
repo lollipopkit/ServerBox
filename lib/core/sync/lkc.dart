@@ -88,19 +88,16 @@ final class LkcThemeBlobs implements ThemeBlobStore {
   }
 
   /// Drops the cached [LkcSync] handle and per-backup state (e.g. on sign-out
-  /// or account switch).
+  /// or account switch). Not disposed of: it is the process's one, which the
+  /// log and the backup sync go on with.
   void reset() {
     _generation++;
-    final old = _sync;
     _sync = null;
     _syncUserId = null;
     _opening = null;
     _openingUserId = null;
     _listed = null;
     _used.clear();
-    if (old != null && !old.isDisposed) {
-      old.dispose();
-    }
   }
 
   Future<LkcSync> get _client {
@@ -120,7 +117,6 @@ final class LkcThemeBlobs implements ThemeBlobStore {
     opening = () async {
       final created = await _syncFactory();
       if (gen != _generation || _userIdProvider?.call() != uid) {
-        if (!created.isDisposed) created.dispose();
         throw StateError('LK Cloud account changed while opening theme blob store');
       }
       _sync = created;

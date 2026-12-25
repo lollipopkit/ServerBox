@@ -1,13 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/widgets.dart';
-
-/// Whether the app is in the foreground (or has no lifecycle state yet) and
-/// periodic polls should run.
-bool isAppForeground() {
-  final lifecycle = WidgetsBinding.instance.lifecycleState;
-  return lifecycle == null || lifecycle == AppLifecycleState.resumed;
-}
+import 'package:server_box/core/utils/app_foreground.dart';
 
 /// One server's periodic poll while a provider is alive: one read at a time,
 /// none while the app is in the background, and an answer for a disposed

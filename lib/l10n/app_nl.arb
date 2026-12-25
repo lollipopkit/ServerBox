@@ -1536,6 +1536,7 @@
   "hostCertAuthorityExists": "Staat al in de lijst",
   "addToHomeScreen": "Toevoegen aan startscherm",
   "transfersActive": "{count, plural, =1{1 overdracht} other{{count} overdrachten}}",
+  "transferLeftOut": "{count, plural, =1{1 item niet gekopieerd} other{{count} items niet gekopieerd}}",
   "syncKeyRotate": "Synchronisatiesleutel vervangen",
   "remoteDesktopProtocolInvalid": "Niet-ondersteund protocol.",
   "discoverIntro": "Vind machines om als server toe te voegen.",

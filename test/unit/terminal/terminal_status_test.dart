@@ -41,8 +41,13 @@ class _FakeShell implements ShellSession {
   }
 }
 
-Future<void> flushed() =>
-    Future<void>.delayed(const Duration(milliseconds: 50));
+Future<void> flushed() async {
+  // Several rounds: each writes for a few milliseconds of real time at most,
+  // which on a busy machine is not all there is.
+  for (var i = 0; i < 10; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+}
 
 ProgramStatusReport report(String payload) =>
     ProgramStatusReport.parse([payload])!;

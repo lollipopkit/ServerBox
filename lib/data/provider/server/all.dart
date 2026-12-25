@@ -1194,7 +1194,8 @@ class ServersNotifier extends _$ServersNotifier {
     final finishLifecycleDeletion = lifecycle.beginDelete(id);
     final finishWidgetDeletion = WidgetSync.instance.beginServerDeletion(deleting);
     var watchRevoked = false;
-    final newOrder = List<String>.from(state.serverOrder)..remove(id);
+    // Made where it is used: a server may be added while the hooks below run.
+    List<String> newOrder() => List.of(state.serverOrder)..remove(id);
     final ownedCommandNodeIds = getIt.isRegistered<NodeStore>()
         ? [
             for (final n in Stores.node.fetchOwnedBy(id))
@@ -1271,7 +1272,7 @@ class ServersNotifier extends _$ServersNotifier {
         Loggers.app.warning('Clear plugin metrics for server $id', e, s);
       }
       try {
-        Stores.setting.serverOrder.put(newOrder);
+        Stores.setting.serverOrder.put(newOrder());
       } catch (e, s) {
         Loggers.app.warning('Persist serverOrder after deleting $id', e, s);
       }
@@ -1311,7 +1312,7 @@ class ServersNotifier extends _$ServersNotifier {
     Stores.serverDist.remove(id);
     state = state.copyWith(
       servers: newServers,
-      serverOrder: newOrder,
+      serverOrder: newOrder(),
       tags: newTags,
       manualDisconnectedIds: newManualDisconnected,
       routeRevision: affectedIds.isNotEmpty

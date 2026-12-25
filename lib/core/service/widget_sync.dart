@@ -149,9 +149,6 @@ final class WidgetSync {
     }
   }
 
-  /// The endpoint an edit's revoke covered, so the backstop leaves it alone.
-  final _editedFrom = <ScopedEndpointSlotKey, String>{};
-
   /// Bumped by each edit, so a token minted before one is not published.
   final _editGens = <ScopedEndpointSlotKey, int>{};
   final _deletedDuringPush = <String>{};
@@ -332,34 +329,15 @@ final class WidgetSync {
         // never revoked remotely so staggered upgrades cannot disrupt other
         // installations.
         final heldLegacy = legacy[spi.id];
-        final legacyEndpointToRevoke = upgradingLegacy
-            ? existingTok!.endpoint
-            : (heldLegacy != null && heldLegacy.endpoint == ep.endpoint
-                  ? heldLegacy.endpoint
-                  : null);
+        // Only at the address the credentials are for: another may be somebody
+        // else's by now, and would be sent the password. Its token expires.
+        final held = upgradingLegacy ? existingTok : heldLegacy;
+        final legacyEndpointToRevoke = held?.endpoint == ep.endpoint
+            ? ep.endpoint
+            : null;
         final legacyClientIdToRevoke =
             legacyClientIds[spi.id] ?? legacyWidgetClientId(spi.id);
 
-        final previous = endpoints[slotKey];
-        if (previous != null &&
-            previous.endpoint != ep.endpoint &&
-            previous.endpoint != _editedFrom[slotKey]) {
-          final previousClientId = previous.clientId ?? _clientIdFor(spi.id, ep.nodeId);
-          if (!isSharedLegacyWidgetClientId(previousClientId)) {
-            await _revokeEndpoint(
-              spi,
-              DirectMonitorEndpoint(
-                nodeId: ep.nodeId,
-                url: previous.endpoint,
-                pwd: ep.pwd,
-                certSha256: ep.certSha256,
-                allowInsecure: ep.allowInsecure,
-              ),
-              clientId: previousClientId,
-            );
-          }
-          if (!_canPublishSlot(spi, ep.nodeId)) continue;
-        }
         // Capture the exact issuer identity before starting the HTTP request
         // so confirmation, persistence metadata, and failure rollback always
         // reference the slot that was actually minted even if `sync_state`
@@ -951,7 +929,6 @@ final class WidgetSync {
               (confirmedSlots.contains(slotKey) &&
                   tokens[slotKey]?.opaque == false));
       _invalidatedSlots.removeWhere(slotSettled);
-      _editedFrom.removeWhere((slotKey, _) => slotSettled(slotKey));
       _invalidatedServers.removeWhere((id) {
         if (_deletedDuringPush.contains(id)) return false;
         if (!publishedIds.contains(id)) return true;
@@ -1845,7 +1822,6 @@ final class WidgetSync {
     final slotKey = (old.id, ep.nodeId);
     _editGens.update(slotKey, (gen) => gen + 1, ifAbsent: () => 1);
     _invalidatedSlots.add(slotKey);
-    _editedFrom[slotKey] = ep.endpoint;
     final directClientId = _clientIdFor(old.id, ep.nodeId);
     final legacyCheck = _liveLegacyTargetsFor(
       old.id,

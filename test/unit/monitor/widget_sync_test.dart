@@ -243,6 +243,40 @@ void main() {
     expect(events, ['revoke $addr', 'revoked', 'issue $moved']);
   });
 
+  test('a moved monitor\'s old address is not sent its password', () async {
+    await openTestDb();
+    addTearDown(() async {
+      await getIt.reset();
+      await closeTestDb();
+    });
+    const moved = 'https://mon.example.com:3770';
+    // Moved by sync, or by an edit whose revoke did not run.
+    final bundle = monitorBundle(id: 'a', name: 'A', addr: moved)..save();
+    final events = <String>[];
+    final sync = WidgetSync.forTest(
+      installationId: 'install',
+      readTokenState: () async => jsonEncode([
+        {
+          'id': 'a',
+          'nodeId': endpointOf(bundle).nodeId,
+          'endpoint': addr,
+          'expiresAt': 1900000000,
+          'clientId': WidgetSync.widgetClientId('a', endpointOf(bundle).nodeId, 'install'),
+        },
+      ]),
+      issueEndpointToken: (_, ep, _) async {
+        events.add('issue ${ep.endpoint}');
+        return ScopedToken(token: 't', endpoint: ep.endpoint, expiresAt: 1900000000);
+      },
+      revokeEndpointToken: (_, ep, _) async => events.add('revoke ${ep.url}'),
+      writePayload: (_) async {},
+    );
+    addTearDown(sync.dispose);
+
+    await sync.push().timeout(const Duration(seconds: 2));
+    expect(events, ['issue $moved']);
+  });
+
   test('a token minted before an edit to its server is not published',
       () async {
     await openTestDb();

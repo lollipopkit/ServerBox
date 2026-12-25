@@ -52,7 +52,9 @@ extension _Widgets on _FileBrowserPageState {
                         ),
                         onTap: canBack
                             ? () {
-                                if (_path.goBack()) refresh();
+                                if (!_path.goBack()) return;
+                                _moved();
+                                refresh();
                               }
                             : null,
                       ),

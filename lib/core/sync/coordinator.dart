@@ -180,6 +180,9 @@ abstract final class SyncCoordinator {
     }
 
     try {
+      // What was learnt of the remote in use until now: its checkpoint would
+      // skip the first write to this one, and its being too new forbid it.
+      await BakSyncer.forgetCheckpoint();
       switch (dest) {
         case SyncDestination.off:
           return const SyncEnableOk();
@@ -197,9 +200,6 @@ abstract final class SyncCoordinator {
           return _classify(err);
         case SyncDestination.lkc:
           final storage = LkcSyncPrefs.storage;
-          // A checkpoint left from an earlier time on would skip the write
-          // this needs to see.
-          await BakSyncer.forgetCheckpoint();
           final before = storage.writtenTag(Miscs.bakFileName);
           await bakSync.sync(rs: storage, throttleMilli: 0);
           final after = storage.writtenTag(Miscs.bakFileName);

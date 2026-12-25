@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show FileSystemException;
 
 import 'package:fl_lib/fl_lib.dart';
+import 'package:path/path.dart' as p;
 import 'package:server_box/data/file/backend/monitor.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 
@@ -24,6 +25,7 @@ class CopyPlan {
     required this.dirs,
     required this.totalBytes,
     this.staged,
+    this.skipped = const [],
   });
 
   /// For a tree: [items] and [dirs] land under [StagedTree.staging], which
@@ -39,7 +41,25 @@ class CopyPlan {
   /// backend may decline to size something, and progress past 100% is worse
   /// than progress that arrives early.
   final int totalBytes;
+
+  /// What the tree holds and a copy of it does not: links to nothing or to a
+  /// directory they are in, and what is no file or directory (a socket, a pipe,
+  /// a device).
+  final List<String> skipped;
+
+  /// Refuses a move that would delete what the copy leaves out.
+  void requireWhole() {
+    if (skipped.isEmpty) return;
+    throw FileSystemException(
+      'Cannot be moved: a copy would leave this out',
+      skipped.first,
+    );
+  }
 }
+
+/// How many entries one copy may have. A tree of real files does not come near
+/// it; links between directories can lead to any number.
+const kMaxCopyEntries = 500000;
 
 /// Where a tree is copied to before it takes its name.
 typedef StagedTree = ({String staging, String target});
@@ -213,16 +233,19 @@ Future<void> removeMovedSource(
 ///
 /// A tree is planned beside [to] under a staging name, so that whatever is at
 /// [to] stays until the whole copy is there to take its place.
+///
+/// [cancelled] is asked at each directory and each link.
 Future<CopyPlan> planCopy(
   FileBackend source,
   String from,
   String to, {
   required bool isDir,
   bool windowsDest = false,
+  bool Function()? cancelled,
 }) async {
   if (!isDir) {
     requireValidFileTargetPath(to, windows: windowsDest);
-    final stat = await source.stat(from);
+    final stat = await source.stat(from, followLinks: true);
     return CopyPlan(
       items: [CopyItem(from: from, to: to, size: stat?.size)],
       dirs: const [],
@@ -234,16 +257,45 @@ Future<CopyPlan> planCopy(
   final staging = stagingNameFor(to);
   final items = <CopyItem>[];
   final dirs = <String>[staging];
+  final skipped = <String>[];
   var total = 0;
 
-  Future<void> walk(String sourceDir, String destDir, {required int depth}) async {
+  void checkCancelled() {
+    if (cancelled?.call() ?? false) throw const CopyCancelled();
+  }
+
+  void leaveOut(String path) {
+    Loggers.app.warning('Left out of the copy of $from: $path');
+    skipped.add(path);
+  }
+
+  // [above] is where each directory being walked really is, the innermost
+  // last. Asked for only at a link to a directory: a tree without one costs no
+  // round trip for it.
+  Future<void> walk(
+    String sourceDir,
+    String destDir, {
+    required int depth,
+    required List<Future<String> Function()> above,
+  }) async {
     if (depth > kMaxFileTreeDepth) {
       throw FileSystemException(
         'Directory tree exceeds maximum depth ($kMaxFileTreeDepth)',
         sourceDir,
       );
     }
-    for (final entry in await source.list(sourceDir)) {
+    checkCancelled();
+    final entries = await source.list(sourceDir);
+    final byName = source.traits.statFollowsLinks
+        ? {for (final e in entries) e.name: e}
+        : const <String, FileEntry>{};
+    for (final entry in entries) {
+      if (items.length + dirs.length + skipped.length > kMaxCopyEntries) {
+        throw FileSystemException(
+          'More than $kMaxCopyEntries entries to copy',
+          from,
+        );
+      }
       // A listing is the far side's answer: a name that is a path would put
       // the copy outside [to] (and read outside [from]).
       final name = requireValidFileEntryNameForTarget(
@@ -252,27 +304,173 @@ Future<CopyPlan> planCopy(
       );
       final childFrom = _joinChild(sourceDir, name);
       final childTo = _joinChild(destDir, name, windowsDest: windowsDest);
-      if (entry.isDir) {
-        dirs.add(childTo);
-        await walk(childFrom, childTo, depth: depth + 1);
-        continue;
-      }
       // Links are copied as what they point at, which is what every other
       // file-moving tool this app talks to does by default. Recreating one
       // needs a target that means the same thing on the far side, and it
       // usually does not.
-      items.add(CopyItem(from: childFrom, to: childTo, size: entry.size));
-      total += entry.size ?? 0;
+      final isLink = entry.kind == FileKind.link;
+      if (isLink) checkCancelled();
+      var what = isLink
+          ? await source.stat(childFrom, followLinks: true)
+          : entry;
+      if (what != null && _isUnread(source, what)) {
+        // Asked for by itself, this device says why it cannot be read.
+        what = await source.stat(childFrom, followLinks: isLink);
+        if (what == null || _isUnread(source, what)) {
+          throw FileSystemException('Could not be read', childFrom);
+        }
+      }
+      if (what == null || _isSpecial(source, what)) {
+        leaveOut(childFrom);
+        continue;
+      }
+      if (what.isDir) {
+        Future<String>? cachedReal;
+        Future<String> real() => cachedReal ??= () async {
+          return _joinReal(await above.last(), name);
+        }();
+        var at = real;
+        if (isLink) {
+          final target = await _realTarget(
+            source,
+            entry,
+            childFrom,
+            above.last,
+            siblings: byName,
+          );
+          if (target == null) {
+            leaveOut(childFrom);
+            continue;
+          }
+          final around = [for (final dir in above) await dir()];
+          // A directory it is in, or one around that: what is in there is
+          // being copied, and would lead back here.
+          if (around.any((dir) => _holds(target, dir))) {
+            leaveOut(childFrom);
+            continue;
+          }
+          at = () async => target;
+        }
+        dirs.add(childTo);
+        await walk(
+          childFrom,
+          childTo,
+          depth: depth + 1,
+          above: [...above, at],
+        );
+        continue;
+      }
+      items.add(CopyItem(from: childFrom, to: childTo, size: what.size));
+      total += what.size ?? 0;
     }
   }
 
-  await walk(from, staging, depth: 0);
+  late final realRoot = source.resolvePath(from).then(_normalizeRealPath);
+  await walk(from, staging, depth: 0, above: [() => realRoot]);
   return CopyPlan(
     items: items,
     dirs: dirs,
     totalBytes: total,
     staged: (staging: staging, target: to),
+    skipped: skipped,
   );
+}
+
+/// Whether [entry] has no contents to copy: reading a pipe would wait for a
+/// writer, a device might never end. A server that reports no mode says of
+/// nothing what it is, so there it is tried as a file.
+bool _isSpecial(FileBackend source, FileEntry entry) =>
+    entry.kind == FileKind.other &&
+    (entry.mode != null || !source.traits.permissions);
+
+/// Whether [entry] is only a name: whoever listed it could not say what it is.
+/// Its contents are missing from the copy unless that fails.
+bool _isUnread(FileBackend source, FileEntry entry) =>
+    entry.kind == FileKind.other &&
+    entry.mode == null &&
+    entry.modified == null &&
+    !source.traits.permissions;
+
+final _drivePathRe = RegExp(r'^[A-Za-z]:(/|$)');
+
+String _normalizeRealPath(String path) {
+  final slash = path.replaceAll(r'\', '/');
+  if (_drivePathRe.hasMatch(slash)) {
+    final prefix = slash.substring(0, 2);
+    final rest = slash.length > 2 ? slash.substring(2) : '/';
+    final norm = p.posix.normalize(rest);
+    return '$prefix${norm.startsWith('/') ? norm : '/$norm'}';
+  }
+  return p.posix.normalize(slash);
+}
+
+/// Whether [path] is [dir] or somewhere in it.
+bool _holds(String dir, String path) {
+  final a = _normalizeRealPath(dir);
+  final b = _normalizeRealPath(path);
+  final caseInsensitive = _drivePathRe.hasMatch(a) || _drivePathRe.hasMatch(b);
+  final d = caseInsensitive ? a.toLowerCase() : a;
+  final pth = caseInsensitive ? b.toLowerCase() : b;
+  return pth == d || pth.startsWith(d.endsWith('/') ? d : '$d/');
+}
+
+String _joinReal(String dir, String name) =>
+    dir.endsWith('/') ? '$dir$name' : '$dir/$name';
+
+String _joinNormalizedTarget(String baseDir, String rawTarget) {
+  final slash = rawTarget.replaceAll(r'\', '/');
+  if (slash.startsWith('/') || _drivePathRe.hasMatch(slash)) {
+    return _normalizeRealPath(slash);
+  }
+  final base = _normalizeRealPath(baseDir);
+  if (_drivePathRe.hasMatch(base)) {
+    final prefix = base.substring(0, 2);
+    final rest = base.length > 2 ? base.substring(2) : '/';
+    final joined = p.posix.normalize(p.posix.join(rest, slash));
+    return '$prefix${joined.startsWith('/') ? joined : '/$joined'}';
+  }
+  return p.posix.normalize(p.posix.join(base, slash));
+}
+
+/// Where the link [entry] at [path] leads, to compare with the directories
+/// around it. A backend that cannot say (the agent's API resolves a path
+/// without returning it) lists what is written in the link, read from where
+/// its directory really is. Returns null if a sibling symlink chain cycles.
+Future<String?> _realTarget(
+  FileBackend source,
+  FileEntry entry,
+  String path,
+  Future<String> Function() dir, {
+  Map<String, FileEntry> siblings = const {},
+}) async {
+  var written = entry.linkTarget;
+  if (!source.traits.statFollowsLinks || written == null) {
+    return _normalizeRealPath(await source.resolvePath(path));
+  }
+  final base = _normalizeRealPath(await dir());
+  final seen = <String>{entry.name};
+  for (var hop = 0; hop < 40; hop++) {
+    final resolved = _joinNormalizedTarget(base, written!);
+    // Follow chains of sibling symlinks inside the same directory in memory so
+    // `a -> b`, `b -> /srv/app` (or `a -> b`, `b -> a`) is detected without
+    // extra round trips.
+    final basePrefix = base.endsWith('/') ? base : '$base/';
+    if (resolved.startsWith(basePrefix)) {
+      final rel = resolved.substring(basePrefix.length);
+      if (rel.isNotEmpty && !rel.contains('/')) {
+        final next = siblings[rel];
+        if (next != null &&
+            next.kind == FileKind.link &&
+            next.linkTarget != null) {
+          if (!seen.add(rel)) return null;
+          written = next.linkTarget;
+          continue;
+        }
+      }
+    }
+    return resolved;
+  }
+  return null;
 }
 
 /// Thrown out of [runCopy] when [runCopy]'s `cancelled` says to stop.

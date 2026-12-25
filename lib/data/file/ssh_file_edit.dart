@@ -399,15 +399,9 @@ final class SshFileEditSession {
       } else {
         final bytes = await File(localPath).readAsBytes();
         try {
-          // Resolve symlinks first so staging and rename replace the target
-          // file in its own directory, keeping the symlink and the target's
-          // permission bits (`0600`/`0755`) intact.
           var writeTarget = remotePath;
           try {
-            final entry = await rawBackend.stat(remotePath, followLinks: false);
-            if (entry != null && entry.kind == FileKind.link) {
-              writeTarget = await rawBackend.resolvePath(remotePath);
-            }
+            writeTarget = await writeTargetOf(rawBackend, remotePath);
           } catch (e) {
             if (classifyFileError(e) != FileIssue.notFound) rethrow;
           }

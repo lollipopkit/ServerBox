@@ -1,6 +1,7 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/store/entity_store.dart';
+import 'package:server_box/data/store/pending_ref.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 /// Standalone or server-linked Redfish BMC endpoints, stored in `bmc_target`
@@ -41,24 +42,39 @@ class BmcTargetStore extends EntityStore<BmcTarget> {
     tags: tags,
   );
 
-  bool _exists(String tableName, String id) =>
-      db.select('SELECT 1 FROM $tableName WHERE id = ?;', [id]).isNotEmpty;
-
   String? _validCredId(String? credId) {
     if (credId == null || credId.isEmpty) return null;
-    return _exists('bmc_credential', credId) ? credId : null;
+    return PendingRefs.isHere(db, 'bmc_credential', credId) ? credId : null;
   }
 
   String? _validServerId(String? serverId) {
     if (serverId == null || serverId.isEmpty) return null;
-    return _exists('server', serverId) ? serverId : null;
+    return PendingRefs.isHere(db, 'server', serverId) ? serverId : null;
+  }
+
+  var _syncReceive = false;
+
+  /// Runs [action] without re-stamping displaced targets under another
+  /// record's incoming sync HLC.
+  T withoutDisplacedStamp<T>(T Function() action) {
+    final prev = _syncReceive;
+    _syncReceive = true;
+    try {
+      return action();
+    } finally {
+      _syncReceive = prev;
+    }
   }
 
   @override
   void write(BmcTarget item) {
     final serverId = _validServerId(item.serverId);
     if (serverId != null) {
-      _unlinkOtherTargetsForServer(serverId, keepId: item.id);
+      _unlinkOtherTargetsForServer(
+        serverId,
+        keepId: item.id,
+        stamp: !_syncReceive,
+      );
     }
 
     // Only write foreign keys whose parent exists right now; during batched
@@ -86,7 +102,11 @@ class BmcTargetStore extends EntityStore<BmcTarget> {
 
   /// Keeps at most one BMC target linked to [serverId]; any previously linked
   /// target becomes standalone rather than disappearing from both views.
-  void _unlinkOtherTargetsForServer(String serverId, {required String keepId}) {
+  void _unlinkOtherTargetsForServer(
+    String serverId, {
+    required String keepId,
+    bool stamp = true,
+  }) {
     final displaced = db
         .select(
           'SELECT id FROM bmc_target WHERE server_id = ? AND id != ?;',
@@ -99,6 +119,7 @@ class BmcTargetStore extends EntityStore<BmcTarget> {
       'UPDATE bmc_target SET server_id = NULL WHERE server_id = ? AND id != ?;',
       [serverId, keepId],
     );
+    if (!stamp) return;
     for (final id in displaced) {
       synced.stamp(id);
     }
@@ -106,20 +127,69 @@ class BmcTargetStore extends EntityStore<BmcTarget> {
 
   @override
   void writeLinks(BmcTarget item, {bool strict = false}) {
-    final credId = _validCredId(item.credId);
-    final serverId = _validServerId(item.serverId);
-    if (credId == null && serverId == null) return;
-    if (serverId != null) {
-      _unlinkOtherTargetsForServer(serverId, keepId: item.id);
+    for (final (field, id, target) in [
+      ('credId', item.credId, 'bmc_credential'),
+      ('serverId', item.serverId, 'server'),
+    ]) {
+      PendingRefs.keepLinks(
+        db,
+        table,
+        item.id,
+        field,
+        [if (id != null && id.isNotEmpty) id],
+        target: target,
+        local: strict,
+        one: true,
+      );
     }
-    db.execute(
-      'UPDATE bmc_target SET cred_id = COALESCE(?, cred_id), server_id = COALESCE(?, server_id) WHERE id = ?;',
-      [credId, serverId, item.id],
+    link(
+      item.id,
+      credId: item.credId,
+      serverId: item.serverId,
+      stampDisplaced: strict,
     );
   }
 
+  /// Links [targetId] to what is here of [credId] and [serverId], leaving a
+  /// link that is not. Returns whether the row was updated.
+  bool link(
+    String targetId, {
+    String? credId,
+    String? serverId,
+    bool stampDisplaced = true,
+  }) {
+    final cred = _validCredId(credId);
+    final server = _validServerId(serverId);
+    if (cred == null && server == null) return false;
+    if (server != null) {
+      _unlinkOtherTargetsForServer(
+        server,
+        keepId: targetId,
+        stamp: stampDisplaced,
+      );
+    }
+    db.execute(
+      'UPDATE bmc_target SET cred_id = COALESCE(?, cred_id), server_id = COALESCE(?, server_id) '
+      'WHERE id = ? AND ((? IS NOT NULL AND cred_id IS NOT ?) OR (? IS NOT NULL AND server_id IS NOT ?));',
+      [cred, server, targetId, cred, cred, server, server],
+    );
+    return db.updatedRows > 0;
+  }
+
   @override
-  Map<String, dynamic> toJson(BmcTarget item) => item.toJson();
+  Map<String, dynamic> toJson(BmcTarget item) => {
+    ...item.toJson(),
+    for (final MapEntry(:key, :value) in PendingRefs.linksOf(
+      db,
+      table,
+      item.id,
+      targets: const {'credId': 'bmc_credential', 'serverId': 'server'},
+    ).entries)
+      if (value.isNotEmpty) key: value.first,
+  };
+
+  @override
+  Map<String, dynamic> toValueJson(BmcTarget item) => item.toJson();
 
   @override
   BmcTarget decodeJson(Map<String, dynamic> json) => BmcTarget.fromJson(json);

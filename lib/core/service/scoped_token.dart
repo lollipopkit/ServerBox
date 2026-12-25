@@ -144,11 +144,21 @@ class ScopedToken {
     clientId: clientId ?? this.clientId,
   );
 
-  /// Whether this can be handed over again as-is for [endpoint].
+  /// Whether this can be handed over again for [endpoint] with no
+  /// replacement asked for.
   ///
   /// [now] is passed in rather than read here so the decision stays a pure
   /// function of its inputs.
-  bool servesEndpoint(String endpoint, DateTime now) {
+  bool servesEndpoint(String endpoint, DateTime now) =>
+      _lasts(endpoint, now, renewBefore);
+
+  /// Whether [endpoint]'s agent still takes this, due for renewal or not. A
+  /// replacement needs the agent within reach, and until there is one this is
+  /// what works.
+  bool worksAt(String endpoint, DateTime now) =>
+      _lasts(endpoint, now, Duration.zero);
+
+  bool _lasts(String endpoint, DateTime now, Duration margin) {
     if (isEmpty) return false;
     if (this.endpoint != normalizeAgentEndpoint(endpoint)) return false;
     if (expiresAt <= 0) return false;
@@ -156,7 +166,7 @@ class ScopedToken {
       expiresAt * 1000,
       isUtc: true,
     ).difference(now.toUtc());
-    return remaining > renewBefore;
+    return remaining > margin;
   }
 
   @override
@@ -189,6 +199,9 @@ typedef ScopedEndpointSlotKey = (String serverId, String nodeId);
 /// when present and valid for a server's **first** direct endpoint, it is
 /// returned with `legacySlot: true` so the endpoint keeps working until it
 /// mints its own `watch:$serverId:$nodeId` token and revokes the legacy one.
+///
+/// [due] keeps a token that is due for renewal as well, for a caller that
+/// asks for the replacement by itself ([ScopedToken.worksAt]).
 Map<ScopedEndpointSlotKey, ScopedToken> reusableEndpointTokens({
   required List<String> serverIds,
   required Spi? Function(String id) lookup,
@@ -197,8 +210,11 @@ Map<ScopedEndpointSlotKey, ScopedToken> reusableEndpointTokens({
   Map<String, ScopedToken> legacyExisting = const {},
   Set<ScopedEndpointSlotKey> invalidatedSlots = const {},
   Set<String> invalidatedServerIds = const {},
+  bool due = false,
   List<DirectMonitorEndpoint> Function(Spi spi)? endpointsOf,
 }) {
+  bool keeps(ScopedToken token, String endpoint) =>
+      due ? token.worksAt(endpoint, now) : token.servesEndpoint(endpoint, now);
   final resolveEndpoints = endpointsOf ?? SpiRouteQuery.directMonitorEndpointsOf;
   final reusable = <ScopedEndpointSlotKey, ScopedToken>{};
   for (final id in serverIds) {
@@ -211,13 +227,13 @@ Map<ScopedEndpointSlotKey, ScopedToken> reusableEndpointTokens({
       final slotKey = (id, ep.nodeId);
       if (invalidatedSlots.contains(slotKey)) continue;
       final held = existing[slotKey];
-      if (held != null && held.servesEndpoint(ep.endpoint, now)) {
+      if (held != null && keeps(held, ep.endpoint)) {
         reusable[slotKey] = held;
         continue;
       }
       if (i == 0) {
         final legacy = legacyExisting[id];
-        if (legacy != null && legacy.servesEndpoint(ep.endpoint, now)) {
+        if (legacy != null && keeps(legacy, ep.endpoint)) {
           reusable[slotKey] = legacy.copyWith(legacySlot: true);
         }
       }

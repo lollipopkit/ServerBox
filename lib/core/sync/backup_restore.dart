@@ -554,16 +554,16 @@ extension BackupV2Restore on BackupV2 {
         extraNodeAliases: restored.proxyIds,
         extraTailscaleAliases: restored.tailscaleIds,
       );
+      for (final table in resolvedTables) {
+        Stores.syncedEntities[table]?.dropCache();
+      }
       if (resolvedTables.contains(Stores.server.table)) {
-        Stores.server.dropCache();
         serversChanged = true;
       }
       if (resolvedTables.contains(Stores.node.table)) {
-        Stores.node.dropCache();
         nodesChanged = true;
       }
       if (resolvedTables.contains(Stores.credential.table)) {
-        Stores.credential.dropCache();
         routeCredsChanged = true;
       }
       if (carriesRoutesSection && force && appliedServerIds.isNotEmpty) {
@@ -606,17 +606,17 @@ extension BackupV2Restore on BackupV2 {
         _snippetsWithRestoredServerIds(restored.serverIds),
         force: force,
         notify: false,
-      );
+      ) || resolvedTables.contains(Stores.snippet.table);
       final forwardsChanged = Stores.portForward.merge(
         _portForwardsWithRestoredServerIds(restored.serverIds),
         force: force,
         notify: false,
-      );
+      ) || resolvedTables.contains(Stores.portForward.table);
       final remoteDesktopsChanged = Stores.remoteDesktop.merge(
         _remoteDesktopsWithRestoredServerIds(restored.serverIds),
         force: force,
         notify: false,
-      );
+      ) || resolvedTables.contains(Stores.remoteDesktop.table);
       final (:data, :liftedServerIds) = _bmcTargetsToRestore(
         restored.servers,
         appliedServerIds,
@@ -624,12 +624,13 @@ extension BackupV2Restore on BackupV2 {
         restored.credIds,
       );
       var bmcTargetsChanged =
-          data != null &&
-          Stores.bmcTarget.merge(
-            data,
-            force: force,
-            notify: false,
-          );
+          (data != null &&
+              Stores.bmcTarget.merge(
+                data,
+                force: force,
+                notify: false,
+              )) ||
+          resolvedTables.contains(Stores.bmcTarget.table);
       // A forced restore from a pre-v44 backup speaks for every applied server:
       // any locally linked BMC for a server that had no BMC in that backup is
       // cleared, while standalone (unlinked) BMCs remain untouched.

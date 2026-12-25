@@ -1553,6 +1553,7 @@
   "hostCertAuthorityExists": "Artıq siyahıdadır",
   "addToHomeScreen": "Əsas ekrana əlavə et",
   "transfersActive": "{count} ötürmə",
+  "transferLeftOut": "{count} element kopyalanmadı",
   "syncKeyRotate": "Sinxronizasiya açarını əvəz et",
   "remoteDesktopProtocolInvalid": "Dəstəklənməyən protokol.",
   "discoverIntro": "Server kimi əlavə ediləcək maşınları tapın.",

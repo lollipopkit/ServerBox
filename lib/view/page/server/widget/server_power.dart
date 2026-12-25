@@ -92,15 +92,18 @@ abstract final class ServerPower {
     Spi spi,
     ShellFunc func,
   ) async {
+    // Confirmed: done also when the page it was asked on is gone by now, which
+    // takes [ref] with it.
+    final container = ProviderScope.containerOf(context, listen: false);
     try {
-      final notifier = ref.read(serverProvider(spi.id).notifier);
+      final notifier = container.read(serverProvider(spi.id).notifier);
       // It is the *script* these run, so the script has to be there: a monitor
       // server's status never writes one, and a shell that cannot find it
       // exits 127 quietly, which reads as a machine that ignored the request.
       final exec = await notifier.ensureScriptExec();
       final cmd = func.exec(
         spi.id,
-        systemType: ref.read(serverProvider(spi.id)).status.system,
+        systemType: container.read(serverProvider(spi.id)).status.system,
         customDir: spi.custom?.scriptDir,
       );
 
@@ -113,18 +116,25 @@ abstract final class ServerPower {
         attempt: (pwd) => exec.runWithSudo(cmd, password: pwd),
         rejected: (r) => r.sudoRejected,
       );
-      if (result == null) return;
+      if (result == null) {
+        // Nobody was asked for the password it needs.
+        if (!context.mounted) _failed(func, spi, libL10n.sudoPassword);
+        return;
+      }
 
       // Checked rather than assumed: powering a machine down and being told
       // nothing is indistinguishable from it having worked, right up until the
       // status keeps refreshing.
-      if (!result.succeeded && context.mounted) {
-        final said = result.combined.trim();
-        Toast.error(libL10n.fail, body: said.isEmpty ? null : said);
-      }
+      if (!result.succeeded) _failed(func, spi, result.combined.trim());
     } catch (e, s) {
       Loggers.app.warning('${func.name} ${spi.name}', e, s);
-      if (context.mounted) Toast.error('$e');
+      _failed(func, spi, '$e');
     }
   }
+
+  /// Names what failed: it may be read on another page.
+  static void _failed(ShellFunc func, Spi spi, String why) => Toast.error(
+    '${label(func)} ${spi.name}: ${libL10n.fail}',
+    body: why.isEmpty ? null : why,
+  );
 }

@@ -343,9 +343,13 @@ final class WatchSync {
         if (slot.usableToken(key: key, endpoint: ep.endpoint, now: now)
             case final tok?) {
           tokens[slotKey] = tok;
-          if (slot.needsLegacyUpgrade && reconcile) {
-            // Keep serving the legacy `watch:$serverId` token while minting
-            // the replacement `watch:$serverId:$nodeId` token in the background.
+          // Served on while its replacement is minted in the background: a
+          // legacy `watch:$serverId` token for the `watch:$serverId:$nodeId`
+          // one, or one due for renewal. A payload without a server makes the
+          // watch forget it, and the agent may be out of reach for days.
+          if (reconcile &&
+              (slot.needsLegacyUpgrade ||
+                  slot.isDue(tok, ep.endpoint, now))) {
             _reconcileSlot(slot);
           }
         } else {
@@ -540,6 +544,7 @@ final class WatchSync {
       now: _now(),
       invalidatedSlots: invalidatedSlots,
       invalidatedServerIds: _deletingServers,
+      due: true,
     );
     for (final entry in reusable.entries) {
       final (serverId, nodeId) = entry.key;
@@ -1002,34 +1007,23 @@ final class WatchSync {
       final (spi, ep) = found;
       final key = ep.issueKey;
 
-      // Already active with matching credentials, valid expiry, and per-node token.
+      // Already active with matching credentials, no renewal due, and per-node token.
+      final usable = slot.usableToken(
+        key: key,
+        endpoint: ep.endpoint,
+        now: _now(),
+      );
       if (!slot.needsLegacyUpgrade &&
-          slot.usableToken(key: key, endpoint: ep.endpoint, now: _now()) !=
-              null) {
+          usable != null &&
+          !slot.isDue(usable, ep.endpoint, _now())) {
         slot.phase = _SlotPhase.active;
         return;
       }
 
-      // Endpoint moved on this same nodeId: backstop-revoke the old endpoint.
+      // One given at another address, the node having moved, is left to expire.
       final upgradingLegacy = slot.needsLegacyUpgrade;
       final legacyEndpointToRevoke = slot.legacyEndpointToRevoke;
-      final previousEndpoint = slot.activeToken?.endpoint;
-      if (!upgradingLegacy) {
-        slot.clearActive();
-        if (previousEndpoint != null && previousEndpoint != ep.endpoint) {
-          try {
-            await _revokeEndpoint(
-              spi,
-              ep,
-              clientId: watchClientId(spi.id, ep.nodeId),
-              endpointOverride: previousEndpoint,
-            );
-          } catch (e, s) {
-            Loggers.app.info('Backstop revoke at $previousEndpoint', e, s);
-          }
-          continue;
-        }
-      }
+      if (!upgradingLegacy && usable == null) slot.clearActive();
 
       slot.phase = _SlotPhase.minting;
       final genBeforeMint = slot.revokeGen;
@@ -1091,18 +1085,20 @@ final class WatchSync {
         continue;
       }
 
-      if (!minted.servesEndpoint(ep.endpoint, _now())) {
+      if (!minted.worksAt(ep.endpoint, _now())) {
+        // Past its time by this clock, or for another address. The agent keeps
+        // one token for each client id, so the one held here is gone there; a
+        // legacy one has an id of its own.
+        if (!upgradingLegacy) slot.clearActive();
         slot.phase = slot.activeToken != null
             ? _SlotPhase.active
             : _SlotPhase.idle;
         return;
       }
 
-      slot.activate(
-        token: minted.copyWith(legacySlot: false),
-        key: key,
-        endpoint: ep,
-      );
+      final token = minted.copyWith(legacySlot: false);
+      slot.activate(token: token, key: key, endpoint: ep);
+      slot.issuedDue = token.servesEndpoint(ep.endpoint, _now()) ? null : token;
 
       // Defer revoking the pre-#2107 `watch:$serverId` token until the watch
       // acknowledges persisting this replacement per-node token in Keychain.
@@ -1687,6 +1683,16 @@ final class WatchSync {
     required String clientId,
     String? endpointOverride,
   }) async {
+    // [ep]'s password is for [ep]'s agent alone: another address may be
+    // somebody else's by now. A token given there expires by itself.
+    final override = endpointOverride == null
+        ? ''
+        : normalizeAgentEndpoint(endpointOverride);
+    if (override.isNotEmpty &&
+        !ep.withLegacyPeer.any((e) => e.endpoint == override)) {
+      Loggers.app.info('Watch token of ${spi.id} left to expire at $override');
+      return;
+    }
     if (_revokeEndpointToken case final revoke?) {
       await revoke(spi, ep, clientId, endpointOverride);
       return;
@@ -1997,6 +2003,16 @@ final class _EndpointTokenSlot {
   bool get isSettled =>
       !hasPendingRevoke && !deleting && activeToken == null && running == null;
 
+  /// The active token, when it was due for renewal from the start: the clocks
+  /// disagree, or the agent issues them for less. Another would be no better,
+  /// and each one issued is a push that asks again.
+  ScopedToken? issuedDue;
+
+  /// Whether to ask for a replacement of [token].
+  bool isDue(ScopedToken token, String endpoint, DateTime now) =>
+      token != issuedDue && !token.servesEndpoint(endpoint, now);
+
+  /// The active token while the agent still takes it, due for renewal or not.
   ScopedToken? usableToken({
     required Object key,
     required String endpoint,
@@ -2005,7 +2021,7 @@ final class _EndpointTokenSlot {
     if (hasPendingRevoke || phase == _SlotPhase.revoking) return null;
     final token = activeToken;
     if (token == null || activeKey != key) return null;
-    if (!token.servesEndpoint(endpoint, now)) return null;
+    if (!token.worksAt(endpoint, now)) return null;
     return token;
   }
 
@@ -2018,6 +2034,7 @@ final class _EndpointTokenSlot {
     activeKey = key;
     activeEndpoint = endpoint;
     legacyEndpointToRevoke = null;
+    issuedDue = null;
     phase = _SlotPhase.active;
   }
 
@@ -2031,6 +2048,7 @@ final class _EndpointTokenSlot {
     activeKey = key;
     activeEndpoint = endpoint;
     legacyEndpointToRevoke = legacyEndpoint;
+    issuedDue = null;
     phase = _SlotPhase.active;
   }
 
@@ -2051,6 +2069,7 @@ final class _EndpointTokenSlot {
     activeKey = null;
     activeEndpoint = null;
     legacyEndpointToRevoke = null;
+    issuedDue = null;
   }
 
   void requestRevoke(_PendingRevoke request, {DateTime? reusePendingAt}) {

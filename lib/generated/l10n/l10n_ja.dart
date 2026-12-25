@@ -5384,6 +5384,11 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String transferLeftOut(int count) {
+    return 'コピーされなかった項目: $count 件';
+  }
+
+  @override
   String get syncKeyRotate => '同期キーを置き換える';
 
   @override

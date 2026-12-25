@@ -5386,6 +5386,11 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String transferLeftOut(int count) {
+    return '복사되지 않은 항목 $count개';
+  }
+
+  @override
   String get syncKeyRotate => '동기화 키 교체';
 
   @override

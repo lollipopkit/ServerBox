@@ -152,7 +152,8 @@ class StatusHistory {
     // A repeated sampling instant means the source hasn't advanced (monitor
     // refreshes its metrics once per collection cycle, which is slower than
     // the app polls). Appending it again would flat-line the charts.
-    if (time.isNotEmpty && s.timeMs <= time.last) return;
+    if (time.isNotEmpty && s.timeMs == time.last) return;
+    if (time.isNotEmpty && s.timeMs < time.last) _dropFrom(s.timeMs);
 
     time.add(s.timeMs);
     cpu.add(s.cpu);
@@ -196,6 +197,18 @@ class StatusHistory {
     older.forEach(_append);
     live.forEach(_append);
     _hasLive = hadLive;
+  }
+
+  /// Drops what claims to be from [timeMs] on: the clock was set back, or the
+  /// samples now come from a source whose clock is behind (the agent's, then
+  /// this device's). Kept, they would hold up every sample until it catches up.
+  void _dropFrom(int timeMs) {
+    final kept = [
+      for (var i = 0; i < length; i++)
+        if (time[i] < timeMs) _sampleAt(i),
+    ];
+    _clear();
+    kept.forEach(_append);
   }
 
   /// The sample at [i], devices included.

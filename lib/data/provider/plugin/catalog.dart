@@ -326,13 +326,20 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
         lastCheckedAtMs: officialFailed ? state.lastCheckedAtMs : checkedAtMs,
       );
 
-      if (autoUpdateEnabled && updates.isNotEmpty) {
-        await _applyAutoUpdates(
-          installed: latestInstalled,
-          updates: updates,
-          locale: locale,
-          seq: seq,
+      if (autoUpdateEnabled) {
+        final autoUpdateCandidates = PluginCatalog.computeAvailableUpdates(
+          latestInstalled,
+          res.entries,
+          includeSameVersionTrustUpgrades: true,
         );
+        if (autoUpdateCandidates.isNotEmpty) {
+          await _applyAutoUpdates(
+            installed: latestInstalled,
+            updates: autoUpdateCandidates,
+            locale: locale,
+            seq: seq,
+          );
+        }
       }
     } catch (e, s) {
       Loggers.app.warning('Refresh plugin catalog failed', e, s);

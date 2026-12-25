@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,7 +47,10 @@ class _FakeExec implements CommandExec {
 }
 
 class _FakeServerNotifier extends ServerNotifier {
-  _FakeServerNotifier(this._state, this._exec);
+  _FakeServerNotifier(this._state, this._exec, {this.reached});
+
+  /// Until the server answers.
+  final Future<void>? reached;
 
   final ServerState _state;
   final CommandExec _exec;
@@ -60,6 +65,7 @@ class _FakeServerNotifier extends ServerNotifier {
     bool unattended = false,
   }) async {
     ensureCalls++;
+    await reached;
     return _exec;
   }
 }
@@ -180,6 +186,66 @@ void main() {
     await okFuture;
     expect(notifier.ensureCalls, 1);
     expect(exec.commands.length, 1);
+  });
+
+  testWidgets('a confirmed reboot goes on when its page is left', (tester) async {
+    final spi = seedSshServer(id: 'p-left', name: 'Left', host: '10.0.0.7', user: 'ops');
+    SudoPassword.save(spi.id, 'saved-pw');
+    addTearDown(SudoPassword.forgetAll);
+    final exec = _FakeExec(
+      onRun: (_, stdin) => stdin == null
+          ? const ExecResult(exitCode: 1, stdout: '', stderr: 'sudo: no password was provided\n')
+          : const ExecResult(exitCode: 0, stdout: '', stderr: ''),
+    );
+    final reached = Completer<void>();
+    final notifier = _FakeServerNotifier(
+      ServerState(spi: spi, conn: ServerConn.finished, status: InitStatus.status),
+      exec,
+      reached: reached.future,
+    );
+    late BuildContext context;
+    late WidgetRef ref;
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [serverProvider(spi.id).overrideWith(() => notifier)],
+        child: MaterialApp(
+          navigatorKey: navigator,
+          locale: const Locale('en'),
+          localizationsDelegates: app_locale.appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(),
+        ),
+      ),
+    );
+    unawaited(
+      navigator.currentState!.push(
+        AppPageRoute<void>(
+          builder: (_) => Consumer(
+            builder: (c, r, _) {
+              app_locale.l10n = AppLocalizations.of(c)!;
+              c.setLibL10n();
+              context = c;
+              ref = r;
+              return const Scaffold();
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final done = ServerPower.confirmAndRun(context, ref, spi, ShellFunc.reboot);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(libL10n.ok));
+    await tester.pumpAndSettle();
+    navigator.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(context.mounted, isFalse);
+
+    reached.complete();
+    await done;
+    expect(exec.stdins, [null, 'saved-pw\n']);
   });
 
   testWidgets('suspend shows suspendTip once and persists showSuspendTip=false', (

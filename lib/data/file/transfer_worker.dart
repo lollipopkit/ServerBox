@@ -99,6 +99,14 @@ class TransferStaging {
   final String path;
 }
 
+/// What the tree being copied holds and its copy will not
+/// ([CopyPlan.skipped]).
+class TransferLeftOut {
+  const TransferLeftOut(this.paths);
+
+  final List<String> paths;
+}
+
 /// Where a replaced tree is about to wait while its replacement is renamed
 /// in (`commitStagedTree`), asked of the main isolate before it moves, so the
 /// way back is recorded first and a cancellation can still refuse; empty once
@@ -579,7 +587,8 @@ class FileTransferWorker {
                   data is! FileTransferProgress &&
                   data is! int &&
                   data is! Duration &&
-                  data is! TransferStaging)) {
+                  data is! TransferStaging &&
+                  data is! TransferLeftOut)) {
             _terminalNotified = true;
           }
           onNotify(data as Object);
@@ -1155,6 +1164,8 @@ Future<void> _copy(FileTransfer job, SendPort mainSendPort) async {
         isDir: job.isDir,
         windowsDest: copyDest.traits.windowsPaths,
       );
+      if (job.move) plan.requireWhole();
+      mainSendPort.send(TransferLeftOut(plan.skipped));
       mainSendPort.send(plan.totalBytes);
       mainSendPort.send(FileTransferStage.loading);
 

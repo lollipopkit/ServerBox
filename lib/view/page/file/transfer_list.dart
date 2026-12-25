@@ -168,34 +168,55 @@ class _TransferListViewState extends ConsumerState<TransferListView> {
     // transfer has nothing here to open, and offering it would open the wrong
     // thing.
     final landed = status.job.to;
-    final btns = landed is! LocalFileRef
-        ? null
-        : Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Btn.icon(
-                text: libL10n.open,
-                onTap: () {
-                  final idx = landed.path.lastIndexOf(Pfs.seperator);
-                  AppRoutes.openLocalFiles(
-                    context,
-                    LocalFilePageArgs(initDir: landed.path.substring(0, idx)),
-                  );
-                },
-                icon: const Icon(Icons.file_open),
-              ),
-              Btn.icon(
-                text: libL10n.share,
-                onTap: () => Pfs.sharePaths(
-                  paths: [LocalFileBackend.nativePath(landed.path)],
-                ),
-                icon: const Icon(Icons.open_in_new),
-              ),
-            ],
-          );
+    final leftOut = status.leftOut;
+    final btns = [
+      if (leftOut.isNotEmpty)
+        Btn.icon(
+          text: l10n.transferLeftOut(leftOut.length),
+          onTap: () => _showLeftOut(leftOut),
+          icon: const Icon(Icons.warning_amber),
+        ),
+      if (landed is LocalFileRef) ...[
+        Btn.icon(
+          text: libL10n.open,
+          onTap: () => AppRoutes.openLocalFiles(
+            context,
+            LocalFilePageArgs(initDir: landed.parentPath),
+          ),
+          icon: const Icon(Icons.file_open),
+        ),
+        Btn.icon(
+          text: libL10n.share,
+          onTap: () => Pfs.sharePaths(
+            paths: [LocalFileBackend.nativePath(landed.path)],
+          ),
+          icon: const Icon(Icons.open_in_new),
+        ),
+      ],
+    ];
 
-    return _wrapInCard(status: status, subtitle: str, trailing: btns);
+    return _wrapInCard(
+      status: status,
+      subtitle: leftOut.isEmpty
+          ? str
+          : '$str\n${l10n.transferLeftOut(leftOut.length)}',
+      trailing: btns.isEmpty
+          ? null
+          : Row(mainAxisSize: MainAxisSize.min, children: btns),
+    );
   }
+
+  void _showLeftOut(List<String> paths) => context.showSheet(
+    title: l10n.transferLeftOut(paths.length),
+    child: ListView.builder(
+      shrinkWrap: true,
+      itemCount: paths.length,
+      itemBuilder: (_, i) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Text(paths[i], style: UIs.text13),
+      ),
+    ),
+  );
 
   Widget _wrapInCard({
     required FileTransferStatus status,

@@ -380,10 +380,12 @@ class _FileBrowserPageState extends ConsumerState<FileBrowserPage>
 
   @override
   Future<void> goTo(String target) async {
+    final before = _path.path;
     if (!_path.goTo(target)) {
       Toast.error(libL10n.fail, body: target);
       return;
     }
+    if (_path.path != before) _moved();
     await refresh();
   }
 
@@ -422,7 +424,13 @@ class _FileBrowserPageState extends ConsumerState<FileBrowserPage>
   /// One question for the batch rather than one per file: a confirmation the
   /// user has to answer ten times is a confirmation they stop reading.
   Future<void> _deleteAll(List<FileEntry> entries) async {
-    if (entries.length == 1) return _delete(entries.first);
+    if (entries.length == 1) {
+      return _delete(entries.first, _fullPath(entries.first));
+    }
+    // Where they are now. The browser can be taken elsewhere while this asks
+    // and while it deletes, and the same names may be there too.
+    final dir = _path.path;
+    final targets = [for (final entry in entries) (entry, _fullPath(entry))];
 
     // Read once, like the single delete below: whether there is a choice to
     // make must not change while the question is being answered.
@@ -489,11 +497,8 @@ class _FileBrowserPageState extends ConsumerState<FileBrowserPage>
     final removed = <String>{};
     Object? failure;
     try {
-      for (final entry in entries) {
-        await backend.remove(
-          _fullPath(entry),
-          recursive: entry.isDir && recursive,
-        );
+      for (final (entry, full) in targets) {
+        await backend.remove(full, recursive: entry.isDir && recursive);
         removed.add(entry.name);
       }
     } catch (e) {
@@ -505,10 +510,12 @@ class _FileBrowserPageState extends ConsumerState<FileBrowserPage>
     if (mounted) {
       // What is gone stops being selected; what is still there stays, so the
       // user can see what the failure left behind and retry it.
-      _selected.removeAll(removed);
-      if (_selected.isEmpty) {
-        _cursor = null;
-        _anchor = null;
+      if (_path.path == dir) {
+        _selected.removeAll(removed);
+        if (_selected.isEmpty) {
+          _cursor = null;
+          _anchor = null;
+        }
       }
       ref.read(_fileBrowserProvider(_stateKey).notifier).bump();
       if (failure != null) Toast.error(libL10n.fail, body: '$failure');
@@ -516,7 +523,7 @@ class _FileBrowserPageState extends ConsumerState<FileBrowserPage>
     await refresh();
   }
 
-  Future<void> _delete(FileEntry entry) async {
+  Future<void> _delete(FileEntry entry, String full) async {
     // Most people do not know that SFTP cannot delete a directory with
     // anything in it, so the choice is offered rather than the failure.
     //
@@ -574,7 +581,7 @@ class _FileBrowserPageState extends ConsumerState<FileBrowserPage>
       recursiveSub.close();
     }
     await _run(
-      () => backend.remove(_fullPath(entry), recursive: entry.isDir && recursive),
+      () => backend.remove(full, recursive: entry.isDir && recursive),
     );
   }
 

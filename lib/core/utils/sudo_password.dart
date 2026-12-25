@@ -97,7 +97,8 @@ abstract final class SudoPassword {
   /// Runs [attempt] with no password, then with the [known] one, then with
   /// one [ask]ed for — each only while [rejected] says sudo refused the last.
   /// A password sudo refused is [forget]ten; one it took stays. Null when
-  /// the user declined to type one; the last result otherwise.
+  /// none was typed: the user declined, or [context] is gone. The last result
+  /// otherwise.
   static Future<T?> retry<T>(
     BuildContext context,
     String serverId, {
@@ -108,14 +109,13 @@ abstract final class SudoPassword {
     var result = await attempt(null);
     if (result == null || !rejected(result)) return result;
     if (known(serverId) case final pwd?) {
-      if (!context.mounted) return null;
       result = await attempt(pwd);
       if (result == null || !rejected(result)) return result;
       forget(serverId, onlyIf: pwd);
     }
     if (!context.mounted) return null;
     final pwd = await ask(context, serverId, label: label);
-    if (pwd == null || !context.mounted) return null;
+    if (pwd == null) return null;
     result = await attempt(pwd);
     if (result != null && rejected(result)) forget(serverId, onlyIf: pwd);
     return result;

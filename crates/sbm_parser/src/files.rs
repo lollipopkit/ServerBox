@@ -76,10 +76,14 @@ fn operand(path: &str) -> String {
 
 /// One directory level. `-exec … {} +` hands the whole batch to one shell
 /// rather than starting one per file.
+///
+/// The path ends in a slash: `find` does not enter a link it is given
+/// (`/bin`), and an older one has no `-H`.
 pub fn list_command(path: &str) -> String {
+    let slash = if path.is_empty() || path.ends_with('/') { "" } else { "/" };
     format!(
-        "find {} -mindepth 1 -maxdepth 1 -exec sh -c 'for path do {}done' sh {{}} +",
-        quote(&operand(path)),
+        "find {} -mindepth 1 -maxdepth 1 -exec sh -c '{READ_META}for path do {}done' sh {{}} +",
+        quote(&(operand(path) + slash)),
         // A file gone by the time its metadata is read is not reported: `find`
         // names what was there a moment ago, and /proc and /tmp churn.
         emit_record("path", "continue")
@@ -145,7 +149,7 @@ pub fn stat_command(path: &str) -> String {
     let quoted = quote(&operand(without_trailing_slash(path)));
     let vanished = format!("printf \"%s\" {STAT_ABSENT_MARK}; exit {STAT_ABSENT_EXIT}");
     posix(&format!(
-        "path={quoted}; \
+        "path={quoted}; {READ_META}\
          if [ -e \"$path\" ] || [ -L \"$path\" ]; then {}\
          else {}\
          if [ ! -L \"$dir\" ] && {{ [ ! -d \"$dir\" ] || [ -x \"$dir\" ]; }}; then \
@@ -220,8 +224,15 @@ fn without_trailing_slash(path: &str) -> &str {
     &path[..end]
 }
 
+/// `read_meta`, which [`emit_record`] calls: the mode, size and modification
+/// time of its argument, by GNU's `stat` or the BSDs'. Which one is found out
+/// first, so that what it says of a path it cannot read is printed.
+const READ_META: &str = "if stat -c %a / >/dev/null 2>&1; \
+     then read_meta() { stat -c \"%a %s %Y\" \"$1\"; }; \
+     else read_meta() { stat -f \"%Mp%Lp %z %m\" \"$1\"; }; fi; ";
+
 /// The five fields for the path in shell variable `variable`, shared so a
-/// listing and a stat cannot drift apart.
+/// listing and a stat cannot drift apart. After [`READ_META`].
 ///
 /// Anything still there whose metadata could not be read fails the whole
 /// command: a directory readable but not searchable lists every name and stats
@@ -231,7 +242,7 @@ fn emit_record(variable: &str, on_vanished: &str) -> String {
     let r = format!("\"${variable}\"");
     format!(
         "name=${{{variable}##*/}}; [ -n \"$name\" ] || name=/; \
-         if meta=$(stat -c \"%a %s %Y\" {r}); then \
+         if meta=$(read_meta {r}); then \
          perm=${{meta%% *}}; rest=${{meta#* }}; \
          size=${{rest%% *}}; mtime=${{rest##* }}; \
          type=u; \
@@ -713,20 +724,9 @@ on_staged cat > "$tmp""##;
     steps.join("\n")
 }
 
-/// Script fed on `stdin` to `cat | sh` (`SshExec.runSudo`), so the base64
-/// payload stays out of both the remote login shell's and `sudo`'s `argv`
-/// (`MAX_ARG_STRLEN`), stages into an exclusive `0600` file, resolves symlinks
-/// (failing when symlink resolution fails or the target's parent directory does
-/// not exist, and creating the target file while keeping the symlink when its
-/// parent directory exists), and atomically replaces `path` while restoring
-/// ownership before mode so set-ID bits survive `chown`.
-pub fn sudo_atomic_write_script(path: &str, data: &str, password: &str) -> String {
-    let clean_b64: String = data.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')).collect();
-    let q = quote(&operand(path));
-    let install = r#"set -e
-p=__PATH__
-staged="$1"
-hops=0
+/// Makes `$p` what the link there ends at, so that a rename onto it replaces
+/// the file and leaves the link.
+const FOLLOW_LINKS: &str = r#"hops=0
 while [ -L "$p" ] && [ "$hops" -lt 40 ]; do
   if ! raw=$(readlink -n "$p" && printf x); then
     printf '%s: failed to resolve symbolic link\n' "$p" >&2
@@ -746,7 +746,22 @@ done
 if [ -L "$p" ]; then
   printf '%s: too many levels of symbolic links\n' "$p" >&2
   exit 1
-fi
+fi"#;
+
+/// Script fed on `stdin` to `cat | sh` (`SshExec.runSudo`), so the base64
+/// payload stays out of both the remote login shell's and `sudo`'s `argv`
+/// (`MAX_ARG_STRLEN`), stages into an exclusive `0600` file, resolves symlinks
+/// (failing when symlink resolution fails or the target's parent directory does
+/// not exist, and creating the target file while keeping the symlink when its
+/// parent directory exists), and atomically replaces `path` while restoring
+/// ownership before mode so set-ID bits survive `chown`.
+pub fn sudo_atomic_write_script(path: &str, data: &str, password: &str) -> String {
+    let clean_b64: String = data.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')).collect();
+    let q = quote(&operand(path));
+    let install = r#"set -e
+p=__PATH__
+staged="$1"
+__FOLLOW__
 __PARENT__
 tmp=$(mktemp "$p.XXXXXX")
 trap 'rm -f -- "$tmp"' EXIT HUP INT TERM
@@ -762,6 +777,7 @@ if [ -n "$meta" ]; then
   printf '%s%s\0%s\0f\0%s\0%s\0%s' '__OUT__' "$name" "$perm" "$size" "$mtime" '__OK__'
 fi"#
         // The path last: a destination named `__OUT__` must stay that name.
+        .replace("__FOLLOW__", FOLLOW_LINKS)
         .replace("__PARENT__", INSTALL_PARENT)
         .replace("__ATTRS__", INSTALL_ATTRS)
         .replace("__GUARD__", INSTALL_COMMIT_GUARD)
@@ -1016,7 +1032,7 @@ pub fn parse_capped_read(output: &str, max_bytes: u64) -> Result<(u64, Vec<u8>),
 /// bytes are written either way).
 pub fn atomic_write_command(path: &str) -> String {
     format!(
-        "set -e\np={}\nif [ -d \"$p\" ]; then printf '%s: is a directory\\n' \"$p\" >&2; exit 1; fi\ntmp=$(mktemp \"$p.XXXXXX\")\ntrap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM\nbase64 -d > \"$tmp\"\nif [ -f \"$p\" ]; then\n  mode=$(stat -c %a \"$p\" 2>/dev/null) || mode=\nelse\n  mode=$(printf '%o' $(( 0666 & ~0$(umask) ))) || mode=\nfi\nif [ -n \"$mode\" ]; then chmod \"$mode\" \"$tmp\" || :; fi\nmv -f -- \"$tmp\" \"$p\"\ntrap - EXIT HUP INT TERM",
+        "set -e\np={}\n{FOLLOW_LINKS}\nif [ -d \"$p\" ]; then printf '%s: is a directory\\n' \"$p\" >&2; exit 1; fi\ntmp=$(mktemp \"$p.XXXXXX\")\ntrap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM\nbase64 -d > \"$tmp\"\nif [ -f \"$p\" ]; then\n  mode=$(stat -c %a \"$p\" 2>/dev/null || stat -f '%Mp%Lp' \"$p\" 2>/dev/null) || mode=\nelse\n  mode=$(printf '%o' $(( 0666 & ~0$(umask) ))) || mode=\nfi\nif [ -n \"$mode\" ]; then chmod \"$mode\" \"$tmp\" || :; fi\nmv -f -- \"$tmp\" \"$p\"\ntrap - EXIT HUP INT TERM",
         // `mktemp`'s template and `stat`'s and `chmod`'s operands begin as
         // the path does.
         quote(&operand(path))

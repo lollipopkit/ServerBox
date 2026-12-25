@@ -1187,7 +1187,7 @@ impl PluginManager {
                                     signer_verified: rec
                                         .signer
                                         .as_deref()
-                                        .is_some_and(crate::sign::is_first_party_key),
+                                        .is_some_and(crate::sign::is_installed_first_party_key),
                                     rec: Box::new(rec),
                                 },
                                 Ok((mut pkg, file_fp)) => {
@@ -3977,5 +3977,110 @@ mod archive_safety_tests {
         let mgr = PluginManager::new(tmp.path().to_path_buf()).unwrap();
         assert!(mgr.list("en").is_empty(), "stale-signer cached record must not be deferred into live plugins");
         assert!(mgr.has_known_id("serverbox.stale"), "failed eager restore should preserve record as unresolved");
+    }
+
+    #[test]
+    fn restore_from_disk_keeps_retired_first_party_key_unresolved_for_migration() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg_path = tmp.path().join("packages").join("serverbox.legacy.fsba");
+        std::fs::create_dir_all(pkg_path.parent().unwrap()).unwrap();
+        std::fs::write(&pkg_path, b"not-a-valid-fsba").unwrap();
+        let (file_len, file_mtime_ns) = file_fingerprint(&pkg_path).unwrap();
+
+        let manifest: Manifest = serde_json::from_value(serde_json::json!({
+            "api": 2,
+            "publisher": "serverbox",
+            "name": "legacy",
+            "version": "0.2.2",
+            "kind": "wasm",
+            "hosts": ["app"],
+            "title": "Legacy",
+            "glyph": "extension",
+            "tone": "sky",
+            "permissions": ["status"],
+        }))
+        .unwrap();
+        let record = RegistryRecord {
+            id: "serverbox.legacy".into(),
+            source: PluginSource::Installed { file: pkg_path },
+            enabled: true,
+            tripped: None,
+            withdrawn: false,
+            previous: None,
+            rolled_back_from: None,
+            approved_permissions: vec!["status".into()],
+            signer: Some("serverbox-2026".into()),
+            publisher_key: None,
+            cached_meta: Some(CachedPluginMeta {
+                schema_version: CACHED_META_SCHEMA_VERSION,
+                runtime_abi: CACHED_META_RUNTIME_ABI.into(),
+                file_len: Some(file_len),
+                file_mtime_ns: Some(file_mtime_ns),
+                manifest: manifest.clone(),
+                wasm_digest: "a".repeat(64),
+                content_digest: "b".repeat(64),
+                has_web_ui: false,
+                has_native_ui: true,
+                has_server_card: false,
+                has_probes: false,
+                has_hooks: false,
+                methods: Vec::new(),
+            }),
+        };
+        let registry_bytes = serde_json::to_vec_pretty(&RegistryDisk {
+            plugins: vec![record],
+        })
+        .unwrap();
+        std::fs::write(tmp.path().join("registry.json"), registry_bytes).unwrap();
+
+        let mgr = PluginManager::new(tmp.path().to_path_buf()).unwrap();
+        assert!(
+            mgr.list("en").is_empty(),
+            "retired-key cached record must not be deferred into live plugins"
+        );
+        assert!(
+            mgr.has_known_id("serverbox.legacy"),
+            "retired-key record must remain unresolved for seamless migration"
+        );
+
+        let st = mgr.state.lock().unwrap();
+        let unresolved = st.unresolved.get("serverbox.legacy").unwrap();
+        assert!(
+            unresolved.signer_verified,
+            "retired first-party unresolved record keeps signer_verified=true so permissions survive migration"
+        );
+
+        let make_pkg = |signer: Option<&str>| LoadedPackage {
+            manifest: manifest.clone(),
+            wasm_bytes: Vec::new(),
+            wasm_digest: "c".repeat(64),
+            content_digest: "d".repeat(64),
+            signer: signer.map(str::to_string),
+            publisher_key: None,
+            icon_bytes: None,
+            icon_mime: None,
+            has_web_ui: false,
+        };
+        assert!(
+            PluginManager::check_publisher_replacement(
+                &st,
+                &make_pkg(Some("serverbox-plugin-mldsa87-2026")),
+                false,
+            )
+            .is_ok(),
+            "active ML-DSA-87 key must be allowed to replace retired unresolved record"
+        );
+        assert!(matches!(
+            PluginManager::check_publisher_replacement(&st, &make_pkg(None), false),
+            Err(ManagerError::PublisherChanged)
+        ));
+        assert!(matches!(
+            PluginManager::check_publisher_replacement(&st, &make_pkg(Some("other-key")), false),
+            Err(ManagerError::PublisherChanged)
+        ));
+        assert!(matches!(
+            PluginManager::check_publisher_replacement(&st, &make_pkg(Some("serverbox-2026")), false),
+            Err(ManagerError::PublisherChanged)
+        ));
     }
 }

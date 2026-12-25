@@ -91,7 +91,7 @@ bridge0: flags=8863<UP> mtu 1500
     ]);
   });
 
-  test('dns-sd: service names from a browse, addresses from a lookup', () {
+  test('dns-sd: service names from a browse, hosts from a lookup', () {
     const browse = [
       'Browsing for _ssh._tcp',
       'DATE: ---Mon 04 Nov 2026---',
@@ -104,11 +104,12 @@ bridge0: flags=8863<UP> mtu 1500
     ]), ['nas', 'Office Mac mini']);
     const lookup = '''
 Lookup nas._ssh._tcp.local.
+DATE: ---Mon 04 Nov 2026---
+10:00:00.000  ...STARTING...
 10:00:00.100  nas._ssh._tcp.local. can be reached at nas.local.:22 (interface 4)
- Address = 192.168.1.40
- Address=fe80::2
+10:00:00.101  Office\\032Mac\\032mini._ssh._tcp.local. can be reached at Office-Mac-mini.local.:2222 (interface 4) Flags: 1
 ''';
-    expect(_ips(DiscoveryParse.dnsSdAddresses(lookup)), {'192.168.1.40', 'fe80::2'});
+    expect(DiscoveryParse.dnsSdHosts(lookup), {'nas.local', 'Office-Mac-mini.local'});
   });
 
   test('avahi-browse: resolved addresses, the empty one skipped', () {

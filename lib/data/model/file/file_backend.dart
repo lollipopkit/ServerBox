@@ -420,6 +420,14 @@ Future<FileEntry?> statStagedFile(FileBackend backend, String staging) async {
   }
 }
 
+/// Where to write what is at [path]: a [FileBackend.write] replaces what has
+/// the name, so for a link its target's, which keeps the link a link and the
+/// target its permission bits.
+Future<String> writeTargetOf(FileBackend backend, String path) async {
+  final entry = await backend.stat(path);
+  return entry?.kind == FileKind.link ? backend.resolvePath(path) : path;
+}
+
 /// Gives [staging] the permission bits [destination] already has, before a
 /// [FileBackend.write] renames the one onto the other.
 ///

@@ -405,6 +405,7 @@ abstract class EntityStore<T extends Object> {
       runStoreTransaction(() {
         write(item);
         writeLinks(item, strict: true);
+        PendingRefs.clearPending(db, table, idOf(item));
         synced.stamp(idOf(item));
       });
     } on SqliteException catch (e) {
@@ -471,6 +472,7 @@ abstract class EntityStore<T extends Object> {
       // this is one statement rather than the six the old code hand-wrote —
       // and the four it forgot.
       db.execute('DELETE FROM $table WHERE $idColumn = ?;', [id]);
+      PendingRefs.clearForRecord(db, table, id);
       synced.tombstone(id);
     });
     if (notify) invalidate();
@@ -490,6 +492,7 @@ abstract class EntityStore<T extends Object> {
         synced.tombstone(id);
       }
       db.execute('DELETE FROM $table;');
+      PendingRefs.clearForTable(db, table);
       onClearedInTransaction();
     });
     invalidate();
@@ -659,6 +662,7 @@ abstract class EntityStore<T extends Object> {
               }
             }
           }
+          PendingRefs.clearForRecord(db, table, id);
           synced.tombstone(id, at: at);
           appliedIds?.add(id);
           changed = true;
@@ -735,6 +739,7 @@ abstract class EntityStore<T extends Object> {
         synced.tombstone(id);
       }
       db.execute('DELETE FROM $table;');
+      PendingRefs.clearForTable(db, table);
       onClearedInTransaction();
       final written = <T>[];
       for (final item in items) {

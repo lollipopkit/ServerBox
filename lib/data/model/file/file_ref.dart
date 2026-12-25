@@ -10,6 +10,7 @@ import 'package:server_box/core/ssh/key_unlock.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/data/model/app/error.dart';
+import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
@@ -73,6 +74,9 @@ final class LocalFileRef extends FileRef {
     final dir = _normalizedPath;
     return LocalFileRef(dir.endsWith('/') ? '$dir$name' : '$dir/$name');
   }
+
+  /// The directory it is in, whichever separator [path] is written with.
+  String get parentPath => splitFilePath(_normalizedPath).$1;
 
   @override
   bool operator ==(Object other) =>

@@ -1,6 +1,7 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/store/entity_store.dart';
+import 'package:server_box/data/store/pending_ref.dart';
 
 /// Snippets, as rows in `snippet` plus its two child tables.
 ///
@@ -61,9 +62,6 @@ class SnippetStore extends EntityStore<Snippet> {
     // Replaced wholesale rather than diffed: the record arrives as one object,
     // so what it does not carry is what was removed.
     db.execute('DELETE FROM snippet_tag WHERE snippet_id = ?;', [item.id]);
-    db.execute('DELETE FROM snippet_auto_run_on WHERE snippet_id = ?;', [
-      item.id,
-    ]);
 
     for (final tag in item.tags ?? const <String>[]) {
       db.execute('INSERT OR IGNORE INTO snippet_tag VALUES (?, ?);', [
@@ -71,23 +69,55 @@ class SnippetStore extends EntityStore<Snippet> {
         tag,
       ]);
     }
-    for (final serverId in item.autoRunOn ?? const <String>[]) {
-      // A server that is not there is dropped rather than written as a
-      // dangling reference — the foreign key would refuse it anyway, and
-      // refusing would fail the whole save over a server deleted long ago.
-      final exists = db.select('SELECT 1 FROM server WHERE id = ?;', [
-        serverId,
-      ]).isNotEmpty;
-      if (!exists) continue;
+  }
+
+  @override
+  void writeLinks(Snippet item, {bool strict = false}) {
+    final named = item.autoRunOn ?? const <String>[];
+    PendingRefs.keepLinks(
+      db,
+      table,
+      item.id,
+      'autoRunOn',
+      named,
+      target: 'server',
+      local: strict,
+    );
+    linkServers(item.id, [
+      for (final serverId in named)
+        // A server that is not there is left out rather than written as a
+        // dangling reference — the foreign key would refuse it anyway, and
+        // refusing would fail the whole save over a server deleted long ago.
+        if (PendingRefs.isHere(db, 'server', serverId)) serverId,
+    ]);
+  }
+
+  /// The servers [snippetId] runs on when they connect: [serverIds].
+  void linkServers(String snippetId, List<String> serverIds) {
+    db.execute('DELETE FROM snippet_auto_run_on WHERE snippet_id = ?;', [
+      snippetId,
+    ]);
+    for (final serverId in serverIds) {
       db.execute('INSERT OR IGNORE INTO snippet_auto_run_on VALUES (?, ?);', [
-        item.id,
+        snippetId,
         serverId,
       ]);
     }
   }
 
   @override
-  Map<String, dynamic> toJson(Snippet item) => item.toJson();
+  Map<String, dynamic> toJson(Snippet item) => {
+    ...item.toJson(),
+    ...PendingRefs.linksOf(
+      db,
+      table,
+      item.id,
+      targets: const {'autoRunOn': 'server'},
+    ),
+  };
+
+  @override
+  Map<String, dynamic> toValueJson(Snippet item) => item.toJson();
 
   @override
   Snippet decodeJson(Map<String, dynamic> json) => Snippet.fromJson(json);

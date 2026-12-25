@@ -13,6 +13,7 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/ssh/auth.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
+import 'package:server_box/core/utils/app_foreground.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/file/transfer_worker.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -243,6 +244,82 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(await resultFuture, ['secret', '123456', 'trusted device']);
+  });
+
+  testWidgets('asks while the window has not the focus', (tester) async {
+    late BuildContext context;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [LibLocalizations.delegate],
+        supportedLocales: LibLocalizations.supportedLocales,
+        home: Builder(
+          builder: (ctx) {
+            context = ctx;
+            ctx.setLibL10n();
+            return const Scaffold(body: SizedBox());
+          },
+        ),
+      ),
+    );
+    // In the authenticator app, for the code this asks for.
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    final result = KeyboardInteractiveAuth.handle(
+      _spi,
+      SSHUserInfoRequest('Login', '', [SSHUserInfoPrompt('Verification code:', false)]),
+      context: context,
+    ) as Future<List<String>?>;
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '123456');
+    await tester.tap(find.byType(TextButton).last);
+    await tester.pumpAndSettle();
+    expect(await result, ['123456']);
+  });
+
+  testWidgets('isAppForeground allows inactive and blocks backgrounded/detached', (
+    tester,
+  ) async {
+    late BuildContext context;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [LibLocalizations.delegate],
+        supportedLocales: LibLocalizations.supportedLocales,
+        home: Builder(
+          builder: (ctx) {
+            context = ctx;
+            ctx.setLibL10n();
+            return const Scaffold(body: SizedBox());
+          },
+        ),
+      ),
+    );
+    addTearDown(
+      () => tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      ),
+    );
+    for (final (state, expected) in [
+      (AppLifecycleState.resumed, true),
+      (AppLifecycleState.inactive, true),
+      (AppLifecycleState.hidden, false),
+      (AppLifecycleState.paused, false),
+      (AppLifecycleState.detached, false),
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+      expect(isAppForeground(), expected, reason: '$state');
+    }
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.detached);
+    final result = await KeyboardInteractiveAuth.handle(
+      _spi,
+      SSHUserInfoRequest('Login', '', [
+        SSHUserInfoPrompt('Verification code:', false),
+      ]),
+      context: context,
+    );
+    expect(result, isNull);
   });
 
   testWidgets('hides a stored password prompt and asks only for OTP', (

@@ -77,10 +77,11 @@ fn none_of_the_above_is_an_entry_and_nothing_is_empty() {
 
 #[test]
 fn the_commands_quote_and_carry_their_contract() {
-    assert!(list_command("/tmp/it's here").starts_with("find '/tmp/it'\\''s here' "));
+    assert!(list_command("/tmp/it's here").starts_with("find '/tmp/it'\\''s here/' "));
+    assert!(list_command("/").starts_with("find '/' "));
     let list = list_command("/etc");
     assert!(list.contains("-mindepth 1 -maxdepth 1"));
-    assert!(list.contains(r#"if meta=$(stat -c "%a %s %Y" "$path")"#));
+    assert!(list.contains(r#"if meta=$(read_meta "$path")"#));
     assert!(list.contains("exit 1"));
     assert!(list.contains("continue"));
 
@@ -198,13 +199,10 @@ mod shell {
 
     #[test]
     fn listing_and_stat_run_and_read_back() {
-        if !has_stat_c() {
-            eprintln!("skipped: this host's stat has no -c (BSD)");
-            return;
-        }
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a file"), b"hello").unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("sub/inside"), b"").unwrap();
         std::os::unix::fs::symlink("sub", dir.path().join("link")).unwrap();
         let root = dir.path().to_str().unwrap();
 
@@ -218,6 +216,10 @@ mod shell {
             vec![("a file", FileKind::File, Some(5)), ("link", FileKind::Link, None), ("sub", FileKind::Dir, None)]
         );
 
+        // A link to a directory opens as the directory.
+        let (code, out) = sh(&list_command(&format!("{root}/link")));
+        assert_eq!((code, parse_records(&out).unwrap()[0].name.as_str()), (Some(0), "inside"));
+
         let (code, out) = sh(&stat_command(&format!("{root}/sub/")));
         assert_eq!(code, Some(0));
         assert_eq!(parse_records(&out).unwrap()[0].name, "sub");
@@ -228,6 +230,42 @@ mod shell {
 
         let (code, out) = sh(&stat_command(&format!("{root}/missing")));
         assert_eq!((code, out.as_str()), (Some(STAT_ABSENT_EXIT), STAT_ABSENT_MARK));
+    }
+
+    /// macOS and the BSDs: a `stat` that takes `-f` and refuses `-c`.
+    #[test]
+    fn listing_and_stat_run_where_stat_has_no_c() {
+        use std::os::unix::fs::PermissionsExt;
+        if !has_stat_c() {
+            return; // The real one, by the test above.
+        }
+        let bin = tempfile::tempdir().unwrap();
+        let stat = bin.path().join("stat");
+        let script = "#!/bin/sh\n[ \"$1 $2\" = '-f %Mp%Lp %z %m' ] || { echo 'stat: illegal option' >&2; exit 1; }\nPATH=$REAL exec stat -c '0%a %s %Y' \"$3\"\n";
+        std::fs::write(&stat, script).unwrap();
+        std::fs::set_permissions(&stat, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let real = std::env::var("PATH").unwrap();
+        let bsd = |command: &str| {
+            let out = Command::new("/bin/sh")
+                .arg("-c")
+                .arg(command)
+                .env("PATH", format!("{}:{real}", bin.path().display()))
+                .env("REAL", &real)
+                .output()
+                .unwrap();
+            (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a file");
+        std::fs::write(&file, b"hello").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        for command in [list_command(dir.path().to_str().unwrap()), stat_command(file.to_str().unwrap())] {
+            let (code, out) = bsd(&command);
+            let records = parse_records(&out).unwrap();
+            assert_eq!((code, records.len()), (Some(0), 1), "{out}");
+            assert_eq!((records[0].name.as_str(), records[0].size, records[0].mode), ("a file", Some(5), Some(0o640)));
+        }
     }
 
     #[test]
@@ -512,6 +550,33 @@ mod shell {
         assert!(!child.wait().unwrap().success());
     }
 
+    /// What a link there ends at is written, and the link stays one.
+    #[test]
+    fn a_write_goes_through_a_link() {
+        use std::io::Write;
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("shared")).unwrap();
+        let target = dir.path().join("shared/.env");
+        std::fs::write(&target, b"old").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+        symlink("shared/.env", dir.path().join("current")).unwrap();
+        let link = dir.path().join(".env");
+        symlink("current", &link).unwrap();
+
+        let mut child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(atomic_write_command(link.to_str().unwrap()))
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"aGk=").unwrap();
+        assert!(child.wait().unwrap().success());
+        assert_eq!(std::fs::read(&target).unwrap(), b"hi");
+        assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_link(&link).unwrap(), std::path::Path::new("current"));
+    }
+
     /// Relative names that begin with `-`, run where they are relative to.
     #[test]
     fn dash_led_relative_paths_run() {
@@ -549,6 +614,7 @@ mod shell {
         assert_eq!(code, Some(0));
         assert_eq!(parse_records(&out).unwrap()[0].name, "x");
         assert_eq!(in_dir(&read_command("-n")), (Some(0), "hi".to_owned()));
+        assert!(!list_command("").starts_with("find '/'"));
     }
 
     #[test]
@@ -758,8 +824,8 @@ fn the_staging_file_is_made_exclusively() {
 
 #[test]
 fn a_dash_led_relative_path_is_never_an_option() {
-    assert!(list_command("-P").starts_with("find './-P' "));
-    assert!(list_command("/-P").starts_with("find '/-P' "));
+    assert!(list_command("-P").starts_with("find './-P/' "));
+    assert!(list_command("/-P").starts_with("find '/-P/' "));
     assert!(atomic_write_command("-n").contains("p='./-n'"));
     assert!(capped_read_command("-n", 1).contains("p='./-n'"));
     assert!(stat_command("-n").contains("path='\\''./-n'\\''"), "{}", stat_command("-n"));

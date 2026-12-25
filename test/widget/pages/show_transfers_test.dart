@@ -3,6 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/data/file/transfer.dart';
+import 'package:server_box/data/file/transfer_status.dart';
+import 'package:server_box/data/file/transfer_worker.dart';
+import 'package:server_box/data/model/file/file_ref.dart';
+import 'package:server_box/data/provider/file_transfer.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/file/file_pane.dart';
 import 'package:server_box/view/page/file/show_transfers.dart';
@@ -73,6 +78,44 @@ void main() {
     expect(find.byType(TransferListView), findsOneWidget);
     await tester.tap(find.byTooltip(libL10n.close));
     expect(closed, isTrue);
+  });
+
+  testWidgets('a finished transfer names what it left out', (tester) async {
+    final status = FileTransferStatus(
+      job: FileTransfer(
+        from: const LocalFileRef('/srv/app'),
+        to: const LocalFileRef('/backup/app'),
+        isDir: true,
+      ),
+      notifyListeners: () {},
+      autoStart: false,
+    );
+    for (final event in const [
+      TransferLeftOut(['/srv/app/run.sock', '/srv/app/gone']),
+      Duration(seconds: 2),
+      FileTransferStage.finished,
+    ]) {
+      status.onNotify(event);
+    }
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          fileTransferProvider.overrideWithBuild(
+            (_, _) => FileTransferState(transfers: [status]),
+          ),
+        ],
+        child: wrap(const Scaffold(body: TransferListView())),
+      ),
+    );
+    await tester.pump();
+
+    final text = app_locale.l10n.transferLeftOut(2);
+    expect(find.textContaining(text), findsOneWidget);
+    await tester.tap(find.byTooltip(text));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('/srv/app/run.sock'), findsOneWidget);
+    expect(find.text('/srv/app/gone'), findsOneWidget);
   });
 
   testWidgets('showTransfers opens in FilePaneHost when one is present', (

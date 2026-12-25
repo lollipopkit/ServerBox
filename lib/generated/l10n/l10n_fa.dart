@@ -5654,6 +5654,17 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String transferLeftOut(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count مورد کپی نشد',
+      one: '1 مورد کپی نشد',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get syncKeyRotate => 'جایگزینی کلید همگام‌سازی';
 
   @override

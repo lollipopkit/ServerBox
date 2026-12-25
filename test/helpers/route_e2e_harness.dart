@@ -487,7 +487,6 @@ key_path = "$keyPath"
 ''';
       }
 
-      final port = await pickFreeLoopbackPort();
       final trustedLine = trustedProxies.isEmpty
           ? ''
           : 'trusted_proxies = [${trustedProxies.map((e) => '"$e"').join(', ')}]\n';
@@ -499,7 +498,7 @@ jwt_secret = "$jwtSecret"
 
 [server]
 host = "127.0.0.1"
-port = $port
+port = 3770 # required; `serve --addr` says which
 $nameLine$trustedLine
 $tlsSection
 ''');
@@ -518,74 +517,27 @@ $tlsSection
         );
       }
 
-      proc = await Process.start(
-        bin,
-        ['serve', '--addr', '127.0.0.1:$port'],
-        workingDirectory: dir.path,
-        environment: env,
-        includeParentEnvironment: false,
-      );
-      final logs = StringBuffer();
-      proc.stdout.transform(utf8.decoder).listen(logs.write);
-      proc.stderr.transform(utf8.decoder).listen(logs.write);
-      int? earlyExit;
-      unawaited(proc.exitCode.then((code) => earlyExit = code));
-
-      // Wait for /api/v1/health to return 200, bounding the entire probe
-      // (connect + response headers + body drain) by the remaining deadline.
-      final deadline = DateTime.now().add(const Duration(seconds: 12));
-      var ready = false;
-      while (DateTime.now().isBefore(deadline)) {
-        if (earlyExit != null) {
-          throw StateError(
-            'server_box_monitor exited early ($earlyExit):\n$logs',
-          );
-        }
-        final remaining = deadline.difference(DateTime.now());
-        if (remaining <= Duration.zero) break;
-        final attemptTimeout = remaining < const Duration(seconds: 2)
-            ? remaining
-            : const Duration(seconds: 2);
-        final client = HttpClient()
-          ..connectionTimeout = attemptTimeout
-          ..findProxy = ((_) => 'DIRECT')
-          ..badCertificateCallback = (_, _, _) => true;
+      // The port is only known to be free when it is picked: by the time the
+      // agent binds it, a test beside this one may have it.
+      late ({Process process, int port, StringBuffer logs}) serving;
+      for (var attempt = 1; ; attempt++) {
         try {
-          final statusCode = await () async {
-            final req = await client.getUrl(
-              Uri.parse(
-                '${useTls ? 'https' : 'http'}://127.0.0.1:$port/api/v1/health',
-              ),
-            );
-            final resp = await req.close();
-            await resp.drain<void>();
-            return resp.statusCode;
-          }().timeout(attemptTimeout);
-          if (statusCode == 200) {
-            ready = true;
-          }
-        } catch (_) {
-          // Retry until deadline.
-        } finally {
-          client.close(force: true);
+          serving = await _serve(bin, dir, env, useTls: useTls);
+          break;
+        } on _PortTaken {
+          if (attempt == 5) rethrow;
         }
-        if (ready) break;
-        await Future<void>.delayed(const Duration(milliseconds: 100));
       }
-      if (!ready) {
-        throw StateError(
-          'server_box_monitor not healthy on 127.0.0.1:$port:\n$logs',
-        );
-      }
+      proc = serving.process;
 
       return EphemeralMonitor._(
         dir: dir,
-        process: proc,
-        port: port,
+        process: serving.process,
+        port: serving.port,
         password: password,
         useTls: useTls,
         certSha256: certSha256,
-        logs: logs,
+        logs: serving.logs,
       );
     } catch (_) {
       proc?.kill(ProcessSignal.sigkill);
@@ -594,6 +546,82 @@ $tlsSection
       }
       rethrow;
     }
+  }
+
+  /// Runs the agent in [dir] on a free port, until it answers.
+  static Future<({Process process, int port, StringBuffer logs})> _serve(
+    String bin,
+    Directory dir,
+    Map<String, String> env, {
+    required bool useTls,
+  }) async {
+    final port = await pickFreeLoopbackPort();
+    final proc = await Process.start(
+      bin,
+      ['serve', '--addr', '127.0.0.1:$port'],
+      workingDirectory: dir.path,
+      environment: env,
+      includeParentEnvironment: false,
+    );
+    final logs = StringBuffer();
+    proc.stdout.transform(utf8.decoder).listen(logs.write);
+    proc.stderr.transform(utf8.decoder).listen(logs.write);
+    int? earlyExit;
+    unawaited(proc.exitCode.then((code) => earlyExit = code));
+
+    // Wait for /api/v1/health to return 200, bounding the entire probe
+    // (connect + response headers + body drain) by the remaining deadline.
+    final deadline = DateTime.now().add(const Duration(seconds: 12));
+    var ready = false;
+    while (DateTime.now().isBefore(deadline)) {
+      if (earlyExit != null) {
+        // What it says of `EADDRINUSE`, which its exit status does not.
+        if ('$logs'.contains('Address already in use')) throw const _PortTaken();
+        throw StateError(
+          'server_box_monitor exited early ($earlyExit):\n$logs',
+        );
+      }
+      final remaining = deadline.difference(DateTime.now());
+      if (remaining <= Duration.zero) break;
+      final attemptTimeout = remaining < const Duration(seconds: 2)
+          ? remaining
+          : const Duration(seconds: 2);
+      final client = HttpClient()
+        ..connectionTimeout = attemptTimeout
+        ..findProxy = ((_) => 'DIRECT')
+        ..badCertificateCallback = (_, _, _) => true;
+      try {
+        final statusCode = await () async {
+          final req = await client.getUrl(
+            Uri.parse(
+              '${useTls ? 'https' : 'http'}://127.0.0.1:$port/api/v1/health',
+            ),
+          );
+          final resp = await req.close();
+          await resp.drain<void>();
+          return resp.statusCode;
+        }().timeout(attemptTimeout);
+        if (statusCode == 200) {
+          ready = true;
+        }
+      } catch (_) {
+        // Retry until deadline.
+      } finally {
+        client.close(force: true);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      // Another agent on this port would have answered as well: only one that
+      // is still there is this one.
+      if (ready && earlyExit == null) break;
+      ready = false;
+    }
+    if (!ready) {
+      proc.kill(ProcessSignal.sigkill);
+      throw StateError(
+        'server_box_monitor not healthy on 127.0.0.1:$port:\n$logs',
+      );
+    }
+    return (process: proc, port: port, logs: logs);
   }
 
   Future<void> stop() async {
@@ -609,6 +637,11 @@ $tlsSection
       await dir.delete(recursive: true);
     }
   }
+}
+
+/// Another process bound the port between its being picked and used.
+final class _PortTaken implements Exception {
+  const _PortTaken();
 }
 
 enum FaultProxyMode { pass, refuse, blackhole, halfOpen }

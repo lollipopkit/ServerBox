@@ -1492,4 +1492,150 @@ void main() {
       );
     });
   });
+
+  test('canAutoUpdate and canAutoUpdatePreview allow one-way retired first-party key migration', () {
+    final retiredInstalled = _info(
+      id: 'serverbox.cron',
+      version: '0.2.3',
+      signer: 'serverbox-2026',
+      approvedPermissions: const ['status'],
+    );
+    final mldsaEntrySameVer = PluginCatalogEntry(
+      id: 'serverbox.cron',
+      title: 'Cron',
+      version: '0.2.3',
+      downloadUrl: 'https://example.com/serverbox.cron.fsba',
+      sha256: 'a' * 64,
+      signedBy: 'serverbox-plugin-mldsa87-2026',
+      isOfficial: true,
+    );
+    final retiredEntryNewVer = PluginCatalogEntry(
+      id: 'serverbox.cron',
+      title: 'Cron',
+      version: '0.3.0',
+      downloadUrl: 'https://example.com/serverbox.cron.fsba',
+      sha256: 'a' * 64,
+      signedBy: 'serverbox-2026',
+      isOfficial: true,
+    );
+    expect(
+      PluginCatalog.canAutoUpdate(retiredInstalled, mldsaEntrySameVer),
+      isTrue,
+    );
+    expect(
+      PluginCatalog.canAutoUpdate(retiredInstalled, retiredEntryNewVer),
+      isFalse,
+    );
+    const mldsaPreviewSameVer = ffi.PluginPreview(
+      id: 'serverbox.cron',
+      version: '0.2.3',
+      title: 'Cron',
+      glyph: 'schedule',
+      tone: 'sky',
+      permissions: ['status'],
+      execAllow: [],
+      httpAllow: [],
+      os: ['linux'],
+      signer: 'serverbox-plugin-mldsa87-2026',
+      hasWebUi: false,
+    );
+    const retiredPreviewNewVer = ffi.PluginPreview(
+      id: 'serverbox.cron',
+      version: '0.3.0',
+      title: 'Cron',
+      glyph: 'schedule',
+      tone: 'sky',
+      permissions: ['status'],
+      execAllow: [],
+      httpAllow: [],
+      os: ['linux'],
+      signer: 'serverbox-2026',
+      hasWebUi: false,
+    );
+    expect(
+      PluginCatalog.canAutoUpdatePreview(retiredInstalled, mldsaPreviewSameVer),
+      isTrue,
+    );
+    expect(
+      PluginCatalog.canAutoUpdatePreview(retiredInstalled, retiredPreviewNewVer),
+      isFalse,
+    );
+  });
+
+  test('PluginCatalogNotifier.refresh reaches same-version retired-key trust migration without polluting UI updates', () async {
+    await openTestDb();
+    addTearDown(closeTestDb);
+
+    final pkgBytes = Uint8List.fromList(utf8.encode('migrated-same-version'));
+    final pkgSha = crypto.sha256.convert(pkgBytes).toString();
+    final adapter = _StubFfiAdapter(
+      const {
+        'migrated-same-version': ffi.PluginPreview(
+          id: 'serverbox.cron',
+          version: '0.2.3',
+          title: 'Cron',
+          glyph: 'schedule',
+          tone: 'sky',
+          permissions: ['status'],
+          execAllow: [],
+          httpAllow: [],
+          os: ['linux'],
+          signer: 'serverbox-plugin-mldsa87-2026',
+          hasWebUi: false,
+        ),
+      },
+      livePlugins: [
+        _info(
+          id: 'serverbox.cron',
+          version: '0.2.3',
+          signer: 'serverbox-2026',
+        ),
+      ],
+    );
+    final svc = PluginService(
+      dio: Dio()
+        ..httpClientAdapter = _MapHttpAdapter({
+          Urls.pluginCatalog: _jsonBytes({
+            'plugins': [
+              {
+                'id': 'serverbox.cron',
+                'version': '0.2.3',
+                'url': 'https://cdn.example/cron-0.2.3.fsba',
+                'sha256': pkgSha,
+                'signedBy': 'serverbox-plugin-mldsa87-2026',
+              },
+            ],
+          }),
+          'https://cdn.example/cron-0.2.3.fsba': pkgBytes,
+        }),
+      ffiAdapter: adapter,
+    );
+    addTearDown(svc.dispose);
+
+    var refreshCount = 0;
+    final container = ProviderContainer(
+      overrides: [
+        pluginServiceProvider.overrideWithValue(svc),
+        pluginsProvider.overrideWith(
+          () => _FakePluginsNotifier(
+            () => adapter.livePlugins,
+            onRefresh: () => refreshCount++,
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(pluginsProvider.future);
+    Stores.setting.pluginAutoUpdate.put(true);
+    await container.read(pluginCatalogProvider.notifier).refresh(force: true);
+
+    expect(
+      container.read(pluginCatalogProvider).updates,
+      isEmpty,
+      reason: 'same-version trust migration must not appear as a UI version update',
+    );
+    expect(adapter.installedIds, ['serverbox.cron']);
+    expect(refreshCount, 1);
+  });
 }

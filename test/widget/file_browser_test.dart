@@ -87,8 +87,13 @@ class _MapBackend implements FileBackend {
   Stream<List<int>> read(String path, {int offset = 0}) => const Stream.empty();
 
   @override
-  Future<void> remove(String path, {bool recursive = false}) async =>
-      removed.add(path);
+  Future<void> remove(String path, {bool recursive = false}) async {
+    removed.add(path);
+    await removing?.future;
+  }
+
+  /// Holds every removal open until it completes.
+  Completer<void>? removing;
 
   @override
   Future<void> rename(String from, String to, {bool replace = true}) async {
@@ -727,6 +732,80 @@ final anySelected = find.textContaining(
       expect(find.text('sub'), findsOneWidget);
     });
 
+    testWidgets('nothing of the directory left is acted on', (tester) async {
+      final backend = _MapBackend({
+        '/': [_dir('sub'), _file('a.txt')],
+        '/sub': [_dir('sub'), _file('a.txt')],
+      });
+
+      await pump(tester, backend);
+      await focusList(tester);
+      backend
+        ..gatePath = '/sub'
+        ..gate = Completer<void>();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Its listing is still coming: the names known are the parent's.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text(libL10n.attention), findsNothing);
+
+      backend.gate!.complete();
+      await tester.pumpAndSettle();
+      expect(backend.removed, isEmpty);
+    });
+
+    testWidgets('nor is anything of it after Back', (tester) async {
+      final backend = _MapBackend({
+        '/': [_dir('sub'), _file('a.txt')],
+        '/sub': [_file('a.txt')],
+      });
+
+      await pump(tester, backend);
+      await tester.tap(find.text('sub'));
+      await tester.pumpAndSettle();
+      await focusList(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      backend
+        ..gatePath = '/'
+        ..gate = Completer<void>();
+      await tester.tap(find.byTooltip(l10n.back));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text(libL10n.attention), findsNothing);
+
+      backend.gate!.complete();
+      await tester.pumpAndSettle();
+      expect(backend.removed, isEmpty);
+    });
+
+    testWidgets('a typed path puts the cursor away', (tester) async {
+      final backend = _MapBackend({
+        '/': [_dir('sub'), _file('a.txt')],
+        '/sub': [_file('b.txt'), _file('c.txt')],
+      });
+
+      await pump(tester, backend);
+      await focusList(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(FileBrowserPage.pathFieldKey), '/sub');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text('c.txt'), findsOneWidget);
+
+      await focusList(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.pumpAndSettle();
+      expect(find.text(libL10n.attention), findsNothing);
+    });
+
     testWidgets('select-all picks the whole listing', (tester) async {
       await pump(
         tester,
@@ -831,6 +910,36 @@ final anySelected = find.textContaining(
       // And the selection is gone, so the bar does not name files that are not
       // there any more.
       expect(anySelected, findsNothing);
+    });
+
+    testWidgets('stays with the directory it was asked in', (tester) async {
+      final backend = _MapBackend({
+        '/': [_dir('srv'), _file('a.txt'), _file('b.txt')],
+        '/srv': [_file('a.txt'), _file('b.txt')],
+      })..removing = Completer<void>();
+
+      await pump(tester, backend);
+      await tester.tap(find.text('srv'));
+      await tester.pumpAndSettle();
+      await pick(tester, ['a.txt', 'b.txt']);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(libL10n.ok));
+      // Not until it settles: the progress line runs for as long as this does.
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(backend.removed, ['/srv/a.txt']);
+
+      // Up, while the first one is still going.
+      await tester.tap(find.text('..'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('srv'), findsOneWidget);
+      backend.removing!.complete();
+      await tester.pumpAndSettle();
+
+      expect(backend.removed, ['/srv/a.txt', '/srv/b.txt']);
     });
 
     testWidgets('dismissing it removes nothing, and keeps the selection', (

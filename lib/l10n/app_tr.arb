@@ -1536,6 +1536,7 @@
   "hostCertAuthorityExists": "Zaten listede",
   "addToHomeScreen": "Ana ekrana ekle",
   "transfersActive": "{count} aktarım",
+  "transferLeftOut": "{count} öğe kopyalanmadı",
   "syncKeyRotate": "Eşitleme anahtarını değiştir",
   "remoteDesktopProtocolInvalid": "Desteklenmeyen protokol.",
   "discoverIntro": "Sunucu olarak eklenecek makineleri bulun.",

@@ -1574,6 +1574,7 @@
   "hostCertAuthorityExists": "已在列表中",
   "addToHomeScreen": "添加到主屏幕",
   "transfersActive": "{count} 个传输",
+  "transferLeftOut": "{count} 项未复制",
   "syncKeyRotate": "更换同步密钥",
   "discoverIntro": "找到可以添加为服务器的机器。",
   "lan": "局域网",

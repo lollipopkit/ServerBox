@@ -5682,6 +5682,17 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String transferLeftOut(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count elementos sin copiar',
+      one: '1 elemento sin copiar',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get syncKeyRotate => 'Reemplazar la clave de sincronización';
 
   @override

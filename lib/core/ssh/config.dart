@@ -252,7 +252,9 @@ abstract final class SSHConfig {
   }
 
   /// Parse SSH config content
-  static final _optionLine = RegExp(r'^(\S+)\s+(.+)$');
+  ///
+  /// A keyword and its value, with white space or one `=` between them.
+  static final _optionLine = RegExp(r'^([^\s=]+)(?:\s*=\s*|\s+)(.+)$');
 
   /// Parsed in four steps, each with one input and one output: the `Host`
   /// blocks, the concrete aliases they name, a server per alias, and the
@@ -278,6 +280,10 @@ abstract final class SSHConfig {
   }
 
   /// The `Host` blocks, the implicit `Host *` before the first one included.
+  ///
+  /// `Match all` is one for every host. What another `Match` asks for (a user, a
+  /// command's answer, the resolved name) is known at a connection only: its
+  /// options are nobody's here, rather than the host's above it.
   static List<_SSHConfigBlock> _blocksOf(String content) {
     final blocks = <_SSHConfigBlock>[
       _SSHConfigBlock(const ['*']),
@@ -296,6 +302,14 @@ abstract final class SSHConfig {
         if (patterns.isEmpty) continue;
         current = _SSHConfigBlock(patterns);
         blocks.add(current);
+      } else if (key == 'match') {
+        current = _SSHConfigBlock(const ['*']);
+        if (rawValue.toLowerCase() == 'all') {
+          blocks.add(current);
+        } else {
+          // Do not log rawValue: `Match exec ...` can carry shell commands or arguments.
+          Loggers.app.info('SSH config: conditional Match block is not applied');
+        }
       } else {
         current.options.add((key, rawValue));
       }

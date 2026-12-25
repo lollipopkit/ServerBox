@@ -1536,6 +1536,7 @@
   "hostCertAuthorityExists": "Уже в списке",
   "addToHomeScreen": "Добавить на главный экран",
   "transfersActive": "{count, plural, =1{{count} передача} few{{count} передачи} many{{count} передач} other{{count} передачи}}",
+  "transferLeftOut": "{count, plural, =1{{count} объект не скопирован} few{{count} объекта не скопированы} many{{count} объектов не скопировано} other{{count} объекта не скопировано}}",
   "syncKeyRotate": "Заменить ключ синхронизации",
   "remoteDesktopProtocolInvalid": "Неподдерживаемый протокол.",
   "discoverIntro": "Поиск машин, которые можно добавить как серверы.",

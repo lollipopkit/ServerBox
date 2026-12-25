@@ -45,7 +45,10 @@ class NetSpeed extends TimeSeq<NetSpeedPart> {
   @override
   bool advances(List<NetSpeedPart> next) {
     if (next.isEmpty || now.isEmpty) return true;
-    return next.first.time > now.first.time;
+    // An earlier one is new too, by a clock that was set back or another
+    // source's: a window that starts over, where waiting would stop the rates
+    // until the clock is past the last one again.
+    return next.first.time != now.first.time;
   }
 
   @override

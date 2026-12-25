@@ -1376,9 +1376,9 @@ fn is_first_party_auto_install(offered: &crate::apps::catalog::Offered) -> bool 
 ///
 /// - Packages awaiting admin approval (`approved_permissions.is_none()`) are
 ///   left for the admin to approve or remove.
-/// - Same trust class or one-way trust upgrade (`unsigned -> signed`) is
-///   permitted; downgrading from signed to unsigned or switching keys is
-///   rejected.
+/// - Same trust class or one-way trust upgrade (`unsigned -> signed`, or
+///   retired first-party key -> active first-party key) is permitted;
+///   downgrading from signed to unsigned or switching keys is rejected.
 fn should_auto_upgrade(installed: &Installed, package: &Package) -> bool {
     should_auto_upgrade_fields(
         &installed.version,
@@ -1407,7 +1407,9 @@ fn should_auto_upgrade_fields(
     if installed_sha256 == package.sha256 || rolled_back_from == Some(package.manifest.version.as_str()) {
         return false;
     }
-    let trust_upgrade = installed_signed_by.is_none() && package.signed_by.is_some();
+    let trust_upgrade = (installed_signed_by.is_none()
+        || installed_signed_by.is_some_and(crate::apps::sign::is_retired_first_party_key))
+        && package.signed_by.is_some_and(crate::apps::sign::is_first_party_key);
     let same_version = match (
         semver::Version::parse(&package.manifest.version),
         semver::Version::parse(installed_version),
@@ -2463,6 +2465,15 @@ mod tests {
         assert!(!should_auto_upgrade(&make_installed("0.2.0", Some("serverbox-plugin-mldsa87-2026"), true), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));
         assert!(should_auto_upgrade(&make_installed("0.2.0", None, true), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));
         assert!(!should_auto_upgrade(&make_installed("0.2.0", None, true), &make_pkg("0.2.0", None)));
+        // Retired pre-ML-DSA-87 first-party key migrates one-way to the active
+        // ML-DSA-87 key for both newer and same-version packages, never to
+        // unsigned or another key, and never in reverse.
+        assert!(should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-2026"), true), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));
+        assert!(should_auto_upgrade(&make_installed("0.2.0", Some("serverbox-2026"), true), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));
+        assert!(!should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-2026"), false), &make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"))));
+        assert!(!should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-2026"), true), &make_pkg("0.2.0", None)));
+        assert!(!should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-2026"), true), &make_pkg("0.2.0", Some("other-key"))));
+        assert!(!should_auto_upgrade(&make_installed("0.1.0", Some("serverbox-plugin-mldsa87-2026"), true), &make_pkg("0.2.0", Some("serverbox-2026"))));
         let mut same_sha = make_pkg("0.2.0", Some("serverbox-plugin-mldsa87-2026"));
         same_sha.sha256 = "a".repeat(64);
         assert!(!should_auto_upgrade(&make_installed("0.2.0", None, true), &same_sha));

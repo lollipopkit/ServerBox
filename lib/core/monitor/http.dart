@@ -1752,12 +1752,14 @@ class MonitorHttpClient {
     // query, so the URL came out with a bare `?` on the end — the same
     // cosmetic half of the bug the empty fragment used to be.
     final base = Uri.parse(addr);
+    // Behind a proxy that serves the agent under a path, as `baseUrl` has it.
+    final under = base.path.replaceFirst(RegExp(r'/+$'), '');
     return Uri(
       scheme: addr.toLowerCase().startsWith('https') ? 'wss' : 'ws',
       userInfo: base.userInfo,
       host: base.host,
       port: base.hasPort ? base.port : null,
-      path: path,
+      path: '$under$path',
     );
   }
 

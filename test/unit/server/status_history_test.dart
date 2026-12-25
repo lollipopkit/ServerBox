@@ -93,6 +93,31 @@ void main() {
     });
   });
 
+  group('a clock set back', () {
+    test('drops what claims to be later, and goes on', () {
+      final h = StatusHistory();
+      for (final t in [100, 200, 300, 400]) {
+        h.add(StatusHistorySample(timeMs: t, cpu: t.toDouble(), temps: {'cpu': t.toDouble()}));
+      }
+
+      h.add(const StatusHistorySample(timeMs: 250, cpu: 1, temps: {'cpu': 1}));
+      h.add(const StatusHistorySample(timeMs: 350, cpu: 2, temps: {'cpu': 2}));
+
+      expect(h.time.toList(), [100, 200, 250, 350]);
+      expect(h.cpu.toList(), [100, 200, 1, 2]);
+      expect(h.tempsByDevice['cpu'], [100, 200, 1, 2]);
+      expect(h.hasLive, isTrue);
+    });
+
+    test('by hours leaves nothing from before', () {
+      final h = StatusHistory()
+        ..add(const StatusHistorySample(timeMs: 7200000, cpu: 9))
+        ..add(const StatusHistorySample(timeMs: 1000, cpu: 1));
+      expect(h.time.toList(), [1000]);
+      expect(h.cpu.toList(), [1]);
+    });
+  });
+
   group('seed', () {
     test('fills an empty buffer', () {
       final h = StatusHistory();

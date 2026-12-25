@@ -1574,6 +1574,7 @@
   "hostCertAuthorityExists": "已在清單中",
   "addToHomeScreen": "加入主畫面",
   "transfersActive": "{count} 個傳輸",
+  "transferLeftOut": "{count} 項未複製",
   "syncKeyRotate": "更換同步金鑰",
   "discoverIntro": "找到可以新增為伺服器的機器。",
   "lan": "區域網路",

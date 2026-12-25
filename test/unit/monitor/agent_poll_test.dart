@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/utils/app_foreground.dart';
 import 'package:server_box/data/provider/server/agent_poll.dart';
 
 void main() {
@@ -54,11 +55,13 @@ void main() {
     final binding = TestWidgetsFlutterBinding.ensureInitialized();
     addTearDown(() => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
 
-    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    expect(isAppForeground(), isTrue);
+    // A desktop window without the focus is still on screen.
+    for (final state in [AppLifecycleState.resumed, AppLifecycleState.inactive]) {
+      binding.handleAppLifecycleStateChanged(state);
+      expect(isAppForeground(), isTrue, reason: state.name);
+    }
 
     for (final state in [
-      AppLifecycleState.inactive,
       AppLifecycleState.hidden,
       AppLifecycleState.paused,
       AppLifecycleState.detached,

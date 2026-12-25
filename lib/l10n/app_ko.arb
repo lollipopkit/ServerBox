@@ -1536,6 +1536,7 @@
   "hostCertAuthorityExists": "이미 목록에 있습니다",
   "addToHomeScreen": "홈 화면에 추가",
   "transfersActive": "전송 {count}개",
+  "transferLeftOut": "복사되지 않은 항목 {count}개",
   "syncKeyRotate": "동기화 키 교체",
   "remoteDesktopProtocolInvalid": "지원하지 않는 프로토콜입니다.",
   "discoverIntro": "서버로 추가할 수 있는 머신을 찾습니다.",

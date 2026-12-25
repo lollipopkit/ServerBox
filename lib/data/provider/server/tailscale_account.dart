@@ -4,6 +4,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/tailscale/manager.dart';
+import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/entity_helpers.dart';
 import 'package:server_box/data/provider/file_transfer.dart';
@@ -85,8 +86,17 @@ class TailscaleAccountNotifier extends _$TailscaleAccountNotifier {
 
   void refreshAffectedServers(String accountId) {
     final affectedIds = Stores.tailscaleAccount.serverIdsUsing(accountId);
+    final servers = ref.read(serversProvider);
     for (final serverId in affectedIds) {
       TryLimiter.reset(serverId);
+      final spi = servers.servers[serverId];
+      if (spi == null) continue;
+      // The person's to connect again, or never connected by itself.
+      if (servers.manualDisconnectedIds.contains(serverId)) continue;
+      if (spi.autoConnect != true &&
+          ref.read(serverProvider(serverId)).conn == ServerConn.disconnected) {
+        continue;
+      }
       unawaited(
         ref.read(serverProvider(serverId).notifier).refresh().catchError((Object e, StackTrace s) {
           Loggers.app.warning('tailscale refresh server ($serverId)', e, s);

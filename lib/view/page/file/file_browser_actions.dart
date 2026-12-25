@@ -1,8 +1,12 @@
 part of 'file_browser.dart';
 
 /// What the browser does to entries: rename, delete, chmod, create, open, send.
+///
+/// Each takes or notes the path before it asks anything: the browser may be
+/// in another directory by the time it is answered.
 extension _Actions on _FileBrowserPageState {
-  Future<void> _rename(FileEntry entry) async {
+  Future<void> _rename(FileEntry entry, String full) async {
+    final dir = _path.path;
     final name = await _askName(
       title: libL10n.rename,
       icon: Icons.abc,
@@ -11,14 +15,14 @@ extension _Actions on _FileBrowserPageState {
     if (name == null || name == entry.name) return;
     await _run(
       () => backend.rename(
-        _fullPath(entry),
-        BrowsePath.join(_path.path, name),
+        full,
+        BrowsePath.join(dir, name),
         replace: false,
       ),
     );
   }
 
-  Future<void> _chmod(FileEntry entry) async {
+  Future<void> _chmod(FileEntry entry, String full) async {
     final original = entry.mode ?? 0;
     final perm = UnixPerm.fromValue(original);
     var next = perm;
@@ -29,16 +33,18 @@ extension _Actions on _FileBrowserPageState {
     if (ok != true || next.value == perm.value) return;
     // The bits above the nine this editor shows are carried over, not zeroed:
     // it cannot show setuid, setgid or sticky, so it must not clear them.
-    await _run(() => backend.chmod(_fullPath(entry), next.valueWith(original)));
+    await _run(() => backend.chmod(full, next.valueWith(original)));
   }
 
   Future<void> _mkdir() async {
+    final dir = _path.path;
     final name = await _askName(title: libL10n.folder, icon: Icons.folder);
     if (name == null) return;
-    await _run(() => backend.mkdir(BrowsePath.join(_path.path, name)));
+    await _run(() => backend.mkdir(BrowsePath.join(dir, name)));
   }
 
   Future<void> _newFile() async {
+    final dir = _path.path;
     final name = await _askName(
       title: libL10n.file,
       icon: Icons.insert_drive_file,
@@ -54,7 +60,7 @@ extension _Actions on _FileBrowserPageState {
     // through a method of its own.
     await _run(
       () => backend.write(
-        BrowsePath.join(_path.path, name),
+        BrowsePath.join(dir, name),
         () => const Stream<List<int>>.empty(),
         size: 0,
         replace: false,
@@ -137,6 +143,7 @@ extension _Actions on _FileBrowserPageState {
     FileWorkspacePeer peer, {
     required bool move,
   }) async {
+    final dir = _path.path;
     await transferEntriesToDirectory(
       context,
       ref,
@@ -152,7 +159,7 @@ extension _Actions on _FileBrowserPageState {
       refreshTarget: peer.refresh,
       move: move,
     );
-    if (mounted && _selecting) _clearSelection();
+    if (mounted && _path.path == dir && _selecting) _clearSelection();
   }
 
   Future<void> _acceptDrop(
@@ -232,13 +239,13 @@ extension _Actions on _FileBrowserPageState {
       ContextMenuAction(
         icon: Icons.abc,
         text: libL10n.rename,
-        onTap: () => _rename(entry),
+        onTap: () => _rename(entry, full),
       ),
       ContextMenuAction(
         icon: Icons.delete,
         text: libL10n.delete,
         destructive: true,
-        onTap: () => _delete(entry),
+        onTap: () => _delete(entry, full),
       ),
       ContextMenuAction(
         icon: MingCute.copy_line,
@@ -252,7 +259,7 @@ extension _Actions on _FileBrowserPageState {
         ContextMenuAction(
           icon: Icons.security,
           text: libL10n.permission,
-          onTap: () => _chmod(entry),
+          onTap: () => _chmod(entry, full),
         ),
       // Moving something is the same act wherever it is, so it is offered
       // wherever it can be done rather than as "upload" on one page and
@@ -289,13 +296,14 @@ extension _Actions on _FileBrowserPageState {
   }
 
   Future<void> _pick(FileEntry entry) async {
+    final full = _fullPath(entry);
     final picked = await context.showSheet<bool>(
       title: libL10n.file,
       child: Text(entry.name),
       actions: Btn.ok(onTap: () => context.popSheet(true)).toList,
     );
     if (picked != true || !mounted) return;
-    context.pop(_fullPath(entry));
+    context.pop(full);
   }
 
   /// Sends several to one destination, asking once where.
@@ -303,19 +311,23 @@ extension _Actions on _FileBrowserPageState {
     List<FileEntry> entries,
     FileRef Function(String) refOf,
   ) async {
-    for (final entry in entries) {
+    final dir = _path.path;
+    final sources = [
+      for (final entry in entries) (refOf(_fullPath(entry)), entry.isDir),
+    ];
+    for (final (index, (source, isDir)) in sources.indexed) {
       if (!mounted) return;
       await sendTo(
         context,
         ref,
-        source: refOf(_fullPath(entry)),
-        isDir: entry.isDir,
+        source: source,
+        isDir: isDir,
         // Asked for the first, reused for the rest: picking a destination ten
         // times to move ten files is not a batch action.
-        reuseDestination: entry != entries.first,
+        reuseDestination: index > 0,
       );
     }
-    _clearSelection();
+    if (mounted && _path.path == dir) _clearSelection();
   }
 
   Future<void> _onDropped(List<XFile> files) async {

@@ -29,6 +29,20 @@ void main() {
       );
     });
 
+    test('a tool is read until it is ended, also one that will not', () async {
+      Future<String?> sh(String script) => LanSshDiscovery.runTool(
+        'sh',
+        ['-c', script],
+        timeout: const Duration(milliseconds: 300),
+      );
+      expect(await sh('echo one'), 'one\n');
+      expect(await sh('exit 1'), isNull);
+      expect(await sh('echo two; exec sleep 9'), 'two\n');
+      final watch = Stopwatch()..start();
+      expect(await sh('trap "" TERM; echo three; sleep 9; echo no'), 'three\n');
+      expect(watch.elapsed, lessThan(const Duration(seconds: 8)));
+    }, skip: Platform.isWindows);
+
     test('scope returns null or comma-separated CIDR strings without throwing', () async {
       final scope = await discovery.scope();
       if (scope != null) {

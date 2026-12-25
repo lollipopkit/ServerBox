@@ -243,7 +243,12 @@ extension GlobalAgentFileTools on GlobalAgentToolService {
     if (exec.inRootfs) {
       return _writeGuestFile(proposal, watch, path, bytes, exec);
     }
-    final host = await _localPath(path, exec, forWrite: true);
+    final host = LocalFileBackend.nativePath(
+      await writeTargetOf(
+        const LocalFileBackend(),
+        await _localPath(path, exec, forWrite: true),
+      ),
+    );
     final existingMode = await _existingPosixMode(host);
     // Written beside the target and moved onto it, the way the remote one is:
     // a write that fails halfway leaves the original file rather than half of
@@ -340,12 +345,19 @@ extension GlobalAgentFileTools on GlobalAgentToolService {
         // Only this deadline, not a timeout inside the backend (one before
         // any byte left): `close` below cancels the transfer, but the server
         // may have committed it already.
-        await backend
-            .write(
-              path,
-              () => Stream<List<int>>.value(bytes),
-              size: bytes.length,
-            )
+        await () async {
+              var target = path;
+              try {
+                target = await writeTargetOf(backend, path);
+              } catch (e) {
+                if (classifyFileError(e) != FileIssue.notFound) rethrow;
+              }
+              await backend.write(
+                target,
+                () => Stream<List<int>>.value(bytes),
+                size: bytes.length,
+              );
+            }()
             .timeout(
               GlobalAgentToolService._operationTimeout,
               onTimeout: () => throw LlmException(

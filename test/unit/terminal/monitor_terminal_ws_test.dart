@@ -63,6 +63,19 @@ void main() {
       expect(url.path, '/api/v1/terminal/ws');
     });
 
+    test('stays under the path a proxy serves the agent at', () {
+      for (final addr in ['https://a.example/monitor', 'https://a.example/monitor/']) {
+        expect(
+          MonitorHttpClient.terminalWsUrl(addr).toString(),
+          'wss://a.example/monitor/api/v1/terminal/ws',
+        );
+      }
+      expect(
+        MonitorHttpClient.streamWsUrl('https://a.example/').toString(),
+        'wss://a.example/api/v1/stream/ws',
+      );
+    });
+
     test('drops a query and a fragment the address arrived with', () {
       // Whatever the user typed is not part of this endpoint, and an empty
       // fragment left a bare `#` on the end of the URL in error messages.

@@ -74,18 +74,21 @@ extension _Navigation on _FileBrowserPageState {
     final ids = {for (final t in transfers.transfers) t.id};
     _landed.retainWhere(ids.contains);
 
+    final landed = [
+      for (final transfer in transfers.transfers)
+        if (transfer.status == FileTransferStage.finished &&
+            _landed.add(transfer.id))
+          transfer.job,
+    ];
+    // Before naming where this is, which reads the server's routes and keys:
+    // this runs at every progress tick of every transfer.
+    if (landed.isEmpty) return;
+
     final here = refOf(_path.path);
-    var arrived = false;
-    for (final transfer in transfers.transfers) {
-      if (transfer.status != FileTransferStage.finished) continue;
-      if (!_landed.add(transfer.id)) continue;
-      if (here.child(transfer.job.to.name) == transfer.job.to) arrived = true;
-      if (transfer.job.move &&
-          here.child(transfer.job.from.name) == transfer.job.from) {
-        arrived = true;
-      }
+    bool isHere(FileRef ref) => here.child(ref.name) == ref;
+    if (landed.any((job) => isHere(job.to) || job.move && isHere(job.from))) {
+      refresh();
     }
-    if (arrived) refresh();
   }
 
   /// Puts the path back when the field is left.
@@ -263,9 +266,16 @@ extension _Navigation on _FileBrowserPageState {
   }
 
   void _go(void Function() move) {
-    _clearSelection();
     move();
+    _moved();
     refresh();
+  }
+
+  /// Forgets what the listing just left behind: its names, joined onto the
+  /// directory now open, are files nobody picked there.
+  void _moved() {
+    _clearSelection();
+    _shown = const [];
   }
 
   void _clearSelection() {
@@ -354,7 +364,7 @@ extension _Navigation on _FileBrowserPageState {
       case LogicalKeyboardKey.f2 when !_isPicking:
         final entry = _cursorOrOnlySelected;
         if (entry == null) return KeyEventResult.ignored;
-        _rename(entry);
+        _rename(entry, _fullPath(entry));
       case LogicalKeyboardKey.delete when !_isPicking:
         final targets = _selecting
             ? _selectedEntries

@@ -21,10 +21,12 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/system.dart';
+import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/connections.dart';
 import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/single.dart';
+import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -1370,6 +1372,37 @@ void main() {
       expect(container.read(serversProvider).manualDisconnectedIds, isEmpty);
     });
 
+    test('a changed Tailscale account connects no server that is to stay off', () async {
+      const account = TailscaleAccount(id: 'ts-1', name: 'tailnet');
+      Stores.tailscaleAccount.put(account);
+      final node = Stores.node.ensureTailscaleNode(account.id, accountName: account.name);
+      Spi server(String id, {bool autoConnect = true}) =>
+          seedSshServer(name: id, id: id, host: '100.64.0.9', via: node.id, autoConnect: autoConnect);
+      server('ts-auto');
+      server('ts-manual');
+      server('ts-noauto', autoConnect: false);
+      server('ts-noauto-open', autoConnect: false);
+
+      final calls = <(String, bool)>[];
+      final notifiers = <String, _RecordingServerNotifier>{};
+      final container = ProviderContainer(
+        overrides: [
+          for (final id in ['ts-auto', 'ts-manual', 'ts-noauto', 'ts-noauto-open'])
+            serverProvider(id).overrideWith(
+              () => notifiers[id] = _RecordingServerNotifier(id, calls),
+            ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(serversProvider.notifier).markManualDisconnected('ts-manual');
+      container.read(serverProvider('ts-noauto-open'));
+      notifiers['ts-noauto-open']!.seed(conn: ServerConn.finished);
+
+      container.read(tailscaleAccountProvider.notifier).refreshAffectedServers(account.id);
+      await pumpEventQueue();
+      expect(calls.map((e) => e.$1), unorderedEquals(['ts-auto', 'ts-noauto-open']));
+    });
+
     test('startAutoRefresh and stopAutoRefresh honour timer generation guards', () {
       final listInterfaces = ServerConnections.listInterfaces;
       addTearDown(() => ServerConnections.listInterfaces = listInterfaces);
@@ -1816,21 +1849,8 @@ final class _FakeSshClient implements SSHClient {
         return _statusOutputs.isEmpty ? '' : _statusOutputs[idx];
       });
     }
-    // Script install command.
-    installCount++;
-    return _ImmediateSession(exitCode: 0);
-  }
-
-  @override
-  Future<Uint8List> run(
-    String command, {
-    bool runInPty = false,
-    bool stdout = true,
-    bool stderr = true,
-    Map<String, String>? environment,
-    bool forwardAgent = false,
-  }) async {
-    return Uint8List(0);
+    // Installing the script writes it to stdin; its status runs write nothing.
+    return _ImmediateSession(exitCode: 0, onStdin: () => installCount++);
   }
 
   @override
@@ -1838,8 +1858,8 @@ final class _FakeSshClient implements SSHClient {
 }
 
 final class _ImmediateSession implements SSHSession {
-  _ImmediateSession({required this.exitCode}) {
-    stdin.stream.drain<void>();
+  _ImmediateSession({required this.exitCode, required void Function() onStdin}) {
+    stdin.stream.listen((_) => onStdin());
   }
 
   @override

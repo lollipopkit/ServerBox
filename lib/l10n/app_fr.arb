@@ -1536,6 +1536,7 @@
   "hostCertAuthorityExists": "Déjà dans la liste",
   "addToHomeScreen": "Ajouter à l'écran d'accueil",
   "transfersActive": "{count, plural, =1{1 transfert} other{{count} transferts}}",
+  "transferLeftOut": "{count, plural, =1{1 élément non copié} other{{count} éléments non copiés}}",
   "syncKeyRotate": "Remplacer la clé de synchronisation",
   "remoteDesktopProtocolInvalid": "Protocole non pris en charge.",
   "discoverIntro": "Trouver des machines à ajouter comme serveurs.",
