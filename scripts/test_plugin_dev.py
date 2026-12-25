@@ -443,6 +443,28 @@ class PrebuiltTests(unittest.TestCase):
         self.assertNotEqual(res3.returncode, 0)
         self.assertIn("--write-signatures", res3.stderr)
 
+    def test_batch_docker_verify_does_not_bypass_on_short_sig(self) -> None:
+        short_check = ("short", b"d" * 32, b"short", b"p" * 64)
+        forged_check = ("forged", b"d" * 32, b"\x00" * pd.MLDSA87_SIG_LEN, b"p" * 64)
+        fake_proc = subprocess.CompletedProcess(
+            args=["docker"],
+            returncode=0,
+            stdout=b"FAIL 0\n",
+            stderr=b"",
+        )
+        with (
+            mock.patch.object(pd.shutil, "which", return_value="/usr/bin/docker"),
+            mock.patch.object(pd.subprocess, "run", return_value=fake_proc) as run_mock,
+        ):
+            results = pd._verify_signatures_batch_docker([short_check, forged_check])
+        self.assertIsNotNone(results["short"])
+        self.assertIsNotNone(results["forged"])
+        self.assertEqual(run_mock.call_count, 1)
+        # Ensure the tar streamed via stdin carries only the valid-length check at index 0.
+        stdin_bytes = run_mock.call_args.kwargs["input"]
+        with tarfile.open(fileobj=io.BytesIO(stdin_bytes), mode="r:") as tf:
+            self.assertEqual(sorted(tf.getnames()), ["0.dig", "0.pub", "0.sig"])
+
 
 if __name__ == "__main__":
     unittest.main()

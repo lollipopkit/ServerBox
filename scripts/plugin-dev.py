@@ -52,7 +52,10 @@ MAX_STORE_PACKAGE_BYTES = 8 * 1024 * 1024
 DEFAULT_SIGNING_KEY_ID = "serverbox-plugin-mldsa87-2026"
 DEFAULT_PREBUILT_BASE_URL = "https://serverbox.lollipopkit.com/plugins/"
 PREBUILT_USER_AGENT = "ServerBox-PluginDev/1.0"
-DEFAULT_OPENSSL_VERIFY_IMAGE = "alpine:3.24"
+# Pinned multi-arch index digest of `alpine:3.24` (OpenSSL 3.5.x with ML-DSA-87).
+DEFAULT_OPENSSL_VERIFY_IMAGE = (
+    "alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
+)
 MAX_TAR_MEMBERS = 512
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 # Pinned to the linux/amd64 manifest of Debian glibc `rust:1-slim` (rustc 1.100.1;
@@ -1067,72 +1070,83 @@ def _verify_signatures_batch_docker(
     """Verifies one or more `(label, digest, sig, pub_spki_der)` tuples using
     OpenSSL >= 3.5 inside a minimal Alpine container.
 
-    Returns `{label: None}` for verified items and `{label: error_message}` for
-    failures. Raises `RuntimeError` if Docker is unavailable or fails to start.
+    Inputs are streamed over stdin as an in-memory tar archive (no host bind
+    mounts), avoiding Linux uid/permission mismatches. Returns `{label: None}`
+    for verified items and `{label: error_message}` for failures. Raises
+    `RuntimeError` if Docker is unavailable or the verifier container fails.
     """
     if not checks:
         return {}
+    results: dict[str, str | None] = {}
+    valid_checks: list[tuple[str, bytes, bytes, bytes]] = []
+    for item in checks:
+        label, _digest, sig, _pub_spki = item
+        if len(sig) != MLDSA87_SIG_LEN:
+            results[label] = (
+                f"expected {MLDSA87_SIG_LEN}-byte ML-DSA-87 signature, got {len(sig)} bytes"
+            )
+        else:
+            valid_checks.append(item)
+    if not valid_checks:
+        return results
     if not shutil.which("docker"):
         raise RuntimeError("docker not found for ML-DSA-87 verification fallback")
-    with tempfile.TemporaryDirectory(prefix="sbm-verify-") as tmpdir:
-        tmp = Path(tmpdir)
-        for idx, (_label, digest, sig, pub_spki) in enumerate(checks):
-            if len(sig) != MLDSA87_SIG_LEN:
-                return {
-                    lbl: (
-                        f"expected {MLDSA87_SIG_LEN}-byte ML-DSA-87 signature, got {len(s)} bytes"
-                        if len(s) != MLDSA87_SIG_LEN
-                        else None
-                    )
-                    for lbl, _, s, _ in checks
-                }
-            (tmp / f"{idx}.pub").write_bytes(pub_spki)
-            (tmp / f"{idx}.sig").write_bytes(sig)
-            (tmp / f"{idx}.dig").write_bytes(digest)
-        verify_script = (
-            "apk add --no-cache -q openssl && "
-            f"for i in $(seq 0 {len(checks) - 1}); do "
-            "if openssl pkeyutl -verify -rawin -pubin -keyform DER "
-            "-inkey \"/verify/$i.pub\" -sigfile \"/verify/$i.sig\" -in \"/verify/$i.dig\" >/dev/null 2>&1; "
-            "then echo \"OK $i\"; else echo \"FAIL $i\"; fi; done"
+    tar_buf = io.BytesIO()
+    with tarfile.open(fileobj=tar_buf, mode="w") as tf:
+        for idx, (_label, digest, sig, pub_spki) in enumerate(valid_checks):
+            for suffix, payload in (("pub", pub_spki), ("sig", sig), ("dig", digest)):
+                ti = tarfile.TarInfo(name=f"{idx}.{suffix}")
+                ti.size = len(payload)
+                ti.mode = 0o644
+                tf.addfile(ti, io.BytesIO(payload))
+    verify_script = (
+        "mkdir -p /tmp/verify && tar -C /tmp/verify -xf - && "
+        "apk add --no-cache -q openssl && "
+        "openssl list -signature-algorithms | grep -Eq 'ML-DSA-87|MLDSA87|2\\.16\\.840\\.1\\.101\\.3\\.4\\.3\\.19' && "
+        f"for i in $(seq 0 {len(valid_checks) - 1}); do "
+        "test -r \"/tmp/verify/$i.pub\" && test -r \"/tmp/verify/$i.sig\" && test -r \"/tmp/verify/$i.dig\" && "
+        "if openssl pkeyutl -verify -rawin -pubin -keyform DER "
+        "-inkey \"/tmp/verify/$i.pub\" -sigfile \"/tmp/verify/$i.sig\" -in \"/tmp/verify/$i.dig\" >/dev/null 2>&1; "
+        "then echo \"OK $i\"; else echo \"FAIL $i\"; fi; done"
+    )
+    docker_cmd = [
+        "docker",
+        "run",
+        "--rm",
+        "-i",
+        *_proxy_docker_args(False),
+        DEFAULT_OPENSSL_VERIFY_IMAGE,
+        "sh",
+        "-ceu",
+        verify_script,
+    ]
+    res = subprocess.run(
+        docker_cmd,
+        input=tar_buf.getvalue(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if res.returncode != 0:
+        detail = (
+            res.stderr.decode("utf-8", errors="replace").strip()
+            or res.stdout.decode("utf-8", errors="replace").strip()
+            or f"exit {res.returncode}"
         )
-        docker_cmd = [
-            "docker",
-            "run",
-            "--rm",
-            "--cap-drop=ALL",
-            "-v",
-            f"{tmp}:/verify:ro",
-            *_proxy_docker_args(False),
-            DEFAULT_OPENSSL_VERIFY_IMAGE,
-            "sh",
-            "-ceu",
-            verify_script,
-        ]
-        res = subprocess.run(
-            docker_cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        if res.returncode != 0:
-            detail = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
-            raise RuntimeError(f"Docker ML-DSA-87 verification container failed: {detail}")
-        statuses: dict[int, bool] = {}
-        for line in res.stdout.splitlines():
-            parts = line.strip().split()
-            if len(parts) == 2 and parts[0] in ("OK", "FAIL") and parts[1].isdigit():
-                statuses[int(parts[1])] = parts[0] == "OK"
-        results: dict[str, str | None] = {}
-        for idx, (label, _digest, _sig, _pub) in enumerate(checks):
-            if statuses.get(idx) is True:
-                results[label] = None
-            else:
-                results[label] = (
-                    "ML-DSA-87 signature verification against crates/sbm_app_runtime/src/sign.rs "
-                    "public key failed"
-                )
-        return results
+        raise RuntimeError(f"Docker ML-DSA-87 verification container failed: {detail}")
+    statuses: dict[int, bool] = {}
+    for line in res.stdout.decode("utf-8", errors="replace").splitlines():
+        parts = line.strip().split()
+        if len(parts) == 2 and parts[0] in ("OK", "FAIL") and parts[1].isdigit():
+            statuses[int(parts[1])] = parts[0] == "OK"
+    for idx, (label, _digest, _sig, _pub) in enumerate(valid_checks):
+        if statuses.get(idx) is True:
+            results[label] = None
+        else:
+            results[label] = (
+                "ML-DSA-87 signature verification against crates/sbm_app_runtime/src/sign.rs "
+                "public key failed"
+            )
+    return results
 
 
 def _parse_signature_envelope(
@@ -1550,6 +1564,16 @@ def _extract_verified_tar_files(data: bytes, plugin_id: str) -> dict[str, bytes]
             if member_count > MAX_TAR_MEMBERS:
                 raise RuntimeError(f"{plugin_id}: archive exceeds {MAX_TAR_MEMBERS} tar members")
             name = member.name
+            if member.isdir():
+                clean_dir = name.rstrip("/")
+                if (
+                    not clean_dir
+                    or clean_dir.startswith("/")
+                    or "\\" in clean_dir
+                    or any(seg in ("", ".", "..") for seg in clean_dir.split("/"))
+                ):
+                    raise RuntimeError(f"{plugin_id}: unsafe tar member path {name!r}")
+                continue
             parts = name.split("/")
             if (
                 not name
@@ -1559,8 +1583,6 @@ def _extract_verified_tar_files(data: bytes, plugin_id: str) -> dict[str, bytes]
                 or any(seg in ("", ".", "..") for seg in parts)
             ):
                 raise RuntimeError(f"{plugin_id}: unsafe tar member path {name!r}")
-            if member.isdir():
-                continue
             if not member.isfile():
                 raise RuntimeError(f"{plugin_id}: refused non-regular tar member {name!r}")
             if name in files:
