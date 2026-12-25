@@ -136,7 +136,7 @@ jobs:
           go_root="$(go env GOROOT)"
           # Every library a build hook compiles from Rust or Go (and the C its
           # crates bring along).
-          for name in libsbm_ffi libfl_pi_llm libserverbox_tsnet; do
+          for name in libsbm_ffi libfl_lib_ffi libfl_pi_llm libserverbox_tsnet; do
             library="$RUNNER_TEMP/$name-${{ matrix.instance }}-${{ matrix.abi }}.so"
             unzip -p "$apk" "lib/${{ matrix.jni_abi }}/$name.so" > "$library"
             for forbidden in \

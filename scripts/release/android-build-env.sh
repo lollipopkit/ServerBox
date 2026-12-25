@@ -37,10 +37,9 @@ FDROID_CACHE_DIR="${FDROID_CACHE_DIR:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/server-box
 export PUB_CACHE="${PUB_CACHE:-$FDROID_CACHE_DIR/pub}"
 export GRADLE_USER_HOME="${FDROID_GRADLE_USER_HOME:-$FDROID_CACHE_DIR/gradle}"
 export PROOT_BUILD_DIR="${PROOT_BUILD_DIR:-$FDROID_CACHE_DIR/proot}"
-# No CARGO_HOME / RUSTUP_HOME here: the native-assets hook that runs cargo gets
-# only hooks_runner's environment allowlist (HOME and PATH, not these), so it
-# always uses ~/.cargo and ~/.rustup. Setting them for the scripts alone would
-# prepare a toolchain and registry the hook never reads.
+# Keep default ~/.cargo and ~/.rustup instead of overriding CARGO_HOME /
+# RUSTUP_HOME so F-Droid's prebuilt Cargo cache and build hooks share one
+# registry path regardless of hooks_runner version.
 
 # The hook runs rustup in crates/sbm_ffi, which picks this toolchain file.
 rust_toolchain_file="$REPO_ROOT/crates/sbm_ffi/rust-toolchain.toml"

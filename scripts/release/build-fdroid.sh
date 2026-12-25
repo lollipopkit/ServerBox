@@ -60,9 +60,9 @@ for cmd in python3 openssl; do
 done
 
 if [ "${FDROID_OFFLINE:-false}" = true ]; then
-  # The hook runs cargo with hooks_runner's environment allowlist, so
-  # CARGO_NET_OFFLINE would never reach it. Cargo does read config from its
-  # working directory, which for the hook is the package root.
+  # Write a repo-local Cargo offline config as defense-in-depth alongside
+  # CARGO_BUILD_FROM_SOURCE=1 so Cargo (and prebuilt hooks) stay offline even
+  # when invoked from environments that filter env vars.
   offline_cargo_config="$REPO_ROOT/.cargo/config.toml"
   [ ! -e "$offline_cargo_config" ] || {
     echo "Cargo config already exists: $offline_cargo_config" >&2

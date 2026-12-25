@@ -101,6 +101,22 @@ runs:
             rm -rf "$dir"
           done
         done
+        # Prune stale prebuilt/<crate>/<hash16> batches not touched during this run.
+        for crate_dir in "$root"/shared/*/build/prebuilt/*; do
+          [[ -d "$crate_dir" ]] || continue
+          used_batches="$(find "$crate_dir" -mindepth 3 -maxdepth 3 \
+            -name '*.blake3' -neweram "$RUNNER_TEMP/hooks-build-start" \
+            -printf '%h\n' | xargs -r -n1 dirname | xargs -r -n1 basename | sort -u)"
+          [[ -n "$used_batches" ]] || continue
+          for batch_dir in "$crate_dir"/*; do
+            [[ -d "$batch_dir" ]] || continue
+            batch="$(basename "$batch_dir")"
+            if ! grep -qxF -- "$batch" <<< "$used_batches"; then
+              echo "removing stale prebuilt $batch_dir"
+              rm -rf "$batch_dir"
+            fi
+          done
+        done
         du -h -d 4 "$root" | sort -h | tail -n 15
 
     # A key that already exists is a warning, not a failure, so an exact hit
