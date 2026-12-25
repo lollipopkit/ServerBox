@@ -783,6 +783,7 @@ final class PluginCatalog {
     List<ffi.PluginInfo> installed,
     List<PluginCatalogEntry> catalog, {
     String appVersion = hostVersion,
+    bool includeSameVersionTrustUpgrades = false,
   }) {
     if (installed.isEmpty || catalog.isEmpty) return const {};
     final catalogById = <String, PluginCatalogEntry>{};
@@ -796,7 +797,13 @@ final class PluginCatalog {
       }
       final entry = catalogById[p.id];
       if (entry == null) continue;
-      if (entry.updates(p.version, appVersion: appVersion)) {
+      final sameVersionTrustUpgrade =
+          includeSameVersionTrustUpgrades &&
+          isTrustUpgrade(p.signer, entry.signedBy) &&
+          entry.version == p.version &&
+          entry.runsOnApp(appVersion);
+      if (entry.updates(p.version, appVersion: appVersion) ||
+          sameVersionTrustUpgrade) {
         out[p.id] = entry;
       }
     }
