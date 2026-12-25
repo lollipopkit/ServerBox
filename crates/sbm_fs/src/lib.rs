@@ -1,5 +1,7 @@
 //! Filesystem steps the app and the agent both need and `std` does not offer.
 
+pub mod cap_dir;
+
 use std::io;
 use std::path::Path;
 
@@ -99,7 +101,7 @@ mod imp {
     /// `path` absolute, in the extended-length form (`\\?\`, `\\?\UNC\`),
     /// so a path past `MAX_PATH` that `std` staged into is accepted here too;
     /// NUL-terminated, and refused when it holds a NUL of its own.
-    fn wide(path: &Path) -> io::Result<Vec<u16>> {
+    pub(crate) fn wide(path: &Path) -> io::Result<Vec<u16>> {
         if path.as_os_str().encode_wide().any(|c| c == 0) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "path contains a NUL"));
         }
