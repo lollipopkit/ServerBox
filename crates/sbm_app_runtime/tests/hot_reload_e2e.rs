@@ -272,6 +272,7 @@ async fn native_ui_component_render_and_event_roundtrip() {
             HookKind::ServerError,
             HookKind::ServerAdded,
             HookKind::ServerRemoved,
+            HookKind::SessionOpened,
             HookKind::AppForeground,
             HookKind::AppBackground,
             HookKind::PluginEnabled,
