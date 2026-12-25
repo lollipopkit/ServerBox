@@ -122,9 +122,9 @@ fn is_static_sensitive_virtual_path(path: &Path) -> bool {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-const DEBUGFS_MAGIC: i64 = 0x6462_6720;
+const DEBUGFS_MAGIC: i128 = 0x6462_6720;
 #[cfg(any(target_os = "linux", target_os = "android"))]
-const TRACEFS_MAGIC: i64 = 0x7472_6163;
+const TRACEFS_MAGIC: i128 = 0x7472_6163;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,8 +135,8 @@ enum VirtualFsKind {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn classify_fs_magic(f_type: i64) -> VirtualFsKind {
-    if f_type == libc::PROC_SUPER_MAGIC as i64 {
+fn classify_fs_magic(f_type: i128) -> VirtualFsKind {
+    if f_type == i128::from(libc::PROC_SUPER_MAGIC) {
         VirtualFsKind::Procfs
     } else if f_type == DEBUGFS_MAGIC || f_type == TRACEFS_MAGIC {
         VirtualFsKind::DebugOrTracefs
@@ -155,7 +155,7 @@ fn statfs_kind(path: &Path) -> VirtualFsKind {
     if unsafe { libc::statfs(c_path.as_ptr(), &mut stat) } != 0 {
         return VirtualFsKind::Other;
     }
-    classify_fs_magic(stat.f_type as i64)
+    classify_fs_magic(i128::from(stat.f_type))
 }
 
 /// Checks whether [path] resides inside any `procfs`, `debugfs`, or `tracefs`
@@ -652,7 +652,7 @@ impl FsRoots {
             let fd = file.as_raw_fd();
             let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
             let fs_kind = if unsafe { libc::fstatfs(fd, &mut stat) } == 0 {
-                Some(classify_fs_magic(stat.f_type as i64))
+                Some(classify_fs_magic(i128::from(stat.f_type)))
             } else {
                 None
             };
