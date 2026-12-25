@@ -25,6 +25,10 @@ export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$REPO_ROOT" log -1 --fo
 export TZ=UTC
 export LC_ALL=C
 export ORG_GRADLE_PROJECT_allowUnsignedRelease=true
+# F-Droid builds must compile every native Rust dependency from source rather
+# than downloading prebuilt binaries, and `prepare-fdroid.sh` must warm Cargo's
+# registry cache for every Rust hook while online.
+export CARGO_BUILD_FROM_SOURCE=1
 
 # Do not inherit an arbitrary host cache. An explicit PUB_CACHE wins: F-Droid's
 # recipe fetches into an in-tree `.pub-cache` during `prebuild` so its scanner
