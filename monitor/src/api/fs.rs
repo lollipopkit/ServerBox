@@ -239,6 +239,55 @@ pub async fn stat(
     Ok(HttpResponse::Ok().json(&view_of(&path).await))
 }
 
+enum OpenReadError {
+    Denied(FsDenied),
+    NotRegularFile,
+    Io(std::io::Error),
+}
+
+/// Resolves [raw_path], verifies it is a regular file both before and after
+/// opening (using `O_NONBLOCK | O_NOFOLLOW` on Unix so a swapped FIFO cannot
+/// block `open` and a swapped final symlink is refused), and checks the opened
+/// descriptor with [`FsRoots::verify_opened_file`].
+fn open_readable_file(
+    roots: &crate::core::fs_roots::FsRoots,
+    raw_path: &str,
+) -> Result<(tokio::fs::File, std::fs::Metadata), OpenReadError> {
+    let path = roots.resolve_existing(raw_path).map_err(OpenReadError::Denied)?;
+    // `path` is canonical, so its final component must not be a symlink.
+    let pre_meta = std::fs::symlink_metadata(&path).map_err(OpenReadError::Io)?;
+    if pre_meta.file_type().is_symlink() {
+        return Err(OpenReadError::Denied(FsDenied::OutsideRoots));
+    }
+    if !pre_meta.is_file() {
+        return Err(OpenReadError::NotRegularFile);
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let file = opts.open(&path).map_err(|e| {
+        #[cfg(unix)]
+        if e.raw_os_error() == Some(libc::ELOOP) {
+            return OpenReadError::Denied(FsDenied::OutsideRoots);
+        }
+        #[cfg(target_os = "freebsd")]
+        if e.raw_os_error() == Some(libc::EMLINK) {
+            return OpenReadError::Denied(FsDenied::OutsideRoots);
+        }
+        OpenReadError::Io(e)
+    })?;
+    let meta = file.metadata().map_err(OpenReadError::Io)?;
+    if !meta.is_file() {
+        return Err(OpenReadError::NotRegularFile);
+    }
+    roots.verify_opened_file(&file, &path).map_err(OpenReadError::Denied)?;
+    Ok((tokio::fs::File::from_std(file), meta))
+}
+
 pub async fn read(
     req: HttpRequest,
     query: web::types::Query<PathQuery>,
@@ -247,14 +296,17 @@ pub async fn read(
     if let Err(res) = admit(&req, &state, "read", &query.path).await {
         return Ok(res);
     }
-    let path = match state.remote_access.fs.roots.resolve_existing(&query.path) {
-        Ok(path) => path,
-        Err(e) => return Ok(denied(e)),
-    };
-
-    let mut file = match tokio::fs::File::open(&path).await {
-        Ok(file) => file,
-        Err(e) => return Ok(failed(e)),
+    let st = state.clone();
+    let raw = query.path.clone();
+    let opened = tokio::task::spawn_blocking(move || open_readable_file(&st.remote_access.fs.roots, &raw)).await;
+    let mut file = match opened {
+        Ok(Ok((file, _))) => file,
+        Ok(Err(OpenReadError::Denied(e))) => return Ok(denied(e)),
+        Ok(Err(OpenReadError::NotRegularFile)) => {
+            return Ok(HttpResponse::BadRequest().json(&serde_json::json!({ "error": "not a regular file" })));
+        }
+        Ok(Err(OpenReadError::Io(e))) => return Ok(failed(e)),
+        Err(e) => return Ok(failed(std::io::Error::other(e))),
     };
     let offset = query.offset.unwrap_or(0);
     if offset > 0
@@ -869,23 +921,14 @@ pub(crate) mod mcp_ops {
         record_fs(state, remote_ip, "read", raw_path).await;
         let st = state.clone();
         let raw = raw_path.to_owned();
-        let path = blocking(move || {
-            st.remote_access
-                .fs
-                .roots
-                .resolve_existing(&raw)
-                .map_err(|e| e.to_string())
+        let (mut file, meta) = blocking(move || {
+            open_readable_file(&st.remote_access.fs.roots, &raw).map_err(|e| match e {
+                OpenReadError::Denied(d) => d.to_string(),
+                OpenReadError::NotRegularFile => "not a regular file".into(),
+                OpenReadError::Io(io) => io.to_string(),
+            })
         })
         .await?;
-        let pre_meta = tokio::fs::metadata(&path).await.map_err(|e| e.to_string())?;
-        if !pre_meta.is_file() {
-            return Err("not a regular file".into());
-        }
-        let mut file = tokio::fs::File::open(&path).await.map_err(|e| e.to_string())?;
-        let meta = file.metadata().await.map_err(|e| e.to_string())?;
-        if !meta.is_file() {
-            return Err("not a regular file".into());
-        }
         let total_bytes = meta.len();
         let version = version_of(&meta);
         let cap = max_bytes.unwrap_or(DEFAULT_READ_MAX).min(HARD_READ_MAX);

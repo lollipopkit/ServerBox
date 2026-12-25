@@ -341,5 +341,69 @@ mod over_http {
             .unwrap()
             .status();
         assert_eq!(status.as_u16(), 403);
+
+        // Reading a directory returns 400 (not a regular file) instead of a 500 stream error.
+        let status = srv
+            .get(format!("/api/v1/fs/read?path={}", encode(&path)))
+            .header(sbm_parser::protocol::HEADER, &proto)
+            .header("Authorization", &auth)
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status.as_u16(), 400);
+
+        // Process virtual memory and descriptor paths are always refused.
+        #[cfg(unix)]
+        for sensitive in [
+            "/proc/self/mem",
+            "/proc/self/maps",
+            "/proc/self/environ",
+            "/proc/self/exe",
+            "/proc/self/cwd",
+            "/dev/fd/0",
+            "/dev/stdin",
+            "/dev/mem",
+        ] {
+            let status = srv
+                .get(format!("/api/v1/fs/read?path={}", encode(sensitive)))
+                .header(sbm_parser::protocol::HEADER, &proto)
+                .header("Authorization", &auth)
+                .send()
+                .await
+                .unwrap()
+                .status();
+            assert_eq!(status.as_u16(), 403, "HTTP read must refuse {sensitive}");
+        }
+
+        // Legitimate symlink to a regular file remains readable (canonicalised before O_NOFOLLOW).
+        #[cfg(unix)]
+        {
+            let link = home.join("notes-link.txt");
+            std::os::unix::fs::symlink(home.join("notes.txt"), &link).unwrap();
+            let resp = srv
+                .get(format!("/api/v1/fs/read?path={}", encode(&link.to_string_lossy())))
+                .header(sbm_parser::protocol::HEADER, &proto)
+                .header("Authorization", &auth)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status().as_u16(), 200);
+            assert_eq!(resp.body().await.unwrap().as_ref(), b"notes.txt");
+
+            // A FIFO must be rejected immediately with 400 rather than blocking `open`.
+            let fifo = home.join("pipe.fifo");
+            let c_fifo = std::ffi::CString::new(fifo.to_string_lossy().as_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+            let status = srv
+                .get(format!("/api/v1/fs/read?path={}", encode(&fifo.to_string_lossy())))
+                .header(sbm_parser::protocol::HEADER, &proto)
+                .header("Authorization", &auth)
+                .send()
+                .await
+                .unwrap()
+                .status();
+            assert_eq!(status.as_u16(), 400);
+        }
     }
 }

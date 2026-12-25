@@ -367,6 +367,23 @@ async fn filesystem_tools_manage_files_and_protect_agent_state() {
         .await;
     assert_eq!(denied["result"]["isError"], true, "{denied}");
 
+    // Process memory and descriptor paths are refused by `fs_read`.
+    #[cfg(unix)]
+    for sensitive in [
+        "/proc/self/mem",
+        "/proc/self/maps",
+        "/proc/self/environ",
+        "/proc/self/exe",
+        "/proc/self/cwd",
+        "/dev/fd/0",
+        "/dev/stdin",
+    ] {
+        let (_, denied) = mcp
+            .post(rpc(98, "tools/call", json!({ "name": "fs_read", "arguments": { "path": sensitive } })))
+            .await;
+        assert_eq!(denied["result"]["isError"], true, "MCP fs_read must refuse {sensitive}: {denied}");
+    }
+
     let tmp = tempfile::tempdir_in(std::env::temp_dir()).unwrap();
     let sub = tmp.path().join("mcp-sub");
     let file = sub.join("hello.txt");

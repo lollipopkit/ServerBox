@@ -24,6 +24,309 @@ use crate::utils::lock::RwLockExt;
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 
+/// Read-only system-wide procfs files safe to expose through `/api/v1/fs/*`
+/// and MCP `fs_read` (no per-process memory/fd/env, no kernel memory/keys/KASLR).
+#[cfg(unix)]
+const PROC_SAFE_FILES: &[&str] = &[
+    "cpuinfo",
+    "meminfo",
+    "uptime",
+    "loadavg",
+    "version",
+    "stat",
+    "filesystems",
+    "diskstats",
+    "vmstat",
+    "swaps",
+    "partitions",
+    "cgroups",
+    "devices",
+];
+
+/// Whether a path relative to a complete `procfs` mount root (e.g. `/proc`)
+/// is allowed: either the root directory itself (so listing works while `hides`
+/// filters entries) or a single top-level file in [`PROC_SAFE_FILES`].
+/// Everything else under procfs (all `<pid>`, `self`, `thread-self`, `curproc`,
+/// `kcore`, `vmcore`, `kallsyms`, `keys`, `sysrq-trigger`, etc.) is denied by
+/// default.
+#[cfg(unix)]
+fn is_proc_relative_allowed<'a>(mut rest: impl Iterator<Item = Component<'a>>) -> bool {
+    let Some(first) = rest.next() else {
+        return true;
+    };
+    if rest.next().is_some() {
+        return false;
+    }
+    let Component::Normal(name) = first else {
+        return false;
+    };
+    name.to_str().is_some_and(|s| PROC_SAFE_FILES.contains(&s))
+}
+
+#[cfg(unix)]
+fn is_dev_sensitive(name: &OsStr) -> bool {
+    let Some(s) = name.to_str() else {
+        return false;
+    };
+    s.eq_ignore_ascii_case("fd")
+        || s.eq_ignore_ascii_case("stdin")
+        || s.eq_ignore_ascii_case("stdout")
+        || s.eq_ignore_ascii_case("stderr")
+        || s.eq_ignore_ascii_case("mem")
+        || s.eq_ignore_ascii_case("kmem")
+        || s.eq_ignore_ascii_case("port")
+}
+
+/// Whether [path] refers to a denied virtual filesystem path:
+/// - anything under `/proc` (or BSD `/compat/linux/proc`) outside [`PROC_SAFE_FILES`],
+/// - `/dev/{fd,stdin,stdout,stderr,mem,kmem,port}`,
+/// - `/sys/kernel/{debug,tracing}`.
+///
+/// Note: on Linux, `/proc/mounts` and `/proc/net` are symlinks to `self/mounts`
+/// and `self/net`; allow-listing procfs intentionally refuses them as well.
+#[cfg(unix)]
+fn is_static_sensitive_virtual_path(path: &Path) -> bool {
+    let mut parts = path.components();
+    if !matches!(parts.next(), Some(Component::RootDir)) {
+        return false;
+    }
+    let Some(Component::Normal(first)) = parts.next() else {
+        return false;
+    };
+    let Some(first_str) = first.to_str() else {
+        return false;
+    };
+    if first_str.eq_ignore_ascii_case("proc") {
+        return !is_proc_relative_allowed(parts);
+    }
+    if first_str.eq_ignore_ascii_case("dev") {
+        return matches!(parts.next(), Some(Component::Normal(entry)) if is_dev_sensitive(entry));
+    }
+    if first_str.eq_ignore_ascii_case("sys")
+        && matches!(parts.next(), Some(Component::Normal(s)) if s.to_str().is_some_and(|v| v.eq_ignore_ascii_case("kernel")))
+    {
+        return matches!(
+            parts.next(),
+            Some(Component::Normal(s))
+                if s.to_str().is_some_and(|v| v.eq_ignore_ascii_case("debug") || v.eq_ignore_ascii_case("tracing"))
+        );
+    }
+    // FreeBSD Linuxulator procfs mount (`/compat/linux/proc/...`).
+    if first_str.eq_ignore_ascii_case("compat")
+        && matches!(parts.next(), Some(Component::Normal(s)) if s.to_str().is_some_and(|v| v.eq_ignore_ascii_case("linux")))
+        && matches!(parts.next(), Some(Component::Normal(s)) if s.to_str().is_some_and(|v| v.eq_ignore_ascii_case("proc")))
+    {
+        return !is_proc_relative_allowed(parts);
+    }
+    false
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const DEBUGFS_MAGIC: i64 = 0x6462_6720;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const TRACEFS_MAGIC: i64 = 0x7472_6163;
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VirtualFsKind {
+    Procfs,
+    DebugOrTracefs,
+    Other,
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn classify_fs_magic(f_type: i64) -> VirtualFsKind {
+    if f_type == libc::PROC_SUPER_MAGIC as i64 {
+        VirtualFsKind::Procfs
+    } else if f_type == DEBUGFS_MAGIC || f_type == TRACEFS_MAGIC {
+        VirtualFsKind::DebugOrTracefs
+    } else {
+        VirtualFsKind::Other
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn statfs_kind(path: &Path) -> VirtualFsKind {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return VirtualFsKind::Other;
+    };
+    let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c_path.as_ptr(), &mut stat) } != 0 {
+        return VirtualFsKind::Other;
+    }
+    classify_fs_magic(stat.f_type as i64)
+}
+
+/// Checks whether [path] resides inside any `procfs`, `debugfs`, or `tracefs`
+/// mount (even mounted outside `/proc` or `/sys/kernel/{debug,tracing}`, e.g.
+/// `/host/proc` or a bind-mounted `/proc/<pid>` or `/proc/<pid>/mem`).
+///
+/// Uses `symlink_metadata` to pick the deepest non-symlink ancestor so symlinks
+/// like `/host/proc/self/exe` or `/mnt/p/cwd` never escape `statfs` into ext4.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn is_mounted_virtual_fs_sensitive(path: &Path) -> bool {
+    let Some(existing) = path
+        .ancestors()
+        .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink()))
+    else {
+        return false;
+    };
+    match statfs_kind(existing) {
+        VirtualFsKind::Other => return false,
+        VirtualFsKind::DebugOrTracefs => return true,
+        VirtualFsKind::Procfs => {}
+    }
+    // Walk up to the procfs mount root so numeric components in the host path
+    // *above* the mount point (e.g. `/mnt/1234/proc/cpuinfo`) are not matched.
+    let mut mount_root = existing;
+    while let Some(parent) = mount_root.parent() {
+        if parent == mount_root
+            || std::fs::symlink_metadata(parent).is_ok_and(|m| m.file_type().is_symlink())
+            || statfs_kind(parent) != VirtualFsKind::Procfs
+        {
+            break;
+        }
+        mount_root = parent;
+    }
+    // A complete procfs root on Linux/Android always has inode `PROC_ROOT_INO == 1`.
+    // Any single-file bind-mount (`/proc/self/mem`), per-PID bind-mount
+    // (`/proc/<pid>`), or procfs subdirectory bind-mount (`map_files`, `ns`,
+    // `attr`) has a different inode (or is not a directory) -> fail closed.
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(root_meta) = std::fs::symlink_metadata(mount_root) else {
+            return true;
+        };
+        if !root_meta.is_dir() || root_meta.ino() != 1 {
+            return true;
+        }
+    }
+    let Ok(rel) = path.strip_prefix(mount_root) else {
+        return true;
+    };
+    !is_proc_relative_allowed(rel.components())
+}
+
+/// Whether [path] reaches process memory, open file descriptors, kernel memory,
+/// or kernel debug/trace filesystems through virtual paths.
+fn is_sensitive_virtual_path(path: &Path) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        is_static_sensitive_virtual_path(path) || is_mounted_virtual_fs_sensitive(path)
+    }
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+    {
+        is_static_sensitive_virtual_path(path)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// Strips the kernel's `" (deleted)"` suffix from `/proc/self/fd/<fd>` link
+/// targets so checks cannot be bypassed when a procfs entry or file is unlinked
+/// after `open`.
+#[cfg(any(target_os = "linux", target_os = "android", all(test, unix)))]
+fn strip_deleted_suffix(path: &Path) -> Option<PathBuf> {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let stripped = bytes.strip_suffix(b" (deleted)")?;
+    // SAFETY: `bytes` came from `OsStr::as_encoded_bytes` and `b" (deleted)"`
+    // is pure ASCII, so stripping it preserves the OsStr encoding invariant.
+    let os = unsafe { OsStr::from_encoded_bytes_unchecked(stripped) };
+    Some(PathBuf::from(os))
+}
+
+#[cfg(unix)]
+enum LookupComp {
+    Root,
+    Parent,
+    Normal(OsString),
+}
+
+#[cfg(unix)]
+fn push_components_front(queue: &mut std::collections::VecDeque<LookupComp>, path: &Path) {
+    let mut items = Vec::new();
+    for c in path.components() {
+        match c {
+            Component::RootDir => items.push(LookupComp::Root),
+            Component::CurDir => {}
+            Component::ParentDir => items.push(LookupComp::Parent),
+            Component::Normal(s) => items.push(LookupComp::Normal(s.to_os_string())),
+            Component::Prefix(_) => {}
+        }
+    }
+    for item in items.into_iter().rev() {
+        queue.push_front(item);
+    }
+}
+
+/// Walks [path] left-to-right following POSIX/kernel `path_lookupat` semantics
+/// (up to 40 symlink hops) *before* `canonicalize` so magic symlinks such as
+/// `/proc/self/exe`, `/proc/self/cwd`, `/proc/self/fd/N`, `/dev/fd/0`, or
+/// multi-hop symlinks (including `<symlink>/..` targets) are rejected before
+/// they resolve to an ordinary path outside procfs/devfs.
+#[cfg(unix)]
+fn reject_sensitive_hops(path: &Path, follow_final: bool) -> Result<(), FsDenied> {
+    use std::collections::VecDeque;
+    const MAX_HOPS: usize = 40;
+
+    let mut queue = VecDeque::new();
+    push_components_front(&mut queue, path);
+
+    let mut cur = PathBuf::new();
+    let mut hops = 0usize;
+    let mut missing = false;
+    while let Some(comp) = queue.pop_front() {
+        match comp {
+            LookupComp::Root => {
+                cur.clear();
+                cur.push("/");
+                missing = false;
+            }
+            LookupComp::Parent => {
+                // `cur` is always symlink-free because every preceding normal
+                // component was already expanded, matching kernel `..` semantics.
+                cur.pop();
+            }
+            LookupComp::Normal(name) => {
+                cur.push(&name);
+                if is_sensitive_virtual_path(&cur) {
+                    return Err(FsDenied::OutsideRoots);
+                }
+                if missing || (!follow_final && queue.is_empty()) {
+                    continue;
+                }
+                match std::fs::symlink_metadata(&cur) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        hops += 1;
+                        if hops > MAX_HOPS {
+                            return Err(FsDenied::OutsideRoots);
+                        }
+                        let target = std::fs::read_link(&cur).map_err(|_| FsDenied::OutsideRoots)?;
+                        if target.is_absolute() {
+                            cur.clear();
+                        } else {
+                            cur.pop();
+                        }
+                        push_components_front(&mut queue, &target);
+                    }
+                    Ok(_) => {}
+                    Err(_) => {
+                        // Target does not exist (e.g. dangling link or `/proc` on macOS):
+                        // keep scanning remaining components so dangling links into
+                        // sensitive virtual paths are still rejected.
+                        missing = true;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Why a path was refused. Kept apart from "the operation failed" so the API
 /// can answer 403 for the first and 404/500 for the second — a client that
 /// cannot tell them apart cannot tell "not allowed" from "not there".
@@ -315,20 +618,87 @@ impl FsRoots {
         self
     }
 
+    fn is_blocked(&self, path: &Path) -> bool {
+        self.protected.covers(path) || is_sensitive_virtual_path(path)
+    }
+
     /// Whether a directory listing should leave out [path] — an entry of a
     /// directory already resolved, so canonical but for its own name.
     pub fn hides(&self, path: &Path) -> bool {
-        self.protected.covers(path)
+        self.is_blocked(path)
     }
 
     /// Refuses [path] — already resolved — when renaming, removing or
     /// chmod-ing it would move or remove the agent's own state.
     pub fn check_mutable(&self, path: &Path) -> Result<(), FsDenied> {
-        if self.protected.holds(path) {
+        if self.protected.holds(path) || is_sensitive_virtual_path(path) {
             Err(FsDenied::OutsideRoots)
         } else {
             Ok(())
         }
+    }
+
+    /// Post-open verification on an already opened [`std::fs::File`] descriptor.
+    ///
+    /// Guards against TOCTOU symlink/directory swaps to protected state,
+    /// out-of-root files, `memfd`, or virtual filesystems (`procfs`, `debugfs`,
+    /// `tracefs`) by inspecting the live descriptor via `fstatfs` +
+    /// `/proc/self/fd/<fd>` on Linux/Android and `fcntl(F_GETPATH)` on macOS.
+    pub fn verify_opened_file(&self, file: &std::fs::File, resolved_path: &Path) -> Result<(), FsDenied> {
+        self.check_within(resolved_path.to_path_buf())?;
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            use std::os::unix::io::AsRawFd;
+            let fd = file.as_raw_fd();
+            let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+            let fs_kind = if unsafe { libc::fstatfs(fd, &mut stat) } == 0 {
+                Some(classify_fs_magic(stat.f_type as i64))
+            } else {
+                None
+            };
+            if fs_kind == Some(VirtualFsKind::DebugOrTracefs) {
+                return Err(FsDenied::OutsideRoots);
+            }
+            match std::fs::read_link(format!("/proc/self/fd/{fd}")) {
+                Ok(real_path) => {
+                    if !real_path.is_absolute()
+                        || real_path.as_os_str().as_encoded_bytes().starts_with(b"/memfd:")
+                    {
+                        return Err(FsDenied::OutsideRoots);
+                    }
+                    let deleted = strip_deleted_suffix(&real_path);
+                    if fs_kind == Some(VirtualFsKind::Procfs) {
+                        // Reject deleted or unmounted procfs fds where a path-based
+                        // `statfs` check would no longer see `PROC_SUPER_MAGIC`.
+                        if deleted.is_some() || statfs_kind(&real_path) != VirtualFsKind::Procfs {
+                            return Err(FsDenied::OutsideRoots);
+                        }
+                    }
+                    self.check_within(real_path)?;
+                    if let Some(base) = deleted {
+                        self.check_within(base)?;
+                    }
+                }
+                // Fail closed when the fd is on procfs or its filesystem type
+                // could not be determined.
+                Err(_) if fs_kind != Some(VirtualFsKind::Other) => return Err(FsDenied::OutsideRoots),
+                Err(_) => {}
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            use std::os::unix::io::AsRawFd;
+            let mut buf = vec![0u8; libc::PATH_MAX as usize];
+            if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } == 0 {
+                let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+                let real_path = PathBuf::from(OsStr::from_bytes(&buf[..len]));
+                self.check_within(real_path)?;
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+        let _ = file;
+        Ok(())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -341,10 +711,14 @@ impl FsRoots {
 
     /// Resolves a path that must already exist.
     ///
-    /// Every symlink is followed first, so what is checked is where the path
-    /// really lands rather than what it was spelled as.
+    /// Sensitive virtual paths (and symlinks hopping through them, such as
+    /// `/proc/self/exe`, `/proc/self/cwd`, `/dev/fd/0`) are refused *before*
+    /// canonicalisation, and every symlink is then followed so what is checked
+    /// is where the path really lands.
     pub fn resolve_existing(&self, requested: &str) -> Result<PathBuf, FsDenied> {
         let path = Self::check_absolute(requested)?;
+        #[cfg(unix)]
+        reject_sensitive_hops(&path, true)?;
         let canonical = std::fs::canonicalize(&path).map_err(|_| {
             // Deliberately not distinguishing "not there" from "cannot be
             // reached": saying which would let a caller outside the roots map
@@ -359,6 +733,8 @@ impl FsRoots {
     /// mutate the link itself while still resolving and confining its parent.
     pub fn resolve_entry(&self, requested: &str) -> Result<PathBuf, FsDenied> {
         let path = Self::check_absolute(requested)?;
+        #[cfg(unix)]
+        reject_sensitive_hops(&path, false)?;
         let Some(parent) = path.parent() else {
             return self.resolve_existing(requested);
         };
@@ -369,7 +745,7 @@ impl FsRoots {
         let parent = std::fs::canonicalize(parent).map_err(|_| FsDenied::OutsideRoots)?;
         let mut resolved = self.check_within(parent)?;
         resolved.push(name);
-        if self.protected.covers(&resolved) {
+        if self.is_blocked(&resolved) {
             return Err(FsDenied::OutsideRoots);
         }
         let meta = std::fs::symlink_metadata(&resolved).map_err(|_| FsDenied::OutsideRoots)?;
@@ -392,6 +768,8 @@ impl FsRoots {
     /// resolution that was just done.
     pub fn resolve_new(&self, requested: &str) -> Result<PathBuf, FsDenied> {
         let path = Self::check_absolute(requested)?;
+        #[cfg(unix)]
+        reject_sensitive_hops(&path, true)?;
 
         let mut tail = Vec::new();
         let mut cursor = path.as_path();
@@ -421,7 +799,7 @@ impl FsRoots {
             }
             Self::check_component_name(&name)?;
             resolved.push(name);
-            if self.protected.covers(&resolved) {
+            if self.is_blocked(&resolved) {
                 return Err(FsDenied::OutsideRoots);
             }
         }
@@ -469,11 +847,12 @@ impl FsRoots {
     /// Component-wise, not by string prefix: `/var/logs` is not inside
     /// `/var/log`, and a prefix comparison would say it is.
     ///
-    /// The agent's own state is refused here too, with the same answer as
-    /// anything outside the roots: which of the two it was is nothing a
-    /// caller needs to learn.
+    /// The agent's own state — and process/kernel virtual memory paths such as
+    /// `/proc/<pid>/mem` or `/dev/fd` — are refused here too, with the same
+    /// answer as anything outside the roots: which of the two it was is nothing
+    /// a caller needs to learn.
     fn check_within(&self, path: PathBuf) -> Result<PathBuf, FsDenied> {
-        if self.protected.covers(&path) {
+        if self.is_blocked(&path) {
             return Err(FsDenied::OutsideRoots);
         }
         // Allow-list root matching stays exact on Unix so case-sensitive
@@ -564,5 +943,228 @@ mod tests {
         // Existing secret cannot be resolved via case variants through resolve_entry.
         assert!(roots.resolve_entry(base.join("JWT.SECRET").to_str().unwrap()).is_err());
         assert!(roots.resolve_entry(secret.to_str().unwrap()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sensitive_virtual_paths_are_blocked_and_hidden() {
+        let roots = FsRoots::whole_filesystem();
+        for blocked in [
+            "/proc/self",
+            "/proc/self/mem",
+            "/proc/self/maps",
+            "/proc/self/environ",
+            "/proc/self/exe",
+            "/proc/self/cwd",
+            "/proc/self/fd/3",
+            "/proc/thread-self/mem",
+            "/proc/curproc/mem",
+            "/proc/1/mem",
+            "/proc/12345/environ",
+            "/proc/kcore",
+            "/proc/vmcore",
+            "/proc/kallsyms",
+            "/proc/keys",
+            "/proc/kmsg",
+            "/proc/iomem",
+            "/proc/cpuinfo/sub",
+            "/proc/sys/kernel/core_pattern",
+            "/proc/sysrq-trigger",
+            "/sys/kernel/debug",
+            "/sys/kernel/debug/sched",
+            "/sys/kernel/tracing",
+            "/sys/kernel/tracing/trace",
+            "/compat/linux/proc/self/mem",
+            "/compat/linux/proc/1/maps",
+            "/dev/fd",
+            "/dev/fd/0",
+            "/dev/fd/3",
+            "/dev/stdin",
+            "/dev/stdout",
+            "/dev/stderr",
+            "/dev/mem",
+            "/dev/kmem",
+            "/dev/port",
+        ] {
+            let p = Path::new(blocked);
+            assert!(is_sensitive_virtual_path(p), "must block {blocked}");
+            assert!(roots.hides(p), "must hide {blocked}");
+            assert!(roots.check_mutable(p).is_err(), "must refuse mutation of {blocked}");
+            assert_eq!(
+                roots.resolve_existing(blocked),
+                Err(FsDenied::OutsideRoots),
+                "resolve_existing must block {blocked}"
+            );
+            assert_eq!(
+                roots.resolve_new(blocked),
+                Err(FsDenied::OutsideRoots),
+                "resolve_new must block {blocked}"
+            );
+        }
+
+        // Symlinks hopping through sensitive virtual paths must be refused
+        // before canonicalisation, even when their final target is ordinary or
+        // obscured behind `<symlink>/..` traversal.
+        let tmp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        for (name, target) in [
+            ("to_proc_mem", "/proc/self/mem"),
+            ("to_proc_cwd", "/proc/self/cwd"),
+            ("to_proc_exe", "/proc/self/exe"),
+            ("to_dev_fd", "/dev/fd/0"),
+            ("to_dev_stdin", "/dev/stdin"),
+        ] {
+            let link = base.join(name);
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            assert_eq!(
+                roots.resolve_existing(link.to_str().unwrap()),
+                Err(FsDenied::OutsideRoots),
+                "symlink {name} -> {target} must be blocked"
+            );
+            // `resolve_entry` allows operating on the link itself (e.g. deleting it).
+            assert!(
+                roots.resolve_entry(link.to_str().unwrap()).is_ok(),
+                "resolve_entry must allow deleting link {name} itself"
+            );
+        }
+
+        // Two-hop `<symlink>/..` bypass: `a -> /proc/self/ns`, `b -> a/../exe`
+        // must expand `a` before applying `..` and catch `/proc/self`.
+        let hop_a = base.join("hop_a");
+        let hop_b = base.join("hop_b");
+        std::os::unix::fs::symlink("/proc/self/ns", &hop_a).unwrap();
+        std::os::unix::fs::symlink("hop_a/../exe", &hop_b).unwrap();
+        assert_eq!(roots.resolve_existing(hop_b.to_str().unwrap()), Err(FsDenied::OutsideRoots));
+        // Parent symlink into a sensitive virtual path is rejected even by `resolve_entry`.
+        assert_eq!(
+            roots.resolve_entry(hop_a.join("mnt").to_str().unwrap()),
+            Err(FsDenied::OutsideRoots)
+        );
+
+        // Legitimate symlink target using `<symlink>/..` inside the root must
+        // resolve `alias` before applying `..` (matching kernel `path_resolution`).
+        let real_sub = base.join("real").join("sub");
+        std::fs::create_dir_all(&real_sub).unwrap();
+        let real_item = base.join("real").join("item");
+        std::fs::write(&real_item, b"ok").unwrap();
+        let alias = base.join("alias");
+        let item_link = base.join("item");
+        std::os::unix::fs::symlink("real/sub", &alias).unwrap();
+        std::os::unix::fs::symlink("alias/../item", &item_link).unwrap();
+        let confined = FsRoots::from_canonical(vec![base.clone()]);
+        assert_eq!(confined.resolve_existing(item_link.to_str().unwrap()), Ok(real_item.clone()));
+        assert_eq!(confined.resolve_new(item_link.to_str().unwrap()), Ok(real_item));
+
+        // Relative symlink reaching `/proc/self/mem` via `..` hops is rejected.
+        let nested = base.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let depth = nested.components().count();
+        let rel_target = format!("{}proc/self/mem", "../".repeat(depth));
+        let rel_link = nested.join("rel_proc");
+        std::os::unix::fs::symlink(&rel_target, &rel_link).unwrap();
+        assert_eq!(roots.resolve_existing(rel_link.to_str().unwrap()), Err(FsDenied::OutsideRoots));
+
+        // Symlink loop (> 40 hops) fails closed with `OutsideRoots`.
+        let loop_a = base.join("loop_a");
+        let loop_b = base.join("loop_b");
+        std::os::unix::fs::symlink(&loop_b, &loop_a).unwrap();
+        std::os::unix::fs::symlink(&loop_a, &loop_b).unwrap();
+        assert_eq!(roots.resolve_existing(loop_a.to_str().unwrap()), Err(FsDenied::OutsideRoots));
+
+        // System-wide read-only procfs info and regular paths stay allowed.
+        for allowed in [
+            "/proc/cpuinfo",
+            "/proc/meminfo",
+            "/proc/uptime",
+            "/proc/loadavg",
+            "/proc/version",
+            "/proc/stat",
+            "/dev/null",
+            "/tmp/1234/mem",
+            "/var/log/syslog",
+        ] {
+            let p = Path::new(allowed);
+            assert!(!is_static_sensitive_virtual_path(p), "must allow {allowed}");
+        }
+
+        assert_eq!(
+            strip_deleted_suffix(Path::new("/proc/1/environ (deleted)")),
+            Some(PathBuf::from("/proc/1/environ"))
+        );
+        assert_eq!(strip_deleted_suffix(Path::new("/tmp/normal")), None);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+    #[test]
+    fn verify_opened_file_enforces_protected_and_roots_on_live_fd() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let allowed_dir = base.join("allowed");
+        let outside_dir = base.join("outside");
+        std::fs::create_dir_all(&allowed_dir).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+
+        let ok_file = allowed_dir.join("ok.txt");
+        let secret_file = allowed_dir.join("jwt.secret");
+        let outside_file = outside_dir.join("other.txt");
+        std::fs::write(&ok_file, b"hello").unwrap();
+        std::fs::write(&secret_file, b"secret").unwrap();
+        std::fs::write(&outside_file, b"outside").unwrap();
+
+        let mut protected = Protected::default();
+        protected.file(&secret_file);
+        let roots = FsRoots::from_canonical(vec![allowed_dir.clone()]).protecting(protected);
+
+        let f_ok = std::fs::File::open(&ok_file).unwrap();
+        assert!(roots.verify_opened_file(&f_ok, &ok_file).is_ok());
+
+        // Disguised path claiming to be `ok_file` but backed by `jwt.secret` or out-of-root fd.
+        let f_secret = std::fs::File::open(&secret_file).unwrap();
+        assert_eq!(roots.verify_opened_file(&f_secret, &ok_file), Err(FsDenied::OutsideRoots));
+        let f_outside = std::fs::File::open(&outside_file).unwrap();
+        assert_eq!(roots.verify_opened_file(&f_outside, &ok_file), Err(FsDenied::OutsideRoots));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn linux_proc_self_is_refused_while_cpuinfo_remains_readable() {
+        let roots = FsRoots::whole_filesystem();
+        for blocked in [
+            "/proc/self/mem",
+            "/proc/self/maps",
+            "/proc/self/environ",
+            "/proc/self/exe",
+            "/proc/self/cwd",
+            "/dev/fd/0",
+            "/dev/stdin",
+        ] {
+            assert_eq!(roots.resolve_existing(blocked), Err(FsDenied::OutsideRoots), "{blocked}");
+        }
+        assert_eq!(
+            roots.resolve_existing(&format!("/proc/{}/mem", std::process::id())),
+            Err(FsDenied::OutsideRoots)
+        );
+        assert!(roots.resolve_existing("/proc/cpuinfo").is_ok());
+        // Symlink alias to `/proc` must allow permitted files after expansion
+        // while still blocking sensitive entries.
+        let tmp = tempfile::tempdir().unwrap();
+        let proc_alias = std::fs::canonicalize(tmp.path()).unwrap().join("proc_alias");
+        std::os::unix::fs::symlink("/proc", &proc_alias).unwrap();
+        assert_eq!(
+            roots.resolve_existing(proc_alias.join("cpuinfo").to_str().unwrap()),
+            Ok(PathBuf::from("/proc/cpuinfo"))
+        );
+        assert_eq!(
+            roots.resolve_existing(proc_alias.join("self/mem").to_str().unwrap()),
+            Err(FsDenied::OutsideRoots)
+        );
+        let cpuinfo = std::fs::File::open("/proc/cpuinfo").unwrap();
+        assert!(roots.verify_opened_file(&cpuinfo, Path::new("/proc/cpuinfo")).is_ok());
+        if let Ok(maps) = std::fs::File::open("/proc/self/maps") {
+            assert_eq!(
+                roots.verify_opened_file(&maps, Path::new("/tmp/disguised")),
+                Err(FsDenied::OutsideRoots)
+            );
+        }
     }
 }
