@@ -52,10 +52,6 @@ MAX_STORE_PACKAGE_BYTES = 8 * 1024 * 1024
 DEFAULT_SIGNING_KEY_ID = "serverbox-plugin-mldsa87-2026"
 DEFAULT_PREBUILT_BASE_URL = "https://serverbox.lollipopkit.com/plugins/"
 PREBUILT_USER_AGENT = "ServerBox-PluginDev/1.0"
-# Pinned multi-arch index digest of `alpine:3.24` (OpenSSL 3.5.x with ML-DSA-87).
-DEFAULT_OPENSSL_VERIFY_IMAGE = (
-    "alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
-)
 MAX_TAR_MEMBERS = 512
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 # Pinned to the linux/amd64 manifest of Debian glibc `rust:1-slim` (rustc 1.100.1;
@@ -668,8 +664,8 @@ def _openssl_supports_mldsa87() -> bool:
     return _OPENSSL_MLDSA87_CACHE
 
 
-def _load_signing_key_der() -> bytes:
-    raw = os.environ.get("SBM_APP_SIGNING_KEY", "").strip()
+def _load_signing_key_der(raw_env: str | None = None) -> bytes:
+    raw = (raw_env if raw_env is not None else os.environ.get("SBM_APP_SIGNING_KEY", "")).strip()
     if not raw:
         vault = os.environ.get("OP_VAULT", "Dev")
         item = os.environ.get("OP_SIGNING_ITEM", "serverbox-plugin-signing")
@@ -1064,91 +1060,6 @@ def _sign_package_files(
     )
 
 
-def _verify_signatures_batch_docker(
-    checks: list[tuple[str, bytes, bytes, bytes]],
-) -> dict[str, str | None]:
-    """Verifies one or more `(label, digest, sig, pub_spki_der)` tuples using
-    OpenSSL >= 3.5 inside a minimal Alpine container.
-
-    Inputs are streamed over stdin as an in-memory tar archive (no host bind
-    mounts), avoiding Linux uid/permission mismatches. Returns `{label: None}`
-    for verified items and `{label: error_message}` for failures. Raises
-    `RuntimeError` if Docker is unavailable or the verifier container fails.
-    """
-    if not checks:
-        return {}
-    results: dict[str, str | None] = {}
-    valid_checks: list[tuple[str, bytes, bytes, bytes]] = []
-    for item in checks:
-        label, _digest, sig, _pub_spki = item
-        if len(sig) != MLDSA87_SIG_LEN:
-            results[label] = (
-                f"expected {MLDSA87_SIG_LEN}-byte ML-DSA-87 signature, got {len(sig)} bytes"
-            )
-        else:
-            valid_checks.append(item)
-    if not valid_checks:
-        return results
-    if not shutil.which("docker"):
-        raise RuntimeError("docker not found for ML-DSA-87 verification fallback")
-    tar_buf = io.BytesIO()
-    with tarfile.open(fileobj=tar_buf, mode="w") as tf:
-        for idx, (_label, digest, sig, pub_spki) in enumerate(valid_checks):
-            for suffix, payload in (("pub", pub_spki), ("sig", sig), ("dig", digest)):
-                ti = tarfile.TarInfo(name=f"{idx}.{suffix}")
-                ti.size = len(payload)
-                ti.mode = 0o644
-                tf.addfile(ti, io.BytesIO(payload))
-    verify_script = (
-        "mkdir -p /tmp/verify && tar -C /tmp/verify -xf - && "
-        "apk add --no-cache -q openssl && "
-        "openssl list -signature-algorithms | grep -Eq 'ML-DSA-87|MLDSA87|2\\.16\\.840\\.1\\.101\\.3\\.4\\.3\\.19' && "
-        f"for i in $(seq 0 {len(valid_checks) - 1}); do "
-        "test -r \"/tmp/verify/$i.pub\" && test -r \"/tmp/verify/$i.sig\" && test -r \"/tmp/verify/$i.dig\" && "
-        "if openssl pkeyutl -verify -rawin -pubin -keyform DER "
-        "-inkey \"/tmp/verify/$i.pub\" -sigfile \"/tmp/verify/$i.sig\" -in \"/tmp/verify/$i.dig\" >/dev/null 2>&1; "
-        "then echo \"OK $i\"; else echo \"FAIL $i\"; fi; done"
-    )
-    docker_cmd = [
-        "docker",
-        "run",
-        "--rm",
-        "-i",
-        *_proxy_docker_args(False),
-        DEFAULT_OPENSSL_VERIFY_IMAGE,
-        "sh",
-        "-ceu",
-        verify_script,
-    ]
-    res = subprocess.run(
-        docker_cmd,
-        input=tar_buf.getvalue(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    if res.returncode != 0:
-        detail = (
-            res.stderr.decode("utf-8", errors="replace").strip()
-            or res.stdout.decode("utf-8", errors="replace").strip()
-            or f"exit {res.returncode}"
-        )
-        raise RuntimeError(f"Docker ML-DSA-87 verification container failed: {detail}")
-    statuses: dict[int, bool] = {}
-    for line in res.stdout.decode("utf-8", errors="replace").splitlines():
-        parts = line.strip().split()
-        if len(parts) == 2 and parts[0] in ("OK", "FAIL") and parts[1].isdigit():
-            statuses[int(parts[1])] = parts[0] == "OK"
-    for idx, (label, _digest, _sig, _pub) in enumerate(valid_checks):
-        if statuses.get(idx) is True:
-            results[label] = None
-        else:
-            results[label] = (
-                "ML-DSA-87 signature verification against crates/sbm_app_runtime/src/sign.rs "
-                "public key failed"
-            )
-    return results
-
-
 def _parse_signature_envelope(
     raw_sig: bytes | None,
     plugin_id: str,
@@ -1183,16 +1094,6 @@ def _verify_fsba_bytes_signature(
     try:
         if _openssl_supports_mldsa87():
             _verify_signature_with_pubkey(digest, sig, pub_spki)
-        elif not offline and shutil.which("docker"):
-            try:
-                batch = _verify_signatures_batch_docker([(plugin_id, digest, sig, pub_spki)])
-            except RuntimeError:
-                _verify_fsba_with_rust_verifier(
-                    data, plugin_id, toolchain=toolchain, offline=offline
-                )
-            else:
-                if batch.get(plugin_id) is not None:
-                    raise RuntimeError(batch[plugin_id])
         else:
             _verify_fsba_with_rust_verifier(
                 data, plugin_id, toolchain=toolchain, offline=offline
@@ -1421,12 +1322,15 @@ def _compute_package_inputs_blake3(
     pkg_dir: Path,
     *,
     is_desk: bool,
+    toolchain: str | None = None,
     builder_image: str = DEFAULT_BUILDER_IMAGE,
     ui_builder_image: str = DEFAULT_UI_BUILDER_IMAGE,
 ) -> str:
     """Computes a deterministic BLAKE3 digest over every input affecting a package build."""
     repo_resolved = repo_root.resolve()
     pkg_resolved = pkg_dir.resolve()
+    workspace_dir = pkg_resolved.parent
+    resolved_toolchain = _read_pinned_toolchain(repo_resolved, toolchain)
     file_hashes: dict[str, str] = {}
     _hash_input_tree(
         repo_resolved,
@@ -1436,17 +1340,17 @@ def _compute_package_inputs_blake3(
         skip_names=frozenset({"backend.wasm"}),
         skip_suffixes=(".fsba",),
     )
-    common_paths: list[Path] = [
+    required_paths: list[Path] = [
         repo_resolved / "LICENSE",
         repo_resolved / "crates" / "sbm_ffi" / "rust-toolchain.toml",
         repo_resolved / "crates" / "sbm_plugin_sdk",
+        repo_resolved / "scripts" / "plugin-dev.py",
+        workspace_dir / "Cargo.toml",
+        workspace_dir / "Cargo.lock",
     ]
+    optional_paths: list[Path] = []
     if is_desk:
-        common_paths.extend([
-            repo_resolved / "monitor" / "apps" / "Cargo.toml",
-            repo_resolved / "monitor" / "apps" / "Cargo.lock",
-            repo_resolved / "monitor" / "apps" / "tsconfig.json",
-            repo_resolved / "monitor" / "apps" / "common",
+        required_paths.extend([
             repo_resolved / "crates" / "sbm_parser",
             repo_resolved / "monitor" / "wit",
             repo_resolved / "monitor" / "wit-monitor",
@@ -1454,25 +1358,27 @@ def _compute_package_inputs_blake3(
             repo_resolved / "monitor" / "frontend" / "package.json",
             repo_resolved / "monitor" / "frontend" / "package-lock.json",
             repo_resolved / "monitor" / "frontend" / "vite.app.config.ts",
-            repo_resolved / "monitor" / "frontend" / "tsconfig.json",
-            repo_resolved / "monitor" / "frontend" / "svelte.config.js",
             repo_resolved / "monitor" / "frontend" / "src" / "desk" / "lk",
         ])
+        optional_paths.extend([
+            workspace_dir / "tsconfig.json",
+            workspace_dir / "common",
+            repo_resolved / "monitor" / "frontend" / "tsconfig.json",
+            repo_resolved / "monitor" / "frontend" / "svelte.config.js",
+        ])
     else:
-        common_paths.extend([
-            repo_resolved / "plugins" / "Cargo.toml",
-            repo_resolved / "plugins" / "Cargo.lock",
+        required_paths.extend([
             repo_resolved / "crates" / "sbm_app_runtime" / "wit",
             repo_resolved / "crates" / "sbm_app_runtime" / "wit-monitor",
         ])
-    for p in common_paths:
+    skip_shared = frozenset({"target", "node_modules", "dist", "__pycache__"})
+    for p in required_paths:
+        if not (p.exists() or p.is_symlink()):
+            raise RuntimeError(f"missing required prebuilt input: {p}")
+        _hash_input_tree(repo_resolved, p, file_hashes, skip_dirs=skip_shared)
+    for p in optional_paths:
         if p.exists() or p.is_symlink():
-            _hash_input_tree(
-                repo_resolved,
-                p,
-                file_hashes,
-                skip_dirs=frozenset({"target", "node_modules", "dist", "__pycache__"}),
-            )
+            _hash_input_tree(repo_resolved, p, file_hashes, skip_dirs=skip_shared)
     builder_tag = (
         DEFAULT_BUILDER_DIGEST
         if builder_image == DEFAULT_BUILDER_IMAGE
@@ -1485,6 +1391,7 @@ def _compute_package_inputs_blake3(
     )
     h = _Blake3Hasher()
     h.update(f"kind={'desk' if is_desk else 'bundled'}\0".encode("utf-8"))
+    h.update(f"toolchain={resolved_toolchain}\0".encode("utf-8"))
     h.update(f"builder={builder_tag}\0".encode("utf-8"))
     if is_desk:
         h.update(f"ui_builder={ui_builder_tag}\0".encode("utf-8"))
@@ -1495,6 +1402,22 @@ def _compute_package_inputs_blake3(
 
 class _PrebuiltUrlError(RuntimeError):
     """Non-retryable prebuilt URL / redirect safety violation."""
+
+
+def _validate_prebuilt_rel_url(rel_url: str) -> str:
+    parsed = urllib.parse.urlparse(rel_url)
+    if (
+        not rel_url
+        or parsed.scheme
+        or parsed.netloc
+        or parsed.query
+        or parsed.fragment
+        or rel_url.startswith("/")
+        or "\\" in rel_url
+        or any(seg in ("", ".", "..") for seg in rel_url.split("/"))
+    ):
+        raise _PrebuiltUrlError(f"prebuilt entry url must be a safe relative path: {rel_url!r}")
+    return rel_url
 
 
 class _NoHttpsDowngradeRedirect(urllib.request.HTTPRedirectHandler):
@@ -1559,7 +1482,7 @@ def _extract_verified_tar_files(data: bytes, plugin_id: str) -> dict[str, bytes]
     member_count = 0
     max_unpacked = 2 * MAX_STORE_PACKAGE_BYTES
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
-        for member in tf.getmembers():
+        while (member := tf.next()) is not None:
             member_count += 1
             if member_count > MAX_TAR_MEMBERS:
                 raise RuntimeError(f"{plugin_id}: archive exceeds {MAX_TAR_MEMBERS} tar members")
@@ -1625,7 +1548,7 @@ def _load_and_validate_manifest(
     return manifest, publisher, plugin_id, version
 
 
-def _prepare_prebuilt_fsba(
+def _verify_prebuilt_fsba(
     data: bytes,
     *,
     pkg_dir: Path,
@@ -1634,9 +1557,12 @@ def _prepare_prebuilt_fsba(
     expected_blake3: str,
     expected_output_blake3: str | None,
     is_desk: bool,
-) -> tuple[bytes, list[tuple[str, bytes, bytes, bytes]]]:
-    """Validates archive digest, tar safety, manifest bytes, and builds ML-DSA-87
-    verification tasks `(label, digest, sig, pub_spki)` plus normalized output bytes.
+) -> bytes:
+    """Validates a prebuilt archive against git-pinned BLAKE3 digests, tar
+    safety, repo `manifest.json` bytes, required files, and committed `SIGNATURE`.
+
+    When host OpenSSL >= 3.5 is available, also verifies ML-DSA-87 in-process as
+    defense-in-depth without spawning Docker or Cargo.
     """
     actual_b3 = _blake3_hex(data)
     if actual_b3 != expected_blake3:
@@ -1669,18 +1595,20 @@ def _prepare_prebuilt_fsba(
         raise RuntimeError(f"{plugin_id}: prebuilt archive missing SIGNATURE")
     listing_digest = _canonical_listing_digest(files)
     _, embedded_sig_bytes, embedded_pub = _parse_signature_envelope(embedded_sig, plugin_id)
+    checks: list[tuple[bytes, bytes, bytes]] = [(listing_digest, embedded_sig_bytes, embedded_pub)]
     if embedded_sig == committed_sig:
-        checks = [(f"{plugin_id}:embedded", listing_digest, embedded_sig_bytes, embedded_pub)]
         final_bytes = data
     else:
+        if expected_output_blake3 is None:
+            raise RuntimeError(
+                f"{plugin_id}: embedded SIGNATURE differs from committed SIGNATURE "
+                "without a pinned outputBlake3 in prebuilt.json"
+            )
         _, committed_sig_bytes, committed_pub = _parse_signature_envelope(committed_sig, plugin_id)
+        checks.append((listing_digest, committed_sig_bytes, committed_pub))
         repacked_files = dict(files)
         repacked_files["SIGNATURE"] = committed_sig
         final_bytes = pack_fsba(pkg_dir, files=repacked_files)
-        checks = [
-            (f"{plugin_id}:embedded", listing_digest, embedded_sig_bytes, embedded_pub),
-            (f"{plugin_id}:committed", listing_digest, committed_sig_bytes, committed_pub),
-        ]
     if expected_output_blake3 is not None:
         final_b3 = _blake3_hex(final_bytes)
         if final_b3 != expected_output_blake3:
@@ -1688,41 +1616,9 @@ def _prepare_prebuilt_fsba(
                 f"{plugin_id}: normalized output BLAKE3 mismatch "
                 f"(expected {expected_output_blake3}, got {final_b3})"
             )
-    return final_bytes, checks
-
-
-def _validate_and_normalize_prebuilt_fsba(
-    data: bytes,
-    *,
-    pkg_dir: Path,
-    plugin_id: str,
-    version: str,
-    expected_blake3: str,
-    is_desk: bool,
-    expected_output_blake3: str | None = None,
-    toolchain: str | None = None,
-) -> bytes:
-    final_bytes, checks = _prepare_prebuilt_fsba(
-        data,
-        pkg_dir=pkg_dir,
-        plugin_id=plugin_id,
-        version=version,
-        expected_blake3=expected_blake3,
-        expected_output_blake3=expected_output_blake3,
-        is_desk=is_desk,
-    )
     if _openssl_supports_mldsa87():
-        for _lbl, digest, sig, pub in checks:
-            _verify_signature_with_pubkey(digest, sig, pub)
-    elif shutil.which("docker"):
-        results = _verify_signatures_batch_docker(checks)
-        for lbl, err in results.items():
-            if err is not None:
-                raise RuntimeError(f"{lbl}: {err}")
-    else:
-        _verify_fsba_bytes_signature(data, plugin_id, is_desk=is_desk, toolchain=toolchain)
-        if final_bytes != data:
-            _verify_fsba_bytes_signature(final_bytes, plugin_id, is_desk=is_desk, toolchain=toolchain)
+        for digest, sig_bytes, pub in checks:
+            _verify_signature_with_pubkey(digest, sig_bytes, pub)
     return final_bytes
 
 
@@ -1740,6 +1636,23 @@ def _load_prebuilt_manifest(plugins_dir: Path) -> tuple[str, dict[str, dict]]:
     if not isinstance(pkgs, dict):
         raise RuntimeError(f"{path}: packages must be a JSON object")
     return base_url.strip(), pkgs
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            fd = -1
+            f.write(data)
+            f.flush()
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, path)
+    except BaseException:
+        if fd != -1:
+            os.close(fd)
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
 
 
 def _write_prebuilt_manifest(
@@ -1768,36 +1681,9 @@ def _write_prebuilt_manifest(
         "packages": {k: merged[k] for k in sorted(merged)},
     }
     raw = (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    fd, tmp_name = tempfile.mkstemp(prefix=".prebuilt.", dir=plugins_dir)
-    try:
-        os.write(fd, raw)
-        os.close(fd)
-        fd = -1
-        os.chmod(tmp_name, 0o644)
-        os.replace(tmp_name, path)
-    except BaseException:
-        if fd != -1:
-            os.close(fd)
-        Path(tmp_name).unlink(missing_ok=True)
-        raise
+    _atomic_write_bytes(path, raw)
     print(f"[prebuilt] wrote {path} ({len(merged)} packages)")
     return path
-
-
-def _atomic_write_bytes(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    try:
-        os.write(fd, data)
-        os.close(fd)
-        fd = -1
-        os.chmod(tmp_name, 0o644)
-        os.replace(tmp_name, path)
-    except BaseException:
-        if fd != -1:
-            os.close(fd)
-        Path(tmp_name).unlink(missing_ok=True)
-        raise
 
 
 def _check_registration(
@@ -1854,23 +1740,22 @@ def _try_fetch_prebuilt_packages(
     builder_image: str = DEFAULT_BUILDER_IMAGE,
     ui_builder_image: str = DEFAULT_UI_BUILDER_IMAGE,
 ) -> tuple[list[str], set[Path]]:
-    """Attempts to satisfy selected packages from `prebuilt.json` + remote URL.
+    """Attempts to satisfy selected packages from git-pinned `prebuilt.json` + remote URL.
 
-    Every candidate archive undergoes full ML-DSA-87 signature verification
-    (via host OpenSSL >= 3.5, batched Alpine OpenSSL Docker fallback, or Rust
-    `verify_fsba`) before being written or accepted.
+    Trust is anchored in git-committed `prebuilt.json` (`blake3`, optional
+    `outputBlake3`, and `inputsBlake3`) plus tar safety and repo `manifest.json`
+    / `SIGNATURE` matching (with in-process ML-DSA-87 verification when host
+    OpenSSL >= 3.5 is present).
 
     Returns `(missing_dir_names, expected_output_paths)`.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     default_base, entries = _load_prebuilt_manifest(plugins_dir)
     base_url = (base_url_override or default_base).rstrip("/") + "/"
+    _validate_prebuilt_url(base_url)
     missing: list[str] = []
     expected_outputs: set[Path] = set()
     seen_ids: set[str] = set()
-    # Pending items awaiting signature verification:
-    # (dir_name, plugin_id, version, out_path, raw_bytes, final_bytes, needs_write, from_cache, display_b3, checks)
-    pending: list[tuple[str, str, str, Path, bytes, bytes, bool, bool, str, list[tuple[str, bytes, bytes, bytes]]]] = []
 
     for name in selected_names:
         child = plugins_dir / name
@@ -1898,11 +1783,16 @@ def _try_fetch_prebuilt_packages(
             pinned_out_b3 = cand_out_b3
         pinned_inputs = str(entry.get("inputsBlake3", "")).strip().lower()
         rel_url = str(entry.get("url", f"{plugin_id}-{version}.fsba")).strip()
+        try:
+            _validate_prebuilt_rel_url(rel_url)
+        except _PrebuiltUrlError as exc:
+            print(f"[prebuilt] miss {plugin_id}: {exc}", flush=True)
+            missing.append(name)
+            continue
         if (
             pinned_ver != version
             or not HEX64_RE.fullmatch(pinned_b3)
             or not HEX64_RE.fullmatch(pinned_inputs)
-            or not rel_url
         ):
             print(f"[prebuilt] miss {plugin_id}: version or entry metadata mismatch", flush=True)
             missing.append(name)
@@ -1912,6 +1802,7 @@ def _try_fetch_prebuilt_packages(
                 repo_root,
                 child,
                 is_desk=is_desk,
+                toolchain=toolchain,
                 builder_image=builder_image,
                 ui_builder_image=ui_builder_image,
             )
@@ -1925,14 +1816,13 @@ def _try_fetch_prebuilt_packages(
             continue
 
         # Fast-path: reuse already-present local output without hitting the network.
-        local_candidate: tuple[bytes, bytes, bool, list[tuple[str, bytes, bytes, bytes]]] | None = None
         if out_path.is_file() and not out_path.is_symlink():
             try:
                 existing = out_path.read_bytes()
                 existing_b3 = _blake3_hex(existing)
                 expected_local_b3 = pinned_out_b3 or pinned_b3
                 if existing_b3 == expected_local_b3:
-                    final_bytes, checks = _prepare_prebuilt_fsba(
+                    final_bytes = _verify_prebuilt_fsba(
                         existing,
                         pkg_dir=child,
                         plugin_id=plugin_id,
@@ -1941,9 +1831,12 @@ def _try_fetch_prebuilt_packages(
                         expected_output_blake3=pinned_out_b3,
                         is_desk=is_desk,
                     )
-                    local_candidate = (existing, final_bytes, final_bytes != existing, checks)
-                elif pinned_out_b3 is not None and existing_b3 == pinned_b3:
-                    final_bytes, checks = _prepare_prebuilt_fsba(
+                    if final_bytes != existing:
+                        _atomic_write_bytes(out_path, final_bytes)
+                    print(f"[prebuilt] hit {plugin_id} v{version} (local cache, blake3={expected_local_b3[:12]})", flush=True)
+                    continue
+                if pinned_out_b3 is not None and existing_b3 == pinned_b3:
+                    final_bytes = _verify_prebuilt_fsba(
                         existing,
                         pkg_dir=child,
                         plugin_id=plugin_id,
@@ -1952,19 +1845,17 @@ def _try_fetch_prebuilt_packages(
                         expected_output_blake3=pinned_out_b3,
                         is_desk=is_desk,
                     )
-                    local_candidate = (existing, final_bytes, final_bytes != existing, checks)
+                    if final_bytes != existing:
+                        _atomic_write_bytes(out_path, final_bytes)
+                    print(f"[prebuilt] hit {plugin_id} v{version} (local cache, blake3={pinned_out_b3[:12]})", flush=True)
+                    continue
             except Exception:
-                local_candidate = None
-
-        if local_candidate is not None:
-            raw_b, final_b, needs_write, checks = local_candidate
-            pending.append((name, plugin_id, version, out_path, raw_b, final_b, needs_write, True, pinned_out_b3 or pinned_b3, checks))
-            continue
+                pass
 
         fetch_url = urllib.parse.urljoin(base_url, rel_url)
         try:
             raw = _download_prebuilt_bytes(fetch_url)
-            final_bytes, checks = _prepare_prebuilt_fsba(
+            final_bytes = _verify_prebuilt_fsba(
                 raw,
                 pkg_dir=child,
                 plugin_id=plugin_id,
@@ -1973,47 +1864,10 @@ def _try_fetch_prebuilt_packages(
                 expected_output_blake3=pinned_out_b3,
                 is_desk=is_desk,
             )
-            pending.append((name, plugin_id, version, out_path, raw, final_bytes, True, False, pinned_b3, checks))
+            _atomic_write_bytes(out_path, final_bytes)
+            print(f"[prebuilt] hit {plugin_id} v{version} ({len(final_bytes)} bytes, blake3={pinned_b3[:12]})", flush=True)
         except Exception as exc:
             print(f"[prebuilt] miss {plugin_id}: {exc}", flush=True)
-            missing.append(name)
-
-    if not pending:
-        return missing, expected_outputs
-
-    # Run ML-DSA-87 signature verification for every pending candidate.
-    host_openssl = _openssl_supports_mldsa87()
-    batch_results: dict[str, str | None] | None = None
-    if not host_openssl and shutil.which("docker"):
-        all_checks: list[tuple[str, bytes, bytes, bytes]] = []
-        for item in pending:
-            all_checks.extend(item[9])
-        try:
-            batch_results = _verify_signatures_batch_docker(all_checks)
-        except RuntimeError as exc:
-            print(f"[prebuilt] Docker OpenSSL verifier unavailable ({exc}); falling back to Rust verifier", flush=True)
-            batch_results = None
-
-    for name, plugin_id, version, out_path, raw_b, final_b, needs_write, from_cache, display_b3, checks in pending:
-        try:
-            if host_openssl:
-                for _lbl, digest, sig, pub in checks:
-                    _verify_signature_with_pubkey(digest, sig, pub)
-            elif batch_results is not None:
-                for lbl, _digest, _sig, _pub in checks:
-                    err = batch_results.get(lbl)
-                    if err is not None:
-                        raise RuntimeError(err)
-            else:
-                _verify_fsba_bytes_signature(raw_b, plugin_id, is_desk=is_desk, toolchain=toolchain)
-                if final_b != raw_b:
-                    _verify_fsba_bytes_signature(final_b, plugin_id, is_desk=is_desk, toolchain=toolchain)
-            if needs_write:
-                _atomic_write_bytes(out_path, final_b)
-            origin = "local cache" if from_cache else f"{len(final_b)} bytes"
-            print(f"[prebuilt] hit {plugin_id} v{version} ({origin}, blake3={display_b3[:12]})", flush=True)
-        except Exception as exc:
-            print(f"[prebuilt] miss {plugin_id}: signature verification failed ({exc})", flush=True)
             missing.append(name)
 
     return missing, expected_outputs
@@ -2036,7 +1890,13 @@ def _run_build_in_docker(
 ) -> int:
     repo_root = Path(__file__).resolve().parent.parent
     write_sigs = False if is_store else args.write_signatures
-    if (args.sign or write_sigs) and not os.environ.get("SBM_APP_SIGNING_KEY", "").strip():
+    # `build-store --write-prebuilt` requires reusing valid committed SIGNATURE
+    # files and never signs fresh packages, so never inject the private key.
+    needs_docker_signing_key = (
+        (args.sign or write_sigs)
+        and not (is_store and getattr(args, "write_prebuilt", False))
+    )
+    if needs_docker_signing_key and not os.environ.get("SBM_APP_SIGNING_KEY", "").strip():
         raise RuntimeError(
             "--docker signing requires SBM_APP_SIGNING_KEY; for local 1Password keys, "
             "use `--emit-listings` with host `sign-listings` instead"
@@ -2196,7 +2056,7 @@ def _run_build_in_docker(
         *cache_mounts,
         *_proxy_docker_args(args.offline),
     ]
-    if args.sign or write_sigs:
+    if needs_docker_signing_key:
         docker_cmd.extend(["-e", "SBM_APP_SIGNING_KEY"])
     docker_cmd.extend([args.builder_image, "sh", "-ceu", inner_cmd])
     print(f"[docker] running {cmd_name} in {args.builder_image}", flush=True)
@@ -3377,18 +3237,7 @@ jobs:
                 sig_path = plugin_dir / "SIGNATURE"
                 if sig_path.is_symlink():
                     raise RuntimeError(f"refused symlinked SIGNATURE path: {sig_path}")
-                fd, tmp_name = tempfile.mkstemp(prefix=".SIGNATURE.", dir=plugin_dir)
-                try:
-                    os.write(fd, sig_bytes)
-                    os.close(fd)
-                    fd = -1
-                    os.chmod(tmp_name, 0o644)
-                    os.replace(tmp_name, sig_path)
-                except BaseException:
-                    if fd != -1:
-                        os.close(fd)
-                    Path(tmp_name).unlink(missing_ok=True)
-                    raise
+                _atomic_write_bytes(sig_path, sig_bytes)
                 print(f"[signed] {item_id} -> {sig_path}")
         return 0
 
@@ -3413,6 +3262,11 @@ jobs:
                     "--write-prebuilt with --sign requires --write-signatures so "
                     "committed SIGNATURE files stay in sync with prebuilt.json"
                 )
+        if args.write_prebuilt and args.toolchain and args.toolchain != _read_pinned_toolchain(repo_root, None):
+            raise RuntimeError(
+                f"--write-prebuilt requires the pinned toolchain ({_read_pinned_toolchain(repo_root, None)}), "
+                f"got {args.toolchain!r}"
+            )
 
         if not is_store and (args.prebuilt or args.prebuilt_only):
             disable_reason: str | None = None
@@ -3420,6 +3274,8 @@ jobs:
                 disable_reason = "BUILD_FROM_SOURCE is set"
             elif args.offline:
                 disable_reason = "--offline"
+            elif args.toolchain and args.toolchain != _read_pinned_toolchain(repo_root, None):
+                disable_reason = f"--toolchain override ({args.toolchain})"
             elif args.sign or args.write_signatures:
                 disable_reason = "signing requested"
             elif args.emit_listings is not None:
@@ -3487,11 +3343,14 @@ jobs:
             return rc
 
         out_dir.mkdir(parents=True, exist_ok=True)
+        # Strip signing key from os.environ immediately so child processes
+        # (cargo, rustc, openssl, vite, verify_fsba) never inherit it.
+        env_signing_key = os.environ.pop("SBM_APP_SIGNING_KEY", None)
         do_sign = args.sign or (not is_store and args.write_signatures)
         signing_key_der: bytes | None = None
         if not is_store and do_sign:
-            signing_key_der = _load_signing_key_der()
-            os.environ.pop("SBM_APP_SIGNING_KEY", None)
+            signing_key_der = _load_signing_key_der(env_signing_key)
+            env_signing_key = None
         emitted_listings: list[dict[str, str]] = []
         only_names = _parse_only_names(getattr(args, "only", None))
 
@@ -3609,8 +3468,8 @@ jobs:
                                 )
                             if args.sign:
                                 if signing_key_der is None:
-                                    signing_key_der = _load_signing_key_der()
-                                    os.environ.pop("SBM_APP_SIGNING_KEY", None)
+                                    signing_key_der = _load_signing_key_der(env_signing_key)
+                                    env_signing_key = None
                                 data = pack_fsba(
                                     child,
                                     signing_key_der=signing_key_der,
@@ -3702,6 +3561,7 @@ jobs:
                             repo_root,
                             child,
                             is_desk=src_is_desk,
+                            toolchain=args.toolchain,
                             builder_image=args.builder_image,
                             ui_builder_image=getattr(args, "ui_builder_image", DEFAULT_UI_BUILDER_IMAGE),
                         ),
@@ -3833,11 +3693,13 @@ jobs:
     plugin_dir: Path = args.dir.resolve()
 
     if args.cmd == "pack":
+        env_signing_key = os.environ.pop("SBM_APP_SIGNING_KEY", None)
         if args.build:
             build_wasm(plugin_dir)
         if args.sign and args.publisher_key:
             parser.error("--sign and --publisher-key are two different signers")
-        signing_key_der = _load_signing_key_der() if args.sign else None
+        signing_key_der = _load_signing_key_der(env_signing_key) if args.sign else None
+        env_signing_key = None
         publisher_key_der = _load_publisher_key(args.publisher_key) if args.publisher_key else None
         data = pack_fsba(
             plugin_dir,

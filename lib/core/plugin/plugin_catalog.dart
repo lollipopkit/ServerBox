@@ -103,7 +103,9 @@ final class PluginCatalogEntry {
     this.isOfficial = false,
   });
 
-  bool get hasIntegrityDigest => blake3 != null || sha256 != null;
+  bool get hasIntegrityDigest =>
+      (blake3?.trim().isNotEmpty ?? false) ||
+      (sha256?.trim().isNotEmpty ?? false);
 
   /// Display host for attribution (e.g. `example.com`).
   String get sourceHost => Uri.tryParse(sourceUrl)?.host ?? sourceUrl;

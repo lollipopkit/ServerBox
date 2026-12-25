@@ -1422,6 +1422,16 @@ void main() {
         ),
         isTrue,
       );
+
+      const blankDigestEntry = PluginCatalogEntry(
+        id: 'serverbox.battery',
+        version: '0.3.0',
+        title: 'Battery',
+        downloadUrl: 'https://serverbox.lollipopkit.com/plugins/a.fsba',
+        blake3: '   ',
+        sha256: '',
+      );
+      expect(blankDigestEntry.hasIntegrityDigest, isFalse);
     });
 
     test('downloadAndVerify checks blake3 and rejects tampered bytes', () async {

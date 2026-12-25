@@ -756,17 +756,19 @@ abstract final class PluginImageCache {
         if (bytes == null || bytes.isEmpty || bytes.length > maxBytes) {
           return null;
         }
-        if (expectedBlake3 != null && expectedBlake3.isNotEmpty) {
-          final actual = blake3HexDart(bytes);
-          if (actual.toLowerCase() != expectedBlake3.toLowerCase()) {
+        final normBlake3 = expectedBlake3?.trim().toLowerCase();
+        if (normBlake3 != null && normBlake3.isNotEmpty) {
+          final actual = blake3HexDart(bytes).toLowerCase();
+          if (actual != normBlake3) {
             _put(key, null, negativeTtl: _negativeTtl);
             return null;
           }
         }
         // TODO(#2369): remove legacy expectedSha256 check once catalogs drop iconSha256.
-        if (expectedSha256 != null && expectedSha256.isNotEmpty) {
-          final actual = crypto.sha256.convert(bytes).toString();
-          if (actual.toLowerCase() != expectedSha256.toLowerCase()) {
+        final normSha256 = expectedSha256?.trim().toLowerCase();
+        if (normSha256 != null && normSha256.isNotEmpty) {
+          final actual = crypto.sha256.convert(bytes).toString().toLowerCase();
+          if (actual != normSha256) {
             _put(key, null, negativeTtl: _negativeTtl);
             return null;
           }

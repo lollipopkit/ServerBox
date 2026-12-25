@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import gzip
 import http.server
 import importlib.util
@@ -64,6 +65,8 @@ def _make_raw_tar_gz(entries: list[tuple[str, bytes, int]]) -> bytes:
                 if ttype == tarfile.SYMTYPE:
                     ti.linkname = "/etc/passwd"
                     tf.addfile(ti)
+                elif ttype == tarfile.DIRTYPE:
+                    tf.addfile(ti)
                 else:
                     ti.size = len(payload)
                     tf.addfile(ti, io.BytesIO(payload))
@@ -72,26 +75,20 @@ def _make_raw_tar_gz(entries: list[tuple[str, bytes, int]]) -> bytes:
 
 class Blake3Tests(unittest.TestCase):
     def test_official_vectors(self) -> None:
-        self.assertEqual(
-            pd._blake3_hex(b""),
-            "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
-        )
-        self.assertEqual(
-            pd._blake3_hex(bytes([0])),
-            "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213",
-        )
-        self.assertEqual(
-            pd._blake3_hex(bytes(i % 251 for i in range(64))),
-            "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98",
-        )
-        self.assertEqual(
-            pd._blake3_hex(bytes(i % 251 for i in range(1024))),
-            "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7",
-        )
-        self.assertEqual(
-            pd._blake3_hex(bytes(i % 251 for i in range(1025))),
-            "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444",
-        )
+        vectors = [
+            (0, "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"),
+            (1, "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213"),
+            (64, "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98"),
+            (1024, "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7"),
+            (1025, "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444"),
+            # Multi-chunk tree-merge vectors (2, 4, and 100 chunks) locking `_add_chunk_cv`.
+            (2048, "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a"),
+            (4096, "015094013f57a5277b59d8475c0501042c0b642e531b0a1c8f58d2163229e969"),
+            (102400, "bc3e3d41a1146b069abffad3c0d44860cf664390afce4d9661f7902e7943e085"),
+        ]
+        for length, expected in vectors:
+            with self.subTest(length=length):
+                self.assertEqual(pd._blake3_hex(bytes(i % 251 for i in range(length))), expected)
 
     def test_streaming_matches_oneshot(self) -> None:
         data = bytes((i * 131 + 17) & 0xFF for i in range(7777))
@@ -145,6 +142,16 @@ class TarHardeningTests(unittest.TestCase):
             with self.assertRaises(RuntimeError, msg=bad_name):
                 pd._extract_verified_tar_files(arc, "serverbox.test")
 
+        # Standard tar directory header should be safely skipped.
+        dir_arc = _make_raw_tar_gz([
+            ("ui/", b"", tarfile.DIRTYPE),
+            ("ui/index.html", b"<html/>", tarfile.REGTYPE),
+        ])
+        self.assertEqual(
+            pd._extract_verified_tar_files(dir_arc, "serverbox.test"),
+            {"ui/index.html": b"<html/>"},
+        )
+
         sym_arc = _make_raw_tar_gz([("link", b"", tarfile.SYMTYPE)])
         with self.assertRaises(RuntimeError):
             pd._extract_verified_tar_files(sym_arc, "serverbox.test")
@@ -165,6 +172,8 @@ class TarHardeningTests(unittest.TestCase):
 class PrebuiltTests(unittest.TestCase):
     def _make_fake_repo(self, root: Path, *, is_desk: bool = False) -> tuple[Path, Path]:
         (root / "LICENSE").write_text("GPL-3.0\n", encoding="utf-8")
+        (root / "scripts").mkdir(parents=True)
+        (root / "scripts" / "plugin-dev.py").write_text("# build script\n", encoding="utf-8")
         (root / "crates" / "sbm_ffi").mkdir(parents=True)
         (root / "crates" / "sbm_ffi" / "rust-toolchain.toml").write_text(
             '[toolchain]\nchannel = "1.100.1"\n', encoding="utf-8"
@@ -236,7 +245,7 @@ class PrebuiltTests(unittest.TestCase):
         )
         return base_dir, pkg_dir
 
-    def test_inputs_blake3_tracks_sources_and_ignores_build_artifacts(self) -> None:
+    def test_inputs_blake3_tracks_sources_toolchain_script_and_missing_required(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             base_dir, pkg_dir = self._make_fake_repo(root, is_desk=True)
@@ -250,18 +259,28 @@ class PrebuiltTests(unittest.TestCase):
             (base_dir / "prebuilt.json").write_text("{}", encoding="utf-8")
             self.assertEqual(pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True), h0)
 
-            # Custom builder image MUST change inputsBlake3.
+            # Custom builder image or toolchain override MUST change inputsBlake3.
             self.assertNotEqual(
                 pd._compute_package_inputs_blake3(
                     root, pkg_dir, is_desk=True, builder_image="rust:custom"
                 ),
                 h0,
             )
+            self.assertNotEqual(
+                pd._compute_package_inputs_blake3(
+                    root, pkg_dir, is_desk=True, toolchain="1.99.0"
+                ),
+                h0,
+            )
 
-            # Editing UI, Rust source, shared SDK, or SIGNATURE MUST invalidate inputsBlake3.
+            # Editing plugin-dev.py, UI, shared SDK, or SIGNATURE MUST invalidate inputsBlake3.
+            (root / "scripts" / "plugin-dev.py").write_text("# modified build script\n", encoding="utf-8")
+            h_script = pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True)
+            self.assertNotEqual(h_script, h0)
+
             (pkg_dir / "ui" / "App.svelte").write_text("<span/>\n", encoding="utf-8")
             h1 = pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True)
-            self.assertNotEqual(h1, h0)
+            self.assertNotEqual(h1, h_script)
 
             (root / "crates" / "sbm_plugin_sdk" / "lib.rs").write_text("// changed\n", encoding="utf-8")
             h2 = pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True)
@@ -271,7 +290,12 @@ class PrebuiltTests(unittest.TestCase):
             h3 = pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True)
             self.assertNotEqual(h3, h2)
 
-    def test_validate_prebuilt_url_and_redirects(self) -> None:
+            # Missing required shared input must fail loudly instead of skipping.
+            (root / "LICENSE").unlink()
+            with self.assertRaises(RuntimeError):
+                pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True)
+
+    def test_validate_prebuilt_url_rel_url_and_redirects(self) -> None:
         pd._validate_prebuilt_url("https://serverbox.lollipopkit.com/plugins/a.fsba")
         pd._validate_prebuilt_url("http://127.0.0.1:8080/a.fsba")
         pd._validate_prebuilt_url("http://localhost:8080/a.fsba")
@@ -282,6 +306,21 @@ class PrebuiltTests(unittest.TestCase):
         ):
             with self.assertRaises(pd._PrebuiltUrlError, msg=bad):
                 pd._validate_prebuilt_url(bad)
+
+        pd._validate_prebuilt_rel_url("serverbox.battery-0.2.2.fsba")
+        pd._validate_prebuilt_rel_url("sub/serverbox.battery-0.2.2.fsba")
+        for bad_rel in (
+            "",
+            "https://evil.example/a.fsba",
+            "//evil.example/a.fsba",
+            "/abs.fsba",
+            "../escape.fsba",
+            "a.fsba?token=1",
+            "a.fsba#frag",
+            "dir\\a.fsba",
+        ):
+            with self.assertRaises(pd._PrebuiltUrlError, msg=bad_rel):
+                pd._validate_prebuilt_rel_url(bad_rel)
 
         # Redirect from loopback HTTP to non-loopback HTTP must abort immediately without retry.
         handler_cls = type(
@@ -381,7 +420,7 @@ class PrebuiltTests(unittest.TestCase):
                     self.assertEqual(missing, ["alpha"])
                     self.assertFalse((out_dir / "serverbox.alpha.fsba").exists())
 
-                    # 5. Signature verification failure rejects even BLAKE3-matching bytes.
+                    # 5. Signature verification failure rejects even BLAKE3-matching bytes when host OpenSSL >= 3.5.
                     handler_cls.files["/serverbox.alpha-0.1.0.fsba"] = remote_fsba
                     verify_mock.side_effect = RuntimeError("bad sig")
                     missing, _ = pd._try_fetch_prebuilt_packages(
@@ -391,7 +430,54 @@ class PrebuiltTests(unittest.TestCase):
                     self.assertFalse((out_dir / "serverbox.alpha.fsba").exists())
                     verify_mock.side_effect = None
 
-                    # 6. Local source edit invalidates inputsBlake3.
+                    # 6. Legacy archive without pinned outputBlake3 must be rejected.
+                    pd._write_prebuilt_manifest(
+                        base_dir,
+                        {
+                            "serverbox.alpha": {
+                                "version": "0.1.0",
+                                "url": "serverbox.alpha-0.1.0.fsba",
+                                "blake3": remote_b3,
+                                "inputsBlake3": inputs_b3,
+                            }
+                        },
+                    )
+                    missing, _ = pd._try_fetch_prebuilt_packages(
+                        root, base_dir, out_dir, ["alpha"], is_desk=False, base_url_override=base_url
+                    )
+                    self.assertEqual(missing, ["alpha"])
+
+                    # 7. Entry with absolute URL trying to bypass --prebuilt-url must be rejected.
+                    pd._write_prebuilt_manifest(
+                        base_dir,
+                        {
+                            "serverbox.alpha": {
+                                "version": "0.1.0",
+                                "url": "https://evil.example/serverbox.alpha-0.1.0.fsba",
+                                "blake3": remote_b3,
+                                "outputBlake3": normalized_b3,
+                                "inputsBlake3": inputs_b3,
+                            }
+                        },
+                    )
+                    missing, _ = pd._try_fetch_prebuilt_packages(
+                        root, base_dir, out_dir, ["alpha"], is_desk=False, base_url_override=base_url
+                    )
+                    self.assertEqual(missing, ["alpha"])
+
+                    # 8. Local source edit invalidates inputsBlake3.
+                    pd._write_prebuilt_manifest(
+                        base_dir,
+                        {
+                            "serverbox.alpha": {
+                                "version": "0.1.0",
+                                "url": "serverbox.alpha-0.1.0.fsba",
+                                "blake3": remote_b3,
+                                "outputBlake3": normalized_b3,
+                                "inputsBlake3": inputs_b3,
+                            }
+                        },
+                    )
                     (pkg_dir / "src" / "lib.rs").write_text("// edited locally\n", encoding="utf-8")
                     missing, _ = pd._try_fetch_prebuilt_packages(
                         root, base_dir, out_dir, ["alpha"], is_desk=False, base_url_override=base_url
@@ -410,6 +496,34 @@ class PrebuiltTests(unittest.TestCase):
             loaded_url, pkgs = pd._load_prebuilt_manifest(pdir)
             self.assertEqual(loaded_url, custom_url)
             self.assertEqual(sorted(pkgs.keys()), ["serverbox.a", "serverbox.b"])
+
+    def test_docker_build_store_write_prebuilt_never_injects_signing_key(self) -> None:
+        ns = argparse.Namespace(
+            sign=True,
+            write_prebuilt=True,
+            no_desk=True,
+            desk_dir=None,
+            skip_ui=True,
+            offline=False,
+            toolchain="1.100.1",
+            key_id=pd.DEFAULT_SIGNING_KEY_ID,
+            out_dir=REPO_ROOT / "dist" / "plugins",
+            plugins_dir=REPO_ROOT / "plugins",
+            builder_image=pd.DEFAULT_BUILDER_IMAGE,
+            ui_builder_image=pd.DEFAULT_UI_BUILDER_IMAGE,
+            prebuilt_url=None,
+            only=None,
+        )
+        fake_res = subprocess.CompletedProcess(args=["docker"], returncode=0)
+        with (
+            mock.patch.dict(os.environ, {}, clear=False),
+            mock.patch.object(pd.subprocess, "run", return_value=fake_res) as run_mock,
+        ):
+            os.environ.pop("SBM_APP_SIGNING_KEY", None)
+            rc = pd._run_build_in_docker(ns, is_desk=False, is_store=True)
+        self.assertEqual(rc, 0)
+        docker_cmd = run_mock.call_args.args[0]
+        self.assertNotIn("SBM_APP_SIGNING_KEY", docker_cmd)
 
     def test_build_from_source_env_and_write_prebuilt_guards(self) -> None:
         env = dict(os.environ, BUILD_FROM_SOURCE="1")
@@ -442,28 +556,6 @@ class PrebuiltTests(unittest.TestCase):
         )
         self.assertNotEqual(res3.returncode, 0)
         self.assertIn("--write-signatures", res3.stderr)
-
-    def test_batch_docker_verify_does_not_bypass_on_short_sig(self) -> None:
-        short_check = ("short", b"d" * 32, b"short", b"p" * 64)
-        forged_check = ("forged", b"d" * 32, b"\x00" * pd.MLDSA87_SIG_LEN, b"p" * 64)
-        fake_proc = subprocess.CompletedProcess(
-            args=["docker"],
-            returncode=0,
-            stdout=b"FAIL 0\n",
-            stderr=b"",
-        )
-        with (
-            mock.patch.object(pd.shutil, "which", return_value="/usr/bin/docker"),
-            mock.patch.object(pd.subprocess, "run", return_value=fake_proc) as run_mock,
-        ):
-            results = pd._verify_signatures_batch_docker([short_check, forged_check])
-        self.assertIsNotNone(results["short"])
-        self.assertIsNotNone(results["forged"])
-        self.assertEqual(run_mock.call_count, 1)
-        # Ensure the tar streamed via stdin carries only the valid-length check at index 0.
-        stdin_bytes = run_mock.call_args.kwargs["input"]
-        with tarfile.open(fileobj=io.BytesIO(stdin_bytes), mode="r:") as tf:
-            self.assertEqual(sorted(tf.getnames()), ["0.dig", "0.pub", "0.sig"])
 
 
 if __name__ == "__main__":

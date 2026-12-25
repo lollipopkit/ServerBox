@@ -149,7 +149,7 @@ fi
 NEED_OP=0
 OP_ENV_ARGS=()
 
-if [ "$SIGN" -eq 1 ] && [ -z "${SBM_APP_SIGNING_KEY:-}" ]; then
+if [ "$SIGN" -eq 1 ] && [ "$WRITE_PREBUILT" -eq 0 ] && [ -z "${SBM_APP_SIGNING_KEY:-}" ]; then
   NEED_OP=1
   OP_ENV_ARGS+=("SBM_APP_SIGNING_KEY=op://${OP_VAULT}/${OP_SIGNING_ITEM}/password")
 fi
@@ -223,12 +223,17 @@ fi
 if [ "$WRITE_PREBUILT" -eq 1 ]; then
   build_args+=(--write-prebuilt)
 fi
-if [ "$SIGN" -eq 1 ]; then
+if [ "$SIGN" -eq 1 ] && [ "$WRITE_PREBUILT" -eq 0 ]; then
   build_args+=(--sign)
   # Pass signing key ONLY to plugin-dev.py (which strips it before invoking cargo).
   SBM_APP_SIGNING_KEY="$SBM_APP_SIGNING_KEY" \
     python3 "$REPO_ROOT/scripts/plugin-dev.py" build-store "${build_args[@]}"
   unset SBM_APP_SIGNING_KEY
+elif [ "$SIGN" -eq 1 ]; then
+  build_args+=(--sign)
+  # --write-prebuilt reuses verified committed SIGNATUREs and never signs fresh packages.
+  unset SBM_APP_SIGNING_KEY
+  python3 "$REPO_ROOT/scripts/plugin-dev.py" build-store "${build_args[@]}"
 else
   python3 "$REPO_ROOT/scripts/plugin-dev.py" build-store "${build_args[@]}"
 fi
