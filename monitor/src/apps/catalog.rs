@@ -272,7 +272,7 @@ pub type RepoFiles = (String, Result<Vec<(String, Vec<u8>)>, ()>);
 /// non-test debug builds only) `assets/plugins`.
 fn local_bundled_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Ok(raw) = std::env::var("SBM_PLUGINS_DIR") {
+    if let Some(raw) = crate::core::config::env_var("SBM_PLUGINS_DIR") {
         let p = PathBuf::from(raw.trim());
         if p.is_dir() {
             dirs.push(p);

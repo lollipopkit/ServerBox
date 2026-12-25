@@ -46,7 +46,11 @@ serve() {
     PID=$!
     wait_for "$API/health"
     TOKEN=$(curl -sf --noproxy '*' -H 'content-type: application/json' -H "x-sbm-protocol: $PROTOCOL" \
-        -d "{\"password\":\"$SBM_E2E_PANEL_PASSWORD\"}" "$API/login" | json 'v["token"]')
+        --data-binary @- "$API/login" <<EOF | json 'v["token"]'
+{"password":"$SBM_E2E_PANEL_PASSWORD"}
+EOF
+    )
+    (umask 077 && printf 'header = "authorization: Bearer %s"\n' "$TOKEN" > "$WORK/auth.curl")
 }
 stop() {
     kill "$PID"
@@ -54,8 +58,13 @@ stop() {
     PID=""
 }
 call() { # method path [body]
-    curl -sf --noproxy '*' -X "$1" -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-        -H "x-sbm-protocol: $PROTOCOL" ${3:+-d "$3"} "$API$2"
+    if [ -n "${3:-}" ]; then
+        printf '%s' "$3" | curl -sf --noproxy '*' -X "$1" -K "$WORK/auth.curl" -H 'content-type: application/json' \
+            -H "x-sbm-protocol: $PROTOCOL" --data-binary @- "$API$2"
+    else
+        curl -sf --noproxy '*' -X "$1" -K "$WORK/auth.curl" -H 'content-type: application/json' \
+            -H "x-sbm-protocol: $PROTOCOL" "$API$2"
+    fi
 }
 until_done() { # id
     i=0

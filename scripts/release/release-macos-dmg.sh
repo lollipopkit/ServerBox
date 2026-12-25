@@ -14,14 +14,33 @@ else
 fi
 
 if [[ -n "$ENV_FILE" && -f "$ENV_FILE" ]]; then
-  set -a
+  # Keep sourced release variables shell-local (no `set -a`) so flutter/cargo/
+  # xcodebuild/plugin-dev.py child processes do not inherit signing or API secrets.
   # shellcheck disable=SC1090
   source "$ENV_FILE"
-  set +a
 elif [[ "${SERVERBOX_RELEASE_ENV_FILE:-}" != "" ]]; then
   echo "release environment file not found: $ENV_FILE" >&2
   exit 1
 fi
+
+# Unexport pre-exported API / signing tokens so build tools (flutter, cargo,
+# xcodebuild, plugin-dev.py) never inherit them; `run_gh` re-injects GH tokens
+# strictly for `gh` calls.
+export -n GH_TOKEN GITHUB_TOKEN OP_SERVICE_ACCOUNT_TOKEN APPLE_APP_SPECIFIC_PASSWORD 2>/dev/null || true
+for _op_sess in $(compgen -v OP_SESSION_ || true); do
+  export -n "$_op_sess" 2>/dev/null || true
+done
+unset _op_sess
+
+run_gh() (
+  if [[ -n "${GH_TOKEN:-}" ]]; then
+    export GH_TOKEN
+  fi
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    export GITHUB_TOKEN
+  fi
+  exec gh "$@"
+)
 
 require_var() {
   local name="$1"
@@ -261,10 +280,10 @@ update_release_checksums() {
   # Asked first rather than inferred from a failed download: a download that
   # failed for any other reason would start the list over, and the upload
   # below would replace CI's list with one naming only these DMGs.
-  assets="$(gh release view "$RELEASE_TAG" --repo "$APP_REPO_SLUG" \
+  assets="$(run_gh release view "$RELEASE_TAG" --repo "$APP_REPO_SLUG" \
     --json assets --jq '.assets[].name')"
   if grep -qxF "$list" <<< "$assets"; then
-    gh release download "$RELEASE_TAG" --repo "$APP_REPO_SLUG" \
+    run_gh release download "$RELEASE_TAG" --repo "$APP_REPO_SLUG" \
       --pattern "$list" --dir "$dir"
   else
     : > "$dir/$list"
@@ -284,13 +303,13 @@ update_release_checksums() {
   # release with no list at all. Here it leaves the old one, and a failure
   # after the delete leaves the new one under `.new`.
   mv "$dir/$list" "$dir/$list.new"
-  gh release upload "$RELEASE_TAG" "$dir/$list.new" \
+  run_gh release upload "$RELEASE_TAG" "$dir/$list.new" \
     --repo "$APP_REPO_SLUG" \
     --clobber
   local release_api="repos/$APP_REPO_SLUG/releases/tags/$RELEASE_TAG"
   local old new
-  old="$(gh api "$release_api" --jq ".assets[] | select(.name == \"$list\") | .id")"
-  new="$(gh api "$release_api" --jq ".assets[] | select(.name == \"$list.new\") | .id")"
+  old="$(run_gh api "$release_api" --jq ".assets[] | select(.name == \"$list\") | .id")"
+  new="$(run_gh api "$release_api" --jq ".assets[] | select(.name == \"$list.new\") | .id")"
   # Checked before the delete: without it the old list goes, and the rename
   # below fails on an id-less URL.
   if [[ -z "$new" ]]; then
@@ -298,9 +317,9 @@ update_release_checksums() {
     exit 1
   fi
   if [[ -n "$old" ]]; then
-    gh api -X DELETE "repos/$APP_REPO_SLUG/releases/assets/$old" >/dev/null
+    run_gh api -X DELETE "repos/$APP_REPO_SLUG/releases/assets/$old" >/dev/null
   fi
-  gh api -X PATCH "repos/$APP_REPO_SLUG/releases/assets/$new" \
+  run_gh api -X PATCH "repos/$APP_REPO_SLUG/releases/assets/$new" \
     -f name="$list" >/dev/null
   rm -rf "$dir"
 }
@@ -733,18 +752,18 @@ for arch in $RELEASE_ARCHS; do
 done
 
 if [[ "$PUBLISH_GITHUB_RELEASE" == "1" ]]; then
-  if gh release view "$RELEASE_TAG" --repo "$APP_REPO_SLUG" >/dev/null 2>&1; then
-    gh release edit "$RELEASE_TAG" \
+  if run_gh release view "$RELEASE_TAG" --repo "$APP_REPO_SLUG" >/dev/null 2>&1; then
+    run_gh release edit "$RELEASE_TAG" \
       --repo "$APP_REPO_SLUG" \
       --title "$RELEASE_TITLE"
   else
-    gh release create "$RELEASE_TAG" \
+    run_gh release create "$RELEASE_TAG" \
       --repo "$APP_REPO_SLUG" \
       --title "$RELEASE_TITLE" \
       --notes ""
   fi
 
-  gh release upload "$RELEASE_TAG" "${built_dmgs[@]}" \
+  run_gh release upload "$RELEASE_TAG" "${built_dmgs[@]}" \
     --repo "$APP_REPO_SLUG" \
     --clobber
   update_release_checksums "${built_dmgs[@]}"
@@ -758,12 +777,23 @@ DMG_AMD64_PATH="$ARTIFACTS_PATH/${DMG_BASENAME}-amd64.dmg"
 
 if [[ "${SYNC_HOMEBREW_CASK:-1}" == "1" ]]; then
   if [[ -f "$DMG_ARM64_PATH" && -f "$DMG_AMD64_PATH" ]]; then
-    APP_PATH="$last_app_path" \
-    DMG_ARM64_PATH="$DMG_ARM64_PATH" \
-    DMG_AMD64_PATH="$DMG_AMD64_PATH" \
-    RELEASE_TAG="$RELEASE_TAG" \
-    TAP_REPO_PATH="${TAP_REPO_PATH:-$HOME/proj/homebrew-cask}" \
-    bash "$SCRIPT_DIR/sync-homebrew-cask.sh"
+    cask_env=(
+      "APP_PATH=$last_app_path"
+      "APP_NAME=$APP_NAME"
+      "APP_ASSET_NAME=$APP_ASSET_NAME"
+      "APP_REPO_SLUG=$APP_REPO_SLUG"
+      "APP_BUNDLE_ID=$APP_BUNDLE_ID"
+      "DMG_ARM64_PATH=$DMG_ARM64_PATH"
+      "DMG_AMD64_PATH=$DMG_AMD64_PATH"
+      "RELEASE_TAG=$RELEASE_TAG"
+      "TAP_REPO_PATH=${TAP_REPO_PATH:-$HOME/proj/homebrew-cask}"
+    )
+    for cask_var in TAP_CASK_PATH CASK_NAME CASK_SUBDIR CASK_DISPLAY_NAME CASK_DESC; do
+      if [[ -n "${!cask_var:-}" ]]; then
+        cask_env+=("${cask_var}=${!cask_var}")
+      fi
+    done
+    env "${cask_env[@]}" bash "$SCRIPT_DIR/sync-homebrew-cask.sh"
   else
     SYNC_HOMEBREW_CASK=0
     echo "Skipping the Homebrew cask: it needs a DMG for both architectures" >&2

@@ -317,9 +317,7 @@ def build_wasm(
             cmd.append("--locked")
         if offline:
             cmd.append("--offline")
-        env = os.environ.copy()
-        # Never expose the first-party signing key to cargo build scripts or proc-macros.
-        env.pop("SBM_APP_SIGNING_KEY", None)
+        env = _sanitized_build_env()
         if build_plugin_dir != plugin_dir and not env.get("CARGO_TARGET_DIR"):
             workspace_root = (
                 plugin_dir.parent if (plugin_dir.parent / "Cargo.toml").is_file() else plugin_dir
@@ -433,6 +431,7 @@ def _openssl_supports_mldsa87() -> bool:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            env=_sanitized_build_env(),
         )
         _OPENSSL_MLDSA87_CACHE = (
             res.returncode == 0 and bool(_OPENSSL_MLDSA87_RE.search(res.stdout))
@@ -442,8 +441,37 @@ def _openssl_supports_mldsa87() -> bool:
     return _OPENSSL_MLDSA87_CACHE
 
 
+_BUILD_STRIP_ENV_EXACT = frozenset({
+    "SBM_APP_SIGNING_KEY",
+    "SBM_DEV_TOKEN",
+    "OP_SERVICE_ACCOUNT_TOKEN",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN",
+    "CARGO_REGISTRY_TOKEN",
+})
+
+_BUILD_STRIP_ENV_PREFIXES = (
+    "OP_SESSION_",
+    "R2_",
+    "AWS_",
+    "APPLE_",
+)
+
+
+def _sanitized_build_env() -> dict[str, str]:
+    """Returns a copy of `os.environ` stripped of signing, cloud, and CI secrets
+    for untrusted or third-party build toolchains (cargo, rustc, vite, npm)."""
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if k not in _BUILD_STRIP_ENV_EXACT
+        and not k.startswith(_BUILD_STRIP_ENV_PREFIXES)
+    }
+
+
 def _load_signing_key_der() -> bytes:
-    raw = os.environ.get("SBM_APP_SIGNING_KEY", "").strip()
+    raw = os.environ.pop("SBM_APP_SIGNING_KEY", "").strip()
     if not raw:
         vault = os.environ.get("OP_VAULT", "Dev")
         item = os.environ.get("OP_SIGNING_ITEM", "serverbox-plugin-signing")
@@ -527,6 +555,7 @@ def _verify_signature_with_pubkey(digest: bytes, sig: bytes, pub_spki_der: bytes
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            env=_sanitized_build_env(),
         )
         if res.returncode != 0:
             raise RuntimeError(
@@ -542,8 +571,7 @@ def _ensure_rust_verifier_bin(*, toolchain: str | None, offline: bool) -> str:
         return cached
     repo_root = Path(__file__).resolve().parent.parent
     manifest = repo_root / "crates" / "sbm_app_runtime" / "Cargo.toml"
-    env = os.environ.copy()
-    env.pop("SBM_APP_SIGNING_KEY", None)
+    env = _sanitized_build_env()
     cmd = (["rustup", "run", toolchain, "cargo"] if toolchain else ["cargo"]) + [
         "build",
         "--locked",
@@ -599,6 +627,7 @@ def _verify_fsba_with_rust_verifier(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            env=_sanitized_build_env(),
         )
     if res.returncode != 0:
         detail = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
@@ -623,6 +652,7 @@ def _publisher_public_key_der(key_der: bytes) -> bytes:
         input=key_der,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        env=_sanitized_build_env(),
     )
     if res.returncode != 0:
         raise RuntimeError(f"openssl could not read the signing key: {res.stderr.decode('utf-8', errors='replace').strip()}")
@@ -750,6 +780,7 @@ def cmd_keygen(args: argparse.Namespace) -> int:
         ["openssl", "genpkey", "-algorithm", "ML-DSA-87", "-outform", "DER"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        env=_sanitized_build_env(),
     )
     if res.returncode != 0:
         raise RuntimeError(f"openssl genpkey failed: {res.stderr.decode('utf-8', errors='replace').strip()}")
@@ -800,6 +831,7 @@ def _sign_digest(
                 input=key_der,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                env=_sanitized_build_env(),
             )
         except FileNotFoundError as exc:
             raise RuntimeError("`openssl` binary not found in PATH") from exc
@@ -941,8 +973,7 @@ def _select_desk_app_names(apps_dir: Path, only_app: str | None) -> list[str]:
 
 def _build_desk_ui_local(repo_root: Path, app_name: str) -> None:
     frontend_dir = repo_root / "monitor" / "frontend"
-    env = os.environ.copy()
-    env.pop("SBM_APP_SIGNING_KEY", None)
+    env = _sanitized_build_env()
     env["SBM_APP"] = app_name
     print(f"[ui] building {app_name} with vite", flush=True)
     res = subprocess.run(
@@ -1013,7 +1044,7 @@ def _run_build_desk_ui_in_docker(
         ui_cmd,
     ]
     print(f"[docker] building desk app UIs in {ui_image}", flush=True)
-    return subprocess.run(docker_cmd).returncode
+    return subprocess.run(docker_cmd, env=_sanitized_build_env()).returncode
 
 
 def _repo_rel_container_path(path: Path, repo_root: Path, flag: str) -> tuple[Path, str]:
@@ -1141,11 +1172,13 @@ def _run_build_in_docker(
         *cache_mounts,
         *_proxy_docker_args(args.offline),
     ]
+    docker_env = _sanitized_build_env()
     if args.sign or write_sigs:
         docker_cmd.extend(["-e", "SBM_APP_SIGNING_KEY"])
+        docker_env["SBM_APP_SIGNING_KEY"] = os.environ["SBM_APP_SIGNING_KEY"]
     docker_cmd.extend([args.builder_image, "sh", "-ceu", inner_cmd])
     print(f"[docker] running {cmd_name} in {args.builder_image}", flush=True)
-    return subprocess.run(docker_cmd).returncode
+    return subprocess.run(docker_cmd, env=docker_env).returncode
 
 
 def _check_wasm_no_host_paths(
@@ -1154,7 +1187,7 @@ def _check_wasm_no_host_paths(
     *,
     toolchain: str | None = None,
 ) -> None:
-    env = os.environ.copy()
+    env = _sanitized_build_env()
     repo_root = Path(__file__).resolve().parent.parent
     home = Path.home().resolve()
     cargo_home = Path(env.get("CARGO_HOME", str(home / ".cargo"))).resolve()
@@ -2019,7 +2052,16 @@ def main() -> int:
         sp = sub.add_parser(name, help=f"{name.title()} plugin hot reload")
         sp.add_argument("dir", type=Path)
         sp.add_argument("--url", required=True, help="Dev server base URL, e.g. http://192.168.1.5:12345")
-        sp.add_argument("--token", required=True, help="Ephemeral Bearer token shown in ServerBox")
+        sp.add_argument(
+            "--token",
+            default=None,
+            help="Ephemeral Bearer token shown in ServerBox (prefer SBM_DEV_TOKEN env or --token-stdin)",
+        )
+        sp.add_argument(
+            "--token-stdin",
+            action="store_true",
+            help="Read the ephemeral Bearer token from stdin instead of argv",
+        )
         if name != "dev":
             sp.add_argument("--build", action="store_true", help="Build wasm32-wasip2 before pushing")
         if name in ("watch", "dev"):
@@ -2584,12 +2626,22 @@ jobs:
 
     do_build = True if args.cmd == "dev" else args.build
 
+    env_dev_token = os.environ.pop("SBM_DEV_TOKEN", "").strip()
+    if args.token_stdin:
+        dev_token = sys.stdin.read().strip()
+    elif args.token is not None:
+        dev_token = args.token.strip()
+    else:
+        dev_token = env_dev_token
+    if not dev_token:
+        parser.error("provide token via SBM_DEV_TOKEN, --token-stdin, or --token")
+
     def deploy_once() -> bool:
         try:
             if do_build:
                 build_wasm(plugin_dir)
             data = pack_fsba(plugin_dir)
-            reply = push_reload(args.url, args.token, data)
+            reply = push_reload(args.url, dev_token, data)
             print(
                 f"[reload] {reply.get('id')} v{reply.get('version')} "
                 f"gen={reply.get('generation')} pending={reply.get('pendingPermissions', [])}",
@@ -2607,7 +2659,7 @@ jobs:
     if not args.no_logs:
         threading.Thread(
             target=stream_logs_loop,
-            args=(args.url, args.token, stop),
+            args=(args.url, dev_token, stop),
             daemon=True,
         ).start()
 

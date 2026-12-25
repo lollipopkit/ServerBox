@@ -128,8 +128,34 @@ pub(crate) async fn run(
     env: Option<&HashMap<String, String>>,
     limits: &Limits,
 ) -> std::io::Result<ExecResponse> {
+    run_inner(cmd, stdin, env, limits, false).await
+}
+
+/// Runs [cmd] with a minimal allowlisted environment (`minimal_exec_env`) for
+/// Wasm plugin `Host::exec` and plugin probes.
+pub(crate) async fn run_minimal(
+    cmd: &str,
+    stdin: Option<&str>,
+    env: Option<&HashMap<String, String>>,
+    limits: &Limits,
+) -> std::io::Result<ExecResponse> {
+    run_inner(cmd, stdin, env, limits, true).await
+}
+
+async fn run_inner(
+    cmd: &str,
+    stdin: Option<&str>,
+    env: Option<&HashMap<String, String>>,
+    limits: &Limits,
+    minimal: bool,
+) -> std::io::Result<ExecResponse> {
     let (shell, flag) = shell();
     let mut command = Command::new(shell);
+    if minimal {
+        crate::core::child_env::minimal_exec_env(&mut command);
+    } else {
+        crate::core::child_env::sanitize_shell_env(&mut command);
+    }
     command
         .arg(flag)
         .arg(cmd)

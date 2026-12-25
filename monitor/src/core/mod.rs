@@ -1,5 +1,6 @@
 pub mod app_id;
 pub mod blobs;
+pub mod child_env;
 pub mod config;
 pub mod config_file;
 pub mod fs_roots;

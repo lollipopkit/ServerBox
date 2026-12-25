@@ -203,7 +203,7 @@ pub async fn run_scheduled_probes_at(
                         max_output_bytes: MAX_CMD_OUTPUT_BYTES.min(base_limits.max_output_bytes),
                         max_request_bytes: base_limits.max_request_bytes,
                     };
-                    match crate::api::exec::run(cmd, None, None, &limits).await {
+                    match crate::api::exec::run_minimal(cmd, None, None, &limits).await {
                         Ok(out) if out.timed_out => {
                             ProbePayload::Failed(sbm_app_runtime::runtime::AppError::DeadlineExceeded)
                         }

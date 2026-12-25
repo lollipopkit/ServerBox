@@ -122,6 +122,14 @@ Read `lib/data/store/CLAUDE.md` before changing any table, store, or migration.
 - Never hand-edit `*.g.dart` / `*.freezed.dart`. Run `flutter gen-l10n` after ARB edits (check `libL10n` in `fl_lib` first).
 - Use GetIt for stores/services. Split complex UI files into build / actions / utils via `extension on`.
 
+### Security & Secrets
+
+- **Never pollute process `std::env` with `.env` secrets**: Monitor parses `.env` into private memory (`core::config::env_var`) rather than calling `dotenvy::dotenv()`, and every subprocess boundary must sanitize inherited secrets (`core::child_env::minimal_exec_env` for Wasm plugins and monitoring scripts; inline `env_clear()` allowlists in `crates/sbm_ffi` local probes and `crates/sbm_native`; `core::child_env::sanitize_shell_env` / `sanitize_pty_env` for `/exec`, PTY, and Agent Mode commands).
+- **Never pass secrets in CLI `argv`** (`ps aux` / `/proc/<pid>/cmdline`): pass credentials via stdin (`--data-binary @-`, `curl -K`, `--token-stdin`), `0600` temp files, or scoped environment variables, and use shell builtins instead of `sed "...$secret..."`.
+- **Scope secrets tightly in build/release scripts & CI**: pop secrets from `os.environ` immediately upon reading (before spawning `cargo`, `rustc`, `vite`, `openssl`, `docker`), never `set -a; source .env` in build scripts, strip `OP_SERVICE_ACCOUNT_TOKEN` after `op run` (`op run -- env -u OP_SERVICE_ACCOUNT_TOKEN ...`), wrap only the signing command (never full builds), set `umask 077` + `EXIT`/`INT`/`TERM` traps for temp key files, and bind `GH_TOKEN`/secrets at the narrowest step level in GitHub Actions.
+- **Redact secrets in logs, errors, and CLI output**: never use raw `ntex::web::middleware::Logger::default()` (use `api::access_log::RedactedAccessLog` which strips query strings and redacts `/ui/<ticket>`), never derive raw `Debug` or print unredacted configs holding `jwt_secret` or push credentials (`Config::redacted_for_display`), and use `reqwest::Error::without_url()` on credential-bearing HTTP clients.
+- **Write secret files atomically at `0600`**: use `core::config_file::write_atomic` (or `umask 077` + `O_CREAT | O_EXCL` `0600`), never `write("")` followed by `chmod` (TOCTOU race) and never ignore permission errors.
+
 ### Flutter UI & `fl_lib`
 
 - **Load and follow `packages/fl_lib/skills/fl-lib/SKILL.md` before creating or editing Flutter UI, forms, sheets, navigation, storage, sync, or theming.**

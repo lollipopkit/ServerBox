@@ -65,11 +65,11 @@ jobs:
       rust_files: ${{ steps.filter.outputs.rust_files }}
       # The Dart test shards, a JSON array of {index, name, files}.
       dart_shards: ${{ steps.plan.outputs.shards || '[]' }}
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - id: filter
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 

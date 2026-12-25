@@ -210,7 +210,7 @@ pub(crate) fn secrets(push_type: &str) -> &'static [Secret] {
 /// empty is an error naming it, never a channel sending without its
 /// credential.
 pub fn resolve(push: &PushConfig) -> std::result::Result<PushConfig, String> {
-    resolve_with(push, |name| std::env::var(name).ok())
+    resolve_with(push, crate::core::config::env_var)
 }
 
 fn resolve_with(push: &PushConfig, env: impl Fn(&str) -> Option<String>) -> std::result::Result<PushConfig, String> {

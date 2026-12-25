@@ -31,7 +31,11 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 
 # Immediately unexport any injected secrets so child processes (`rustup`,
 # `cargo` build scripts / proc-macros) never inherit them unless scoped.
-export -n SBM_APP_SIGNING_KEY R2_ACCOUNT_ID R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
+export -n SBM_APP_SIGNING_KEY OP_SERVICE_ACCOUNT_TOKEN R2_ACCOUNT_ID R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
+for _op_sess in $(compgen -v OP_SESSION_ || true); do
+  export -n "$_op_sess"
+done
+unset _op_sess
 
 ORIG_ARGS=("$@")
 OUT_DIR=""
@@ -152,17 +156,27 @@ if [ "$NEED_OP" -eq 1 ]; then
     exit 1
   fi
   require_cmd op
-  # Re-export already-populated credentials via env (never argv) so the
-  # re-execed process keeps them alongside values resolved by `op run`.
-  for cred_var in SBM_APP_SIGNING_KEY R2_ACCOUNT_ID R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
+  # Re-export already-populated credentials and 1Password auth vars via env
+  # (never argv) so `op run` can authenticate and the re-execed process keeps
+  # pre-supplied values alongside values resolved by `op run`.
+  OP_UNSET_ARGS=(-u OP_SERVICE_ACCOUNT_TOKEN)
+  for cred_var in OP_SERVICE_ACCOUNT_TOKEN SBM_APP_SIGNING_KEY R2_ACCOUNT_ID R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
     if [ -n "${!cred_var:-}" ]; then
       export "$cred_var"
     fi
   done
+  for _op_sess in $(compgen -v OP_SESSION_ || true); do
+    OP_UNSET_ARGS+=(-u "$_op_sess")
+    if [ -n "${!_op_sess:-}" ]; then
+      export "$_op_sess"
+    fi
+  done
+  unset _op_sess
   # Re-exec this script once under `op run` from the caller's original directory
   # so relative --out-dir resolves identically and secrets never touch disk/argv.
+  # Strip OP_* auth tokens immediately after `op run` resolves the references.
   cd "$CALLER_PWD"
-  exec env SBM_RELEASE_IN_OP=1 "${OP_ENV_ARGS[@]}" op run -- "$BASH" "$SCRIPT_PATH" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+  exec env SBM_RELEASE_IN_OP=1 "${OP_ENV_ARGS[@]}" op run -- env "${OP_UNSET_ARGS[@]}" -- "$BASH" "$SCRIPT_PATH" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
 fi
 
 if [ -z "$OUT_DIR" ]; then

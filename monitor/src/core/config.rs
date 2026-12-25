@@ -4,11 +4,13 @@ use crate::core::config_file;
 use crate::db::api_tokens::{CommandPolicy, Scope};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::env;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Config {
     // Rust-specific fields
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -187,7 +189,7 @@ struct EnvOverrides {
 
 impl EnvOverrides {
     fn read() -> Self {
-        let value = |name| env::var(name).ok().filter(|s| !s.is_empty());
+        let value = |name| env_var(name).filter(|s| !s.is_empty());
         Self {
             database_url: value("DATABASE_URL"),
             host: value("SBM_HOST"),
@@ -208,14 +210,13 @@ impl EnvOverrides {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
-            host: env::var("SBM_HOST").unwrap_or_else(|_| "0.0.0.0".to_string()),
-            port: env::var("SBM_PORT")
-                .unwrap_or_else(|_| "3770".to_string())
+            host: env_var("SBM_HOST").unwrap_or_else(|| "0.0.0.0".to_string()),
+            port: env_var("SBM_PORT")
+                .unwrap_or_else(|| "3770".to_string())
                 .parse()
                 .unwrap_or(3770),
-            tls: env::var("SBM_TLS_CERT")
-                .ok()
-                .zip(env::var("SBM_TLS_KEY").ok())
+            tls: env_var("SBM_TLS_CERT")
+                .zip(env_var("SBM_TLS_KEY"))
                 .map(|(cert, key)| TlsConfig {
                     cert_path: cert,
                     key_path: key,
@@ -400,12 +401,23 @@ pub struct MonitoringRule {
     pub matcher: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct PushConfig {
     pub name: String,
     pub push_type: String,
     #[serde(flatten)]
     pub config: toml::Table,
+}
+
+impl fmt::Debug for PushConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted = redact_push_config(self);
+        f.debug_struct("PushConfig")
+            .field("name", &redacted.name)
+            .field("push_type", &redacted.push_type)
+            .field("config", &redacted.config)
+            .finish()
+    }
 }
 
 // Go-compatible structures
@@ -425,25 +437,179 @@ pub struct GoPush {
     pub iface: serde_json::Value,
 }
 
-/// The `.env` file the agent read its environment from, if it found one.
-static LOADED_DOTENV: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+struct LoadedDotenv {
+    path: PathBuf,
+    vars: HashMap<String, String>,
+    keys: Vec<String>,
+}
+
+/// Private in-memory `.env` snapshot (single `OnceLock` so concurrent callers
+/// never observe a half-initialized state, and never written to `std::env`).
+static LOADED_DOTENV: std::sync::OnceLock<LoadedDotenv> = std::sync::OnceLock::new();
+
+fn find_dotenv_path() -> Option<PathBuf> {
+    let mut dir = env::current_dir().ok()?;
+    loop {
+        let candidate = dir.join(".env");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        if !dir.pop() {
+            return None;
+        }
+    }
+}
+
+fn parse_dotenv_map(path: &Path) -> Option<HashMap<String, String>> {
+    let iter = dotenvy::from_path_iter(path).ok()?;
+    let mut vars = HashMap::new();
+    for (key, val) in iter.flatten() {
+        // Later entries override earlier entries to match dotenvy's own
+        // `${VAR}` interpolation table; process `std::env` still takes
+        // precedence in `env_var()`.
+        vars.insert(key, val);
+    }
+    Some(vars)
+}
 
 /// Loads `.env` — from the working directory or the nearest parent that has
-/// one, as `dotenvy` searches — and remembers which file that was, so the
-/// file API can keep it out of reach: it holds whatever the operator put in
-/// the environment, credentials included.
+/// one, as `dotenvy` searches — into private memory (never mutating `std::env`)
+/// and remembers which file that was so the file API keeps it out of reach.
 pub fn load_dotenv() {
-    if let Ok(path) = dotenvy::dotenv() {
-        let _ = LOADED_DOTENV.set(path);
+    if LOADED_DOTENV.get().is_some() {
+        return;
     }
+    let Some(path) = find_dotenv_path() else {
+        return;
+    };
+    let Some(vars) = parse_dotenv_map(&path) else {
+        return;
+    };
+    let keys: Vec<String> = vars.keys().cloned().collect();
+    let _ = LOADED_DOTENV.set(LoadedDotenv { path, vars, keys });
+}
+
+/// Reads [name] from the process environment first (preserving explicit
+/// deployment overrides), falling back to variables parsed from `.env`.
+pub fn env_var(name: &str) -> Option<String> {
+    env::var(name)
+        .ok()
+        .or_else(|| LOADED_DOTENV.get().and_then(|d| d.vars.get(name).cloned()))
+}
+
+/// Keys loaded from `.env`, so child-process environment sanitizers can strip
+/// any matching variables inherited from the outer runtime as well.
+pub fn loaded_dotenv_keys() -> &'static [String] {
+    LOADED_DOTENV.get().map_or(&[], |d| d.keys.as_slice())
 }
 
 /// See [`load_dotenv`].
 pub fn loaded_dotenv() -> Option<&'static Path> {
-    LOADED_DOTENV.get().map(|p| p.as_path())
+    LOADED_DOTENV.get().map(|d| d.path.as_path())
+}
+
+const REDACTED: &str = "[REDACTED]";
+
+/// True only when [value] is a single strict `${NAME}` placeholder with a valid
+/// environment variable identifier (no surrounding or embedded literal secrets).
+fn is_env_placeholder(value: &str) -> bool {
+    let s = value.trim();
+    let Some(inner) = s.strip_prefix("${").and_then(|r| r.strip_suffix('}')) else {
+        return false;
+    };
+    let mut chars = inner.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn redact_toml_value(value: &mut toml::Value) {
+    match value {
+        toml::Value::String(v) => {
+            if !v.is_empty() && !is_env_placeholder(v) {
+                *v = REDACTED.to_string();
+            }
+        }
+        toml::Value::Table(tbl) => {
+            for (_, v) in tbl.iter_mut() {
+                redact_toml_value(v);
+            }
+        }
+        toml::Value::Array(arr) => {
+            for v in arr.iter_mut() {
+                redact_toml_value(v);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn redact_push_config(push: &PushConfig) -> PushConfig {
+    use crate::monitoring::push::{Secret, canonical_type, secrets};
+
+    let mut out = push.clone();
+    if canonical_type(&out.push_type).is_none() {
+        for (_, value) in out.config.iter_mut() {
+            redact_toml_value(value);
+        }
+        return out;
+    }
+    for secret in secrets(&out.push_type) {
+        match secret {
+            Secret::Key(key) => {
+                if let Some(value) = out.config.get_mut(*key) {
+                    redact_toml_value(value);
+                }
+            }
+            Secret::TableValues(table) => {
+                if let Some(toml::Value::Table(values)) = out.config.get_mut(*table) {
+                    for (_, value) in values.iter_mut() {
+                        redact_toml_value(value);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+impl fmt::Debug for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted_push = self
+            .push
+            .as_ref()
+            .map(|list| list.iter().map(redact_push_config).collect::<Vec<_>>());
+        f.debug_struct("Config")
+            .field("server", &self.server)
+            .field("monitoring", &self.monitoring)
+            .field("database_url", &self.database_url)
+            .field("jwt_secret", &self.jwt_secret.as_ref().map(|_| REDACTED))
+            .field("push", &redacted_push)
+            .field("remote_access", &self.remote_access)
+            .field("stacks", &self.stacks)
+            .field("mcp", &self.mcp)
+            .field("lkc", &self.lkc)
+            .finish()
+    }
 }
 
 impl Config {
+    /// Returns a copy safe for CLI display/logging, redacting `jwt_secret` and
+    /// inline push credentials while keeping `${ENV_VAR}` placeholders readable.
+    pub fn redacted_for_display(&self) -> Self {
+        let mut out = self.clone();
+        if out.jwt_secret.is_some() {
+            out.jwt_secret = Some(REDACTED.to_string());
+        }
+        if let Some(pushes) = &mut out.push {
+            for push in pushes.iter_mut() {
+                *push = redact_push_config(push);
+            }
+        }
+        out
+    }
     pub async fn load() -> Result<Self> {
         // Environment variables are the primary configuration channel for
         // container and systemd deployments.
@@ -545,14 +711,13 @@ impl Config {
     pub fn normalize(&mut self) -> Result<()> {
         if self.server.is_none() && self.monitoring.is_none() {
             let server = ServerConfig {
-                host: env::var("SBM_HOST").unwrap_or_else(|_| "0.0.0.0".to_string()),
-                port: env::var("SBM_PORT")
-                    .unwrap_or_else(|_| "3770".to_string())
+                host: env_var("SBM_HOST").unwrap_or_else(|| "0.0.0.0".to_string()),
+                port: env_var("SBM_PORT")
+                    .unwrap_or_else(|| "3770".to_string())
                     .parse()
                     .unwrap_or(3770),
-                tls: env::var("SBM_TLS_CERT")
-                    .ok()
-                    .zip(env::var("SBM_TLS_KEY").ok())
+                tls: env_var("SBM_TLS_CERT")
+                    .zip(env_var("SBM_TLS_KEY"))
                     .map(|(cert, key)| TlsConfig {
                         cert_path: cert,
                         key_path: key,
@@ -604,9 +769,9 @@ impl Config {
 
             self.server = Some(server);
             self.monitoring = Some(monitoring);
-            self.database_url = Some(env::var("DATABASE_URL")
-                .unwrap_or_else(|_| "sqlite:serverbox_monitor.db".to_string()));
-            self.jwt_secret = env::var("JWT_SECRET").ok().filter(|s| !s.is_empty());
+            self.database_url = Some(env_var("DATABASE_URL")
+                .unwrap_or_else(|| "sqlite:serverbox_monitor.db".to_string()));
+            self.jwt_secret = env_var("JWT_SECRET").filter(|s| !s.is_empty());
             self.push = Some(push);
         }
 
@@ -856,8 +1021,7 @@ impl Config {
     /// defaults to None everywhere (see all `Config` construction sites).
     pub fn get_server_name(&self) -> String {
         self.get_server().name.unwrap_or_else(|| {
-            env::var("SBM_HOSTNAME")
-                .ok()
+            env_var("SBM_HOSTNAME")
                 .filter(|h| !h.is_empty())
                 .or_else(|| {
                     fs::read_to_string("/etc/host_hostname")
@@ -1041,8 +1205,8 @@ impl Default for Config {
                 // `MonitoringConfig::default` already says.
                 ..MonitoringConfig::default()
             }),
-            database_url: Some(env::var("DATABASE_URL")
-                .unwrap_or_else(|_| "sqlite:serverbox_monitor.db".to_string())),
+            database_url: Some(env_var("DATABASE_URL")
+                .unwrap_or_else(|| "sqlite:serverbox_monitor.db".to_string())),
             jwt_secret: None, // auto-generated on first start when unset, see resolve_jwt_secret
             // Written out so a generated config.toml shows the section and
             // its switches; every switch in it defaults to off
@@ -1224,5 +1388,84 @@ trusted_proxies = ["0.0.0.0/0"]
 
         fs::write(&secret_path, "short").unwrap();
         assert!(config_for().resolve_jwt_secret().is_err());
+    }
+
+    #[test]
+    fn redacted_display_and_debug_hide_secrets_but_keep_env_placeholders() {
+        let mut tg_cfg = toml::Table::new();
+        tg_cfg.insert("bot_token".into(), toml::Value::String("123456:real-secret-token".into()));
+        tg_cfg.insert("chat_id".into(), toml::Value::String("-10099".into()));
+
+        let mut wh_headers = toml::Table::new();
+        wh_headers.insert("Authorization".into(), toml::Value::String("Bearer real-bearer".into()));
+        wh_headers.insert("X-Env-Ref".into(), toml::Value::String("${MY_WEBHOOK_TOKEN}".into()));
+        wh_headers.insert("X-Composite".into(), toml::Value::String("${PREFIX}inline-secret${SUFFIX}".into()));
+        let mut wh_cfg = toml::Table::new();
+        wh_cfg.insert("url".into(), toml::Value::String("https://example.com/hook".into()));
+        wh_cfg.insert("headers".into(), toml::Value::Table(wh_headers));
+
+        let mut custom_cfg = toml::Table::new();
+        custom_cfg.insert("api_key".into(), toml::Value::String("unknown-channel-secret".into()));
+
+        let config = Config {
+            jwt_secret: Some("super-secret-jwt-value-over-32-chars-long".into()),
+            push: Some(vec![
+                PushConfig {
+                    name: "tg".into(),
+                    push_type: "telegram".into(),
+                    config: tg_cfg,
+                },
+                PushConfig {
+                    name: "wh".into(),
+                    push_type: "webhook".into(),
+                    config: wh_cfg,
+                },
+                PushConfig {
+                    name: "custom".into(),
+                    push_type: "custom_unknown".into(),
+                    config: custom_cfg,
+                },
+            ]),
+            ..Default::default()
+        };
+
+        let dbg = format!("{config:?}");
+        assert!(!dbg.contains("super-secret-jwt-value"));
+        assert!(!dbg.contains("123456:real-secret-token"));
+        assert!(!dbg.contains("Bearer real-bearer"));
+        assert!(!dbg.contains("inline-secret"));
+        assert!(!dbg.contains("unknown-channel-secret"));
+        assert!(dbg.contains("[REDACTED]"));
+        assert!(dbg.contains("${MY_WEBHOOK_TOKEN}"));
+
+        // Direct PushConfig Debug formatting also redacts secrets.
+        let push_dbg = format!("{:?}", config.push.as_ref().unwrap()[0]);
+        assert!(!push_dbg.contains("123456:real-secret-token"));
+        assert!(push_dbg.contains("[REDACTED]"));
+
+        let json = serde_json::to_string(&config.redacted_for_display()).unwrap();
+        assert!(!json.contains("super-secret-jwt-value"));
+        assert!(!json.contains("123456:real-secret-token"));
+        assert!(!json.contains("Bearer real-bearer"));
+        assert!(!json.contains("inline-secret"));
+        assert!(!json.contains("unknown-channel-secret"));
+        assert!(json.contains("${MY_WEBHOOK_TOKEN}"));
+        assert!(json.contains("-10099"));
+    }
+
+    #[test]
+    fn parse_dotenv_map_keeps_secrets_out_of_process_env() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_path = dir.path().join(".env");
+        fs::write(
+            &env_path,
+            "SBM_PRIVATE_DOTENV_TEST_KEY=first\nSBM_PRIVATE_DOTENV_TEST_KEY=from_dotenv\nSBM_PRIVATE_DOTENV_REF=${SBM_PRIVATE_DOTENV_TEST_KEY}\n",
+        )
+        .unwrap();
+        let parsed = parse_dotenv_map(&env_path).unwrap();
+        assert_eq!(parsed.get("SBM_PRIVATE_DOTENV_TEST_KEY").map(String::as_str), Some("from_dotenv"));
+        assert_eq!(parsed.get("SBM_PRIVATE_DOTENV_REF").map(String::as_str), Some("from_dotenv"));
+        assert!(env::var("SBM_PRIVATE_DOTENV_TEST_KEY").is_err());
+        assert!(env::var("SBM_PRIVATE_DOTENV_REF").is_err());
     }
 }

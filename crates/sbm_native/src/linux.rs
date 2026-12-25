@@ -107,6 +107,10 @@ const NATIVE_LOCALE: &str = "C.UTF-8";
 /// where it is not installed, the C library falls back to `C`.
 fn command(cmd: &str, args: &[&str]) -> Command {
     let mut command = Command::new(cmd);
+    command.env_clear();
+    if let Some(path) = std::env::var_os("PATH") {
+        command.env("PATH", path);
+    }
     command
         .args(args)
         .env("LC_ALL", NATIVE_LOCALE)

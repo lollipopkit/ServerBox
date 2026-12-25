@@ -9,6 +9,7 @@ macro_rules! require {
     }};
 }
 
+pub mod access_log;
 pub mod lkc;
 pub mod api_tokens;
 pub mod mcp;

@@ -471,11 +471,19 @@ if [ $? -ne 0 ]; then
 fi
 
 if [ ! -f "$APP_DIR/.env" ]; then
-    # Generate a random JWT_SECRET to avoid deploying a weak default
+    # Generate a random JWT_SECRET to avoid deploying a weak default; expand
+    # with shell builtins only so the secret never appears in child argv.
     secret=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
     [ ${#secret} -eq 64 ] || refuse_inner "No random secret could be made."
-    if ! (umask 077 && sed "s|^JWT_SECRET=.*|JWT_SECRET=${secret}|" "$new/.env.example" > "$new/.env") ||
-        ! mv "$new/.env" "$APP_DIR/.env"; then
+    if ! (
+        umask 077
+        while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in
+                JWT_SECRET=*) printf 'JWT_SECRET=%s\n' "$secret" ;;
+                *) printf '%s\n' "$line" ;;
+            esac
+        done < "$new/.env.example" > "$new/.env"
+    ) || ! mv "$new/.env" "$APP_DIR/.env"; then
         refuse_inner "Writing $APP_DIR/.env failed. Is the disk full?"
     fi
 fi

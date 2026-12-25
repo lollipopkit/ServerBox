@@ -406,10 +406,20 @@ async fn write_files(state: &AppState, id: &str, package: &Package, settings: &B
         refusal(500, "sharedUnavailable")
     })?;
     let env = package.manifest.env_file(settings, &secrets, &host);
-    // Created 0600 before the secrets go in.
-    tokio::fs::write(&env_path, "").await.map_err(failed)?;
-    set_mode(&env_path, 0o600).await;
-    tokio::fs::write(&env_path, env).await.map_err(failed)?;
+    // Written atomically with 0600 permissions so secrets are never exposed on disk.
+    let env_path_write = env_path.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::core::config_file::write_atomic(&env_path_write, env.as_bytes())
+    })
+    .await
+    .map_err(|e| {
+        tracing::error!("stack {id}: {e}");
+        refusal(500, "writeFailed")
+    })?
+    .map_err(|e| {
+        tracing::error!("stack {id}: {e}");
+        refusal(500, "writeFailed")
+    })?;
     for s in &package.manifest.settings {
         if let manifest::Setting::Path { key, .. } = s
             && let Some(path) = settings.get(key).and_then(Value::as_str)

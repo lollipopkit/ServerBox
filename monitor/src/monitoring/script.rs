@@ -228,6 +228,7 @@ pub(super) async fn execute_commands(system: SystemType, include_extended: bool)
     for func in funcs {
         let command = if cfg!(target_os = "windows") {
             let mut command = TokioCommand::new("powershell");
+            crate::core::child_env::minimal_exec_env(&mut command);
             command
                 .args(["-ExecutionPolicy", "Bypass", "-File"])
                 .arg(&path)
@@ -235,6 +236,7 @@ pub(super) async fn execute_commands(system: SystemType, include_extended: bool)
             command
         } else {
             let mut command = TokioCommand::new("sh");
+            crate::core::child_env::minimal_exec_env(&mut command);
             command.arg(&path).arg(format!("-{}", func.flag()));
             command
         };

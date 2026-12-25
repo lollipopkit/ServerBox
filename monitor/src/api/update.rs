@@ -330,7 +330,21 @@ pub async fn start(
     );
     let stdin = body.password.as_deref().map(|p| format!("{p}\n"));
     let limits = super::machine::at_least(&state.remote_access.exec, 64 << 10);
-    let out = super::exec::run(&script, stdin.as_deref(), None, &limits).await;
+    // Forward explicit installer overrides from config/env (stripped from generic
+    // child environments by `child_env::sanitize_shell_env`).
+    let mut update_env = std::collections::HashMap::new();
+    for key in ["SBM_INSTALLER", "SBM_INSTALL_PKG"] {
+        if let Some(val) = crate::core::config::env_var(key) {
+            update_env.insert(key.to_string(), val);
+        }
+    }
+    let out = super::exec::run(
+        &script,
+        stdin.as_deref(),
+        (!update_env.is_empty()).then_some(&update_env),
+        &limits,
+    )
+    .await;
     let event = Event::new(Kind::Machine, Action::Open, Outcome::Ok).remote_ip(peer_ip(&req));
     match out {
         Ok(out) if out.exit_code == Some(0) => {

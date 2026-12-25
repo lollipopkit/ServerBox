@@ -219,10 +219,11 @@ impl LocalShell {
     /// The shared half of the two constructors: what differs between a login
     /// shell and one command is only how the child is described.
     fn spawn_with(
-        cmd: CommandBuilder,
+        mut cmd: CommandBuilder,
         cols: u16,
         rows: u16,
     ) -> Result<(Self, mpsc::Receiver<ShellEvent>), SpawnError> {
+        crate::core::child_env::sanitize_pty_env(&mut cmd);
         let pty = native_pty_system()
             .openpty(PtySize {
                 rows,
@@ -232,7 +233,6 @@ impl LocalShell {
             })
             .map_err(|e| SpawnError(e.to_string()))?;
 
-        let mut cmd = cmd;
         fill_login_env(&mut cmd);
         if let Some(home) = dirs_home() {
             cmd.cwd(home);

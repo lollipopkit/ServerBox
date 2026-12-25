@@ -254,6 +254,7 @@ fn spawn_spec(spec: &Spec<'_>) -> std::io::Result<Spawned> {
         (Some(_), Some(_)) if !is_root => {
             let session = AskpassSession::create()?;
             let mut c = Command::new("sudo");
+            crate::core::child_env::sanitize_shell_env(&mut c);
             // Create the marker inside a subshell before `exec`ing the command so
             // umask/stdin stay untouched and Monitor knows whether sudo accepted
             // the password even if the command itself emits a `sudo:` message.
@@ -284,6 +285,7 @@ fn spawn_spec(spec: &Spec<'_>) -> std::io::Result<Spawned> {
         // read and print, which is to say for the model.
         (Some(_), None) if !is_root => {
             let mut c = Command::new("sudo");
+            crate::core::child_env::sanitize_shell_env(&mut c);
             c.args(["-S", "-k", "-p", "", "--", "/bin/sh", "-c"])
                 .arg(format!("exec </dev/null\n{}", spec.command))
                 .env("LC_ALL", "")
@@ -293,6 +295,7 @@ fn spawn_spec(spec: &Spec<'_>) -> std::io::Result<Spawned> {
         }
         _ => {
             let mut c = Command::new("/bin/sh");
+            crate::core::child_env::sanitize_shell_env(&mut c);
             c.args(["-c", spec.command]);
             c
         }
@@ -529,6 +532,7 @@ fn powershell(script: &str) -> Command {
     );
     let utf16: Vec<u8> = wrapped.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let mut c = Command::new("powershell.exe");
+    crate::core::child_env::sanitize_shell_env(&mut c);
     c.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"])
         .arg(base64::engine::general_purpose::STANDARD.encode(utf16));
     c

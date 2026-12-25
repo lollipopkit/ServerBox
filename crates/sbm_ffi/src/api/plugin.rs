@@ -1962,7 +1962,15 @@ async fn run_local_probe_cmd(cmd: &str, timeout: Duration) -> ProbePayload {
         use std::process::Stdio;
         use tokio::io::AsyncReadExt;
 
-        let mut child = match tokio::process::Command::new("sh")
+        let mut command = tokio::process::Command::new("sh");
+        command.env_clear();
+        for key in ["PATH", "HOME", "USER", "LANG", "TMPDIR", "TZ"] {
+            if let Some(val) = std::env::var_os(key) {
+                command.env(key, val);
+            }
+        }
+        command.env("LC_ALL", "C");
+        let mut child = match command
             .arg("-c")
             .arg(cmd)
             .stdin(Stdio::null())

@@ -89,7 +89,7 @@ pub struct Catalog {
 }
 
 fn default_plugin_catalog_urls() -> Vec<String> {
-    if let Ok(custom) = std::env::var("SBM_PLUGIN_CATALOG_URL") {
+    if let Some(custom) = crate::core::config::env_var("SBM_PLUGIN_CATALOG_URL") {
         let trimmed = custom.trim();
         if !trimmed.is_empty() {
             return vec![trimmed.to_string()];

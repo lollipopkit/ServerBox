@@ -693,6 +693,7 @@ async fn run_exec_argv(
         return Err(AppError::Cancelled);
     }
     let mut cmd = Command::new(program);
+    crate::core::child_env::minimal_exec_env(&mut cmd);
     cmd.args(&argv[1..]);
     let raw = command::run_command_raw(cmd, stdin, max_output, timeout, cancel)
         .await
@@ -732,10 +733,12 @@ async fn exec_root_unattended(
 
         let cmd = if is_root {
             let mut c = Command::new("/bin/sh");
+            crate::core::child_env::minimal_exec_env(&mut c);
             c.arg(&path);
             c
         } else {
             let mut c = Command::new("sudo");
+            crate::core::child_env::minimal_exec_env(&mut c);
             c.args(["-n", "--", "/bin/sh", &path])
                 .env("LC_ALL", "")
                 .env("LC_MESSAGES", "C")
@@ -824,7 +827,7 @@ impl AppHost for BackgroundHost {
             .map_err(|_| AppError::InvalidArgument("stdin: UTF-8 text".into()))?;
         let mut limits = crate::api::machine::at_least(&self.state.remote_access.exec, MAX_OUTPUT);
         limits.timeout = limits.timeout.min(left);
-        let out = crate::api::exec::run(&script, stdin.as_deref(), None, &limits)
+        let out = crate::api::exec::run_minimal(&script, stdin.as_deref(), None, &limits)
             .await
             .map_err(|e| AppError::Internal(e.to_string()))?;
         if out.timed_out {
@@ -1574,7 +1577,7 @@ impl AppHost for Ctx {
             return Err(AppError::Cancelled);
         }
         let out = tokio::select! {
-            res = crate::api::exec::run(&script, stdin.as_deref(), None, &limits) => {
+            res = crate::api::exec::run_minimal(&script, stdin.as_deref(), None, &limits) => {
                 res.map_err(|e| AppError::Internal(e.to_string()))?
             }
             _ = cancel.cancelled() => {

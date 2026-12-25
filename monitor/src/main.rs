@@ -6,11 +6,14 @@ use server_box_monitor::cli::{build_cli, handle_matches};
 
 #[ntex::main]
 async fn main() -> Result<()> {
-    // Load .env file
+    // Load .env file into private memory (never mutating std::env)
     server_box_monitor::core::config::load_dotenv();
-    
-    // Initialize tracing
-    tracing_subscriber::fmt::init();
+
+    // Initialize tracing using process RUST_LOG or private .env RUST_LOG
+    let env_filter = server_box_monitor::core::config::env_var("RUST_LOG")
+        .and_then(|spec| tracing_subscriber::EnvFilter::try_new(spec).ok())
+        .unwrap_or_else(|| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::fmt().with_env_filter(env_filter).init();
     
     // Parse CLI arguments
     let matches = build_cli().get_matches();
