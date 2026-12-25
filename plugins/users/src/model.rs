@@ -45,6 +45,8 @@ const KEY_TYPE_FILTER: &str = concat!(
 );
 
 const ADMIN_GROUPS: &[&str] = &["sudo", "wheel", "admin"];
+/// Linux reserves 65534 as the overflow UID/GID used by `nobody` and `nogroup`.
+pub const NOBODY_ID: u32 = 65534;
 
 /// Reads OS check, current account, UID/GID thresholds, passwd, and group catalogs.
 pub const LIST_SCRIPT: &str = r#"set -e
@@ -116,7 +118,7 @@ impl SystemUser {
     }
 
     pub fn is_system(&self, uid_min: u32) -> bool {
-        self.uid < uid_min
+        self.uid < uid_min || self.uid == NOBODY_ID
     }
 
     pub fn login_disabled(&self) -> bool {
@@ -156,7 +158,7 @@ impl SystemGroup {
     }
 
     pub fn is_system(&self, gid_min: u32) -> bool {
-        self.gid < gid_min
+        self.gid < gid_min || self.gid == NOBODY_ID
     }
 }
 
@@ -1178,6 +1180,35 @@ User alice may run the following commands on host:
         };
         let merged_group = merge_group_edit(&current_group, &["alice".into()], &g_draft);
         assert_eq!(merged_group.members, vec!["alice", "bob", "carol"]);
+    }
+
+    #[test]
+    fn classifies_reserved_nobody_ids_as_system() {
+        let cat = parse_list(
+            "\
+SrvBoxUsers.Current\talice
+SrvBoxUsers.UidMin\t1000
+SrvBoxUsers.GidMin\t1000
+SrvBoxUsers.Passwd
+alice:x:1000:1000::/home/alice:/bin/bash
+nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
+SrvBoxUsers.Group
+alice:x:1000:alice
+nogroup:x:65534:
+SrvBoxUsers.LocalGroup
+alice:x:1000:alice
+nogroup:x:65534:
+",
+        )
+        .unwrap();
+        let nobody = cat.find("nobody").unwrap();
+        assert!(nobody.is_system(cat.uid_min));
+        assert!(nobody.login_disabled());
+        let nogroup = cat.find_group("nogroup").unwrap();
+        assert!(nogroup.is_system(cat.gid_min));
+        assert!(nogroup.local);
+        assert!(!cat.find("alice").unwrap().is_system(cat.uid_min));
+        assert!(!cat.find_group("alice").unwrap().is_system(cat.gid_min));
     }
 
     #[test]

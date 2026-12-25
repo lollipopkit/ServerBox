@@ -937,11 +937,11 @@ mod guest {
 
     use crate::build_spec;
     use crate::model::{
-        GroupDraft, LIST_SCRIPT, PasswordState, SystemGroup, SystemUser, UserCatalog, UserDraft,
-        UserEditBaseline, UserError, chpasswd_stdin, create_command, delete_command, detail_script,
-        edit_command, format_days_ymd, group_add_command, group_delete_command, group_edit_command,
-        group_set_members_command, merge_group_edit, merge_user_edit, parse_csv_names,
-        parse_detail, parse_list,
+        GroupDraft, LIST_SCRIPT, NOBODY_ID, PasswordState, SystemGroup, SystemUser, UserCatalog,
+        UserDraft, UserEditBaseline, UserError, chpasswd_stdin, create_command, delete_command,
+        detail_script, edit_command, format_days_ymd, group_add_command, group_delete_command,
+        group_edit_command, group_set_members_command, merge_group_edit, merge_user_edit,
+        parse_csv_names, parse_detail, parse_list,
     };
     use exports::serverbox::users::api::Guest as ApiGuest;
     use exports::sbm::app::ui::Guest as UiGuest;
@@ -1169,14 +1169,14 @@ mod guest {
             _ => format!("{reg_users} regular · {} users · {} groups", cat.users.len(), cat.groups.len()),
         };
         let sys_users_sub = match lang {
-            Lang::Zh => format!("{sys_users} 个账号低于 UID {}", cat.uid_min),
-            Lang::ZhTw => format!("{sys_users} 個帳號低於 UID {}", cat.uid_min),
-            _ => format!("{sys_users} accounts below UID {}", cat.uid_min),
+            Lang::Zh => format!("{sys_users} 个账号低于 UID {} 或为 {NOBODY_ID}", cat.uid_min),
+            Lang::ZhTw => format!("{sys_users} 個帳號低於 UID {} 或為 {NOBODY_ID}", cat.uid_min),
+            _ => format!("{sys_users} accounts below UID {} or {NOBODY_ID}", cat.uid_min),
         };
         let sys_groups_sub = match lang {
-            Lang::Zh => format!("{sys_groups} 个用户组低于 GID {}", cat.gid_min),
-            Lang::ZhTw => format!("{sys_groups} 個群組低於 GID {}", cat.gid_min),
-            _ => format!("{sys_groups} groups below GID {}", cat.gid_min),
+            Lang::Zh => format!("{sys_groups} 个用户组低于 GID {} 或为 {NOBODY_ID}", cat.gid_min),
+            Lang::ZhTw => format!("{sys_groups} 個群組低於 GID {} 或為 {NOBODY_ID}", cat.gid_min),
+            _ => format!("{sys_groups} groups below GID {} or {NOBODY_ID}", cat.gid_min),
         };
 
         UiActionResult::new()
