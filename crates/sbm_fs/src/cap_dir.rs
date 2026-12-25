@@ -200,59 +200,119 @@ fn check_single_component(name: &OsStr) -> io::Result<()> {
     Ok(())
 }
 
-/// Maximum directory nesting depth allowed during iterative recursive removal,
-/// bounding simultaneous open directory FDs well below default `RLIMIT_NOFILE`.
-const MAX_REMOVE_DEPTH: usize = 64;
+/// Maximum simultaneous open directory descriptors held by [`remove_dir_tree`],
+/// well below default `RLIMIT_NOFILE` even under concurrent requests. Deeper
+/// trees evict older handles and reopen them safely via `open_subdir` (`O_NOFOLLOW`)
+/// when unwinding.
+const MAX_OPEN_REMOVE_FDS: usize = 32;
 
-/// Iteratively removes a directory subtree relative to `parent_dir/name` using
-/// directory FDs and `O_NOFOLLOW`, never recursing onto the call stack and
-/// never following symlinks.
+/// Hard nesting ceiling for [`remove_dir_tree`] (well above `FsRoots`'s traversal
+/// depth so every tree the API can create can also be removed).
+const MAX_REMOVE_DEPTH: usize = 512;
+
+/// Iteratively removes a directory subtree relative to `parent/name` using
+/// directory FDs and `O_NOFOLLOW`, never recursing onto the call stack, never
+/// following symlinks, and capping simultaneously open FDs at [`MAX_OPEN_REMOVE_FDS`].
 fn remove_dir_tree(parent: &CapDir, name: &OsStr) -> io::Result<()> {
     struct Frame {
-        dir: CapDir,
-        /// Parent directory and entry name to `rmdir` once `dir` is emptied.
-        parent_idx: Option<usize>,
+        dir: Option<CapDir>,
         name: OsString,
         pending: Vec<OsString>,
+    }
+
+    /// Reopens the directory for `stack[target_idx]` starting from the nearest
+    /// still-open ancestor (or `parent`) using `open_subdir` (`O_NOFOLLOW`),
+    /// evicting an older open handle first if needed to stay within the FD cap.
+    fn ensure_open<'a>(
+        parent: &CapDir,
+        stack: &'a mut [Frame],
+        target_idx: usize,
+        open_fds: &mut usize,
+    ) -> io::Result<&'a CapDir> {
+        if stack[target_idx].dir.is_some() {
+            return Ok(stack[target_idx].dir.as_ref().expect("checked is_some"));
+        }
+        // Evict oldest open handle(s) before opening new ones.
+        while *open_fds >= MAX_OPEN_REMOVE_FDS {
+            let Some(evict_idx) = stack[..target_idx].iter().position(|f| f.dir.is_some()) else {
+                break;
+            };
+            stack[evict_idx].dir = None;
+            *open_fds -= 1;
+        }
+        // Walk down from the closest open ancestor (or `parent`) without caching
+        // intermediate handles so at most one temporary FD is live during reopen.
+        let nearest = stack[..target_idx].iter().rposition(|f| f.dir.is_some());
+        let cur: CapDir = match nearest {
+            Some(anc_idx) => {
+                let mut d = stack[anc_idx]
+                    .dir
+                    .as_ref()
+                    .expect("checked is_some")
+                    .open_subdir(&stack[anc_idx + 1].name)?;
+                for f in &stack[anc_idx + 2..=target_idx] {
+                    d = d.open_subdir(&f.name)?;
+                }
+                d
+            }
+            None => {
+                let mut d = parent.open_subdir(&stack[0].name)?;
+                for f in &stack[1..=target_idx] {
+                    d = d.open_subdir(&f.name)?;
+                }
+                d
+            }
+        };
+        stack[target_idx].dir = Some(cur);
+        *open_fds += 1;
+        Ok(stack[target_idx].dir.as_ref().expect("just inserted"))
     }
 
     let root_dir = parent.open_subdir(name)?;
     let root_entries = root_dir.list_names()?.into_iter().map(|e| e.name).collect();
     let mut stack = vec![Frame {
-        dir: root_dir,
-        parent_idx: None,
+        dir: Some(root_dir),
         name: name.to_os_string(),
         pending: root_entries,
     }];
+    let mut open_fds: usize = 1;
 
     while !stack.is_empty() {
-        let depth = stack.len();
-        let top = stack.last_mut().expect("non-empty stack");
-        if let Some(child) = top.pending.pop() {
-            let meta = match top.dir.stat_nofollow(&child) {
+        let top_idx = stack.len() - 1;
+        let next_child = stack[top_idx].pending.pop();
+        if let Some(child) = next_child {
+            let top_dir = ensure_open(parent, &mut stack, top_idx, &mut open_fds)?;
+            let meta = match top_dir.stat_nofollow(&child) {
                 Ok(m) => m,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e),
             };
             if meta.kind == EntryKind::Dir {
-                if depth >= MAX_REMOVE_DEPTH {
+                if top_idx + 1 >= MAX_REMOVE_DEPTH {
                     return Err(io::Error::other("directory tree exceeds maximum safe depth"));
                 }
-                let sub = match top.dir.open_subdir(&child) {
+                let sub = match top_dir.open_subdir(&child) {
                     Ok(d) => d,
                     Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                     Err(e) => return Err(e),
                 };
                 let sub_entries = sub.list_names()?.into_iter().map(|e| e.name).collect();
-                let parent_idx = stack.len() - 1;
+                // Evict the oldest open ancestor before keeping the new handle.
+                while open_fds >= MAX_OPEN_REMOVE_FDS {
+                    let Some(evict_idx) = stack.iter().position(|f| f.dir.is_some()) else {
+                        break;
+                    };
+                    stack[evict_idx].dir = None;
+                    open_fds -= 1;
+                }
                 stack.push(Frame {
-                    dir: sub,
-                    parent_idx: Some(parent_idx),
+                    dir: Some(sub),
                     name: child,
                     pending: sub_entries,
                 });
+                open_fds += 1;
             } else {
-                match top.dir.unlink(&child) {
+                match top_dir.unlink(&child) {
                     Ok(()) => {}
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                     Err(e) => return Err(e),
@@ -260,10 +320,15 @@ fn remove_dir_tree(parent: &CapDir, name: &OsStr) -> io::Result<()> {
             }
         } else {
             let finished = stack.pop().expect("non-empty stack");
+            if finished.dir.is_some() {
+                open_fds -= 1;
+            }
             drop(finished.dir);
-            let owner = match finished.parent_idx {
-                Some(idx) => &stack[idx].dir,
-                None => parent,
+            let owner = if stack.is_empty() {
+                parent
+            } else {
+                let owner_idx = stack.len() - 1;
+                ensure_open(parent, &mut stack, owner_idx, &mut open_fds)?
             };
             match owner.rmdir(&finished.name) {
                 Ok(()) => {}
@@ -533,7 +598,7 @@ mod imp {
             let proc_fd = format!("/proc/self/fd/{}", path_fd.as_raw_fd());
             match chmodat(CWD, proc_fd.as_str(), m, AtFlags::empty()) {
                 Ok(()) => Ok(()),
-                Err(Errno::NOENT | Errno::ACCES)
+                Err(Errno::NOENT | Errno::ACCESS)
                     if ft == FileType::RegularFile || ft == FileType::Directory =>
                 {
                     let fd = open_child_fd(
@@ -944,5 +1009,25 @@ mod tests {
 
         // Restore mode before TempDir drops.
         std::fs::set_permissions(&exec_only, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn cap_dir_removes_deep_65_level_tree_within_fd_budget() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root_path = std::fs::canonicalize(tmp.path()).unwrap();
+        let root = CapDir::open_root(&root_path).unwrap();
+
+        // Create a 65-level nested directory tree with a leaf file.
+        let mut cur = root.try_clone().unwrap();
+        for level in 0..65 {
+            let name = OsString::from(format!("d{level}"));
+            cur.create_dir(&name).unwrap();
+            cur = cur.open_subdir(&name).unwrap();
+        }
+        cur.create_new_file(OsStr::new("leaf.txt"), 0o600).unwrap();
+        drop(cur);
+
+        root.remove_entry(OsStr::new("d0"), true).unwrap();
+        assert!(!root_path.join("d0").exists());
     }
 }

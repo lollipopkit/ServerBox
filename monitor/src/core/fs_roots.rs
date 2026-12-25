@@ -293,6 +293,12 @@ enum LookupComp {
 }
 
 #[cfg(unix)]
+fn path_requires_dir(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    bytes.len() > 1 && (bytes.ends_with(b"/") || bytes.ends_with(b"/."))
+}
+
+#[cfg(unix)]
 fn push_components_front(queue: &mut std::collections::VecDeque<LookupComp>, path: &Path) {
     let mut items = Vec::new();
     for c in path.components() {
@@ -859,7 +865,7 @@ impl FsRoots {
         const MAX_DEPTH: usize = 128;
 
         let path = Self::check_absolute(requested)?;
-        let require_dir = requested.len() > 1 && requested.ends_with('/');
+        let mut require_dir = path_requires_dir(&path);
         let mut queue = VecDeque::new();
         push_components_front(&mut queue, &path);
 
@@ -918,6 +924,13 @@ impl FsRoots {
                                     return Err(FsDenied::OutsideRoots);
                                 }
                                 let target = cur_dir.readlink(&name).map_err(|_| FsDenied::OutsideRoots)?;
+                                // A final symlink whose target ends in `/` or `/.`
+                                // requires the resolved final target to be a directory,
+                                // without imposing that on subsequent components of
+                                // intermediate symlinks (e.g. `alias/x` with `alias -> dir/`).
+                                if queue.is_empty() && path_requires_dir(&target) {
+                                    require_dir = true;
+                                }
                                 push_components_front(&mut queue, &target);
                                 continue;
                             }
@@ -1896,21 +1909,66 @@ mod tests {
             Err(FsOpError::Denied(FsDenied::OutsideRoots))
         ));
 
-        // Trailing slash on a regular file is refused, and trailing slash on
-        // a symlink never causes `resolve_entry` / `prepare_remove` to follow it.
-        let file_with_slash = format!("{}/", allowed_file.display());
-        assert_eq!(roots2.resolve_existing(&file_with_slash), Err(FsDenied::OutsideRoots));
+        // Trailing `/` or `/.` on a regular file is refused (both directly and
+        // through a final symlink target), while `dir/`, `dir/.`, and
+        // `alias/x` (where `alias -> dir/`) continue to work.
+        for bad_file_dir in [
+            format!("{}/", allowed_file.display()),
+            format!("{}/.", allowed_file.display()),
+        ] {
+            assert_eq!(roots2.resolve_existing(&bad_file_dir), Err(FsDenied::OutsideRoots));
+            assert!(matches!(
+                roots2.open_read(&bad_file_dir),
+                Err(FsOpError::Denied(FsDenied::OutsideRoots))
+            ));
+        }
         let real_dir = root.join("real_dir");
         std::fs::create_dir_all(&real_dir).unwrap();
+        let nested_file = real_dir.join("x.txt");
+        std::fs::write(&nested_file, b"x").unwrap();
+
+        assert_eq!(
+            roots2.resolve_existing(&format!("{}/", real_dir.display())),
+            Ok(real_dir.clone())
+        );
+        assert_eq!(
+            roots2.resolve_existing(&format!("{}/.", real_dir.display())),
+            Ok(real_dir.clone())
+        );
+
+        let link_file_slash = root.join("link_file_slash");
+        std::os::unix::fs::symlink(format!("{}/", allowed_file.display()), &link_file_slash).unwrap();
+        let link_file_dot = root.join("link_file_dot");
+        std::os::unix::fs::symlink(format!("{}/.", allowed_file.display()), &link_file_dot).unwrap();
+        assert_eq!(
+            roots2.resolve_existing(link_file_slash.to_str().unwrap()),
+            Err(FsDenied::OutsideRoots)
+        );
+        assert_eq!(
+            roots2.resolve_existing(link_file_dot.to_str().unwrap()),
+            Err(FsDenied::OutsideRoots)
+        );
+
+        let dir_alias_slash = root.join("dir_alias_slash");
+        std::os::unix::fs::symlink(format!("{}/", real_dir.display()), &dir_alias_slash).unwrap();
+        assert_eq!(
+            roots2.resolve_existing(dir_alias_slash.join("x.txt").to_str().unwrap()),
+            Ok(nested_file)
+        );
+
         let sym_to_dir = root.join("sym_to_dir");
         std::os::unix::fs::symlink(&real_dir, &sym_to_dir).unwrap();
-        let sym_with_slash = format!("{}/", sym_to_dir.display());
-        assert_eq!(roots2.resolve_entry(&sym_with_slash), Err(FsDenied::OutsideRoots));
-        assert!(matches!(
-            roots2.prepare_remove(&sym_with_slash),
-            Err(FsOpError::Denied(FsDenied::OutsideRoots))
-        ));
-        assert_eq!(roots2.resolve_existing(&sym_with_slash), Ok(real_dir));
+        for sym_dir_req in [
+            format!("{}/", sym_to_dir.display()),
+            format!("{}/.", sym_to_dir.display()),
+        ] {
+            assert_eq!(roots2.resolve_entry(&sym_dir_req), Err(FsDenied::OutsideRoots));
+            assert!(matches!(
+                roots2.prepare_remove(&sym_dir_req),
+                Err(FsOpError::Denied(FsDenied::OutsideRoots))
+            ));
+            assert_eq!(roots2.resolve_existing(&sym_dir_req), Ok(real_dir.clone()));
+        }
 
         // Mutating `/proc` mount root itself is refused even though listing is allowed.
         let whole = FsRoots::whole_filesystem();
