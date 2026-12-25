@@ -3,14 +3,16 @@
 
 from __future__ import annotations
 
+import gzip
 import http.server
 import importlib.util
+import io
 import json
 import os
-import shutil
 import socketserver
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import unittest
@@ -28,10 +30,16 @@ spec.loader.exec_module(pd)
 
 class _ServingHandler(http.server.BaseHTTPRequestHandler):
     files: dict[str, bytes] = {}
+    redirects: dict[str, str] = {}
     hits: list[str] = []
 
     def do_GET(self) -> None:
         self.hits.append(self.path)
+        if self.path in self.redirects:
+            self.send_response(302)
+            self.send_header("Location", self.redirects[self.path])
+            self.end_headers()
+            return
         data = self.files.get(self.path)
         if data is None:
             self.send_response(404)
@@ -46,9 +54,24 @@ class _ServingHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def _make_raw_tar_gz(entries: list[tuple[str, bytes, int]]) -> bytes:
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as gz:
+        with tarfile.open(fileobj=gz, mode="w") as tf:
+            for name, payload, ttype in entries:
+                ti = tarfile.TarInfo(name=name)
+                ti.type = ttype
+                if ttype == tarfile.SYMTYPE:
+                    ti.linkname = "/etc/passwd"
+                    tf.addfile(ti)
+                else:
+                    ti.size = len(payload)
+                    tf.addfile(ti, io.BytesIO(payload))
+    return buf.getvalue()
+
+
 class Blake3Tests(unittest.TestCase):
     def test_official_vectors(self) -> None:
-        # Official BLAKE3 test vectors (empty, 1-byte, 64-byte, 1024-byte, 1025-byte).
         self.assertEqual(
             pd._blake3_hex(b""),
             "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
@@ -77,7 +100,7 @@ class Blake3Tests(unittest.TestCase):
             h.update(data[off : off + 97])
         self.assertEqual(h.hexdigest(), pd._blake3_hex(data))
 
-    def test_verify_blake3sums_file(self) -> None:
+    def test_verify_blake3sums_file_and_symlinks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             a = root / "a.fsba"
@@ -103,6 +126,40 @@ class Blake3Tests(unittest.TestCase):
             sums.write_text(f"{'0' * 64}  ../escape.fsba\n", encoding="utf-8")
             with self.assertRaises(RuntimeError):
                 pd._verify_blake3sums_file(sums)
+
+            # Intermediate symlink directory must fail.
+            link_dir = root / "linkdir"
+            link_dir.symlink_to(b_dir)
+            sums.write_text(
+                f"{pd._blake3_hex(b.read_bytes())}  linkdir/icon.png\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(RuntimeError):
+                pd._verify_blake3sums_file(sums)
+
+
+class TarHardeningTests(unittest.TestCase):
+    def test_rejects_unsafe_paths_symlinks_duplicates_and_oversized(self) -> None:
+        for bad_name in ("../escape", "/abs/path", "./manifest.json", "a//b", "dir/"):
+            arc = _make_raw_tar_gz([(bad_name, b"x", tarfile.REGTYPE)])
+            with self.assertRaises(RuntimeError, msg=bad_name):
+                pd._extract_verified_tar_files(arc, "serverbox.test")
+
+        sym_arc = _make_raw_tar_gz([("link", b"", tarfile.SYMTYPE)])
+        with self.assertRaises(RuntimeError):
+            pd._extract_verified_tar_files(sym_arc, "serverbox.test")
+
+        dup_arc = _make_raw_tar_gz([
+            ("manifest.json", b"{}", tarfile.REGTYPE),
+            ("manifest.json", b"{}", tarfile.REGTYPE),
+        ])
+        with self.assertRaises(RuntimeError):
+            pd._extract_verified_tar_files(dup_arc, "serverbox.test")
+
+        # Highly compressible payload exceeding 2 * MAX_STORE_PACKAGE_BYTES must be rejected.
+        huge = _make_raw_tar_gz([("bomb.bin", b"\x00" * (2 * pd.MAX_STORE_PACKAGE_BYTES + 1), tarfile.REGTYPE)])
+        with self.assertRaises(RuntimeError):
+            pd._extract_verified_tar_files(huge, "serverbox.test")
 
 
 class PrebuiltTests(unittest.TestCase):
@@ -185,12 +242,21 @@ class PrebuiltTests(unittest.TestCase):
             base_dir, pkg_dir = self._make_fake_repo(root, is_desk=True)
             h0 = pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True)
 
-            # Build artifacts and prebuilt.json must NOT affect inputsBlake3.
+            # Build artifacts, dev backend.wasm, and prebuilt.json must NOT affect inputsBlake3.
             (pkg_dir / "target").mkdir()
             (pkg_dir / "target" / "junk.wasm").write_bytes(b"123")
+            (pkg_dir / "backend.wasm").write_bytes(b"\x00asm")
             (pkg_dir / "scratch.fsba").write_bytes(b"456")
             (base_dir / "prebuilt.json").write_text("{}", encoding="utf-8")
             self.assertEqual(pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True), h0)
+
+            # Custom builder image MUST change inputsBlake3.
+            self.assertNotEqual(
+                pd._compute_package_inputs_blake3(
+                    root, pkg_dir, is_desk=True, builder_image="rust:custom"
+                ),
+                h0,
+            )
 
             # Editing UI, Rust source, shared SDK, or SIGNATURE MUST invalidate inputsBlake3.
             (pkg_dir / "ui" / "App.svelte").write_text("<span/>\n", encoding="utf-8")
@@ -205,29 +271,52 @@ class PrebuiltTests(unittest.TestCase):
             h3 = pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=True)
             self.assertNotEqual(h3, h2)
 
-    def test_validate_prebuilt_url_rejects_non_https(self) -> None:
+    def test_validate_prebuilt_url_and_redirects(self) -> None:
         pd._validate_prebuilt_url("https://serverbox.lollipopkit.com/plugins/a.fsba")
         pd._validate_prebuilt_url("http://127.0.0.1:8080/a.fsba")
         pd._validate_prebuilt_url("http://localhost:8080/a.fsba")
-        with self.assertRaises(RuntimeError):
-            pd._validate_prebuilt_url("http://evil.example.com/a.fsba")
-        with self.assertRaises(RuntimeError):
-            pd._validate_prebuilt_url("file:///etc/passwd")
+        for bad in (
+            "http://evil.example.com/a.fsba",
+            "https://user:pass@serverbox.lollipopkit.com/a.fsba",
+            "file:///etc/passwd",
+        ):
+            with self.assertRaises(pd._PrebuiltUrlError, msg=bad):
+                pd._validate_prebuilt_url(bad)
 
-    def test_prebuilt_fetch_cache_invalidation_and_tamper_rejection(self) -> None:
+        # Redirect from loopback HTTP to non-loopback HTTP must abort immediately without retry.
+        handler_cls = type(
+            "RedirectHandler",
+            (_ServingHandler,),
+            {"files": {}, "redirects": {"/redir": "http://evil.example.com/a.fsba"}, "hits": []},
+        )
+        httpd = socketserver.TCPServer(("127.0.0.1", 0), handler_cls)
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with self.assertRaises(pd._PrebuiltUrlError):
+                pd._download_prebuilt_bytes(f"http://127.0.0.1:{port}/redir")
+            self.assertEqual(len(handler_cls.hits), 1)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_prebuilt_fetch_cache_repack_invalidation_and_tamper_rejection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             base_dir, pkg_dir = self._make_fake_repo(root, is_desk=False)
             out_dir = root / "out"
-            # Pack a valid archive whose embedded SIGNATURE matches pkg_dir/SIGNATURE.
-            files = {
+            committed_sig = (pkg_dir / "SIGNATURE").read_bytes()
+            legacy_sig = (json.dumps({"key": pd.DEFAULT_SIGNING_KEY_ID, "signature": "BBBB"}) + "\n").encode("utf-8")
+            base_files = {
                 "manifest.json": (pkg_dir / "manifest.json").read_bytes(),
                 "backend.wasm": b"\x00asm\x01\x00\x00\x00",
                 "LICENSE": (root / "LICENSE").read_bytes(),
-                "SIGNATURE": (pkg_dir / "SIGNATURE").read_bytes(),
             }
-            fsba = pd.pack_fsba(pkg_dir, files=files)
-            fsba_b3 = pd._blake3_hex(fsba)
+            remote_fsba = pd.pack_fsba(pkg_dir, files={**base_files, "SIGNATURE": legacy_sig})
+            normalized_fsba = pd.pack_fsba(pkg_dir, files={**base_files, "SIGNATURE": committed_sig})
+            remote_b3 = pd._blake3_hex(remote_fsba)
+            normalized_b3 = pd._blake3_hex(normalized_fsba)
             inputs_b3 = pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=False)
             pd._write_prebuilt_manifest(
                 base_dir,
@@ -235,7 +324,8 @@ class PrebuiltTests(unittest.TestCase):
                     "serverbox.alpha": {
                         "version": "0.1.0",
                         "url": "serverbox.alpha-0.1.0.fsba",
-                        "blake3": fsba_b3,
+                        "blake3": remote_b3,
+                        "outputBlake3": normalized_b3,
                         "inputsBlake3": inputs_b3,
                     }
                 },
@@ -244,7 +334,7 @@ class PrebuiltTests(unittest.TestCase):
             handler_cls = type(
                 "TestHandler",
                 (_ServingHandler,),
-                {"files": {"/serverbox.alpha-0.1.0.fsba": fsba}, "hits": []},
+                {"files": {"/serverbox.alpha-0.1.0.fsba": remote_fsba}, "redirects": {}, "hits": []},
             )
             httpd = socketserver.TCPServer(("127.0.0.1", 0), handler_cls)
             port = httpd.server_address[1]
@@ -252,35 +342,56 @@ class PrebuiltTests(unittest.TestCase):
             thread.start()
             try:
                 base_url = f"http://127.0.0.1:{port}/"
-                # Mock OpenSSL ML-DSA-87 check since test uses a dummy signature.
-                with mock.patch.object(pd, "_openssl_supports_mldsa87", return_value=False):
-                    # 1. Cold fetch succeeds via HTTP and writes verified .fsba.
+                with (
+                    mock.patch.object(pd, "_openssl_supports_mldsa87", return_value=True),
+                    mock.patch.object(pd, "_verify_signature_with_pubkey", return_value=None) as verify_mock,
+                ):
+                    # 1. Cold fetch downloads legacy archive, verifies BOTH signatures, writes normalized .fsba.
                     missing, expected = pd._try_fetch_prebuilt_packages(
                         root, base_dir, out_dir, ["alpha"], is_desk=False, base_url_override=base_url
                     )
                     self.assertEqual(missing, [])
                     self.assertEqual(len(handler_cls.hits), 1)
-                    self.assertEqual((out_dir / "serverbox.alpha.fsba").read_bytes(), fsba)
+                    self.assertEqual(verify_mock.call_count, 2)
+                    self.assertEqual((out_dir / "serverbox.alpha.fsba").read_bytes(), normalized_fsba)
                     self.assertEqual(expected, {(out_dir / "serverbox.alpha.fsba").resolve()})
 
-                    # 2. Second run hits local output cache without making an HTTP request.
+                    # 2. Second run hits local output cache via outputBlake3 with ZERO HTTP requests.
                     missing, _ = pd._try_fetch_prebuilt_packages(
                         root, base_dir, out_dir, ["alpha"], is_desk=False, base_url_override=base_url
                     )
                     self.assertEqual(missing, [])
                     self.assertEqual(len(handler_cls.hits), 1)
 
-                    # 3. Tampered remote bytes fail BLAKE3 check and fall back cleanly.
+                    # 3. Pre-existing raw legacy archive in out_path is normalized and written back locally.
+                    (out_dir / "serverbox.alpha.fsba").write_bytes(remote_fsba)
+                    missing, _ = pd._try_fetch_prebuilt_packages(
+                        root, base_dir, out_dir, ["alpha"], is_desk=False, base_url_override=base_url
+                    )
+                    self.assertEqual(missing, [])
+                    self.assertEqual(len(handler_cls.hits), 1)
+                    self.assertEqual((out_dir / "serverbox.alpha.fsba").read_bytes(), normalized_fsba)
+
+                    # 4. Tampered remote bytes fail BLAKE3 check and fall back cleanly.
                     (out_dir / "serverbox.alpha.fsba").unlink()
-                    handler_cls.files["/serverbox.alpha-0.1.0.fsba"] = fsba + b"corrupt"
+                    handler_cls.files["/serverbox.alpha-0.1.0.fsba"] = remote_fsba + b"corrupt"
                     missing, _ = pd._try_fetch_prebuilt_packages(
                         root, base_dir, out_dir, ["alpha"], is_desk=False, base_url_override=base_url
                     )
                     self.assertEqual(missing, ["alpha"])
                     self.assertFalse((out_dir / "serverbox.alpha.fsba").exists())
 
-                    # 4. Restore good remote bytes, then edit local source -> inputsBlake3 mismatch!
-                    handler_cls.files["/serverbox.alpha-0.1.0.fsba"] = fsba
+                    # 5. Signature verification failure rejects even BLAKE3-matching bytes.
+                    handler_cls.files["/serverbox.alpha-0.1.0.fsba"] = remote_fsba
+                    verify_mock.side_effect = RuntimeError("bad sig")
+                    missing, _ = pd._try_fetch_prebuilt_packages(
+                        root, base_dir, out_dir, ["alpha"], is_desk=False, base_url_override=base_url
+                    )
+                    self.assertEqual(missing, ["alpha"])
+                    self.assertFalse((out_dir / "serverbox.alpha.fsba").exists())
+                    verify_mock.side_effect = None
+
+                    # 6. Local source edit invalidates inputsBlake3.
                     (pkg_dir / "src" / "lib.rs").write_text("// edited locally\n", encoding="utf-8")
                     missing, _ = pd._try_fetch_prebuilt_packages(
                         root, base_dir, out_dir, ["alpha"], is_desk=False, base_url_override=base_url
@@ -290,7 +401,17 @@ class PrebuiltTests(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
-    def test_build_from_source_env_disables_prebuilt(self) -> None:
+    def test_write_prebuilt_preserves_custom_base_url_on_merge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            custom_url = "https://mirror.example.com/plugins/"
+            pd._write_prebuilt_manifest(pdir, {"serverbox.a": {"version": "1.0.0"}}, base_url=custom_url)
+            pd._write_prebuilt_manifest(pdir, {"serverbox.b": {"version": "2.0.0"}}, merge_existing=True)
+            loaded_url, pkgs = pd._load_prebuilt_manifest(pdir)
+            self.assertEqual(loaded_url, custom_url)
+            self.assertEqual(sorted(pkgs.keys()), ["serverbox.a", "serverbox.b"])
+
+    def test_build_from_source_env_and_write_prebuilt_guards(self) -> None:
         env = dict(os.environ, BUILD_FROM_SOURCE="1")
         res = subprocess.run(
             [sys.executable, str(SCRIPT_PATH), "build-bundled", "--prebuilt-only"],
@@ -301,6 +422,26 @@ class PrebuiltTests(unittest.TestCase):
         )
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("BUILD_FROM_SOURCE", res.stderr)
+
+        # --write-prebuilt with --no-signature must fail fast.
+        res2 = subprocess.run(
+            [sys.executable, str(SCRIPT_PATH), "build-bundled", "--write-prebuilt", "--no-signature"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertNotEqual(res2.returncode, 0)
+        self.assertIn("--write-prebuilt", res2.stderr)
+
+        # --write-prebuilt with --sign (without --write-signatures) must fail fast.
+        res3 = subprocess.run(
+            [sys.executable, str(SCRIPT_PATH), "build-bundled", "--write-prebuilt", "--sign"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertNotEqual(res3.returncode, 0)
+        self.assertIn("--write-signatures", res3.stderr)
 
 
 if __name__ == "__main__":

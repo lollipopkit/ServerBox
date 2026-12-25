@@ -669,8 +669,8 @@ final class PluginCatalog {
     PluginCatalogEntry entry,
   ) async {
     final bytes = await service.downloadFsba(entry.downloadUrl);
-    final expectedBlake3 = entry.blake3;
-    if (expectedBlake3 != null) {
+    final expectedBlake3 = entry.blake3?.trim().toLowerCase();
+    if (expectedBlake3 != null && expectedBlake3.isNotEmpty) {
       final actual = blake3HexDart(bytes).toLowerCase();
       if (actual != expectedBlake3) {
         throw FormatException(
@@ -679,8 +679,8 @@ final class PluginCatalog {
       }
     }
     // TODO(#2369): remove legacy sha256 verification once older catalogs drop sha256.
-    final expectedSha = entry.sha256;
-    if (expectedSha != null) {
+    final expectedSha = entry.sha256?.trim().toLowerCase();
+    if (expectedSha != null && expectedSha.isNotEmpty) {
       final actual = crypto.sha256.convert(bytes).toString().toLowerCase();
       if (actual != expectedSha) {
         throw FormatException(

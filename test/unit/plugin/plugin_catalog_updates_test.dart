@@ -1456,6 +1456,30 @@ void main() {
         () => PluginCatalog.downloadAndVerify(svc, bad),
         throwsA(isA<FormatException>()),
       );
+
+      // Uppercase BLAKE3 hex is normalized; dual-digest rejects when either mismatches.
+      final upperGood = PluginCatalogEntry(
+        id: 'serverbox.battery',
+        version: '0.3.0',
+        title: 'Battery',
+        downloadUrl: 'https://cdn.example/pkg.fsba',
+        blake3: goodB3.toUpperCase(),
+        sha256: crypto.sha256.convert(payload).toString().toUpperCase(),
+      );
+      expect(await PluginCatalog.downloadAndVerify(svc, upperGood), payload);
+
+      final mismatchSha = PluginCatalogEntry(
+        id: 'serverbox.battery',
+        version: '0.3.0',
+        title: 'Battery',
+        downloadUrl: 'https://cdn.example/pkg.fsba',
+        blake3: goodB3,
+        sha256: '0' * 64,
+      );
+      await expectLater(
+        () => PluginCatalog.downloadAndVerify(svc, mismatchSha),
+        throwsA(isA<FormatException>()),
+      );
     });
   });
 }

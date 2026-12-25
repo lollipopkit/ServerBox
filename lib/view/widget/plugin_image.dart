@@ -675,9 +675,9 @@ abstract final class PluginImageCache {
     List<String> httpAllow = const [],
   }) {
     final fp = PluginHttpPolicy.cacheFingerprint(httpAllow);
-    final digestKey = expectedBlake3 != null && expectedBlake3.isNotEmpty
-        ? 'b3=$expectedBlake3:${expectedSha256 ?? ''}'
-        : (expectedSha256 ?? '');
+    final normB3 = expectedBlake3?.trim().toLowerCase() ?? '';
+    final normSha = expectedSha256?.trim().toLowerCase() ?? '';
+    final digestKey = normB3.isNotEmpty ? 'b3=$normB3:sha=$normSha' : normSha;
     return fp.isEmpty
         ? 'https:$url:$digestKey:$maxBytes'
         : 'https:$url:$digestKey:$maxBytes:allow=$fp';

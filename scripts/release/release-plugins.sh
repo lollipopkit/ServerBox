@@ -55,7 +55,7 @@ Usage: scripts/release/release-plugins.sh [options]
   --dry-run           Build, sign, and verify locally without uploading
   --overwrite         Use short cache TTL when replacing an existing .fsba version on R2
   --write-prebuilt    Update plugins/prebuilt.json and monitor/apps/prebuilt.json
-  --no-desk           Exclude Monitor desk apps (monitor/apps/) from the release
+  --no-desk           Exclude Monitor desk apps (only allowed with --dry-run)
   --unsigned          Build without signing (only allowed with --dry-run)
   -h, --help          Show this help
 EOF
@@ -86,6 +86,10 @@ if [ "$SIGN" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
   echo "Refusing to publish unsigned plugins (pass --dry-run to test unsigned locally)." >&2
   exit 1
 fi
+if [ "$INCLUDE_DESK" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+  echo "Refusing to publish with --no-desk: shared plugins/index.json must retain Monitor desk apps (use --dry-run to test locally)." >&2
+  exit 1
+fi
 
 require_cmd() {
   command -v "$1" >/dev/null 2>&1 || { echo "Missing required command: $1" >&2; exit 1; }
@@ -105,6 +109,7 @@ fi
 # Run preflight Git checks BEFORE invoking 1Password or compiling.
 if [ "${SBM_RELEASE_IN_OP:-0}" != "1" ] && [ "$DRY_RUN" -eq 0 ]; then
   dirty_paths=(
+    LICENSE
     plugins
     crates/sbm_plugin_sdk
     crates/sbm_app_runtime/wit
