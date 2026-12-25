@@ -52,7 +52,7 @@ remote() { printf '%s\n' "$1" | ssh "$build" sh -s; }
 # Build all bundled desk apps into store/desk/ first: the agent embeds every
 # package listed in `monitor/src/apps/catalog.rs` via `include_bytes!`.
 echo "==> build: desk apps"
-python3 "$root/scripts/plugin-dev.py" build-desk --docker
+python3 "$root/scripts/plugin-dev.py" build-desk --prebuilt --docker
 
 echo "==> build: agent on $build"
 src=$("$root/scripts/sync-source.sh" "$build")

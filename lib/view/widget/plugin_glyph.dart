@@ -21,8 +21,9 @@ class PluginGlyphBadge extends StatelessWidget {
   final Uint8List? iconBytes;
   final String? iconMime;
 
-  /// Remote HTTPS icon URL + optional SHA-256 digest (e.g. catalog entries).
+  /// Remote HTTPS icon URL + optional BLAKE3 / legacy SHA-256 digest (e.g. catalog entries).
   final String? iconUrl;
+  final String? iconBlake3;
   final String? iconSha256;
 
   const PluginGlyphBadge({
@@ -36,6 +37,7 @@ class PluginGlyphBadge extends StatelessWidget {
     this.iconBytes,
     this.iconMime,
     this.iconUrl,
+    this.iconBlake3,
     this.iconSha256,
   });
 
@@ -76,6 +78,7 @@ class PluginGlyphBadge extends StatelessWidget {
     tone: entry.tone,
     size: size,
     iconUrl: entry.iconUrl,
+    iconBlake3: entry.iconBlake3,
     iconSha256: entry.iconSha256,
   );
 
@@ -166,6 +169,7 @@ class PluginGlyphBadge extends StatelessWidget {
             : iconUrl,
         pluginId: hasPackaged ? pluginId : null,
         pluginGeneration: hasPackaged ? pluginGeneration : null,
+        expectedBlake3: (!hasBytes && !hasPackaged) ? iconBlake3 : null,
         expectedSha256: (!hasBytes && !hasPackaged) ? iconSha256 : null,
         allowNetwork: !hasBytes && !hasPackaged && hasRemote,
         maxRemoteBytes: kMaxPluginIconBytes,

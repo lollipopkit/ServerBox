@@ -11,6 +11,7 @@ import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/provider/plugin/catalog.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/res/url.dart';
@@ -1379,5 +1380,82 @@ void main() {
     await container2.read(pluginCatalogProvider.notifier).refresh(force: true);
     expect(onlySuperseded.installedIds, isEmpty);
     expect(refreshCount2, 0);
+  });
+
+  group('BLAKE3 catalog digest verification', () {
+    test('parseBytes accepts blake3-only official entries and rejects malformed blake3', () {
+      final base = Uri.parse('https://serverbox.lollipopkit.com/plugins/index.json');
+      final goodB3 = 'b' * 64;
+      final raw = _jsonBytes({
+        'plugins': [
+          {
+            'id': 'serverbox.battery',
+            'version': '0.3.0',
+            'url': 'serverbox.battery-0.3.0.fsba',
+            'blake3': goodB3,
+            'signedBy': 'serverbox-plugin-mldsa87-2026',
+          },
+          {
+            'id': 'serverbox.gpu',
+            'version': '0.3.0',
+            'url': 'serverbox.gpu-0.3.0.fsba',
+            'blake3': 'not-hex',
+            'signedBy': 'serverbox-plugin-mldsa87-2026',
+          },
+        ],
+      });
+      final entries = PluginCatalog.parseBytes(
+        raw,
+        base,
+        requireOfficialSignature: true,
+        isOfficial: true,
+      );
+      expect(entries, hasLength(1));
+      expect(entries.single.id, 'serverbox.battery');
+      expect(entries.single.blake3, goodB3);
+      expect(entries.single.sha256, isNull);
+      expect(entries.single.hasIntegrityDigest, isTrue);
+      expect(
+        PluginCatalog.canAutoUpdate(
+          _info(id: 'serverbox.battery', version: '0.2.0'),
+          entries.single,
+        ),
+        isTrue,
+      );
+    });
+
+    test('downloadAndVerify checks blake3 and rejects tampered bytes', () async {
+      final payload = Uint8List.fromList(utf8.encode('fake-fsba-payload'));
+      final goodB3 = blake3HexDart(payload);
+      final svc = PluginService(
+        dio: Dio()
+          ..httpClientAdapter = _MapHttpAdapter({
+            'https://cdn.example/pkg.fsba': payload,
+          }),
+        ffiAdapter: _StubFfiAdapter(const {}),
+      );
+      addTearDown(svc.dispose);
+
+      final good = PluginCatalogEntry(
+        id: 'serverbox.battery',
+        version: '0.3.0',
+        title: 'Battery',
+        downloadUrl: 'https://cdn.example/pkg.fsba',
+        blake3: goodB3,
+      );
+      expect(await PluginCatalog.downloadAndVerify(svc, good), payload);
+
+      final bad = PluginCatalogEntry(
+        id: 'serverbox.battery',
+        version: '0.3.0',
+        title: 'Battery',
+        downloadUrl: 'https://cdn.example/pkg.fsba',
+        blake3: '0' * 64,
+      );
+      await expectLater(
+        () => PluginCatalog.downloadAndVerify(svc, bad),
+        throwsA(isA<FormatException>()),
+      );
+    });
   });
 }

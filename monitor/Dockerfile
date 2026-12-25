@@ -49,13 +49,13 @@ COPY assets/catalog/repos.toml /assets/catalog/repos.toml
 # The built-in web apps (`stacks::builtin`), embedded the same way: from
 # `src/stacks/` that is `/store/apps`.
 COPY store/apps/ /store/apps/
-# The shipped desk app packages (`apps::catalog`; built by
-# `python3 scripts/plugin-dev.py build-desk --docker`), embedded from
+# The shipped desk app packages (`apps::catalog`; fetched/built by
+# `python3 scripts/plugin-dev.py build-desk --prebuilt --docker`), embedded from
 # `src/apps/`: also `/store/desk`.
 COPY store/desk/ /store/desk/
 RUN for id in agent_tools cleanup inference kernel proxy tailscale ubuntu_pro; do \
       test -f "/store/desk/serverbox.${id}.fsba" \
-        || { echo "Missing /store/desk/serverbox.${id}.fsba; run 'python3 scripts/plugin-dev.py build-desk --docker' first" >&2; exit 1; }; \
+        || { echo "Missing /store/desk/serverbox.${id}.fsba; run 'python3 scripts/plugin-dev.py build-desk --prebuilt --docker' first" >&2; exit 1; }; \
     done
 # Local inference's engines (`stacks::builtin::parts`): from `src/stacks/`,
 # `../../inference` is `/app/inference`.
@@ -107,7 +107,7 @@ COPY --from=backend-builder /app/target/release/server_box_monitor .
 COPY --from=frontend-builder /app/monitor/frontend/dist ./frontend/dist/
 
 # Copy configuration files and prebuilt bundled Wasm plugins (run
-# `python3 scripts/plugin-dev.py build-bundled --docker && python3 scripts/plugin-dev.py build-desk --docker`
+# `python3 scripts/plugin-dev.py build-bundled --prebuilt --docker && python3 scripts/plugin-dev.py build-desk --prebuilt --docker`
 # before local `docker build`).
 COPY monitor/.env.example .env
 COPY monitor/migrations/ ./migrations/

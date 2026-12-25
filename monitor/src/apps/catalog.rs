@@ -48,9 +48,13 @@ pub struct PluginIndexEntry {
     pub id: String,
     pub version: String,
     pub download_url: String,
+    pub blake3: Option<String>,
+    // TODO(#2369): remove legacy sha256 once older catalogs drop sha256.
     pub sha256: Option<String>,
     pub signed_by: Option<String>,
     pub icon_url: Option<String>,
+    pub icon_blake3: Option<String>,
+    // TODO(#2369): remove legacy icon_sha256 once older catalogs drop iconSha256.
     pub icon_sha256: Option<String>,
 }
 
@@ -129,6 +133,17 @@ pub fn parse_plugin_index(bytes: &[u8], base_url: &url::Url) -> Result<Vec<Plugi
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("wasm");
+        let blake3 = match obj.get("blake3") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(raw)) => {
+                let norm = raw.trim().to_ascii_lowercase();
+                if norm.len() != 64 || !norm.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    continue;
+                }
+                Some(norm)
+            }
+            Some(_) => continue,
+        };
         let sha256 = match obj.get("sha256") {
             None | Some(serde_json::Value::Null) => None,
             Some(serde_json::Value::String(raw)) => {
@@ -176,6 +191,13 @@ pub fn parse_plugin_index(bytes: &[u8], base_url: &url::Url) -> Result<Vec<Plugi
                 .map(|u| u.to_string()),
             _ => None,
         };
+        let icon_blake3 = match obj.get("iconBlake3") {
+            Some(serde_json::Value::String(raw)) => {
+                let norm = raw.trim().to_ascii_lowercase();
+                (norm.len() == 64 && norm.bytes().all(|b| b.is_ascii_hexdigit())).then_some(norm)
+            }
+            _ => None,
+        };
         let icon_sha256 = match obj.get("iconSha256") {
             Some(serde_json::Value::String(raw)) => {
                 let norm = raw.trim().to_ascii_lowercase();
@@ -194,9 +216,11 @@ pub fn parse_plugin_index(bytes: &[u8], base_url: &url::Url) -> Result<Vec<Plugi
                 id: id.to_string(),
                 version: version.to_string(),
                 download_url: resolved.to_string(),
+                blake3,
                 sha256,
                 signed_by,
                 icon_url,
+                icon_blake3,
                 icon_sha256,
             });
         }
@@ -213,7 +237,13 @@ pub fn revocations_in(index: &[u8]) -> Option<String> {
     index.get("revocations").filter(|r| r.is_object()).map(serde_json::Value::to_string)
 }
 
+/// Returns true when [bytes]'s lowercase BLAKE3 hex equals [expected].
+pub fn verify_blake3(bytes: &[u8], expected: &str) -> bool {
+    blake3::hash(bytes).to_hex().as_str().eq_ignore_ascii_case(expected)
+}
+
 /// Returns true when [bytes]'s lowercase SHA-256 hex equals [expected].
+// TODO(#2369): remove legacy verify_sha256 once older catalogs drop sha256.
 pub fn verify_sha256(bytes: &[u8], expected: &str) -> bool {
     hex::encode(Sha256::digest(bytes)).eq_ignore_ascii_case(expected)
 }
@@ -420,7 +450,18 @@ impl DeskCatalog {
     }
 
     /// Returns cached raw `.fsba` bytes for [id] if the cached store package
+    /// already matches [expected_blake3], avoiding redundant downloads.
+    pub fn cached_bytes_if_blake3(&self, id: &str, expected_blake3: &str) -> Option<Vec<u8>> {
+        let store = self.store.read_locked();
+        store
+            .get(id)
+            .filter(|o| verify_blake3(&o.bytes, expected_blake3))
+            .map(|o| o.bytes.clone())
+    }
+
+    /// Returns cached raw `.fsba` bytes for [id] if the cached store package
     /// already matches [expected_sha256], avoiding redundant downloads.
+    // TODO(#2369): remove legacy cached_bytes_if_sha once older catalogs drop sha256.
     pub fn cached_bytes_if_sha(&self, id: &str, expected_sha256: &str) -> Option<Vec<u8>> {
         let store = self.store.read_locked();
         store
@@ -852,6 +893,7 @@ mod tests {
     fn parse_plugin_index_validates_entries_and_blocks_downgrades() {
         let base = url::Url::parse("https://serverbox.lollipopkit.com/plugins/index.json").unwrap();
         let sha = "a".repeat(64);
+        let b3 = "b".repeat(64);
         let raw = serde_json::json!({
             "schema": 1,
             "plugins": [
@@ -860,9 +902,11 @@ mod tests {
                     "version": "0.2.0",
                     "url": null,
                     "downloadUrl": "serverbox.gpu-0.2.0.fsba",
+                    "blake3": b3,
                     "sha256": sha,
                     "signedBy": "serverbox-plugin-mldsa87-2026",
                     "iconUrl": "icons/serverbox.gpu-0.2.0.png",
+                    "iconBlake3": b3,
                     "iconSha256": sha,
                 },
                 {
@@ -882,6 +926,12 @@ mod tests {
                     "sha256": "not-hex",
                 },
                 {
+                    "id": "acme.badb3",
+                    "version": "1.0.0",
+                    "url": "badb3.fsba",
+                    "blake3": "not-hex",
+                },
+                {
                     "id": "serverbox.gpu",
                     "version": "0.9.9",
                     "url": "dup.fsba",
@@ -893,13 +943,17 @@ mod tests {
         assert_eq!(entries[0].id, "serverbox.gpu");
         assert_eq!(entries[0].version, "0.2.0");
         assert_eq!(entries[0].download_url, "https://serverbox.lollipopkit.com/plugins/serverbox.gpu-0.2.0.fsba");
+        assert_eq!(entries[0].blake3.as_deref(), Some(b3.as_str()));
         assert_eq!(entries[0].sha256.as_deref(), Some(sha.as_str()));
         assert_eq!(entries[0].signed_by.as_deref(), Some("serverbox-plugin-mldsa87-2026"));
         assert_eq!(
             entries[0].icon_url.as_deref(),
             Some("https://serverbox.lollipopkit.com/plugins/icons/serverbox.gpu-0.2.0.png")
         );
+        assert_eq!(entries[0].icon_blake3.as_deref(), Some(b3.as_str()));
         assert_eq!(entries[0].icon_sha256.as_deref(), Some(sha.as_str()));
+        assert!(verify_blake3(b"hello", &blake3::hash(b"hello").to_hex()));
+        assert!(!verify_blake3(b"hello", &"0".repeat(64)));
 
         // Explicitly empty array is accepted, whereas a non-empty array with
         // all invalid entries returns Err so callers fail over to a fallback.

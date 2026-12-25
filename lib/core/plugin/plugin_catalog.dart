@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
@@ -47,7 +48,7 @@ final class PluginCatalogEntry {
   static final _idPattern = RegExp(
     r'^[a-z][a-z0-9_]{1,23}\.[a-z][a-z0-9_]{0,23}$',
   );
-  static final _sha256Pattern = RegExp(r'^[0-9a-fA-F]{64}$');
+  static final _hex64Pattern = RegExp(r'^[0-9a-fA-F]{64}$');
   static const _knownHosts = <String>{'app', 'monitor'};
 
   final String id;
@@ -55,11 +56,15 @@ final class PluginCatalogEntry {
   final String title;
   final String? description;
   final String downloadUrl;
+  final String? blake3;
+  // TODO(#2369): remove legacy sha256 once older App/Monitor releases are retired.
   final String? sha256;
   final String? signedBy;
   final String glyph;
   final String tone;
   final String? iconUrl;
+  final String? iconBlake3;
+  // TODO(#2369): remove legacy iconSha256 once older App/Monitor releases are retired.
   final String? iconSha256;
   final List<String> os;
   final List<String> hosts;
@@ -79,11 +84,13 @@ final class PluginCatalogEntry {
     required this.title,
     required this.downloadUrl,
     this.description,
+    this.blake3,
     this.sha256,
     this.signedBy,
     this.glyph = 'extension',
     this.tone = 'sky',
     this.iconUrl,
+    this.iconBlake3,
     this.iconSha256,
     this.os = const [],
     this.hosts = const [],
@@ -95,6 +102,8 @@ final class PluginCatalogEntry {
     this.sourceUrl = '',
     this.isOfficial = false,
   });
+
+  bool get hasIntegrityDigest => blake3 != null || sha256 != null;
 
   /// Display host for attribution (e.g. `example.com`).
   String get sourceHost => Uri.tryParse(sourceUrl)?.host ?? sourceUrl;
@@ -147,10 +156,19 @@ final class PluginCatalogEntry {
     }
     if (version is! String || version.trim().isEmpty) return null;
 
+    final rawBlake3 = raw['blake3'];
+    String? normalizedBlake3;
+    if (rawBlake3 != null) {
+      if (rawBlake3 is! String || !_hex64Pattern.hasMatch(rawBlake3.trim())) {
+        return null;
+      }
+      normalizedBlake3 = rawBlake3.trim().toLowerCase();
+    }
+
     final rawSha = raw['sha256'];
     String? normalizedSha;
     if (rawSha != null) {
-      if (rawSha is! String || !_sha256Pattern.hasMatch(rawSha.trim())) {
+      if (rawSha is! String || !_hex64Pattern.hasMatch(rawSha.trim())) {
         return null;
       }
       normalizedSha = rawSha.trim().toLowerCase();
@@ -220,9 +238,14 @@ final class PluginCatalogEntry {
         iconUrl = null;
       }
     }
+    String? iconBlake3;
+    final rawIconBlake3 = raw['iconBlake3'];
+    if (rawIconBlake3 is String && _hex64Pattern.hasMatch(rawIconBlake3.trim())) {
+      iconBlake3 = rawIconBlake3.trim().toLowerCase();
+    }
     String? iconSha256;
     final rawIconSha = raw['iconSha256'];
-    if (rawIconSha is String && _sha256Pattern.hasMatch(rawIconSha.trim())) {
+    if (rawIconSha is String && _hex64Pattern.hasMatch(rawIconSha.trim())) {
       iconSha256 = rawIconSha.trim().toLowerCase();
     }
 
@@ -286,11 +309,13 @@ final class PluginCatalogEntry {
       title: title,
       description: description,
       downloadUrl: resolvedUrl.toString(),
+      blake3: normalizedBlake3,
       sha256: normalizedSha,
       signedBy: signedBy,
       glyph: glyph,
       tone: tone,
       iconUrl: iconUrl,
+      iconBlake3: iconBlake3,
       iconSha256: iconSha256,
       os: os,
       hosts: hosts,
@@ -637,19 +662,29 @@ final class PluginCatalog {
     );
   }
 
-  /// Downloads [entry.downloadUrl] and verifies its SHA-256 digest when
-  /// declared in the catalog entry.
+  /// Downloads [entry.downloadUrl] and verifies its BLAKE3 (and legacy SHA-256)
+  /// digest when declared in the catalog entry.
   static Future<Uint8List> downloadAndVerify(
     PluginService service,
     PluginCatalogEntry entry,
   ) async {
     final bytes = await service.downloadFsba(entry.downloadUrl);
-    final expected = entry.sha256;
-    if (expected != null) {
-      final actual = crypto.sha256.convert(bytes).toString().toLowerCase();
-      if (actual != expected) {
+    final expectedBlake3 = entry.blake3;
+    if (expectedBlake3 != null) {
+      final actual = blake3HexDart(bytes).toLowerCase();
+      if (actual != expectedBlake3) {
         throw FormatException(
-          'SHA-256 mismatch for ${entry.id}: expected $expected, got $actual',
+          'BLAKE3 mismatch for ${entry.id}: expected $expectedBlake3, got $actual',
+        );
+      }
+    }
+    // TODO(#2369): remove legacy sha256 verification once older catalogs drop sha256.
+    final expectedSha = entry.sha256;
+    if (expectedSha != null) {
+      final actual = crypto.sha256.convert(bytes).toString().toLowerCase();
+      if (actual != expectedSha) {
+        throw FormatException(
+          'SHA-256 mismatch for ${entry.id}: expected $expectedSha, got $actual',
         );
       }
     }
@@ -701,7 +736,7 @@ final class PluginCatalog {
       );
       if (entry == null) continue;
       if (requireOfficialSignature &&
-          (entry.sha256 == null || !entry.hasTrustedFirstPartyClaim)) {
+          (!entry.hasIntegrityDigest || !entry.hasTrustedFirstPartyClaim)) {
         continue;
       }
       validSeen += 1;
@@ -764,7 +799,7 @@ final class PluginCatalog {
     PluginCatalogEntry entry,
   ) {
     if (!entry.isOfficial ||
-        entry.sha256 == null ||
+        !entry.hasIntegrityDigest ||
         !entry.hasTrustedFirstPartyClaim) {
       return false;
     }
