@@ -11,6 +11,7 @@ import { defineConfig, type Plugin } from 'vite'
 const app = process.env.SBM_APP
 if (!app || !/^[a-z][a-z0-9_]*$/.test(app)) throw new Error('SBM_APP=<app folder under monitor/apps>')
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url))
+const appsRoot = process.env.SBM_APPS_DIR || here('../apps')
 
 /// The app's sources live outside this package: their bare imports
 /// (`svelte`, `svelte/reactivity`) resolve as if from here, against the
@@ -28,7 +29,7 @@ function panelModules(): Plugin {
 }
 
 export default defineConfig({
-  root: here(`../apps/${app}/ui`),
+  root: `${appsRoot}/${app}/ui`,
   base: './',
   publicDir: false,
   logLevel: 'warn',
@@ -36,12 +37,12 @@ export default defineConfig({
   resolve: {
     alias: {
       $lk: here('src/desk/lk'),
-      $common: here('../apps/common/ui'),
+      $common: `${appsRoot}/common/ui`,
       'serverbox-desk': here('../sdk/serverbox-desk/src/index.ts'),
     },
   },
   build: {
-    outDir: here(`../apps/${app}/target/ui`),
+    outDir: `${appsRoot}/${app}/target/ui`,
     emptyOutDir: true,
     target: 'es2022',
     assetsDir: 'assets',

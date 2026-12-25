@@ -227,12 +227,11 @@ final class BundledPluginTracker {
     if (dismissed.contains(def.id)) return false;
     if (installedIsDev) return false;
     if (rolledBackFrom == def.version) return false;
-    if (installedSigner != null && installedSigner != bundledSigner) {
+    if (!PluginCatalog.canReplaceSigner(installedSigner, bundledSigner)) {
       return false;
     }
     if (installedVersion == null) return true;
-    if (installedSigner == null &&
-        bundledSigner != null &&
+    if (PluginCatalog.isTrustUpgrade(installedSigner, bundledSigner) &&
         installedVersion == def.version) {
       return true;
     }

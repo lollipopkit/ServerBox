@@ -50,6 +50,10 @@ MAX_HANDSHAKE_BYTES = 16 * 1024
 MAX_WS_MESSAGE_BYTES = 1024 * 1024
 MAX_STORE_PACKAGE_BYTES = 8 * 1024 * 1024
 DEFAULT_SIGNING_KEY_ID = "serverbox-plugin-mldsa87-2026"
+DEFAULT_PREBUILT_BASE_URL = "https://serverbox.lollipopkit.com/plugins/"
+PREBUILT_USER_AGENT = "ServerBox-PluginDev/1.0"
+MAX_TAR_MEMBERS = 512
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 # Pinned to the linux/amd64 manifest of Debian glibc `rust:1-slim` (rustc 1.100.1;
 # multi-arch index digest: sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819).
 # Host rustc architecture and libc affect emitted `wasm32-wasip2` bytes (arm64 vs
@@ -76,6 +80,224 @@ DEFAULT_UI_BUILDER_IMAGE = f"node@{DEFAULT_UI_BUILDER_DIGEST}"
 REPRODUCIBLE_STAGE_ROOT = Path("/tmp/sbm-plugin-src")
 REPRODUCIBLE_STAGE_LOCK = Path("/tmp/sbm-plugin-src.lock")
 KNOWN_HOSTS = frozenset({"app", "monitor"})
+
+_B3_MASK = 0xFFFFFFFF
+_B3_CHUNK_LEN = 1024
+_B3_BLOCK_LEN = 64
+_B3_CHUNK_START = 1
+_B3_CHUNK_END = 2
+_B3_PARENT = 4
+_B3_ROOT = 8
+_B3_IV = (
+    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
+    0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+)
+_B3_PERM = (2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8)
+
+
+def _b3_compress(
+    cv: tuple[int, ...],
+    block_words: list[int],
+    counter: int,
+    block_len: int,
+    flags: int,
+) -> list[int]:
+    m = list(block_words)
+    s0, s1, s2, s3, s4, s5, s6, s7 = cv
+    s8, s9, s10, s11 = _B3_IV[0], _B3_IV[1], _B3_IV[2], _B3_IV[3]
+    s12 = counter & _B3_MASK
+    s13 = (counter >> 32) & _B3_MASK
+    s14 = block_len
+    s15 = flags
+    mask = _B3_MASK
+    for r in range(7):
+        # Column step
+        s0 = (s0 + s4 + m[0]) & mask; t = s12 ^ s0; s12 = ((t >> 16) | (t << 16)) & mask
+        s8 = (s8 + s12) & mask; t = s4 ^ s8; s4 = ((t >> 12) | (t << 20)) & mask
+        s0 = (s0 + s4 + m[1]) & mask; t = s12 ^ s0; s12 = ((t >> 8) | (t << 24)) & mask
+        s8 = (s8 + s12) & mask; t = s4 ^ s8; s4 = ((t >> 7) | (t << 25)) & mask
+
+        s1 = (s1 + s5 + m[2]) & mask; t = s13 ^ s1; s13 = ((t >> 16) | (t << 16)) & mask
+        s9 = (s9 + s13) & mask; t = s5 ^ s9; s5 = ((t >> 12) | (t << 20)) & mask
+        s1 = (s1 + s5 + m[3]) & mask; t = s13 ^ s1; s13 = ((t >> 8) | (t << 24)) & mask
+        s9 = (s9 + s13) & mask; t = s5 ^ s9; s5 = ((t >> 7) | (t << 25)) & mask
+
+        s2 = (s2 + s6 + m[4]) & mask; t = s14 ^ s2; s14 = ((t >> 16) | (t << 16)) & mask
+        s10 = (s10 + s14) & mask; t = s6 ^ s10; s6 = ((t >> 12) | (t << 20)) & mask
+        s2 = (s2 + s6 + m[5]) & mask; t = s14 ^ s2; s14 = ((t >> 8) | (t << 24)) & mask
+        s10 = (s10 + s14) & mask; t = s6 ^ s10; s6 = ((t >> 7) | (t << 25)) & mask
+
+        s3 = (s3 + s7 + m[6]) & mask; t = s15 ^ s3; s15 = ((t >> 16) | (t << 16)) & mask
+        s11 = (s11 + s15) & mask; t = s7 ^ s11; s7 = ((t >> 12) | (t << 20)) & mask
+        s3 = (s3 + s7 + m[7]) & mask; t = s15 ^ s3; s15 = ((t >> 8) | (t << 24)) & mask
+        s11 = (s11 + s15) & mask; t = s7 ^ s11; s7 = ((t >> 7) | (t << 25)) & mask
+
+        # Diagonal step
+        s0 = (s0 + s5 + m[8]) & mask; t = s15 ^ s0; s15 = ((t >> 16) | (t << 16)) & mask
+        s10 = (s10 + s15) & mask; t = s5 ^ s10; s5 = ((t >> 12) | (t << 20)) & mask
+        s0 = (s0 + s5 + m[9]) & mask; t = s15 ^ s0; s15 = ((t >> 8) | (t << 24)) & mask
+        s10 = (s10 + s15) & mask; t = s5 ^ s10; s5 = ((t >> 7) | (t << 25)) & mask
+
+        s1 = (s1 + s6 + m[10]) & mask; t = s12 ^ s1; s12 = ((t >> 16) | (t << 16)) & mask
+        s11 = (s11 + s12) & mask; t = s6 ^ s11; s6 = ((t >> 12) | (t << 20)) & mask
+        s1 = (s1 + s6 + m[11]) & mask; t = s12 ^ s1; s12 = ((t >> 8) | (t << 24)) & mask
+        s11 = (s11 + s12) & mask; t = s6 ^ s11; s6 = ((t >> 7) | (t << 25)) & mask
+
+        s2 = (s2 + s7 + m[12]) & mask; t = s13 ^ s2; s13 = ((t >> 16) | (t << 16)) & mask
+        s8 = (s8 + s13) & mask; t = s7 ^ s8; s7 = ((t >> 12) | (t << 20)) & mask
+        s2 = (s2 + s7 + m[13]) & mask; t = s13 ^ s2; s13 = ((t >> 8) | (t << 24)) & mask
+        s8 = (s8 + s13) & mask; t = s7 ^ s8; s7 = ((t >> 7) | (t << 25)) & mask
+
+        s3 = (s3 + s4 + m[14]) & mask; t = s14 ^ s3; s14 = ((t >> 16) | (t << 16)) & mask
+        s9 = (s9 + s14) & mask; t = s4 ^ s9; s4 = ((t >> 12) | (t << 20)) & mask
+        s3 = (s3 + s4 + m[15]) & mask; t = s14 ^ s3; s14 = ((t >> 8) | (t << 24)) & mask
+        s9 = (s9 + s14) & mask; t = s4 ^ s9; s4 = ((t >> 7) | (t << 25)) & mask
+
+        if r < 6:
+            m = [m[i] for i in _B3_PERM]
+    return [
+        s0 ^ s8, s1 ^ s9, s2 ^ s10, s3 ^ s11,
+        s4 ^ s12, s5 ^ s13, s6 ^ s14, s7 ^ s15,
+    ]
+
+
+class _Blake3Hasher:
+    """Stdlib-only BLAKE3 (standard 32-byte hash mode) matching the `blake3` crate."""
+
+    def __init__(self) -> None:
+        self._cv: tuple[int, ...] = _B3_IV
+        self._chunk_counter = 0
+        self._block = bytearray(_B3_BLOCK_LEN)
+        self._block_len = 0
+        self._blocks_compressed = 0
+        self._cv_stack: list[tuple[int, ...]] = []
+
+    def _chunk_len(self) -> int:
+        return _B3_BLOCK_LEN * self._blocks_compressed + self._block_len
+
+    def _start_flag(self) -> int:
+        return _B3_CHUNK_START if self._blocks_compressed == 0 else 0
+
+    def _chunk_output(self) -> tuple[tuple[int, ...], list[int], int, int, int]:
+        if self._block_len < _B3_BLOCK_LEN:
+            self._block[self._block_len:] = b"\x00" * (_B3_BLOCK_LEN - self._block_len)
+        words = list(struct.unpack("<16I", self._block))
+        return (
+            self._cv,
+            words,
+            self._chunk_counter,
+            self._block_len,
+            self._start_flag() | _B3_CHUNK_END,
+        )
+
+    def _add_chunk_cv(self, new_cv: tuple[int, ...], total_chunks: int) -> None:
+        while total_chunks & 1 == 0:
+            left = self._cv_stack.pop()
+            new_cv = tuple(_b3_compress(_B3_IV, list(left) + list(new_cv), 0, _B3_BLOCK_LEN, _B3_PARENT))
+            total_chunks >>= 1
+        self._cv_stack.append(new_cv)
+
+    def update(self, data: bytes | bytearray | memoryview) -> None:
+        mv = memoryview(data)
+        pos = 0
+        n = len(mv)
+        while pos < n:
+            if self._chunk_len() == _B3_CHUNK_LEN:
+                cv, words, ctr, blen, flg = self._chunk_output()
+                chunk_cv = tuple(_b3_compress(cv, words, ctr, blen, flg))
+                total = self._chunk_counter + 1
+                self._add_chunk_cv(chunk_cv, total)
+                self._cv = _B3_IV
+                self._chunk_counter = total
+                self._block = bytearray(_B3_BLOCK_LEN)
+                self._block_len = 0
+                self._blocks_compressed = 0
+            want = _B3_CHUNK_LEN - self._chunk_len()
+            take = min(want, n - pos)
+            end = pos + take
+            while pos < end:
+                if self._block_len == _B3_BLOCK_LEN:
+                    words = list(struct.unpack("<16I", self._block))
+                    self._cv = tuple(
+                        _b3_compress(
+                            self._cv,
+                            words,
+                            self._chunk_counter,
+                            _B3_BLOCK_LEN,
+                            self._start_flag(),
+                        )
+                    )
+                    self._blocks_compressed += 1
+                    self._block = bytearray(_B3_BLOCK_LEN)
+                    self._block_len = 0
+                btake = min(_B3_BLOCK_LEN - self._block_len, end - pos)
+                self._block[self._block_len : self._block_len + btake] = mv[pos : pos + btake]
+                self._block_len += btake
+                pos += btake
+
+    def digest(self) -> bytes:
+        cv, words, ctr, blen, flg = self._chunk_output()
+        for left in reversed(self._cv_stack):
+            right = tuple(_b3_compress(cv, words, ctr, blen, flg))
+            cv = _B3_IV
+            words = list(left) + list(right)
+            ctr = 0
+            blen = _B3_BLOCK_LEN
+            flg = _B3_PARENT
+        out_words = _b3_compress(cv, words, ctr, blen, flg | _B3_ROOT)
+        return struct.pack("<8I", *out_words)
+
+    def hexdigest(self) -> str:
+        return self.digest().hex()
+
+
+def _blake3_hex(data: bytes | bytearray | memoryview) -> str:
+    h = _Blake3Hasher()
+    h.update(data)
+    return h.hexdigest()
+
+
+def _blake3_file_hex(path: Path) -> str:
+    h = _Blake3Hasher()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _verify_blake3sums_file(sums_path: Path) -> int:
+    """Verifies a `BLAKE3SUMS` file (`<64-hex>  <relpath>`) relative to its directory."""
+    resolved = sums_path.resolve()
+    base_dir = resolved.parent
+    checked = 0
+    for lineno, raw_line in enumerate(resolved.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        if "  " not in line:
+            raise RuntimeError(f"{sums_path}:{lineno}: malformed checksum line")
+        expected, rel = line.split("  ", 1)
+        expected = expected.strip().lower()
+        if not HEX64_RE.fullmatch(expected):
+            raise RuntimeError(f"{sums_path}:{lineno}: invalid BLAKE3 digest {expected!r}")
+        if not rel or rel.startswith("/") or "\\" in rel or ".." in Path(rel).parts:
+            raise RuntimeError(f"{sums_path}:{lineno}: unsafe relative path {rel!r}")
+        _check_no_symlink_components(base_dir, Path(rel))
+        target = base_dir / rel
+        if not target.resolve().is_relative_to(base_dir) or not target.is_file():
+            raise RuntimeError(f"{sums_path}:{lineno}: missing target file {rel!r}")
+        actual = _blake3_file_hex(target)
+        if actual != expected:
+            raise RuntimeError(
+                f"{sums_path}:{lineno}: BLAKE3 mismatch for {rel}: expected {expected}, got {actual}"
+            )
+        checked += 1
+    if checked == 0:
+        raise RuntimeError(f"{sums_path}: no checksum entries found")
+    return checked
 
 
 def _rustc_sysroot(toolchain: str | None, env: dict[str, str]) -> Path | None:
@@ -470,8 +692,8 @@ def _sanitized_build_env() -> dict[str, str]:
     }
 
 
-def _load_signing_key_der() -> bytes:
-    raw = os.environ.pop("SBM_APP_SIGNING_KEY", "").strip()
+def _load_signing_key_der(raw_env: str | None = None) -> bytes:
+    raw = (raw_env if raw_env is not None else os.environ.pop("SBM_APP_SIGNING_KEY", "")).strip()
     if not raw:
         vault = os.environ.get("OP_VAULT", "Dev")
         item = os.environ.get("OP_SIGNING_ITEM", "serverbox-plugin-signing")
@@ -870,23 +1092,10 @@ def _sign_package_files(
     )
 
 
-def _verify_fsba_bytes_signature(
-    data: bytes,
+def _parse_signature_envelope(
+    raw_sig: bytes | None,
     plugin_id: str,
-    *,
-    is_desk: bool = False,
-    toolchain: str | None = None,
-    offline: bool = False,
-) -> None:
-    files: dict[str, bytes] = {}
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
-        for member in tf.getmembers():
-            if not member.isfile():
-                continue
-            f = tf.extractfile(member)
-            if f is not None:
-                files[member.name] = f.read()
-    raw_sig = files.get("SIGNATURE")
+) -> tuple[str, bytes, bytes]:
     if raw_sig is None:
         raise RuntimeError(f"{plugin_id}: missing SIGNATURE in package")
     sig_doc = json.loads(raw_sig.decode("utf-8"))
@@ -900,9 +1109,23 @@ def _verify_fsba_bytes_signature(
     pub_spki = _first_party_public_key_der(key_id)
     if pub_spki is None:
         raise RuntimeError(f"{plugin_id}: unknown signing key id {key_id!r}")
+    return key_id, sig, pub_spki
+
+
+def _verify_fsba_bytes_signature(
+    data: bytes,
+    plugin_id: str,
+    *,
+    is_desk: bool = False,
+    toolchain: str | None = None,
+    offline: bool = False,
+) -> None:
+    files = _extract_verified_tar_files(data, plugin_id)
+    _key_id, sig, pub_spki = _parse_signature_envelope(files.get("SIGNATURE"), plugin_id)
+    digest = _canonical_listing_digest(files)
     try:
         if _openssl_supports_mldsa87():
-            _verify_signature_with_pubkey(_canonical_listing_digest(files), sig, pub_spki)
+            _verify_signature_with_pubkey(digest, sig, pub_spki)
         else:
             _verify_fsba_with_rust_verifier(
                 data, plugin_id, toolchain=toolchain, offline=offline
@@ -954,27 +1177,17 @@ def _proxy_docker_args(offline: bool) -> list[str]:
     return out
 
 
-def _select_desk_app_names(apps_dir: Path, only_app: str | None) -> list[str]:
-    names: list[str] = []
-    for child in sorted(apps_dir.iterdir()):
-        if not child.is_dir() or not (child / "manifest.json").is_file():
-            continue
-        if only_app is not None and child.name != only_app:
-            continue
-        names.append(child.name)
-    if not names:
-        raise RuntimeError(
-            f"desk app {only_app!r} not found under {apps_dir}"
-            if only_app
-            else f"no desk apps found under {apps_dir}"
-        )
-    return names
-
-
-def _build_desk_ui_local(repo_root: Path, app_name: str) -> None:
+def _build_desk_ui_local(
+    repo_root: Path,
+    app_name: str,
+    *,
+    desk_dir: Path | None = None,
+) -> None:
     frontend_dir = repo_root / "monitor" / "frontend"
     env = _sanitized_build_env()
     env["SBM_APP"] = app_name
+    if desk_dir is not None:
+        env["SBM_APPS_DIR"] = str(desk_dir.resolve())
     print(f"[ui] building {app_name} with vite", flush=True)
     res = subprocess.run(
         ["npx", "vite", "build", "-c", "vite.app.config.ts"],
@@ -991,9 +1204,13 @@ def _run_build_desk_ui_in_docker(
     ui_image: str,
     *,
     offline: bool,
+    desk_dir: Path | None = None,
 ) -> int:
     uid = os.getuid() if hasattr(os, "getuid") else 0
     gid = os.getgid() if hasattr(os, "getgid") else 0
+    resolved_desk = (desk_dir or (repo_root / "monitor" / "apps")).resolve()
+    _rel_desk, desk_container_path = _repo_rel_container_path(resolved_desk, repo_root, "--desk-dir")
+    q_desk_container = shlex.quote(desk_container_path)
     q_apps = " ".join(shlex.quote(n) for n in app_names)
     npm_cmd = "npm ci --offline --no-audit --no-fund" if offline else "npm ci --no-audit --no-fund"
     # Stage sources under /tmp inside the container so Linux node_modules never
@@ -1003,19 +1220,19 @@ def _run_build_desk_ui_in_docker(
         "mkdir -p /tmp/sb-desk-ui/monitor/frontend /tmp/sb-desk-ui/monitor/sdk /tmp/sb-desk-ui/monitor/apps",
         "tar -C /src/monitor/frontend --exclude=node_modules --exclude=dist -cf - . | tar -C /tmp/sb-desk-ui/monitor/frontend -xf -",
         "tar -C /src/monitor/sdk -cf - serverbox-desk | tar -C /tmp/sb-desk-ui/monitor/sdk -xf -",
-        "tar -C /src/monitor/apps --exclude='./target' --exclude='*/target' -cf - . | tar -C /tmp/sb-desk-ui/monitor/apps -xf -",
+        f"tar -C {q_desk_container} --exclude='./target' --exclude='*/target' -cf - . | tar -C /tmp/sb-desk-ui/monitor/apps -xf -",
         f"cd /tmp/sb-desk-ui/monitor/frontend && {npm_cmd}",
         f"for app in {q_apps}; do "
         "SBM_APP=\"$app\" npx vite build -c vite.app.config.ts; "
-        "mkdir -p \"/src/monitor/apps/$app/target\"; "
-        "rm -rf \"/src/monitor/apps/$app/target/ui\"; "
-        "cp -R \"/tmp/sb-desk-ui/monitor/apps/$app/target/ui\" \"/src/monitor/apps/$app/target/ui\"; "
+        f"mkdir -p {q_desk_container}/\"$app\"/target; "
+        f"rm -rf {q_desk_container}/\"$app\"/target/ui; "
+        f"cp -R \"/tmp/sb-desk-ui/monitor/apps/$app/target/ui\" {q_desk_container}/\"$app\"/target/ui; "
         "done",
     ]
     ui_cache_mounts: list[str] = []
     ui_chown_targets: list[str] = []
     if uid:
-        ui_chown_targets.extend(f"/src/monitor/apps/{n}/target" for n in app_names)
+        ui_chown_targets.extend(f"{desk_container_path}/{n}/target" for n in app_names)
     npm_cache_dir = os.environ.get("SBM_DOCKER_NPM_CACHE_DIR", "").strip()
     if npm_cache_dir:
         Path(npm_cache_dir).mkdir(parents=True, exist_ok=True)
@@ -1047,6 +1264,646 @@ def _run_build_desk_ui_in_docker(
     return subprocess.run(docker_cmd, env=_sanitized_build_env()).returncode
 
 
+def _build_from_source_forced() -> bool:
+    return os.environ.get("BUILD_FROM_SOURCE", "").strip().lower() in ("1", "true", "yes")
+
+
+def _parse_only_names(raw: str | None) -> list[str] | None:
+    if not raw:
+        return None
+    names = [part.strip() for part in raw.split(",") if part.strip()]
+    return names or None
+
+
+def _select_package_names(
+    plugins_dir: Path,
+    *,
+    only_app: str | None = None,
+    only_names: list[str] | None = None,
+) -> list[str]:
+    available = [
+        child.name
+        for child in sorted(plugins_dir.iterdir())
+        if child.is_dir() and (child / "manifest.json").is_file()
+    ]
+    if only_app is not None:
+        if only_app not in available:
+            raise RuntimeError(f"package {only_app!r} not found under {plugins_dir}")
+        available = [only_app]
+    if only_names is not None:
+        missing = [n for n in only_names if n not in available]
+        if missing:
+            raise RuntimeError(f"packages {missing!r} not found under {plugins_dir}")
+        wanted = set(only_names)
+        available = [n for n in available if n in wanted]
+    if not available:
+        raise RuntimeError(f"no packages found under {plugins_dir}")
+    return available
+
+
+def _hash_input_tree(
+    repo_root: Path,
+    root: Path,
+    out: dict[str, str],
+    *,
+    skip_dirs: frozenset[str],
+    skip_names: frozenset[str] = frozenset(),
+    skip_suffixes: tuple[str, ...] = (),
+) -> None:
+    if root.is_symlink():
+        raise RuntimeError(f"refused symlink in prebuilt inputs: {root}")
+    resolved_root = root.resolve()
+    if not resolved_root.is_relative_to(repo_root):
+        raise RuntimeError(f"prebuilt input escapes repo root: {root}")
+    if resolved_root.is_file():
+        rel = resolved_root.relative_to(repo_root).as_posix()
+        out[rel] = _blake3_file_hex(resolved_root)
+        return
+    if not resolved_root.is_dir():
+        raise RuntimeError(f"missing prebuilt input path: {root}")
+    stack = [resolved_root]
+    while stack:
+        cur = stack.pop()
+        with os.scandir(cur) as it:
+            entries = sorted(it, key=lambda e: e.name)
+        for entry in entries:
+            name = entry.name
+            if name in (".DS_Store", "__pycache__") or name.startswith("._"):
+                continue
+            if entry.is_symlink():
+                raise RuntimeError(f"refused symlink in prebuilt inputs: {entry.path}")
+            ep = Path(entry.path)
+            if entry.is_dir(follow_symlinks=False):
+                if name in skip_dirs:
+                    continue
+                stack.append(ep)
+            elif entry.is_file(follow_symlinks=False):
+                if name in skip_names:
+                    continue
+                if skip_suffixes and name.endswith(skip_suffixes):
+                    continue
+                rel = ep.resolve().relative_to(repo_root).as_posix()
+                out[rel] = _blake3_file_hex(ep)
+            else:
+                raise RuntimeError(f"refused special file in prebuilt inputs: {entry.path}")
+
+
+def _compute_package_inputs_blake3(
+    repo_root: Path,
+    pkg_dir: Path,
+    *,
+    is_desk: bool,
+    toolchain: str | None = None,
+    builder_image: str = DEFAULT_BUILDER_IMAGE,
+    ui_builder_image: str = DEFAULT_UI_BUILDER_IMAGE,
+) -> str:
+    """Computes a deterministic BLAKE3 digest over every input affecting a package build."""
+    repo_resolved = repo_root.resolve()
+    pkg_resolved = pkg_dir.resolve()
+    workspace_dir = pkg_resolved.parent
+    resolved_toolchain = _read_pinned_toolchain(repo_resolved, toolchain)
+    file_hashes: dict[str, str] = {}
+    _hash_input_tree(
+        repo_resolved,
+        pkg_resolved,
+        file_hashes,
+        skip_dirs=frozenset({"target", "node_modules", "__pycache__"}),
+        skip_names=frozenset({"backend.wasm"}),
+        skip_suffixes=(".fsba",),
+    )
+    required_paths: list[Path] = [
+        repo_resolved / "LICENSE",
+        repo_resolved / "crates" / "sbm_ffi" / "rust-toolchain.toml",
+        repo_resolved / "crates" / "sbm_plugin_sdk",
+        repo_resolved / "scripts" / "plugin-dev.py",
+        workspace_dir / "Cargo.toml",
+        workspace_dir / "Cargo.lock",
+    ]
+    optional_paths: list[Path] = []
+    if is_desk:
+        required_paths.extend([
+            repo_resolved / "crates" / "sbm_parser",
+            repo_resolved / "monitor" / "wit",
+            repo_resolved / "monitor" / "wit-monitor",
+            repo_resolved / "monitor" / "sdk" / "serverbox-desk",
+            repo_resolved / "monitor" / "frontend" / "package.json",
+            repo_resolved / "monitor" / "frontend" / "package-lock.json",
+            repo_resolved / "monitor" / "frontend" / "vite.app.config.ts",
+            repo_resolved / "monitor" / "frontend" / "src" / "desk" / "lk",
+        ])
+        optional_paths.extend([
+            workspace_dir / "tsconfig.json",
+            workspace_dir / "common",
+            repo_resolved / "monitor" / "frontend" / "tsconfig.json",
+            repo_resolved / "monitor" / "frontend" / "svelte.config.js",
+        ])
+    else:
+        required_paths.extend([
+            repo_resolved / "crates" / "sbm_app_runtime" / "wit",
+            repo_resolved / "crates" / "sbm_app_runtime" / "wit-monitor",
+        ])
+    skip_shared = frozenset({"target", "node_modules", "dist", "__pycache__"})
+    for p in required_paths:
+        if not (p.exists() or p.is_symlink()):
+            raise RuntimeError(f"missing required prebuilt input: {p}")
+        _hash_input_tree(repo_resolved, p, file_hashes, skip_dirs=skip_shared)
+    for p in optional_paths:
+        if p.exists() or p.is_symlink():
+            _hash_input_tree(repo_resolved, p, file_hashes, skip_dirs=skip_shared)
+    builder_tag = (
+        DEFAULT_BUILDER_DIGEST
+        if builder_image == DEFAULT_BUILDER_IMAGE
+        else builder_image
+    )
+    ui_builder_tag = (
+        DEFAULT_UI_BUILDER_DIGEST
+        if ui_builder_image == DEFAULT_UI_BUILDER_IMAGE
+        else ui_builder_image
+    )
+    h = _Blake3Hasher()
+    h.update(f"kind={'desk' if is_desk else 'bundled'}\0".encode("utf-8"))
+    h.update(f"toolchain={resolved_toolchain}\0".encode("utf-8"))
+    h.update(f"builder={builder_tag}\0".encode("utf-8"))
+    if is_desk:
+        h.update(f"ui_builder={ui_builder_tag}\0".encode("utf-8"))
+    for rel in sorted(file_hashes):
+        h.update(f"{rel}\0{file_hashes[rel]}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+class _PrebuiltUrlError(RuntimeError):
+    """Non-retryable prebuilt URL / redirect safety violation."""
+
+
+def _validate_prebuilt_rel_url(rel_url: str) -> str:
+    parsed = urllib.parse.urlparse(rel_url)
+    if (
+        not rel_url
+        or parsed.scheme
+        or parsed.netloc
+        or parsed.query
+        or parsed.fragment
+        or rel_url.startswith("/")
+        or "\\" in rel_url
+        or any(seg in ("", ".", "..") for seg in rel_url.split("/"))
+    ):
+        raise _PrebuiltUrlError(f"prebuilt entry url must be a safe relative path: {rel_url!r}")
+    return rel_url
+
+
+class _NoHttpsDowngradeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        orig = urllib.parse.urlparse(req.full_url)
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        _validate_prebuilt_url(resolved)
+        dest = urllib.parse.urlparse(resolved)
+        if orig.scheme == "https" and dest.scheme != "https":
+            raise _PrebuiltUrlError(f"refused HTTPS->HTTP redirect: {resolved}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _validate_prebuilt_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.username is not None or parsed.password is not None:
+        raise _PrebuiltUrlError(f"refused prebuilt URL with credentials: {url}")
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme == "https" and host:
+        return url
+    if parsed.scheme == "http" and host in ("127.0.0.1", "localhost", "::1"):
+        return url
+    raise _PrebuiltUrlError(f"refused non-HTTPS prebuilt URL: {url}")
+
+
+def _download_prebuilt_bytes(url: str, *, max_bytes: int = MAX_STORE_PACKAGE_BYTES) -> bytes:
+    _validate_prebuilt_url(url)
+    opener = urllib.request.build_opener(_NoHttpsDowngradeRedirect)
+    last_err: Exception | None = None
+    for attempt in range(3):
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": PREBUILT_USER_AGENT},
+        )
+        try:
+            with opener.open(req, timeout=30) as resp:
+                buf = bytearray()
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+                    if len(buf) > max_bytes:
+                        raise RuntimeError(f"prebuilt download exceeded {max_bytes} bytes: {url}")
+                return bytes(buf)
+        except _PrebuiltUrlError:
+            raise
+        except urllib.error.HTTPError as exc:
+            last_err = exc
+            if exc.code < 500 and exc.code != 429:
+                raise RuntimeError(f"HTTP {exc.code} fetching {url}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_err = exc
+        if attempt < 2:
+            time.sleep(0.5 * (attempt + 1))
+    raise RuntimeError(f"failed to fetch {url}: {last_err}")
+
+
+def _extract_verified_tar_files(data: bytes, plugin_id: str) -> dict[str, bytes]:
+    files: dict[str, bytes] = {}
+    total = 0
+    member_count = 0
+    max_unpacked = 2 * MAX_STORE_PACKAGE_BYTES
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+        while (member := tf.next()) is not None:
+            member_count += 1
+            if member_count > MAX_TAR_MEMBERS:
+                raise RuntimeError(f"{plugin_id}: archive exceeds {MAX_TAR_MEMBERS} tar members")
+            name = member.name
+            if member.isdir():
+                clean_dir = name.rstrip("/")
+                if (
+                    not clean_dir
+                    or clean_dir.startswith("/")
+                    or "\\" in clean_dir
+                    or any(seg in ("", ".", "..") for seg in clean_dir.split("/"))
+                ):
+                    raise RuntimeError(f"{plugin_id}: unsafe tar member path {name!r}")
+                continue
+            parts = name.split("/")
+            if (
+                not name
+                or name.startswith("/")
+                or name.endswith("/")
+                or "\\" in name
+                or any(seg in ("", ".", "..") for seg in parts)
+            ):
+                raise RuntimeError(f"{plugin_id}: unsafe tar member path {name!r}")
+            if not member.isfile():
+                raise RuntimeError(f"{plugin_id}: refused non-regular tar member {name!r}")
+            if name in files:
+                raise RuntimeError(f"{plugin_id}: duplicate tar member {name!r}")
+            remaining = max_unpacked - total
+            if member.size < 0 or member.size > remaining:
+                raise RuntimeError(f"{plugin_id}: unpacked archive exceeds {max_unpacked} bytes")
+            f = tf.extractfile(member)
+            if f is None:
+                raise RuntimeError(f"{plugin_id}: unreadable tar member {name!r}")
+            content = f.read(remaining + 1)
+            if len(content) > remaining:
+                raise RuntimeError(f"{plugin_id}: unpacked archive exceeds {max_unpacked} bytes")
+            total += len(content)
+            files[name] = content
+    return files
+
+
+def _load_and_validate_manifest(
+    child: Path,
+    *,
+    is_desk: bool,
+    seen_ids: set[str],
+) -> tuple[dict, str, str, str]:
+    manifest_path = child / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    publisher = str(manifest["publisher"])
+    if publisher == "example":
+        raise RuntimeError(f"refused to bundle example/demo plugin from {child}")
+    plugin_id = f"{publisher}.{manifest['name']}"
+    if not PLUGIN_ID_RE.match(plugin_id):
+        raise RuntimeError(f"invalid plugin id {plugin_id!r} in {manifest_path}")
+    if plugin_id in seen_ids:
+        raise RuntimeError(f"duplicate plugin id {plugin_id!r} in {manifest_path}")
+    seen_ids.add(plugin_id)
+    version = str(manifest["version"]).strip()
+    if not version or "/" in version or "\\" in version or ".." in version:
+        raise RuntimeError(f"invalid plugin version {version!r} in {manifest_path}")
+    _validate_manifest_hosts(manifest, "monitor" if is_desk else "app", manifest_path)
+    return manifest, publisher, plugin_id, version
+
+
+def _verify_prebuilt_fsba(
+    data: bytes,
+    *,
+    pkg_dir: Path,
+    plugin_id: str,
+    version: str,
+    expected_blake3: str,
+    expected_output_blake3: str | None,
+    is_desk: bool,
+) -> bytes:
+    """Validates a prebuilt archive against git-pinned BLAKE3 digests, tar
+    safety, repo `manifest.json` bytes, required files, and committed `SIGNATURE`.
+
+    When host OpenSSL >= 3.5 is available, also verifies ML-DSA-87 in-process as
+    defense-in-depth without spawning Docker or Cargo.
+    """
+    actual_b3 = _blake3_hex(data)
+    if actual_b3 != expected_blake3:
+        raise RuntimeError(
+            f"{plugin_id}: BLAKE3 mismatch (expected {expected_blake3}, got {actual_b3})"
+        )
+    files = _extract_verified_tar_files(data, plugin_id)
+    raw_manifest = files.get("manifest.json")
+    if raw_manifest is None:
+        raise RuntimeError(f"{plugin_id}: prebuilt archive missing manifest.json")
+    repo_manifest_bytes = (pkg_dir / "manifest.json").read_bytes()
+    if raw_manifest != repo_manifest_bytes:
+        raise RuntimeError(f"{plugin_id}: prebuilt manifest.json bytes do not match repo")
+    manifest = json.loads(raw_manifest.decode("utf-8"))
+    if f"{manifest.get('publisher')}.{manifest.get('name')}" != plugin_id:
+        raise RuntimeError(f"{plugin_id}: prebuilt manifest id mismatch")
+    if str(manifest.get("version", "")).strip() != version:
+        raise RuntimeError(f"{plugin_id}: prebuilt manifest version mismatch")
+    _validate_manifest_hosts(manifest, "monitor" if is_desk else "app", pkg_dir / "manifest.json")
+    if "backend.wasm" not in files:
+        raise RuntimeError(f"{plugin_id}: prebuilt archive missing backend.wasm")
+    if is_desk and "ui/index.html" not in files:
+        raise RuntimeError(f"{plugin_id}: prebuilt desk archive missing ui/index.html")
+    sig_path = pkg_dir / "SIGNATURE"
+    if not sig_path.is_file() or sig_path.is_symlink():
+        raise RuntimeError(f"{plugin_id}: missing committed SIGNATURE")
+    committed_sig = sig_path.read_bytes()
+    embedded_sig = files.get("SIGNATURE")
+    if embedded_sig is None:
+        raise RuntimeError(f"{plugin_id}: prebuilt archive missing SIGNATURE")
+    listing_digest = _canonical_listing_digest(files)
+    _, embedded_sig_bytes, embedded_pub = _parse_signature_envelope(embedded_sig, plugin_id)
+    checks: list[tuple[bytes, bytes, bytes]] = [(listing_digest, embedded_sig_bytes, embedded_pub)]
+    if embedded_sig == committed_sig:
+        final_bytes = data
+    else:
+        if expected_output_blake3 is None:
+            raise RuntimeError(
+                f"{plugin_id}: embedded SIGNATURE differs from committed SIGNATURE "
+                "without a pinned outputBlake3 in prebuilt.json"
+            )
+        _, committed_sig_bytes, committed_pub = _parse_signature_envelope(committed_sig, plugin_id)
+        checks.append((listing_digest, committed_sig_bytes, committed_pub))
+        repacked_files = dict(files)
+        repacked_files["SIGNATURE"] = committed_sig
+        final_bytes = pack_fsba(pkg_dir, files=repacked_files)
+    if expected_output_blake3 is not None:
+        final_b3 = _blake3_hex(final_bytes)
+        if final_b3 != expected_output_blake3:
+            raise RuntimeError(
+                f"{plugin_id}: normalized output BLAKE3 mismatch "
+                f"(expected {expected_output_blake3}, got {final_b3})"
+            )
+    if _openssl_supports_mldsa87():
+        for digest, sig_bytes, pub in checks:
+            _verify_signature_with_pubkey(digest, sig_bytes, pub)
+    return final_bytes
+
+
+def _load_prebuilt_manifest(plugins_dir: Path) -> tuple[str, dict[str, dict]]:
+    path = plugins_dir / "prebuilt.json"
+    if not path.is_file():
+        return DEFAULT_PREBUILT_BASE_URL, {}
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict) or doc.get("schema") != 1:
+        raise RuntimeError(f"{path}: invalid prebuilt manifest schema")
+    base_url = doc.get("baseUrl") or DEFAULT_PREBUILT_BASE_URL
+    if not isinstance(base_url, str) or not base_url.strip():
+        raise RuntimeError(f"{path}: invalid baseUrl")
+    pkgs = doc.get("packages")
+    if not isinstance(pkgs, dict):
+        raise RuntimeError(f"{path}: packages must be a JSON object")
+    return base_url.strip(), pkgs
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            fd = -1
+            f.write(data)
+            f.flush()
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, path)
+    except BaseException:
+        if fd != -1:
+            os.close(fd)
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+
+
+def _write_prebuilt_manifest(
+    plugins_dir: Path,
+    entries: dict[str, dict[str, str]],
+    *,
+    base_url: str | None = None,
+    merge_existing: bool = False,
+) -> Path:
+    path = plugins_dir / "prebuilt.json"
+    if path.is_symlink():
+        raise RuntimeError(f"refused symlinked prebuilt manifest: {path}")
+    merged: dict[str, dict[str, str]] = {}
+    existing_base: str | None = None
+    if merge_existing and path.is_file():
+        existing_base, existing = _load_prebuilt_manifest(plugins_dir)
+        for k, v in existing.items():
+            if isinstance(v, dict):
+                merged[k] = v
+    resolved_base = (base_url or existing_base or DEFAULT_PREBUILT_BASE_URL).strip()
+    _validate_prebuilt_url(resolved_base)
+    merged.update(entries)
+    doc = {
+        "schema": 1,
+        "baseUrl": resolved_base,
+        "packages": {k: merged[k] for k in sorted(merged)},
+    }
+    raw = (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    _atomic_write_bytes(path, raw)
+    print(f"[prebuilt] wrote {path} ({len(merged)} packages)")
+    return path
+
+
+def _check_registration(
+    repo_root: Path,
+    *,
+    plugin_id: str,
+    version: str,
+    is_desk: bool,
+) -> None:
+    if is_desk:
+        desk_catalog_rs = repo_root / "monitor" / "src" / "apps" / "catalog.rs"
+        if desk_catalog_rs.is_file():
+            desk_catalog_src = desk_catalog_rs.read_text(encoding="utf-8")
+            desk_match = re.search(r"const\s+BUNDLED:.*?=\s*desk!\[(.*?)\];", desk_catalog_src, re.S)
+            if not desk_match:
+                raise RuntimeError(f"could not parse BUNDLED desk![] list in {desk_catalog_rs}")
+            desk_registered = set(re.findall(r'"([^"]+)"', desk_match.group(1)))
+            if not desk_registered:
+                raise RuntimeError(f"parsed empty BUNDLED desk![] list in {desk_catalog_rs}")
+            if plugin_id not in desk_registered:
+                raise RuntimeError(
+                    f"{plugin_id} is not registered in {desk_catalog_rs.name}; "
+                    "add it to BUNDLED before building"
+                )
+    else:
+        bundled_dart = repo_root / "lib" / "core" / "plugin" / "plugin_bundled.dart"
+        if bundled_dart.is_file():
+            bundled_src = bundled_dart.read_text(encoding="utf-8")
+            m = re.search(
+                rf"id:\s*'{re.escape(plugin_id)}'\s*,\s*version:\s*'([^']+)'",
+                bundled_src,
+            )
+            if not m:
+                raise RuntimeError(
+                    f"{plugin_id} is not registered in {bundled_dart.name}; "
+                    "add it to kBundledPlugins before bundling"
+                )
+            if m.group(1) != version:
+                raise RuntimeError(
+                    f"version mismatch for {plugin_id}: manifest.json has {version} "
+                    f"but {bundled_dart.name} has {m.group(1)}"
+                )
+
+
+def _try_fetch_prebuilt_packages(
+    repo_root: Path,
+    plugins_dir: Path,
+    out_dir: Path,
+    selected_names: list[str],
+    *,
+    is_desk: bool,
+    base_url_override: str | None = None,
+    toolchain: str | None = None,
+    builder_image: str = DEFAULT_BUILDER_IMAGE,
+    ui_builder_image: str = DEFAULT_UI_BUILDER_IMAGE,
+) -> tuple[list[str], set[Path]]:
+    """Attempts to satisfy selected packages from git-pinned `prebuilt.json` + remote URL.
+
+    Trust is anchored in git-committed `prebuilt.json` (`blake3`, optional
+    `outputBlake3`, and `inputsBlake3`) plus tar safety and repo `manifest.json`
+    / `SIGNATURE` matching (with in-process ML-DSA-87 verification when host
+    OpenSSL >= 3.5 is present).
+
+    Returns `(missing_dir_names, expected_output_paths)`.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    default_base, entries = _load_prebuilt_manifest(plugins_dir)
+    base_url = (base_url_override or default_base).rstrip("/") + "/"
+    _validate_prebuilt_url(base_url)
+    missing: list[str] = []
+    expected_outputs: set[Path] = set()
+    seen_ids: set[str] = set()
+
+    for name in selected_names:
+        child = plugins_dir / name
+        _manifest, _publisher, plugin_id, version = _load_and_validate_manifest(
+            child, is_desk=is_desk, seen_ids=seen_ids
+        )
+        _check_registration(repo_root, plugin_id=plugin_id, version=version, is_desk=is_desk)
+        out_path = out_dir / f"{plugin_id}.fsba"
+        expected_outputs.add(out_path.resolve())
+        entry = entries.get(plugin_id)
+        if not isinstance(entry, dict):
+            print(f"[prebuilt] miss {plugin_id}: not listed in {plugins_dir.name}/prebuilt.json", flush=True)
+            missing.append(name)
+            continue
+        pinned_ver = str(entry.get("version", "")).strip()
+        pinned_b3 = str(entry.get("blake3", "")).strip().lower()
+        raw_out_b3 = entry.get("outputBlake3")
+        pinned_out_b3: str | None = None
+        if raw_out_b3 is not None:
+            cand_out_b3 = str(raw_out_b3).strip().lower()
+            if not HEX64_RE.fullmatch(cand_out_b3):
+                print(f"[prebuilt] miss {plugin_id}: invalid outputBlake3 metadata", flush=True)
+                missing.append(name)
+                continue
+            pinned_out_b3 = cand_out_b3
+        pinned_inputs = str(entry.get("inputsBlake3", "")).strip().lower()
+        rel_url = str(entry.get("url", f"{plugin_id}-{version}.fsba")).strip()
+        try:
+            _validate_prebuilt_rel_url(rel_url)
+        except _PrebuiltUrlError as exc:
+            print(f"[prebuilt] miss {plugin_id}: {exc}", flush=True)
+            missing.append(name)
+            continue
+        if (
+            pinned_ver != version
+            or not HEX64_RE.fullmatch(pinned_b3)
+            or not HEX64_RE.fullmatch(pinned_inputs)
+        ):
+            print(f"[prebuilt] miss {plugin_id}: version or entry metadata mismatch", flush=True)
+            missing.append(name)
+            continue
+        try:
+            live_inputs = _compute_package_inputs_blake3(
+                repo_root,
+                child,
+                is_desk=is_desk,
+                toolchain=toolchain,
+                builder_image=builder_image,
+                ui_builder_image=ui_builder_image,
+            )
+        except Exception as exc:
+            print(f"[prebuilt] miss {plugin_id}: input scan failed ({exc})", flush=True)
+            missing.append(name)
+            continue
+        if live_inputs != pinned_inputs:
+            print(f"[prebuilt] miss {plugin_id}: local inputs changed ({live_inputs[:12]} != {pinned_inputs[:12]})", flush=True)
+            missing.append(name)
+            continue
+
+        # Fast-path: reuse already-present local output without hitting the network.
+        if out_path.is_file() and not out_path.is_symlink():
+            try:
+                existing = out_path.read_bytes()
+                existing_b3 = _blake3_hex(existing)
+                expected_local_b3 = pinned_out_b3 or pinned_b3
+                if existing_b3 == expected_local_b3:
+                    final_bytes = _verify_prebuilt_fsba(
+                        existing,
+                        pkg_dir=child,
+                        plugin_id=plugin_id,
+                        version=version,
+                        expected_blake3=expected_local_b3,
+                        expected_output_blake3=pinned_out_b3,
+                        is_desk=is_desk,
+                    )
+                    if final_bytes != existing:
+                        _atomic_write_bytes(out_path, final_bytes)
+                    print(f"[prebuilt] hit {plugin_id} v{version} (local cache, blake3={expected_local_b3[:12]})", flush=True)
+                    continue
+                if pinned_out_b3 is not None and existing_b3 == pinned_b3:
+                    final_bytes = _verify_prebuilt_fsba(
+                        existing,
+                        pkg_dir=child,
+                        plugin_id=plugin_id,
+                        version=version,
+                        expected_blake3=pinned_b3,
+                        expected_output_blake3=pinned_out_b3,
+                        is_desk=is_desk,
+                    )
+                    if final_bytes != existing:
+                        _atomic_write_bytes(out_path, final_bytes)
+                    print(f"[prebuilt] hit {plugin_id} v{version} (local cache, blake3={pinned_out_b3[:12]})", flush=True)
+                    continue
+            except Exception:
+                pass
+
+        fetch_url = urllib.parse.urljoin(base_url, rel_url)
+        try:
+            raw = _download_prebuilt_bytes(fetch_url)
+            final_bytes = _verify_prebuilt_fsba(
+                raw,
+                pkg_dir=child,
+                plugin_id=plugin_id,
+                version=version,
+                expected_blake3=pinned_b3,
+                expected_output_blake3=pinned_out_b3,
+                is_desk=is_desk,
+            )
+            _atomic_write_bytes(out_path, final_bytes)
+            print(f"[prebuilt] hit {plugin_id} v{version} ({len(final_bytes)} bytes, blake3={pinned_b3[:12]})", flush=True)
+        except Exception as exc:
+            print(f"[prebuilt] miss {plugin_id}: {exc}", flush=True)
+            missing.append(name)
+
+    return missing, expected_outputs
+
+
 def _repo_rel_container_path(path: Path, repo_root: Path, flag: str) -> tuple[Path, str]:
     resolved = path.resolve()
     try:
@@ -1064,20 +1921,58 @@ def _run_build_in_docker(
 ) -> int:
     repo_root = Path(__file__).resolve().parent.parent
     write_sigs = False if is_store else args.write_signatures
-    if (args.sign or write_sigs) and not os.environ.get("SBM_APP_SIGNING_KEY", "").strip():
+    # `build-store --write-prebuilt` requires reusing valid committed SIGNATURE
+    # files and never signs fresh packages, so never inject the private key.
+    needs_docker_signing_key = (
+        (args.sign or write_sigs)
+        and not (is_store and getattr(args, "write_prebuilt", False))
+    )
+    if needs_docker_signing_key and not os.environ.get("SBM_APP_SIGNING_KEY", "").strip():
         raise RuntimeError(
             "--docker signing requires SBM_APP_SIGNING_KEY; for local 1Password keys, "
             "use `--emit-listings` with host `sign-listings` instead"
         )
-    if is_desk and args.offline and not args.skip_ui and args.ui_builder_image == DEFAULT_UI_BUILDER_IMAGE:
+    store_desk_dir: Path | None = None
+    if is_store and not args.no_desk:
+        if args.desk_dir is not None:
+            candidate = args.desk_dir.resolve()
+            if not candidate.is_dir():
+                raise RuntimeError(f"--desk-dir does not exist or is not a directory: {candidate}")
+            store_desk_dir = candidate
+        elif args.plugins_dir.resolve() == (repo_root / "plugins").resolve():
+            candidate = (repo_root / "monitor" / "apps").resolve()
+            if candidate.is_dir():
+                store_desk_dir = candidate
+    needs_desk_ui = (is_desk and not args.skip_ui) or (is_store and store_desk_dir is not None and not args.skip_ui)
+    if needs_desk_ui and args.offline and args.ui_builder_image == DEFAULT_UI_BUILDER_IMAGE:
         raise RuntimeError(
-            "build-desk --docker --offline requires --skip-ui (with prebuilt target/ui) "
+            "desk UI --docker --offline requires --skip-ui (with prebuilt target/ui) "
             "or a custom --ui-builder-image with a pre-seeded npm cache"
         )
     if is_desk and not args.skip_ui:
-        app_names = _select_desk_app_names(args.plugins_dir.resolve(), args.app)
+        only_names = _parse_only_names(getattr(args, "only", None))
+        app_names = _select_package_names(
+            args.plugins_dir.resolve(),
+            only_app=args.app,
+            only_names=only_names,
+        )
         rc = _run_build_desk_ui_in_docker(
-            repo_root, app_names, args.ui_builder_image, offline=args.offline
+            repo_root,
+            app_names,
+            args.ui_builder_image,
+            offline=args.offline,
+            desk_dir=args.plugins_dir.resolve(),
+        )
+        if rc != 0:
+            return rc
+    elif is_store and store_desk_dir is not None and not args.skip_ui:
+        app_names = _select_package_names(store_desk_dir)
+        rc = _run_build_desk_ui_in_docker(
+            repo_root,
+            app_names,
+            args.ui_builder_image,
+            offline=args.offline,
+            desk_dir=store_desk_dir,
         )
         if rc != 0:
             return rc
@@ -1088,10 +1983,25 @@ def _run_build_in_docker(
         inner_args.append("--skip-ui")
         if args.app:
             inner_args.extend(["--app", args.app])
+    if is_store:
+        if store_desk_dir is not None:
+            inner_args.append("--skip-ui")
+        else:
+            inner_args.append("--no-desk")
+    if getattr(args, "only", None):
+        inner_args.extend(["--only", args.only])
     if args.offline:
         inner_args.append("--offline")
     if args.sign:
         inner_args.append("--sign")
+    if getattr(args, "write_prebuilt", False):
+        inner_args.append("--write-prebuilt")
+    if getattr(args, "prebuilt_url", None):
+        inner_args.extend(["--prebuilt-url", args.prebuilt_url])
+    if args.builder_image != DEFAULT_BUILDER_IMAGE:
+        inner_args.extend(["--builder-image", args.builder_image])
+    if (is_desk or is_store) and args.ui_builder_image != DEFAULT_UI_BUILDER_IMAGE:
+        inner_args.extend(["--ui-builder-image", args.ui_builder_image])
     if not is_store:
         if args.write_signatures:
             inner_args.append("--write-signatures")
@@ -1116,8 +2026,13 @@ def _run_build_in_docker(
         chown_paths.append(out_container_path)
     rel_plugins, plugins_container_path = _repo_rel_container_path(args.plugins_dir, repo_root, "--plugins-dir")
     inner_args.extend(["--plugins-dir", plugins_container_path])
-    if write_sigs and rel_plugins != Path("."):
+    if (write_sigs or getattr(args, "write_prebuilt", False)) and rel_plugins != Path("."):
         chown_paths.append(plugins_container_path)
+    if is_store and store_desk_dir is not None:
+        rel_desk, desk_container_path = _repo_rel_container_path(store_desk_dir, repo_root, "--desk-dir")
+        inner_args.extend(["--desk-dir", desk_container_path])
+        if getattr(args, "write_prebuilt", False) and rel_desk != Path("."):
+            chown_paths.append(desk_container_path)
     uid = os.getuid() if hasattr(os, "getuid") else 0
     gid = os.getgid() if hasattr(os, "getgid") else 0
     q_tc = shlex.quote(toolchain)
@@ -1173,7 +2088,7 @@ def _run_build_in_docker(
         *_proxy_docker_args(args.offline),
     ]
     docker_env = _sanitized_build_env()
-    if args.sign or write_sigs:
+    if needs_docker_signing_key:
         docker_cmd.extend(["-e", "SBM_APP_SIGNING_KEY"])
         docker_env["SBM_APP_SIGNING_KEY"] = os.environ["SBM_APP_SIGNING_KEY"]
     docker_cmd.extend([args.builder_image, "sh", "-ceu", inner_cmd])
@@ -1943,6 +2858,9 @@ def main() -> int:
     p_keygen = sub.add_parser("keygen", help="Make a publisher's own ML-DSA-87 signing key")
     p_keygen.add_argument("-o", "--output", type=Path, required=True)
 
+    p_verify_sums = sub.add_parser("verify-sums", help="Verify a BLAKE3SUMS file")
+    p_verify_sums.add_argument("sums_file", type=Path, help="Path to BLAKE3SUMS")
+
     repo_root = Path(__file__).resolve().parent.parent
     for sub_name, sub_help, default_plugins, default_out in (
         (
@@ -1959,7 +2877,7 @@ def main() -> int:
         ),
         (
             "build-store",
-            "Build, optionally sign, and generate index.json + SHA256SUMS + <id>-<version>.fsba for online distribution",
+            "Build, optionally sign, and generate index.json + BLAKE3SUMS + <id>-<version>.fsba for online distribution",
             repo_root / "plugins",
             repo_root / "dist" / "plugins",
         ),
@@ -1997,7 +2915,32 @@ def main() -> int:
             default=DEFAULT_BUILDER_IMAGE,
             help="Pinned Docker Rust image digest used with --docker",
         )
+        sp.add_argument(
+            "--write-prebuilt",
+            action="store_true",
+            help="Update <dir>/prebuilt.json with BLAKE3 archive and input hashes",
+        )
+        sp.add_argument(
+            "--prebuilt-url",
+            default=None,
+            help="Override baseUrl for prebuilt fetch or --write-prebuilt",
+        )
         if sub_name in ("build-bundled", "build-desk"):
+            sp.add_argument(
+                "--prebuilt",
+                action="store_true",
+                help="Fetch verified prebuilt .fsba matching prebuilt.json before falling back to source build",
+            )
+            sp.add_argument(
+                "--prebuilt-only",
+                action="store_true",
+                help="Fetch verified prebuilt .fsba only; exit non-zero on any miss without building",
+            )
+            sp.add_argument(
+                "--only",
+                default=None,
+                help="Comma-separated package directory names to process",
+            )
             sp.add_argument(
                 "--write-signatures",
                 action="store_true",
@@ -2025,6 +2968,7 @@ def main() -> int:
                 default=None,
                 help="Build only a single desk app directory under monitor/apps/",
             )
+        if sub_name in ("build-desk", "build-store"):
             sp.add_argument(
                 "--skip-ui",
                 action="store_true",
@@ -2034,6 +2978,18 @@ def main() -> int:
                 "--ui-builder-image",
                 default=DEFAULT_UI_BUILDER_IMAGE,
                 help="Pinned Docker Node image digest used to build desk app UIs",
+            )
+        if sub_name == "build-store":
+            sp.add_argument(
+                "--desk-dir",
+                type=Path,
+                default=None,
+                help="Monitor desk apps directory to include in store output (default: monitor/apps when using default --plugins-dir)",
+            )
+            sp.add_argument(
+                "--no-desk",
+                action="store_true",
+                help="Exclude Monitor desk apps from build-store output",
             )
 
     p_sign = sub.add_parser(
@@ -2074,6 +3030,11 @@ def main() -> int:
 
     if args.cmd == "keygen":
         return cmd_keygen(args)
+
+    if args.cmd == "verify-sums":
+        count = _verify_blake3sums_file(args.sums_file)
+        print(f"[verify-sums] verified {count} BLAKE3 entries in {args.sums_file}")
+        return 0
 
     if args.cmd == "init":
         publisher = args.publisher.strip()
@@ -2318,251 +3279,409 @@ jobs:
                 sig_path = plugin_dir / "SIGNATURE"
                 if sig_path.is_symlink():
                     raise RuntimeError(f"refused symlinked SIGNATURE path: {sig_path}")
-                fd, tmp_name = tempfile.mkstemp(prefix=".SIGNATURE.", dir=plugin_dir)
-                try:
-                    os.write(fd, sig_bytes)
-                    os.close(fd)
-                    fd = -1
-                    os.chmod(tmp_name, 0o644)
-                    os.replace(tmp_name, sig_path)
-                except BaseException:
-                    if fd != -1:
-                        os.close(fd)
-                    Path(tmp_name).unlink(missing_ok=True)
-                    raise
+                _atomic_write_bytes(sig_path, sig_bytes)
                 print(f"[signed] {item_id} -> {sig_path}")
         return 0
 
     if args.cmd in ("build-bundled", "build-desk", "build-store"):
         is_store = args.cmd == "build-store"
         is_desk = args.cmd == "build-desk"
-        if args.docker:
-            return _run_build_in_docker(args, is_desk=is_desk, is_store=is_store)
         plugins_dir: Path = args.plugins_dir.resolve()
         out_dir: Path = args.out_dir.resolve()
-        out_dir.mkdir(parents=True, exist_ok=True)
-        do_sign = args.sign or (not is_store and args.write_signatures)
-        signing_key_der = _load_signing_key_der() if do_sign else None
-        os.environ.pop("SBM_APP_SIGNING_KEY", None)
-        emitted_listings: list[dict[str, str]] = []
-        bundled_dart = repo_root / "lib" / "core" / "plugin" / "plugin_bundled.dart"
-        bundled_src = bundled_dart.read_text(encoding="utf-8") if bundled_dart.is_file() else ""
-        desk_catalog_rs = repo_root / "monitor" / "src" / "apps" / "catalog.rs"
-        desk_registered: set[str] = set()
-        if is_desk and desk_catalog_rs.is_file():
-            desk_catalog_src = desk_catalog_rs.read_text(encoding="utf-8")
-            desk_match = re.search(r"const\s+BUNDLED:.*?=\s*desk!\[(.*?)\];", desk_catalog_src, re.S)
-            if not desk_match:
-                raise RuntimeError(f"could not parse BUNDLED desk![] list in {desk_catalog_rs}")
-            desk_registered = set(re.findall(r'"([^"]+)"', desk_match.group(1)))
-            if not desk_registered:
-                raise RuntimeError(f"parsed empty BUNDLED desk![] list in {desk_catalog_rs}")
         only_app = args.app if is_desk else None
-        selected_names = set(_select_desk_app_names(plugins_dir, only_app)) if is_desk else None
+        initial_only_names = _parse_only_names(getattr(args, "only", None))
+        is_full_selection = only_app is None and initial_only_names is None
+        prebuilt_expected_outputs: set[Path] | None = None
+
+        if not is_store and args.write_prebuilt:
+            if args.no_signature or args.skip_verify_signature or args.emit_listings is not None:
+                raise RuntimeError(
+                    "--write-prebuilt cannot be combined with --no-signature, "
+                    "--skip-verify-signature, or --emit-listings"
+                )
+            if args.sign and not args.write_signatures:
+                raise RuntimeError(
+                    "--write-prebuilt with --sign requires --write-signatures so "
+                    "committed SIGNATURE files stay in sync with prebuilt.json"
+                )
+        if args.write_prebuilt and args.toolchain and args.toolchain != _read_pinned_toolchain(repo_root, None):
+            raise RuntimeError(
+                f"--write-prebuilt requires the pinned toolchain ({_read_pinned_toolchain(repo_root, None)}), "
+                f"got {args.toolchain!r}"
+            )
+
+        if not is_store and (args.prebuilt or args.prebuilt_only):
+            disable_reason: str | None = None
+            if _build_from_source_forced():
+                disable_reason = "BUILD_FROM_SOURCE is set"
+            elif args.offline:
+                disable_reason = "--offline"
+            elif args.toolchain and args.toolchain != _read_pinned_toolchain(repo_root, None):
+                disable_reason = f"--toolchain override ({args.toolchain})"
+            elif args.sign or args.write_signatures:
+                disable_reason = "signing requested"
+            elif args.emit_listings is not None:
+                disable_reason = "--emit-listings"
+            elif args.no_signature:
+                disable_reason = "--no-signature"
+            elif args.write_prebuilt:
+                disable_reason = "--write-prebuilt"
+            if disable_reason is not None:
+                if args.prebuilt_only:
+                    print(f"[prebuilt] disabled ({disable_reason})", file=sys.stderr)
+                    return 1
+                print(f"[prebuilt] disabled ({disable_reason}); building from source", flush=True)
+            else:
+                selected_names = _select_package_names(
+                    plugins_dir,
+                    only_app=only_app,
+                    only_names=initial_only_names,
+                )
+                missing, expected_outputs = _try_fetch_prebuilt_packages(
+                    repo_root,
+                    plugins_dir,
+                    out_dir,
+                    selected_names,
+                    is_desk=is_desk,
+                    base_url_override=args.prebuilt_url,
+                    toolchain=args.toolchain,
+                    builder_image=args.builder_image,
+                    ui_builder_image=getattr(args, "ui_builder_image", DEFAULT_UI_BUILDER_IMAGE),
+                )
+                prebuilt_expected_outputs = expected_outputs
+                if args.prebuilt_only:
+                    if missing:
+                        print(
+                            f"[prebuilt] {len(missing)} package(s) missed prebuilt: {', '.join(missing)}",
+                            file=sys.stderr,
+                        )
+                        return 1
+                    if is_full_selection:
+                        for stale in sorted(out_dir.glob("*.fsba")):
+                            if stale.resolve() not in expected_outputs:
+                                stale.unlink()
+                                print(f"removed stale {stale}")
+                    return 0
+                if not missing:
+                    if is_full_selection:
+                        for stale in sorted(out_dir.glob("*.fsba")):
+                            if stale.resolve() not in expected_outputs:
+                                stale.unlink()
+                                print(f"removed stale {stale}")
+                    return 0
+                print(
+                    f"[prebuilt] falling back to source build for {len(missing)} package(s): {', '.join(missing)}",
+                    flush=True,
+                )
+                args.only = ",".join(missing)
+
+        if args.docker:
+            rc = _run_build_in_docker(args, is_desk=is_desk, is_store=is_store)
+            if rc == 0 and prebuilt_expected_outputs is not None and is_full_selection:
+                for stale in sorted(out_dir.glob("*.fsba")):
+                    if stale.resolve() not in prebuilt_expected_outputs:
+                        stale.unlink()
+                        print(f"removed stale {stale}")
+            return rc
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        # Strip signing key from os.environ immediately so child processes
+        # (cargo, rustc, openssl, vite, verify_fsba) never inherit it.
+        env_signing_key = os.environ.pop("SBM_APP_SIGNING_KEY", None)
+        do_sign = args.sign or (not is_store and args.write_signatures)
+        signing_key_der: bytes | None = None
+        if not is_store and do_sign:
+            signing_key_der = _load_signing_key_der(env_signing_key)
+            env_signing_key = None
+        emitted_listings: list[dict[str, str]] = []
+        only_names = _parse_only_names(getattr(args, "only", None))
+
+        sources: list[tuple[Path, bool]] = []
+        if is_store:
+            sources.append((plugins_dir, False))
+            if not args.no_desk:
+                if args.desk_dir is not None:
+                    candidate_desk = args.desk_dir.resolve()
+                    if not candidate_desk.is_dir():
+                        raise RuntimeError(
+                            f"--desk-dir does not exist or is not a directory: {candidate_desk}"
+                        )
+                    sources.append((candidate_desk, True))
+                elif plugins_dir == (repo_root / "plugins").resolve():
+                    candidate_desk = (repo_root / "monitor" / "apps").resolve()
+                    if candidate_desk.is_dir():
+                        sources.append((candidate_desk, True))
+        else:
+            sources.append((plugins_dir, is_desk))
+
         built = 0
-        expected_outputs: set[Path] = set()
+        expected_outputs: set[Path] = set(prebuilt_expected_outputs or ())
         seen_ids: set[str] = set()
         store_entries: list[dict] = []
         checksum_pairs: list[tuple[str, str]] = []
-        for child in sorted(plugins_dir.iterdir()):
-            manifest_path = child / "manifest.json"
-            if not child.is_dir() or not manifest_path.is_file():
-                continue
-            if selected_names is not None and child.name not in selected_names:
-                continue
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            publisher = str(manifest["publisher"])
-            if publisher == "example":
-                raise RuntimeError(f"refused to bundle example/demo plugin from {child}")
-            plugin_id = f"{publisher}.{manifest['name']}"
-            if not PLUGIN_ID_RE.match(plugin_id):
-                raise RuntimeError(f"invalid plugin id {plugin_id!r} in {manifest_path}")
-            if plugin_id in seen_ids:
-                raise RuntimeError(f"duplicate plugin id {plugin_id!r} in {manifest_path}")
-            seen_ids.add(plugin_id)
-            version = str(manifest["version"]).strip()
-            if not version or "/" in version or "\\" in version or ".." in version:
-                raise RuntimeError(f"invalid plugin version {version!r} in {manifest_path}")
-            _validate_manifest_hosts(manifest, "monitor" if is_desk else "app", manifest_path)
-            if is_desk:
-                if desk_registered and plugin_id not in desk_registered:
-                    raise RuntimeError(
-                        f"{plugin_id} is not registered in {desk_catalog_rs.name}; "
-                        "add it to BUNDLED before building"
-                    )
-            elif not is_store:
-                m = re.search(
-                    rf"id:\s*'{re.escape(plugin_id)}'\s*,\s*version:\s*'([^']+)'",
-                    bundled_src,
-                )
-                if not m:
-                    raise RuntimeError(
-                        f"{plugin_id} is not registered in {bundled_dart.name}; "
-                        "add it to kBundledPlugins before bundling"
-                    )
-                if m.group(1) != version:
-                    raise RuntimeError(
-                        f"version mismatch for {plugin_id}: manifest.json has {version} "
-                        f"but {bundled_dart.name} has {m.group(1)}"
-                    )
-            if is_desk and not args.skip_ui:
-                _build_desk_ui_local(repo_root, child.name)
-            wasm_tmp = build_wasm(
-                child,
-                locked=True,
-                offline=args.offline or os.environ.get("CARGO_NET_OFFLINE", "").lower() == "true",
-                toolchain=args.toolchain,
-                reproducible=True,
+        prebuilt_updates: dict[Path, dict[str, dict[str, str]]] = {}
+
+        for src_dir, src_is_desk in sources:
+            selected_set = (
+                set(_select_package_names(src_dir, only_app=only_app, only_names=only_names))
+                if not is_store
+                else set(_select_package_names(src_dir))
             )
-            try:
-                _check_wasm_no_host_paths(
-                    wasm_tmp.read_bytes(),
-                    plugin_id,
-                    toolchain=args.toolchain,
+            for child in sorted(src_dir.iterdir()):
+                manifest_path = child / "manifest.json"
+                if not child.is_dir() or not manifest_path.is_file():
+                    continue
+                if child.name not in selected_set:
+                    continue
+                manifest, publisher, plugin_id, version = _load_and_validate_manifest(
+                    child, is_desk=src_is_desk, seen_ids=seen_ids
                 )
-                ui_dir = (child / "target" / "ui") if is_desk else None
-                no_signature = (not is_store) and args.no_signature
-                if no_signature and signing_key_der is not None:
-                    raise RuntimeError("--no-signature cannot be combined with --sign or --write-signatures")
-                pkg_files = _collect_package_files(
+                if not is_store:
+                    _check_registration(
+                        repo_root,
+                        plugin_id=plugin_id,
+                        version=version,
+                        is_desk=src_is_desk,
+                    )
+                if src_is_desk and not args.skip_ui:
+                    _build_desk_ui_local(repo_root, child.name, desk_dir=src_dir)
+                is_offline = args.offline or os.environ.get("CARGO_NET_OFFLINE", "").lower() == "true"
+                wasm_tmp = build_wasm(
                     child,
-                    include_signature=(signing_key_der is None and not no_signature),
-                    force_repo_license=True,
-                    ui_dir=ui_dir,
+                    locked=True,
+                    offline=is_offline,
+                    toolchain=args.toolchain,
+                    reproducible=True,
                 )
-                if is_desk and "ui/index.html" not in pkg_files:
-                    raise RuntimeError(f"{plugin_id}: missing ui/index.html in {ui_dir}")
-                if not is_store and signing_key_der is not None:
-                    sig_bytes = _sign_package_files(
-                        pkg_files, signing_key_der, key_id=args.key_id
+                signed_by_id: str | None = None
+                try:
+                    _check_wasm_no_host_paths(
+                        wasm_tmp.read_bytes(),
+                        plugin_id,
+                        toolchain=args.toolchain,
                     )
-                    pkg_files["SIGNATURE"] = sig_bytes
-                    if args.write_signatures:
-                        sig_path = child / "SIGNATURE"
-                        if sig_path.is_symlink():
-                            raise RuntimeError(f"refused symlinked SIGNATURE path: {sig_path}")
-                        sig_path.write_bytes(sig_bytes)
-                    data = pack_fsba(child, files=pkg_files)
-                else:
-                    if not is_store and args.emit_listings is not None:
-                        listing_item = {
-                            "id": plugin_id,
-                            "dir": child.name,
-                            "digestB64": base64.b64encode(
-                                _canonical_listing_digest(pkg_files)
-                            ).decode("ascii"),
-                        }
-                        if plugins_dir == (repo_root / "monitor" / "apps").resolve():
-                            listing_item["base"] = "monitor/apps"
-                        elif plugins_dir == (repo_root / "plugins").resolve():
-                            listing_item["base"] = "plugins"
-                        emitted_listings.append(listing_item)
-                    data = pack_fsba(
-                        child,
-                        signing_key_der=signing_key_der,
-                        key_id=args.key_id,
-                        files=pkg_files,
-                    )
-                if (
-                    not is_store
-                    and signing_key_der is None
-                    and not no_signature
-                    and args.emit_listings is None
-                    and not args.skip_verify_signature
-                ):
-                    if publisher == "serverbox" and "SIGNATURE" not in pkg_files:
-                        rel_parent = "monitor/apps" if is_desk else "plugins"
-                        raise RuntimeError(
-                            f"{plugin_id}: missing committed {rel_parent}/{child.name}/SIGNATURE"
+                    ui_dir = (child / "target" / "ui") if src_is_desk else None
+                    no_signature = (not is_store) and args.no_signature
+                    if no_signature and signing_key_der is not None:
+                        raise RuntimeError("--no-signature cannot be combined with --sign or --write-signatures")
+                    if is_store:
+                        # Reuse the committed SIGNATURE whenever it already verifies
+                        # against the built files (and matches --key-id when --sign is
+                        # requested) so store archives stay byte-identical to
+                        # `build-bundled` / `build-desk` outputs.
+                        pkg_files = _collect_package_files(
+                            child,
+                            include_signature=True,
+                            force_repo_license=True,
+                            ui_dir=ui_dir,
                         )
-                    if "SIGNATURE" in pkg_files:
-                        _verify_fsba_bytes_signature(
-                            data,
-                            plugin_id,
-                            is_desk=is_desk,
+                        if src_is_desk and "ui/index.html" not in pkg_files:
+                            raise RuntimeError(f"{plugin_id}: missing ui/index.html in {ui_dir}")
+                        reused_sig = False
+                        if "SIGNATURE" in pkg_files:
+                            candidate = pack_fsba(child, files=pkg_files)
+                            try:
+                                _verify_fsba_bytes_signature(
+                                    candidate,
+                                    plugin_id,
+                                    is_desk=src_is_desk,
+                                    toolchain=args.toolchain,
+                                    offline=is_offline,
+                                )
+                                sig_doc = json.loads(pkg_files["SIGNATURE"].decode("utf-8"))
+                                committed_key_id = str(sig_doc["key"])
+                                if not args.sign or committed_key_id == args.key_id:
+                                    signed_by_id = committed_key_id
+                                    data = candidate
+                                    reused_sig = True
+                                else:
+                                    pkg_files.pop("SIGNATURE", None)
+                            except (RuntimeError, ValueError, UnicodeDecodeError, KeyError):
+                                if not args.sign:
+                                    raise
+                                pkg_files.pop("SIGNATURE", None)
+                        if not reused_sig:
+                            if args.write_prebuilt:
+                                cmd = "build-desk" if src_is_desk else "build-bundled"
+                                raise RuntimeError(
+                                    f"{plugin_id}: --write-prebuilt requires a valid committed SIGNATURE "
+                                    f"matching key {args.key_id!r}; run `{cmd} --docker --emit-listings` "
+                                    "and `sign-listings` first"
+                                )
+                            if args.sign:
+                                if signing_key_der is None:
+                                    signing_key_der = _load_signing_key_der(env_signing_key)
+                                    env_signing_key = None
+                                data = pack_fsba(
+                                    child,
+                                    signing_key_der=signing_key_der,
+                                    key_id=args.key_id,
+                                    files=pkg_files,
+                                )
+                                signed_by_id = args.key_id
+                            else:
+                                pkg_files.pop("SIGNATURE", None)
+                                data = pack_fsba(child, files=pkg_files)
+                    else:
+                        pkg_files = _collect_package_files(
+                            child,
+                            include_signature=(signing_key_der is None and not no_signature),
+                            force_repo_license=True,
+                            ui_dir=ui_dir,
+                        )
+                        if src_is_desk and "ui/index.html" not in pkg_files:
+                            raise RuntimeError(f"{plugin_id}: missing ui/index.html in {ui_dir}")
+                        if signing_key_der is not None:
+                            sig_bytes = _sign_package_files(
+                                pkg_files, signing_key_der, key_id=args.key_id
+                            )
+                            pkg_files["SIGNATURE"] = sig_bytes
+                            if args.write_signatures:
+                                sig_path = child / "SIGNATURE"
+                                if sig_path.is_symlink():
+                                    raise RuntimeError(f"refused symlinked SIGNATURE path: {sig_path}")
+                                sig_path.write_bytes(sig_bytes)
+                            data = pack_fsba(child, files=pkg_files)
+                        else:
+                            if args.emit_listings is not None:
+                                listing_item = {
+                                    "id": plugin_id,
+                                    "dir": child.name,
+                                    "digestB64": base64.b64encode(
+                                        _canonical_listing_digest(pkg_files)
+                                    ).decode("ascii"),
+                                }
+                                if src_dir == (repo_root / "monitor" / "apps").resolve():
+                                    listing_item["base"] = "monitor/apps"
+                                elif src_dir == (repo_root / "plugins").resolve():
+                                    listing_item["base"] = "plugins"
+                                emitted_listings.append(listing_item)
+                            data = pack_fsba(
+                                child,
+                                signing_key_der=signing_key_der,
+                                key_id=args.key_id,
+                                files=pkg_files,
+                            )
+                        if (
+                            signing_key_der is None
+                            and not no_signature
+                            and args.emit_listings is None
+                            and not args.skip_verify_signature
+                        ):
+                            if publisher == "serverbox" and "SIGNATURE" not in pkg_files:
+                                rel_parent = "monitor/apps" if src_is_desk else "plugins"
+                                raise RuntimeError(
+                                    f"{plugin_id}: missing committed {rel_parent}/{child.name}/SIGNATURE"
+                                )
+                            if "SIGNATURE" in pkg_files:
+                                _verify_fsba_bytes_signature(
+                                    data,
+                                    plugin_id,
+                                    is_desk=src_is_desk,
+                                    toolchain=args.toolchain,
+                                    offline=is_offline,
+                                )
+                finally:
+                    wasm_tmp.unlink(missing_ok=True)
+                if len(data) > MAX_STORE_PACKAGE_BYTES:
+                    raise RuntimeError(
+                        f"{plugin_id} package exceeds {MAX_STORE_PACKAGE_BYTES} bytes ({len(data)})"
+                    )
+                filename = f"{plugin_id}-{version}.fsba" if is_store else f"{plugin_id}.fsba"
+                out_path = out_dir / filename
+                _atomic_write_bytes(out_path, data)
+                expected_outputs.add(out_path.resolve())
+                blake3_hex = _blake3_hex(data)
+                sha256_hex = hashlib.sha256(data).hexdigest()
+                print(f"wrote {out_path} ({len(data)} bytes, blake3={blake3_hex[:12]})")
+                if args.write_prebuilt:
+                    prebuilt_updates.setdefault(src_dir, {})[plugin_id] = {
+                        "version": version,
+                        "url": f"{plugin_id}-{version}.fsba",
+                        "blake3": blake3_hex,
+                        "inputsBlake3": _compute_package_inputs_blake3(
+                            repo_root,
+                            child,
+                            is_desk=src_is_desk,
                             toolchain=args.toolchain,
-                            offline=args.offline or os.environ.get("CARGO_NET_OFFLINE", "").lower() == "true",
-                        )
-            finally:
-                wasm_tmp.unlink(missing_ok=True)
-            if len(data) > MAX_STORE_PACKAGE_BYTES:
-                raise RuntimeError(
-                    f"{plugin_id} package exceeds {MAX_STORE_PACKAGE_BYTES} bytes ({len(data)})"
-                )
-            filename = f"{plugin_id}-{version}.fsba" if is_store else f"{plugin_id}.fsba"
-            out_path = out_dir / filename
-            out_path.write_bytes(data)
-            expected_outputs.add(out_path.resolve())
-            digest_hex = hashlib.sha256(data).hexdigest()
-            print(f"wrote {out_path} ({len(data)} bytes, sha256={digest_hex[:12]})")
-            if is_store:
-                checksum_pairs.append((filename, digest_hex))
-                entry: dict = {
-                    "id": plugin_id,
-                    "version": version,
-                    "kind": manifest.get("kind", "wasm"),
-                    "url": filename,
-                    "sha256": digest_hex,
-                    "size": len(data),
-                    "glyph": manifest.get("glyph", "extension"),
-                    "tone": manifest.get("tone", "sky"),
-                    "os": manifest.get("os", []),
-                    "title": manifest.get("title", plugin_id),
-                    "permissions": manifest.get("permissions", []),
-                }
-                icon_rel = manifest.get("icon")
-                if isinstance(icon_rel, str) and icon_rel.strip():
-                    norm_icon = icon_rel.strip().removeprefix("./")
-                    if (
-                        not norm_icon.startswith("assets/")
-                        or not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", norm_icon)
-                        or any(
-                            seg in ("", ".", "..") or seg.startswith(".")
-                            for seg in norm_icon.split("/")
-                        )
-                    ):
-                        raise RuntimeError(
-                            f"{plugin_id}: manifest icon `{norm_icon}` must be a safe path under assets/"
-                        )
-                    icon_bytes = pkg_files.get(norm_icon)
-                    if icon_bytes is None:
-                        raise RuntimeError(
-                            f"{plugin_id}: manifest icon `{norm_icon}` missing from package"
-                        )
-                    if len(icon_bytes) == 0 or len(icon_bytes) > 128 * 1024:
-                        raise RuntimeError(
-                            f"{plugin_id}: manifest icon `{norm_icon}` must be 1..131072 bytes"
-                        )
-                    icon_ext = Path(norm_icon).suffix.lower()
-                    if icon_ext not in (".png", ".webp", ".jpg", ".jpeg", ".gif", ".svg"):
-                        raise RuntimeError(
-                            f"{plugin_id}: unsupported manifest icon extension `{icon_ext}`"
-                        )
-                    _validate_icon_bytes(plugin_id, norm_icon, icon_ext, icon_bytes)
-                    icons_dir = out_dir / "icons"
-                    icons_dir.mkdir(parents=True, exist_ok=True)
-                    icon_name = f"{plugin_id}-{version}{icon_ext}"
-                    icon_out = icons_dir / icon_name
-                    icon_out.write_bytes(icon_bytes)
-                    expected_outputs.add(icon_out.resolve())
-                    icon_sha = hashlib.sha256(icon_bytes).hexdigest()
-                    icon_rel_url = f"icons/{icon_name}"
-                    checksum_pairs.append((icon_rel_url, icon_sha))
-                    entry["iconUrl"] = icon_rel_url
-                    entry["iconSha256"] = icon_sha
-                for field in ("hosts", "minHostVersion", "maxHostVersion"):
-                    if field in manifest:
-                        entry[field] = manifest[field]
-                if "description" in manifest:
-                    entry["description"] = manifest["description"]
-                if signing_key_der is not None:
-                    entry["signedBy"] = args.key_id
-                store_entries.append(entry)
-            built += 1
+                            builder_image=args.builder_image,
+                            ui_builder_image=getattr(args, "ui_builder_image", DEFAULT_UI_BUILDER_IMAGE),
+                        ),
+                    }
+                if is_store:
+                    checksum_pairs.append((filename, blake3_hex))
+                    entry: dict = {
+                        "id": plugin_id,
+                        "version": version,
+                        "kind": manifest.get("kind", "wasm"),
+                        "url": filename,
+                        "blake3": blake3_hex,
+                        # TODO(#2369): remove legacy sha256 once older App/Monitor releases are retired.
+                        "sha256": sha256_hex,
+                        "size": len(data),
+                        "glyph": manifest.get("glyph", "extension"),
+                        "tone": manifest.get("tone", "sky"),
+                        "os": manifest.get("os", []),
+                        "title": manifest.get("title", plugin_id),
+                        "permissions": manifest.get("permissions", []),
+                    }
+                    icon_rel = manifest.get("icon")
+                    if isinstance(icon_rel, str) and icon_rel.strip():
+                        norm_icon = icon_rel.strip().removeprefix("./")
+                        if (
+                            not norm_icon.startswith("assets/")
+                            or not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", norm_icon)
+                            or any(
+                                seg in ("", ".", "..") or seg.startswith(".")
+                                for seg in norm_icon.split("/")
+                            )
+                        ):
+                            raise RuntimeError(
+                                f"{plugin_id}: manifest icon `{norm_icon}` must be a safe path under assets/"
+                            )
+                        icon_bytes = pkg_files.get(norm_icon)
+                        if icon_bytes is None:
+                            raise RuntimeError(
+                                f"{plugin_id}: manifest icon `{norm_icon}` missing from package"
+                            )
+                        if len(icon_bytes) == 0 or len(icon_bytes) > 128 * 1024:
+                            raise RuntimeError(
+                                f"{plugin_id}: manifest icon `{norm_icon}` must be 1..131072 bytes"
+                            )
+                        icon_ext = Path(norm_icon).suffix.lower()
+                        if icon_ext not in (".png", ".webp", ".jpg", ".jpeg", ".gif", ".svg"):
+                            raise RuntimeError(
+                                f"{plugin_id}: unsupported manifest icon extension `{icon_ext}`"
+                            )
+                        _validate_icon_bytes(plugin_id, norm_icon, icon_ext, icon_bytes)
+                        icons_dir = out_dir / "icons"
+                        icons_dir.mkdir(parents=True, exist_ok=True)
+                        icon_name = f"{plugin_id}-{version}{icon_ext}"
+                        icon_out = icons_dir / icon_name
+                        _atomic_write_bytes(icon_out, icon_bytes)
+                        expected_outputs.add(icon_out.resolve())
+                        icon_b3 = _blake3_hex(icon_bytes)
+                        icon_sha = hashlib.sha256(icon_bytes).hexdigest()
+                        icon_rel_url = f"icons/{icon_name}"
+                        checksum_pairs.append((icon_rel_url, icon_b3))
+                        entry["iconUrl"] = icon_rel_url
+                        entry["iconBlake3"] = icon_b3
+                        # TODO(#2369): remove legacy iconSha256 once older App/Monitor releases are retired.
+                        entry["iconSha256"] = icon_sha
+                    for field in ("hosts", "minHostVersion", "maxHostVersion"):
+                        if field in manifest:
+                            entry[field] = manifest[field]
+                    if "description" in manifest:
+                        entry["description"] = manifest["description"]
+                    if signed_by_id is not None:
+                        entry["signedBy"] = signed_by_id
+                    store_entries.append(entry)
+                built += 1
+        os.environ.pop("SBM_APP_SIGNING_KEY", None)
         if built == 0:
             print(f"no plugins found in {plugins_dir}", file=sys.stderr)
             return 1
-        if only_app is None:
+        if is_store or is_full_selection:
             for stale in sorted(out_dir.glob("*.fsba")):
                 if stale.resolve() not in expected_outputs:
                     stale.unlink()
@@ -2573,6 +3692,14 @@ jobs:
                     if stale_icon.is_file() and stale_icon.resolve() not in expected_outputs:
                         stale_icon.unlink()
                         print(f"removed stale {stale_icon}")
+        if args.write_prebuilt:
+            for src_dir, entries_map in prebuilt_updates.items():
+                _write_prebuilt_manifest(
+                    src_dir,
+                    entries_map,
+                    base_url=args.prebuilt_url,
+                    merge_existing=(not is_store and not is_full_selection),
+                )
         if not is_store and args.emit_listings is not None:
             args.emit_listings.parent.mkdir(parents=True, exist_ok=True)
             args.emit_listings.write_text(
@@ -2597,7 +3724,7 @@ jobs:
                 json.dumps(index_doc, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8",
             )
-            sums_path = out_dir / "SHA256SUMS"
+            sums_path = out_dir / "BLAKE3SUMS"
             sums_path.write_text(
                 "".join(f"{digest}  {fname}\n" for fname, digest in sorted(checksum_pairs)),
                 encoding="utf-8",
@@ -2608,11 +3735,13 @@ jobs:
     plugin_dir: Path = args.dir.resolve()
 
     if args.cmd == "pack":
+        env_signing_key = os.environ.pop("SBM_APP_SIGNING_KEY", None)
         if args.build:
             build_wasm(plugin_dir)
         if args.sign and args.publisher_key:
             parser.error("--sign and --publisher-key are two different signers")
-        signing_key_der = _load_signing_key_der() if args.sign else None
+        signing_key_der = _load_signing_key_der(env_signing_key) if args.sign else None
+        env_signing_key = None
         publisher_key_der = _load_publisher_key(args.publisher_key) if args.publisher_key else None
         data = pack_fsba(
             plugin_dir,

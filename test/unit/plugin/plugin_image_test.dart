@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_http_policy.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/data/provider/plugin/plugin_store.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
@@ -222,19 +223,22 @@ void main() {
       );
     });
 
-    test('PluginCatalogEntry parses https iconUrl and iconSha256 and rejects http', () {
+    test('PluginCatalogEntry parses https iconUrl, iconBlake3, and iconSha256 and rejects http', () {
       final base = Uri.parse('https://plugins.example.com/index.json');
       final sha = crypto.sha256.convert(_tinyPng).toString();
+      final b3 = blake3HexDart(_tinyPng);
       final ok = PluginCatalogEntry.tryParse({
         'id': 'acme.demo',
         'version': '1.0.0',
         'title': 'Demo',
         'url': 'acme.demo-1.0.0.fsba',
         'iconUrl': 'icons/acme.demo-1.0.0.png',
+        'iconBlake3': b3,
         'iconSha256': sha,
       }, base);
       expect(ok, isNotNull);
       expect(ok!.iconUrl, 'https://plugins.example.com/icons/acme.demo-1.0.0.png');
+      expect(ok.iconBlake3, b3);
       expect(ok.iconSha256, sha);
 
       final insecure = PluginCatalogEntry.tryParse({
@@ -243,10 +247,12 @@ void main() {
         'title': 'Demo',
         'url': 'acme.demo-1.0.0.fsba',
         'iconUrl': 'http://insecure.example.com/icon.png',
+        'iconBlake3': 'not-a-b3',
         'iconSha256': 'not-a-sha',
       }, base);
       expect(insecure, isNotNull);
       expect(insecure!.iconUrl, isNull);
+      expect(insecure.iconBlake3, isNull);
       expect(insecure.iconSha256, isNull);
     });
   });
@@ -351,6 +357,50 @@ void main() {
         ProviderScope(
           child: MaterialApp(
             home: Scaffold(body: PluginGlyphBadge.fromCatalog(badShaEntry)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SvgPicture), findsNothing);
+      expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
+
+      PluginImageCache.clear();
+      final goodB3 = blake3HexDart(svgBytes);
+      final goodB3Entry = PluginCatalogEntry(
+        id: 'acme.demo',
+        version: '1.0.0',
+        title: 'Demo',
+        downloadUrl: 'https://plugins.example.com/acme.demo.fsba',
+        glyph: 'shield',
+        tone: 'green',
+        iconUrl: 'https://plugins.example.com/icons/acme.demo.svg',
+        iconBlake3: goodB3,
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(body: PluginGlyphBadge.fromCatalog(goodB3Entry)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SvgPicture), findsOneWidget);
+
+      PluginImageCache.clear();
+      final badB3Entry = PluginCatalogEntry(
+        id: 'acme.demo',
+        version: '1.0.0',
+        title: 'Demo',
+        downloadUrl: 'https://plugins.example.com/acme.demo.fsba',
+        glyph: 'shield',
+        tone: 'green',
+        iconUrl: 'https://plugins.example.com/icons/acme.demo.svg',
+        iconBlake3: '0' * 64,
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(body: PluginGlyphBadge.fromCatalog(badB3Entry)),
           ),
         ),
       );

@@ -110,11 +110,11 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
-      - name: Build bundled plugins (pinned container)
-        run: python3 scripts/plugin-dev.py build-bundled --docker
+      - name: Fetch or build bundled plugins (pinned container fallback)
+        run: python3 scripts/plugin-dev.py build-bundled --prebuilt --docker
 
-      - name: Build desk apps (pinned containers)
-        run: python3 scripts/plugin-dev.py build-desk --docker
+      - name: Fetch or build desk apps (pinned container fallback)
+        run: python3 scripts/plugin-dev.py build-desk --prebuilt --docker
 
       - name: Upload bundled plugins
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

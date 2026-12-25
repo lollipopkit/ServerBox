@@ -493,6 +493,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
               iconBytes: preview.iconBytes,
               iconMime: preview.iconMime,
               iconUrl: entry.iconUrl,
+              iconBlake3: entry.iconBlake3,
               iconSha256: entry.iconSha256,
               signer: preview.signer,
               publisherKey: preview.publisherKey,

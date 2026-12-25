@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Local release script for first-party ServerBox Wasm plugins (`.fsba`).
+# Local release script for first-party ServerBox Wasm plugins and Monitor desk
+# apps (`.fsba`).
 #
-# Builds deterministically with the pinned Rust toolchain, signs every package
-# with the first-party ML-DSA-87 key (`serverbox-plugin-mldsa87-2026`), self-verifies signatures
-# against `crates/sbm_app_runtime/src/sign.rs`, and publishes to Cloudflare R2
+# Builds deterministically with the pinned Rust/Node toolchains, reuses valid
+# committed first-party ML-DSA-87 signatures (signing with
+# `serverbox-plugin-mldsa87-2026` when needed), self-verifies signatures against
+# `crates/sbm_app_runtime/src/sign.rs`, and publishes to Cloudflare R2
 # (`s3://<bucket>/plugins/`, served at `serverbox.lollipopkit.com`), uploading
-# immutable `<id>-<version>.fsba` first and mutable `SHA256SUMS` + `index.json`
+# immutable `<id>-<version>.fsba` first and mutable `BLAKE3SUMS` + `index.json`
 # last.
 #
 # Credentials (never stored in GitHub Actions secrets; loaded once via 1Password
@@ -20,8 +22,8 @@
 #       bucket     -> R2 Bucket name        (or env R2_BUCKET)
 #
 # Usage:
-#   scripts/release/release-plugins.sh [--dry-run] [--overwrite]
-#                                      [--out-dir DIR] [--r2-item ITEM] [--unsigned]
+#   scripts/release/release-plugins.sh [--dry-run] [--overwrite] [--write-prebuilt]
+#                                      [--no-desk] [--out-dir DIR] [--r2-item ITEM] [--unsigned]
 
 set -euo pipefail
 
@@ -43,6 +45,8 @@ KEEP_OUT_DIR=0
 DRY_RUN=0
 OVERWRITE=0
 SIGN=1
+WRITE_PREBUILT=0
+INCLUDE_DESK=1
 OP_VAULT="${OP_VAULT:-Dev}"
 OP_SIGNING_ITEM="${OP_SIGNING_ITEM:-serverbox-plugin-signing}"
 R2_OP_ITEM="${R2_OP_ITEM:-serverbox-r2}"
@@ -54,6 +58,8 @@ Usage: scripts/release/release-plugins.sh [options]
   --r2-item <name>    1Password item for Cloudflare R2 (default: serverbox-r2)
   --dry-run           Build, sign, and verify locally without uploading
   --overwrite         Use short cache TTL when replacing an existing .fsba version on R2
+  --write-prebuilt    Update plugins/prebuilt.json and monitor/apps/prebuilt.json
+  --no-desk           Exclude Monitor desk apps (only allowed with --dry-run)
   --unsigned          Build without signing (only allowed with --dry-run)
   -h, --help          Show this help
 EOF
@@ -65,6 +71,8 @@ while [ "$#" -gt 0 ]; do
     --r2-item) R2_OP_ITEM="${2:?missing value for --r2-item}"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     --overwrite) OVERWRITE=1; shift ;;
+    --write-prebuilt) WRITE_PREBUILT=1; shift ;;
+    --no-desk) INCLUDE_DESK=0; shift ;;
     --unsigned) SIGN=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -82,13 +90,16 @@ if [ "$SIGN" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
   echo "Refusing to publish unsigned plugins (pass --dry-run to test unsigned locally)." >&2
   exit 1
 fi
+if [ "$INCLUDE_DESK" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+  echo "Refusing to publish with --no-desk: shared plugins/index.json must retain Monitor desk apps (use --dry-run to test locally)." >&2
+  exit 1
+fi
 
 require_cmd() {
   command -v "$1" >/dev/null 2>&1 || { echo "Missing required command: $1" >&2; exit 1; }
 }
 
 require_cmd python3
-require_cmd shasum
 if [ "$SIGN" -eq 1 ]; then
   require_cmd openssl
 fi
@@ -102,6 +113,7 @@ fi
 # Run preflight Git checks BEFORE invoking 1Password or compiling.
 if [ "${SBM_RELEASE_IN_OP:-0}" != "1" ] && [ "$DRY_RUN" -eq 0 ]; then
   dirty_paths=(
+    LICENSE
     plugins
     crates/sbm_plugin_sdk
     crates/sbm_app_runtime/wit
@@ -110,6 +122,21 @@ if [ "${SBM_RELEASE_IN_OP:-0}" != "1" ] && [ "$DRY_RUN" -eq 0 ]; then
     crates/sbm_ffi/rust-toolchain.toml
     scripts/plugin-dev.py
   )
+  if [ "$INCLUDE_DESK" -eq 1 ]; then
+    dirty_paths+=(
+      monitor/apps
+      crates/sbm_parser
+      monitor/wit
+      monitor/wit-monitor
+      monitor/sdk/serverbox-desk
+      monitor/frontend/package.json
+      monitor/frontend/package-lock.json
+      monitor/frontend/vite.app.config.ts
+      monitor/frontend/tsconfig.json
+      monitor/frontend/svelte.config.js
+      monitor/frontend/src/desk/lk
+    )
+  fi
   if [ -n "$(git status --porcelain -- "${dirty_paths[@]}")" ]; then
     echo "Uncommitted changes under ${dirty_paths[*]}; commit before publishing." >&2
     exit 1
@@ -126,7 +153,7 @@ fi
 NEED_OP=0
 OP_ENV_ARGS=()
 
-if [ "$SIGN" -eq 1 ] && [ -z "${SBM_APP_SIGNING_KEY:-}" ]; then
+if [ "$SIGN" -eq 1 ] && [ "$WRITE_PREBUILT" -eq 0 ] && [ -z "${SBM_APP_SIGNING_KEY:-}" ]; then
   NEED_OP=1
   OP_ENV_ARGS+=("SBM_APP_SIGNING_KEY=op://${OP_VAULT}/${OP_SIGNING_ITEM}/password")
 fi
@@ -204,17 +231,32 @@ RUST_TOOLCHAIN="$(sed -n -E 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^
 shopt -s nullglob
 
 build_args=(--docker --out-dir "$OUT_DIR" --toolchain "$RUST_TOOLCHAIN")
-if [ "$SIGN" -eq 1 ]; then
+if [ "$INCLUDE_DESK" -eq 0 ]; then
+  build_args+=(--no-desk)
+fi
+if [ "$WRITE_PREBUILT" -eq 1 ]; then
+  build_args+=(--write-prebuilt)
+fi
+if [ "$SIGN" -eq 1 ] && [ "$WRITE_PREBUILT" -eq 0 ]; then
   build_args+=(--sign)
   # Pass signing key ONLY to plugin-dev.py (which strips it before invoking cargo).
   SBM_APP_SIGNING_KEY="$SBM_APP_SIGNING_KEY" \
     python3 "$REPO_ROOT/scripts/plugin-dev.py" build-store "${build_args[@]}"
   unset SBM_APP_SIGNING_KEY
+elif [ "$SIGN" -eq 1 ]; then
+  build_args+=(--sign)
+  # --write-prebuilt reuses verified committed SIGNATUREs and never signs fresh packages.
+  unset SBM_APP_SIGNING_KEY
+  python3 "$REPO_ROOT/scripts/plugin-dev.py" build-store "${build_args[@]}"
 else
   python3 "$REPO_ROOT/scripts/plugin-dev.py" build-store "${build_args[@]}"
 fi
 
-(cd "$OUT_DIR" && shasum -a 256 -c SHA256SUMS)
+if command -v b3sum >/dev/null 2>&1; then
+  (cd "$OUT_DIR" && b3sum -c BLAKE3SUMS)
+else
+  python3 "$REPO_ROOT/scripts/plugin-dev.py" verify-sums "$OUT_DIR/BLAKE3SUMS"
+fi
 
 pkgs=("$OUT_DIR"/*.fsba)
 if [ "${#pkgs[@]}" -eq 0 ]; then
@@ -277,7 +319,7 @@ if command -v rclone >/dev/null 2>&1; then
           --header-upload "Cache-Control: ${pkg_cache_control}"
       done
     fi
-    rclone copyto "$OUT_DIR/SHA256SUMS" "r2:${R2_BUCKET}/plugins/SHA256SUMS" \
+    rclone copyto "$OUT_DIR/BLAKE3SUMS" "r2:${R2_BUCKET}/plugins/BLAKE3SUMS" \
       --config /dev/null \
       --s3-no-check-bucket \
       --header-upload "Content-Type: text/plain; charset=utf-8" \
@@ -313,7 +355,7 @@ else
           --cache-control "$pkg_cache_control"
       done
     fi
-    aws s3 cp "$OUT_DIR/SHA256SUMS" "s3://${R2_BUCKET}/plugins/SHA256SUMS" \
+    aws s3 cp "$OUT_DIR/BLAKE3SUMS" "s3://${R2_BUCKET}/plugins/BLAKE3SUMS" \
       --endpoint-url "$endpoint" \
       --content-type "text/plain; charset=utf-8" \
       --cache-control "public, max-age=300"

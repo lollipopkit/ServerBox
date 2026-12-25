@@ -1,5 +1,5 @@
 name: Build desk apps
-description: Builds Monitor desk apps in pinned Docker containers with optional cache persistence.
+description: Fetches verified prebuilt Monitor desk apps when unchanged, falling back to pinned Docker containers with optional cache persistence.
 
 inputs:
   save-caches:
@@ -9,8 +9,19 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Fetch prebuilt desk apps
+      id: desk_prebuilt
+      shell: bash
+      run: |
+        if python3 scripts/plugin-dev.py build-desk --prebuilt --prebuilt-only; then
+          echo "hit=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Restore desk app Docker dependency caches
       id: desk_deps_cache
+      if: steps.desk_prebuilt.outputs.hit != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -24,22 +35,24 @@ runs:
 
     - name: Restore desk app Docker target cache
       id: desk_target_cache
+      if: steps.desk_prebuilt.outputs.hit != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/sb-docker-desk-target
         key: desk-target-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'scripts/plugin-dev.py', 'monitor/apps/Cargo.lock') }}
 
-    - name: Build desk apps (pinned containers)
+    - name: Build missing desk apps (pinned containers)
+      if: steps.desk_prebuilt.outputs.hit != 'true'
       shell: bash
       env:
         SBM_DOCKER_CARGO_CACHE_DIR: ${{ runner.temp }}/sb-docker-cargo-registry
         SBM_DOCKER_CARGO_GIT_CACHE_DIR: ${{ runner.temp }}/sb-docker-cargo-git
         SBM_DOCKER_TARGET_CACHE_DIR: ${{ runner.temp }}/sb-docker-desk-target
         SBM_DOCKER_NPM_CACHE_DIR: ${{ runner.temp }}/sb-docker-npm
-      run: python3 scripts/plugin-dev.py build-desk --docker
+      run: python3 scripts/plugin-dev.py build-desk --prebuilt --docker
 
     - name: Save desk app Docker dependency caches
-      if: inputs.save-caches == 'true' && steps.desk_deps_cache.outputs.cache-hit != 'true'
+      if: inputs.save-caches == 'true' && steps.desk_prebuilt.outputs.hit != 'true' && steps.desk_deps_cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -49,7 +62,7 @@ runs:
         key: desk-deps-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'monitor/apps/Cargo.lock', 'monitor/frontend/package-lock.json') }}
 
     - name: Save desk app Docker target cache
-      if: inputs.save-caches == 'true' && steps.desk_target_cache.outputs.cache-hit != 'true'
+      if: inputs.save-caches == 'true' && steps.desk_prebuilt.outputs.hit != 'true' && steps.desk_target_cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/sb-docker-desk-target

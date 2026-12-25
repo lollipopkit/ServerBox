@@ -123,7 +123,7 @@ PY
 )
     if [ "${SBM_E2E_REBUILD:-0}" = "1" ] || [ -n "$missing" ]; then
         echo "== building desk apps (store/desk/*.fsba)"
-        python3 "$ROOT/scripts/plugin-dev.py" build-desk --docker
+        python3 "$ROOT/scripts/plugin-dev.py" build-desk --prebuilt --docker
     fi
 }
 

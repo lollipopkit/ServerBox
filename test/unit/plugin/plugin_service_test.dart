@@ -2013,6 +2013,93 @@ void main() {
         ),
         isTrue,
       );
+      // Retired first-party key migrates one-way to the active ML-DSA-87 key
+      // for both newer and same-version bundled assets, never in reverse or to
+      // unsigned/unknown keys.
+      expect(
+        BundledPluginTracker.shouldSeed(
+          def: def,
+          dismissed: const {},
+          installedVersion: '0.1.0',
+          installedIsDev: false,
+          installedSigner: 'serverbox-2026',
+          bundledSigner: 'serverbox-plugin-mldsa87-2026',
+        ),
+        isTrue,
+      );
+      expect(
+        BundledPluginTracker.shouldSeed(
+          def: def,
+          dismissed: const {},
+          installedVersion: def.version,
+          installedIsDev: false,
+          installedSigner: 'serverbox-2026',
+          bundledSigner: 'serverbox-plugin-mldsa87-2026',
+        ),
+        isTrue,
+      );
+      expect(
+        BundledPluginTracker.shouldSeed(
+          def: def,
+          dismissed: const {},
+          installedVersion: '0.1.0',
+          installedIsDev: false,
+          installedSigner: 'serverbox-plugin-mldsa87-2026',
+          bundledSigner: 'serverbox-2026',
+        ),
+        isFalse,
+      );
+      expect(
+        BundledPluginTracker.shouldSeed(
+          def: def,
+          dismissed: const {},
+          installedVersion: '0.1.0',
+          installedIsDev: false,
+          installedSigner: 'serverbox-2026',
+          bundledSigner: null,
+        ),
+        isFalse,
+      );
+      expect(
+        BundledPluginTracker.shouldSeed(
+          def: def,
+          dismissed: const {},
+          installedVersion: '0.1.0',
+          installedIsDev: false,
+          installedSigner: 'serverbox-2026',
+          bundledSigner: 'other-key',
+        ),
+        isFalse,
+      );
+      expect(
+        PluginCatalog.canReplaceSigner(null, 'serverbox-2026'),
+        isFalse,
+      );
+      expect(
+        PluginCatalog.canReplaceSigner('serverbox-2026', 'serverbox-2026'),
+        isFalse,
+      );
+      expect(
+        PluginCatalog.canReplaceSigner(
+          'serverbox-2026',
+          'serverbox-plugin-mldsa87-2026',
+        ),
+        isTrue,
+      );
+      expect(
+        PluginCatalog.isTrustUpgrade(
+          'serverbox-2026',
+          'serverbox-plugin-mldsa87-2026',
+        ),
+        isTrue,
+      );
+      expect(
+        PluginCatalog.isTrustUpgrade(
+          'serverbox-plugin-mldsa87-2026',
+          'serverbox-2026',
+        ),
+        isFalse,
+      );
 
       await tracker.markDismissed('serverbox.cron');
       final dismissed = await tracker.loadDismissed();

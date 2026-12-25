@@ -11,6 +11,7 @@ import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/provider/plugin/catalog.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/res/url.dart';
@@ -1379,5 +1380,262 @@ void main() {
     await container2.read(pluginCatalogProvider.notifier).refresh(force: true);
     expect(onlySuperseded.installedIds, isEmpty);
     expect(refreshCount2, 0);
+  });
+
+  group('BLAKE3 catalog digest verification', () {
+    test('parseBytes accepts blake3-only official entries and rejects malformed blake3', () {
+      final base = Uri.parse('https://serverbox.lollipopkit.com/plugins/index.json');
+      final goodB3 = 'b' * 64;
+      final raw = _jsonBytes({
+        'plugins': [
+          {
+            'id': 'serverbox.battery',
+            'version': '0.3.0',
+            'url': 'serverbox.battery-0.3.0.fsba',
+            'blake3': goodB3,
+            'signedBy': 'serverbox-plugin-mldsa87-2026',
+          },
+          {
+            'id': 'serverbox.gpu',
+            'version': '0.3.0',
+            'url': 'serverbox.gpu-0.3.0.fsba',
+            'blake3': 'not-hex',
+            'signedBy': 'serverbox-plugin-mldsa87-2026',
+          },
+        ],
+      });
+      final entries = PluginCatalog.parseBytes(
+        raw,
+        base,
+        requireOfficialSignature: true,
+        isOfficial: true,
+      );
+      expect(entries, hasLength(1));
+      expect(entries.single.id, 'serverbox.battery');
+      expect(entries.single.blake3, goodB3);
+      expect(entries.single.sha256, isNull);
+      expect(entries.single.hasIntegrityDigest, isTrue);
+      expect(
+        PluginCatalog.canAutoUpdate(
+          _info(id: 'serverbox.battery', version: '0.2.0'),
+          entries.single,
+        ),
+        isTrue,
+      );
+
+      const blankDigestEntry = PluginCatalogEntry(
+        id: 'serverbox.battery',
+        version: '0.3.0',
+        title: 'Battery',
+        downloadUrl: 'https://serverbox.lollipopkit.com/plugins/a.fsba',
+        blake3: '   ',
+        sha256: '',
+      );
+      expect(blankDigestEntry.hasIntegrityDigest, isFalse);
+    });
+
+    test('downloadAndVerify checks blake3 and rejects tampered bytes', () async {
+      final payload = Uint8List.fromList(utf8.encode('fake-fsba-payload'));
+      final goodB3 = blake3HexDart(payload);
+      final svc = PluginService(
+        dio: Dio()
+          ..httpClientAdapter = _MapHttpAdapter({
+            'https://cdn.example/pkg.fsba': payload,
+          }),
+        ffiAdapter: _StubFfiAdapter(const {}),
+      );
+      addTearDown(svc.dispose);
+
+      final good = PluginCatalogEntry(
+        id: 'serverbox.battery',
+        version: '0.3.0',
+        title: 'Battery',
+        downloadUrl: 'https://cdn.example/pkg.fsba',
+        blake3: goodB3,
+      );
+      expect(await PluginCatalog.downloadAndVerify(svc, good), payload);
+
+      final bad = PluginCatalogEntry(
+        id: 'serverbox.battery',
+        version: '0.3.0',
+        title: 'Battery',
+        downloadUrl: 'https://cdn.example/pkg.fsba',
+        blake3: '0' * 64,
+      );
+      await expectLater(
+        () => PluginCatalog.downloadAndVerify(svc, bad),
+        throwsA(isA<FormatException>()),
+      );
+
+      // Uppercase BLAKE3 hex is normalized; dual-digest rejects when either mismatches.
+      final upperGood = PluginCatalogEntry(
+        id: 'serverbox.battery',
+        version: '0.3.0',
+        title: 'Battery',
+        downloadUrl: 'https://cdn.example/pkg.fsba',
+        blake3: goodB3.toUpperCase(),
+        sha256: crypto.sha256.convert(payload).toString().toUpperCase(),
+      );
+      expect(await PluginCatalog.downloadAndVerify(svc, upperGood), payload);
+
+      final mismatchSha = PluginCatalogEntry(
+        id: 'serverbox.battery',
+        version: '0.3.0',
+        title: 'Battery',
+        downloadUrl: 'https://cdn.example/pkg.fsba',
+        blake3: goodB3,
+        sha256: '0' * 64,
+      );
+      await expectLater(
+        () => PluginCatalog.downloadAndVerify(svc, mismatchSha),
+        throwsA(isA<FormatException>()),
+      );
+    });
+  });
+
+  test('canAutoUpdate and canAutoUpdatePreview allow one-way retired first-party key migration', () {
+    final retiredInstalled = _info(
+      id: 'serverbox.cron',
+      version: '0.2.3',
+      signer: 'serverbox-2026',
+      approvedPermissions: const ['status'],
+    );
+    final mldsaEntrySameVer = PluginCatalogEntry(
+      id: 'serverbox.cron',
+      title: 'Cron',
+      version: '0.2.3',
+      downloadUrl: 'https://example.com/serverbox.cron.fsba',
+      sha256: 'a' * 64,
+      signedBy: 'serverbox-plugin-mldsa87-2026',
+      isOfficial: true,
+    );
+    final retiredEntryNewVer = PluginCatalogEntry(
+      id: 'serverbox.cron',
+      title: 'Cron',
+      version: '0.3.0',
+      downloadUrl: 'https://example.com/serverbox.cron.fsba',
+      sha256: 'a' * 64,
+      signedBy: 'serverbox-2026',
+      isOfficial: true,
+    );
+    expect(
+      PluginCatalog.canAutoUpdate(retiredInstalled, mldsaEntrySameVer),
+      isTrue,
+    );
+    expect(
+      PluginCatalog.canAutoUpdate(retiredInstalled, retiredEntryNewVer),
+      isFalse,
+    );
+    const mldsaPreviewSameVer = ffi.PluginPreview(
+      id: 'serverbox.cron',
+      version: '0.2.3',
+      title: 'Cron',
+      glyph: 'schedule',
+      tone: 'sky',
+      permissions: ['status'],
+      execAllow: [],
+      httpAllow: [],
+      os: ['linux'],
+      signer: 'serverbox-plugin-mldsa87-2026',
+      hasWebUi: false,
+    );
+    const retiredPreviewNewVer = ffi.PluginPreview(
+      id: 'serverbox.cron',
+      version: '0.3.0',
+      title: 'Cron',
+      glyph: 'schedule',
+      tone: 'sky',
+      permissions: ['status'],
+      execAllow: [],
+      httpAllow: [],
+      os: ['linux'],
+      signer: 'serverbox-2026',
+      hasWebUi: false,
+    );
+    expect(
+      PluginCatalog.canAutoUpdatePreview(retiredInstalled, mldsaPreviewSameVer),
+      isTrue,
+    );
+    expect(
+      PluginCatalog.canAutoUpdatePreview(retiredInstalled, retiredPreviewNewVer),
+      isFalse,
+    );
+  });
+
+  test('PluginCatalogNotifier.refresh reaches same-version retired-key trust migration without polluting UI updates', () async {
+    await openTestDb();
+    addTearDown(closeTestDb);
+
+    final pkgBytes = Uint8List.fromList(utf8.encode('migrated-same-version'));
+    final pkgSha = crypto.sha256.convert(pkgBytes).toString();
+    final adapter = _StubFfiAdapter(
+      const {
+        'migrated-same-version': ffi.PluginPreview(
+          id: 'serverbox.cron',
+          version: '0.2.3',
+          title: 'Cron',
+          glyph: 'schedule',
+          tone: 'sky',
+          permissions: ['status'],
+          execAllow: [],
+          httpAllow: [],
+          os: ['linux'],
+          signer: 'serverbox-plugin-mldsa87-2026',
+          hasWebUi: false,
+        ),
+      },
+      livePlugins: [
+        _info(
+          id: 'serverbox.cron',
+          version: '0.2.3',
+          signer: 'serverbox-2026',
+        ),
+      ],
+    );
+    final svc = PluginService(
+      dio: Dio()
+        ..httpClientAdapter = _MapHttpAdapter({
+          Urls.pluginCatalog: _jsonBytes({
+            'plugins': [
+              {
+                'id': 'serverbox.cron',
+                'version': '0.2.3',
+                'url': 'https://cdn.example/cron-0.2.3.fsba',
+                'sha256': pkgSha,
+                'signedBy': 'serverbox-plugin-mldsa87-2026',
+              },
+            ],
+          }),
+          'https://cdn.example/cron-0.2.3.fsba': pkgBytes,
+        }),
+      ffiAdapter: adapter,
+    );
+    addTearDown(svc.dispose);
+
+    var refreshCount = 0;
+    final container = ProviderContainer(
+      overrides: [
+        pluginServiceProvider.overrideWithValue(svc),
+        pluginsProvider.overrideWith(
+          () => _FakePluginsNotifier(
+            () => adapter.livePlugins,
+            onRefresh: () => refreshCount++,
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(pluginsProvider.future);
+    Stores.setting.pluginAutoUpdate.put(true);
+    await container.read(pluginCatalogProvider.notifier).refresh(force: true);
+
+    expect(
+      container.read(pluginCatalogProvider).updates,
+      isEmpty,
+      reason: 'same-version trust migration must not appear as a UI version update',
+    );
+    expect(adapter.installedIds, ['serverbox.cron']);
+    expect(refreshCount, 1);
   });
 }

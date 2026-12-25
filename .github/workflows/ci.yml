@@ -140,7 +140,7 @@ jobs:
           # files the crates read from outside themselves: the catalogs and
           # themes the agent embeds or tests, sbm_virt's fixtures, and the
           # clients `protocol_clients.rs` holds to the protocol number.
-          rust="$shared|^crates/|^third_party/|^monitor/|^plugins/|^scripts/(plugin-dev\.py|build-desk-app\.sh)$|^Cargo\.(toml|lock)$|^\.config/nextest\.toml$"
+          rust="$shared|^crates/|^third_party/|^monitor/|^plugins/|^scripts/(plugin-dev\.py|test_plugin_dev\.py|build-desk-app\.sh)$|^Cargo\.(toml|lock)$|^\.config/nextest\.toml$"
           rust_exclude='^monitor/(frontend|sdk)/'
           rust_reads='^store/|^test/fixtures/(pve|virt_tls)/|^assets/catalog/|^docs/examples/|^ios/(StatusWidget|WatchApp)/|^android/app/src/main/kotlin/tech/lolli/toolbox/widget/|^monitor/frontend/src/lib/protocol\.ts$'
           rust_files="$({ covered "$rust" "$rust_exclude"; covered "$rust_reads"; } | sort -u)"
@@ -326,6 +326,8 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+      - name: Test plugin-dev script
+        run: python3 -m unittest -v scripts/test_plugin_dev.py
       - uses: ./.github/actions/build-desk-apps
         with:
           save-caches: ${{ github.ref == 'refs/heads/main' }}
@@ -475,12 +477,22 @@ jobs:
           name: monitor-desk-apps
           path: store/desk
 
-      # Bundled `.fsba` packages are not committed; build and verify their
-      # committed `plugins/*/SIGNATURE` files in the pinned Linux container
-      # before Rust tests (`hot_reload_e2e`, `background_api`) read them.
+      # Bundled `.fsba` packages are not committed; fetch verified prebuilts
+      # when inputs match `plugins/prebuilt.json`, falling back to building any
+      # changed packages in the pinned Linux container before Rust tests run.
+      - name: Fetch prebuilt bundled plugins
+        id: bundled_prebuilt
+        if: matrix.part == 'tests' && steps.plan.outputs.skip != 'true'
+        shell: bash
+        run: |
+          if python3 scripts/plugin-dev.py build-bundled --prebuilt --prebuilt-only; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore bundled plugin Docker dependency caches
         id: bundled_deps_cache
-        if: matrix.part == 'tests' && steps.plan.outputs.skip != 'true'
+        if: matrix.part == 'tests' && steps.plan.outputs.skip != 'true' && steps.bundled_prebuilt.outputs.hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -492,21 +504,21 @@ jobs:
             bundled-deps-
       - name: Restore bundled plugin Docker target cache
         id: bundled_target_cache
-        if: matrix.part == 'tests' && steps.plan.outputs.skip != 'true'
+        if: matrix.part == 'tests' && steps.plan.outputs.skip != 'true' && steps.bundled_prebuilt.outputs.hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sb-docker-plugins-target
           key: bundled-target-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'scripts/plugin-dev.py', 'plugins/Cargo.lock') }}
-      - name: Build bundled plugins (pinned container)
-        if: matrix.part == 'tests' && steps.plan.outputs.skip != 'true'
+      - name: Build missing bundled plugins (pinned container)
+        if: matrix.part == 'tests' && steps.plan.outputs.skip != 'true' && steps.bundled_prebuilt.outputs.hit != 'true'
         shell: bash
         env:
           SBM_DOCKER_CARGO_CACHE_DIR: ${{ runner.temp }}/sb-docker-cargo-registry
           SBM_DOCKER_CARGO_GIT_CACHE_DIR: ${{ runner.temp }}/sb-docker-cargo-git
           SBM_DOCKER_TARGET_CACHE_DIR: ${{ runner.temp }}/sb-docker-plugins-target
-        run: python3 scripts/plugin-dev.py build-bundled --docker
+        run: python3 scripts/plugin-dev.py build-bundled --prebuilt --docker
       - name: Save bundled plugin Docker dependency caches
-        if: github.ref == 'refs/heads/main' && matrix.part == 'tests' && steps.plan.outputs.skip != 'true' && steps.bundled_deps_cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && matrix.part == 'tests' && steps.plan.outputs.skip != 'true' && steps.bundled_prebuilt.outputs.hit != 'true' && steps.bundled_deps_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -514,7 +526,7 @@ jobs:
             ${{ runner.temp }}/sb-docker-cargo-git
           key: bundled-deps-${{ hashFiles('crates/sbm_ffi/rust-toolchain.toml', 'plugins/Cargo.lock') }}
       - name: Save bundled plugin Docker target cache
-        if: github.ref == 'refs/heads/main' && matrix.part == 'tests' && steps.plan.outputs.skip != 'true' && steps.bundled_target_cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && matrix.part == 'tests' && steps.plan.outputs.skip != 'true' && steps.bundled_prebuilt.outputs.hit != 'true' && steps.bundled_target_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sb-docker-plugins-target

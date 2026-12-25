@@ -13,6 +13,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/plugin/plugin_http_policy.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:xml/xml.dart';
@@ -670,12 +671,16 @@ abstract final class PluginImageCache {
     String url,
     String? expectedSha256,
     int maxBytes, {
+    String? expectedBlake3,
     List<String> httpAllow = const [],
   }) {
     final fp = PluginHttpPolicy.cacheFingerprint(httpAllow);
+    final normB3 = expectedBlake3?.trim().toLowerCase() ?? '';
+    final normSha = expectedSha256?.trim().toLowerCase() ?? '';
+    final digestKey = normB3.isNotEmpty ? 'b3=$normB3:sha=$normSha' : normSha;
     return fp.isEmpty
-        ? 'https:$url:${expectedSha256 ?? ''}:$maxBytes'
-        : 'https:$url:${expectedSha256 ?? ''}:$maxBytes:allow=$fp';
+        ? 'https:$url:$digestKey:$maxBytes'
+        : 'https:$url:$digestKey:$maxBytes:allow=$fp';
   }
 
   static Future<CachedPluginImage?> loadAsset(
@@ -721,6 +726,7 @@ abstract final class PluginImageCache {
 
   static Future<CachedPluginImage?> loadRemoteHttps(
     Uri uri, {
+    String? expectedBlake3,
     String? expectedSha256,
     int maxBytes = kMaxPluginAssetBytes,
     List<String> httpAllow = const [],
@@ -733,6 +739,7 @@ abstract final class PluginImageCache {
       uri.toString(),
       expectedSha256,
       maxBytes,
+      expectedBlake3: expectedBlake3,
       httpAllow: httpAllow,
     );
     if (hasCached(key)) {
@@ -749,9 +756,19 @@ abstract final class PluginImageCache {
         if (bytes == null || bytes.isEmpty || bytes.length > maxBytes) {
           return null;
         }
-        if (expectedSha256 != null && expectedSha256.isNotEmpty) {
-          final actual = crypto.sha256.convert(bytes).toString();
-          if (actual.toLowerCase() != expectedSha256.toLowerCase()) {
+        final normBlake3 = expectedBlake3?.trim().toLowerCase();
+        if (normBlake3 != null && normBlake3.isNotEmpty) {
+          final actual = blake3HexDart(bytes).toLowerCase();
+          if (actual != normBlake3) {
+            _put(key, null, negativeTtl: _negativeTtl);
+            return null;
+          }
+        }
+        // TODO(#2369): remove legacy expectedSha256 check once catalogs drop iconSha256.
+        final normSha256 = expectedSha256?.trim().toLowerCase();
+        if (normSha256 != null && normSha256.isNotEmpty) {
+          final actual = crypto.sha256.convert(bytes).toString().toLowerCase();
+          if (actual != normSha256) {
             _put(key, null, negativeTtl: _negativeTtl);
             return null;
           }
@@ -888,6 +905,7 @@ class PluginImageWidget extends ConsumerStatefulWidget {
   final String? mime;
   final String? pluginId;
   final BigInt? pluginGeneration;
+  final String? expectedBlake3;
   final String? expectedSha256;
   final bool allowNetwork;
   final List<String> httpAllow;
@@ -906,6 +924,7 @@ class PluginImageWidget extends ConsumerStatefulWidget {
     this.mime,
     this.pluginId,
     this.pluginGeneration,
+    this.expectedBlake3,
     this.expectedSha256,
     this.allowNetwork = false,
     this.httpAllow = const [],
@@ -978,6 +997,7 @@ class _PluginImageWidgetState extends ConsumerState<PluginImageWidget> {
         oldWidget.mime != widget.mime ||
         oldWidget.pluginId != widget.pluginId ||
         oldWidget.pluginGeneration != widget.pluginGeneration ||
+        oldWidget.expectedBlake3 != widget.expectedBlake3 ||
         oldWidget.expectedSha256 != widget.expectedSha256 ||
         oldWidget.allowNetwork != widget.allowNetwork ||
         !listEquals(oldWidget.httpAllow, widget.httpAllow) ||
@@ -1072,6 +1092,7 @@ class _PluginImageWidgetState extends ConsumerState<PluginImageWidget> {
           uri.toString(),
           widget.expectedSha256,
           widget.maxRemoteBytes,
+          expectedBlake3: widget.expectedBlake3,
           httpAllow: widget.httpAllow,
         );
         if (PluginImageCache.hasCached(key)) {
@@ -1084,6 +1105,7 @@ class _PluginImageWidgetState extends ConsumerState<PluginImageWidget> {
         unawaited(
           PluginImageCache.loadRemoteHttps(
             uri,
+            expectedBlake3: widget.expectedBlake3,
             expectedSha256: widget.expectedSha256,
             maxBytes: widget.maxRemoteBytes,
             httpAllow: widget.httpAllow,

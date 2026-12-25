@@ -657,9 +657,20 @@ async fn fetch_plugin_index_files_with_budget(
             let primary_repo = primary_repo.clone();
             let budget = budget.clone();
             async move {
-                if let Some(expected) = entry.sha256.as_deref()
-                    && let Some(cached) = desk.cached_bytes_if_sha(&entry.id, expected)
-                {
+                let cached = if let Some(expected_b3) = entry.blake3.as_deref() {
+                    desk.cached_bytes_if_blake3(&entry.id, expected_b3).filter(|bytes| {
+                        entry
+                            .sha256
+                            .as_deref()
+                            .is_none_or(|expected_sha| crate::apps::catalog::verify_sha256(bytes, expected_sha))
+                    })
+                } else if let Some(expected_sha) = entry.sha256.as_deref() {
+                    // TODO(#2369): remove legacy sha256 cache lookup once catalogs drop sha256.
+                    desk.cached_bytes_if_sha(&entry.id, expected_sha)
+                } else {
+                    None
+                };
+                if let Some(cached) = cached {
                     return match budget.reserve_exact(cached.len()).await {
                         Some(mut reservation) => {
                             reservation.shrink_to(cached.len());
@@ -697,6 +708,13 @@ async fn fetch_plugin_index_files_with_budget(
                         return accept_cached_fallback(&desk, &entry.id, &primary_repo, reservation);
                     }
                 };
+                if let Some(expected) = entry.blake3.as_deref()
+                    && !crate::apps::catalog::verify_blake3(&downloaded, expected)
+                {
+                    tracing::warn!("plugin catalog {}: blake3 mismatch from {}", entry.id, entry.download_url);
+                    return accept_cached_fallback(&desk, &entry.id, &primary_repo, reservation);
+                }
+                // TODO(#2369): remove legacy sha256 verification once catalogs drop sha256.
                 if let Some(expected) = entry.sha256.as_deref()
                     && !crate::apps::catalog::verify_sha256(&downloaded, expected)
                 {
@@ -975,6 +993,69 @@ mod tests {
         let kept_after_corrupt = catalog.desk.get("serverbox.cleanup").unwrap();
         assert_eq!(kept_after_corrupt.source, crate::apps::catalog::Source::Store);
         assert_eq!(kept_after_corrupt.package.sha256, pkg_sha);
+    }
+
+    #[tokio::test]
+    async fn plugin_index_sync_caches_and_verifies_by_blake3() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg_bytes = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../store/desk/serverbox.cleanup.fsba"),
+        )
+        .unwrap();
+        let pkg_b3 = blake3::hash(&pkg_bytes).to_hex().to_string();
+
+        let index_url = "https://cdn.example/plugins/index.json";
+        let pkg_url = "https://cdn.example/plugins/serverbox.cleanup-1.0.0.fsba";
+        let index_json = serde_json::json!({
+            "schema": 1,
+            "plugins": [{
+                "id": "serverbox.cleanup",
+                "version": "1.0.0",
+                "url": "serverbox.cleanup-1.0.0.fsba",
+                "blake3": pkg_b3,
+            }]
+        })
+        .to_string()
+        .into_bytes();
+
+        let mut map = HashMap::new();
+        map.insert("https://repos.example/repos.toml".to_string(), b"schema = 1\nname = \"test\"\n".to_vec());
+        map.insert(index_url.to_string(), index_json);
+        map.insert(pkg_url.to_string(), pkg_bytes);
+        let fetch = Arc::new(MapFetch { responses: Mutex::new(map), pkg_hits: AtomicUsize::new(0) });
+
+        let catalog = Catalog::new(tmp.path().join(".catalog"), None);
+        catalog.set_source("https://repos.example/repos.toml", fetch.clone());
+        catalog.set_plugin_catalog_urls(vec![index_url.to_string()]);
+
+        assert!(catalog.refresh(true).await);
+        assert_eq!(fetch.pkg_hits.load(Ordering::Relaxed), 1);
+
+        // Second refresh with same BLAKE3 hits local cache without re-downloading.
+        assert!(catalog.refresh(true).await);
+        assert_eq!(fetch.pkg_hits.load(Ordering::Relaxed), 1);
+
+        // Tampered bytes with mismatched BLAKE3 are rejected while keeping cached package.
+        let bad_index = serde_json::json!({
+            "schema": 1,
+            "plugins": [{
+                "id": "serverbox.cleanup",
+                "version": "9.9.9",
+                "url": "serverbox.cleanup-9.9.9.fsba",
+                "blake3": "f".repeat(64),
+            }]
+        })
+        .to_string()
+        .into_bytes();
+        {
+            let mut m = fetch.responses.lock().unwrap();
+            m.insert(index_url.to_string(), bad_index);
+            m.insert("https://cdn.example/plugins/serverbox.cleanup-9.9.9.fsba".to_string(), b"tampered".to_vec());
+        }
+        assert!(catalog.refresh(true).await);
+        let kept = catalog.desk.get("serverbox.cleanup").unwrap();
+        assert_eq!(kept.source, crate::apps::catalog::Source::Store);
+        assert!(crate::apps::catalog::verify_blake3(&kept.bytes, &pkg_b3));
     }
 
     struct CheckedMapFetch {
