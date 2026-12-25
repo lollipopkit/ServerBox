@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_tty/fl_tty.dart';
 
-export 'package:fl_tty/fl_tty.dart' show ShellBackend, ShellSession;
+export 'package:fl_tty/fl_tty.dart' show PausableShell, ShellBackend, ShellSession;
 
 /// [ShellBackend] over a real SSH connection.
 class SshShellBackend implements ShellBackend {
@@ -59,11 +59,6 @@ class SshShellBackend implements ShellBackend {
   @override
   void close() => client.close();
 }
-
-/// A [ShellSession] whose program waits while its output streams are paused:
-/// the pause reaches the far end, where another shell's bytes would only pile
-/// up in memory on this one.
-abstract interface class PausableShell implements ShellSession {}
 
 /// [ShellSession] over an SSH channel, whose window closes while paused.
 class SshShellSession implements PausableShell {
