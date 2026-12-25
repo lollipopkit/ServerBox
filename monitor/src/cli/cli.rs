@@ -147,12 +147,11 @@ async fn handle_serve(matches: &clap::ArgMatches) -> anyhow::Result<()> {
     // `--addr` has a default value, so only an explicit argument, process env,
     // or `.env` `SBM_ADDR` may override the config file.
     let addr = resolve_serve_addr(matches, crate::core::config::env_var);
-    let cert = matches.get_one::<String>("cert");
-    let key = matches.get_one::<String>("key");
+    let (cert, key) = resolve_serve_tls(matches, crate::core::config::env_var);
     config.apply_cli_overrides(
         addr.as_deref(),
-        cert.map(String::as_str),
-        key.map(String::as_str),
+        cert.as_deref(),
+        key.as_deref(),
     )?;
     config.resolve_jwt_secret()?;
 
@@ -499,6 +498,23 @@ fn resolve_serve_addr(
     }
 }
 
+fn resolve_serve_tls(
+    matches: &clap::ArgMatches,
+    env_lookup: impl Fn(&str) -> Option<String>,
+) -> (Option<String>, Option<String>) {
+    let cert = matches
+        .get_one::<String>("cert")
+        .cloned()
+        .filter(|s| !s.is_empty())
+        .or_else(|| env_lookup("SBM_TLS_CERT").filter(|s| !s.is_empty()));
+    let key = matches
+        .get_one::<String>("key")
+        .cloned()
+        .filter(|s| !s.is_empty())
+        .or_else(|| env_lookup("SBM_TLS_KEY").filter(|s| !s.is_empty()));
+    (cert, key)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -529,5 +545,22 @@ mod tests {
             resolve_serve_addr(serve, |k| (k == "SBM_ADDR").then(|| "127.0.0.1:4000".into())),
             Some("127.0.0.1:5000".into())
         );
+    }
+
+    #[test]
+    fn resolve_serve_tls_combines_cli_and_private_dotenv_sources() {
+        let m = build_cli()
+            .mut_subcommand("serve", |s| {
+                s.mut_arg("cert", |a| a.env(None::<&str>))
+                    .mut_arg("key", |a| a.env(None::<&str>))
+            })
+            .try_get_matches_from(["server_box_monitor", "serve", "--cert", "cli-cert.pem"])
+            .unwrap();
+        let serve = m.subcommand_matches("serve").unwrap();
+        let (cert, key) = resolve_serve_tls(serve, |k| {
+            (k == "SBM_TLS_KEY").then(|| "dotenv-key.pem".into())
+        });
+        assert_eq!(cert.as_deref(), Some("cli-cert.pem"));
+        assert_eq!(key.as_deref(), Some("dotenv-key.pem"));
     }
 }

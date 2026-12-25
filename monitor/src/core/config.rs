@@ -461,7 +461,11 @@ fn find_dotenv_path() -> Option<PathBuf> {
 }
 
 fn parse_dotenv_map(path: &Path) -> Option<HashMap<String, String>> {
-    let iter = dotenvy::from_path_iter(path).ok()?;
+    let bytes = fs::read(path).ok()?;
+    // `dotenvy::dotenv()` strips a leading UTF-8 BOM via `load()`, while
+    // `from_path_iter` does not; strip it in private memory before parsing.
+    let stripped = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+    let iter = dotenvy::from_read_iter(std::io::Cursor::new(stripped));
     let mut vars = HashMap::new();
     for (key, val) in iter.flatten() {
         // Later entries override earlier entries to match dotenvy's own
@@ -1459,7 +1463,7 @@ trusted_proxies = ["0.0.0.0/0"]
         let env_path = dir.path().join(".env");
         fs::write(
             &env_path,
-            "SBM_PRIVATE_DOTENV_TEST_KEY=first\nSBM_PRIVATE_DOTENV_TEST_KEY=from_dotenv\nSBM_PRIVATE_DOTENV_REF=${SBM_PRIVATE_DOTENV_TEST_KEY}\n",
+            "\u{feff}SBM_PRIVATE_DOTENV_TEST_KEY=first\nSBM_PRIVATE_DOTENV_TEST_KEY=from_dotenv\nSBM_PRIVATE_DOTENV_REF=${SBM_PRIVATE_DOTENV_TEST_KEY}\n",
         )
         .unwrap();
         let parsed = parse_dotenv_map(&env_path).unwrap();
@@ -1467,5 +1471,19 @@ trusted_proxies = ["0.0.0.0/0"]
         assert_eq!(parsed.get("SBM_PRIVATE_DOTENV_REF").map(String::as_str), Some("from_dotenv"));
         assert!(env::var("SBM_PRIVATE_DOTENV_TEST_KEY").is_err());
         assert!(env::var("SBM_PRIVATE_DOTENV_REF").is_err());
+    }
+
+    #[test]
+    fn parse_dotenv_map_strips_utf8_bom_on_first_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_path = dir.path().join(".env");
+        fs::write(
+            &env_path,
+            b"\xEF\xBB\xBFSBM_TLS_CERT=cert.pem\nSBM_TLS_KEY=key.pem\n",
+        )
+        .unwrap();
+        let parsed = parse_dotenv_map(&env_path).unwrap();
+        assert_eq!(parsed.get("SBM_TLS_CERT").map(String::as_str), Some("cert.pem"));
+        assert_eq!(parsed.get("SBM_TLS_KEY").map(String::as_str), Some("key.pem"));
     }
 }
