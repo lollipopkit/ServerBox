@@ -1380,4 +1380,73 @@ void main() {
     expect(onlySuperseded.installedIds, isEmpty);
     expect(refreshCount2, 0);
   });
+
+  test('canAutoUpdate and canAutoUpdatePreview allow one-way retired first-party key migration', () {
+    final retiredInstalled = _info(
+      id: 'serverbox.cron',
+      version: '0.2.3',
+      signer: 'serverbox-2026',
+      approvedPermissions: const ['status'],
+    );
+    final mldsaEntrySameVer = PluginCatalogEntry(
+      id: 'serverbox.cron',
+      title: 'Cron',
+      version: '0.2.3',
+      downloadUrl: 'https://example.com/serverbox.cron.fsba',
+      sha256: 'a' * 64,
+      signedBy: 'serverbox-plugin-mldsa87-2026',
+      isOfficial: true,
+    );
+    final retiredEntryNewVer = PluginCatalogEntry(
+      id: 'serverbox.cron',
+      title: 'Cron',
+      version: '0.3.0',
+      downloadUrl: 'https://example.com/serverbox.cron.fsba',
+      sha256: 'a' * 64,
+      signedBy: 'serverbox-2026',
+      isOfficial: true,
+    );
+    expect(
+      PluginCatalog.canAutoUpdate(retiredInstalled, mldsaEntrySameVer),
+      isTrue,
+    );
+    expect(
+      PluginCatalog.canAutoUpdate(retiredInstalled, retiredEntryNewVer),
+      isFalse,
+    );
+    const mldsaPreviewSameVer = ffi.PluginPreview(
+      id: 'serverbox.cron',
+      version: '0.2.3',
+      title: 'Cron',
+      glyph: 'schedule',
+      tone: 'sky',
+      permissions: ['status'],
+      execAllow: [],
+      httpAllow: [],
+      os: ['linux'],
+      signer: 'serverbox-plugin-mldsa87-2026',
+      hasWebUi: false,
+    );
+    const retiredPreviewNewVer = ffi.PluginPreview(
+      id: 'serverbox.cron',
+      version: '0.3.0',
+      title: 'Cron',
+      glyph: 'schedule',
+      tone: 'sky',
+      permissions: ['status'],
+      execAllow: [],
+      httpAllow: [],
+      os: ['linux'],
+      signer: 'serverbox-2026',
+      hasWebUi: false,
+    );
+    expect(
+      PluginCatalog.canAutoUpdatePreview(retiredInstalled, mldsaPreviewSameVer),
+      isTrue,
+    );
+    expect(
+      PluginCatalog.canAutoUpdatePreview(retiredInstalled, retiredPreviewNewVer),
+      isFalse,
+    );
+  });
 }

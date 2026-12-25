@@ -474,6 +474,51 @@ final class PluginCatalog {
     'serverbox-plugin-mldsa87-2026',
   };
 
+  /// Retired first-party signing key IDs kept solely so pre-#2259 installations
+  /// can migrate one-way to [trustedFirstPartyKeys] (must stay aligned with
+  /// `RETIRED_FIRST_PARTY_KEY_IDS` in `crates/sbm_app_runtime/src/sign.rs`).
+  ///
+  /// TODO(#2371): remove once pre-#2259 installations have migrated to ML-DSA-87.
+  static const retiredFirstPartyKeys = <String>{
+    'serverbox-2026',
+  };
+
+  /// Whether [signer] was issued as a first-party key (active or retired),
+  /// for reading already-installed plugin records prior to migration.
+  static bool isInstalledFirstPartyKey(String? signer) =>
+      signer != null &&
+      (trustedFirstPartyKeys.contains(signer) ||
+          retiredFirstPartyKeys.contains(signer));
+
+  /// Whether [replacementSigner] may replace an installed package signed by
+  /// [installedSigner] (mirrors `sbm_app_runtime::sign::replaces`).
+  static bool canReplaceSigner(
+    String? installedSigner,
+    String? replacementSigner,
+  ) {
+    if (replacementSigner != null &&
+        retiredFirstPartyKeys.contains(replacementSigner)) {
+      return false;
+    }
+    if (installedSigner == null) return true;
+    if (replacementSigner == installedSigner) return true;
+    return isInstalledFirstPartyKey(installedSigner) &&
+        replacementSigner != null &&
+        trustedFirstPartyKeys.contains(replacementSigner);
+  }
+
+  /// Whether replacing [installedSigner] with [replacementSigner] is a one-way
+  /// trust upgrade (unsigned -> signed, or retired first-party -> active first-party).
+  static bool isTrustUpgrade(
+    String? installedSigner,
+    String? replacementSigner,
+  ) {
+    if (replacementSigner == null) return false;
+    if (installedSigner == null) return true;
+    return retiredFirstPartyKeys.contains(installedSigner) &&
+        trustedFirstPartyKeys.contains(replacementSigner);
+  }
+
   /// Chooses the base URI for resolving relative `.fsba` links in a catalog
   /// index. Same-origin redirects (e.g. canonical directory or HTTP->HTTPS)
   /// advance the base URI, while cross-origin redirects to signed object
@@ -770,26 +815,28 @@ final class PluginCatalog {
     }
     if (installed.isDev ||
         installed.pendingPermissions.isNotEmpty ||
-        installed.signer == null ||
-        !trustedFirstPartyKeys.contains(installed.signer)) {
+        !isInstalledFirstPartyKey(installed.signer)) {
       return false;
     }
     if (installed.id != entry.id) return false;
     // Someone went back from it: offered, not installed unasked.
     if (installed.rolledBackFrom == entry.version) return false;
-    return entry.updates(installed.version);
+    return entry.updates(installed.version) ||
+        (isTrustUpgrade(installed.signer, entry.signedBy) &&
+            entry.version == installed.version &&
+            entry.runsOnApp());
   }
 
-  /// Post-download check ensuring the inspected archive preserves the exact
-  /// trusted signer and requests no widened permissions or `execAllow` entries.
+  /// Post-download check ensuring the inspected archive preserves a trusted
+  /// first-party signer (or migrates one-way from a retired first-party key)
+  /// and requests no widened permissions or `execAllow` entries.
   static bool canAutoUpdatePreview(
     ffi.PluginInfo installed,
     ffi.PluginPreview preview,
   ) {
     if (installed.isDev ||
         installed.pendingPermissions.isNotEmpty ||
-        installed.signer == null ||
-        !trustedFirstPartyKeys.contains(installed.signer)) {
+        !isInstalledFirstPartyKey(installed.signer)) {
       return false;
     }
     if (preview.id != installed.id ||
@@ -797,7 +844,9 @@ final class PluginCatalog {
         !trustedFirstPartyKeys.contains(preview.signer)) {
       return false;
     }
-    if (!isUpdateAvailable(preview.version, installed.version)) {
+    final trustUpgrade = isTrustUpgrade(installed.signer, preview.signer);
+    if (!isUpdateAvailable(preview.version, installed.version) &&
+        !(trustUpgrade && preview.version == installed.version)) {
       return false;
     }
     if (installed.rolledBackFrom == preview.version) {

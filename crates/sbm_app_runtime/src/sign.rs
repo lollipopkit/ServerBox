@@ -24,6 +24,13 @@ pub const FIRST_PARTY_KEYS: &[(&str, &str)] = &[(
     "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",
 )];
 
+/// Retired first-party signing key IDs from prior releases (pre-ML-DSA-87).
+/// Never accepted to verify *new* packages, only recognized on *already-installed*
+/// records so existing installations can migrate one-way to [`FIRST_PARTY_KEYS`].
+///
+/// TODO(#2371): remove once pre-#2259 installations have migrated to ML-DSA-87.
+pub const RETIRED_FIRST_PARTY_KEY_IDS: &[&str] = &["serverbox-2026"];
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Signature {
@@ -36,23 +43,46 @@ pub fn is_first_party_key(key_id: &str) -> bool {
     FIRST_PARTY_KEYS.iter().any(|(id, _)| *id == key_id)
 }
 
+/// Whether [key_id] is a retired first-party signing key ID kept solely for
+/// one-way migration of already-installed records.
+pub fn is_retired_first_party_key(key_id: &str) -> bool {
+    RETIRED_FIRST_PARTY_KEY_IDS.contains(&key_id)
+}
+
+/// Whether [key_id] was issued as a first-party signing key (active or retired),
+/// for reading already-installed records before they migrate to an active key.
+pub fn is_installed_first_party_key(key_id: &str) -> bool {
+    is_first_party_key(key_id) || is_retired_first_party_key(key_id)
+}
+
 /// Whether a package signed by [replacement] may replace an installed package
 /// originally signed by [installed]:
 /// - unsigned -> unsigned or signed (`installed.is_none()`),
-/// - identical signer key ID, or
-/// - key rotation across trusted first-party keys (`serverbox.*` publisher group).
+/// - identical signer key ID,
+/// - key rotation across trusted first-party keys (`serverbox.*` publisher group), or
+/// - one-way migration from a retired first-party key to an active first-party key.
 pub fn replaces(installed: Option<&str>, replacement: Option<&str>) -> bool {
-    replaces_with(installed, replacement, is_first_party_key)
+    replaces_with(
+        installed,
+        replacement,
+        is_first_party_key,
+        is_retired_first_party_key,
+    )
 }
 
 fn replaces_with(
     installed: Option<&str>,
     replacement: Option<&str>,
-    is_first_party: impl Fn(&str) -> bool,
+    is_active_first_party: impl Fn(&str) -> bool,
+    is_retired_first_party: impl Fn(&str) -> bool,
 ) -> bool {
+    if replacement.is_some_and(&is_retired_first_party) {
+        return false;
+    }
     installed.is_none_or(|prev| {
         replacement == Some(prev)
-            || (is_first_party(prev) && replacement.is_some_and(&is_first_party))
+            || ((is_active_first_party(prev) || is_retired_first_party(prev))
+                && replacement.is_some_and(&is_active_first_party))
     })
 }
 
@@ -246,22 +276,47 @@ mod tests {
         assert!(!replaces(Some(TEST_KEY_ID), None));
         assert!(!replaces(Some(TEST_KEY_ID), Some("other-key")));
 
+        // One-way migration from retired pre-ML-DSA-87 first-party key to active key.
+        assert!(is_retired_first_party_key("serverbox-2026"));
+        assert!(!is_first_party_key("serverbox-2026"));
+        assert!(is_installed_first_party_key("serverbox-2026"));
+        assert!(replaces(Some("serverbox-2026"), Some(TEST_KEY_ID)));
+        assert!(!replaces(Some(TEST_KEY_ID), Some("serverbox-2026")));
+        assert!(!replaces(None, Some("serverbox-2026")));
+        assert!(!replaces(Some("serverbox-2026"), Some("serverbox-2026")));
+        assert!(!replaces(Some("serverbox-2026"), None));
+        assert!(!replaces(Some("serverbox-2026"), Some("other-key")));
+
+        // Retired key ID is never accepted to verify new packages or signed messages.
+        let mut files = BTreeMap::from([
+            ("manifest.json".to_string(), b"{}".to_vec()),
+            (SIGNATURE_FILE.to_string(), br#"{"key":"serverbox-2026","signature":"AAAA"}"#.to_vec()),
+        ]);
+        assert_eq!(verify(&files), Ok(Signer::Unknown));
+        assert_eq!(signer(&files), Ok(None));
+        assert_eq!(verify_first_party("serverbox-2026", b"hello", "AAAA"), Err("badSignature"));
+        files.remove(SIGNATURE_FILE);
+
         // Simulated multi-year first-party key rotation within the same trust group.
         let is_fp = |k: &str| matches!(k, "serverbox-plugin-mldsa87-2026" | "serverbox-plugin-mldsa87-2027");
+        let is_retired = |_: &str| false;
         assert!(replaces_with(
             Some("serverbox-plugin-mldsa87-2026"),
             Some("serverbox-plugin-mldsa87-2027"),
             is_fp,
+            is_retired,
         ));
         assert!(!replaces_with(
             Some("serverbox-plugin-mldsa87-2026"),
             Some("third-party-key"),
             is_fp,
+            is_retired,
         ));
         assert!(!replaces_with(
             Some("serverbox-plugin-mldsa87-2026"),
             None,
             is_fp,
+            is_retired,
         ));
     }
 }

@@ -146,7 +146,7 @@ pub(crate) async fn approved(state: &AppState, id: &str) -> Result<Option<Approv
             http_allow: crate::apps::runtime::http_allow_from_manifest_json(&manifest_json),
             first_party: signed_by
                 .as_deref()
-                .is_some_and(sbm_app_runtime::sign::is_first_party_key),
+                .is_some_and(sbm_app_runtime::sign::is_installed_first_party_key),
         })
     }))
 }
