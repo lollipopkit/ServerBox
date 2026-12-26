@@ -1480,6 +1480,7 @@ const zh_TW = {
 	settingsAgentNoModel: '無（Agent 模式已關閉）',
 	settingsAgentThinking: '思考強度',
 	settingsAgentThinkingOff: '關閉',
+	settingsAgentThinkingMinimal: '最低',
 	settingsAgentThinkingLow: '低',
 	settingsAgentThinkingMedium: '中',
 	settingsAgentThinkingHigh: '高',

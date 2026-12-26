@@ -1480,6 +1480,7 @@ const nl = {
 	settingsAgentNoModel: 'Geen (Agentmodus uit)',
 	settingsAgentThinking: 'Denkvermogen',
 	settingsAgentThinkingOff: 'Uit',
+	settingsAgentThinkingMinimal: 'Minimaal',
 	settingsAgentThinkingLow: 'Laag',
 	settingsAgentThinkingMedium: 'Gemiddeld',
 	settingsAgentThinkingHigh: 'Hoog',

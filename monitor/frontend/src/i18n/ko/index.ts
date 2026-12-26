@@ -1480,6 +1480,7 @@ const ko = {
 	settingsAgentNoModel: '없음 (Agent 모드 꺼짐)',
 	settingsAgentThinking: '생각 강도',
 	settingsAgentThinkingOff: '끄기',
+	settingsAgentThinkingMinimal: '최소',
 	settingsAgentThinkingLow: '낮음',
 	settingsAgentThinkingMedium: '보통',
 	settingsAgentThinkingHigh: '높음',

@@ -6122,6 +6122,10 @@ type RootTranslation = {
 	 */
 	settingsAgentThinkingOff: string
 	/**
+	 * M​i​n​i​m​a​l
+	 */
+	settingsAgentThinkingMinimal: string
+	/**
 	 * L​o​w
 	 */
 	settingsAgentThinkingLow: string
@@ -14254,6 +14258,10 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Off
 	 */
 	settingsAgentThinkingOff: () => LocalizedString
+	/**
+	 * Minimal
+	 */
+	settingsAgentThinkingMinimal: () => LocalizedString
 	/**
 	 * Low
 	 */

@@ -912,6 +912,11 @@ pub fn image_remove_command_for_os(ty: ContainerType, id: &str, is_windows: bool
     format!("{prefix}{} rmi {} -f", ty.name(), quote_arg(id, is_windows))
 }
 
+/// Pull an image by reference (`repository:tag`).
+pub fn image_pull_command(ty: ContainerType, reference: &str) -> String {
+    image_pull_command_for_os(ty, reference, false)
+}
+
 pub fn image_pull_command_for_os(ty: ContainerType, reference: &str, is_windows: bool) -> String {
     let prefix = if is_windows { "& " } else { "" };
     format!("{prefix}{} pull {}", ty.name(), quote_arg(reference, is_windows))

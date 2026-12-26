@@ -1480,6 +1480,7 @@ const es = {
 	settingsAgentNoModel: 'Ninguno (modo Agent desactivado)',
 	settingsAgentThinking: 'Razonamiento',
 	settingsAgentThinkingOff: 'Desactivado',
+	settingsAgentThinkingMinimal: 'Mínimo',
 	settingsAgentThinkingLow: 'Bajo',
 	settingsAgentThinkingMedium: 'Medio',
 	settingsAgentThinkingHigh: 'Alto',

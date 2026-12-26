@@ -1480,6 +1480,7 @@ const ru = {
 	settingsAgentNoModel: 'Нет (режим Agent выключен)',
 	settingsAgentThinking: 'Рассуждение',
 	settingsAgentThinkingOff: 'Выкл.',
+	settingsAgentThinkingMinimal: 'Минимальное',
 	settingsAgentThinkingLow: 'Низкое',
 	settingsAgentThinkingMedium: 'Среднее',
 	settingsAgentThinkingHigh: 'Высокое',

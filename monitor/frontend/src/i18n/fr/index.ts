@@ -1480,6 +1480,7 @@ const fr = {
 	settingsAgentNoModel: 'Aucun (mode Agent désactivé)',
 	settingsAgentThinking: 'Réflexion',
 	settingsAgentThinkingOff: 'Désactivée',
+	settingsAgentThinkingMinimal: 'Minimale',
 	settingsAgentThinkingLow: 'Faible',
 	settingsAgentThinkingMedium: 'Moyenne',
 	settingsAgentThinkingHigh: 'Élevée',

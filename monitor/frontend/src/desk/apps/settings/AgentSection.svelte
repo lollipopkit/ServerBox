@@ -173,6 +173,7 @@
             onchange={(v) => apply((w) => ({ ...w, thinkingLevel: v }))}
             options={[
               { value: 'off', label: $LL.settingsAgentThinkingOff() },
+              { value: 'minimal', label: $LL.settingsAgentThinkingMinimal() },
               { value: 'low', label: $LL.settingsAgentThinkingLow() },
               { value: 'medium', label: $LL.settingsAgentThinkingMedium() },
               { value: 'high', label: $LL.settingsAgentThinkingHigh() },

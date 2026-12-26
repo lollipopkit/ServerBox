@@ -1480,6 +1480,7 @@ const ja = {
 	settingsAgentNoModel: 'なし (Agent モードはオフ)',
 	settingsAgentThinking: '思考',
 	settingsAgentThinkingOff: 'オフ',
+	settingsAgentThinkingMinimal: '最小',
 	settingsAgentThinkingLow: '低',
 	settingsAgentThinkingMedium: '中',
 	settingsAgentThinkingHigh: '高',

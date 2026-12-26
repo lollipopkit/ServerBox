@@ -164,9 +164,6 @@ pub struct Network {
     pub users: Vec<GuestRef>,
 }
 
-impl Network {
-}
-
 /// A node's network configuration waiting to be applied (PVE): the diff of
 /// `/etc/network/interfaces` against `interfaces.new`, as PVE shows it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

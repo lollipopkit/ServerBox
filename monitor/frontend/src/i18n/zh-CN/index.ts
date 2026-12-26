@@ -1479,6 +1479,7 @@ const zh_CN = {
 	settingsAgentNoModel: '无（关闭 Agent 模式）',
 	settingsAgentThinking: '思考强度',
 	settingsAgentThinkingOff: '关闭',
+	settingsAgentThinkingMinimal: '最低',
 	settingsAgentThinkingLow: '低',
 	settingsAgentThinkingMedium: '中',
 	settingsAgentThinkingHigh: '高',

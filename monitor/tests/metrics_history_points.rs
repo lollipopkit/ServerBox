@@ -300,15 +300,21 @@ async fn a_long_window_does_not_cost_memory() {
     }
 
     // What is measured is the whole process, and `cargo test` runs the others
-    // of this file in it at the same time.
+    // of this file in it at the same time (under `cargo nextest`, each test
+    // already runs in its own process).
     const ALONE: &str = "SBM_TEST_ALONE";
-    if std::env::var_os(ALONE).is_none() {
+    if std::env::var_os(ALONE).is_none() && std::env::var_os("NEXTEST").is_none() {
         let ran = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "a_long_window_does_not_cost_memory"])
             .env(ALONE, "1")
             .output()
             .unwrap();
-        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stdout));
+        assert!(
+            ran.status.success(),
+            "stdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr),
+        );
         return;
     }
 

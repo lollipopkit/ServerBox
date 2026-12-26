@@ -1479,6 +1479,7 @@ const en = {
 	settingsAgentNoModel: 'None (Agent mode off)',
 	settingsAgentThinking: 'Thinking',
 	settingsAgentThinkingOff: 'Off',
+	settingsAgentThinkingMinimal: 'Minimal',
 	settingsAgentThinkingLow: 'Low',
 	settingsAgentThinkingMedium: 'Medium',
 	settingsAgentThinkingHigh: 'High',

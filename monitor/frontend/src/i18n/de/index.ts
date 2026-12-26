@@ -1480,6 +1480,7 @@ const de = {
 	settingsAgentNoModel: 'Keines (Agent-Modus aus)',
 	settingsAgentThinking: 'Denkstufe',
 	settingsAgentThinkingOff: 'Aus',
+	settingsAgentThinkingMinimal: 'Minimal',
 	settingsAgentThinkingLow: 'Niedrig',
 	settingsAgentThinkingMedium: 'Mittel',
 	settingsAgentThinkingHigh: 'Hoch',

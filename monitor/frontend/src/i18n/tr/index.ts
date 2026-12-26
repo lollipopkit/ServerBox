@@ -1480,6 +1480,7 @@ const tr = {
 	settingsAgentNoModel: 'Yok (Agent modu kapalı)',
 	settingsAgentThinking: 'Düşünme',
 	settingsAgentThinkingOff: 'Kapalı',
+	settingsAgentThinkingMinimal: 'En düşük',
 	settingsAgentThinkingLow: 'Düşük',
 	settingsAgentThinkingMedium: 'Orta',
 	settingsAgentThinkingHigh: 'Yüksek',

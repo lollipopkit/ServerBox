@@ -1480,6 +1480,7 @@ const uk = {
 	settingsAgentNoModel: 'Немає (режим Agent вимкнено)',
 	settingsAgentThinking: 'Міркування',
 	settingsAgentThinkingOff: 'Вимкнено',
+	settingsAgentThinkingMinimal: 'Мінімальний',
 	settingsAgentThinkingLow: 'Низький',
 	settingsAgentThinkingMedium: 'Середній',
 	settingsAgentThinkingHigh: 'Високий',

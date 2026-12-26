@@ -1480,6 +1480,7 @@ const it = {
 	settingsAgentNoModel: 'Nessuno (modalità Agent disattivata)',
 	settingsAgentThinking: 'Ragionamento',
 	settingsAgentThinkingOff: 'Disattivato',
+	settingsAgentThinkingMinimal: 'Minimo',
 	settingsAgentThinkingLow: 'Basso',
 	settingsAgentThinkingMedium: 'Medio',
 	settingsAgentThinkingHigh: 'Alto',

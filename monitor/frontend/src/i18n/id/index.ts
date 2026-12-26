@@ -1480,6 +1480,7 @@ const id = {
 	settingsAgentNoModel: 'Tidak ada (mode Agent nonaktif)',
 	settingsAgentThinking: 'Penalaran',
 	settingsAgentThinkingOff: 'Nonaktif',
+	settingsAgentThinkingMinimal: 'Minimal',
 	settingsAgentThinkingLow: 'Rendah',
 	settingsAgentThinkingMedium: 'Sedang',
 	settingsAgentThinkingHigh: 'Tinggi',
