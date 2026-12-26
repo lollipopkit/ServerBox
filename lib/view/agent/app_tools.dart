@@ -18,6 +18,7 @@ import 'package:server_box/data/provider/snippet.dart';
 import 'package:server_box/data/provider/virt/virt.dart';
 import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/view/agent/tools.dart';
 
 /// Tools over the app's own features, each its own switch: the snippets, the
 /// virtualization hosts it has loaded, remote desktop. See [AgentTools] for the ones
@@ -91,10 +92,15 @@ final class SnippetTool extends ToolFunc {
   /// By the names the user gave them: an id says nothing to them.
   @override
   String summary(Map<String, Object?> args) {
-    final id = _str(args, 'id');
-    final name = _str(args, 'name');
+    final action = _str(args, 'action');
+    final id = action == 'update' || action == 'delete' ? _str(args, 'id') : null;
+    final name = action == 'add' || action == 'update' ? _str(args, 'name') : null;
     final stored = _stored(args)?.name;
-    return [args['action'], ?(stored ?? id), if (name != stored) ?name].join(' · ');
+    return [
+      ?action,
+      ?(stored ?? id),
+      if (name != stored) ?name,
+    ].map(AgentTools.sanitizeDisplayLabel).where((p) => p.isNotEmpty).join(' · ');
   }
 
   /// Reading them is the app's own data; a change goes by the mode. One to a
@@ -107,8 +113,10 @@ final class SnippetTool extends ToolFunc {
     _ => LlmEffect.change,
   };
 
-  /// The snippet a call is about, where there is one.
+  /// The snippet a call is about, where the action targets an existing one.
   static Snippet? _stored(Map<String, Object?> args) {
+    final action = args['action'];
+    if (action != 'update' && action != 'delete') return null;
     final id = _str(args, 'id');
     if (id == null) return null;
     return AppContainer.maybeContainer?.read(snippetProvider).snippets.firstWhereOrNull((s) => s.id == id);
@@ -124,16 +132,32 @@ final class SnippetTool extends ToolFunc {
 
   @override
   Widget? preview(BuildContext context, Map<String, Object?> args, String chatId) {
+    final action = args['action'];
     final stored = _stored(args);
-    final script = _str(args, 'script');
-    if (stored == null) return script == null ? null : CommandPreview(text: script);
-    final servers = AppContainer.maybeContainer?.read(serversProvider).servers;
-    final runsOn = [for (final id in _runsItself(args)) servers?[id]?.name ?? id];
-    final changes = script != null && script != stored.script;
+    final script = action == 'add' || action == 'update' ? _str(args, 'script') : null;
+    final tags = action == 'add' || action == 'update' ? _tags(args) : null;
+    final note = action == 'add' || action == 'update' ? _str(args, 'note') : null;
+    if (stored == null && script == null) return null;
+    final scheme = Theme.of(context).colorScheme;
+    Widget codeBox(String text) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: CommandPreview(text: text),
+    );
+    final runsOn = [for (final id in _runsItself(args)) AgentTools.serverDisplayName(id)];
+    final changes = action == 'update' && stored != null && script != null && script != stored.script;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(summary(args), style: UIs.text13Bold),
+        Text(
+          summary(args),
+          style: UIs.text13Bold,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
         if (runsOn.isNotEmpty)
           Row(
             children: [
@@ -142,12 +166,27 @@ final class SnippetTool extends ToolFunc {
               Expanded(child: Text('${l10n.autoRun}: ${runsOn.join(', ')}', style: UIs.text13)),
             ],
           ),
-        if (changes) Text(libL10n.current, style: UIs.text12Grey),
-        CommandPreview(text: stored.script),
-        if (changes) ...[
-          Text(libL10n.edit, style: UIs.text12Grey),
-          CommandPreview(text: script),
-        ],
+        if (tags != null && tags.isNotEmpty)
+          Text(
+            '${libL10n.tag}: ${tags.map(AgentTools.sanitizeDisplayLabel).join(', ')}',
+            style: UIs.text12Grey,
+          ),
+        if (note != null)
+          Text(
+            '${libL10n.note}: ${AgentTools.sanitizeDisplayLabel(note)}',
+            style: UIs.text12Grey,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+        if (stored != null) ...[
+          if (changes) Text(libL10n.current, style: UIs.text12Grey),
+          codeBox(stored.script),
+          if (changes) ...[
+            Text(libL10n.edit, style: UIs.text12Grey),
+            codeBox(script),
+          ],
+        ] else if (script != null)
+          codeBox(script),
       ].joinWith(const SizedBox(height: 7)),
     );
   }
@@ -379,7 +418,22 @@ final class RemoteDesktopTool extends ToolFunc {
   IconData get icon => Icons.desktop_windows_outlined;
 
   @override
-  String summary(Map<String, Object?> args) => [args['action'], ?_str(args, 'profile_id'), ?_str(args, 'server_id')].join(' · ');
+  String summary(Map<String, Object?> args) {
+    final action = _str(args, 'action');
+    final isProfileAction = action == 'connect' || action == 'disconnect';
+    final profileId = isProfileAction ? _str(args, 'profile_id') : null;
+    final profile = profileId == null
+        ? null
+        : Stores.remoteDesktop.fetch().firstWhereOrNull((p) => p.id == profileId);
+    final serverId = isProfileAction
+        ? profile?.serverId
+        : (action == 'list' ? _str(args, 'server_id') : null);
+    return [
+      ?action,
+      if (profile != null) profile.name else ?profileId,
+      if (serverId != null) AgentTools.serverDisplayName(serverId),
+    ].map(AgentTools.sanitizeDisplayLabel).where((p) => p.isNotEmpty).join(' · ');
+  }
 
   @override
   LlmEffect effect(Map<String, Object?> args) => args['action'] == 'list' ? LlmEffect.read : LlmEffect.change;

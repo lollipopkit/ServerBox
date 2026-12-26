@@ -75,15 +75,21 @@ final class _CommandBlock {
   /// what is shown, and an end is read as well as a start.
   final _lines = Queue<(String line, int bytes)>();
   int _bytes = 0;
+  int _totalConsumed = 0;
   bool _truncated = false;
 
   static const _maxBytes = 1024 * 1024;
+  static const _maxConsumedBytes = 16 * 1024 * 1024;
 
   _CommandBlock(this.time, this.number, this.flags);
 
   /// [bytes] with the line feed: a block of empty lines holds an entry for
   /// each, and would otherwise never reach the limit.
   void add(String line, int bytes) {
+    _totalConsumed += bytes;
+    if (_totalConsumed > _maxConsumedBytes) {
+      throw const TmuxControlProtocolOverflow('command block', _maxConsumedBytes);
+    }
     _lines.add((line, bytes));
     _bytes += bytes;
     while (_bytes > _maxBytes) {

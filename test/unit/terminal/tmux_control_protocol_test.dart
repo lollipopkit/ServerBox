@@ -223,6 +223,17 @@ void main() {
       expect(short.lines, ['short']);
     });
 
+    test('overflows when an unclosed command block exceeds total consumed budget', () {
+      final parser = TmuxControlProtocolParser();
+      parser.push(utf8.encode('\x1bP1000p%begin 1 2 1\n'));
+      final chunk = utf8.encode('${'x' * (60 * 1024)}\n');
+      expect(() {
+        for (var i = 0; i < 300; i++) {
+          parser.push(chunk);
+        }
+      }, throwsA(isA<TmuxControlProtocolOverflow>()));
+    });
+
     test('a trailing ESC in command output keeps its line boundary', () {
       final parser = TmuxControlProtocolParser();
       final events = parser.push(

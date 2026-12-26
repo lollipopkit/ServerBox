@@ -216,6 +216,14 @@ class _StructuredPreviewViewState extends ConsumerState<StructuredPreviewView> {
                     style: UIs.text13Grey,
                   ),
                 ),
+                if (widget.onOpenEditor != null) ...[
+                  UIs.width7,
+                  FilledButton.tonalIcon(
+                    onPressed: widget.onOpenEditor,
+                    icon: const Icon(Icons.edit_outlined, size: 16),
+                    label: Text(libL10n.edit),
+                  ),
+                ],
               ],
             ),
           ),
@@ -338,6 +346,9 @@ class _StructuredPreviewViewState extends ConsumerState<StructuredPreviewView> {
       );
     }
     if (res.roots.isEmpty) {
+      if (res.prettyText case final text? when text.trim().isNotEmpty) {
+        return _VirtualizedMonospaceView(text: text);
+      }
       return Center(child: Text(libL10n.empty));
     }
     final rows = _flattenTree(res.roots, st.expanded);

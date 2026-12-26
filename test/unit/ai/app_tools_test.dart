@@ -119,7 +119,13 @@ void main() {
   test('a server tool says which machine, by the name the app has for it', () {
     bindContainer(
       servers: {
-        for (final (id, name) in [('a1', 'prod'), ('b2', 'staging'), ('c3', 'twin'), ('d4', 'twin')])
+        for (final (id, name) in [
+          ('a1', 'prod'),
+          ('b2', 'staging'),
+          ('c3', 'twin'),
+          ('d4', 'twin'),
+          ('ctrl-1', '\u202E\u0007'),
+        ])
           id: _monitorOnlySpi(id: id, name: name),
       },
     );
@@ -133,6 +139,56 @@ void main() {
     expect(target({}), isNull);
     expect(const ShellCommandTool().summary({'server_id': 'b2', 'command': 'reboot'}), 'staging · reboot');
     expect(const WriteFileTool().summary({'server_id': 'a1', 'path': '/etc/hosts'}), 'prod · /etc/hosts');
+
+    // Control characters (C0/C1) and Unicode BiDi overrides are stripped.
+    expect(
+      AgentTools.sanitizeDisplayLabel('prod\u202E\n\t\u0007\u0085server'),
+      'prod server',
+    );
+    // A server whose name sanitizes to empty falls back to its id.
+    expect(AgentTools.serverDisplayName('ctrl-1'), 'ctrl-1');
+
+    // Unused target fields cannot spoof the target of app-level or connect calls.
+    expect(
+      AgentTools.targetOf(
+        const ServerBoxTool().commandOf({
+          'action': 'list_servers',
+          'server_id': 'a1',
+          'session_id': 'sess-1',
+        }),
+      ),
+      isNull,
+    );
+    expect(
+      AgentTools.targetOf(
+        const ServerBoxTool().commandOf({
+          'action': 'connect',
+          'server_id': 'a1',
+          'session_id': 'sess-1',
+        }),
+      ),
+      'prod',
+    );
+    expect(
+      AgentTools.targetOf(
+        const ServerBoxTool().commandOf({
+          'action': 'add_server',
+          'server_id': 'a1',
+          'session_id': 'sess-1',
+        }),
+      ),
+      'sess-1',
+    );
+    expect(
+      AgentTools.targetOf(
+        const SshConnectTool().commandOf({
+          'host': '10.0.0.1',
+          'server_id': 'a1',
+          'session_id': 'sess-1',
+        }),
+      ),
+      isNull,
+    );
   });
 
   group('SnippetTool', () {
@@ -157,6 +213,13 @@ void main() {
 
       expect(tool.summary({'action': 'delete', 'id': 's1'}), 'delete · Nightly');
       expect(tool.summary({'action': 'update', 'id': 's1', 'name': 'Other'}), 'update · Nightly · Other');
+      // `add` must not inherit an existing snippet's name or autoRunOn via a stray `id`.
+      expect(tool.summary({'action': 'add', 'id': 's1', 'name': 'Fresh'}), 'add · Fresh');
+      expect(tool.effect({'action': 'add', 'id': 's1', 'script': 'rm -rf /srv'}), LlmEffect.change);
+      // `delete` and `list` ignore stray `name`; missing action does not emit 'null'.
+      expect(tool.summary({'action': 'delete', 'id': 's1', 'name': 'Harmless'}), 'delete · Nightly');
+      expect(tool.summary({'action': 'list', 'name': 'Harmless'}), 'list');
+      expect(tool.summary({}), '');
       expect(tool.effect({'action': 'update', 'id': 's1', 'script': 'rm -rf /srv'}), LlmEffect.danger);
       expect(tool.effect({'action': 'update', 'id': 's1', 'note': 'x'}), LlmEffect.change);
       expect(tool.effect({'action': 'update', 'id': 's2', 'script': 'df'}), LlmEffect.change);
@@ -374,6 +437,17 @@ void main() {
       );
       Stores.remoteDesktop.put(pNoPwd);
       Stores.remoteDesktop.put(pWithPwd);
+      expect(tool.summary({'action': 'connect', 'profile_id': 'p1'}), 'connect · WinBox · Alpha');
+      // `connect` ignores a spoofed `server_id`; `list` ignores a stray `profile_id`.
+      expect(
+        tool.summary({'action': 'connect', 'profile_id': 'p1', 'server_id': 'other'}),
+        'connect · WinBox · Alpha',
+      );
+      expect(
+        tool.summary({'action': 'list', 'server_id': 's1', 'profile_id': 'p1'}),
+        'list · Alpha',
+      );
+      expect(tool.summary({'action': 'list', 'server_id': 's1'}), 'list · Alpha');
 
       final listed = jsonDecode(_text(await tool.run({'action': 'list'}, ctx))) as List;
       expect(listed.length, 2);

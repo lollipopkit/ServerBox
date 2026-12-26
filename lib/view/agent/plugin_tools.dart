@@ -150,9 +150,12 @@ final class PluginAgentTool extends ToolFunc {
 
   @override
   String summary(Map<String, Object?> args) {
-    final server = args['server_id'];
-    final target = server is String && server.isNotEmpty
-        ? '${plugin.title}.${method.name} @ $server'
+    final rawServer = args['server_id'];
+    final server = rawServer is String && rawServer.trim().isNotEmpty
+        ? rawServer.trim()
+        : null;
+    final target = server != null
+        ? '${plugin.title}.${method.name} @ ${AgentTools.serverDisplayName(server)}'
         : '${plugin.title}.${method.name}';
     final paramPairs = <String>[
       for (final p in method.params)

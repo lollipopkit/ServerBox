@@ -54,7 +54,14 @@ class AgentToolPreview extends StatelessWidget {
             children: [
               Icon(Icons.dns_outlined, size: 17, color: scheme.onSurfaceVariant),
               const SizedBox(width: 7),
-              Expanded(child: Text(target, style: UIs.text13Bold)),
+              Expanded(
+                child: Text(
+                  target,
+                  style: UIs.text13Bold,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
         if (command.description.isNotEmpty)

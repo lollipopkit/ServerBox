@@ -107,17 +107,55 @@ abstract final class AgentTools {
     };
   }
 
+  /// Strips C0/C1 control characters and Unicode BiDi overrides from
+  /// model-supplied or stored labels before displaying them in approval cards.
+  static String sanitizeDisplayLabel(String raw) => raw
+      .replaceAll(
+        RegExp(r'[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+'),
+        ' ',
+      )
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
+  /// Human-readable server name for [id], disambiguated with its id when
+  /// multiple configured servers share the same display name.
+  static String serverDisplayName(String id) {
+    if (id == LocalDevice.id) return l10n.agentThisDevice;
+    final servers = AppContainer.maybeContainer?.read(serversProvider).servers;
+    final label = sanitizeDisplayLabel(_serverName(servers, id));
+    return label.isNotEmpty ? label : sanitizeDisplayLabel(id);
+  }
+
   /// The machine [command] is for, as the user knows it. What the model sent
   /// is an id, right or wrong, and says nothing to them. Null for a call that
   /// names none.
   static String? targetOf(AgentCommand command) {
     final container = AppContainer.maybeContainer;
-    final target = [
-      if (command.sessionId case final id?)
-        container?.read(adHocSshSessionsProvider)[id]?.label ?? id,
-      if (command.serverId case final id?)
-        id == LocalDevice.id ? l10n.agentThisDevice : _serverName(container?.read(serversProvider).servers, id),
-    ];
+    final action = command.argumentString('action');
+    final useSession = switch (command.kind) {
+      AgentToolKind.serverbox => action == 'add_server',
+      AgentToolKind.sshDisconnect => true,
+      AgentToolKind.sshConnect => false,
+      _ => true,
+    };
+    final useServer = switch (command.kind) {
+      AgentToolKind.serverbox => switch (action) {
+        'get_status' || 'connect' || 'refresh' || 'disconnect' || 'open_server' => true,
+        _ => false,
+      },
+      AgentToolKind.sshDisconnect || AgentToolKind.sshConnect => false,
+      _ => true,
+    };
+    final target = <String>[
+      if (useSession)
+        if (command.sessionId case final id?) () {
+          final raw = container?.read(adHocSshSessionsProvider)[id]?.label;
+          final label = raw == null ? '' : sanitizeDisplayLabel(raw);
+          return label.isNotEmpty ? label : sanitizeDisplayLabel(id);
+        }(),
+      if (useServer)
+        if (command.serverId case final id?) serverDisplayName(id),
+    ].where((s) => s.isNotEmpty).toList();
     return target.isEmpty ? null : target.join(' · ');
   }
 

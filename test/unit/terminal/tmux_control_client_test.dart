@@ -477,6 +477,37 @@ void main() {
       await client.dispose();
     });
 
+    test('a truncated capture with fewer lines than pane height keeps bottom rows aligned', () async {
+      // Zero-width SGR sequences inflate byte length without wrapping across
+      // columns: ~46 KiB per line fills the 1 MiB retained window with ~22
+      // lines (< paneHeight 24), exercising top-row padding on truncation.
+      final bigLine = '\x1b[0m' * (12 * 1024);
+      final shell = _FakeTmuxShell()
+        ..paneHeight = 24
+        ..cursor = '6\t23'
+        ..captureOutput = [
+          for (var i = 0; i < 30; i++) '$i:$bigLine',
+          'bottom',
+        ].join('\n');
+      final client = TmuxControlClient(shell);
+      final output = <TmuxControlPaneOutput>[];
+      final subscription = client.paneOutput.listen(output.add);
+      final initialized = client.initialize();
+      shell.emit('\x1bP1000p%begin 1 100 1\n%end 1 100 1\n');
+      await initialized;
+      await _pumpEventQueue();
+
+      final terminal = Terminal()..resize(80, 24);
+      terminal.write(utf8.decode(output.single.data));
+      expect(terminal.buffer.lines[23].getText().trimRight(), 'bottom');
+      expect(terminal.buffer.cursorY, 23);
+      expect(terminal.buffer.cursorX, 6);
+
+      await subscription.cancel();
+      await client.dispose();
+      shell.close();
+    });
+
     test('resize before tmux 3.3 sizes the client, not a window', () async {
       final shell = _FakeTmuxShell()..version = '3.2a';
       final client = TmuxControlClient(shell);

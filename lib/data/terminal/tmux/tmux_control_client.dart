@@ -608,13 +608,17 @@ final class TmuxControlClient {
     await _commands.runTogether(
       state,
       capture,
-      onResults: (paneState, screen) => _replay(
-        paneId,
-        _required(state, paneState).output,
-        // A history that is too much to keep is without its oldest lines.
-        _required(capture, screen, whole: false).lines,
-        captureHistory: captureHistory,
-      ),
+      onResults: (paneState, screen) {
+        final captured = _required(capture, screen, whole: false);
+        _replay(
+          paneId,
+          _required(state, paneState).output,
+          // A history that is too much to keep is without its oldest lines.
+          captured.lines,
+          captureHistory: captureHistory,
+          truncated: captured.truncated,
+        );
+      },
     );
   }
 
@@ -625,6 +629,7 @@ final class TmuxControlClient {
     String state,
     List<String> lines, {
     required bool captureHistory,
+    bool truncated = false,
   }) {
     if (_paneOutputController.isClosed) return;
     final fields = state.split('\t');
@@ -635,20 +640,27 @@ final class TmuxControlClient {
     final paneHeight = math.max(1, field(2, 24));
     final mode = TmuxPaneModeSnapshot.parse(fields.skip(3).join('\t'));
 
+    // When a very dense screen was truncated into the visible rows themselves,
+    // the kept lines are the bottom of the pane; pad the dropped top rows so
+    // row coordinates stay aligned with [cursorY].
+    final aligned = truncated && lines.length < paneHeight
+        ? [...List.filled(paneHeight - lines.length, ''), ...lines]
+        : lines;
+
     // A pane taller than the terminal, which tmux has not resized yet, keeps
     // the rows around the cursor: the ones above it scroll off as history, the
     // ones below are dropped, as the terminal's own shrink does.
     final viewHeight = _viewHeight ?? paneHeight;
-    final historyCount = captureHistory && lines.length > paneHeight
-        ? lines.length - paneHeight
+    final historyCount = captureHistory && aligned.length > paneHeight
+        ? aligned.length - paneHeight
         : 0;
-    final screenCount = lines.length - historyCount;
+    final screenCount = aligned.length - historyCount;
     final shift = math.max(
       0,
       math.min(screenCount - viewHeight, cursorY),
     );
     final screenStart = historyCount + shift;
-    final screenEnd = math.min(lines.length, screenStart + viewHeight);
+    final screenEnd = math.min(aligned.length, screenStart + viewHeight);
     // The alternate screen has no scrollback to keep the shifted rows in.
     final scrolledOff = mode.alternateScreen ? historyCount : screenStart;
 
@@ -659,7 +671,7 @@ final class TmuxControlClient {
     // leaving blank lines between history and the live screen.
     final captured = StringBuffer();
     for (var at = 0; at < scrolledOff; at += viewHeight) {
-      final chunk = lines.sublist(
+      final chunk = aligned.sublist(
         at,
         math.min(at + viewHeight, scrolledOff),
       );
@@ -680,7 +692,7 @@ final class TmuxControlClient {
     for (var row = screenStart; row < screenEnd; row++) {
       captured
         ..write('\x1b[${row - screenStart + 1};1H')
-        ..write(lines[row]);
+        ..write(aligned[row]);
     }
 
     final restoreCursor = '\x1b[${cursorY - shift + 1};${cursorX + 1}H';

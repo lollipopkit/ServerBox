@@ -59,6 +59,13 @@ final class TmuxCommandExecutor {
     if (_closed) {
       return Future.error(StateError('tmux command executor is closed'));
     }
+    for (final cmd in commands) {
+      if (cmd.contains('\n') || cmd.contains('\r')) {
+        return Future.error(
+          ArgumentError.value(cmd, 'commands', 'tmux control command must not contain line breaks'),
+        );
+      }
+    }
     final pending = [
       for (var i = 0; i < commands.length; i++)
         _Pending(onResult.elementAtOrNull(i)),

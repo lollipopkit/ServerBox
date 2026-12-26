@@ -93,5 +93,28 @@ void main() {
       expect(executor.pendingCount, 0);
       await expectLater(future, throwsA(isA<StateError>()));
     });
+
+    test('rejects commands containing embedded newlines', () async {
+      final written = <String>[];
+      final executor = TmuxCommandExecutor(writeCommand: written.add);
+      executor.complete(
+        const TmuxControlCommandResult(lines: [], error: false),
+      );
+
+      await expectLater(
+        executor.run('list-windows\nkill-server'),
+        throwsA(isA<ArgumentError>()),
+      );
+      await expectLater(
+        executor.runTogether(
+          'list-windows',
+          'list-panes\rkill-server',
+          onResults: (_, _) {},
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+      expect(written, isEmpty);
+      expect(executor.pendingCount, 0);
+    });
   });
 }
