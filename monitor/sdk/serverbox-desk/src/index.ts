@@ -165,13 +165,13 @@ export interface ConnectOptions {
   channel?: Channel
 }
 
-/// Connects to the desk this frame runs in; by default the page is in the
-/// desk's design system once this resolves (`ui.ts`).
 /// What a call ends with that never got to the agent: it cannot be reached, the
 /// session is over until the next sign-in, or too much is asked at once.
 const UNANSWERED = new Set(['unreachable', 'signedOut', 'busy'])
 const MAX_WAIT_MS = 15_000
 
+/// Connects to the desk this frame runs in; by default the page is in the
+/// desk's design system once this resolves (`ui.ts`).
 export async function connect(options: ConnectOptions = {}): Promise<Desk> {
   const port = await portFrom(options.channel ?? { parent: window.parent, self: window as unknown as Channel['self'] })
   let next = 1
@@ -210,9 +210,10 @@ export async function connect(options: ConnectOptions = {}): Promise<Desk> {
   }
   let keep = 0
 
-  async function follow<T>(options: Omit<JobOptions, 'sudo'> = {}, since = 0): Promise<T> {
-    const every = options.every ?? 1000
+  async function follow<T>(options: Omit<JobOptions, 'sudo'> = {}, since = 0, expectedId?: number): Promise<T> {
+    const every = Number.isFinite(options.every) && options.every! > 0 ? options.every! : 1000
     let wait = every
+    let jobId = expectedId
     for (;;) {
       let view: JobView | null
       try {
@@ -227,6 +228,8 @@ export async function connect(options: ConnectOptions = {}): Promise<Desk> {
       }
       wait = every
       if (!view) throw new DeskError('notFound')
+      if (jobId === undefined) jobId = view.id
+      else if (view.id !== jobId) throw new DeskError('notFound')
       for (const l of view.lines) options.onLine?.(l.text)
       since = view.next
       if (view.state === 'succeeded') return view.value as T
@@ -273,8 +276,8 @@ export async function connect(options: ConnectOptions = {}): Promise<Desk> {
     close: () => call('close'),
     call: (fn, args, options) => call('backend.call', { function: fn, args: args ?? {}, sudo: options?.sudo }),
     async job(fn, args, options = {}) {
-      await call<JobView>('backend.job', { function: fn, args: args ?? {}, sudo: options.sudo })
-      return follow(options)
+      const started = await call<JobView>('backend.job', { function: fn, args: args ?? {}, sudo: options.sudo })
+      return follow(options, 0, started?.id)
     },
     jobView: (since = 0) => call('backend.jobView', { since }),
     follow: (options) => follow(options),

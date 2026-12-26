@@ -23,6 +23,7 @@
   import JobLog from '$common/JobLog.svelte'
   import { Pages } from '$common/pages.svelte'
   import { JobRun } from '$common/job.svelte'
+  import { createSerialLoader, useVisiblePoll } from '$common/poll.svelte'
   import { dictionaries } from './locales'
   import { ENGINE_NAMES, gib, mibAsGib, type Candidate, type Engine, type EngineFit, type OllamaModel, type Overview, type Recommendation } from './model'
 
@@ -49,6 +50,7 @@
 
   // MLX.
   let mlxModel = $state('')
+  let readModel = ''
   let mlxPort = $state('8585')
   /// The port last read: one typed over it stays when the page reads again.
   let readPort = '8585'
@@ -69,21 +71,26 @@
     return e.detail || e.message
   }
 
-  async function load() {
+  const loader = createSerialLoader(async () => {
     try {
       const v = await desk.call<Overview>('view')
       view = v
       error = ''
-      if (v.mlx?.service.model && !mlxModel) mlxModel = v.mlx.service.model
+      if (v.mlx?.service.model) {
+        if (mlxModel === readModel) mlxModel = v.mlx.service.model
+        readModel = v.mlx.service.model
+      }
       if (v.mlx?.service.port) {
         if (mlxPort === readPort) mlxPort = String(v.mlx.service.port)
         readPort = String(v.mlx.service.port)
       }
-      for (const o of v.ollama) void loadOllama(o.id)
+      await Promise.allSettled(v.ollama.map((o) => loadOllama(o.id)))
     } catch (e) {
       error = said(e)
     }
-  }
+  })
+
+  const load = (fresh = true) => loader.run(fresh)
 
   async function loadOllama(instance: string) {
     try {
@@ -108,30 +115,16 @@
     }
   }
 
-  let lifecycle = $state(desk.info.lifecycle)
-  desk.on('lifecycle', (l) => (lifecycle = l))
+  const polling = $derived(
+    Boolean(
+      (view?.mlx?.service.model && !view.mlx.service.running) ||
+        view?.engines.some((f) => f.deployed && (f.deployed.state === 'installing' || f.deployed.health === 'starting')),
+    ),
+  )
 
   // A starting server, or an engine being set up, is followed while the
   // page is looked at, one read at a time.
-  $effect(() => {
-    const busy =
-      (view?.mlx?.service.model && !view.mlx.service.running) ||
-      view?.engines.some((f) => f.deployed && (f.deployed.state === 'installing' || f.deployed.health === 'starting'))
-    if (!busy || lifecycle === 'background') return
-    let timer: ReturnType<typeof setTimeout>
-    let done = false
-    const next = () => {
-      timer = setTimeout(async () => {
-        await load()
-        if (!done) next()
-      }, 3000)
-    }
-    next()
-    return () => {
-      done = true
-      clearTimeout(timer)
-    }
-  })
+  useVisiblePoll(() => polling, () => load(false), 3000)
 
   $effect(() => {
     if (page === 'models' && !recsAsked) void recommend()
