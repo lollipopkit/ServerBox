@@ -22,6 +22,7 @@ import contextlib
 import datetime
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -1500,6 +1501,10 @@ def _validate_prebuilt_rel_url(rel_url: str) -> str:
 
 
 class _NoHttpsDowngradeRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self, budget: _DownloadBudget | None = None) -> None:
+        super().__init__()
+        self._budget = budget
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         orig = urllib.parse.urlparse(req.full_url)
         resolved = urllib.parse.urljoin(req.full_url, newurl)
@@ -1507,7 +1512,21 @@ class _NoHttpsDowngradeRedirect(urllib.request.HTTPRedirectHandler):
         dest = urllib.parse.urlparse(resolved)
         if orig.scheme == "https" and dest.scheme != "https":
             raise _PrebuiltUrlError(f"refused HTTPS->HTTP redirect: {resolved}")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None and self._budget is not None:
+            remaining = self._budget.timeout()
+            # CPython's `HTTPRedirectHandler.http_error_302` passes `req.timeout`
+            # (the previous request's timeout) into `self.parent.open(new, ...)`.
+            req.timeout = remaining
+            new_req.timeout = remaining
+        return new_req
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        # Close the redirect response without draining an arbitrarily slow/large
+        # redirect body before following the hop.
+        with contextlib.suppress(Exception):
+            fp.close()
+        return super().http_error_302(req, fp, code, msg, headers)
 
 
 def _validate_prebuilt_url(url: str) -> str:
@@ -1538,11 +1557,15 @@ class _DownloadBudget:
         self._read = read
         self._silent = False
 
+    def remaining(self) -> float:
+        """Seconds left in the total budget (may be <= 0)."""
+        return self._deadline - time.monotonic()
+
     def timeout(self) -> float:
         """The limit of the next wait. Raises when there is to be none."""
         if self._silent:
             raise RuntimeError("the server did not answer for an earlier package")
-        left = self._deadline - time.monotonic()
+        left = self.remaining()
         if left <= 0:
             raise RuntimeError("the time for all downloads is up")
         return min(self._read, left)
@@ -1556,6 +1579,93 @@ def _is_timeout(exc: Exception) -> bool:
     return isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError)
 
 
+class _PrebuiltSizeError(RuntimeError):
+    """Non-retryable prebuilt archive size limit violation."""
+
+
+class _DeadlineSocketGuard:
+    """Aborts any active HTTP(S) socket once the shared download deadline hits.
+
+    Bounds response header reads, TLS handshakes, redirects, and chunked
+    framing even when a peer trickles one byte before each per-read socket
+    timeout.
+    """
+
+    def __init__(self, budget: _DownloadBudget) -> None:
+        self._budget = budget
+        self._lock = threading.Lock()
+        self._sockets: list[socket.socket] = []
+        self._expired = threading.Event()
+        self._timer: threading.Timer | None = None
+
+    def register(self, sock: socket.socket | None) -> None:
+        if sock is None:
+            return
+        with self._lock:
+            if self._expired.is_set():
+                with contextlib.suppress(OSError):
+                    sock.close()
+                return
+            self._sockets.append(sock)
+
+    def _on_deadline(self) -> None:
+        self._expired.set()
+        with self._lock:
+            sockets = list(self._sockets)
+            self._sockets.clear()
+        for sock in sockets:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+            with contextlib.suppress(OSError):
+                sock.close()
+
+    def __enter__(self) -> _DeadlineSocketGuard:
+        rem = self._budget.remaining()
+        if rem <= 0:
+            self._expired.set()
+            return self
+        self._timer = threading.Timer(rem, self._on_deadline)
+        self._timer.daemon = True
+        self._timer.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+        with self._lock:
+            self._sockets.clear()
+
+    @property
+    def expired(self) -> bool:
+        return self._expired.is_set()
+
+
+def _make_deadline_handlers(guard: _DeadlineSocketGuard) -> tuple[urllib.request.HTTPHandler, urllib.request.HTTPSHandler]:
+    class _GuardedHTTPConnection(http.client.HTTPConnection):
+        def connect(self) -> None:
+            super().connect()
+            guard.register(self.sock)
+
+    class _GuardedHTTPSConnection(http.client.HTTPSConnection):
+        def connect(self) -> None:
+            super().connect()
+            guard.register(self.sock)
+
+    class _HTTPHandler(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(_GuardedHTTPConnection, req)
+
+    class _HTTPSHandler(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(
+                _GuardedHTTPSConnection,
+                req,
+                context=self._context,
+            )
+
+    return _HTTPHandler(), _HTTPSHandler()
+
+
 def _download_prebuilt_bytes(
     url: str,
     *,
@@ -1564,7 +1674,6 @@ def _download_prebuilt_bytes(
 ) -> bytes:
     _validate_prebuilt_url(url)
     budget = budget or _DownloadBudget()
-    opener = urllib.request.build_opener(_NoHttpsDowngradeRedirect)
     last_err: Exception | None = None
     for attempt in range(3):
         timeout = budget.timeout()
@@ -1572,30 +1681,62 @@ def _download_prebuilt_bytes(
             url,
             headers={"User-Agent": PREBUILT_USER_AGENT},
         )
+        guard = _DeadlineSocketGuard(budget)
+        http_h, https_h = _make_deadline_handlers(guard)
+        opener = urllib.request.build_opener(
+            http_h,
+            https_h,
+            _NoHttpsDowngradeRedirect(budget),
+        )
         try:
-            with opener.open(req, timeout=timeout) as resp:
-                buf = bytearray()
-                while True:
-                    budget.timeout()
-                    # What there is, rather than a whole chunk however long that
-                    # takes to come.
-                    chunk = resp.read1(65536)
-                    if not chunk:
-                        break
-                    buf.extend(chunk)
-                    if len(buf) > max_bytes:
-                        raise RuntimeError(f"prebuilt download exceeded {max_bytes} bytes: {url}")
-                return bytes(buf)
-        except _PrebuiltUrlError:
+            with guard:
+                with opener.open(req, timeout=timeout) as resp:
+                    raw_cl = resp.headers.get("Content-Length") if resp.headers else None
+                    if raw_cl is not None:
+                        try:
+                            if int(raw_cl.strip()) > max_bytes:
+                                raise _PrebuiltSizeError(
+                                    f"prebuilt download exceeded {max_bytes} bytes: {url}"
+                                )
+                        except ValueError:
+                            pass
+                    buf = bytearray()
+                    while True:
+                        if resp.fp is None or getattr(resp, "closed", False):
+                            break
+                        step_timeout = budget.timeout()
+                        sock = getattr(getattr(resp.fp, "raw", None), "_sock", None)
+                        if sock is not None and sock.fileno() != -1:
+                            sock.settimeout(step_timeout)
+                        # What there is, rather than a whole chunk however long that
+                        # takes to come.
+                        chunk = resp.read1(65536)
+                        if not chunk:
+                            break
+                        buf.extend(chunk)
+                        if len(buf) > max_bytes:
+                            raise _PrebuiltSizeError(
+                                f"prebuilt download exceeded {max_bytes} bytes: {url}"
+                            )
+                    remaining_len = getattr(resp, "length", None)
+                    if remaining_len not in (None, 0):
+                        raise http.client.IncompleteRead(bytes(buf), remaining_len)
+                    return bytes(buf)
+        except (_PrebuiltUrlError, _PrebuiltSizeError):
             raise
         except urllib.error.HTTPError as exc:
+            if guard.expired:
+                budget.timeout()
             last_err = exc
             if exc.code < 500 and exc.code != 429:
                 raise RuntimeError(f"HTTP {exc.code} fetching {url}") from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
+            if guard.expired:
+                budget.timeout()
             last_err = exc
         if attempt < 2:
-            time.sleep(0.5 * (attempt + 1))
+            remaining = budget.timeout()
+            time.sleep(min(0.5 * (attempt + 1), remaining))
     if last_err is not None and _is_timeout(last_err):
         budget.give_up()
     raise RuntimeError(f"failed to fetch {url}: {last_err}")
@@ -2028,25 +2169,124 @@ def _try_fetch_prebuilt_packages(
     return missing, expected_outputs
 
 
-def _outdated_packages(plugins_dir: Path, out_dir: Path, *, is_desk: bool) -> list[str]:
-    """The packages under `plugins_dir` that `out_dir` has not, or has in another
-    version. They are built apart and are not in git: after a pull the old ones
-    are still there, and a build takes them as they are."""
+MAX_MANIFEST_JSON_BYTES = 256 * 1024
+
+
+def _outdated_packages(
+    plugins_dir: Path,
+    out_dir: Path,
+    *,
+    is_desk: bool,
+    repo_root: Path | None = None,
+) -> list[str]:
+    """The packages under `plugins_dir` that `out_dir` has not, has corrupt,
+    has in another version or stale prebuilt content, or stale `.fsba` files
+    whose source package no longer exists."""
     outdated: list[str] = []
     seen_ids: set[str] = set()
+    root = repo_root or (
+        plugins_dir.resolve().parent.parent if is_desk else plugins_dir.resolve().parent
+    )
+    prebuilt_entries: dict[str, dict] = {}
+    if (plugins_dir / "prebuilt.json").is_file():
+        try:
+            _, prebuilt_entries = _load_prebuilt_manifest(plugins_dir)
+        except Exception:
+            prebuilt_entries = {}
+    digests: dict[Path, str] = {}
+
     for name in _select_package_names(plugins_dir):
+        child = plugins_dir / name
         _manifest, _publisher, plugin_id, version = _load_and_validate_manifest(
-            plugins_dir / name, is_desk=is_desk, seen_ids=seen_ids
+            child, is_desk=is_desk, seen_ids=seen_ids
         )
         package = out_dir / f"{plugin_id}.fsba"
+        if package.is_symlink():
+            outdated.append(f"{plugin_id}: symlink, expected regular file")
+            continue
         if not package.is_file():
             outdated.append(f"{plugin_id}: missing, {version} in the source")
             continue
-        with tarfile.open(package, mode="r:gz") as tf:
-            packed = tf.extractfile("manifest.json")
-            has = str(json.load(packed)["version"]) if packed else "?"
+        try:
+            if package.stat().st_size > MAX_STORE_PACKAGE_BYTES:
+                raise ValueError(f"exceeds {MAX_STORE_PACKAGE_BYTES} bytes")
+            raw_pkg = package.read_bytes()
+            with tarfile.open(fileobj=io.BytesIO(raw_pkg), mode="r:gz") as tf:
+                member = tf.getmember("manifest.json")
+                if not member.isfile() or member.size > MAX_MANIFEST_JSON_BYTES:
+                    raise ValueError("invalid manifest.json entry")
+                packed = tf.extractfile(member)
+                if packed is None:
+                    raise ValueError("unreadable manifest.json")
+                doc = json.loads(packed.read(MAX_MANIFEST_JSON_BYTES + 1).decode("utf-8"))
+                if not isinstance(doc, dict) or "version" not in doc:
+                    raise ValueError("manifest.json missing version")
+                pub = str(doc.get("publisher", "")).strip()
+                pkg_name = str(doc.get("name", "")).strip()
+                if not pub or not pkg_name:
+                    raise ValueError("manifest.json missing publisher or name")
+                has_id = f"{pub}.{pkg_name}"
+                has = str(doc["version"]).strip()
+        except (
+            tarfile.TarError,
+            KeyError,
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+            OSError,
+            EOFError,
+            ValueError,
+            TypeError,
+        ) as exc:
+            outdated.append(f"{plugin_id}: unreadable archive ({exc})")
+            continue
+        if has_id != plugin_id:
+            outdated.append(f"{plugin_id}: archive id {has_id!r}, expected {plugin_id!r}")
+            continue
         if has != version:
             outdated.append(f"{plugin_id}: {has}, {version} in the source")
+            continue
+        # When the working tree matches `prebuilt.json`'s pinned inputs (e.g.
+        # after `git pull`), also verify the local archive digest so same-
+        # version fixes or re-signed packages are not silently reused.
+        # Skip when BUILD_FROM_SOURCE is forced (local non-Docker builds).
+        entry = None if _build_from_source_forced() else prebuilt_entries.get(plugin_id)
+        if isinstance(entry, dict) and str(entry.get("version", "")).strip() == version:
+            pinned_inputs = str(entry.get("inputsBlake3", "")).strip().lower()
+            pinned_b3 = str(entry.get("blake3", "")).strip().lower()
+            raw_out_b3 = entry.get("outputBlake3")
+            pinned_out_b3: str | None = None
+            out_b3_valid = True
+            if raw_out_b3 is not None:
+                cand = str(raw_out_b3).strip().lower()
+                if HEX64_RE.fullmatch(cand):
+                    pinned_out_b3 = cand
+                else:
+                    out_b3_valid = False
+            if (
+                out_b3_valid
+                and HEX64_RE.fullmatch(pinned_inputs)
+                and HEX64_RE.fullmatch(pinned_b3)
+            ):
+                try:
+                    live_inputs = _compute_package_inputs_blake3(
+                        root,
+                        child,
+                        is_desk=is_desk,
+                        digests=digests,
+                    )
+                except Exception:
+                    live_inputs = ""
+                if live_inputs == pinned_inputs:
+                    expected_b3 = pinned_out_b3 or pinned_b3
+                    if _blake3_hex(raw_pkg) != expected_b3:
+                        outdated.append(
+                            f"{plugin_id}: content differs from prebuilt {version}"
+                        )
+
+    if out_dir.is_dir():
+        for stale in sorted(out_dir.glob("*.fsba")):
+            if stale.stem not in seen_ids:
+                outdated.append(f"{stale.stem}: stale archive not in {plugins_dir.name}/")
     return outdated
 
 
@@ -3187,7 +3427,12 @@ def main() -> int:
         source, built, build = (
             ("monitor/apps", "store/desk", "build-desk") if args.desk else ("plugins", "assets/plugins", "build-bundled")
         )
-        outdated = _outdated_packages(repo_root / source, repo_root / built, is_desk=args.desk)
+        outdated = _outdated_packages(
+            repo_root / source,
+            repo_root / built,
+            is_desk=args.desk,
+            repo_root=repo_root,
+        )
         if not outdated:
             return 0
         print(f"{built}/ is not what {source}/ is now:", file=sys.stderr)
