@@ -690,7 +690,12 @@ class PrebuiltTests(unittest.TestCase):
             self.assertEqual(len(outdated()), 1)
             self.assertIn("unreadable archive", outdated()[0])
 
-            # Non-regular backend.wasm (symlink) must be flagged.
+            # Non-regular or empty backend.wasm must be flagged.
+            empty_wasm = pd.pack_fsba(pkg_dir, files={"manifest.json": manifest, "backend.wasm": b""})
+            (out_dir / "serverbox.alpha.fsba").write_bytes(empty_wasm)
+            self.assertEqual(len(outdated()), 1)
+            self.assertIn("unreadable archive", outdated()[0])
+
             symlink_wasm = io.BytesIO()
             with tarfile.open(fileobj=symlink_wasm, mode="w:gz") as tf:
                 ti = tarfile.TarInfo("manifest.json")

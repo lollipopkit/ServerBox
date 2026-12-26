@@ -10,6 +10,19 @@ import 'package:xterm_plus/ui.dart';
 /// Display label for the optional `Ctrl+A/C` terminal shortcut toggle.
 const termCtrlACLabel = 'Ctrl+A/C';
 
+/// Merges [appShortcuts] ahead of [defaultTerminalShortcuts], keeping only
+/// entries whose [Action] is mounted in [context] so an out-of-scope binding
+/// (e.g. a workspace shortcut on a standalone SSH page) cannot shadow a default
+/// terminal chord in Flutter's first-match [ShortcutManager].
+Map<ShortcutActivator, Intent> mergeTerminalShortcuts(
+  BuildContext context,
+  Map<ShortcutActivator, Intent> appShortcuts,
+) => {
+  for (final MapEntry(:key, :value) in appShortcuts.entries)
+    if (Actions.maybeFind<Intent>(context, intent: value) != null) key: value,
+  ...defaultTerminalShortcuts,
+};
+
 /// Stateful handler for optional `Ctrl+A/C` terminal shortcuts:
 /// - `Ctrl+C`: copies selected text when a non-empty selection is active,
 ///   otherwise falls through so the terminal sends `^C` (SIGINT).
@@ -106,6 +119,7 @@ final class TerminalCtrlACHandler {
   static Future<void> _pasteOrForwardCtrlV({
     required GlobalKey<TerminalViewState> termKey,
     required TerminalController controller,
+    required Terminal expectedTerminal,
   }) async {
     String? text;
     try {
@@ -115,13 +129,18 @@ final class TerminalCtrlACHandler {
       text = null;
     }
     final state = termKey.currentState;
-    if (state == null || !state.mounted || state.widget.readOnly) return;
-    final terminal = state.widget.terminal;
+    if (state == null ||
+        !state.mounted ||
+        state.widget.readOnly ||
+        !identical(state.widget.terminal, expectedTerminal)) {
+      return;
+    }
     if (text != null && text.isNotEmpty) {
-      terminal.paste(text);
+      expectedTerminal.paste(text);
       controller.clearSelection();
+      state.hideSelectionToolbar();
     } else {
-      terminal.keyInput(TerminalKey.keyV, ctrl: true);
+      expectedTerminal.keyInput(TerminalKey.keyV, ctrl: true);
     }
   }
 
@@ -195,7 +214,11 @@ final class TerminalCtrlACHandler {
       if (state.widget.readOnly) return KeyEventResult.handled;
       if (event is KeyDownEvent) {
         unawaited(
-          _pasteOrForwardCtrlV(termKey: termKey, controller: controller),
+          _pasteOrForwardCtrlV(
+            termKey: termKey,
+            controller: controller,
+            expectedTerminal: state.widget.terminal,
+          ),
         );
       }
       return KeyEventResult.handled;

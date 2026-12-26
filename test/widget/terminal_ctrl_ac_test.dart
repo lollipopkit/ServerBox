@@ -98,30 +98,32 @@ void main() {
                 SizedBox(
                   width: 600,
                   height: 300,
-                  child: TerminalView(
-                    terminal,
-                    key: termKey,
-                    controller: controller,
-                    focusNode: termFocus,
-                    autofocus: true,
-                    readOnly: readOnly,
-                    showToolbar: showToolbar,
-                    shortcuts: {
-                      ...customShortcuts,
-                      ...defaultTerminalShortcuts,
-                    },
-                    onCopied: controller.clearSelection,
-                    onCopyFailed: (e, _) => copyErrors.add(e),
-                    onSelectAll: () => termKey
-                        .currentState
-                        ?.laidOutRenderTerminal
-                        ?.selectAll(),
-                    onKeyEvent: (focusNode, event) => handler.handle(
-                      focusNode: focusNode,
-                      event: event,
+                  child: Builder(
+                    builder: (termCtx) => TerminalView(
+                      terminal,
+                      key: termKey,
                       controller: controller,
-                      termKey: termKey,
-                      customShortcuts: customShortcuts,
+                      focusNode: termFocus,
+                      autofocus: true,
+                      readOnly: readOnly,
+                      showToolbar: showToolbar,
+                      shortcuts: mergeTerminalShortcuts(
+                        termCtx,
+                        customShortcuts,
+                      ),
+                      onCopied: controller.clearSelection,
+                      onCopyFailed: (e, _) => copyErrors.add(e),
+                      onSelectAll: () => termKey
+                          .currentState
+                          ?.laidOutRenderTerminal
+                          ?.selectAll(),
+                      onKeyEvent: (focusNode, event) => handler.handle(
+                        focusNode: focusNode,
+                        event: event,
+                        controller: controller,
+                        termKey: termKey,
+                        customShortcuts: customShortcuts,
+                      ),
                     ),
                   ),
                 ),
@@ -552,6 +554,29 @@ void main() {
         await tester.pump();
         expect(customCount, 1);
         expect(customHost.sent, isEmpty);
+
+        // Unmounted custom shortcut on Ctrl+Shift+V must NOT shadow
+        // defaultTerminalShortcuts' PasteTextIntent.
+        clipboardText = 'fallback paste';
+        const unmountedCustom = <ShortcutActivator, Intent>{
+          SingleActivator(
+            LogicalKeyboardKey.keyV,
+            control: true,
+            shift: true,
+          ): _TestCustomIntent(),
+        };
+        final fallbackHost = await pumpTerminal(
+          tester,
+          customShortcuts: unmountedCustom,
+        );
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(fallbackHost.sent, ['fallback paste']);
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }

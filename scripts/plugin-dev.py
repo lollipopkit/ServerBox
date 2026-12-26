@@ -2238,7 +2238,7 @@ def _outdated_packages(
                 )
                 for req_name in required_payloads:
                     req_member = tf.getmember(req_name)
-                    if not req_member.isfile():
+                    if not req_member.isfile() or req_member.size <= 0:
                         raise ValueError(f"invalid {req_name} entry")
         except (
             tarfile.TarError,

@@ -1136,10 +1136,7 @@ class SSHPageState extends ConsumerState<SSHPage>
           // The app's own chords, ahead of the shell: one whose command has
           // somewhere to run above this page — the workspace's, inside a
           // workspace — is the app's, and the rest still reach the shell.
-          shortcuts: {
-            ...appShortcuts,
-            ...defaultTerminalShortcuts,
-          },
+          shortcuts: mergeTerminalShortcuts(context, appShortcuts),
           toolbarBuilder: _buildTerminalToolbar,
           onCopied: _onTerminalCopied,
           onCopyFailed: (e, s) => context.showErrSheet(e, s, libL10n.copy),
