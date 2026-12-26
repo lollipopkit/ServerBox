@@ -49,7 +49,7 @@ const SUDO: &str = r#"#!/bin/sh
 d=$(dirname "$0")
 echo "$*" >>"$d/sudo_log"
 while :; do case "$1" in -n) shift ;; *) break ;; esac; done
-for a in "$@"; do [ -f "$a" ] && stat -c %a "$a" >>"$d/sudo_modes"; done
+for a in "$@"; do [ -f "$a" ] && (stat -c %a "$a" 2>/dev/null || stat -f %Lp "$a") >>"$d/sudo_modes"; done
 SBM_TEST_SUDO=1 exec "$@"
 "#;
 
@@ -117,6 +117,7 @@ async fn a_libvirt_host() {
     assert!(read("log").contains("define --file"), "{}", read("log"));
     let given = read("sudo_log");
     assert!(!given.is_empty() && !given.contains("virsh") && !given.contains("<domain"), "{given}");
-    assert!(read("sudo_modes").lines().all(|mode| mode == "600"), "{}", read("sudo_modes"));
+    let modes: Vec<&str> = read("sudo_modes").lines().collect();
+    assert!(!modes.is_empty() && modes.iter().all(|mode| *mode == "600"), "{modes:?}");
     let _ = std::fs::remove_dir_all(host());
 }

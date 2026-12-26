@@ -470,6 +470,10 @@ async fn disabled_and_enabled_removed() {
     // Nor is one that is not there.
     let e = err(pve.manage(&Change::PoolDelete { pool: "pve/gone".into(), delete_storage: false }, None)).await;
     assert_eq!(refused(&e), Some(Issue::NotFound));
+    // Nor when a cluster node is offline so storage usage on it cannot be verified.
+    fake.route("GET /nodes", |_| ok(json!([{"node": "pve", "status": "online"}, {"node": "pve2", "status": "offline"}])));
+    let e = err(pve.manage(&Change::PoolDelete { pool: "pve/local".into(), delete_storage: false }, None)).await;
+    assert_eq!(e.kind, ErrorKind::ActionFailed);
 }
 
 #[tokio::test]

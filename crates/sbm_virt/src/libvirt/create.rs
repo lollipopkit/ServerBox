@@ -304,6 +304,19 @@ pub fn delete_plan(i: DeleteInputs<'_>) -> DeletePlan {
     let own: BTreeMap<&str, String> = ours.iter().filter_map(|(target, d)| Some((*target, own(target, d)?))).collect();
     let tops: BTreeMap<&str, &str> = own.iter().map(|(target, path)| (*target, path.as_str())).collect();
     let other_paths: BTreeSet<String> = others.iter().flat_map(|o| paths(o)).collect();
+    // Another guest referencing a `type='volume'` whose pool is inactive has no
+    // resolved path; match its volume basename conservatively against file/block
+    // paths so we never delete a disk another guest shares via an inactive pool.
+    let other_unresolved_names: BTreeSet<&str> = others
+        .iter()
+        .filter(|o| o.kind == "volume" && paths(o).is_empty())
+        .filter_map(|o| o.source.as_deref().and_then(|s| s.rsplit('/').next()).filter(|s| !s.is_empty()))
+        .collect();
+    let basename_conflicts = |path: &str| {
+        path.rsplit('/')
+            .next()
+            .is_some_and(|name| other_unresolved_names.contains(name))
+    };
     // One that no pool read here has cannot be told from another guest's.
     targets.retain(|t| {
         let lost = ours.get(t.as_str()).is_some_and(|d| d.kind == "volume") && !tops.contains_key(t.as_str());
@@ -325,6 +338,7 @@ pub fn delete_plan(i: DeleteInputs<'_>) -> DeletePlan {
             let shared = use_.is_some_and(|u| others.iter().any(|o| o.kind == u.kind && o.source == u.source))
                 || tops.get(t.as_str()).is_some_and(|top| {
                     other_paths.contains(*top)
+                        || basename_conflicts(top)
                         || backers.get(top).is_some_and(|b| b.iter().any(|b| !deleting_paths.contains(b)))
                 });
             if shared {
@@ -345,6 +359,7 @@ pub fn delete_plan(i: DeleteInputs<'_>) -> DeletePlan {
         .collect();
     if let Some(needed) = files.iter().find(|f| {
         other_paths.contains(f.as_str())
+            || basename_conflicts(f)
             || backers.get(f.as_str()).is_some_and(|b| b.iter().any(|b| !deleting_all.contains(b)))
     }) {
         // A layer something else is mounted on or made on: the chain stays

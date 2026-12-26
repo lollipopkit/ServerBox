@@ -781,6 +781,19 @@ async fn a_removed_disks_volume_deleted_as_unused_or_kept_while_in_use() {
     let out = fake.client().change_hardware(&vm(), Some(VM_DIGEST), &Change::RemoveDisk { key: "scsi0".into(), delete_volume: true }).await.unwrap();
     assert!(out.volume_kept);
     assert_eq!(bodies(&fake, VM_CONFIG), vec![form(&[("delete", "scsi0"), ("digest", VM_DIGEST)])]);
+
+    // Shared with another guest: detached from this guest, volume kept.
+    let fake = hw_api();
+    fake.route("GET /cluster/resources", |_| {
+        ok(json!([
+            {"id": "qemu/9901", "vmid": 9901, "name": "test-vm", "type": "qemu", "status": "stopped", "node": "pve"},
+            {"id": "lxc/9902", "vmid": 9902, "name": "other-ct", "type": "lxc", "status": "running", "node": "pve"},
+        ]))
+    });
+    fake.route("GET /nodes/pve/lxc/9902/config", |_| ok(json!({"mp0": "volume=local-lvm:vm-9901-disk-0,mp=/mnt"})));
+    let out = fake.client().change_hardware(&vm(), Some(VM_DIGEST), &Change::RemoveDisk { key: "scsi0".into(), delete_volume: true }).await.unwrap();
+    assert!(out.volume_kept);
+    assert_eq!(bodies(&fake, VM_CONFIG), vec![form(&[("delete", "scsi0"), ("digest", VM_DIGEST)])]);
 }
 
 #[tokio::test]

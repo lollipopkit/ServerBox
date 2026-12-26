@@ -43,20 +43,29 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Client {
+    /// `(online, offline)` cluster nodes, sorted by name.
+    pub(super) async fn cluster_nodes(&self) -> Result<(Vec<String>, Vec<String>)> {
+        let data = self.call(Method::Get, "/nodes", None, false).await?;
+        let mut online = Vec::new();
+        let mut offline = Vec::new();
+        if let Some(list) = data.as_array() {
+            for n in list {
+                let Some(name) = resources::str_of(n.get("node")) else { continue };
+                if n.get("status").and_then(Value::as_str) == Some("online") {
+                    online.push(name);
+                } else {
+                    offline.push(name);
+                }
+            }
+        }
+        online.sort();
+        offline.sort();
+        Ok((online, offline))
+    }
+
     /// The online nodes, by name.
     pub(super) async fn online_nodes(&self) -> Result<Vec<String>> {
-        let data = self.call(Method::Get, "/nodes", None, false).await?;
-        let mut nodes: Vec<String> = data
-            .as_array()
-            .map(|list| {
-                list.iter()
-                    .filter(|n| n.get("status").and_then(Value::as_str) == Some("online"))
-                    .filter_map(|n| resources::str_of(n.get("node")))
-                    .collect()
-            })
-            .unwrap_or_default();
-        nodes.sort();
-        Ok(nodes)
+        Ok(self.cluster_nodes().await?.0)
     }
 
     /// Every online node's storages. Where each is comes from the cluster's
@@ -230,11 +239,11 @@ impl Client {
                     Err(e) if e.kind == ErrorKind::InvalidResponse && e.message.as_deref().is_some_and(|m| m.contains("does not exist")) => {
                         Ok((Users::new(), None))
                     }
-                    Err(e) if matches!(e.kind, ErrorKind::AuthFailed | ErrorKind::InvalidResponse) && e.status != Some(401) => {
+                    Err(e) if e.kind == ErrorKind::Unreachable || e.status == Some(595) => {
+                        locked(silent).insert(guest.node.clone());
                         Ok((Users::new(), Some(e)))
                     }
-                    Err(e) if e.kind == ErrorKind::Unreachable => {
-                        locked(silent).insert(guest.node.clone());
+                    Err(e) if matches!(e.kind, ErrorKind::AuthFailed | ErrorKind::InvalidResponse) && e.status != Some(401) => {
                         Ok((Users::new(), Some(e)))
                     }
                     Err(e) => Err(e),
@@ -310,12 +319,35 @@ impl Client {
         let mut unread = None;
         let volumes = match (change, pool) {
             // A storage is the cluster's: turned off or removed, it is so on
-            // every node, with what the guests there have on it.
+            // every node, with what the guests there have on it. Offline nodes
+            // or inactive pool instances cannot be verified, so fail closed.
             (Change::PoolSetActive { active: false, .. } | Change::PoolDelete { .. }, Some(p)) => {
+                let (_, offline) = self.cluster_nodes().await?;
+                if let Some(node) = offline.first() {
+                    unread = unread.or_else(|| {
+                        Some(Error::msg(
+                            ErrorKind::ActionFailed,
+                            format!("node {node} is not online: storage usage on it cannot be verified"),
+                        ))
+                    });
+                }
                 let shared = p.shared == Some(true);
                 let mut all = Vec::new();
-                for p in pools.iter().filter(|o| if shared { o.id == p.id } else { o.name == p.name }) {
-                    let (volumes, left_out) = self.volumes_read(p, |_| true).await?;
+                for o in pools.iter().filter(|o| if shared { o.id == p.id } else { o.name == p.name }) {
+                    if !o.active {
+                        unread = unread.or_else(|| {
+                            Some(Error::msg(
+                                ErrorKind::ActionFailed,
+                                format!(
+                                    "storage {} on {} is inactive: volumes on it cannot be checked",
+                                    o.name,
+                                    o.node.as_deref().unwrap_or("node")
+                                ),
+                            ))
+                        });
+                        continue;
+                    }
+                    let (volumes, left_out) = self.volumes_read(o, |_| true).await?;
                     all.extend(volumes);
                     unread = unread.or(left_out);
                 }

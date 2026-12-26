@@ -432,7 +432,10 @@ async fn a_volume_of_its_vmid_that_another_guest_has_outlives_it() {
     listing(&fake, vec![listed(&off), listed(&other)]);
     for (config, query) in [
         (ok(json!({"mp0": "local-lvm:vm-101-disk-1,mp=/srv"})), "purge=1&destroy-unreferenced-disks=0"),
+        (ok(json!({"mp0": "volume=local-lvm:vm-101-disk-1,mp=/srv"})), "purge=1&destroy-unreferenced-disks=0"),
         (ok(json!({"mp0": "local:101/subvol-101-disk-1.subvol,mp=/srv"})), "purge=1&destroy-unreferenced-disks=0"),
+        // Linked clone referencing a base volume owned by 101 also protects 101's disks.
+        (ok(json!({"rootfs": "local-lvm:base-101-disk-0/vm-102-disk-0,size=4G"})), "purge=1&destroy-unreferenced-disks=0"),
         // Whether it has one is what this account may not read.
         (status(403, "Permission check failed (/vms/102, VM.Audit)"), "purge=1&destroy-unreferenced-disks=0"),
         (ok(json!({"rootfs": "local-lvm:vm-102-disk-0,size=4G"})), "purge=1&destroy-unreferenced-disks=1"),
@@ -442,6 +445,13 @@ async fn a_volume_of_its_vmid_that_another_guest_has_outlives_it() {
         let i = fake.paths().iter().rposition(|p| p == "DELETE /nodes/pve/qemu/101").unwrap();
         assert_eq!(fake.0.lock().unwrap().queries[i], query);
     }
+
+    // If the deleted guest's own config references a disk that another guest
+    // also mounts, even `destroy-unreferenced-disks=0` would destroy it: refuse.
+    fake.route("GET /nodes/pve/qemu/101/config", |_| ok(json!({"scsi0": "local-lvm:vm-101-disk-0,size=8G"})));
+    fake.route("GET /nodes/pve/lxc/102/config", |_| ok(json!({"mp0": "volume=local-lvm:vm-101-disk-0,mp=/srv"})));
+    let e = client.delete(&off).await.unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Unsupported);
 }
 
 #[tokio::test]

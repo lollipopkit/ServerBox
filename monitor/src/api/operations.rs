@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ntex::http::StatusCode;
 use ntex::http::body::{Body, ResponseBody};
@@ -31,6 +31,9 @@ const MAX_WAIT: u64 = 100;
 /// How long an answer nobody came for is kept.
 const KEPT_FOR: Duration = Duration::from_secs(600);
 
+/// Cap on tracked background operations so unbounded polling cannot exhaust memory.
+const MAX_OPERATIONS: usize = 256;
+
 /// An answer: its status, and its JSON.
 #[derive(Clone)]
 struct Answer(StatusCode, Bytes);
@@ -49,10 +52,15 @@ impl Answer {
     }
 }
 
+struct Slot {
+    created: Instant,
+    answer: watch::Receiver<Option<Answer>>,
+}
+
 /// The changes still running for a client that was told so, and those ended
 /// since, by id.
 #[derive(Default)]
-pub struct Operations(Mutex<HashMap<String, watch::Receiver<Option<Answer>>>>);
+pub struct Operations(Mutex<HashMap<String, Slot>>);
 
 #[derive(Deserialize)]
 pub struct Wait {
@@ -89,7 +97,27 @@ pub(crate) fn polled<B: 'static>(
         }
         let id = uuid_v4();
         let (done, answer) = watch::channel(None);
-        operations.0.locked().insert(id.clone(), answer);
+        {
+            let mut map = operations.0.locked();
+            if map.len() >= MAX_OPERATIONS {
+                // Evict the oldest finished entry first to keep capacity bounded.
+                let oldest_done = map
+                    .iter()
+                    .filter(|(_, s)| s.answer.borrow().is_some())
+                    .min_by_key(|(_, s)| s.created)
+                    .map(|(k, _)| k.clone());
+                if let Some(k) = oldest_done {
+                    map.remove(&k);
+                } else {
+                    return Ok(authz::error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "too_many_operations",
+                        "Too many background operations are already running; try again shortly.",
+                    ));
+                }
+            }
+            map.insert(id.clone(), Slot { created: Instant::now(), answer });
+        }
         let told = running(&id);
         ntex::rt::spawn_detached(async move {
             done.send_replace(Some(Answer::of(ended(change.await))));
@@ -109,7 +137,7 @@ pub async fn get(
     if let Err(refused) = authz::acting_caller(&req, &state).await {
         return Ok(refused);
     }
-    let found = state.operations.0.locked().get(id.as_str()).cloned();
+    let found = state.operations.0.locked().get(id.as_str()).map(|s| s.answer.clone());
     let Some(mut answer) = found else {
         return Ok(authz::error(
             StatusCode::NOT_FOUND,
@@ -120,6 +148,13 @@ pub async fn get(
     let ended = tokio::time::timeout(wait.time().unwrap_or(Duration::from_secs(1)), answer.wait_for(Option::is_some)).await;
     Ok(match ended {
         Ok(Ok(answer)) => answer.as_ref().map_or_else(|| running(&id), Answer::response),
-        _ => running(&id),
+        // Sender dropped without producing a response: fail explicitly instead
+        // of returning 202 forever.
+        Ok(Err(_)) => authz::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "operation_failed",
+            "The background operation ended without an answer.",
+        ),
+        Err(_) => running(&id),
     })
 }

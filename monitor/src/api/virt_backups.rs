@@ -169,14 +169,14 @@ pub async fn restore(
 ) -> Result<HttpResponse, WebError> {
     let r = body.into_inner();
     let to = match (r.vmid, r.over) {
-        (Some(v), _) => format!("as {v}"),
+        (Some(v), false) => format!("as {v}"),
         (None, true) => "over it".to_owned(),
-        (None, false) => "without a VMID".to_owned(),
+        _ => "invalid target".to_owned(),
     };
     let what = format!("virt backup restore {} {} {to}", r.guest, r.backup);
     audited(&req, &state, what, async |client, backend| {
         let guest = guest_of(&state, backend, &r.guest, None).await?;
-        if r.vmid.is_none() && !r.over {
+        if (r.vmid.is_none() && !r.over) || (r.vmid.is_some() && r.over) {
             return Err(create::refusal(create::Issue::VmidInvalid));
         }
         client.restore_backup(&guest, &r.backup, r.vmid, r.storage.as_deref()).await

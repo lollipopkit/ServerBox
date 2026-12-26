@@ -238,8 +238,18 @@ impl Client {
         }
         let others = guests.iter().filter(|g| g.id != guest.id);
         let (users, unread) = self.volumes_of(others).await?;
+        // PVE deletes volumes referenced in the guest's own config (and unusedN)
+        // even with `destroy-unreferenced-disks=0`. Refuse if another guest
+        // references any of this guest's volumes (including linked-clone bases).
+        let base_path = guest_path(guest)?;
+        if let Ok(Value::Object(own_config)) = self.call(Method::Get, &format!("{base_path}/config"), None, false).await {
+            let own_volumes = resources::volume_users(guest, &own_config);
+            if own_volumes.keys().any(|v| users.contains_key(v)) {
+                return Err(crate::resource::refusal(crate::resource::Issue::InUse));
+            }
+        }
         let given_away = unread.is_some() || users.keys().any(|v| resources::volume_owner(v) == guest.vmid);
-        let path = format!("{}?purge=1&destroy-unreferenced-disks={}", guest_path(guest)?, u8::from(!given_away));
+        let path = format!("{base_path}?purge=1&destroy-unreferenced-disks={}", u8::from(!given_away));
         self.task(guest, Method::Delete, &path, None).await.map_err(|e| self.manage_err(e))
     }
 

@@ -233,7 +233,21 @@
     const typed = String(r.vmid ?? '').trim()
     confirm = null
     const send = async () => {
-      const to = asNew ? { vmid: typed === '' ? await nextVmid(g) : Math.floor(Number(typed)) } : { over: true as const }
+      let to: { vmid: number } | { over: true }
+      if (asNew) {
+        if (typed === '') {
+          to = { vmid: await nextVmid(g) }
+        } else {
+          if (!/^\d+$/.test(typed)) throw new Error(createIssueText('vmid_invalid'))
+          const vmid = Number(typed)
+          if (!Number.isInteger(vmid) || vmid < 100 || vmid > 999999999) {
+            throw new Error(createIssueText('vmid_invalid'))
+          }
+          to = { vmid }
+        }
+      } else {
+        to = { over: true as const }
+      }
       return api.virtRestoreBackup(g.id, id, { ...to, ...(storage ? { storage } : {}) })
     }
     const ok = await run('restore', send, asNew ? $LL.virtBakRestoredNew() : $LL.virtBakRestored({ name: g.name }))

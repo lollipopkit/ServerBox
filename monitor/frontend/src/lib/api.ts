@@ -262,7 +262,8 @@ export async function requestFor<T>(
   // A disk is copied in a disk's time. An agent that does not know `wait`
   // answers when it is done.
   const follows = timeoutMs > TIMEOUT_MS && path.startsWith('/virt/')
-  let res = await fetchFor(entry, follows ? `${path}?wait=${HELD_S}` : path, { ...init, headers }, requestSignal(signal, timeoutMs))
+  const target = follows ? `${path}${path.includes('?') ? '&' : '?'}wait=${HELD_S}` : path
+  let res = await fetchFor(entry, target, { ...init, headers }, requestSignal(signal, timeoutMs))
   if (follows && res.status === 202) res = await operationAnswer(entry, res, signal)
   if (!res.ok) throw await errorFrom(res)
   // `204 No Content` (a password changed, an account deleted) has no body to
@@ -271,17 +272,38 @@ export async function requestFor<T>(
   return res.json() as Promise<T>
 }
 
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new ApiError('Request aborted', undefined, 'aborted'))
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new ApiError('Request aborted', undefined, 'aborted'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 /// The answer of a change still running when its request was answered
 /// ([first]), once it is there.
 async function operationAnswer(entry: ServerEntry | undefined, first: Response, signal?: AbortSignal): Promise<Response> {
   const { operation } = (await first.json()) as { operation: string }
   const path = `/operations/${encodeURIComponent(operation)}?wait=${HELD_S}`
   for (let lost = 0; ; ) {
+    let waitMs = LOST_WAIT_MS
     try {
       const res = await fetchFor(entry, path, {}, requestSignal(signal, MACHINE_TIMEOUT_MS))
-      // From a proxy whose agent is away: a lost connection too.
-      if ([502, 503, 504].includes(res.status) && lost < LOST_LIMIT) lost++
-      else if (res.status !== 202) return res
+      // From a proxy whose agent is away, or transient throttling: retry with backoff.
+      if ([429, 502, 503, 504].includes(res.status) && lost < LOST_LIMIT) {
+        lost++
+        const retryAfter = Number(res.headers.get('retry-after'))
+        if (res.status === 429 && Number.isFinite(retryAfter) && retryAfter > 0) {
+          waitMs = Math.min(retryAfter * 1000, 30_000)
+        }
+      } else if (res.status !== 202) return res
       else {
         lost = 0
         continue
@@ -289,7 +311,7 @@ async function operationAnswer(entry: ServerEntry | undefined, first: Response, 
     } catch (e) {
       if (signal?.aborted || !(e instanceof ApiError && e.code === 'unreachable') || ++lost > LOST_LIMIT) throw e
     }
-    await new Promise((resolve) => setTimeout(resolve, LOST_WAIT_MS))
+    await abortableSleep(waitMs, signal)
   }
 }
 

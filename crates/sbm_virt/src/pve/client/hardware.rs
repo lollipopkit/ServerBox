@@ -120,10 +120,10 @@ impl Client {
         if let Some(issue) = hardware::issue(&base, change, HostKind::Pve, list) {
             return Err(hardware::refusal(issue));
         }
-        self.change_now(&guest, &base, revision, change, list).await.map_err(|e| self.manage_err(e))
+        self.change_now(&guest, &guests, &base, revision, change, list).await.map_err(|e| self.manage_err(e))
     }
 
-    async fn change_now(&self, guest: &Guest, base: &Hardware, digest: Option<&str>, change: &Change, list: Listing<'_>) -> Result<Outcome> {
+    async fn change_now(&self, guest: &Guest, guests: &[Guest], base: &Hardware, digest: Option<&str>, change: &Change, list: Listing<'_>) -> Result<Outcome> {
         let path = guest_path(guest)?;
         let lxc = guest.kind == GuestKind::Lxc;
         let config = self.config_map(&path).await?;
@@ -199,8 +199,25 @@ impl Client {
                 let media = base.disk(key).is_some_and(|d| d.kind == DiskKind::Cdrom);
                 if !delete_volume || media {
                     set(Vec::new(), vec![key.clone()]).await?;
-                } else if self.drop_volume(guest, key, digest).await? {
-                    return Ok(Outcome { volume_kept: true, ..Outcome::default() });
+                } else {
+                    // Never destroy a volume that another guest still references
+                    // (or when another guest's config could not be read).
+                    let volume = raw(key).as_deref().and_then(volume_of);
+                    let shared = if let Some(vol) = volume.as_deref().filter(|v| *v != "none")
+                        && guests.iter().any(|g| g.id != guest.id)
+                    {
+                        let (users, unread) = self.volumes_of(guests.iter().filter(|g| g.id != guest.id)).await?;
+                        unread.is_some() || users.contains_key(vol)
+                    } else {
+                        false
+                    };
+                    if shared {
+                        set(Vec::new(), vec![key.clone()]).await?;
+                        return Ok(Outcome { volume_kept: true, ..Outcome::default() });
+                    }
+                    if self.drop_volume(guest, key, digest).await? {
+                        return Ok(Outcome { volume_kept: true, ..Outcome::default() });
+                    }
                 }
             }
             Change::AddCdrom { media } => {
@@ -316,7 +333,10 @@ impl Client {
                             return Err(e);
                         }
                         if let Some(volume) = kept {
-                            self.delete_unused(guest, &volume).await?;
+                            // Post-commit cleanup: the firmware switch already
+                            // succeeded, so a failure deleting the old EFI disk
+                            // must not fail the whole operation.
+                            let _ = self.delete_unused(guest, &volume).await;
                         }
                     }
                 }

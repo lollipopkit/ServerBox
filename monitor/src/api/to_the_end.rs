@@ -11,7 +11,7 @@
 //! goes away loses the answer only. What the answer streams ends with it, and
 //! a body still being sent ends in an error, as over HTTP/1.
 
-use ntex::http::{StatusCode, Version};
+use ntex::http::{Method, StatusCode, Version};
 use ntex::service::{BindCtx, Ctx, Middleware, Pipeline, Service};
 use ntex::web::error::InternalError;
 use ntex::web::{State, WebError, WebRequest, WebResponse};
@@ -52,7 +52,11 @@ impl<St: State> Service<St, WebRequest> for ToTheEndService<St> {
     }
 
     async fn call(&self, req: WebRequest, _: Ctx<'_, Self, St>) -> Result<WebResponse, Self::Error> {
-        if req.version() != Version::HTTP_2 {
+        // Long-polling `GET /api/v1/operations/...` is read-only and should
+        // cancel when the client disconnects rather than holding a task for 100s.
+        if req.version() != Version::HTTP_2
+            || (req.method() == Method::GET && req.path().starts_with("/api/v1/operations/"))
+        {
             return self.service.call(req).await;
         }
         ntex::rt::spawn(self.service.call_static(req)).await.unwrap_or_else(|e| {
