@@ -651,4 +651,163 @@ void main() {
       );
     },
   );
+
+  test(
+    'quotePathForLocalShell uses shell-specific literal quoting and leaves ordinary paths bare',
+    () {
+      const ordinaryWin =
+          r'C:\Users\alice\AppData\Local\Temp\serverbox-paste-abc\image.png';
+      const ordinaryPosix = '/tmp/serverbox-paste-abc/image.png';
+
+      // PowerShell on Windows (pwsh.exe / powershell.exe): ordinary bare,
+      // special paths single-quoted with doubled ASCII and Unicode apostrophes
+      // (no $var, %VAR%, or backtick expansion).
+      for (final ps in const [
+        r'C:\Program Files\PowerShell\7\pwsh.exe',
+        r'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe',
+        'PWSH.EXE',
+      ]) {
+        expect(
+          quotePathForLocalShell(ordinaryWin, shellPath: ps, isWindows: true),
+          ordinaryWin,
+        );
+        expect(
+          quotePathForLocalShell(
+            r'C:\Temp\$cache\image.png',
+            shellPath: ps,
+            isWindows: true,
+          ),
+          r"'C:\Temp\$cache\image.png'",
+        );
+        expect(
+          quotePathForLocalShell(
+            r'C:\Temp\%TEMP%\image.png',
+            shellPath: ps,
+            isWindows: true,
+          ),
+          r"'C:\Temp\%TEMP%\image.png'",
+        );
+        expect(
+          quotePathForLocalShell(
+            r'C:\Temp\a`nb\image.png',
+            shellPath: ps,
+            isWindows: true,
+          ),
+          r"'C:\Temp\a`nb\image.png'",
+        );
+        expect(
+          quotePathForLocalShell(
+            r"C:\Users\O'Brien\$cache\image.png",
+            shellPath: ps,
+            isWindows: true,
+          ),
+          r"'C:\Users\O''Brien\$cache\image.png'",
+        );
+        expect(
+          quotePathForLocalShell(
+            'C:\\Users\\O\u2019Brien\\image.png',
+            shellPath: ps,
+            isWindows: true,
+          ),
+          "'C:\\Users\\O\u2019\u2019Brien\\image.png'",
+        );
+      }
+
+      // cmd.exe (and unknown Windows fallback): ordinary bare, special paths
+      // double-quoted separately from PowerShell with Win32 backslash doubling.
+      for (final cmd in const [r'C:\Windows\System32\cmd.exe', 'cmd', null]) {
+        expect(
+          quotePathForLocalShell(ordinaryWin, shellPath: cmd, isWindows: true),
+          ordinaryWin,
+        );
+        expect(
+          quotePathForLocalShell(
+            r"C:\Users\O'Brien\Temp\image.png",
+            shellPath: cmd,
+            isWindows: true,
+          ),
+          r'''"C:\Users\O'Brien\Temp\image.png"''',
+        );
+        expect(
+          quotePathForLocalShell(
+            r'C:\Temp\$cache\image.png',
+            shellPath: cmd,
+            isWindows: true,
+          ),
+          r'"C:\Temp\$cache\image.png"',
+        );
+        expect(
+          quotePathForLocalShell(
+            r'C:\foo bar\',
+            shellPath: cmd,
+            isWindows: true,
+          ),
+          r'"C:\foo bar\\"',
+        );
+        expect(
+          quotePathForLocalShell(
+            r'C:\foo\"bar',
+            shellPath: cmd,
+            isWindows: true,
+          ),
+          r'"C:\foo\\\"bar"',
+        );
+      }
+
+      // Git Bash on Windows: backslashes require POSIX single quotes even for
+      // ordinary Windows paths.
+      expect(
+        quotePathForLocalShell(
+          ordinaryWin,
+          shellPath: r'C:\Program Files\Git\bin\bash.exe',
+          isWindows: true,
+        ),
+        "'$ordinaryWin'",
+      );
+      expect(
+        quotePathForLocalShell(
+          r"C:\Users\O'Brien\$cache\image.png",
+          shellPath: r'C:\Program Files\Git\bin\bash.exe',
+          isWindows: true,
+        ),
+        r"'C:\Users\O'\''Brien\$cache\image.png'",
+      );
+
+      // POSIX shells (and unknown/null Unix fallback).
+      for (final sh in const ['/bin/zsh', '/usr/local/bin/customsh', null]) {
+        expect(
+          quotePathForLocalShell(ordinaryPosix, shellPath: sh, isWindows: false),
+          ordinaryPosix,
+        );
+        expect(
+          quotePathForLocalShell(
+            r"/tmp/o'brien/$cache/image.png",
+            shellPath: sh,
+            isWindows: false,
+          ),
+          r"'/tmp/o'\''brien/$cache/image.png'",
+        );
+      }
+
+      // PowerShell on Unix.
+      expect(
+        quotePathForLocalShell(
+          r"/tmp/o'brien/$cache/image.png",
+          shellPath: '/opt/homebrew/bin/pwsh',
+          isWindows: false,
+        ),
+        r"'/tmp/o''brien/$cache/image.png'",
+      );
+
+      // fish on Unix escapes \ and ' inside single quotes.
+      expect(
+        quotePathForLocalShell(
+          r"/tmp/a\b'c/$cache/image.png",
+          shellPath: '/opt/homebrew/bin/fish',
+          isWindows: false,
+        ),
+        r"'/tmp/a\\b\'c/$cache/image.png'",
+      );
+    },
+  );
 }

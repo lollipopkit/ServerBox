@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fl_tty/fl_tty.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -51,6 +52,9 @@ const _pasteTempPrefix = 'serverbox-paste-';
 const _pasteTempTtl = Duration(hours: 24);
 final _safeBarePosixPathRe = RegExp(r'^[A-Za-z0-9_./:-]+$');
 final _safeBareWindowsPathRe = RegExp(r'^[A-Za-z0-9_./:\\-]+$');
+// PowerShell lexes ASCII `'` and Unicode single-quote variants as identical
+// verbatim string delimiters.
+final _psSingleQuoteRe = RegExp("['\u2018\u2019\u201A\u201B]");
 
 bool _isPlainCtrlVPasteTrigger() {
   if (defaultTargetPlatform == TargetPlatform.macOS ||
@@ -121,17 +125,98 @@ Future<void> _pruneStalePasteDirs(Directory parent) async {
   } catch (_) {}
 }
 
-String _quotePathForLocalShell(String path) {
-  final safeRe = Platform.isWindows
-      ? _safeBareWindowsPathRe
-      : _safeBarePosixPathRe;
-  if (safeRe.hasMatch(path)) return path;
-  if (Platform.isWindows) {
-    final escaped = path.replaceAll('"', '\\"');
-    return '"$escaped"';
+enum _LocalShellKind { posix, fish, powershell, cmd }
+
+String _shellBasename(String shellPath) {
+  final trimmed = shellPath.trim();
+  if (trimmed.isEmpty) return '';
+  final lastSlash = trimmed.lastIndexOf('/');
+  final lastBackslash = trimmed.lastIndexOf(r'\');
+  final sep = lastSlash > lastBackslash ? lastSlash : lastBackslash;
+  var name = (sep >= 0 ? trimmed.substring(sep + 1) : trimmed).toLowerCase();
+  if (name.endsWith('.exe')) {
+    name = name.substring(0, name.length - 4);
   }
-  final escaped = path.replaceAll("'", "'\\''");
-  return "'$escaped'";
+  return name;
+}
+
+_LocalShellKind _resolveLocalShellKind({
+  required bool isWindows,
+  String? shellPath,
+}) {
+  final name = shellPath == null ? '' : _shellBasename(shellPath);
+  return switch (name) {
+    'pwsh' || 'powershell' => _LocalShellKind.powershell,
+    'cmd' => _LocalShellKind.cmd,
+    'fish' => _LocalShellKind.fish,
+    'sh' ||
+    'bash' ||
+    'zsh' ||
+    'dash' ||
+    'ash' ||
+    'ksh' ||
+    'mksh' => _LocalShellKind.posix,
+    _ => isWindows ? _LocalShellKind.cmd : _LocalShellKind.posix,
+  };
+}
+
+String _quoteForCmd(String path) {
+  // Win32 CommandLineToArgvW doubles backslashes immediately preceding `"` or
+  // the closing quote. Interactive cmd.exe still expands `%VAR%` inside double
+  // quotes because cmd.exe has no universal literal-string delimiter.
+  final buf = StringBuffer('"');
+  var backslashes = 0;
+  for (var i = 0; i < path.length; i++) {
+    final ch = path[i];
+    if (ch == r'\') {
+      backslashes++;
+    } else if (ch == '"') {
+      buf
+        ..write(r'\' * (backslashes * 2 + 1))
+        ..write('"');
+      backslashes = 0;
+    } else {
+      if (backslashes > 0) {
+        buf.write(r'\' * backslashes);
+        backslashes = 0;
+      }
+      buf.write(ch);
+    }
+  }
+  if (backslashes > 0) {
+    buf.write(r'\' * (backslashes * 2));
+  }
+  buf.write('"');
+  return buf.toString();
+}
+
+/// Quotes [path] using literal quoting for the active local shell so spaces,
+/// quotes, and shell metacharacters (such as PowerShell `$var` and backticks)
+/// survive intact while ordinary bare paths remain unquoted. Note that
+/// interactive `cmd.exe` has no literal quote delimiter that suppresses `%VAR%`.
+@visibleForTesting
+String quotePathForLocalShell(
+  String path, {
+  String? shellPath,
+  bool? isWindows,
+}) {
+  final windows = isWindows ?? Platform.isWindows;
+  final kind = _resolveLocalShellKind(isWindows: windows, shellPath: shellPath);
+  final safeRe = switch (kind) {
+    _LocalShellKind.cmd => _safeBareWindowsPathRe,
+    _LocalShellKind.powershell =>
+      windows ? _safeBareWindowsPathRe : _safeBarePosixPathRe,
+    _LocalShellKind.posix || _LocalShellKind.fish => _safeBarePosixPathRe,
+  };
+  if (safeRe.hasMatch(path)) return path;
+  return switch (kind) {
+    _LocalShellKind.powershell =>
+      "'${path.replaceAllMapped(_psSingleQuoteRe, (m) => '${m[0]}${m[0]}')}'",
+    _LocalShellKind.cmd => _quoteForCmd(path),
+    _LocalShellKind.fish =>
+      "'${path.replaceAll(r'\', r'\\').replaceAll("'", r"\'")}'",
+    _LocalShellKind.posix => "'${path.replaceAll("'", r"'\''")}'",
+  };
 }
 
 /// Unified terminal paste handler wired into `TerminalView.onPaste` and
@@ -148,6 +233,7 @@ String _quotePathForLocalShell(String path) {
 Future<void> pasteIntoTerminal({
   required GlobalKey<TerminalViewState> termKey,
   required bool isLocal,
+  String? shellPath,
 }) async {
   final initial = termKey.currentState;
   if (initial == null || !initial.mounted || initial.widget.readOnly) return;
@@ -193,7 +279,12 @@ Future<void> pasteIntoTerminal({
     if (pngBytes == null || pngBytes.isEmpty) return;
     final path = await _writeTempClipboardImage(pngBytes);
     if (path == null) return;
-    liveState()?.paste(_quotePathForLocalShell(path));
+    liveState()?.paste(
+      quotePathForLocalShell(
+        path,
+        shellPath: shellPath ?? LocalShellBackend.shellPath,
+      ),
+    );
   } finally {
     _pastingTerminals[expectedTerminal] = null;
   }

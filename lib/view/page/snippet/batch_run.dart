@@ -27,6 +27,7 @@ import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';
 import 'package:server_box/view/page/ssh/snippet_run.dart';
 import 'package:server_box/view/page/ssh/widget/mosh_status_banner.dart';
+import 'package:server_box/view/page/ssh/widget/terminal_header.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
 import 'package:server_box/view/widget/server_picker.dart';
 import 'package:server_box/view/widget/terminal_look_scope.dart';
@@ -2015,6 +2016,10 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
                                   termKey: termKey,
                                   isLocal: isLocalHostTerminalSource(
                                     session.source,
+                                  ),
+                                  shellPath: resolveTerminalFallbackShellPath(
+                                    session.source,
+                                    session: session,
                                   ),
                                 ),
                               ),

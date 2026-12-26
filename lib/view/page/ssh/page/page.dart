@@ -1721,6 +1721,10 @@ class SSHPageState extends ConsumerState<SSHPage>
   Future<void> _onTerminalPaste() => pasteIntoTerminal(
     termKey: _termKey,
     isLocal: isLocalHostTerminalSource(widget.args.source),
+    shellPath: resolveTerminalFallbackShellPath(
+      widget.args.source,
+      session: _sess,
+    ),
   );
 
   Future<void> _onClipboardAction() async {
