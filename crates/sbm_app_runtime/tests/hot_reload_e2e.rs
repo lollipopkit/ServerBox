@@ -12,6 +12,7 @@ use sbm_app_runtime::hooks::{DisconnectReason, HookEvent, HookKind, ServerErrorK
 use sbm_app_runtime::manager::{InvokeFailure, ManagerError, PluginEvent, PluginManager};
 use sbm_app_runtime::metrics::{MetricSample, MetricStore, MetricValue};
 use sbm_app_runtime::runtime::{AppError, AppHost, ExecOutput, ExportKind, InvokeError};
+use sbm_app_runtime::settings::SettingDef;
 
 fn make_core_metrics(host_name: &str, uptime: &str, cpu: f64) -> Arc<MetricStore> {
     let store = Arc::new(MetricStore::new());
@@ -190,10 +191,15 @@ async fn atomic_hot_reload_permission_guard_and_id_hijack_defense() {
 struct KvMockHost {
     store: std::sync::Mutex<std::collections::BTreeMap<(String, String), Vec<u8>>>,
     metrics: Arc<MetricStore>,
+    settings: Vec<SettingDef>,
 }
 
 #[async_trait]
 impl AppHost for KvMockHost {
+    fn settings(&self) -> &[SettingDef] {
+        &self.settings
+    }
+
     fn metric_target(&self) -> Option<String> {
         Some("test-target".into())
     }
@@ -261,6 +267,7 @@ async fn native_ui_component_render_and_event_roundtrip() {
     let host: Arc<dyn AppHost> = Arc::new(KvMockHost {
         store: Default::default(),
         metrics: make_core_metrics("demo-box", "2h", 18.4),
+        settings: mgr.settings("example.native_demo").unwrap(),
     });
     mgr.hydrate_hooks().await;
     let hydrated = mgr.list("en");
@@ -278,6 +285,7 @@ async fn native_ui_component_render_and_event_roundtrip() {
             HookKind::PluginEnabled,
             HookKind::PluginUpdated,
             HookKind::PluginDisabling,
+            HookKind::SettingsChanged,
         ]
     );
 

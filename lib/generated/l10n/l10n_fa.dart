@@ -5002,6 +5002,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get kbAppSettings => 'باز کردن تنظیمات';
 
   @override
+  String get kbAppCommands => 'افزونه‌ها و دستورها';
+
+  @override
   String get kbSettingsSearch => 'تنظیمات: جستجو';
 
   @override
@@ -6851,6 +6854,30 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String get pluginPermEvents =>
       'آگاه شدن از باز و بسته شدن ترمینال‌ها، پایان دستورهای آن‌ها و انتقال فایل‌ها، و تغییر کانتینرها، بدون محتوای آن‌ها';
+
+  @override
+  String get pluginSettingRequired => 'الزامی';
+
+  @override
+  String get pluginSettingNumber => 'یک عدد وارد کنید';
+
+  @override
+  String get pluginSettingWhole => 'یک عدد صحیح وارد کنید';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'حداقل $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'حداکثر $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'بین $min و $max';
+  }
 
   @override
   String get pluginPermProviders =>

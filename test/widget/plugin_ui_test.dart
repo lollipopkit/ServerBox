@@ -195,6 +195,32 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
   }) async => const [];
 
   @override
+  Future<ffi.PluginCommandAnswer> runCommand(
+    String id,
+    String command,
+    ffi.PluginCommandTarget target,
+    String args,
+    PluginCancelHandle cancel,
+    FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall, {
+    String? scope,
+    String? targetId,
+    String? locale,
+  }) async => const ffi.PluginCommandAnswer.done();
+
+  @override
+  Future<List<ffi.PluginSetting>> settings(
+    String id,
+    String stored,
+    String locale,
+  ) async => const [];
+
+  @override
+  Future<List<ffi.PluginSettingProblem>> checkSettings(
+    String id,
+    String values,
+  ) async => const [];
+
+  @override
   Future<int> trimIdleInstances(Duration maxAge) async => 0;
 
   @override
@@ -322,6 +348,8 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
                 hasHooks: p.hasHooks,
                 subscribedHooks: p.subscribedHooks,
                 hasWebUi: p.hasWebUi,
+                hasSettings: false,
+                commands: const [],
                 methods: p.methods,
                 sourcePath: p.sourcePath,
               )
@@ -397,6 +425,8 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
       hasHooks: false,
       subscribedHooks: const [],
       hasWebUi: false,
+      hasSettings: false,
+      commands: const [],
       methods: const [],
       sourcePath: '',
     );
@@ -443,6 +473,8 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
       hasHooks: prev.hasHooks,
       subscribedHooks: prev.subscribedHooks,
       hasWebUi: prev.hasWebUi,
+      hasSettings: false,
+      commands: const [],
       methods: prev.methods,
       sourcePath: prev.sourcePath,
     );
@@ -491,6 +523,8 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
       hasHooks: prev.hasHooks,
       subscribedHooks: prev.subscribedHooks,
       hasWebUi: prev.hasWebUi,
+      hasSettings: false,
+      commands: const [],
       methods: prev.methods,
       sourcePath: prev.sourcePath,
     );
@@ -605,6 +639,8 @@ void main() {
       hasHooks: false,
       subscribedHooks: const [],
       hasWebUi: false,
+      hasSettings: false,
+      commands: const [],
       methods: const [],
       sourcePath: '/tmp/uptime',
     );
@@ -683,6 +719,8 @@ void main() {
         hasHooks: false,
         subscribedHooks: const [],
         hasWebUi: false,
+        hasSettings: false,
+        commands: const [],
         methods: const [],
         sourcePath: '',
       );
@@ -838,6 +876,8 @@ void main() {
       hasHooks: false,
       subscribedHooks: const [],
       hasWebUi: false,
+      hasSettings: false,
+      commands: const [],
       methods: const [
         ffi.PluginMethodInfo(
           kind: ffi.PluginExportKind.ui,
@@ -914,6 +954,8 @@ void main() {
             hasHooks: false,
             subscribedHooks: const [],
             hasWebUi: false,
+            hasSettings: false,
+            commands: const [],
             methods: const [],
             sourcePath: '/tmp/native_demo.fsba',
           ),
@@ -982,6 +1024,8 @@ void main() {
       hasHooks: false,
       subscribedHooks: const [],
       hasWebUi: false,
+      hasSettings: false,
+      commands: const [],
       methods: const [
         ffi.PluginMethodInfo(
           kind: ffi.PluginExportKind.ui,
@@ -1081,6 +1125,8 @@ void main() {
       hasHooks: false,
       subscribedHooks: const [],
       hasWebUi: false,
+      hasSettings: false,
+      commands: const [],
       methods: const [
         ffi.PluginMethodInfo(
           kind: ffi.PluginExportKind.ui,
@@ -1194,6 +1240,8 @@ void main() {
       hasHooks: false,
       subscribedHooks: const [],
       hasWebUi: false,
+      hasSettings: false,
+      commands: const [],
       methods: const [
         ffi.PluginMethodInfo(
           kind: ffi.PluginExportKind.ui,
@@ -1263,6 +1311,8 @@ void main() {
       hasHooks: false,
       subscribedHooks: const [],
       hasWebUi: false,
+      hasSettings: false,
+      commands: const [],
       methods: const [
         ffi.PluginMethodInfo(
           kind: ffi.PluginExportKind.ui,
@@ -1488,6 +1538,8 @@ void main() {
       hasHooks: false,
       subscribedHooks: const [],
       hasWebUi: false,
+      hasSettings: false,
+      commands: const [],
       methods: const [
         ffi.PluginMethodInfo(
           kind: ffi.PluginExportKind.ui,
@@ -2327,6 +2379,8 @@ void main() {
       hasHooks: false,
       subscribedHooks: const [],
       hasWebUi: false,
+      hasSettings: false,
+      commands: const [],
       methods: const [
         ffi.PluginMethodInfo(
           kind: ffi.PluginExportKind.ui,
@@ -2417,6 +2471,8 @@ void main() {
         hasHooks: false,
         subscribedHooks: const [],
         hasWebUi: false,
+        hasSettings: false,
+        commands: const [],
         methods: const [
           ffi.PluginMethodInfo(
             kind: ffi.PluginExportKind.ui,
@@ -3528,6 +3584,8 @@ void main() {
         hasHooks: false,
         subscribedHooks: const [],
         hasWebUi: false,
+        hasSettings: false,
+        commands: const [],
         methods: const [
           ffi.PluginMethodInfo(
             kind: ffi.PluginExportKind.ui,
@@ -3636,6 +3694,8 @@ void main() {
         hasHooks: false,
         subscribedHooks: const [],
         hasWebUi: false,
+        hasSettings: false,
+        commands: const [],
         methods: const [],
         sourcePath: bundledFile.path,
       );
@@ -4026,6 +4086,8 @@ void main() {
             hasHooks: false,
             subscribedHooks: const [],
             hasWebUi: false,
+            hasSettings: false,
+            commands: const [],
             methods: const [],
             sourcePath: '',
           );
@@ -4172,6 +4234,8 @@ void main() {
             hasHooks: false,
             subscribedHooks: const [],
             hasWebUi: false,
+            hasSettings: false,
+            commands: const [],
             methods: const [],
             sourcePath: '',
           );
@@ -4384,6 +4448,8 @@ void main() {
         hasHooks: false,
         subscribedHooks: const [],
         hasWebUi: false,
+        hasSettings: false,
+        commands: const [],
         methods: const [],
         sourcePath: '',
       );

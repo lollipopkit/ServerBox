@@ -9,9 +9,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'plugin.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `app_http_client`, `fan_out_and_parse`, `get_manager`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `replace_with`, `reply_err`, `run_local_probe_cmd`, `shared_metrics`, `slot_lock`, `wait_cancel_signal`
+// These functions are ignored because they are not marked as `pub`: `app_http_client`, `fan_out_and_parse`, `field_of`, `get_manager`, `host_setting`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `replace_with`, `reply_err`, `run_local_probe_cmd`, `setting_values`, `shared_metrics`, `slot_lock`, `wait_cancel_signal`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppPolicyDnsResolver`, `DartHostBridge`, `ProbeParseHost`, `RuntimeSlot`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `setting`, `setting`, `settings`, `settings`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
 
 /// Allocates a fresh cancellation token for [`plugin_invoke_cancellable`].
 PluginCancelToken pluginCancelToken() =>
@@ -183,6 +183,53 @@ Future<String> pluginInvokeCancellable({
   req: req,
   cancel: cancel,
   hostCall: hostCall,
+);
+
+/// Runs [command] of plugin [id] on [target], of server [target_id] when it has
+/// one, with [args], a JSON object. The rest is as for
+/// [`plugin_invoke_cancellable`].
+Future<PluginCommandAnswer> pluginRunCommand({
+  required String id,
+  required String command,
+  required PluginCommandTarget target,
+  required String args,
+  String? scope,
+  String? targetId,
+  String? locale,
+  required PluginCancelToken cancel,
+  required FutureOr<PluginHostReply> Function(PluginHostCall) hostCall,
+}) => RustLib.instance.api.crateApiPluginPluginRunCommand(
+  id: id,
+  command: command,
+  target: target,
+  args: args,
+  scope: scope,
+  targetId: targetId,
+  locale: locale,
+  cancel: cancel,
+  hostCall: hostCall,
+);
+
+/// [id]'s settings form, filled in from [stored]: the JSON object of what the
+/// user set, a secret left out.
+Future<List<PluginSetting>> pluginSettings({
+  required String id,
+  required String stored,
+  required String locale,
+}) => RustLib.instance.api.crateApiPluginPluginSettings(
+  id: id,
+  stored: stored,
+  locale: locale,
+);
+
+/// Checks [values], a JSON object, against [id]'s settings: what is wrong with
+/// each, none when they can be kept.
+Future<List<PluginSettingProblem>> pluginCheckSettings({
+  required String id,
+  required String values,
+}) => RustLib.instance.api.crateApiPluginPluginCheckSettings(
+  id: id,
+  values: values,
 );
 
 /// Dispatches a typed lifecycle hook event to every enabled plugin subscribed
@@ -460,6 +507,97 @@ sealed class PluginBridgeError
       PluginBridgeError_Io;
 }
 
+/// A command a plugin offers.
+class PluginCommand {
+  final String id;
+  final String title;
+  final String? description;
+  final String? icon;
+  final List<PluginCommandContext> contexts;
+
+  /// Asked about before it runs.
+  final bool destructive;
+
+  /// Asked for before it runs, each at its default.
+  final List<PluginSetting> args;
+
+  /// `Mod+Shift+K`: `Mod` is Command on Apple's keyboards, else Control.
+  final String? shortcut;
+
+  const PluginCommand({
+    required this.id,
+    required this.title,
+    this.description,
+    this.icon,
+    required this.contexts,
+    required this.destructive,
+    required this.args,
+    this.shortcut,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      title.hashCode ^
+      description.hashCode ^
+      icon.hashCode ^
+      contexts.hashCode ^
+      destructive.hashCode ^
+      args.hashCode ^
+      shortcut.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginCommand &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          description == other.description &&
+          icon == other.icon &&
+          contexts == other.contexts &&
+          destructive == other.destructive &&
+          args == other.args &&
+          shortcut == other.shortcut;
+}
+
+@freezed
+sealed class PluginCommandAnswer with _$PluginCommandAnswer {
+  const PluginCommandAnswer._();
+
+  /// What it has to say, when it has something.
+  const factory PluginCommandAnswer.done({String? text}) =
+      PluginCommandAnswer_Done;
+
+  /// Not run: what is wrong with its arguments.
+  const factory PluginCommandAnswer.refused({
+    required List<PluginSettingProblem> problems,
+  }) = PluginCommandAnswer_Refused;
+}
+
+/// Where a command is offered.
+enum PluginCommandContext { global, server, file, container, process }
+
+@freezed
+sealed class PluginCommandTarget with _$PluginCommandTarget {
+  const PluginCommandTarget._();
+
+  const factory PluginCommandTarget.global() = PluginCommandTarget_Global;
+  const factory PluginCommandTarget.server() = PluginCommandTarget_Server;
+  const factory PluginCommandTarget.file({
+    required String path,
+    required bool directory,
+  }) = PluginCommandTarget_File;
+  const factory PluginCommandTarget.container({
+    required String id,
+    required String name,
+  }) = PluginCommandTarget_Container;
+  const factory PluginCommandTarget.process({
+    required int pid,
+    required String name,
+  }) = PluginCommandTarget_Process;
+}
+
 /// Why a server that was answering no longer is.
 enum PluginDisconnectReason {
   /// Closed by the person or the app.
@@ -499,7 +637,7 @@ class PluginExpectedInstall {
           wasmDigest == other.wasmDigest;
 }
 
-enum PluginExportKind { api, job, ui, hook, probe, background }
+enum PluginExportKind { api, job, ui, hook, probe, background, command }
 
 /// How a plugin's calls kept ending.
 enum PluginFaultKind {
@@ -570,6 +708,8 @@ sealed class PluginHookEvent with _$PluginHookEvent {
   }) = PluginHookEvent_PluginUpdated;
   const factory PluginHookEvent.pluginDisabling({required String version}) =
       PluginHookEvent_PluginDisabling;
+  const factory PluginHookEvent.settingsChanged({required List<String> keys}) =
+      PluginHookEvent_SettingsChanged;
 }
 
 enum PluginHookKind {
@@ -592,6 +732,7 @@ enum PluginHookKind {
   pluginEnabled,
   pluginUpdated,
   pluginDisabling,
+  settingsChanged,
 }
 
 @freezed
@@ -644,6 +785,12 @@ sealed class PluginHostCall with _$PluginHostCall {
     required int limit,
   }) = PluginHostCall_StoreList;
   const factory PluginHostCall.storeUsage() = PluginHostCall_StoreUsage;
+
+  /// What the user set [key] to, as JSON; a [secret] is not kept with the rest.
+  const factory PluginHostCall.settingGet({
+    required String key,
+    required bool secret,
+  }) = PluginHostCall_SettingGet;
   const factory PluginHostCall.httpFetch({
     required String method,
     required String url,
@@ -749,6 +896,12 @@ class PluginInfo {
   final bool hasHooks;
   final List<PluginHookKind> subscribedHooks;
   final bool hasWebUi;
+
+  /// Whether it has settings to fill in ([`plugin_settings`]).
+  final bool hasSettings;
+
+  /// What it offers to run ([`plugin_run_command`]).
+  final List<PluginCommand> commands;
   final List<PluginMethodInfo> methods;
   final String sourcePath;
 
@@ -783,6 +936,8 @@ class PluginInfo {
     required this.hasHooks,
     required this.subscribedHooks,
     required this.hasWebUi,
+    required this.hasSettings,
+    required this.commands,
     required this.methods,
     required this.sourcePath,
   });
@@ -819,6 +974,8 @@ class PluginInfo {
       hasHooks.hashCode ^
       subscribedHooks.hashCode ^
       hasWebUi.hashCode ^
+      hasSettings.hashCode ^
+      commands.hashCode ^
       methods.hashCode ^
       sourcePath.hashCode;
 
@@ -857,6 +1014,8 @@ class PluginInfo {
           hasHooks == other.hasHooks &&
           subscribedHooks == other.subscribedHooks &&
           hasWebUi == other.hasWebUi &&
+          hasSettings == other.hasSettings &&
+          commands == other.commands &&
           methods == other.methods &&
           sourcePath == other.sourcePath;
 }
@@ -1174,6 +1333,128 @@ enum PluginServerErrorKind {
   interaction,
   configuration,
   status,
+}
+
+/// One field of a plugin's settings form.
+class PluginSetting {
+  final String key;
+  final String title;
+  final String? description;
+  final bool required_;
+  final PluginSettingKind kind;
+
+  /// What it is set to, else its default; never a secret's.
+  final PluginSettingValue? value;
+
+  const PluginSetting({
+    required this.key,
+    required this.title,
+    this.description,
+    required this.required_,
+    required this.kind,
+    this.value,
+  });
+
+  @override
+  int get hashCode =>
+      key.hashCode ^
+      title.hashCode ^
+      description.hashCode ^
+      required_.hashCode ^
+      kind.hashCode ^
+      value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginSetting &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          title == other.title &&
+          description == other.description &&
+          required_ == other.required_ &&
+          kind == other.kind &&
+          value == other.value;
+}
+
+/// Why a value was refused.
+enum PluginSettingError {
+  required_,
+  wrongType,
+  tooLong,
+  outOfRange,
+  notWhole,
+  notAnOption,
+
+  /// This version of the plugin has no such setting.
+  unknown,
+}
+
+@freezed
+sealed class PluginSettingKind with _$PluginSettingKind {
+  const PluginSettingKind._();
+
+  const factory PluginSettingKind.text({required int maxLength}) =
+      PluginSettingKind_Text;
+  const factory PluginSettingKind.number({
+    double? min,
+    double? max,
+    required bool integer,
+  }) = PluginSettingKind_Number;
+  const factory PluginSettingKind.flag() = PluginSettingKind_Flag;
+  const factory PluginSettingKind.select({
+    required List<PluginSettingOption> options,
+  }) = PluginSettingKind_Select;
+  const factory PluginSettingKind.secret({required int maxLength}) =
+      PluginSettingKind_Secret;
+}
+
+class PluginSettingOption {
+  final String value;
+  final String title;
+
+  const PluginSettingOption({required this.value, required this.title});
+
+  @override
+  int get hashCode => value.hashCode ^ title.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginSettingOption &&
+          runtimeType == other.runtimeType &&
+          value == other.value &&
+          title == other.title;
+}
+
+class PluginSettingProblem {
+  final String key;
+  final PluginSettingError error;
+
+  const PluginSettingProblem({required this.key, required this.error});
+
+  @override
+  int get hashCode => key.hashCode ^ error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginSettingProblem &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          error == other.error;
+}
+
+@freezed
+sealed class PluginSettingValue with _$PluginSettingValue {
+  const PluginSettingValue._();
+
+  const factory PluginSettingValue.text({required String value}) =
+      PluginSettingValue_Text;
+  const factory PluginSettingValue.number({required double value}) =
+      PluginSettingValue_Number;
+  const factory PluginSettingValue.flag({required bool value}) =
+      PluginSettingValue_Flag;
 }
 
 /// Single key-value entry returned by `sbm:app/store.list-entries`.

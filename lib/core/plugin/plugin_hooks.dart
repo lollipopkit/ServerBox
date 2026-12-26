@@ -277,6 +277,17 @@ final class PluginHookDispatcher {
     return next;
   }
 
+  /// [pluginId]'s settings [keys] are not what they were.
+  Future<void> onPluginSettings({
+    required ProviderContainer container,
+    required String pluginId,
+    required List<String> keys,
+  }) => _dispatch(
+    container: container,
+    event: ffi.PluginHookEvent.settingsChanged(keys: keys),
+    only: pluginId,
+  );
+
   /// The loaded plugins, without bootstrapping the Wasmtime runtime when
   /// [pluginsProvider] has never been initialized.
   static List<ffi.PluginInfo> _pluginsOf(ProviderContainer container) {
@@ -532,6 +543,7 @@ extension PluginHookEventX on ffi.PluginHookEvent {
     ffi.PluginHookEvent_PluginEnabled() => ffi.PluginHookKind.pluginEnabled,
     ffi.PluginHookEvent_PluginUpdated() => ffi.PluginHookKind.pluginUpdated,
     ffi.PluginHookEvent_PluginDisabling() => ffi.PluginHookKind.pluginDisabling,
+    ffi.PluginHookEvent_SettingsChanged() => ffi.PluginHookKind.settingsChanged,
   };
 
   /// The servers it names. The last is the one a hook's calls are on: where a
@@ -553,7 +565,8 @@ extension PluginHookEventX on ffi.PluginHookEvent {
     ffi.PluginHookEvent_AppBackground() ||
     ffi.PluginHookEvent_PluginEnabled() ||
     ffi.PluginHookEvent_PluginUpdated() ||
-    ffi.PluginHookEvent_PluginDisabling() => const [],
+    ffi.PluginHookEvent_PluginDisabling() ||
+    ffi.PluginHookEvent_SettingsChanged() => const [],
   };
 }
 

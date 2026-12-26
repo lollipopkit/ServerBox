@@ -4,7 +4,7 @@
 
 import { ApiError, errorFrom, errorFromBody, fetchFor, readEventStream, requestFor } from '../lib/api'
 import type { ErrorBody } from '../lib/api'
-import type { InstalledApp } from '../types'
+import type { AppCommandTarget, InstalledApp } from '../types'
 import type { JobView as BaseAppJobView } from '../../../sdk/serverbox-desk/src/protocol'
 import type { ServerEntry } from '../lib/servers.svelte'
 import type { StoredWindow } from './windows.svelte'
@@ -256,6 +256,17 @@ export const deskApi = {
       { method: 'POST', body: JSON.stringify({ function: fn, args: args ?? {}, sudo }) },
       undefined,
       // The agent ends a call after 60 s.
+      70_000,
+    ),
+
+  /// Runs a command an app offers on [target]; what it has to say. A `422`
+  /// names what is wrong with its arguments.
+  runAppCommand: (entry: ServerEntry, id: string, command: string, target: AppCommandTarget, args: Record<string, unknown>, sudo?: AppSudo) =>
+    requestFor<{ text: string | null }>(
+      entry,
+      `/apps/${encodeURIComponent(id)}/commands/${encodeURIComponent(command)}`,
+      { method: 'POST', body: JSON.stringify({ target, args, sudo }) },
+      undefined,
       70_000,
     ),
 

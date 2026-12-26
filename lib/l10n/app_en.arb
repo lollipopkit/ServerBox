@@ -6458,6 +6458,7 @@
   "@kbAppSettings": {
     "description": "Command."
   },
+  "kbAppCommands": "Plugins and commands",
   "kbSettingsSearch": "Settings: search",
   "@kbSettingsSearch": {
     "description": "Command."
@@ -8185,6 +8186,36 @@
   "pluginPermNotifications": "Send notifications",
   "pluginPermBackground": "Run background tasks and schedules",
   "pluginPermEvents": "Be told when terminals open and close, their commands and file transfers end, and containers change, without the contents",
+  "pluginSettingRequired": "Required",
+  "pluginSettingNumber": "Enter a number",
+  "pluginSettingWhole": "Enter a whole number",
+  "pluginSettingMin": "At least {min}",
+  "@pluginSettingMin": {
+    "placeholders": {
+      "min": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginSettingMax": "At most {max}",
+  "@pluginSettingMax": {
+    "placeholders": {
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginSettingRange": "Between {min} and {max}",
+  "@pluginSettingRange": {
+    "placeholders": {
+      "min": {
+        "type": "String"
+      },
+      "max": {
+        "type": "String"
+      }
+    }
+  },
   "pluginPermProviders": "Access AI model providers and their keys",
   "pluginPermExecArgv": "Run allowlisted commands directly without a shell",
   "@pluginPermExecArgv": {

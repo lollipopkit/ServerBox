@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod hooks;
 pub mod probes;
 pub mod runtime;
+pub mod settings;
 pub mod store;
 pub use sbm_app_runtime::{sign, value};
 

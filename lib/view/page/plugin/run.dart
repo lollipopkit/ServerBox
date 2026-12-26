@@ -21,6 +21,7 @@ import 'package:server_box/view/widget/plugin_glyph.dart';
 import 'package:server_box/view/widget/plugin_job_sheet.dart';
 import 'package:server_box/view/widget/plugin_permission_sheet.dart';
 import 'package:server_box/view/widget/plugin_reactive_view.dart';
+import 'package:server_box/view/widget/plugin_settings_sheet.dart';
 import 'package:server_box/view/widget/plugin_ui.dart';
 import 'package:server_box/view/widget/server_picker.dart';
 import 'package:server_box/view/widget/surface_widgets.dart';
@@ -828,6 +829,12 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
             trailing: Text(selectedLabel ?? '', style: UIs.text12Grey),
             onTap: () => sheetCtx.popSheet('server'),
           ),
+        if (plugin.hasSettings)
+          ListTile(
+            leading: const Icon(Icons.tune),
+            title: Text(libL10n.setting),
+            onTap: () => sheetCtx.popSheet('settings'),
+          ),
         ListTile(
           leading: const Icon(Icons.shield_outlined),
           title: Text(l10n.pluginPermissions),
@@ -922,6 +929,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     switch (action) {
       case 'server':
         await _pickServer(plugin);
+      case 'settings':
+        await showPluginSettingsSheet(context, ref, plugin: plugin);
       case 'perms':
         await _approvePendingPermissions(plugin);
       case 'scope':

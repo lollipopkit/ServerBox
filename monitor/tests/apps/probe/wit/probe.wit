@@ -24,6 +24,8 @@ interface api {
   as-root: func(script: string) -> result<string, error>;
   put: func(key: string, value: string) -> result<_, error>;
   get: func(key: string) -> result<option<string>, error>;
+  /// The setting [key], by its type and value: `text a`, `none`.
+  setting: func(key: string) -> result<string, error>;
   /// Not a job: `job.line` does nothing here, `run-root` refuses.
   line-outside: func() -> result<_, error>;
   /// Agent mode's providers' ids, and the first one's key.
@@ -56,4 +58,6 @@ world probe {
   /// Keeps each event under `events`; on one that is not its own affair, runs
   /// `hook-run` and `hook-root` when set.
   export sbm:app/hooks@0.1.0;
+  /// Answers what it was run with; `silent` answers nothing.
+  export sbm:app/commands@0.1.0;
 }

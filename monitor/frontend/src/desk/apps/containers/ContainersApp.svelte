@@ -1,7 +1,7 @@
 <script lang="ts">
   import Spinner from '../../lk/Spinner.svelte'
   import { errorText } from '../../../lib/errorText'
-  import { AppToolbar, type MenuEntry, SplitView, systemPrefs, useMenus, WindowFooter } from '../../sys'
+  import { AppToolbar, type MenuEntry, SplitView, systemPrefs, useMenus, useWindow, WindowFooter } from '../../sys'
   import {
     Button,
     Card,
@@ -35,6 +35,8 @@
     ContainerView,
     StackJob,
   } from '../../../types'
+
+  const win = useWindow()
 
   /// Two lists, one screen — the sidebar's two rows. `usage` is not a third:
   /// `system df` walks the whole image store, so it is a line at the top of
@@ -662,6 +664,11 @@
         {/if}
         {#if busy}<Spinner size="sm" />{/if}
         <span class="flex-1"></span>
+        {#if row.id}
+          {#each win.commands({ tag: 'container', val: { id: row.id, name: row.name ?? row.id } }) as offer (offer.key)}
+            <Button variant="ghost" size="sm" icon={offer.glyph} title={offer.app} class={offer.danger ? '!text-(--color-danger)' : ''} onclick={offer.run}>{offer.title}</Button>
+          {/each}
+        {/if}
         {#if row.actions.includes('logs') && row.id}
           <Button variant="ghost" size="sm" icon="receipt_long" onclick={() => void openLogs(row)}>{$LL.containerLogs()}</Button>
         {/if}

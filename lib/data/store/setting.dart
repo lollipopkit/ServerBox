@@ -710,6 +710,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
     'pluginAutoUpdate',
     'pluginCatalogLastCheckedAtMs',
     'pluginAllowedServers',
+    'pluginSettings',
     'pluginStateUpdatedAtMs',
   };
 
@@ -1097,6 +1098,22 @@ class SettingStore extends SqliteStore with ThemeSettings {
   late final pluginStateUpdatedAtMs = propertyDefault<int>(
     'pluginStateUpdatedAtMs',
     0,
+  );
+
+  /// What was set of each plugin's settings, by plugin ID and key, a secret
+  /// left out (`PluginSettings`). Synced under `SyncCategory.plugins`.
+  late final pluginSettings = propertyDefault<Map<String, Map<String, Object?>>>(
+    'pluginSettings',
+    const {},
+    fromObj: (raw) => {
+      if (raw is Map)
+        for (final MapEntry(:key, :value) in raw.entries)
+          if (key is String && value is Map)
+            key: {
+              for (final MapEntry(:key, :value) in value.entries)
+                if (key is String && value != null) key: value,
+            },
+    },
   );
 
   /// Per-plugin allowed server IDs on this device. Absent entry allows all

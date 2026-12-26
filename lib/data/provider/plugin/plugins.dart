@@ -139,6 +139,7 @@ bool _pluginInfoListEquals(List<ffi.PluginInfo> a, List<ffi.PluginInfo> b) {
         x.hasProbes != y.hasProbes ||
         x.hasHooks != y.hasHooks ||
         x.hasWebUi != y.hasWebUi ||
+        x.hasSettings != y.hasSettings ||
         x.cardSlot != y.cardSlot ||
         x.signer != y.signer ||
         x.publisherKey != y.publisherKey ||
@@ -193,6 +194,7 @@ int _pluginInfoListHash(List<ffi.PluginInfo> list) => Object.hashAll(
       p.hasProbes,
       p.hasHooks,
       p.hasWebUi,
+      p.hasSettings,
       p.cardSlot,
       p.signer,
       p.publisherKey,
@@ -414,6 +416,9 @@ final class RunnableUiPlugins {
   int get hashCode => _pluginInfoListHash(items);
 }
 
+/// A command, and the plugin that runs it.
+typedef OfferedCommand = ({ffi.PluginInfo plugin, ffi.PluginCommand command});
+
 /// Immutable snapshot of installed/mounted plugins and the latest reload status.
 final class PluginsState {
   final List<ffi.PluginInfo> plugins;
@@ -435,6 +440,15 @@ final class PluginsState {
     for (final p in plugins)
       if (p.enabled && (p.hasNativeUi || p.hasWebUi)) p,
   ]);
+
+  /// The commands offered in any of [contexts], each plugin's in its own order.
+  List<OfferedCommand> commandsIn(Set<ffi.PluginCommandContext> contexts) => [
+    for (final p in plugins)
+      if (p.enabled)
+        for (final command in p.commands)
+          if (command.contexts.any(contexts.contains))
+            (plugin: p, command: command),
+  ];
 
   ffi.PluginInfo? byId(String id) {
     for (final p in plugins) {
@@ -776,6 +790,29 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       ref.read(pluginMetricsRevisionsProvider.notifier).syncAllFromBackend();
     }
     await _reloadList(svc);
+  }
+
+  /// Keeps [values] as [id]'s settings and tells it which changed; what is
+  /// wrong with them when they were not kept.
+  Future<List<ffi.PluginSettingProblem>> saveSettings(
+    String id,
+    Map<String, Object?> values,
+  ) async {
+    final saved = await ref
+        .read(pluginServiceProvider)
+        .saveSettings(id, values);
+    if (!_disposed && saved.changed.isNotEmpty) {
+      unawaited(
+        ref
+            .read(pluginHookDispatcherProvider)
+            .onPluginSettings(
+              container: ref.container,
+              pluginId: id,
+              keys: saved.changed,
+            ),
+      );
+    }
+    return saved.problems;
   }
 
   Future<void> remove(String id) async {

@@ -1811,6 +1811,9 @@ export interface PackageManifest {
   tone: string
   permissions: string[]
   execAllow?: string[]
+  /// What the user may set; the form comes from `GET /apps/{id}/settings`.
+  settings?: AppSettingDef[]
+  commands?: AppCommand[]
   instances?: number
   size?: { width: number; height: number }
   min_size?: { width: number; height: number }
@@ -1819,6 +1822,59 @@ export interface PackageManifest {
   /// The systems it is for (`/etc/os-release` `ID`); any when absent.
   os?: string[]
 }
+
+/// A setting an app declares (`sbm_app_runtime::settings::SettingDef`).
+export type AppSettingDef = {
+  key: string
+  title: string | LocalizedText
+  description?: string | LocalizedText
+  required?: boolean
+} & (
+  | { type: 'string'; maxLength?: number }
+  | { type: 'number'; min?: number; max?: number; integer?: boolean }
+  | { type: 'bool' }
+  | { type: 'select'; options: { value: string; title: string | LocalizedText }[] }
+  | { type: 'secret'; maxLength?: number }
+)
+
+/// One as it is now: [value] is what is set, else the default, and null for a
+/// secret whatever it is.
+export type AppSetting = AppSettingDef & { value: string | number | boolean | null; set: boolean }
+
+/// A command an app offers (`sbm_app_runtime::commands::CommandDef`).
+export interface AppCommand {
+  id: string
+  title: string | LocalizedText
+  description?: string | LocalizedText
+  /// A Material Symbols name; the app's own glyph without one.
+  icon?: string
+  contexts: AppCommandContext[]
+  destructive?: boolean
+  args?: (AppSettingDef & { default?: string | number | boolean })[]
+  /// `Mod+Shift+K`.
+  shortcut?: string
+}
+
+/// Where a command is offered.
+export type AppCommandContext = 'global' | 'server' | 'file' | 'container' | 'process'
+
+/// What a command is run on.
+export type AppCommandTarget =
+  | { tag: 'global' }
+  | { tag: 'server' }
+  | { tag: 'file'; val: { path: string; directory: boolean } }
+  | { tag: 'container'; val: { id: string; name: string } }
+  | { tag: 'process'; val: { pid: number; name: string } }
+
+/// Why the agent refused a value (`SettingError`).
+export type AppSettingProblem =
+  | 'required'
+  | 'wrongType'
+  | 'tooLong'
+  | 'outOfRange'
+  | 'notWhole'
+  | 'notAnOption'
+  | 'unknown'
 
 export interface InstalledApp {
   id: string

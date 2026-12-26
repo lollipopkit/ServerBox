@@ -65,6 +65,7 @@ vi.mock('../desk/sys/window.svelte', async (importOriginal) => ({
     setTitle: vi.fn(),
     addPathIcon: deskMocks.addPathIcon,
     handlers: () => [],
+    commands: () => [],
   }),
 }))
 
