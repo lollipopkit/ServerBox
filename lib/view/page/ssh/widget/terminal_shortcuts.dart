@@ -1,6 +1,10 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:xterm_plus/core.dart';
 import 'package:xterm_plus/ui.dart';
 
 /// Display label for the optional `Ctrl+A/C` terminal shortcut toggle.
@@ -91,6 +95,36 @@ final class TerminalCtrlACHandler {
   /// `State.dispose`.
   void dispose() => _disarmCtrlCRepeatGuard();
 
+  static bool get _ctrlVIsTerminalPaste =>
+      defaultTargetPlatform != TargetPlatform.macOS &&
+      defaultTargetPlatform != TargetPlatform.iOS;
+
+  /// Pastes plain text from the clipboard when present; otherwise forwards
+  /// `Ctrl+V` (`^V` / Kitty CSI-u) to the terminal so foreground TUI apps
+  /// (e.g. opencode, Claude Code) can read non-text clipboard content such as
+  /// screenshots (#2401).
+  static Future<void> _pasteOrForwardCtrlV({
+    required GlobalKey<TerminalViewState> termKey,
+    required TerminalController controller,
+  }) async {
+    String? text;
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      text = data?.text;
+    } on PlatformException {
+      text = null;
+    }
+    final state = termKey.currentState;
+    if (state == null || !state.mounted || state.widget.readOnly) return;
+    final terminal = state.widget.terminal;
+    if (text != null && text.isNotEmpty) {
+      terminal.paste(text);
+      controller.clearSelection();
+    } else {
+      terminal.keyInput(TerminalKey.keyV, ctrl: true);
+    }
+  }
+
   /// Handles `TerminalView.onKeyEvent` before xterm's shortcut manager and
   /// terminal key encoder run.
   ///
@@ -110,11 +144,6 @@ final class TerminalCtrlACHandler {
       if (_shouldDisarmOnKeyUp(key)) {
         _disarmCtrlCRepeatGuard();
       }
-      return KeyEventResult.ignored;
-    }
-
-    if (!_active) {
-      _disarmCtrlCRepeatGuard();
       return KeyEventResult.ignored;
     }
 
@@ -153,6 +182,28 @@ final class TerminalCtrlACHandler {
           }
         }
       }
+    }
+
+    // On non-Apple platforms, `defaultTerminalShortcuts` binds plain Ctrl+V to
+    // `PasteTextIntent`, which silently drops non-text clipboards (e.g. images).
+    // Intercept plain Ctrl+V here so text still pastes as before while empty or
+    // image-only clipboards forward Ctrl+V to the foreground TUI (#2401).
+    if (_ctrlVIsTerminalPaste && key == LogicalKeyboardKey.keyV) {
+      _disarmCtrlCRepeatGuard();
+      final state = termKey.currentState;
+      if (state == null || !state.mounted) return KeyEventResult.ignored;
+      if (state.widget.readOnly) return KeyEventResult.handled;
+      if (event is KeyDownEvent) {
+        unawaited(
+          _pasteOrForwardCtrlV(termKey: termKey, controller: controller),
+        );
+      }
+      return KeyEventResult.handled;
+    }
+
+    if (!_active) {
+      _disarmCtrlCRepeatGuard();
+      return KeyEventResult.ignored;
     }
 
     if (key == LogicalKeyboardKey.keyC) {

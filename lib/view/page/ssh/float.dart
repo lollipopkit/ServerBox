@@ -141,8 +141,8 @@ class _FloatTerminalState extends ConsumerState<_FloatTerminal> {
                             ?.laidOutRenderTerminal
                             ?.selectAll(),
                         shortcuts: {
-                          ...defaultTerminalShortcuts,
                           ...appShortcuts,
+                          ...defaultTerminalShortcuts,
                         },
                         onKeyEvent: (focusNode, event) =>
                             _ctrlACShortcuts.handle(

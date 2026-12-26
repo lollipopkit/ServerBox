@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,11 +19,13 @@ void main() {
 
   String? clipboardText;
   bool failClipboardWrite = false;
+  bool failClipboardRead = false;
 
   setUp(() async {
     await openTestDb();
     clipboardText = null;
     failClipboardWrite = false;
+    failClipboardRead = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, (call) async {
           if (call.method == 'Clipboard.setData') {
@@ -34,6 +37,10 @@ void main() {
             return null;
           }
           if (call.method == 'Clipboard.getData') {
+            if (failClipboardRead) {
+              throw PlatformException(code: 'clipboard_unavailable');
+            }
+            if (clipboardText == null) return null;
             return <String, dynamic>{'text': clipboardText};
           }
           return null;
@@ -62,6 +69,7 @@ void main() {
     Map<ShortcutActivator, Intent> customShortcuts = const {},
     Map<Type, Action<Intent>> actions = const {},
     bool showToolbar = false,
+    bool readOnly = false,
   }) async {
     final sent = <String>[];
     final copyErrors = <Object>[];
@@ -96,10 +104,11 @@ void main() {
                     controller: controller,
                     focusNode: termFocus,
                     autofocus: true,
+                    readOnly: readOnly,
                     showToolbar: showToolbar,
                     shortcuts: {
-                      ...defaultTerminalShortcuts,
                       ...customShortcuts,
+                      ...defaultTerminalShortcuts,
                     },
                     onCopied: controller.clearSelection,
                     onCopyFailed: (e, _) => copyErrors.add(e),
@@ -416,6 +425,136 @@ void main() {
       await tester.pump();
       expect(h2.controller.selection, isNotNull);
       expect(h2.sent, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'Windows/Linux Ctrl+V pastes text when present and forwards ^V when clipboard has no text (#2401)',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        // Default termCtrlAC = false must still handle Ctrl+V smart paste/forward.
+        expect(Stores.setting.termCtrlAC.fetch(), isFalse);
+        final h = await pumpTerminal(tester);
+
+        // 1. Plain text on clipboard -> pasted as text, not ^V.
+        clipboardText = 'hello from clipboard';
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(h.sent, ['hello from clipboard']);
+
+        // 2. Non-text clipboard (e.g. screenshot image -> getData returns null)
+        // -> forwards ^V (\x16) once so TUI apps like opencode can read the image.
+        h.sent.clear();
+        clipboardText = null;
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(h.sent, ['\x16']);
+
+        // 3. Empty string or PlatformException on clipboard -> also forwards ^V.
+        h.sent.clear();
+        clipboardText = '';
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(h.sent, ['\x16']);
+
+        h.sent.clear();
+        failClipboardRead = true;
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(h.sent, ['\x16']);
+
+        // 4. Ctrl+Shift+V remains text-only paste (does not forward ^V).
+        failClipboardRead = false;
+        clipboardText = null;
+        h.sent.clear();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(h.sent, isEmpty);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+
+  testWidgets(
+    'Ctrl+V respects readOnly, customShortcuts, and macOS direct ^V passthrough',
+    (tester) async {
+      // macOS: Ctrl+V is never terminal paste (Cmd+V is), so ^V goes straight
+      // through even when plain text is on the clipboard.
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      try {
+        clipboardText = 'mac clipboard text';
+        final mac = await pumpTerminal(tester);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(mac.sent, ['\x16']);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+
+      // Windows readOnly: Ctrl+V neither pastes nor sends ^V.
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        clipboardText = null;
+        final ro = await pumpTerminal(tester, readOnly: true);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(ro.sent, isEmpty);
+
+        // Windows customShortcuts binding on Ctrl+V takes precedence.
+        var customCount = 0;
+        const custom = <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.keyV, control: true):
+              _TestCustomIntent(),
+        };
+        final customHost = await pumpTerminal(
+          tester,
+          customShortcuts: custom,
+          actions: {
+            _TestCustomIntent: CallbackAction<_TestCustomIntent>(
+              onInvoke: (_) {
+                customCount++;
+                return null;
+              },
+            ),
+          },
+        );
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(customCount, 1);
+        expect(customHost.sent, isEmpty);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     },
   );
 }

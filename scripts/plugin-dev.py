@@ -1528,6 +1528,10 @@ class _NoHttpsDowngradeRedirect(urllib.request.HTTPRedirectHandler):
             fp.close()
         return super().http_error_302(req, fp, code, msg, headers)
 
+    # CPython binds 301/303/307/308 directly to HTTPRedirectHandler.http_error_302
+    # at class definition time, so rebind all four aliases to our override.
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
 
 def _validate_prebuilt_url(url: str) -> str:
     parsed = urllib.parse.urlparse(url)
@@ -2229,6 +2233,13 @@ def _outdated_packages(
                     raise ValueError("manifest.json missing publisher or name")
                 has_id = f"{pub}.{pkg_name}"
                 has = str(doc["version"]).strip()
+                required_payloads = (
+                    ("backend.wasm", "ui/index.html") if is_desk else ("backend.wasm",)
+                )
+                for req_name in required_payloads:
+                    req_member = tf.getmember(req_name)
+                    if not req_member.isfile():
+                        raise ValueError(f"invalid {req_name} entry")
         except (
             tarfile.TarError,
             KeyError,

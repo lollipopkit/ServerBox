@@ -680,6 +680,55 @@ class PrebuiltTests(unittest.TestCase):
             self.assertEqual(len(outdated()), 1)
             self.assertIn("unreadable archive", outdated()[0])
 
+            # Archive containing only manifest.json (missing backend.wasm) must be flagged.
+            manifest_only = io.BytesIO()
+            with tarfile.open(fileobj=manifest_only, mode="w:gz") as tf:
+                ti = tarfile.TarInfo("manifest.json")
+                ti.size = len(manifest)
+                tf.addfile(ti, io.BytesIO(manifest))
+            (out_dir / "serverbox.alpha.fsba").write_bytes(manifest_only.getvalue())
+            self.assertEqual(len(outdated()), 1)
+            self.assertIn("unreadable archive", outdated()[0])
+
+            # Non-regular backend.wasm (symlink) must be flagged.
+            symlink_wasm = io.BytesIO()
+            with tarfile.open(fileobj=symlink_wasm, mode="w:gz") as tf:
+                ti = tarfile.TarInfo("manifest.json")
+                ti.size = len(manifest)
+                tf.addfile(ti, io.BytesIO(manifest))
+                sym = tarfile.TarInfo("backend.wasm")
+                sym.type = tarfile.SYMTYPE
+                sym.linkname = "manifest.json"
+                tf.addfile(sym)
+            (out_dir / "serverbox.alpha.fsba").write_bytes(symlink_wasm.getvalue())
+            self.assertEqual(len(outdated()), 1)
+            self.assertIn("unreadable archive", outdated()[0])
+
+            # Desk archives also require ui/index.html as a regular file.
+            desk_out = root / "desk_out"
+            desk_out.mkdir()
+            desk_dir = root / "desk" / "apps"
+            desk_pkg = desk_dir / "alpha"
+            desk_pkg.mkdir(parents=True)
+            (desk_pkg / "manifest.json").write_bytes(manifest)
+            (desk_out / "serverbox.alpha.fsba").write_bytes(valid_fsba)
+            desk_missing_ui = pd._outdated_packages(desk_dir, desk_out, is_desk=True, repo_root=root)
+            self.assertEqual(len(desk_missing_ui), 1)
+            self.assertIn("unreadable archive", desk_missing_ui[0])
+            desk_complete = pd.pack_fsba(
+                desk_pkg,
+                files={
+                    "manifest.json": manifest,
+                    "backend.wasm": b"\x00asm\x01\x00\x00\x00",
+                    "ui/index.html": b"<!doctype html>",
+                },
+            )
+            (desk_out / "serverbox.alpha.fsba").write_bytes(desk_complete)
+            self.assertEqual(
+                pd._outdated_packages(desk_dir, desk_out, is_desk=True, repo_root=root),
+                [],
+            )
+
             # Wrong package ID (publisher.name mismatch) at the same version must be flagged.
             wrong_id_manifest = manifest.replace(b'"alpha"', b'"other"')
             wrong_id_fsba = pd.pack_fsba(
@@ -784,6 +833,52 @@ class PrebuiltTests(unittest.TestCase):
                 budget=pd._DownloadBudget(total=0.7, read=5.0),
             )
         self.assertLess(time.monotonic() - started, 2.0)
+
+        # 3. 301/303/307/308 redirects with a slow/stalled body must close fp
+        # immediately rather than draining the body before following Location.
+        class FastTarget(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                body = b"redirect-target-ok"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        target_srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), FastTarget)
+        target_srv.daemon_threads = True
+        threading.Thread(target=target_srv.serve_forever, daemon=True).start()
+        self.addCleanup(target_srv.server_close)
+        self.addCleanup(target_srv.shutdown)
+        target_url = f"http://127.0.0.1:{target_srv.server_address[1]}/ok.fsba"
+
+        for code in (301, 303, 307, 308):
+            def accept_stalled_redirect(srv_sock: socket.socket, status: int = code) -> None:
+                with contextlib.suppress(OSError):
+                    conn, _ = srv_sock.accept()
+                    with conn:
+                        conn.recv(4096)
+                        conn.sendall(
+                            f"HTTP/1.1 {status} Redirect\r\n"
+                            f"Location: {target_url}\r\n"
+                            f"Content-Length: 1000000\r\n"
+                            f"\r\n".encode("ascii")
+                        )
+                        # Hold socket open without sending body; handler must close it.
+                        time.sleep(2.0)
+
+            r_srv = socket.create_server(("127.0.0.1", 0))
+            self.addCleanup(r_srv.close)
+            threading.Thread(target=accept_stalled_redirect, args=(r_srv,), daemon=True).start()
+            started = time.monotonic()
+            got = pd._download_prebuilt_bytes(
+                f"http://127.0.0.1:{r_srv.getsockname()[1]}/go.fsba",
+                budget=pd._DownloadBudget(total=1.0, read=1.0),
+            )
+            self.assertEqual(got, b"redirect-target-ok")
+            self.assertLess(time.monotonic() - started, 0.8)
 
     def test_download_retries_truncated_body_and_enforces_budget_during_read(self) -> None:
         calls = {"n": 0}

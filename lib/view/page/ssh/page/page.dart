@@ -1137,8 +1137,8 @@ class SSHPageState extends ConsumerState<SSHPage>
           // somewhere to run above this page — the workspace's, inside a
           // workspace — is the app's, and the rest still reach the shell.
           shortcuts: {
-            ...defaultTerminalShortcuts,
             ...appShortcuts,
+            ...defaultTerminalShortcuts,
           },
           toolbarBuilder: _buildTerminalToolbar,
           onCopied: _onTerminalCopied,
