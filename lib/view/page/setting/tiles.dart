@@ -13,6 +13,7 @@ import 'package:server_box/data/res/setting_range.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
+import 'package:server_box/view/widget/app_update_download.dart';
 
 /// Rows shared by Settings and the intro. Each picks from a list (a sheet on a
 /// phone) and shows the value it holds.
@@ -343,6 +344,7 @@ final class CheckUpdateTile extends StatelessWidget {
           context: context,
           build: BuildData.build,
           githubReleasesUrl: Urls.githubReleasesApi,
+          noticeBuilder: AppUpdateDownload.notice,
           storeUrl: Urls.appStore,
           force: BuildMode.isDebug,
           manual: true,

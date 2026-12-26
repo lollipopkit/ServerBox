@@ -62,6 +62,22 @@ abstract final class MethodChans {
     }
   }
 
+  static Future<Map<Object?, Object?>?> updateDownloadStatus(String url) =>
+      _invoke<Map<Object?, Object?>>(
+        'updateDownloadStatus',
+        supported: isAndroid,
+        label: 'Read app update download',
+        args: url,
+      );
+
+  static Future<bool> updateDownloadAction(String method, String url) async =>
+      await _invoke<bool>(
+        method,
+        supported: isAndroid,
+        label: 'App update download: $method',
+        args: url,
+      ) ?? false;
+
   /// iOS tells of every paste, and what it holds, before the text view
   /// inserts it (the app's `sendAction`), so the terminal sends it as one.
   static void listenPastes() {

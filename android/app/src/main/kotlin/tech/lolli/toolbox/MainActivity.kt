@@ -397,6 +397,27 @@ class MainActivity: FlutterFragmentActivity() {
                             }
                         }
                     }
+                    "updateDownloadStatus", "startUpdateDownload", "cancelUpdateDownload",
+                    "installUpdateDownload" -> {
+                        val url = method.arguments as? String
+                        if (url == null) {
+                            result.error("INVALID_ARGS", "Expected update URL", null)
+                        } else {
+                            try {
+                                when (method.method) {
+                                    "updateDownloadStatus" -> result.success(UpdateDownload.status(this, url))
+                                    "startUpdateDownload" -> result.success(UpdateDownload.start(this, url))
+                                    "cancelUpdateDownload" -> {
+                                        UpdateDownload.cancel(this, url)
+                                        result.success(true)
+                                    }
+                                    else -> result.success(UpdateDownload.install(this, url))
+                                }
+                            } catch (e: Exception) {
+                                result.error("APP_UPDATE", e.message, null)
+                            }
+                        }
+                    }
                     "updateTransfers" -> {
                         try {
                             TransferNotification.update(applicationContext, method.arguments as? String)

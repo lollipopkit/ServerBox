@@ -43,6 +43,7 @@ import 'package:server_box/view/page/server/widget/server_share.dart';
 import 'package:server_box/view/page/setting/entries/home_tabs.dart';
 import 'package:server_box/view/page/setting/entry.dart';
 import 'package:server_box/view/tray.dart';
+import 'package:server_box/view/widget/app_update_download.dart';
 import 'package:server_box/view/widget/nav_bar.dart';
 import 'package:server_box/view/widget/nav_rail.dart';
 import 'package:server_box/view/widget/snow/view.dart';
@@ -713,6 +714,7 @@ class _HomePageState extends ConsumerState<HomePage>
         AppUpdateIface.doUpdate(
           build: BuildData.build,
           githubReleasesUrl: Urls.githubReleasesApi,
+          noticeBuilder: AppUpdateDownload.notice,
           storeUrl: Urls.appStore,
           context: context,
         ),
