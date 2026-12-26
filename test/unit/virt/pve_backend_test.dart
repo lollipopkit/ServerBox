@@ -335,6 +335,7 @@ void main() {
     test('delete: as the host has it now, purged', () async {
       final api = host()
         ..routes['GET /nodes/pve/qemu/100/config'] = ((_) => {'scsi0': 'local-lvm:vm-100-disk-0,size=8G'})
+        ..routes['GET /nodes/pve/qemu/101/config'] = ((_) => {'scsi0': 'local-lvm:vm-101-disk-0,size=8G'})
         ..routes['DELETE /nodes/pve/qemu/101'] = ((_) => _Api.upid);
       final pve = api.backend(token);
       final guests = (await pve.load()).guests;
