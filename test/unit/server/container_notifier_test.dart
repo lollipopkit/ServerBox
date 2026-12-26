@@ -5,6 +5,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/plugin/plugin_objection.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
@@ -16,7 +17,11 @@ import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/container.dart' as ffi;
 import 'package:server_box/src/rust/api/plugin.dart'
-    show PluginHookEvent, PluginHookKind;
+    show
+        PluginGuardedAction,
+        PluginGuardedAction_Container,
+        PluginHookEvent,
+        PluginHookKind;
 
 import '../../helpers/plugin_hooks.dart';
 import '../../helpers/route_fixture.dart';
@@ -134,7 +139,11 @@ void main() {
     final n = notifier();
     final refresh = n.refreshContainers(isAuto: true);
     await pumpEventQueue();
-    final command = n.run('docker stop web', refreshTarget: null);
+    final command = n.run(
+      'docker stop web',
+      action: (target: 'web', action: 'stop'),
+      refreshTarget: null,
+    );
     await pumpEventQueue();
     expect(container.read(containerProvider(_sid)).runLog, isNotNull);
 
@@ -148,7 +157,11 @@ void main() {
     expect(container.read(containerProvider(_sid)).runLog, isNull);
     // The retry queued behind the command ran once the log was released.
     expect(exec.scripts.where((s) => _runs(s, 'ps')), hasLength(2));
-    expect(await n.run('docker start web', refreshTarget: null), isNull);
+    expect(await n.run(
+      'docker start web',
+      action: (target: 'web', action: 'start'),
+      refreshTarget: null,
+    ), isNull);
   });
 
   test('plugins hear of a container once its command ran', () async {
@@ -188,6 +201,50 @@ void main() {
     expect(hooks.take(), isEmpty);
   });
 
+  test('a plugin that guards containers is asked before a command runs', () async {
+    final hooks = RecordingHooks(
+      const [PluginHookKind.containerChanged],
+      onGuard: (action) => switch (action) {
+        PluginGuardedAction_Container(target: 'web', :final action) =>
+          '$action is not now',
+        _ => null,
+      },
+    );
+    final container = ProviderContainer(
+      overrides: [
+        serverProvider(_sid).overrideWith(() => _Server(exec)),
+        ...hooks.overrides,
+      ],
+    );
+    addTearDown(container.dispose);
+    container.listen(containerProvider(_sid), (_, _) {});
+    final n = container.read(containerProvider(_sid).notifier);
+
+    // Also while the plugins are still being loaded.
+    container.read(pluginsProvider);
+    final refused = await n.stop('web');
+    expect(refused?.type, ContainerErrType.guarded);
+    expect(
+      refused?.message,
+      objectionText('Hooked', 'stop is not now'),
+    );
+    expect(exec.scripts.where((s) => s.contains('docker stop')), isEmpty);
+    expect(hooks.take(), isEmpty);
+    expect(container.read(containerProvider(_sid)).runLog, isNull);
+
+    expect(await n.stop('db'), isNull);
+    expect(await n.pruneImages(), isNull);
+    expect(await n.pullImage('nginx:1'), isNull);
+    PluginGuardedAction asked(String target, String action) =>
+        PluginGuardedAction.container(target: target, action: action);
+    expect(hooks.guarded, [
+      (_sid, asked('web', 'stop')),
+      (_sid, asked('db', 'stop')),
+      (_sid, asked('', 'prune_images')),
+      (_sid, asked('nginx:1', 'pull_image')),
+    ]);
+  });
+
   test('a manual refresh queued behind a restarted one still runs', () async {
     final gate = Completer<void>();
     exec.hold = (s) => _runs(s, 'ps') && !gate.isCompleted ? gate.future : null;
@@ -215,7 +272,11 @@ void main() {
     final n = notifier();
     final refresh = n.refreshContainers(isAuto: true);
     await pumpEventQueue();
-    final command = n.run('docker pull nginx', refreshTarget: null);
+    final command = n.run(
+      'docker pull nginx',
+      action: (target: 'nginx', action: 'pull_image'),
+      refreshTarget: null,
+    );
     await pumpEventQueue();
     final images = n.refreshImages();
 

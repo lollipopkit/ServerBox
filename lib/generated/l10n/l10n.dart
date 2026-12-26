@@ -3483,6 +3483,12 @@ abstract class AppLocalizations {
   /// **'Metric: cpu / memory / swap / disk / network / temperature. Matcher: cpu0 for one core, used / free / avail for memory, rx / tx for network; disk and temperature ignore it. Threshold: a comparator and a value, such as >=80%, >=70c or >10m/s.'**
   String get ruleTip;
 
+  /// No description provided for @rulePluginTip.
+  ///
+  /// In en, this message translates to:
+  /// **'Matcher: the key of a metric a plugin publishes, such as {metric}, or {series} for one series of it. Threshold: a value with or without a unit (>=20, <20%), or a state (=offline, !=online).'**
+  String rulePluginTip(String metric, String series);
+
   /// User-facing label or message for push channels.
   ///
   /// In en, this message translates to:
@@ -8546,6 +8552,12 @@ abstract class AppLocalizations {
   /// **'Open settings'**
   String get kbAppSettings;
 
+  /// No description provided for @kbAppCommands.
+  ///
+  /// In en, this message translates to:
+  /// **'Plugins and commands'**
+  String get kbAppCommands;
+
   /// Command.
   ///
   /// In en, this message translates to:
@@ -11612,6 +11624,72 @@ abstract class AppLocalizations {
   /// **'Be told when terminals open and close, their commands and file transfers end, and containers change, without the contents'**
   String get pluginPermEvents;
 
+  /// No description provided for @pluginPermGuard.
+  ///
+  /// In en, this message translates to:
+  /// **'Be asked before containers, files and power on a server are acted on, and refuse'**
+  String get pluginPermGuard;
+
+  /// No description provided for @pluginGuardRefused.
+  ///
+  /// In en, this message translates to:
+  /// **'{plugin} refused this.'**
+  String pluginGuardRefused(String plugin);
+
+  /// No description provided for @pluginGuardRefusedWhy.
+  ///
+  /// In en, this message translates to:
+  /// **'{plugin} refused this: {reason}'**
+  String pluginGuardRefusedWhy(String plugin, String reason);
+
+  /// No description provided for @pluginGuardSilent.
+  ///
+  /// In en, this message translates to:
+  /// **'{plugin} has to allow this and did not answer.'**
+  String pluginGuardSilent(String plugin);
+
+  /// No description provided for @pluginSettingRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Required'**
+  String get pluginSettingRequired;
+
+  /// No description provided for @pluginAgentCommands.
+  ///
+  /// In en, this message translates to:
+  /// **'Commands for agents'**
+  String get pluginAgentCommands;
+
+  /// No description provided for @pluginSettingNumber.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a number'**
+  String get pluginSettingNumber;
+
+  /// No description provided for @pluginSettingWhole.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a whole number'**
+  String get pluginSettingWhole;
+
+  /// No description provided for @pluginSettingMin.
+  ///
+  /// In en, this message translates to:
+  /// **'At least {min}'**
+  String pluginSettingMin(String min);
+
+  /// No description provided for @pluginSettingMax.
+  ///
+  /// In en, this message translates to:
+  /// **'At most {max}'**
+  String pluginSettingMax(String max);
+
+  /// No description provided for @pluginSettingRange.
+  ///
+  /// In en, this message translates to:
+  /// **'Between {min} and {max}'**
+  String pluginSettingRange(String min, String max);
+
   /// No description provided for @pluginPermProviders.
   ///
   /// In en, this message translates to:
@@ -12271,6 +12349,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Host'**
   String get pluginDiagHostCalls;
+
+  /// No description provided for @pluginUsage.
+  ///
+  /// In en, this message translates to:
+  /// **'Resources used'**
+  String get pluginUsage;
+
+  /// No description provided for @pluginUsageCpu.
+  ///
+  /// In en, this message translates to:
+  /// **'CPU time'**
+  String get pluginUsageCpu;
+
+  /// No description provided for @pluginUsageMemory.
+  ///
+  /// In en, this message translates to:
+  /// **'Peak memory'**
+  String get pluginUsageMemory;
+
+  /// No description provided for @pluginUsageLongest.
+  ///
+  /// In en, this message translates to:
+  /// **'longest {time}'**
+  String pluginUsageLongest(String time);
+
+  /// No description provided for @pluginUsageEvery.
+  ///
+  /// In en, this message translates to:
+  /// **'every {background}, {focused} on the server\'s page'**
+  String pluginUsageEvery(String background, String focused);
+
+  /// No description provided for @pluginBatchServers.
+  ///
+  /// In en, this message translates to:
+  /// **'On {count} servers'**
+  String pluginBatchServers(String count);
+
+  /// No description provided for @pluginBatchDone.
+  ///
+  /// In en, this message translates to:
+  /// **'{done} of {total} done'**
+  String pluginBatchDone(String done, String total);
+
+  /// No description provided for @pluginBatchFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} failed'**
+  String pluginBatchFailed(String count);
 
   /// No description provided for @pluginDiagExitCode.
   ///

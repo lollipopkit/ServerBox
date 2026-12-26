@@ -99,6 +99,9 @@ abstract final class LlmHost {
         pluginsProvider,
         (_, _) => Chats.reconfigureSoon(),
       );
+      Stores.setting.pluginAgentCommands.listenable().addListener(
+        Chats.reconfigureSoon,
+      );
     }
     // Kinds and counts only, never a value.
     rt.redactions.stream.listen((turn) {

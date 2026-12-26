@@ -117,6 +117,7 @@ pub async fn run_monitoring_loop(app_state: Arc<AppState>) -> Result<()> {
                     &metrics,
                     &app_state.config,
                     &*app_state.velocity_manager.read().await,
+                    &app_state.apps.metrics,
                 )
                 .await
                 {

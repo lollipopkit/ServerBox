@@ -199,6 +199,8 @@ void main() {
       hasHooks: false,
       subscribedHooks: const [],
       hasWebUi: false,
+      hasSettings: false,
+      commands: const [],
       methods: const [],
       sourcePath: '/tmp/$id.fsba',
     );
@@ -276,6 +278,8 @@ void main() {
       hasHooks: false,
       subscribedHooks: const [],
       hasWebUi: false,
+      hasSettings: false,
+      commands: const [],
       methods: const [],
       sourcePath: '/tmp/$id.fsba',
     );
@@ -374,6 +378,8 @@ void main() {
       hasHooks: false,
       subscribedHooks: const [],
       hasWebUi: false,
+      hasSettings: false,
+      commands: const [],
       methods: const [],
       sourcePath: '/tmp/$id.fsba',
     );
@@ -476,6 +482,8 @@ void main() {
       hasHooks: false,
       subscribedHooks: const [],
       hasWebUi: false,
+      hasSettings: false,
+      commands: const [],
       methods: const [],
       sourcePath: '/tmp/$id.fsba',
     );
@@ -578,6 +586,8 @@ void main() {
       hasHooks: false,
       subscribedHooks: const [],
       hasWebUi: false,
+      hasSettings: false,
+      commands: const [],
       methods: const [],
       sourcePath: '/tmp/$id.fsba',
     );

@@ -154,7 +154,12 @@ const _kRuleTypes = [
   'disk',
   'network',
   'temperature',
+  _kPluginRule,
 ];
+
+/// A metric an app installed in the Monitor publishes, named by the matcher.
+const _kPluginRule = 'plugin';
+const _kPluginMetric = 'plugin.acme.disk.wear';
 
 /// Metrics whose `matcher` the agent reads and ignores — see the docs page this
 /// list links to, and `check_disk_rule` / `check_temperature_rule`.
@@ -332,12 +337,22 @@ final class _MonitorRulesPageState extends ConsumerState<MonitorRulesPage> {
                     controller: matcher,
                     label: l10n.ruleMatcher,
                     icon: MingCute.search_line,
-                    hint: 'cpu / used / rx',
+                    hint: type == _kPluginRule
+                        ? _kPluginMetric
+                        : 'cpu / used / rx',
                     suggestion: false,
                   ),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 7),
-                    child: Text(l10n.ruleTip, style: UIs.textGrey),
+                    child: Text(
+                      type == _kPluginRule
+                          ? l10n.rulePluginTip(
+                              _kPluginMetric,
+                              '$_kPluginMetric{disk=sda}',
+                            )
+                          : l10n.ruleTip,
+                      style: UIs.textGrey,
+                    ),
                   ),
                 ],
               );

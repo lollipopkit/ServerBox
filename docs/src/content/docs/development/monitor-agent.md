@@ -250,7 +250,7 @@ argument or value), and `fs_*` tools record `fs` audit rows.
 | `read` | `machine_status`, `machine_metrics`, `machine_capabilities`, `containers`, `tmux`, `virt`, `stacks` |
 | `fs_read` | `fs_roots`, `fs_list`, `fs_stat`, `fs_read` |
 | `fs_write` | `fs_write`, `fs_mkdir`, `fs_rename`, `fs_chmod`, `fs_remove` |
-| `exec` | `run_command` |
+| `exec` | `run_command`, and the app commands allowed for agents (`app_*`), which the command rules do not cover |
 | `container` | `container_action` (lifecycle and image actions only; creating/running containers requires `run_command` with `exec`) |
 | `virt` | `virt_power` |
 | `stacks` | `stack_action` |

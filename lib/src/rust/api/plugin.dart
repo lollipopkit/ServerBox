@@ -9,9 +9,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'plugin.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `app_http_client`, `fan_out_and_parse`, `get_manager`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `replace_with`, `reply_err`, `run_local_probe_cmd`, `shared_metrics`, `slot_lock`, `wait_cancel_signal`
+// These functions are ignored because they are not marked as `pub`: `app_http_client`, `argument_problems`, `fan_out_and_parse`, `field_of`, `get_manager`, `heard`, `host_setting`, `host_store_clear_bucket`, `host_store_delete`, `host_store_get`, `host_store_list`, `host_store_set`, `host_store_usage`, `invoke_inner`, `map_reqwest_err`, `of`, `replace_with`, `reply_err`, `run_local_probe_cmd`, `setting_values`, `shared_metrics`, `slot_lock`, `unattended_bridge`, `wait_cancel_signal`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppPolicyDnsResolver`, `DartHostBridge`, `ProbeParseHost`, `RuntimeSlot`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `exec_allow`, `exec_argv`, `exec_root_stdin`, `exec_root`, `exec_root`, `exec`, `exec`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `http_allow`, `http_fetch`, `http_fetch`, `job_line`, `job_run_root`, `job_run`, `locale`, `log`, `log`, `metric_store`, `metric_store`, `metric_target`, `metric_target`, `plugin_id`, `plugin_id`, `resident_key`, `resident_key`, `resolve`, `schedule_list`, `schedule_run_now`, `schedule_set`, `setting`, `setting`, `settings`, `settings`, `store_clear_bucket`, `store_clear_bucket`, `store_delete`, `store_delete`, `store_get`, `store_get`, `store_list`, `store_list`, `store_set`, `store_set`, `store_usage`, `store_usage`
 
 /// Allocates a fresh cancellation token for [`plugin_invoke_cancellable`].
 PluginCancelToken pluginCancelToken() =>
@@ -185,6 +185,79 @@ Future<String> pluginInvokeCancellable({
   hostCall: hostCall,
 );
 
+/// What an agent's [arguments] ask [command] of plugin [id] for, as
+/// [`plugin_run_command`] takes it.
+Future<PluginToolCall> pluginToolCall({
+  required String id,
+  required String command,
+  String? serverId,
+  required String arguments,
+}) => RustLib.instance.api.crateApiPluginPluginToolCall(
+  id: id,
+  command: command,
+  serverId: serverId,
+  arguments: arguments,
+);
+
+/// Runs [command] of plugin [id] on [target], of server [target_id] when it has
+/// one, with [args], a JSON object. The rest is as for
+/// [`plugin_invoke_cancellable`].
+Future<PluginCommandAnswer> pluginRunCommand({
+  required String id,
+  required String command,
+  required PluginCommandTarget target,
+  required String args,
+  String? scope,
+  String? targetId,
+  String? locale,
+  required PluginCancelToken cancel,
+  required FutureOr<PluginHostReply> Function(PluginHostCall) hostCall,
+}) => RustLib.instance.api.crateApiPluginPluginRunCommand(
+  id: id,
+  command: command,
+  target: target,
+  args: args,
+  scope: scope,
+  targetId: targetId,
+  locale: locale,
+  cancel: cancel,
+  hostCall: hostCall,
+);
+
+/// What is wrong with [args], a JSON object, for [command] of plugin [id] on a
+/// server; nothing is run.
+Future<List<PluginSettingProblem>> pluginCheckCommand({
+  required String id,
+  required String command,
+  required String args,
+}) => RustLib.instance.api.crateApiPluginPluginCheckCommand(
+  id: id,
+  command: command,
+  args: args,
+);
+
+/// [id]'s settings form, filled in from [stored]: the JSON object of what the
+/// user set, a secret left out.
+Future<List<PluginSetting>> pluginSettings({
+  required String id,
+  required String stored,
+  required String locale,
+}) => RustLib.instance.api.crateApiPluginPluginSettings(
+  id: id,
+  stored: stored,
+  locale: locale,
+);
+
+/// Checks [values], a JSON object, against [id]'s settings: what is wrong with
+/// each, none when they can be kept.
+Future<List<PluginSettingProblem>> pluginCheckSettings({
+  required String id,
+  required String values,
+}) => RustLib.instance.api.crateApiPluginPluginCheckSettings(
+  id: id,
+  values: values,
+);
+
 /// Dispatches a typed lifecycle hook event to every enabled plugin subscribed
 /// to `event`'s kind, or to [only] when it is that plugin's own affair. Returns
 /// the list of plugin IDs that succeeded.
@@ -203,6 +276,41 @@ Future<List<String>> pluginDispatchHook({
   locale: locale,
   hostCall: hostCall,
 );
+
+/// Tells the plugins that watch metrics of those that changed on server
+/// [target_id]; the plugins that were. The rest is as for
+/// [`plugin_dispatch_hook`].
+Future<List<String>> pluginTellMetricChanges({
+  required String targetId,
+  List<String>? excludedPlugins,
+  String? locale,
+  required FutureOr<PluginHostReply> Function(String, PluginHostCall) hostCall,
+}) => RustLib.instance.api.crateApiPluginPluginTellMetricChanges(
+  targetId: targetId,
+  excludedPlugins: excludedPlugins,
+  locale: locale,
+  hostCall: hostCall,
+);
+
+/// Asks the plugins that guard [action] whether it may be done to server
+/// [target_id]; those that object. The rest is as for [`plugin_dispatch_hook`].
+Future<List<PluginObjection>> pluginGuard({
+  required PluginGuardedAction action,
+  required String targetId,
+  List<String>? excludedPlugins,
+  required String locale,
+  required FutureOr<PluginHostReply> Function(String, PluginHostCall) hostCall,
+}) => RustLib.instance.api.crateApiPluginPluginGuard(
+  action: action,
+  targetId: targetId,
+  excludedPlugins: excludedPlugins,
+  locale: locale,
+  hostCall: hostCall,
+);
+
+/// What plugin [id]'s calls used since it was loaded; none before its first.
+Future<PluginUsage?> pluginUsage({required String id}) =>
+    RustLib.instance.api.crateApiPluginPluginUsage(id: id);
 
 /// Evicts idle resident Wasmtime Stores older than [max_age_secs] (or all idle
 /// Stores when `0`), returning the number of Stores released.
@@ -460,6 +568,131 @@ sealed class PluginBridgeError
       PluginBridgeError_Io;
 }
 
+/// A command a plugin offers.
+class PluginCommand {
+  final String id;
+  final String title;
+  final String? description;
+  final String? icon;
+  final List<PluginCommandContext> contexts;
+
+  /// Asked about before it runs.
+  final bool destructive;
+
+  /// Asked for before it runs, each at its default.
+  final List<PluginSetting> args;
+
+  /// `Mod+Shift+K`: `Mod` is Command on Apple's keyboards, else Control.
+  final String? shortcut;
+
+  /// How an agent has it, when it is fit for one.
+  final PluginCommandTool? tool;
+
+  const PluginCommand({
+    required this.id,
+    required this.title,
+    this.description,
+    this.icon,
+    required this.contexts,
+    required this.destructive,
+    required this.args,
+    this.shortcut,
+    this.tool,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      title.hashCode ^
+      description.hashCode ^
+      icon.hashCode ^
+      contexts.hashCode ^
+      destructive.hashCode ^
+      args.hashCode ^
+      shortcut.hashCode ^
+      tool.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginCommand &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          description == other.description &&
+          icon == other.icon &&
+          contexts == other.contexts &&
+          destructive == other.destructive &&
+          args == other.args &&
+          shortcut == other.shortcut &&
+          tool == other.tool;
+}
+
+@freezed
+sealed class PluginCommandAnswer with _$PluginCommandAnswer {
+  const PluginCommandAnswer._();
+
+  /// What it has to say, when it has something.
+  const factory PluginCommandAnswer.done({String? text}) =
+      PluginCommandAnswer_Done;
+
+  /// Not run: what is wrong with its arguments; [detail] is for an agent.
+  const factory PluginCommandAnswer.refused({
+    required List<PluginSettingProblem> problems,
+    required String detail,
+  }) = PluginCommandAnswer_Refused;
+}
+
+/// Where a command is offered.
+enum PluginCommandContext { global, server, file, container, process }
+
+@freezed
+sealed class PluginCommandTarget with _$PluginCommandTarget {
+  const PluginCommandTarget._();
+
+  const factory PluginCommandTarget.global() = PluginCommandTarget_Global;
+  const factory PluginCommandTarget.server() = PluginCommandTarget_Server;
+  const factory PluginCommandTarget.file({
+    required String path,
+    required bool directory,
+  }) = PluginCommandTarget_File;
+  const factory PluginCommandTarget.container({
+    required String id,
+    required String name,
+  }) = PluginCommandTarget_Container;
+  const factory PluginCommandTarget.process({
+    required int pid,
+    required String name,
+  }) = PluginCommandTarget_Process;
+}
+
+/// A command as an agent's tool, in the language of its plugin's title.
+class PluginCommandTool {
+  final String name;
+  final String description;
+
+  /// A JSON schema: what [`plugin_tool_call`] reads.
+  final String schema;
+
+  const PluginCommandTool({
+    required this.name,
+    required this.description,
+    required this.schema,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ description.hashCode ^ schema.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginCommandTool &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          description == other.description &&
+          schema == other.schema;
+}
+
 /// Why a server that was answering no longer is.
 enum PluginDisconnectReason {
   /// Closed by the person or the app.
@@ -470,6 +703,56 @@ enum PluginDisconnectReason {
 
   /// It stopped answering.
   failed,
+}
+
+/// What one kind of a plugin's entry points used, in microseconds.
+class PluginEntryUsage {
+  final PluginExportKind kind;
+  final PlatformInt64 calls;
+
+  /// Those that ended without an answer: a crash, no time left, cancelled.
+  final PlatformInt64 unanswered;
+
+  /// Time the plugin itself ran.
+  final PlatformInt64 cpuUs;
+  final PlatformInt64 maxCpuUs;
+
+  /// Time its calls took, what they waited for included.
+  final PlatformInt64 wallUs;
+  final PlatformInt64 maxWallUs;
+
+  const PluginEntryUsage({
+    required this.kind,
+    required this.calls,
+    required this.unanswered,
+    required this.cpuUs,
+    required this.maxCpuUs,
+    required this.wallUs,
+    required this.maxWallUs,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      calls.hashCode ^
+      unanswered.hashCode ^
+      cpuUs.hashCode ^
+      maxCpuUs.hashCode ^
+      wallUs.hashCode ^
+      maxWallUs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginEntryUsage &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          calls == other.calls &&
+          unanswered == other.unanswered &&
+          cpuUs == other.cpuUs &&
+          maxCpuUs == other.maxCpuUs &&
+          wallUs == other.wallUs &&
+          maxWallUs == other.maxWallUs;
 }
 
 /// Expected live plugin state enforced atomically at commit time so
@@ -499,7 +782,7 @@ class PluginExpectedInstall {
           wasmDigest == other.wasmDigest;
 }
 
-enum PluginExportKind { api, job, ui, hook, probe, background }
+enum PluginExportKind { api, job, ui, hook, probe, background, command, guard }
 
 /// How a plugin's calls kept ending.
 enum PluginFaultKind {
@@ -511,6 +794,24 @@ enum PluginFaultKind {
 
   /// It did not finish in time.
   timeout,
+}
+
+@freezed
+sealed class PluginGuardedAction with _$PluginGuardedAction {
+  const PluginGuardedAction._();
+
+  /// [action] as `sbm_parser::container::ContainerAction` names it, on the
+  /// container or image [target]; empty for one about all of them.
+  const factory PluginGuardedAction.container({
+    required String target,
+    required String action,
+  }) = PluginGuardedAction_Container;
+  const factory PluginGuardedAction.power({required PluginPowerAction action}) =
+      PluginGuardedAction_Power;
+
+  /// The paths deleted, a folder with what is in it.
+  const factory PluginGuardedAction.fileDelete({required List<String> paths}) =
+      PluginGuardedAction_FileDelete;
 }
 
 @freezed
@@ -570,6 +871,8 @@ sealed class PluginHookEvent with _$PluginHookEvent {
   }) = PluginHookEvent_PluginUpdated;
   const factory PluginHookEvent.pluginDisabling({required String version}) =
       PluginHookEvent_PluginDisabling;
+  const factory PluginHookEvent.settingsChanged({required List<String> keys}) =
+      PluginHookEvent_SettingsChanged;
 }
 
 enum PluginHookKind {
@@ -592,6 +895,8 @@ enum PluginHookKind {
   pluginEnabled,
   pluginUpdated,
   pluginDisabling,
+  settingsChanged,
+  metricsChanged,
 }
 
 @freezed
@@ -644,6 +949,12 @@ sealed class PluginHostCall with _$PluginHostCall {
     required int limit,
   }) = PluginHostCall_StoreList;
   const factory PluginHostCall.storeUsage() = PluginHostCall_StoreUsage;
+
+  /// What the user set [key] to, as JSON; a [secret] is not kept with the rest.
+  const factory PluginHostCall.settingGet({
+    required String key,
+    required bool secret,
+  }) = PluginHostCall_SettingGet;
   const factory PluginHostCall.httpFetch({
     required String method,
     required String url,
@@ -749,6 +1060,12 @@ class PluginInfo {
   final bool hasHooks;
   final List<PluginHookKind> subscribedHooks;
   final bool hasWebUi;
+
+  /// Whether it has settings to fill in ([`plugin_settings`]).
+  final bool hasSettings;
+
+  /// What it offers to run ([`plugin_run_command`]).
+  final List<PluginCommand> commands;
   final List<PluginMethodInfo> methods;
   final String sourcePath;
 
@@ -783,6 +1100,8 @@ class PluginInfo {
     required this.hasHooks,
     required this.subscribedHooks,
     required this.hasWebUi,
+    required this.hasSettings,
+    required this.commands,
     required this.methods,
     required this.sourcePath,
   });
@@ -819,6 +1138,8 @@ class PluginInfo {
       hasHooks.hashCode ^
       subscribedHooks.hashCode ^
       hasWebUi.hashCode ^
+      hasSettings.hashCode ^
+      commands.hashCode ^
       methods.hashCode ^
       sourcePath.hashCode;
 
@@ -857,6 +1178,8 @@ class PluginInfo {
           hasHooks == other.hasHooks &&
           subscribedHooks == other.subscribedHooks &&
           hasWebUi == other.hasWebUi &&
+          hasSettings == other.hasSettings &&
+          commands == other.commands &&
           methods == other.methods &&
           sourcePath == other.sourcePath;
 }
@@ -989,6 +1312,32 @@ sealed class PluginMetricValue with _$PluginMetricValue {
       PluginMetricValue_State;
 }
 
+/// A plugin that does not let an action be done.
+class PluginObjection {
+  final String id;
+  final String title;
+
+  /// In the plugin's words, empty when it gave none; none when it did not
+  /// answer and is set to refuse then.
+  final String? reason;
+
+  const PluginObjection({required this.id, required this.title, this.reason});
+
+  @override
+  int get hashCode => id.hashCode ^ title.hashCode ^ reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginObjection &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          reason == other.reason;
+}
+
+enum PluginPowerAction { shutdown, reboot, suspend }
+
 class PluginPreview {
   final String id;
   final String version;
@@ -1072,6 +1421,34 @@ class PluginPreview {
           signer == other.signer &&
           publisherKey == other.publisherKey &&
           hasWebUi == other.hasWebUi;
+}
+
+/// A probe the app runs for a plugin on its own.
+class PluginProbeCadence {
+  final String id;
+
+  /// While the server's page is open, and otherwise.
+  final int focusedSecs;
+  final int backgroundSecs;
+
+  const PluginProbeCadence({
+    required this.id,
+    required this.focusedSecs,
+    required this.backgroundSecs,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ focusedSecs.hashCode ^ backgroundSecs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginProbeCadence &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          focusedSecs == other.focusedSecs &&
+          backgroundSecs == other.backgroundSecs;
 }
 
 /// Summary returned after delivering probe payloads to subscribing plugins.
@@ -1176,6 +1553,128 @@ enum PluginServerErrorKind {
   status,
 }
 
+/// One field of a plugin's settings form.
+class PluginSetting {
+  final String key;
+  final String title;
+  final String? description;
+  final bool required_;
+  final PluginSettingKind kind;
+
+  /// What it is set to, else its default; never a secret's.
+  final PluginSettingValue? value;
+
+  const PluginSetting({
+    required this.key,
+    required this.title,
+    this.description,
+    required this.required_,
+    required this.kind,
+    this.value,
+  });
+
+  @override
+  int get hashCode =>
+      key.hashCode ^
+      title.hashCode ^
+      description.hashCode ^
+      required_.hashCode ^
+      kind.hashCode ^
+      value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginSetting &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          title == other.title &&
+          description == other.description &&
+          required_ == other.required_ &&
+          kind == other.kind &&
+          value == other.value;
+}
+
+/// Why a value was refused.
+enum PluginSettingError {
+  required_,
+  wrongType,
+  tooLong,
+  outOfRange,
+  notWhole,
+  notAnOption,
+
+  /// This version of the plugin has no such setting.
+  unknown,
+}
+
+@freezed
+sealed class PluginSettingKind with _$PluginSettingKind {
+  const PluginSettingKind._();
+
+  const factory PluginSettingKind.text({required int maxLength}) =
+      PluginSettingKind_Text;
+  const factory PluginSettingKind.number({
+    double? min,
+    double? max,
+    required bool integer,
+  }) = PluginSettingKind_Number;
+  const factory PluginSettingKind.flag() = PluginSettingKind_Flag;
+  const factory PluginSettingKind.select({
+    required List<PluginSettingOption> options,
+  }) = PluginSettingKind_Select;
+  const factory PluginSettingKind.secret({required int maxLength}) =
+      PluginSettingKind_Secret;
+}
+
+class PluginSettingOption {
+  final String value;
+  final String title;
+
+  const PluginSettingOption({required this.value, required this.title});
+
+  @override
+  int get hashCode => value.hashCode ^ title.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginSettingOption &&
+          runtimeType == other.runtimeType &&
+          value == other.value &&
+          title == other.title;
+}
+
+class PluginSettingProblem {
+  final String key;
+  final PluginSettingError error;
+
+  const PluginSettingProblem({required this.key, required this.error});
+
+  @override
+  int get hashCode => key.hashCode ^ error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginSettingProblem &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          error == other.error;
+}
+
+@freezed
+sealed class PluginSettingValue with _$PluginSettingValue {
+  const PluginSettingValue._();
+
+  const factory PluginSettingValue.text({required String value}) =
+      PluginSettingValue_Text;
+  const factory PluginSettingValue.number({required double value}) =
+      PluginSettingValue_Number;
+  const factory PluginSettingValue.flag({required bool value}) =
+      PluginSettingValue_Flag;
+}
+
 /// Single key-value entry returned by `sbm:app/store.list-entries`.
 class PluginStoreEntry {
   final String key;
@@ -1228,6 +1727,27 @@ class PluginTargetRevisions {
           byPlugin == other.byPlugin;
 }
 
+/// What a tool call asks a command to run on.
+class PluginToolCall {
+  final PluginCommandTarget target;
+
+  /// A JSON object.
+  final String args;
+
+  const PluginToolCall({required this.target, required this.args});
+
+  @override
+  int get hashCode => target.hashCode ^ args.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginToolCall &&
+          runtimeType == other.runtimeType &&
+          target == other.target &&
+          args == other.args;
+}
+
 /// Why a plugin was turned off by the app: until it is turned on again,
 /// updated or reloaded.
 class PluginTripped {
@@ -1246,6 +1766,39 @@ class PluginTripped {
           runtimeType == other.runtimeType &&
           entry == other.entry &&
           fault == other.fault;
+}
+
+class PluginUsage {
+  final PlatformInt64 loadedSecs;
+
+  /// The most memory one instance held, in bytes.
+  final PlatformInt64 peakMemory;
+  final List<PluginEntryUsage> entries;
+  final List<PluginProbeCadence> probes;
+
+  const PluginUsage({
+    required this.loadedSecs,
+    required this.peakMemory,
+    required this.entries,
+    required this.probes,
+  });
+
+  @override
+  int get hashCode =>
+      loadedSecs.hashCode ^
+      peakMemory.hashCode ^
+      entries.hashCode ^
+      probes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginUsage &&
+          runtimeType == other.runtimeType &&
+          loadedSecs == other.loadedSecs &&
+          peakMemory == other.peakMemory &&
+          entries == other.entries &&
+          probes == other.probes;
 }
 
 @freezed

@@ -202,6 +202,21 @@ async fn a_rule_is_saved_when_its_threshold_can_fire() {
     assert_eq!(resp.status().as_u16(), 400);
     assert_eq!(read_config().get_monitoring().rules[0].threshold, "=100%", "none of them was saved");
 
+    // An app's metric may be a state, and has to be named.
+    let mut body = with("plugin", "=offline");
+    body["rules"][0]["matcher"] = json!("plugin.acme.ups.state");
+    put(&srv, body).await;
+    assert_eq!(read_config().get_monitoring().rules[0].threshold, "=offline");
+    let resp = srv
+        .put("/api/v1/settings")
+        .header(sbm_parser::protocol::HEADER, sbm_parser::protocol::PROTOCOL.to_string())
+        .header("Authorization", bearer())
+        .send_json(&with("plugin", ">5"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 400);
+    put(&srv, with("disk", "=100%")).await;
+
     // One written into the file before does not keep the rest from being saved.
     let stored = std::fs::read_to_string("config.toml").unwrap().replace("=100%", ">80");
     std::fs::write("config.toml", stored).unwrap();

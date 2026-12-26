@@ -96,8 +96,33 @@ final class PluginHookDispatcher {
       }
     }
 
+    if (_hasHookSubscriber(plugins, ffi.PluginHookKind.metricsChanged)) {
+      tasks.add(_tellMetricChanges(container, serverId));
+    }
+
     if (tasks.isNotEmpty) {
       await Future.wait(tasks);
+    }
+  }
+
+  /// Which metrics changed is known where they are kept; one look at a time for
+  /// each server.
+  Future<void> _tellMetricChanges(
+    ProviderContainer container,
+    String serverId,
+  ) async {
+    final key = '${ffi.PluginHookKind.metricsChanged.name}::$serverId';
+    if (!_inFlight.add(key)) return;
+    try {
+      await container
+          .read(pluginServiceProvider)
+          .tellMetricChanges(container: container, serverId: serverId);
+    } on StateError {
+      // Container was disposed while the hook was running.
+    } catch (e, s) {
+      _log.warning('metric changes failed: $e', e, s);
+    } finally {
+      _inFlight.remove(key);
     }
   }
 
@@ -276,6 +301,17 @@ final class PluginHookDispatcher {
     _inventoryQueue[serverId] = next;
     return next;
   }
+
+  /// [pluginId]'s settings [keys] are not what they were.
+  Future<void> onPluginSettings({
+    required ProviderContainer container,
+    required String pluginId,
+    required List<String> keys,
+  }) => _dispatch(
+    container: container,
+    event: ffi.PluginHookEvent.settingsChanged(keys: keys),
+    only: pluginId,
+  );
 
   /// The loaded plugins, without bootstrapping the Wasmtime runtime when
   /// [pluginsProvider] has never been initialized.
@@ -532,6 +568,7 @@ extension PluginHookEventX on ffi.PluginHookEvent {
     ffi.PluginHookEvent_PluginEnabled() => ffi.PluginHookKind.pluginEnabled,
     ffi.PluginHookEvent_PluginUpdated() => ffi.PluginHookKind.pluginUpdated,
     ffi.PluginHookEvent_PluginDisabling() => ffi.PluginHookKind.pluginDisabling,
+    ffi.PluginHookEvent_SettingsChanged() => ffi.PluginHookKind.settingsChanged,
   };
 
   /// The servers it names. The last is the one a hook's calls are on: where a
@@ -553,7 +590,8 @@ extension PluginHookEventX on ffi.PluginHookEvent {
     ffi.PluginHookEvent_AppBackground() ||
     ffi.PluginHookEvent_PluginEnabled() ||
     ffi.PluginHookEvent_PluginUpdated() ||
-    ffi.PluginHookEvent_PluginDisabling() => const [],
+    ffi.PluginHookEvent_PluginDisabling() ||
+    ffi.PluginHookEvent_SettingsChanged() => const [],
   };
 }
 

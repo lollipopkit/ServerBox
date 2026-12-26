@@ -54,6 +54,7 @@ it with what the publisher lists.
 | `providers` | `wasm` only: accessing Agent mode's configured AI providers and their API keys |
 | `network` | `wasm` only: making outbound HTTP requests and verified downloads from the host |
 | `events` | `wasm` only: being told when containers and web apps change and when alert rules fire |
+| `guard` | `wasm` only: being asked before containers, web apps, files or power are acted on, and refusing |
 
 What a backend may do is bounded by the permissions the app was approved with
 and by the Monitor's transport rule: `process`, `root`, `providers`, and `network` need HTTPS or a
@@ -69,7 +70,8 @@ frame. Install apps only from publishers you trust.
 
 Each app has a page under **Settings → Apps → All apps**: whether it is in the
 dock, whether it keeps running while hidden (when it has the `background`
-permission), and the permissions it was approved with.
+permission), the permissions it was approved with, and the CPU time, memory and
+calls its backend used since the Monitor loaded it.
 
 **Remove** under **Installed** removes the app, together with what was stored
 in it.

@@ -7,6 +7,7 @@
   import { AppIcon, Group, Row, Spinner, Switch } from '../../lk'
   import AppSettingsHost from '../../window/AppSettingsHost.svelte'
   import type { AppSpec } from '../../sys'
+  import AppUsage from './AppUsage.svelte'
   import SettingsPage from './SettingsPage.svelte'
   import { LL } from '../../../i18n/i18n-svelte'
   import { permissionText as describePermission } from '../../../lib/appPermissions'
@@ -88,6 +89,7 @@
           <Row label={$LL.settingsAppNoPermissions()} />
         {/if}
       </Group>
+      <AppUsage id={spec.id} />
     {/if}
 
     {#if spec.settings}

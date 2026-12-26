@@ -48,7 +48,7 @@ pub async fn call(m: &dyn Machine, name: &str, arguments: &Value) -> Option<Call
             }
             match containers::apply(m, action).await {
                 Ok(response) => structured(response),
-                Err(issue) => tool_error(format!("refused: {} ({})", issue, issue.code())),
+                Err(refused) => tool_error(refused.to_string()),
             }
         }
         _ => return None,

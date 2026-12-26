@@ -38,10 +38,12 @@ use serde::Serialize;
 use serde_json::Value;
 use sbm_app_runtime::hooks::HookEvent;
 use sbm_parser::container::ContainerType;
+use sbm_parser::guard::Objection;
 use sbm_parser::stack::Stack;
 
 use crate::api::server::AppState;
 use crate::api::ws::audit::{Action, Event, Kind, Outcome};
+use crate::apps::guards;
 use crate::apps::hooks::{changed, spawn_tell};
 use job::{Job, JobKind, JobState};
 use manifest::{Machine, MovedPort, Package};
@@ -90,10 +92,20 @@ pub struct Refusal {
     pub error: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// The installed apps that do not let it, for `guarded`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub objections: Vec<Objection>,
 }
 
-fn refusal(status: u16, error: &'static str) -> Refusal {
-    Refusal { status, error, field: None }
+pub(crate) fn refusal(status: u16, error: &'static str) -> Refusal {
+    Refusal { status, error, field: None, objections: Vec::new() }
+}
+
+/// Whether the installed apps let [verb] be done to [id]; a refusal is recorded.
+async fn allowed(state: &Arc<AppState>, id: &str, verb: &str) -> Result<(), Refusal> {
+    let Err(objections) = guards::check(state, &guards::stack(id, verb)).await else { return Ok(()) };
+    audit(state, Action::Denied, Outcome::Denied, format!("{verb} {id}: {}", guards::ids(&objections))).await;
+    Err(Refusal { objections, ..refusal(409, "guarded") })
 }
 
 impl Stacks {
@@ -334,6 +346,7 @@ fn settings_for(
         status: if i.error == "portTaken" { 409 } else { 400 },
         error: i.error,
         field: Some(i.field),
+        objections: Vec::new(),
     };
     let mut settings = package.manifest.check_settings(given, machine).map_err(invalid)?;
     let moved = package.manifest.settle_ports(&mut settings, machine, follow).map_err(invalid)?;
@@ -425,7 +438,7 @@ async fn write_files(state: &AppState, id: &str, package: &Package, settings: &B
             && let Some(path) = settings.get(key).and_then(Value::as_str)
             && tokio::fs::create_dir_all(path).await.is_err()
         {
-            return Err(Refusal { status: 400, error: "pathUnavailable", field: Some(key.clone()) });
+            return Err(Refusal { field: Some(key.clone()), ..refusal(400, "pathUnavailable") });
         }
     }
     Ok(())
@@ -747,6 +760,7 @@ pub async fn install(
         return Err(refusal(409, "installed"));
     }
     let (runtime, _) = runtime(state).await?;
+    allowed(state, id, "install").await?;
     let job = state.stacks.begin(id, JobKind::Install)?;
     let result = async {
         let machine = machine(state, id).await;
@@ -850,6 +864,7 @@ pub async fn act(state: &Arc<AppState>, id: &str, action: StackAction) -> Result
         StackAction::Stop => (JobKind::Stop, "stop"),
         StackAction::Restart | StackAction::Update => (JobKind::Restart, "restart"),
     };
+    allowed(state, id, verb).await?;
     let job = state.stacks.begin(id, kind)?;
     let stack = compose(runtime, id, &state.stacks.dir(id), package);
     let steps = match action {
@@ -891,6 +906,8 @@ async fn redeploy(
 ) -> Result<Arc<Job>, Refusal> {
     let (runtime, _) = runtime(state).await?;
     let (settings, _) = settings_for(package, given, &machine(state, id).await, false)?;
+    let verb = if kind == JobKind::Reconfigure { "reconfigure" } else { "update" };
+    allowed(state, id, verb).await?;
     let job = state.stacks.begin(id, kind)?;
     if let Err(r) = write_files(state, id, package, &settings).await {
         job.finish(JobState::Failed, Some(r.error.into()));
@@ -901,7 +918,6 @@ async fn redeploy(
         job.finish(JobState::Failed, Some(r.error.into()));
         return Err(r);
     }
-    let verb = if kind == JobKind::Reconfigure { "reconfigure" } else { "update" };
     audit(state, Action::Open, Outcome::Ok, format!("{verb} {id} {}", package.manifest.version)).await;
     let stack = compose(runtime, id, &state.stacks.dir(id), package);
     let (state, job2, id) = (state.clone(), job.clone(), id.to_string());
@@ -938,6 +954,7 @@ pub async fn remove(state: &Arc<AppState>, id: &str, purge: bool) -> Result<Arc<
     let package = &*package;
     let row = store::load(&state.db, id).await.map_err(db_failed)?.ok_or_else(|| refusal(404, "notInstalled"))?;
     let (runtime, _) = runtime(state).await?;
+    allowed(state, id, "remove").await?;
     let job = state.stacks.begin(id, JobKind::Remove)?;
     let dir = state.stacks.dir(id);
     let stack = compose(runtime, id, &dir, package);

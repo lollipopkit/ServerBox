@@ -1811,6 +1811,9 @@ export interface PackageManifest {
   tone: string
   permissions: string[]
   execAllow?: string[]
+  /// What the user may set; the form comes from `GET /apps/{id}/settings`.
+  settings?: AppSettingDef[]
+  commands?: AppCommand[]
   instances?: number
   size?: { width: number; height: number }
   min_size?: { width: number; height: number }
@@ -1818,6 +1821,72 @@ export interface PackageManifest {
   keywords?: string[]
   /// The systems it is for (`/etc/os-release` `ID`); any when absent.
   os?: string[]
+}
+
+/// A setting an app declares (`sbm_app_runtime::settings::SettingDef`).
+export type AppSettingDef = {
+  key: string
+  title: string | LocalizedText
+  description?: string | LocalizedText
+  required?: boolean
+} & (
+  | { type: 'string'; maxLength?: number }
+  | { type: 'number'; min?: number; max?: number; integer?: boolean }
+  | { type: 'bool' }
+  | { type: 'select'; options: { value: string; title: string | LocalizedText }[] }
+  | { type: 'secret'; maxLength?: number }
+)
+
+/// One as it is now: [value] is what is set, else the default, and null for a
+/// secret whatever it is.
+export type AppSetting = AppSettingDef & { value: string | number | boolean | null; set: boolean }
+
+/// A command an app offers (`sbm_app_runtime::commands::CommandDef`).
+export interface AppCommand {
+  id: string
+  title: string | LocalizedText
+  description?: string | LocalizedText
+  /// A Material Symbols name; the app's own glyph without one.
+  icon?: string
+  contexts: AppCommandContext[]
+  destructive?: boolean
+  args?: (AppSettingDef & { default?: string | number | boolean })[]
+  /// `Mod+Shift+K`.
+  shortcut?: string
+  /// Fit for an agent, which has it once it is allowed.
+  agent?: boolean
+}
+
+/// Where a command is offered.
+export type AppCommandContext = 'global' | 'server' | 'file' | 'container' | 'process'
+
+/// What a command is run on.
+export type AppCommandTarget =
+  | { tag: 'global' }
+  | { tag: 'server' }
+  | { tag: 'file'; val: { path: string; directory: boolean } }
+  | { tag: 'container'; val: { id: string; name: string } }
+  | { tag: 'process'; val: { pid: number; name: string } }
+
+/// Why the agent refused a value (`SettingError`).
+export type AppSettingProblem =
+  | 'required'
+  | 'wrongType'
+  | 'tooLong'
+  | 'outOfRange'
+  | 'notWhole'
+  | 'notAnOption'
+  | 'unknown'
+
+export interface AppUsage {
+  /// Null before its backend is first called.
+  usage: {
+    since_secs: number
+    peak_memory: number
+    total: { calls: number; unanswered: number; cpu_us: number; max_cpu_us: number; wall_us: number; max_wall_us: number }
+  } | null
+  /// The probes the agent runs for it, and how often.
+  probes: { id: string; focused_secs: number; background_secs: number }[]
 }
 
 export interface InstalledApp {
@@ -1828,6 +1897,8 @@ export interface InstalledApp {
   manifest: PackageManifest
   /// Null while waiting for approval.
   approved_permissions: string[] | null
+  /// Its commands agents may run.
+  agent_commands?: string[]
   installed_at: string
   approved_at: string | null
   /// The first-party key that signed the package; null for an unknown

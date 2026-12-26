@@ -19,8 +19,11 @@ use sqlx::SqlitePool;
 use sbm_app_runtime::hooks::HookEvent;
 use sbm_mcp::machine::{Audit, Machine, Ran, Run, Stage};
 use sbm_parser::SystemType;
+use sbm_parser::container::ContainerAction;
+use sbm_parser::guard::Objection;
 use sbm_parser::sudo::SudoEntry;
 
+use crate::apps::guards;
 use crate::apps::hooks::{changed, spawn_tell};
 use super::exec::{ExecResponse, Limits, run};
 use ntex::web::{HttpRequest, HttpResponse};
@@ -163,7 +166,8 @@ pub(crate) struct Here<'a> {
     /// For `run_command`, the MCP token's: recorded under [`Kind::Mcp`] with
     /// the token as the subject, and [`McpCommand::recorded`] set once it is.
     pub mcp: Option<McpCommand<'a>>,
-    /// Whose installed apps are told of a change (`apps::hooks`).
+    /// Whose installed apps are asked before a change (`apps::guards`) and told of
+    /// it (`apps::hooks`).
     pub told: Option<&'a Arc<AppState>>,
 }
 
@@ -209,6 +213,13 @@ impl Machine for Here<'_> {
             timed_out: out.timed_out,
         })
         .map_err(|e| e.to_string())
+    }
+
+    async fn container_allowed(&self, action: &ContainerAction) -> Result<(), Vec<Objection>> {
+        match self.told {
+            Some(state) => guards::check(state, &action.into()).await,
+            None => Ok(()),
+        }
     }
 
     async fn container_changed(&self, target: &str, action: &str, ok: bool) {

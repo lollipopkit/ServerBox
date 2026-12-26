@@ -5,6 +5,7 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/plugin/plugin_guards.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
@@ -46,6 +47,14 @@ final class _RefreshAborted implements Exception {
 
   final bool restart;
 }
+
+/// What a command does to a container or an image: its [action] as
+/// `sbm_parser::container::ContainerAction` names it, and an empty [target] for
+/// one about all of them.
+typedef ContainerChange = ({String target, String action});
+
+/// The changes to one container that plugins hear of.
+const _lifecycle = {'start', 'stop', 'restart', 'remove'};
 
 typedef _PendingRefresh = ({
   bool isAuto,
@@ -797,9 +806,9 @@ class ContainerNotifier extends _$ContainerNotifier {
       force: force,
       isWindows: _isWindows,
     ),
+    action: (target: id ?? '', action: action),
     refreshTarget: refreshTarget,
     password: password,
-    change: id == null ? null : (target: id, action: action),
   );
 
   Future<ContainerErr?> stop(String id, {String? password}) =>
@@ -826,6 +835,7 @@ class ContainerNotifier extends _$ContainerNotifier {
       id: id,
       isWindows: _isWindows,
     ),
+    action: (target: id, action: 'remove_image'),
     refreshTarget: ContainerRefreshTarget.images,
     password: password,
   );
@@ -836,6 +846,7 @@ class ContainerNotifier extends _$ContainerNotifier {
       reference: reference,
       isWindows: _isWindows,
     ),
+    action: (target: reference, action: 'pull_image'),
     refreshTarget: ContainerRefreshTarget.images,
     password: password,
   );
@@ -889,6 +900,7 @@ class ContainerNotifier extends _$ContainerNotifier {
     String? password,
   }) => run(
     imagePruneCommand(allUnused: allUnused),
+    action: (target: '', action: 'prune_images'),
     refreshTarget: ContainerRefreshTarget.images,
     password: password,
   );
@@ -903,6 +915,7 @@ class ContainerNotifier extends _$ContainerNotifier {
         allUnusedImages: allUnusedImages,
         includeVolumes: includeVolumes,
       ),
+      action: (target: '', action: 'prune_system'),
       refreshTarget: null,
       password: password,
     );
@@ -921,12 +934,12 @@ class ContainerNotifier extends _$ContainerNotifier {
   /// reading a superseded run as a success. That case needs the user to act
   /// twice inside one round trip and is rare enough to be worth the trade,
   /// where getting six of seven right would not be.
-  /// [change] is what [cmd] does to one container, for the plugins to hear of.
+  /// [action] is what [cmd] does, for the plugins to be asked about and hear of.
   Future<ContainerErr?> run(
     String cmd, {
+    required ContainerChange action,
     ContainerRefreshTarget? refreshTarget = ContainerRefreshTarget.containers,
     String? password,
-    ({String target, String action})? change,
   }) async {
     // The runtime's name is cut off first, so the verb is what
     // `Redact.command` keeps; it drops the argument, which is a container the
@@ -950,9 +963,9 @@ class ContainerNotifier extends _$ContainerNotifier {
 
     final err = await _run(
       cmd,
+      action: action,
       refreshTarget: refreshTarget,
       password: password,
-      change: change,
     );
 
     if (Diag.enabled) {
@@ -974,9 +987,9 @@ class ContainerNotifier extends _$ContainerNotifier {
 
   Future<ContainerErr?> _run(
     String cmd, {
+    required ContainerChange action,
     ContainerRefreshTarget? refreshTarget = ContainerRefreshTarget.containers,
     String? password,
-    ({String target, String action})? change,
   }) async {
     if (state.isBusy || state.runLog != null) {
       return ContainerErr(
@@ -1017,6 +1030,19 @@ class ContainerNotifier extends _$ContainerNotifier {
         );
       }
 
+      final refusal = await guardRefusal(
+        ref.container,
+        serverId,
+        ffi_plugin.PluginGuardedAction.container(
+          target: action.target,
+          action: action.action,
+        ),
+      );
+      if (_isStaleRefresh(generation)) return null;
+      if (refusal != null) {
+        return ContainerErr(type: ContainerErrType.guarded, message: refusal);
+      }
+
       final ExecResult result;
       void appendOutput(String data) {
         if (!_isStaleRefresh(generation)) {
@@ -1051,15 +1077,16 @@ class ContainerNotifier extends _$ContainerNotifier {
       // A refused password ran nothing. Emit even if the page left (autoDispose)
       // or a refresh generation bumped (`resetSudoProbe`), because the remote
       // command already ran.
-      if (change != null && err?.type != ContainerErrType.sudoPasswordIncorrect) {
+      if (_lifecycle.contains(action.action) &&
+          err?.type != ContainerErrType.sudoPasswordIncorrect) {
         try {
           unawaited(
             container.read(pluginHookDispatcherProvider).tell(
               container: container,
               event: ffi_plugin.PluginHookEvent.containerChanged(
                 serverId: serverId,
-                target: change.target,
-                action: change.action,
+                target: action.target,
+                action: action.action,
                 ok: err == null,
               ),
             ),

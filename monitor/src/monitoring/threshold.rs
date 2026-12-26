@@ -18,12 +18,30 @@ pub enum CompareType {
     Greater,
 }
 
+impl CompareType {
+    /// The operator [chars] begin with, and where what follows it does.
+    fn of(chars: &[char]) -> (Self, usize) {
+        match (chars.first(), chars.get(1)) {
+            (Some('<'), Some('=')) => (Self::LessOrEqual, 2),
+            (Some('<'), _) => (Self::Less, 1),
+            (Some('>'), Some('=')) => (Self::GreaterOrEqual, 2),
+            (Some('>'), _) => (Self::Greater, 1),
+            (Some('='), _) => (Self::Equal, 1),
+            // Preserve the legacy default: a threshold without an operator
+            // means "less than".
+            _ => (Self::Less, 0),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThresholdType {
     Percent,
     Size,
     Speed,
     Temperature,
+    /// No unit: only a plugin's metric is compared so.
+    Number,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -54,16 +72,7 @@ impl Threshold {
             return Err(MonitorError::Monitoring(format!("invalid threshold: {}", s)));
         };
 
-        let (compare_type, start_idx) = match (chars[0], chars.get(1)) {
-            ('<', Some('=')) => (CompareType::LessOrEqual, 2),
-            ('<', _) => (CompareType::Less, 1),
-            ('>', Some('=')) => (CompareType::GreaterOrEqual, 2),
-            ('>', _) => (CompareType::Greater, 1),
-            ('=', _) => (CompareType::Equal, 1),
-            // Preserve the legacy default: a threshold without an operator
-            // means "less than".
-            _ => (CompareType::Less, 0),
-        };
+        let (compare_type, start_idx) = CompareType::of(&chars);
 
         if start_idx >= end_idx {
             return Err(MonitorError::Monitoring(format!("invalid threshold: {}", s)));
@@ -84,6 +93,19 @@ impl Threshold {
             threshold_type,
             value,
             compare_type,
+        })
+    }
+
+    /// [`Threshold::parse`] for a value without a unit too (`>=20`, `<0.5`).
+    pub fn parse_any(s: &str) -> Result<Threshold> {
+        Self::parse(s).or_else(|invalid| {
+            let chars: Vec<char> = s.trim().chars().collect();
+            let (compare_type, start_idx) = CompareType::of(&chars);
+            let value = chars[start_idx..].iter().collect::<String>().trim().parse::<f64>();
+            match value {
+                Ok(value) if value.is_finite() => Ok(Threshold { threshold_type: ThresholdType::Number, value, compare_type }),
+                _ => Err(invalid),
+            }
         })
     }
 

@@ -41,11 +41,13 @@ use serde::{Deserialize, Serialize};
 use sbm_app_runtime::breaker::Tripped;
 use sbm_app_runtime::hooks::{HookEvent, VersionChange};
 use sbm_app_runtime::revocation::Revocations;
+use sbm_app_runtime::watch::validate_watch;
 use sha2::{Digest, Sha256};
 
 use crate::apps::Apps;
 use crate::apps::catalog::{DeskCatalog, Offered, replaces};
 use crate::apps::hooks;
+use crate::apps::settings;
 use crate::apps::sign::{Signer, same_publisher_key, verify};
 use crate::core::app_id;
 use crate::core::blobs::Blobs;
@@ -172,6 +174,19 @@ pub fn check_manifest(m: &Manifest, first_party: bool) -> Result<(), Refusal> {
     }
     if sbm_app_runtime::net::validate_http_allow(&m.http_allow).is_err() {
         return Err(refused("invalidHttpAllow"));
+    }
+    // A `web` app has no backend to read one.
+    if sbm_app_runtime::settings::validate_settings(&m.settings).is_err() || (m.kind == "web" && !m.settings.is_empty()) {
+        return Err(refused("invalidSettings"));
+    }
+    if sbm_app_runtime::commands::validate_commands(&m.commands).is_err() || (m.kind == "web" && !m.commands.is_empty()) {
+        return Err(refused("invalidCommands"));
+    }
+    if validate_watch(&m.watch_metrics, &m.permissions).is_err() || (m.kind == "web" && !m.watch_metrics.is_empty()) {
+        return Err(refused("invalidWatchMetrics"));
+    }
+    if m.guards.as_ref().is_some_and(|g| m.kind == "web" || g.validate(&m.permissions).is_err()) {
+        return Err(refused("invalidGuards"));
     }
     if m.instances.is_some_and(|n| !(1..=8).contains(&n)) {
         return Err(refused("invalidInstances"));
@@ -425,6 +440,9 @@ pub struct Installed {
     pub manifest: Manifest,
     /// Null while waiting for approval.
     pub approved_permissions: Option<Vec<String>>,
+    /// Its commands agents may run (`PUT /apps/{id}/agent`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub agent_commands: Vec<String>,
     pub installed_at: String,
     pub approved_at: Option<String>,
     /// The first-party key that signed the package; null for an unknown
@@ -468,10 +486,11 @@ type Row = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
 fn installed(row: Row) -> Option<Installed> {
-    let (id, version, sha256, manifest, approved, installed_at, approved_at, signed_by, native_ui, previous_version, rolled_back_from, publisher_key) = row;
+    let (id, version, sha256, manifest, approved, installed_at, approved_at, signed_by, native_ui, previous_version, rolled_back_from, publisher_key, agent_commands) = row;
     let manifest = match serde_json::from_str(&manifest) {
         Ok(m) => m,
         Err(e) => {
@@ -495,6 +514,7 @@ fn installed(row: Row) -> Option<Installed> {
         sha256,
         manifest,
         approved_permissions,
+        agent_commands: agent_commands.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default(),
         installed_at,
         approved_at,
         signed_by,
@@ -512,14 +532,14 @@ macro_rules! select {
         concat!(
             "SELECT app_id, version, sha256, manifest, approved_permissions, installed_at, approved_at, signed_by, \
              NOT EXISTS (SELECT 1 FROM desk_app_file f WHERE f.app_id = desk_app_package.app_id AND f.path = 'ui/index.html'), \
-             (SELECT p.version FROM desk_app_previous p WHERE p.app_id = desk_app_package.app_id), rolled_back_from, publisher_key \
+             (SELECT p.version FROM desk_app_previous p WHERE p.app_id = desk_app_package.app_id), rolled_back_from, publisher_key, agent_commands \
              FROM desk_app_package ",
             $tail
         )
     };
 }
 
-async fn load(db: &sqlx::SqlitePool, id: &str) -> Result<Option<Installed>, sqlx::Error> {
+pub(super) async fn load(db: &sqlx::SqlitePool, id: &str) -> Result<Option<Installed>, sqlx::Error> {
     load_on(db, id).await
 }
 
@@ -616,12 +636,15 @@ async fn admit(db: &mut sqlx::SqliteConnection, apps: &Apps, id: &str, package: 
     Ok(())
 }
 
+/// Whether whoever signed [older] signed [newer] too, as far as either is signed.
+fn same_publisher(newer: Origin<'_>, older: Origin<'_>) -> bool {
+    replaces(newer.signed_by, older.signed_by) && same_publisher_key(newer.publisher_key, older.publisher_key)
+}
+
 /// Whether version [older] of [id] is worth keeping to go back to from [newer]:
 /// one that may take its place again, so neither withdrawn nor signed by less.
 fn goes_back(apps: &Apps, id: &str, newer: Origin<'_>, older: Origin<'_>) -> bool {
-    replaces(newer.signed_by, older.signed_by)
-        && same_publisher_key(newer.publisher_key, older.publisher_key)
-        && apps.withdrawn(id, older.version, older.publisher_key).is_none()
+    same_publisher(newer, older) && apps.withdrawn(id, older.version, older.publisher_key).is_none()
 }
 
 struct StoredApp {
@@ -728,9 +751,16 @@ async fn store(
     // What ran until now is kept to go back to. One that never was approved is
     // not worth keeping: the version before it stays, where this package can go
     // back to that.
-    if let Some(old) = previous.as_ref().filter(|old| old.sha256 != package.sha256) {
+    if let Some(old) = &previous {
         let origin = Origin { version: &old.version, signed_by: old.signed_by.as_deref(), publisher_key: old.publisher_key.as_deref() };
-        if old.approved_permissions.is_some() && goes_back(apps, &id, package.origin(), origin) {
+        if !same_publisher(package.origin(), origin) {
+            // What was set, a secret among it, was given to the other one.
+            settings::forget(&mut tx, &id).await?;
+            sqlx::query("UPDATE desk_app_package SET agent_commands = NULL WHERE app_id = ?").bind(&id).execute(&mut *tx).await?;
+        }
+        if old.sha256 == package.sha256 {
+            // The same package again: what it replaced stays what it was.
+        } else if old.approved_permissions.is_some() && goes_back(apps, &id, package.origin(), origin) {
             keep_previous(&mut tx, &id).await?;
         } else {
             drop_previous_unless_back(&mut tx, apps, &id, package.origin()).await?;
@@ -1245,7 +1275,7 @@ async fn replaced(state: &AppState, app: &Installed, backend: Option<String>) ->
 
 /// Tells [app] of its own [event], detached, pinned to [epoch] so a replacement
 /// landing before the task polls cannot receive it.
-fn tell_own(state: &Arc<AppState>, app: &str, event: HookEvent, epoch: u64) {
+pub(super) fn tell_own(state: &Arc<AppState>, app: &str, event: HookEvent, epoch: u64) {
     let (state, app) = (state.clone(), app.to_string());
     tokio::spawn(async move { hooks::tell_at_epoch(&state, &event, &app, epoch).await });
 }
@@ -1275,7 +1305,8 @@ async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option
             Ok(backend) => {
                 let missing = backend.missing_permissions(&package.manifest.permissions);
                 let no_ui = !package.files.contains_key("ui/index.html") && !backend.has_native_ui();
-                if !missing.is_empty() || no_ui {
+                let unanswered = backend.check_exports(&package.manifest);
+                if !missing.is_empty() || no_ui || unanswered.is_err() {
                     if before.as_deref() != Some(sha.as_str()) {
                         forget_if_unused(state, &sha).await;
                     }
@@ -1285,6 +1316,7 @@ async fn put(state: &AppState, package: &Package, how: Install) -> Result<Option
                             missing.join(", ")
                         )));
                     }
+                    unanswered.map_err(PutError::InvalidBackend)?;
                     return Err(PutError::InvalidBackend(
                         "no ui/index.html and no exported sbm:app/ui".into(),
                     ));
@@ -1930,6 +1962,37 @@ pub async fn approve(
     }
 }
 
+/// A probe the agent runs for an app on its own.
+#[derive(Serialize)]
+struct ProbeCadence {
+    id: String,
+    /// While someone watches the machine, and otherwise.
+    focused_secs: u64,
+    background_secs: u64,
+}
+
+/// What an app's backend used since it was loaded (`usage` null before its first
+/// call), and how often it is run for its probes.
+pub async fn usage(req: HttpRequest, id: web::types::Path<String>, state: Arc<AppState>) -> Result<HttpResponse, WebError> {
+    require!(authz::jwt_caller(&req, &state).await);
+    match load(&state.db, &id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return Ok(not_found()),
+        Err(e) => return Ok(super::respond::internal(&e)),
+    }
+    let sha = backend_sha(&state.db, &id).await.unwrap_or_default();
+    let probes = state.apps.probe_specs.locked().get(&sha).cloned().unwrap_or_default();
+    let probes: Vec<_> = probes
+        .into_iter()
+        .filter_map(|p| {
+            let secs = |focused| p.tier.interval_ms(focused).map(|ms| ms / 1000);
+            Some(ProbeCadence { focused_secs: secs(true)?, background_secs: secs(false)?, id: p.id })
+        })
+        .collect();
+    let usage = state.apps.usage(&sha).map(|u| serde_json::json!({ "since_secs": u.loaded_secs, "peak_memory": u.peak_memory, "total": u.total() }));
+    Ok(HttpResponse::Ok().json(&serde_json::json!({ "usage": usage, "probes": probes })))
+}
+
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct RollbackRequest {
@@ -1991,6 +2054,57 @@ pub async fn resume(
     Ok(HttpResponse::NoContent().build())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentCommands {
+    /// All it may run from now on.
+    commands: Vec<String>,
+    current_password: Option<String>,
+}
+
+/// `PUT /apps/{id}/agent`: which of the app's commands agents may run, of those
+/// its manifest calls fit for one.
+pub async fn allow_agent(
+    req: HttpRequest,
+    id: web::types::Path<String>,
+    body: web::types::Json<AgentCommands>,
+    state: Arc<AppState>,
+) -> Result<HttpResponse, WebError> {
+    require!(authz::acting_caller(&req, &state).await);
+    let AgentCommands { commands, current_password } = body.into_inner();
+    require!(reauth(&req, &state, current_password.as_deref()).await);
+    let app = match load(&state.db, &id).await {
+        Ok(Some(app)) => app,
+        Ok(None) => return Ok(not_found()),
+        Err(e) => return Ok(super::respond::internal(&e)),
+    };
+    let fit = |id: &String| app.manifest.commands.iter().any(|c| c.agent && c.id == *id);
+    let allowed: BTreeSet<&String> = commands.iter().collect();
+    if !commands.iter().all(fit) || allowed.len() != commands.len() {
+        return Ok(HttpResponse::BadRequest().json(&refused("invalidCommands")));
+    }
+    let stored = (!allowed.is_empty()).then(|| serde_json::json!(allowed).to_string());
+    // Of the package looked at: one put in its place meanwhile asks for its own.
+    let done = sqlx::query("UPDATE desk_app_package SET agent_commands = ? WHERE app_id = ? AND sha256 = ?")
+        .bind(stored)
+        .bind(&app.id)
+        .bind(&app.sha256)
+        .execute(&state.db)
+        .await;
+    match done {
+        Ok(r) if r.rows_affected() == 0 => return Ok(HttpResponse::Conflict().json(&refused("permissionsChanged"))),
+        Ok(_) => {}
+        Err(e) => return Ok(super::respond::internal(&e)),
+    }
+    audit(&req, &state, Action::Write, format!("app agent commands {} [{}]", app.id, commands.join(" "))).await;
+    state.desk.send(DeskEvent::Apps);
+    match load(&state.db, &app.id).await {
+        Ok(Some(app)) => Ok(HttpResponse::Ok().json(&app)),
+        Ok(None) => Ok(not_found()),
+        Err(e) => Ok(super::respond::internal(&e)),
+    }
+}
+
 pub async fn remove(
     req: HttpRequest,
     id: web::types::Path<String>,
@@ -2045,6 +2159,9 @@ pub async fn remove(
     // starts with nothing of theirs.
     let kept = sqlx::query("DELETE FROM desk_app_storage WHERE app_id = ?").bind(id.as_str()).execute(&mut *tx).await;
     if let Err(e) = kept {
+        return Ok(super::respond::internal(&e));
+    }
+    if let Err(e) = settings::forget(&mut tx, &id).await {
         return Ok(super::respond::internal(&e));
     }
     let schedules = sqlx::query("DELETE FROM plugin_task_schedule WHERE app_id = ?").bind(id.as_str()).execute(&mut *tx).await;
@@ -2278,6 +2395,10 @@ mod tests {
             card_slot: None,
             exec_allow: Vec::new(),
             http_allow: Vec::new(),
+            settings: Vec::new(),
+            commands: Vec::new(),
+            watch_metrics: Vec::new(),
+            guards: None,
         }
     }
 
@@ -2428,6 +2549,7 @@ mod tests {
             sha256: "a".repeat(64),
             signed_by: signed_by.map(str::to_string),
             approved_permissions: approved.then(Vec::new),
+            agent_commands: Vec::new(),
             installed_at: String::new(),
             approved_at: None,
             publisher_key: None,

@@ -11,6 +11,7 @@ import 'package:server_box/src/rust/api/digest.dart' as digest_ffi;
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/agent/tools.dart';
 import 'package:server_box/view/page/plugin/error.dart';
+import 'package:server_box/view/widget/plugin_command.dart';
 
 /// Dynamically exposes enabled Wasm plugins' `api` exports as AI Agent tools.
 ///
@@ -24,7 +25,14 @@ abstract final class PluginAgentTools {
     if (container == null) return const [];
     final plugins = container.read(pluginsProvider).asData?.value.plugins;
     if (plugins == null || plugins.isEmpty) return const [];
-    return buildForPlugins(plugins);
+    final state = container.read(pluginsProvider).requireValue;
+    return [
+      ...buildForPlugins(plugins),
+      for (final offered in state.agentCommands(
+        container.read(pluginServiceProvider),
+      ))
+        PluginCommandAgentTool(offered),
+    ];
   }
 
   /// Pure builder for unit testing and live lookup.
@@ -72,6 +80,109 @@ abstract final class PluginAgentTools {
       }
       return h.toRadixString(16).padLeft(8, '0');
     }
+  }
+}
+
+/// Whether [plugin] can run what the Agent's own command rules never see: its
+/// calls then ask as something dangerous does.
+bool _runsAnything(ffi.PluginInfo plugin) =>
+    plugin.approvedPermissions.contains('root') ||
+    plugin.approvedPermissions.contains('process');
+
+/// A command its plugin calls fit for an agent and the user allows.
+final class PluginCommandAgentTool extends ToolFunc {
+  PluginCommandAgentTool(this.offered)
+    : super(
+        name: offered.command.tool!.name,
+        parametersSchema: _schemaOf(offered.command),
+      );
+
+  final OfferedCommand offered;
+
+  static Map<String, Object?> _schemaOf(ffi.PluginCommand command) {
+    final schema = (jsonDecode(command.tool!.schema) as Map)
+        .cast<String, Object?>();
+    if (!_onServer(command)) return schema;
+    return {
+      ...schema,
+      'properties': {
+        'server_id': const {
+          'type': 'string',
+          'description': 'The ServerBox server ID to run it on.',
+        },
+        ...?(schema['properties'] as Map?)?.cast<String, Object?>(),
+      },
+      'required': ['server_id', ...?(schema['required'] as List?)],
+    };
+  }
+
+  static bool _onServer(ffi.PluginCommand command) =>
+      command.contexts.any((c) => c != ffi.PluginCommandContext.global);
+
+  @override
+  String get description => offered.command.tool!.description;
+
+  @override
+  String get l10nName => '${offered.plugin.title} · ${offered.command.title}';
+
+  @override
+  String get group => PluginAgentTools.groupName;
+
+  @override
+  String get groupLabel => l10n.plugins;
+
+  @override
+  IconData get groupIcon => Icons.extension_outlined;
+
+  @override
+  IconData get icon => pluginCommandIcon(offered);
+
+  @override
+  bool get allowAlways => false;
+
+  @override
+  LlmEffect effect(Map<String, Object?> args) =>
+      offered.command.destructive || _runsAnything(offered.plugin)
+      ? LlmEffect.danger
+      : LlmEffect.change;
+
+  @override
+  String summary(Map<String, Object?> args) {
+    final server = args['server_id'];
+    final rest = {...args}..remove('server_id');
+    return [
+      l10nName,
+      if (server is String && server.isNotEmpty) '@ $server',
+      if (rest.isNotEmpty) PluginAgentTool._clipValue(rest),
+    ].join(' ');
+  }
+
+  @override
+  Future<LlmToolResult> run(Map<String, Object?> args, ToolCtx ctx) {
+    final container = AppContainer.container;
+    final service = container.read(pluginServiceProvider);
+    final server = args['server_id'];
+    final cancel = service.createCancelHandle();
+    unawaited(ctx.cancel.whenCancelled.then((_) => cancel.cancel()));
+    return AgentTools.cancellable(ctx.cancel, () async {
+      try {
+        final said = await service.runAgentCommand(
+          container: container,
+          pluginId: offered.plugin.id,
+          command: offered.command.id,
+          arguments: jsonEncode({...args}..remove('server_id')),
+          serverId: server is String && server.trim().isNotEmpty
+              ? server.trim()
+              : null,
+          cancel: cancel,
+        );
+        return LlmToolResult.text(said, details: {'plugin': offered.plugin.id});
+      } on ffi.PluginBridgeError catch (e) {
+        throw LlmException(formatPluginBridgeError(e));
+      } finally {
+        cancel.dispose();
+      }
+    });
   }
 }
 
@@ -140,13 +251,8 @@ final class PluginAgentTool extends ToolFunc {
   /// approval. All other plugin calls may write persistent KV or reach network
   /// and therefore default to [LlmEffect.change].
   @override
-  LlmEffect effect(Map<String, Object?> args) {
-    final perms = plugin.approvedPermissions;
-    if (perms.contains('root') || perms.contains('process')) {
-      return LlmEffect.danger;
-    }
-    return LlmEffect.change;
-  }
+  LlmEffect effect(Map<String, Object?> args) =>
+      _runsAnything(plugin) ? LlmEffect.danger : LlmEffect.change;
 
   @override
   String summary(Map<String, Object?> args) {

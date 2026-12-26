@@ -113,7 +113,7 @@ await desk.storage.set('count', count + 1)
 | `title` | 字符串，或按语言给出的翻译（必须有 `en`）；最多 64 个字符 |
 | `glyph` | Material Symbols Rounded 名称，例如 `sticky_note_2` |
 | `tone` | `berry`、`soft`、`ink`、`sky`、`teal`、`violet`、`amber`、`leaf`、`pale`、`bright` 或 `mist` |
-| `permissions` | 见[权限](/docs/zh/advanced/monitor-desk-apps/#权限)。`web` 应用可申请 `notifications` 和 `background`；`wasm` 应用还可申请 `status`、`metrics`、`process`、`root`、`providers`、`exec-argv`、`network` 和 `events` |
+| `permissions` | 见[权限](/docs/zh/advanced/monitor-desk-apps/#权限)。`web` 应用可申请 `notifications` 和 `background`；`wasm` 应用还可申请 `status`、`metrics`、`process`、`root`、`providers`、`exec-argv`、`network`、`events` 和 `guard` |
 | `instances` | 最多可打开的窗口数，1 到 8（默认 1） |
 | `size`、`min_size` | `{ "width", "height" }`：首个窗口的大小和允许的最小尺寸 |
 | `opens` | `{ "ext": ["md", "txt"], "dirs": false }`：在 Files 的“打开方式”中可打开的文件（`"*"` 表示任意）及是否可打开目录 |

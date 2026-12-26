@@ -155,6 +155,9 @@ enum ContainerErrType {
   podmanDetected,
   sudoPasswordRequired,
   sudoPasswordIncorrect,
+
+  /// A plugin that guards the action does not let it be done.
+  guarded,
 }
 
 class ContainerErr extends Err<ContainerErrType> {
@@ -178,7 +181,7 @@ class ContainerErr extends Err<ContainerErrType> {
     ContainerErrType.parseImages ||
     ContainerErrType.parseStats => l10n.containerUnreadable,
     ContainerErrType.podmanDetected => l10n.switchTo('Podman'),
-    ContainerErrType.unknown => libL10n.error,
+    ContainerErrType.guarded || ContainerErrType.unknown => libL10n.error,
   };
 
   @override

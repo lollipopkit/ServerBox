@@ -1990,6 +1990,11 @@ class AppLocalizationsFa extends AppLocalizations {
       'معیار: cpu / memory / swap / disk / network / temperature. تطبیق‌دهنده: cpu0 برای یک هسته، used / free / avail برای حافظه، rx / tx برای شبکه؛ دیسک و دما آن را نادیده می‌گیرند. آستانه: یک عملگر مقایسه‌ای و یک مقدار، مانند >=80%، >=70c یا >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'تطبیق‌دهنده: کلید معیاری که یک افزونه منتشر می‌کند، مانند $metric، یا $series برای یکی از سری‌های آن. آستانه: مقداری با واحد یا بدون آن (>=20، <20%)، یا یک وضعیت (=offline، !=online).';
+  }
+
+  @override
   String get pushChannels => 'کانال‌های اعلان';
 
   @override
@@ -5002,6 +5007,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get kbAppSettings => 'باز کردن تنظیمات';
 
   @override
+  String get kbAppCommands => 'افزونه‌ها و دستورها';
+
+  @override
   String get kbSettingsSearch => 'تنظیمات: جستجو';
 
   @override
@@ -6853,6 +6861,52 @@ class AppLocalizationsFa extends AppLocalizations {
       'آگاه شدن از باز و بسته شدن ترمینال‌ها، پایان دستورهای آن‌ها و انتقال فایل‌ها، و تغییر کانتینرها، بدون محتوای آن‌ها';
 
   @override
+  String get pluginPermGuard =>
+      'پیش از انجام کار روی کانتینرها، فایل‌ها و برق سرور پرسیده شود و بتواند رد کند';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin این کار را رد کرد.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin این کار را رد کرد: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin باید اجازهٔ این کار را بدهد و پاسخ نداد.';
+  }
+
+  @override
+  String get pluginSettingRequired => 'الزامی';
+
+  @override
+  String get pluginAgentCommands => 'دستورها برای عامل‌ها';
+
+  @override
+  String get pluginSettingNumber => 'یک عدد وارد کنید';
+
+  @override
+  String get pluginSettingWhole => 'یک عدد صحیح وارد کنید';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'حداقل $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'حداکثر $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'بین $min و $max';
+  }
+
+  @override
   String get pluginPermProviders =>
       'دسترسی به ارائه‌دهندگان مدل هوش مصنوعی و کلیدهای آن‌ها';
 
@@ -7252,6 +7306,40 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get pluginDiagHostCalls => 'میزبان';
+
+  @override
+  String get pluginUsage => 'منابع مصرف‌شده';
+
+  @override
+  String get pluginUsageCpu => 'زمان CPU';
+
+  @override
+  String get pluginUsageMemory => 'اوج حافظه';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return 'طولانی‌ترین $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return 'هر $background، در صفحهٔ سرور هر $focused';
+  }
+
+  @override
+  String pluginBatchServers(String count) {
+    return 'روی $count سرور';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '$done از $total انجام شد';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count ناموفق';
+  }
 
   @override
   String pluginDiagExitCode(int code) {

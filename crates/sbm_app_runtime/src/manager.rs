@@ -15,7 +15,9 @@ use tokio::sync::{broadcast, watch};
 use wasmtime::Engine;
 
 use crate::breaker::{Breaker, Tripped};
+use crate::commands::{CommandCall, CommandDef, CommandError, params_of};
 use crate::engine::{atomic_write_unique, cache_path_for, remove_cached_component, shared_engine};
+use crate::guards::{GUARD_PERMISSION, GuardedAction, Objection, OnFailure, ask_all};
 use crate::hooks::{HookEvent, HookKind, HookRate, discovery_backoff, settle_subscription};
 use crate::image::{MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES};
 use crate::metrics::MetricStore;
@@ -26,7 +28,9 @@ use crate::package::{
 use crate::probes::{
     ProbeDef, ProbePlan, ProbeResult, ProbeScheduler, RegisteredPluginProbes, validate_probe_defs,
 };
+use crate::profile::Usage;
 use crate::revocation::Revocations;
+use crate::settings::SettingDef;
 use crate::sign::{replaces, same_publisher_key};
 use crate::runtime::{
     AppError, AppHost, ComponentBackend, ExportKind, ExportedMethod, InvokeError, PureSpecHost,
@@ -127,7 +131,7 @@ pub enum PluginSource {
     DevDir { dir: PathBuf },
 }
 
-const CACHED_META_SCHEMA_VERSION: u32 = 5;
+const CACHED_META_SCHEMA_VERSION: u32 = 8;
 const CACHED_META_RUNTIME_ABI: &str = concat!(env!("CARGO_PKG_VERSION"), ":wit-app-0.1.0");
 
 /// Cached manifest and export metadata persisted inside `registry.json` so
@@ -299,7 +303,7 @@ pub struct PackagePreview {
 }
 
 /// Public snapshot describing a loaded plugin.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PluginSnapshot {
     pub id: String,
     pub version: String,
@@ -346,6 +350,10 @@ pub struct PluginSnapshot {
     pub has_hooks: bool,
     pub subscribed_hooks: Vec<HookKind>,
     pub has_web_ui: bool,
+    /// Whether it declares settings ([`PluginManager::settings`]).
+    pub has_settings: bool,
+    /// What it offers to run ([`PluginManager::run_command`]), in one language.
+    pub commands: Vec<CommandDef>,
     pub methods: Vec<ExportedMethod>,
     pub source_path: String,
 }
@@ -660,6 +668,16 @@ impl LivePlugin {
             .collect()
     }
 
+    /// What a call of it made now may do.
+    fn policy(&self) -> InvocationPolicy {
+        InvocationPolicy {
+            permissions: self.effective_permissions(),
+            exec_allow: self.manifest.exec_allow.clone(),
+            http_allow: self.manifest.http_allow.clone(),
+            settings: self.manifest.settings.clone(),
+        }
+    }
+
     fn snapshot(&self, locale: &str) -> PluginSnapshot {
         let (is_dev, source_path) = match &self.source {
             PluginSource::Installed { file } => (false, file.display().to_string()),
@@ -696,6 +714,8 @@ impl LivePlugin {
             has_hooks: self.has_hooks,
             subscribed_hooks: self.subscribed_hooks.clone().unwrap_or_default(),
             has_web_ui: self.has_web_ui,
+            has_settings: !self.manifest.settings.is_empty(),
+            commands: self.manifest.commands.iter().map(|c| c.clone().localized(locale)).collect(),
             methods: self.methods.clone(),
             source_path,
         }
@@ -1476,11 +1496,13 @@ impl PluginManager {
         Ok(())
     }
 
-    fn check_import_permissions(
-        backend: &ComponentBackend,
-        declared: &[String],
-    ) -> Result<(), ManagerError> {
-        let missing = backend.missing_permissions(declared);
+    /// Whether [backend] is what [manifest] says: it asks for the permissions
+    /// it imports, and answers for what it declares.
+    fn check_backend(backend: &ComponentBackend, manifest: &Manifest) -> Result<(), ManagerError> {
+        manifest
+            .check_exports(backend)
+            .map_err(|why| ManagerError::Package(PackageError::InvalidManifest(why)))?;
+        let missing = backend.missing_permissions(&manifest.permissions);
         if !missing.is_empty() {
             return Err(ManagerError::Package(PackageError::InvalidManifest(format!(
                 "missing permissions required by component imports: {}",
@@ -1699,7 +1721,7 @@ impl PluginManager {
             &self.cache_dir(),
         )
         .map_err(ManagerError::Compile)?;
-        Self::check_import_permissions(&backend, &pkg.manifest.permissions)?;
+        Self::check_backend(&backend, &pkg.manifest)?;
 
         // Serialize archive creation, commit, and rollback under `commit_lock`
         // so concurrent installs or removals can never race on a shared
@@ -1789,7 +1811,7 @@ impl PluginManager {
             &self.cache_dir(),
         )
         .map_err(ManagerError::Compile)?;
-        Self::check_import_permissions(&backend, &pkg.manifest.permissions)?;
+        Self::check_backend(&backend, &pkg.manifest)?;
 
         let (snapshot, was_existing) = self.commit_install(
             pkg,
@@ -1872,7 +1894,7 @@ impl PluginManager {
                 return Err(ManagerError::Compile(e));
             }
         };
-        if let Err(err) = Self::check_import_permissions(&backend, &pkg.manifest.permissions) {
+        if let Err(err) = Self::check_backend(&backend, &pkg.manifest) {
             let _ = self.events.send(PluginEvent::ReloadFailed {
                 id: id.to_string(),
                 reason: err.to_string(),
@@ -2761,6 +2783,47 @@ impl PluginManager {
             .is_some_and(|p| p.effective_permissions().iter().any(|x| x == permission))
     }
 
+    /// The settings [id]'s installed version declares.
+    pub fn settings(&self, id: &str) -> Result<Vec<SettingDef>, ManagerError> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = st.plugins.get(id).ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+        Ok(entry.manifest.settings.clone())
+    }
+
+    /// What [id]'s calls used since it was loaded, none before its first, and the
+    /// probes it is known to run.
+    pub fn usage(&self, id: &str) -> Result<(Option<Usage>, Vec<ProbeDef>), ManagerError> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = st.plugins.get(id).ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+        Ok((entry.backend.get_loaded().map(|b| b.usage()), entry.probe_defs.clone().unwrap_or_default()))
+    }
+
+    /// The commands [id]'s installed version declares.
+    pub fn commands(&self, id: &str) -> Result<Vec<CommandDef>, ManagerError> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = st.plugins.get(id).ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+        Ok(entry.manifest.commands.clone())
+    }
+
+    /// Runs [call]'s command of [id] on the host [make_host] makes; what it has
+    /// to say.
+    pub async fn run_command<F>(
+        &self,
+        id: &str,
+        call: &CommandCall,
+        make_host: F,
+        caller_cancel: Option<watch::Receiver<bool>>,
+    ) -> Result<Option<String>, CommandFailure>
+    where
+        F: FnOnce(&InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
+    {
+        let params = params_of(&self.commands(id)?, call)?;
+        let (said, _) = self
+            .invoke_cancellable_with_host(id, ExportKind::Command, "run", &params, make_host, caller_cancel)
+            .await?;
+        Ok(said.as_str().map(str::to_string))
+    }
+
     /// Returns the manifest `execAllow` list for [id], if loaded.
     pub fn exec_allow(&self, id: &str) -> Vec<String> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2847,11 +2910,7 @@ impl PluginManager {
             }
             (
                 entry.backend.clone(),
-                InvocationPolicy {
-                    permissions: entry.effective_permissions(),
-                    exec_allow: entry.manifest.exec_allow.clone(),
-                    http_allow: entry.manifest.http_allow.clone(),
-                },
+                entry.policy(),
                 entry.scope_cancel.subscribe(),
                 entry.call_identity(),
             )
@@ -3047,19 +3106,15 @@ impl PluginManager {
                     if only.is_some_and(|only| only != id) || excluded_ids.is_some_and(|ex| ex.contains(&id)) {
                         return None;
                     }
-                    let permissions = p.effective_permissions();
-                    if !kind.allowed(&permissions) {
+                    let policy = p.policy();
+                    if !kind.allowed(&policy.permissions) {
                         return None;
                     }
                     Some((
                         id,
                         p.call_identity(),
                         p.backend.clone(),
-                        InvocationPolicy {
-                            permissions,
-                            exec_allow: p.manifest.exec_allow.clone(),
-                            http_allow: p.manifest.http_allow.clone(),
-                        },
+                        policy,
                         p.subscribed_hooks.clone(),
                         p.scope_cancel.subscribe(),
                     ))
@@ -3151,6 +3206,103 @@ impl PluginManager {
         }
         indexed.sort_by_key(|(idx, _, _)| *idx);
         indexed.into_iter().map(|(_, id, res)| (id, res)).collect()
+    }
+
+    /// Tells each plugin that watches metrics (`watchMetrics`) of those that
+    /// changed on [target_id] since it was last told, at most every
+    /// [`crate::watch::WATCH_MIN_INTERVAL`].
+    pub async fn dispatch_metric_changes<F>(
+        &self,
+        target_id: &str,
+        excluded_ids: Option<&BTreeSet<String>>,
+        mut host_for: F,
+    ) -> Vec<(String, Result<(), InvokeFailure>)>
+    where
+        F: FnMut(&str, &InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
+    {
+        let kind = HookKind::MetricsChanged;
+        let watching: Vec<(String, Vec<String>)> = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.plugins
+                .iter()
+                .filter(|(id, p)| {
+                    p.enabled
+                        && p.has_hooks
+                        && !p.manifest.watch_metrics.is_empty()
+                        && p.subscribed_hooks.as_ref().is_none_or(|kinds| kinds.contains(&kind))
+                        && kind.allowed(&p.effective_permissions())
+                        && excluded_ids.is_none_or(|ex| !ex.contains(*id))
+                })
+                .map(|(id, p)| (id.clone(), p.manifest.watch_metrics.clone()))
+                .collect()
+        };
+        let mut told = Vec::new();
+        for (id, patterns) in watching {
+            let keys = self.metrics.watched_changes(&id, target_id, &patterns, Instant::now());
+            if keys.is_empty() {
+                continue;
+            }
+            let event = HookEvent::MetricsChanged { server_id: target_id.to_string(), keys };
+            told.extend(self.dispatch_hook_filtered_with_policy(&event, Some(&id), excluded_ids, &mut host_for).await);
+        }
+        told
+    }
+
+    /// Asks every enabled plugin approved to guard [action] whether it may be done
+    /// to [server_id], all at once: those that object. Titles are in [locale].
+    pub async fn guard<F>(
+        &self,
+        server_id: &str,
+        action: &GuardedAction,
+        excluded_ids: Option<&BTreeSet<String>>,
+        locale: &str,
+        mut host_for: F,
+    ) -> Vec<Objection>
+    where
+        F: FnMut(&str, &InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
+    {
+        let asked: Vec<_> = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.plugins
+                .iter()
+                .filter(|(id, p)| p.enabled && excluded_ids.is_none_or(|ex| !ex.contains(*id)))
+                .filter_map(|(id, p)| {
+                    let def = p.manifest.guards.as_ref().filter(|g| g.actions.contains(&action.kind()))?;
+                    let policy = p.policy();
+                    policy.has_permission(GUARD_PERMISSION).then(|| {
+                        let title = p.manifest.title_for(locale);
+                        (id.clone(), title, def.clone(), policy, p.backend.clone(), p.scope_cancel.subscribe(), p.call_identity())
+                    })
+                })
+                .collect()
+        };
+        let params = action.params(server_id);
+        let calls = asked
+            .into_iter()
+            .map(|(id, title, def, policy, backend, scope_rx, identity)| {
+                let host = host_for(&id, &policy, scope_rx.clone());
+                let (params, wall) = (params.clone(), def.timeout());
+                let call = async move {
+                    let backend = Self::resolve_backend(backend, scope_rx.clone())
+                        .await
+                        .map_err(|e| InvokeError::Trap(e.to_string()))?;
+                    backend.invoke_with_wall(ExportKind::Guard, "check", &params, policy.permissions, host, Some(scope_rx), wall).await
+                };
+                ((id, title, def, identity), call)
+            })
+            .collect();
+        ask_all(calls)
+            .await
+            .into_iter()
+            .filter_map(|((id, title, def, identity), answer)| {
+                // One that refuses when it fails is not turned off for failing:
+                // that would let through what it is there to stop.
+                if def.on_failure == OnFailure::Allow {
+                    self.note_outcome(&id, identity, ExportKind::Guard, answer.as_ref().map(|_| ()));
+                }
+                def.objection(&id, &title, answer)
+            })
+            .collect()
     }
 
     /// Returns whether at least one enabled plugin exports `sbm:app/probes`.
@@ -3506,13 +3658,40 @@ fn preview_of(pkg: &LoadedPackage, locale: &str) -> PackagePreview {
     }
 }
 
+/// Why a command answered nothing.
+#[derive(Debug)]
+pub enum CommandFailure {
+    /// It was not run.
+    Refused(CommandError),
+    Invoke(InvokeFailure),
+}
+
+impl From<CommandError> for CommandFailure {
+    fn from(e: CommandError) -> Self {
+        Self::Refused(e)
+    }
+}
+
+impl From<ManagerError> for CommandFailure {
+    fn from(e: ManagerError) -> Self {
+        Self::Invoke(InvokeFailure::Manager(e))
+    }
+}
+
+impl From<InvokeFailure> for CommandFailure {
+    fn from(e: InvokeFailure) -> Self {
+        Self::Invoke(e)
+    }
+}
+
 /// Effective permissions and allowlists snapshotted under the same registration
 /// lock as the component backend and cancellation scope for a single call.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InvocationPolicy {
     pub permissions: Vec<String>,
     pub exec_allow: Vec<String>,
     pub http_allow: Vec<String>,
+    pub settings: Vec<SettingDef>,
 }
 
 impl InvocationPolicy {
@@ -3917,7 +4096,7 @@ mod archive_safety_tests {
             &["loopback".to_string()],
         );
         assert_eq!(net_dropped, vec!["status"]);
-        assert_eq!(CACHED_META_SCHEMA_VERSION, 5);
+        assert_eq!(CACHED_META_SCHEMA_VERSION, 8);
     }
 
     #[test]

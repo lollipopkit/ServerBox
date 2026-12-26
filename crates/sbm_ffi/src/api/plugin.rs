@@ -10,21 +10,24 @@ use flutter_rust_bridge::{frb, DartFnFuture};
 use sbm_app_runtime::background::{TaskCadence, TaskSchedule};
 use sbm_app_runtime::engine::shared_engine;
 use sbm_app_runtime::breaker::{FaultKind, Tripped};
+use sbm_app_runtime::commands::{CommandCall, CommandContext, CommandDef, CommandError, CommandTarget, params_of, tool_name};
+use sbm_app_runtime::guards::{GuardedAction, Objection, PowerAction, TargetAction};
 use sbm_app_runtime::hooks::{
     DisconnectReason, HookEvent, HookKind, ServerErrorKind, ServerEvent, TargetChange, VersionChange,
 };
 use sbm_app_runtime::manager::{
-    ExpectedInstallState, InvokeFailure, ManagerError, PackagePreview, PluginEvent, PluginManager,
+    CommandFailure, ExpectedInstallState, InvocationPolicy, InvokeFailure, ManagerError, PackagePreview, PluginEvent, PluginManager,
     PluginSnapshot,
 };
 use sbm_app_runtime::metrics::{MetricSample, MetricStore, MetricValue, SeriesPoint};
-use sbm_app_runtime::package::{Host, HostVersion, PackageError};
+use sbm_app_runtime::package::{Host, HostVersion, PackageError, localized_text};
 use sbm_app_runtime::probes::{
     CompiledSshBatch, MAX_CMD_OUTPUT_BYTES, MIN_PROBE_TIMEOUT_MS, ProbeCmdOutput, ProbePayload,
     ProbePlan, ProbeSource, compile_ssh_batch, monotonic_ms, parse_ssh_batch_output,
     read_files_local,
 };
 use sbm_app_runtime::revocation::Revocations;
+use sbm_app_runtime::settings::{MAX_TEXT_CHARS, SettingDef, SettingError, SettingKind, SettingValue};
 use sbm_app_runtime::runtime::{
     wit, AppError, AppHost, ExecOutput, ExportKind, ExportedMethod, InvokeError, StoreEntry,
     StoreUsage,
@@ -181,6 +184,8 @@ pub enum PluginExportKind {
     Hook,
     Probe,
     Background,
+    Command,
+    Guard,
 }
 
 impl From<ExportKind> for PluginExportKind {
@@ -192,6 +197,8 @@ impl From<ExportKind> for PluginExportKind {
             ExportKind::Hook => Self::Hook,
             ExportKind::Probe => Self::Probe,
             ExportKind::Background => Self::Background,
+            ExportKind::Command => Self::Command,
+            ExportKind::Guard => Self::Guard,
         }
     }
 }
@@ -205,6 +212,8 @@ impl From<PluginExportKind> for ExportKind {
             PluginExportKind::Hook => Self::Hook,
             PluginExportKind::Probe => Self::Probe,
             PluginExportKind::Background => Self::Background,
+            PluginExportKind::Command => Self::Command,
+            PluginExportKind::Guard => Self::Guard,
         }
     }
 }
@@ -289,6 +298,8 @@ pub enum PluginHookKind {
     PluginEnabled,
     PluginUpdated,
     PluginDisabling,
+    SettingsChanged,
+    MetricsChanged,
 }
 
 impl From<HookKind> for PluginHookKind {
@@ -313,6 +324,8 @@ impl From<HookKind> for PluginHookKind {
             HookKind::PluginEnabled => Self::PluginEnabled,
             HookKind::PluginUpdated => Self::PluginUpdated,
             HookKind::PluginDisabling => Self::PluginDisabling,
+            HookKind::SettingsChanged => Self::SettingsChanged,
+            HookKind::MetricsChanged => Self::MetricsChanged,
         }
     }
 }
@@ -381,6 +394,7 @@ pub enum PluginHookEvent {
     PluginEnabled { version: String },
     PluginUpdated { previous: String, version: String },
     PluginDisabling { version: String },
+    SettingsChanged { keys: Vec<String> },
 }
 
 impl From<PluginHookEvent> for HookEvent {
@@ -422,6 +436,7 @@ impl From<PluginHookEvent> for HookEvent {
             PluginHookEvent::PluginDisabling { version } => {
                 Self::PluginDisabling(VersionChange { previous: None, version })
             }
+            PluginHookEvent::SettingsChanged { keys } => Self::SettingsChanged { keys },
         }
     }
 }
@@ -473,7 +488,7 @@ impl From<Tripped> for PluginTripped {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PluginInfo {
     pub id: String,
     pub version: String,
@@ -509,12 +524,17 @@ pub struct PluginInfo {
     pub has_hooks: bool,
     pub subscribed_hooks: Vec<PluginHookKind>,
     pub has_web_ui: bool,
+    /// Whether it has settings to fill in ([`plugin_settings`]).
+    pub has_settings: bool,
+    /// What it offers to run ([`plugin_run_command`]).
+    pub commands: Vec<PluginCommand>,
     pub methods: Vec<PluginMethodInfo>,
     pub source_path: String,
 }
 
 impl From<PluginSnapshot> for PluginInfo {
     fn from(s: PluginSnapshot) -> Self {
+        let commands = s.commands.into_iter().map(|c| PluginCommand::of(&s.id, &s.title, c)).collect();
         Self {
             id: s.id,
             version: s.version,
@@ -546,6 +566,8 @@ impl From<PluginSnapshot> for PluginInfo {
             has_hooks: s.has_hooks,
             subscribed_hooks: s.subscribed_hooks.into_iter().map(Into::into).collect(),
             has_web_ui: s.has_web_ui,
+            has_settings: s.has_settings,
+            commands,
             methods: s.methods.into_iter().map(Into::into).collect(),
             source_path: s.source_path,
         }
@@ -682,6 +704,8 @@ pub enum PluginHostCall {
     StoreClearBucket { bucket: String },
     StoreList { bucket: String, prefix: Option<String>, limit: u32 },
     StoreUsage,
+    /// What the user set [key] to, as JSON; a [secret] is not kept with the rest.
+    SettingGet { key: String, secret: bool },
     HttpFetch {
         method: String,
         url: String,
@@ -749,6 +773,7 @@ struct DartHostBridge {
     locale: Option<String>,
     exec_allow: Vec<String>,
     http_allow: Vec<String>,
+    settings: Vec<SettingDef>,
     cancel: Option<watch::Receiver<bool>>,
     metrics: Arc<MetricStore>,
 }
@@ -884,6 +909,17 @@ fn reply_err(r: PluginHostReply) -> AppError {
     }
 }
 
+async fn host_setting(
+    callback: &HostCallback,
+    key: &str,
+    secret: bool,
+) -> Result<Option<serde_json::Value>, AppError> {
+    match (callback)(PluginHostCall::SettingGet { key: key.into(), secret }).await {
+        PluginHostReply::OptionalBytes { value } => Ok(value.and_then(|json| serde_json::from_slice(&json).ok())),
+        other => Err(reply_err(other)),
+    }
+}
+
 async fn host_store_get(
     callback: &HostCallback,
     bucket: String,
@@ -994,6 +1030,14 @@ impl AppHost for DartHostBridge {
 
     fn http_allow(&self) -> &[String] {
         &self.http_allow
+    }
+
+    fn settings(&self) -> &[SettingDef] {
+        &self.settings
+    }
+
+    async fn setting(&self, key: &str, secret: bool) -> Result<Option<serde_json::Value>, AppError> {
+        host_setting(self.callback.as_ref(), key, secret).await
     }
 
     async fn exec(&self, script: String, stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
@@ -1529,6 +1573,7 @@ async fn invoke_inner(
                     locale,
                     exec_allow: policy.exec_allow.clone(),
                     http_allow: policy.http_allow.clone(),
+                    settings: policy.settings.clone(),
                     cancel: Some(effective_cancel),
                     metrics,
                 })
@@ -1610,6 +1655,387 @@ pub async fn plugin_invoke_cancellable(
     invoke_inner(req, Some(cancel.tx.subscribe()), host_call).await
 }
 
+/// Where a command is offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginCommandContext {
+    Global,
+    Server,
+    File,
+    Container,
+    Process,
+}
+
+impl From<CommandContext> for PluginCommandContext {
+    fn from(c: CommandContext) -> Self {
+        match c {
+            CommandContext::Global => Self::Global,
+            CommandContext::Server => Self::Server,
+            CommandContext::File => Self::File,
+            CommandContext::Container => Self::Container,
+            CommandContext::Process => Self::Process,
+        }
+    }
+}
+
+/// A command a plugin offers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginCommand {
+    pub id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub icon: Option<String>,
+    pub contexts: Vec<PluginCommandContext>,
+    /// Asked about before it runs.
+    pub destructive: bool,
+    /// Asked for before it runs, each at its default.
+    pub args: Vec<PluginSetting>,
+    /// `Mod+Shift+K`: `Mod` is Command on Apple's keyboards, else Control.
+    pub shortcut: Option<String>,
+    /// How an agent has it, when it is fit for one.
+    pub tool: Option<PluginCommandTool>,
+}
+
+/// A command as an agent's tool, in the language of its plugin's title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginCommandTool {
+    pub name: String,
+    pub description: String,
+    /// A JSON schema: what [`plugin_tool_call`] reads.
+    pub schema: String,
+}
+
+impl PluginCommand {
+    /// [def] is in one language already ([`CommandDef::localized`]).
+    fn of(plugin_id: &str, plugin_title: &str, def: CommandDef) -> Self {
+        Self {
+            tool: def.agent.then(|| PluginCommandTool {
+                name: tool_name(plugin_id, &def.id),
+                description: def.tool_description(plugin_title),
+                schema: def.tool_schema().to_string(),
+            }),
+            title: def.title_for(""),
+            description: def.description_for(""),
+            id: def.id,
+            icon: def.icon,
+            contexts: def.contexts.into_iter().map(Into::into).collect(),
+            destructive: def.destructive,
+            args: def.args.into_iter().map(|arg| field_of(arg, &serde_json::Map::new(), "")).collect(),
+            shortcut: def.shortcut,
+        }
+    }
+}
+
+/// What a command is run on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginCommandTarget {
+    Global,
+    Server,
+    File { path: String, directory: bool },
+    Container { id: String, name: String },
+    Process { pid: u32, name: String },
+}
+
+impl From<CommandTarget> for PluginCommandTarget {
+    fn from(t: CommandTarget) -> Self {
+        match t {
+            CommandTarget::Global => Self::Global,
+            CommandTarget::Server => Self::Server,
+            CommandTarget::File { path, directory } => Self::File { path, directory },
+            CommandTarget::Container { id, name } => Self::Container { id, name },
+            CommandTarget::Process { pid, name } => Self::Process { pid, name },
+        }
+    }
+}
+
+impl From<PluginCommandTarget> for CommandTarget {
+    fn from(t: PluginCommandTarget) -> Self {
+        match t {
+            PluginCommandTarget::Global => Self::Global,
+            PluginCommandTarget::Server => Self::Server,
+            PluginCommandTarget::File { path, directory } => Self::File { path, directory },
+            PluginCommandTarget::Container { id, name } => Self::Container { id, name },
+            PluginCommandTarget::Process { pid, name } => Self::Process { pid, name },
+        }
+    }
+}
+
+/// How a command ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginCommandAnswer {
+    /// What it has to say, when it has something.
+    Done { text: Option<String> },
+    /// Not run: what is wrong with its arguments; [detail] is for an agent.
+    Refused { problems: Vec<PluginSettingProblem>, detail: String },
+}
+
+/// What a tool call asks a command to run on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginToolCall {
+    pub target: PluginCommandTarget,
+    /// A JSON object.
+    pub args: String,
+}
+
+/// What an agent's [arguments] ask [command] of plugin [id] for, as
+/// [`plugin_run_command`] takes it.
+pub async fn plugin_tool_call(
+    id: String,
+    command: String,
+    server_id: Option<String>,
+    arguments: String,
+) -> Result<PluginToolCall, PluginBridgeError> {
+    let commands = get_manager().await?.commands(&id)?;
+    let def = commands.iter().find(|c| c.id == command).ok_or(PluginBridgeError::UnknownMethod { method: command })?;
+    let invalid = |detail: String| PluginBridgeError::InvalidArguments { detail };
+    let arguments = serde_json::from_str(&arguments).map_err(|e| invalid(e.to_string()))?;
+    let call = def.tool_call(server_id, &arguments).map_err(invalid)?;
+    Ok(PluginToolCall { target: call.target.into(), args: serde_json::Value::Object(call.args).to_string() })
+}
+
+/// Runs [command] of plugin [id] on [target], of server [target_id] when it has
+/// one, with [args], a JSON object. The rest is as for
+/// [`plugin_invoke_cancellable`].
+#[allow(clippy::too_many_arguments)]
+pub async fn plugin_run_command(
+    id: String,
+    command: String,
+    target: PluginCommandTarget,
+    args: String,
+    scope: Option<String>,
+    target_id: Option<String>,
+    locale: Option<String>,
+    cancel: &PluginCancelToken,
+    host_call: impl Fn(PluginHostCall) -> DartFnFuture<PluginHostReply> + Send + Sync + 'static,
+) -> Result<PluginCommandAnswer, PluginBridgeError> {
+    let mgr = get_manager().await?;
+    let metrics = mgr.metrics();
+    let call = CommandCall { command, server_id: target_id.clone(), target: target.into(), args: setting_values(&args)? };
+    let plugin_id = id.clone();
+    let ran = mgr
+        .run_command(
+            &id,
+            &call,
+            move |policy, effective_cancel| {
+                Arc::new(DartHostBridge {
+                    callback: Arc::new(host_call),
+                    plugin_id,
+                    scope,
+                    target_id,
+                    locale,
+                    exec_allow: policy.exec_allow.clone(),
+                    http_allow: policy.http_allow.clone(),
+                    settings: policy.settings.clone(),
+                    cancel: Some(effective_cancel),
+                    metrics,
+                })
+            },
+            Some(cancel.tx.subscribe()),
+        )
+        .await;
+    match ran {
+        Ok(text) => Ok(PluginCommandAnswer::Done { text }),
+        Err(CommandFailure::Refused(e)) => {
+            Ok(PluginCommandAnswer::Refused { detail: e.explain(), problems: argument_problems(e, call.command)? })
+        }
+        Err(CommandFailure::Invoke(e)) => Err(e.into()),
+    }
+}
+
+/// What is wrong with each argument.
+fn argument_problems(e: CommandError, command: String) -> Result<Vec<PluginSettingProblem>, PluginBridgeError> {
+    match e {
+        CommandError::Arguments(refused) => Ok(refused
+            .into_iter()
+            .map(|(key, e)| PluginSettingProblem { key, error: e.map_or(PluginSettingError::Unknown, Into::into) })
+            .collect()),
+        // Neither is offered: an update since it was.
+        CommandError::Unknown | CommandError::WrongContext => Err(PluginBridgeError::UnknownMethod { method: command }),
+    }
+}
+
+/// What is wrong with [args], a JSON object, for [command] of plugin [id] on a
+/// server; nothing is run.
+pub async fn plugin_check_command(
+    id: String,
+    command: String,
+    args: String,
+) -> Result<Vec<PluginSettingProblem>, PluginBridgeError> {
+    let commands = get_manager().await?.commands(&id)?;
+    let call = CommandCall { command, server_id: None, target: CommandTarget::Server, args: setting_values(&args)? };
+    match params_of(&commands, &call) {
+        Ok(_) => Ok(Vec::new()),
+        Err(e) => argument_problems(e, call.command),
+    }
+}
+
+/// What a plugin's setting is set to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PluginSettingValue {
+    Text { value: String },
+    Number { value: f64 },
+    Flag { value: bool },
+}
+
+impl From<SettingValue> for PluginSettingValue {
+    fn from(v: SettingValue) -> Self {
+        match v {
+            SettingValue::Text(value) => Self::Text { value },
+            SettingValue::Number(value) => Self::Number { value },
+            SettingValue::Flag(value) => Self::Flag { value },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginSettingOption {
+    pub value: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PluginSettingKind {
+    Text { max_length: u32 },
+    Number { min: Option<f64>, max: Option<f64>, integer: bool },
+    Flag,
+    Select { options: Vec<PluginSettingOption> },
+    Secret { max_length: u32 },
+}
+
+/// One field of a plugin's settings form.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginSetting {
+    pub key: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub required: bool,
+    pub kind: PluginSettingKind,
+    /// What it is set to, else its default; never a secret's.
+    pub value: Option<PluginSettingValue>,
+}
+
+/// Why a value was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginSettingError {
+    Required,
+    WrongType,
+    TooLong,
+    OutOfRange,
+    NotWhole,
+    NotAnOption,
+    /// This version of the plugin has no such setting.
+    Unknown,
+}
+
+impl From<SettingError> for PluginSettingError {
+    fn from(e: SettingError) -> Self {
+        match e {
+            SettingError::Required => Self::Required,
+            SettingError::WrongType => Self::WrongType,
+            SettingError::TooLong => Self::TooLong,
+            SettingError::OutOfRange => Self::OutOfRange,
+            SettingError::NotWhole => Self::NotWhole,
+            SettingError::NotAnOption => Self::NotAnOption,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginSettingProblem {
+    pub key: String,
+    pub error: PluginSettingError,
+}
+
+fn setting_values(json: &str) -> Result<serde_json::Map<String, serde_json::Value>, PluginBridgeError> {
+    serde_json::from_str(json).map_err(|e| PluginBridgeError::InvalidArguments { detail: e.to_string() })
+}
+
+/// [def] as a form's field, filled in from [stored].
+fn field_of(def: SettingDef, stored: &serde_json::Map<String, serde_json::Value>, locale: &str) -> PluginSetting {
+    let max = |n: Option<u32>| n.unwrap_or(MAX_TEXT_CHARS);
+    PluginSetting {
+        title: def.title_for(locale),
+        description: def.description_for(locale),
+        required: def.required,
+        value: if def.is_secret() { None } else { def.effective(stored.get(&def.key)).map(Into::into) },
+        key: def.key,
+        kind: match def.kind {
+            SettingKind::String { max_length, .. } => PluginSettingKind::Text { max_length: max(max_length) },
+            SettingKind::Secret { max_length } => PluginSettingKind::Secret { max_length: max(max_length) },
+            SettingKind::Number { min, max, integer, .. } => PluginSettingKind::Number { min, max, integer },
+            SettingKind::Bool { .. } => PluginSettingKind::Flag,
+            SettingKind::Select { options, .. } => PluginSettingKind::Select {
+                options: options
+                    .into_iter()
+                    .map(|o| PluginSettingOption {
+                        title: localized_text(&o.title, locale).unwrap_or_else(|| o.value.clone()),
+                        value: o.value,
+                    })
+                    .collect(),
+            },
+        },
+    }
+}
+
+/// [id]'s settings form, filled in from [stored]: the JSON object of what the
+/// user set, a secret left out.
+pub async fn plugin_settings(
+    id: String,
+    stored: String,
+    locale: String,
+) -> Result<Vec<PluginSetting>, PluginBridgeError> {
+    let stored = setting_values(&stored)?;
+    let defs = get_manager().await?.settings(&id)?;
+    Ok(defs.into_iter().map(|def| field_of(def, &stored, &locale)).collect())
+}
+
+/// Checks [values], a JSON object, against [id]'s settings: what is wrong with
+/// each, none when they can be kept.
+pub async fn plugin_check_settings(
+    id: String,
+    values: String,
+) -> Result<Vec<PluginSettingProblem>, PluginBridgeError> {
+    let defs = get_manager().await?.settings(&id)?;
+    let problem = |(key, value): (String, serde_json::Value)| {
+        let error = match defs.iter().find(|d| d.key == key) {
+            Some(def) => def.check(&value).err()?.into(),
+            None => PluginSettingError::Unknown,
+        };
+        Some(PluginSettingProblem { key, error })
+    };
+    Ok(setting_values(&values)?.into_iter().filter_map(problem).collect())
+}
+
+/// What a hook or a guard asks of Dart: which plugin, and the call.
+type HookHostCall = dyn Fn(String, PluginHostCall) -> DartFnFuture<PluginHostReply> + Send + Sync;
+
+/// The host of a call to [plugin_id] nobody opened a page for, its instances kept
+/// by [what] and the server it is about.
+#[allow(clippy::too_many_arguments)]
+fn unattended_bridge(
+    host_call: &Arc<HookHostCall>,
+    what: &str,
+    plugin_id: &str,
+    policy: &InvocationPolicy,
+    target_id: Option<&str>,
+    locale: Option<&str>,
+    cancel: watch::Receiver<bool>,
+    metrics: &Arc<MetricStore>,
+) -> Arc<dyn AppHost> {
+    let (host_call, id) = (host_call.clone(), plugin_id.to_string());
+    Arc::new(DartHostBridge {
+        callback: Arc::new(move |call| host_call(id.clone(), call)),
+        plugin_id: plugin_id.to_string(),
+        scope: target_id.map(|t| format!("{what}:{t}")),
+        target_id: target_id.map(str::to_string),
+        locale: locale.map(str::to_string),
+        exec_allow: policy.exec_allow.clone(),
+        http_allow: policy.http_allow.clone(),
+        settings: policy.settings.clone(),
+        cancel: Some(cancel),
+        metrics: metrics.clone(),
+    })
+}
+
 /// Dispatches a typed lifecycle hook event to every enabled plugin subscribed
 /// to `event`'s kind, or to [only] when it is that plugin's own affair. Returns
 /// the list of plugin IDs that succeeded.
@@ -1624,7 +2050,7 @@ pub async fn plugin_dispatch_hook(
     let mgr = get_manager().await?;
     let hook_event: HookEvent = event.into();
     let kind = hook_event.kind();
-    let shared_cb = Arc::new(host_call);
+    let shared_cb: Arc<HookHostCall> = Arc::new(host_call);
     let metrics = mgr.metrics();
     let excluded_set = excluded_plugins.map(|v| v.into_iter().collect::<std::collections::BTreeSet<_>>());
     let results = mgr
@@ -1632,34 +2058,181 @@ pub async fn plugin_dispatch_hook(
             &hook_event,
             only.as_deref(),
             excluded_set.as_ref(),
-            |plugin_id, policy, scope_cancel| {
-                let pid = plugin_id.to_string();
-                let cb = shared_cb.clone();
-                let cb_pid = pid.clone();
-                Arc::new(DartHostBridge {
-                    callback: Arc::new(move |call| cb(cb_pid.clone(), call)),
-                    plugin_id: pid,
-                    scope: target_id.as_ref().map(|t| format!("hook:{t}")),
-                    target_id: target_id.clone(),
-                    locale: locale.clone(),
-                    exec_allow: policy.exec_allow.clone(),
-                    http_allow: policy.http_allow.clone(),
-                    cancel: Some(scope_cancel),
-                    metrics: metrics.clone(),
-                })
+            |plugin_id, policy, cancel| {
+                unattended_bridge(&shared_cb, "hook", plugin_id, policy, target_id.as_deref(), locale.as_deref(), cancel, &metrics)
             },
         )
         .await;
-    Ok(results
+    Ok(heard(kind, results))
+}
+
+/// The plugins that took a hook of [kind], the others logged.
+fn heard(kind: HookKind, results: Vec<(String, Result<(), InvokeFailure>)>) -> Vec<String> {
+    results
         .into_iter()
         .filter_map(|(id, res)| match res {
-            Ok(_) => Some(id),
+            Ok(()) => Some(id),
             Err(err) => {
                 log::warn!("plugin hook {kind:?} failed for {id}: {err:?}");
                 None
             }
         })
-        .collect())
+        .collect()
+}
+
+/// Tells the plugins that watch metrics of those that changed on server
+/// [target_id]; the plugins that were. The rest is as for
+/// [`plugin_dispatch_hook`].
+pub async fn plugin_tell_metric_changes(
+    target_id: String,
+    excluded_plugins: Option<Vec<String>>,
+    locale: Option<String>,
+    host_call: impl Fn(String, PluginHostCall) -> DartFnFuture<PluginHostReply> + Send + Sync + 'static,
+) -> Result<Vec<String>, PluginBridgeError> {
+    let mgr = get_manager().await?;
+    let metrics = mgr.metrics();
+    let excluded = excluded_plugins.map(|v| v.into_iter().collect::<std::collections::BTreeSet<_>>());
+    let host_call: Arc<HookHostCall> = Arc::new(host_call);
+    let results = mgr
+        .dispatch_metric_changes(&target_id, excluded.as_ref(), |plugin_id, policy, cancel| {
+            unattended_bridge(&host_call, "hook", plugin_id, policy, Some(&target_id), locale.as_deref(), cancel, &metrics)
+        })
+        .await;
+    Ok(heard(HookKind::MetricsChanged, results))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginPowerAction {
+    Shutdown,
+    Reboot,
+    Suspend,
+}
+
+/// What is about to be done to a server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginGuardedAction {
+    /// [action] as `sbm_parser::container::ContainerAction` names it, on the
+    /// container or image [target]; empty for one about all of them.
+    Container { target: String, action: String },
+    Power { action: PluginPowerAction },
+    /// The paths deleted, a folder with what is in it.
+    FileDelete { paths: Vec<String> },
+}
+
+impl From<PluginGuardedAction> for GuardedAction {
+    fn from(action: PluginGuardedAction) -> Self {
+        match action {
+            PluginGuardedAction::Container { target, action } => Self::Container(TargetAction { target, action }),
+            PluginGuardedAction::Power { action } => Self::Power(match action {
+                PluginPowerAction::Shutdown => PowerAction::Shutdown,
+                PluginPowerAction::Reboot => PowerAction::Reboot,
+                PluginPowerAction::Suspend => PowerAction::Suspend,
+            }),
+            PluginGuardedAction::FileDelete { paths } => Self::FileDelete(paths),
+        }
+    }
+}
+
+/// A plugin that does not let an action be done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginObjection {
+    pub id: String,
+    pub title: String,
+    /// In the plugin's words, empty when it gave none; none when it did not
+    /// answer and is set to refuse then.
+    pub reason: Option<String>,
+}
+
+impl From<Objection> for PluginObjection {
+    fn from(Objection { id, title, reason }: Objection) -> Self {
+        Self { id, title, reason }
+    }
+}
+
+/// Asks the plugins that guard [action] whether it may be done to server
+/// [target_id]; those that object. The rest is as for [`plugin_dispatch_hook`].
+pub async fn plugin_guard(
+    action: PluginGuardedAction,
+    target_id: String,
+    excluded_plugins: Option<Vec<String>>,
+    locale: String,
+    host_call: impl Fn(String, PluginHostCall) -> DartFnFuture<PluginHostReply> + Send + Sync + 'static,
+) -> Result<Vec<PluginObjection>, PluginBridgeError> {
+    let mgr = get_manager().await?;
+    let metrics = mgr.metrics();
+    let excluded = excluded_plugins.map(|v| v.into_iter().collect::<std::collections::BTreeSet<_>>());
+    let host_call: Arc<HookHostCall> = Arc::new(host_call);
+    let objections = mgr
+        .guard(&target_id, &action.into(), excluded.as_ref(), &locale, |plugin_id, policy, cancel| {
+            unattended_bridge(&host_call, "guard", plugin_id, policy, Some(&target_id), Some(&locale), cancel, &metrics)
+        })
+        .await;
+    Ok(objections.into_iter().map(Into::into).collect())
+}
+
+/// What one kind of a plugin's entry points used, in microseconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginEntryUsage {
+    pub kind: PluginExportKind,
+    pub calls: i64,
+    /// Those that ended without an answer: a crash, no time left, cancelled.
+    pub unanswered: i64,
+    /// Time the plugin itself ran.
+    pub cpu_us: i64,
+    pub max_cpu_us: i64,
+    /// Time its calls took, what they waited for included.
+    pub wall_us: i64,
+    pub max_wall_us: i64,
+}
+
+/// A probe the app runs for a plugin on its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginProbeCadence {
+    pub id: String,
+    /// While the server's page is open, and otherwise.
+    pub focused_secs: u32,
+    pub background_secs: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginUsage {
+    pub loaded_secs: i64,
+    /// The most memory one instance held, in bytes.
+    pub peak_memory: i64,
+    pub entries: Vec<PluginEntryUsage>,
+    pub probes: Vec<PluginProbeCadence>,
+}
+
+/// What plugin [id]'s calls used since it was loaded; none before its first.
+pub async fn plugin_usage(id: String) -> Result<Option<PluginUsage>, PluginBridgeError> {
+    let (usage, probes) = get_manager().await?.usage(&id)?;
+    let Some(usage) = usage else { return Ok(None) };
+    let secs = |ms: u64| (ms / 1000) as u32;
+    let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+    Ok(Some(PluginUsage {
+        loaded_secs: count(usage.loaded_secs),
+        peak_memory: count(usage.peak_memory),
+        entries: usage
+            .entries
+            .into_iter()
+            .map(|(kind, e)| PluginEntryUsage {
+                kind: kind.into(),
+                calls: count(e.calls),
+                unanswered: count(e.unanswered),
+                cpu_us: count(e.cpu_us),
+                max_cpu_us: count(e.max_cpu_us),
+                wall_us: count(e.wall_us),
+                max_wall_us: count(e.max_wall_us),
+            })
+            .collect(),
+        probes: probes
+            .into_iter()
+            .filter_map(|p| {
+                let (focused, background) = (p.tier.interval_ms(true)?, p.tier.interval_ms(false)?);
+                Some(PluginProbeCadence { id: p.id, focused_secs: secs(focused), background_secs: secs(background) })
+            })
+            .collect(),
+    }))
 }
 
 /// Evicts idle resident Wasmtime Stores older than [max_age_secs] (or all idle
@@ -1875,6 +2448,7 @@ struct ProbeParseHost {
     callback: Arc<HostCallback>,
     plugin_id: String,
     target_id: String,
+    settings: Vec<SettingDef>,
     metrics: Arc<MetricStore>,
 }
 
@@ -1898,6 +2472,14 @@ impl AppHost for ProbeParseHost {
 
     async fn log(&self, level: wit::sbm::app::host::Level, message: String) {
         let _ = (self.callback)(PluginHostCall::Log { level: level.into(), message }).await;
+    }
+
+    fn settings(&self) -> &[SettingDef] {
+        &self.settings
+    }
+
+    async fn setting(&self, key: &str, secret: bool) -> Result<Option<serde_json::Value>, AppError> {
+        host_setting(self.callback.as_ref(), key, secret).await
     }
 
     async fn exec(&self, _script: String, _stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
@@ -2074,6 +2656,7 @@ async fn fan_out_and_parse(
             callback: Arc::new(move |call| (cb)(pid_cb.clone(), call)),
             plugin_id: plugin_id.clone(),
             target_id: target_id.to_string(),
+            settings: mgr.settings(&plugin_id).unwrap_or_default(),
             metrics: metrics.clone(),
         });
         let task_id = join_set

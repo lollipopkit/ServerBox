@@ -64,6 +64,9 @@
   /// `undefined` where the agent is older than the setting: not shown, not sent.
   let diskCountsNetwork = $state<boolean | undefined>(undefined)
   let rules = $state<MonitoringRule[]>([])
+  /// What a rule over an installed app's metric may name; none from an agent
+  /// without them.
+  let pluginMetrics = $state<string[]>([])
   let corsOrigins = $state<string[]>([])
   let newOrigin = $state('')
   // Absent means no cleanup runs at all, not "the defaults apply" — so this is
@@ -117,7 +120,13 @@
 
   async function load() {
     await loadSettings()
-    await loadCustomCmds()
+    await Promise.all([
+      loadCustomCmds(),
+      api.pluginMetricKeys().then(
+        (keys) => (pluginMetrics = keys),
+        () => (pluginMetrics = []),
+      ),
+    ])
   }
 
   async function loadSettings() {
@@ -380,6 +389,7 @@
             <Markdown text={$LL.ruleHelpType()} />
             <Markdown text={$LL.ruleHelpMatcher()} />
             <Markdown text={$LL.ruleHelpThreshold()} />
+            <Markdown text={$LL.ruleHelpPlugin({ metric: 'plugin.acme.disk.wear', series: 'plugin.acme.disk.wear{disk=sda}' })} />
           </div>
         </Disclosure>
       </div>
@@ -394,10 +404,18 @@
             <Input label={$LL.ruleName()} placeholder={$LL.ruleNamePlaceholder()} bind:value={rule.name} />
             <Input label={$LL.ruleType()} placeholder="cpu / memory / ..." bind:value={rule.monitor_type} onchange={() => (rules[i] = afterTypeChange(rule))} />
             <Input label={$LL.ruleThreshold()} placeholder={$LL.ruleThresholdPlaceholder()} bind:value={rule.threshold} />
-            <Input label={$LL.ruleMatcher()} placeholder={$LL.ruleMatcherPlaceholder()} bind:value={rule.matcher} />
+            <Input
+              label={$LL.ruleMatcher()}
+              placeholder={$LL.ruleMatcherPlaceholder()}
+              list={rule.monitor_type === 'plugin' ? 'plugin-metrics' : undefined}
+              bind:value={rule.matcher}
+            />
           </div>
         </div>
       {/each}
+      <datalist id="plugin-metrics">
+        {#each pluginMetrics as key (key)}<option value={key}></option>{/each}
+      </datalist>
       <div class="py-[7px]">
         <Button variant="tinted" size="sm" icon="add" onclick={addRule}>{$LL.addRule()}</Button>
       </div>

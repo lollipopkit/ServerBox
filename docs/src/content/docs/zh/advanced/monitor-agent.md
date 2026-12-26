@@ -68,7 +68,7 @@ https://raw.githubusercontent.com/lollipopkit/ServerBox/main/monitor/install.sh
 请严格遵循以下规则格式：
 
 - 每条规则为一个 `[[monitoring.rules]]` 表，包含 `name`、`monitor_type`、`matcher` 和 `threshold` 四个字段。
-- `monitor_type` 可取 cpu、memory、swap、disk、network、temperature（也兼容 `mem`、`net`、`temp`）。填写其他值时，Monitor 仅记录日志，规则不会触发。
+- `monitor_type` 可取 cpu、memory、swap、disk、network、temperature、plugin（也兼容 `mem`、`net`、`temp`）。填写其他值时，Monitor 仅记录日志，规则不会触发。
 - `matcher` 指定要评估的指标子项：`cpu0` 表示单个核心，memory 和 swap 可填 `used`/`free`/`avail`，network 可填 `rx`/`tx`，disk 和 temperature 忽略此字段。
 - `matcher` **不是**网卡名或挂载点。若将 network 规则写为 `matcher = "eth0"`，Monitor 会将其视作统计全部网卡的收发总和，而非单独统计 eth0。
 - `threshold` 格式为“比较符 + 数值 + 单位”，例如 `>=80%`、`<10%`、`>10m/s`、`>=70c`。省略比较符时默认为 `<`（即 `80%` 表示“低于 80%”）。
@@ -341,6 +341,8 @@ threshold = ">=80%"
 | `network` | `tx` 或 `out` | 发送速度 |
 | `network` | 留空或其他值 | 接收加发送 |
 | `temperature` | 忽略 | Monitor 上报的机器温度 |
+| `plugin` | 指标的 key，如 `plugin.acme.disk.wear` | 已安装应用上报的该指标；有多个序列时，任意一个满足条件即触发 |
+| `plugin` | key 加标签，如 `plugin.acme.disk.wear{disk=sda}` | 具有这些标签的序列 |
 
 从 Go 版 Monitor 迁移的配置仍可使用 `mem`、`net` 和 `temp` 别名；其他未知指标名称会在每个采集周期记录一次日志，对应规则不会触发。
 
@@ -366,6 +368,8 @@ threshold = ">=80%"
 | `c` | 温度 | `temperature` |
 | 体积后加 `/s`，如 `10m/s` | 速度 | `network` |
 | `b`、`k`、`m`、`g`、`t` | 体积 | `network` |
+
+`plugin` 规则可以使用以上任意单位、不带单位的数值（`>=20`、`<0.5`），状态或文本类指标使用 `=offline`、`!=online`。`%` 会将比例类指标换算为百分比后比较。超过 10 分钟未更新的读数视为没有读数。面板会列出已安装应用当前上报的 key。
 
 network 的体积单位使用 1024 进制并采用小写。单位与指标不匹配时（例如 `network` 规则使用 `>=80%`），App 和面板无法保存该规则；写在 `config.toml` 中时，Monitor 会记录错误日志，规则不会触发。
 

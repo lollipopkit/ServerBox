@@ -1,5 +1,7 @@
 use crate::{core::config::{Config, MonitoringRule}, monitoring::SystemMetrics, utils::error::Result, monitoring::velocity::VelocityManager};
+use crate::monitoring::plugin_rules;
 use crate::monitoring::threshold::{Threshold, ThresholdType};
+use sbm_app_runtime::metrics::{MetricStore, now_ms};
 use tracing::{info, warn};
 
 /// A rule over its threshold at a check: the rule as configured and the
@@ -36,11 +38,12 @@ impl Firing {
 pub async fn check_rules_with_velocity(
     metrics: &SystemMetrics,
     config: &Config,
-    velocity_manager: &VelocityManager
+    velocity_manager: &VelocityManager,
+    published: &MetricStore,
 ) -> Result<Vec<Firing>> {
     let mut firing = Vec::new();
     for rule in &config.get_monitoring().rules {
-        match check_enhanced_rule(rule, metrics, velocity_manager).await {
+        match check_enhanced_rule(rule, metrics, velocity_manager, published).await {
             Ok(Some(fired)) => firing.push(fired),
             Ok(None) => {}
             Err(e) => warn!("Failed to check enhanced rule '{}': {}", rule.name, e),
@@ -63,6 +66,8 @@ pub enum RuleKind {
     Disk,
     Network,
     Temperature,
+    /// A metric an installed app publishes, named by the matcher.
+    Plugin,
 }
 
 impl RuleKind {
@@ -84,6 +89,7 @@ impl RuleKind {
             "disk" => Some(Self::Disk),
             "network" | "net" => Some(Self::Network),
             "temperature" | "temp" => Some(Self::Temperature),
+            "plugin" => Some(Self::Plugin),
             _ => None,
         }
     }
@@ -94,6 +100,7 @@ impl RuleKind {
             Self::Cpu | Self::Memory | Self::Swap | Self::Disk => PERCENT,
             Self::Temperature => TEMPERATURE,
             Self::Network => SPEED,
+            Self::Plugin => ANY,
         }
     }
 }
@@ -101,6 +108,8 @@ impl RuleKind {
 const PERCENT: &[ThresholdType] = &[ThresholdType::Percent];
 const TEMPERATURE: &[ThresholdType] = &[ThresholdType::Temperature];
 const SPEED: &[ThresholdType] = &[ThresholdType::Speed, ThresholdType::Size];
+const ANY: &[ThresholdType] =
+    &[ThresholdType::Percent, ThresholdType::Size, ThresholdType::Speed, ThresholdType::Temperature, ThresholdType::Number];
 
 /// What a memory or swap rule compares, by its matcher: blank is the share in
 /// use.
@@ -148,23 +157,28 @@ fn memory_part(kind: RuleKind, matcher: &str) -> std::result::Result<MemoryPart,
 /// its metric is measured in, and a matcher that names one of its readings. A
 /// rule that fails this never fires.
 pub fn validate(rule: &MonitoringRule) -> std::result::Result<(), String> {
-    let threshold = Threshold::parse(&rule.threshold).map_err(|_| format!("Invalid threshold format: {}", rule.threshold))?;
     let kind = RuleKind::parse(&rule.monitor_type).ok_or_else(|| format!("Unknown monitor type: {}", rule.monitor_type))?;
-    if !kind.thresholds().contains(&threshold.threshold_type) {
-        return Err(format!("Threshold {} has a unit {} is not measured in", rule.threshold, rule.monitor_type));
+    // A plugin's is compared with a state or a plain number too.
+    if kind != RuleKind::Plugin {
+        let threshold = Threshold::parse(&rule.threshold).map_err(|_| format!("Invalid threshold format: {}", rule.threshold))?;
+        if !kind.thresholds().contains(&threshold.threshold_type) {
+            return Err(format!("Threshold {} has a unit {} is not measured in", rule.threshold, rule.monitor_type));
+        }
     }
     match kind {
         RuleKind::Cpu => cpu_core(&rule.matcher).map(drop),
         RuleKind::Memory | RuleKind::Swap => memory_part(kind, &rule.matcher).map(drop),
         // Anything but a direction is both of them together.
         RuleKind::Network | RuleKind::Disk | RuleKind::Temperature => Ok(()),
+        RuleKind::Plugin => plugin_rules::validate(rule),
     }
 }
 
 async fn check_enhanced_rule(
     rule: &MonitoringRule, 
     metrics: &SystemMetrics, 
-    velocity_manager: &VelocityManager
+    velocity_manager: &VelocityManager,
+    published: &MetricStore,
 ) -> Result<Option<Firing>> {
     let Some(kind) = RuleKind::parse(&rule.monitor_type) else {
         warn!("Unknown monitor type: {}", rule.monitor_type);
@@ -178,6 +192,7 @@ async fn check_enhanced_rule(
         RuleKind::Disk => check_disk_rule(rule, metrics).await?,
         RuleKind::Network => check_network_rule(rule, metrics, velocity_manager).await?,
         RuleKind::Temperature => check_temperature_rule(rule, metrics).await?,
+        RuleKind::Plugin => plugin_rules::check(rule, published, now_ms()),
     };
 
     if should_alert {

@@ -24,6 +24,8 @@ export function permissionText(ll: TranslationFunctions, permission: string): st
       return ll.settingsPermProviders()
     case 'events':
       return ll.settingsPermEvents()
+    case 'guard':
+      return ll.settingsPermGuard()
     case 'network':
       return ll.settingsPermNetwork()
     default:

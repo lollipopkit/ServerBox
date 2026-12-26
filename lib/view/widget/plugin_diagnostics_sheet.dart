@@ -99,6 +99,8 @@ Future<void> showPluginDiagnosticsSheet(
   required ffi.PluginInfo plugin,
   required PluginService service,
 }) async {
+  final usage = await service.usageOf(plugin.id);
+  if (!context.mounted) return;
   await showRowsSheet<void>(
     context,
     title: l10n.pluginDiagnostics,
@@ -124,6 +126,10 @@ Future<void> showPluginDiagnosticsSheet(
           ],
         ),
         const SizedBox(height: 12),
+        if (usage != null) ...[
+          PluginUsageView(usage: usage),
+          const SizedBox(height: 12),
+        ],
         if (calls.isNotEmpty) ...[
           for (final c in calls.take(20))
             Padding(
@@ -209,7 +215,7 @@ Future<void> showPluginDiagnosticsSheet(
               ),
             ),
         ],
-        if (calls.isEmpty && execs.isEmpty)
+        if (usage == null && calls.isEmpty && execs.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 20),
             child: Center(
@@ -229,6 +235,79 @@ Future<void> showPluginDiagnosticsSheet(
       Btn.cancel(),
     ],
   );
+}
+
+/// What a plugin used since it was loaded: in all, by what called it, and the
+/// probes the app runs for it.
+class PluginUsageView extends StatelessWidget {
+  const PluginUsageView({super.key, required this.usage});
+
+  final ffi.PluginUsage usage;
+
+  static String _time(int us) => us < 1000000
+      ? '${(us / 1000).toStringAsFixed(us < 10000 ? 1 : 0)}ms'
+      : '${(us / 1000000).toStringAsFixed(1)}s';
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = [...usage.entries]
+      ..sort((a, b) => b.cpuUs.compareTo(a.cpuUs));
+    final cpu = entries.fold(0, (sum, e) => sum + e.cpuUs);
+    const mono = TextStyle(fontFamily: 'monospace', fontSize: 12);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(l10n.pluginUsage, style: Theme.of(context).textTheme.labelMedium),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _MetricChip(label: l10n.pluginUsageCpu, value: _time(cpu)),
+            _MetricChip(
+              label: l10n.pluginUsageMemory,
+              value: usage.peakMemory.bytes2Str,
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        CardX(
+          radius: kSurfaceCardRadius,
+          child: Column(
+            children: [
+              for (final e in entries)
+                ListTile(
+                  dense: true,
+                  title: Text(e.kind.name, style: mono),
+                  subtitle: Text(
+                    [
+                      '${l10n.pluginDiagCalls}: ${e.calls}',
+                      if (e.unanswered > 0)
+                        '${l10n.pluginDiagErrors}: ${e.unanswered}',
+                      l10n.pluginUsageLongest(_time(e.maxCpuUs)),
+                    ].join(' · '),
+                    style: UIs.text12Grey,
+                  ),
+                  trailing: Text(_time(e.cpuUs), style: mono),
+                ),
+              for (final p in usage.probes)
+                ListTile(
+                  dense: true,
+                  title: Text(p.id, style: mono),
+                  subtitle: Text(
+                    l10n.pluginUsageEvery(
+                      '${p.backgroundSecs}s',
+                      '${p.focusedSecs}s',
+                    ),
+                    style: UIs.text12Grey,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _MetricChip extends StatelessWidget {

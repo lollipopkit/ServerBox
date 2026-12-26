@@ -6,6 +6,7 @@ mod script;
 #[path = "monitoring.rs"]
 mod service;
 pub mod push;
+pub mod plugin_rules;
 pub mod rules;
 pub mod size;
 pub mod threshold;

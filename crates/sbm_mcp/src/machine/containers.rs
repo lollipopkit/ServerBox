@@ -28,6 +28,7 @@ use sbm_parser::container::{
     Container, ContainerAction, ContainerActionError, ContainerCmd, ContainerImage, ContainerStats, ContainerType,
     DiskUsage, SEPARATOR_PREFIX,
 };
+use sbm_parser::guard::{Objection, explain};
 
 /// A container listing plus one stats sample, on a host with many containers,
 /// is the largest thing read here. The cap is here so a runtime that prints
@@ -165,24 +166,54 @@ pub async fn listing(
     Ok(read(m, part, id, None).await)
 }
 
+/// Why a container action was not done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    /// A value that cannot be used, or nothing to do it with.
+    Action(ContainerActionError),
+    /// The host does not let it ([`Machine::container_allowed`]).
+    Guarded(Vec<Objection>),
+}
+
+impl From<ContainerActionError> for Refused {
+    fn from(issue: ContainerActionError) -> Self {
+        Self::Action(issue)
+    }
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Action(issue) => write!(f, "refused: {issue} ({})", issue.code()),
+            Self::Guarded(objections) => f.write_str(&explain(objections)),
+        }
+    }
+}
+
 /// Performs one container action and answers the refreshed listing, with the
 /// action's own `exit_code` and `output` when it ran.
-/// Refused, and recorded as refused, when a value cannot be used or no
-/// runtime answers.
-pub async fn apply(m: &dyn Machine, action: ContainerAction) -> Result<Value, ContainerActionError> {
+/// Refused, and recorded as refused, when a value cannot be used, no runtime
+/// answers or the host does not let it.
+pub async fn apply(m: &dyn Machine, action: ContainerAction) -> Result<Value, Refused> {
     let what = format!("containers {}", action_subject(&action));
     // Refused before the runtime is probed, let alone run: a value that could
     // never be answered costs the machine nothing.
     if let Err(issue) = action.validate() {
         change(m, Stage::Refused, &what, Some(issue.code())).await;
-        return Err(issue);
+        return Err(issue.into());
     }
     let Some(runtime) = detect_runtime(m).await else {
         let issue = ContainerActionError::NoRuntime;
         change(m, Stage::Refused, &what, Some(issue.code())).await;
-        return Err(issue);
+        return Err(issue.into());
     };
     let command = action.exec(runtime)?;
+    if let Err(objections) = m.container_allowed(&action).await {
+        // By whom: why is the plugin's own text.
+        let by: Vec<_> = objections.iter().map(|o| o.id.as_str()).collect();
+        change(m, Stage::Refused, &what, Some(&by.join(", "))).await;
+        return Err(Refused::Guarded(objections));
+    }
 
     // The subject is the action and the container it named — never a command
     // line.
@@ -613,10 +644,23 @@ mod tests {
     async fn an_action_without_a_runtime_is_refused() {
         let m = Fake::new(SystemType::Linux, vec![("", failed("sh: docker: not found", 127))]);
         let action: ContainerAction = serde_json::from_value(serde_json::json!({ "action": "stop", "id": "web" })).unwrap();
-        assert_eq!(apply(&m, action).await.unwrap_err(), ContainerActionError::NoRuntime);
+        assert_eq!(apply(&m, action).await.unwrap_err(), Refused::Action(ContainerActionError::NoRuntime));
         assert_eq!(m.audits.lock().unwrap().len(), 1);
         // The two version probes, and not the action.
         let asked = m.asked.lock().unwrap();
         assert_eq!(asked.len(), 2, "{asked:?}");
+    }
+
+    #[tokio::test]
+    async fn an_action_the_host_does_not_let_is_not_run() {
+        let objection = Objection { id: "acme.keep".into(), title: "Keep".into(), reason: Some("in use".into()) };
+        let m = Fake { objections: vec![objection.clone()], ..Fake::new(SystemType::Linux, vec![("version", ok("{}"))]) };
+        let refused = apply(&m, ContainerAction::Stop { id: "web".into() }).await.unwrap_err();
+        assert_eq!(refused.to_string(), "refused by Keep: in use");
+        assert_eq!(refused, Refused::Guarded(vec![objection]));
+        assert!(!m.asked.lock().unwrap().iter().any(|asked| asked.contains(" stop ")));
+        let audits = m.audits.lock().unwrap();
+        assert!(audits.len() == 1 && audits[0].contains("Refused") && audits[0].contains("acme.keep"), "{audits:?}");
+        assert!(!audits[0].contains("in use"));
     }
 }

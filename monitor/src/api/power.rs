@@ -20,11 +20,13 @@ use std::sync::Arc;
 
 use ntex::web::{self, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
+use sbm_app_runtime::guards::{self as guard, GuardedAction, Objection};
 use sbm_parser::script::ShellFunc;
 
 use super::machine;
 use super::server::AppState;
 use super::ws::audit::{Action, Event, Kind, Outcome};
+use crate::apps::guards;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -62,6 +64,16 @@ pub struct PowerRequest {
     pub(crate) password: Option<String>,
 }
 
+impl From<PowerAction> for guard::PowerAction {
+    fn from(action: PowerAction) -> Self {
+        match action {
+            PowerAction::Shutdown => Self::Shutdown,
+            PowerAction::Reboot => Self::Reboot,
+            PowerAction::Suspend => Self::Suspend,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub(crate) struct PowerResponse {
     /// Null when the command did not exit on its own: killed at the timeout,
@@ -81,6 +93,8 @@ pub(crate) enum PowerRefused {
     Script,
     /// The command could not be run at all.
     Failed(String),
+    /// Installed apps object.
+    Guarded(Vec<Objection>),
 }
 
 pub async fn power(
@@ -96,6 +110,7 @@ pub async fn power(
     };
     match perform(&state, body.into_inner(), gated.remote_ip).await {
         Ok(response) => Ok(HttpResponse::Ok().json(&response)),
+        Err(PowerRefused::Guarded(objections)) => Ok(guards::refused(&objections)),
         Err(PowerRefused::Script | PowerRefused::Failed(_)) => {
             Ok(HttpResponse::InternalServerError().build())
         }
@@ -105,12 +120,21 @@ pub async fn power(
 /// Runs one power action, recording it as the route does. Shared with the MCP
 /// tool; the transport rule is the caller's, asked before this runs.
 pub(crate) async fn perform(
-    state: &AppState,
+    state: &Arc<AppState>,
     body: PowerRequest,
     remote_ip: Option<String>,
 ) -> Result<PowerResponse, PowerRefused> {
     let action = body.action;
     let what = format!("power {}", action.as_str());
+
+    if let Err(objections) = guards::check(state, &GuardedAction::Power(action.into())).await {
+        Event::new(Kind::Machine, Action::Denied, Outcome::Denied)
+            .remote_ip(remote_ip)
+            .detail(format!("{what}: {}", guards::ids(&objections)))
+            .record(&state.db)
+            .await;
+        return Err(PowerRefused::Guarded(objections));
+    }
 
     let cmd = match crate::monitoring::local_script_command(action.shell_func()) {
         Ok(cmd) => cmd,

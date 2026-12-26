@@ -2001,6 +2001,11 @@ class AppLocalizationsDe extends AppLocalizations {
       'Messwert: cpu / memory / swap / disk / network / temperature. Ziel: cpu0 für einen Kern, used / free / avail für Speicher, rx / tx für Netzwerk; disk und temperature ignorieren dieses Feld. Schwellenwert: Vergleichsoperator und Wert, etwa >=80%, >=70c oder >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Ziel: der Schlüssel einer Metrik, die ein Plugin veröffentlicht, etwa $metric, oder $series für eine ihrer Reihen. Schwelle: ein Wert mit oder ohne Einheit (>=20, <20%) oder ein Zustand (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Benachrichtigungskanäle';
 
   @override
@@ -5025,6 +5030,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get kbAppSettings => 'Einstellungen öffnen';
 
   @override
+  String get kbAppCommands => 'Plugins und Befehle';
+
+  @override
   String get kbSettingsSearch => 'Einstellungen: suchen';
 
   @override
@@ -6894,6 +6902,52 @@ class AppLocalizationsDe extends AppLocalizations {
       'Erfahren, wann Terminals geöffnet und geschlossen werden, ihre Befehle und Dateiübertragungen enden und Container sich ändern, ohne die Inhalte';
 
   @override
+  String get pluginPermGuard =>
+      'Vor Aktionen an Containern, Dateien und der Stromversorgung eines Servers gefragt werden und sie ablehnen';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin hat dies abgelehnt.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin hat dies abgelehnt: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin muss dies erlauben und hat nicht geantwortet.';
+  }
+
+  @override
+  String get pluginSettingRequired => 'Erforderlich';
+
+  @override
+  String get pluginAgentCommands => 'Befehle für Agenten';
+
+  @override
+  String get pluginSettingNumber => 'Eine Zahl eingeben';
+
+  @override
+  String get pluginSettingWhole => 'Eine ganze Zahl eingeben';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Mindestens $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Höchstens $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'Zwischen $min und $max';
+  }
+
+  @override
   String get pluginPermProviders =>
       'Auf KI-Modellanbieter und deren Schlüssel zugreifen';
 
@@ -7310,6 +7364,40 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get pluginDiagHostCalls => 'Host';
+
+  @override
+  String get pluginUsage => 'Ressourcenverbrauch';
+
+  @override
+  String get pluginUsageCpu => 'CPU-Zeit';
+
+  @override
+  String get pluginUsageMemory => 'Speicherspitze';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return 'längster $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return 'alle $background, auf der Serverseite alle $focused';
+  }
+
+  @override
+  String pluginBatchServers(String count) {
+    return 'Auf $count Servern';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '$done von $total fertig';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count fehlgeschlagen';
+  }
 
   @override
   String pluginDiagExitCode(int code) {

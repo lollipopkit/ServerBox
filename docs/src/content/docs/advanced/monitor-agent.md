@@ -89,7 +89,8 @@ Use this exact rule format:
 
 - A rule is a `[[monitoring.rules]]` table with `name`, `monitor_type`,
   `matcher` and `threshold`.
-- `monitor_type` is one of cpu, memory, swap, disk, network, temperature.
+- `monitor_type` is one of cpu, memory, swap, disk, network, temperature,
+  plugin.
   `mem`, `net` and `temp` are accepted as well. Anything else is logged and
   the rule will never fire.
 - `matcher` picks part of the metric: `cpu0` for a single core,
@@ -578,6 +579,8 @@ threshold = ">=80%"
 | `network` | `tx` or `out` | Transmit speed |
 | `network` | Blank or anything else | Receive plus transmit |
 | `temperature` | Ignored | The reading the Monitor reports as the machine's temperature |
+| `plugin` | A metric's key, `plugin.acme.disk.wear` | What an installed app publishes under it; with several series, any of them is enough |
+| `plugin` | A key and labels, `plugin.acme.disk.wear{disk=sda}` | The series with these labels |
 
 Configurations migrated from the Go version of Monitor may also use `mem`,
 `net`, and `temp`; other unknown metrics are logged once per cycle and their
@@ -607,6 +610,11 @@ The unit must match the metric:
 | `c` | Temperature | `temperature` |
 | `/s` after a size, as in `10m/s` | Speed | `network` |
 | `b`, `k`, `m`, `g`, `t` | Size | `network` |
+
+A `plugin` rule takes any of these, a value without a unit (`>=20`, `<0.5`), or
+for a metric that is a state or a text `=offline` and `!=online`. `%` compares a
+ratio as a percentage. A reading older than 10 minutes counts as none. The
+panel offers the keys installed apps publish now.
 
 Network sizes use base 1024 and lowercase units. If a unit does not match its
 metric, such as `>=80%` on a `network` rule, the App and the panel cannot save

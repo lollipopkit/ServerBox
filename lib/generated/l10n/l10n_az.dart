@@ -1989,6 +1989,11 @@ class AppLocalizationsAz extends AppLocalizations {
       'Metrika: cpu / memory / swap / disk / network / temperature. Uyğunlaşdırıcı: bir nüvə üçün cpu0, yaddaş üçün used / free / avail, şəbəkə üçün rx / tx; disk və temperatur bunu nəzərə almır. Hədd: >=80%, >=70c və ya >10m/s kimi müqayisə operatoru və dəyər.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Uyğunlaşdırıcı: plaqinin yayımladığı metrikanın açarı, məsələn $metric, yaxud onun bir sırası üçün $series. Hədd: vahidli və ya vahidsiz qiymət (>=20, <20%) və ya vəziyyət (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Bildiriş kanalları';
 
   @override
@@ -4964,6 +4969,9 @@ class AppLocalizationsAz extends AppLocalizations {
   String get kbAppSettings => 'Parametrləri aç';
 
   @override
+  String get kbAppCommands => 'Plaginlər və əmrlər';
+
+  @override
   String get kbSettingsSearch => 'Parametrlər: axtar';
 
   @override
@@ -6802,6 +6810,52 @@ class AppLocalizationsAz extends AppLocalizations {
       'Terminalların açılıb-bağlanması, əmrlərinin və fayl köçürmələrinin bitməsi, konteynerlərin dəyişməsi barədə məlumat al (məzmunu olmadan)';
 
   @override
+  String get pluginPermGuard =>
+      'Serverin konteynerləri, faylları və enerjisi üzərində əməliyyatlardan əvvəl soruşulmaq və imtina etmək';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin bundan imtina etdi.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin bundan imtina etdi: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin buna icazə verməlidir, lakin cavab vermədi.';
+  }
+
+  @override
+  String get pluginSettingRequired => 'Tələb olunur';
+
+  @override
+  String get pluginAgentCommands => 'Agentlər üçün əmrlər';
+
+  @override
+  String get pluginSettingNumber => 'Rəqəm daxil edin';
+
+  @override
+  String get pluginSettingWhole => 'Tam ədəd daxil edin';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Ən azı $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Ən çoxu $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return '$min ilə $max arasında';
+  }
+
+  @override
   String get pluginPermProviders =>
       'AI model provayderlərinə və açarlarına daxil ol';
 
@@ -7205,6 +7259,40 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get pluginDiagHostCalls => 'Host';
+
+  @override
+  String get pluginUsage => 'İstifadə olunan resurslar';
+
+  @override
+  String get pluginUsageCpu => 'CPU vaxtı';
+
+  @override
+  String get pluginUsageMemory => 'Yaddaş piki';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return 'ən uzun $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return 'hər $background, server səhifəsində hər $focused';
+  }
+
+  @override
+  String pluginBatchServers(String count) {
+    return '$count serverdə';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '$done/$total tamamlandı';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count uğursuz';
+  }
 
   @override
   String pluginDiagExitCode(int code) {

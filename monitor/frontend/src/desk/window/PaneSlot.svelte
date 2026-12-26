@@ -46,6 +46,7 @@
       return parent.storage
     },
     handlers: (path, kind) => parent.handlers(path, kind),
+    commands: (target) => parent.commands(target),
     addPathIcon: (path, label) => parent.addPathIcon(path, label),
     reloadApps: () => parent.reloadApps(),
     get active() {

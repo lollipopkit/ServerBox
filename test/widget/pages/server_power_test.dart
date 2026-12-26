@@ -5,16 +5,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/plugin/plugin_objection.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/app/scripts/shell_func.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 import 'package:server_box/view/page/server/widget/server_power.dart';
 
+import '../../helpers/plugin_hooks.dart';
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
 import '../../helpers/test_db.dart';
@@ -81,6 +86,7 @@ void main() {
     WidgetTester tester, {
     required _FakeServerNotifier notifier,
     required String serverId,
+    RecordingHooks? plugins,
   }) async {
     late BuildContext ctx;
     late WidgetRef ref;
@@ -88,6 +94,7 @@ void main() {
       ProviderScope(
         overrides: [
           serverProvider(serverId).overrideWith(() => notifier),
+          ...?plugins?.overrides,
         ],
         child: MaterialApp(
           locale: const Locale('en'),
@@ -133,6 +140,48 @@ void main() {
     expect(ServerPower.icon(ShellFunc.reboot), Icons.restart_alt);
     expect(ServerPower.icon(ShellFunc.shutdown), Icons.power_off);
     expect(ServerPower.icon(ShellFunc.status), Icons.power_settings_new);
+  });
+
+  testWidgets('a plugin that guards power is asked, and its refusal shown', (
+    tester,
+  ) async {
+    final spi = seedSshServer(id: 'p-g', name: 'Prod', host: '10.0.0.2');
+    final exec = _FakeExec();
+    String? refusal = 'backup is running';
+    final plugins = RecordingHooks(const [], onGuard: (_) => refusal);
+    final (ctx, ref) = await pumpHost(
+      tester,
+      notifier: _FakeServerNotifier(
+        ServerState(spi: spi, conn: ServerConn.finished, status: InitStatus.status),
+        exec,
+      ),
+      serverId: spi.id,
+      plugins: plugins,
+    );
+    ref.read(pluginsProvider);
+
+    Future<void> reboot() async {
+      final done = ServerPower.confirmAndRun(ctx, ref, spi, ShellFunc.reboot);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(libL10n.ok));
+      await tester.pumpAndSettle();
+      if (refusal != null) {
+        expect(find.text(objectionText('Hooked', refusal)), findsOneWidget);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+      }
+      await done;
+    }
+
+    await reboot();
+    expect(exec.commands, isEmpty);
+    refusal = null;
+    await reboot();
+    expect(exec.commands, hasLength(1));
+    const asked = ffi_plugin.PluginGuardedAction.power(
+      action: ffi_plugin.PluginPowerAction.reboot,
+    );
+    expect(plugins.guarded, [(spi.id, asked), (spi.id, asked)]);
   });
 
   testWidgets('confirmAndRun executes command after confirmation and skips on cancel', (
@@ -188,15 +237,14 @@ void main() {
     expect(exec.commands.length, 1);
   });
 
-  testWidgets('a confirmed reboot goes on when its page is left', (tester) async {
-    final spi = seedSshServer(id: 'p-left', name: 'Left', host: '10.0.0.7', user: 'ops');
-    SudoPassword.save(spi.id, 'saved-pw');
-    addTearDown(SudoPassword.forgetAll);
-    final exec = _FakeExec(
-      onRun: (_, stdin) => stdin == null
-          ? const ExecResult(exitCode: 1, stdout: '', stderr: 'sudo: no password was provided\n')
-          : const ExecResult(exitCode: 0, stdout: '', stderr: ''),
-    );
+  /// Confirms a reboot on a page of its own, and leaves it before the server
+  /// answers.
+  Future<void> rebootAndLeave(
+    WidgetTester tester, {
+    required Spi spi,
+    required CommandExec exec,
+    RecordingHooks? plugins,
+  }) async {
     final reached = Completer<void>();
     final notifier = _FakeServerNotifier(
       ServerState(spi: spi, conn: ServerConn.finished, status: InitStatus.status),
@@ -208,9 +256,13 @@ void main() {
     final navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [serverProvider(spi.id).overrideWith(() => notifier)],
+        overrides: [
+          serverProvider(spi.id).overrideWith(() => notifier),
+          ...?plugins?.overrides,
+        ],
         child: MaterialApp(
           navigatorKey: navigator,
+          builder: (_, child) => ToastHost(child: child!),
           locale: const Locale('en'),
           localizationsDelegates: app_locale.appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
@@ -235,6 +287,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    if (plugins != null) ref.read(pluginsProvider);
+
     final done = ServerPower.confirmAndRun(context, ref, spi, ShellFunc.reboot);
     await tester.pumpAndSettle();
     await tester.tap(find.text(libL10n.ok));
@@ -245,7 +299,40 @@ void main() {
 
     reached.complete();
     await done;
+  }
+
+  testWidgets('a confirmed reboot goes on when its page is left', (tester) async {
+    final spi = seedSshServer(id: 'p-left', name: 'Left', host: '10.0.0.7', user: 'ops');
+    SudoPassword.save(spi.id, 'saved-pw');
+    addTearDown(SudoPassword.forgetAll);
+    final exec = _FakeExec(
+      onRun: (_, stdin) => stdin == null
+          ? const ExecResult(exitCode: 1, stdout: '', stderr: 'sudo: no password was provided\n')
+          : const ExecResult(exitCode: 0, stdout: '', stderr: ''),
+    );
+    await rebootAndLeave(tester, spi: spi, exec: exec);
     expect(exec.stdins, [null, 'saved-pw\n']);
+  });
+
+  testWidgets('a refusal is told when the page is left', (tester) async {
+    addTearDown(Toast.dismissAll);
+    final spi = seedSshServer(id: 'p-refused', name: 'Left', host: '10.0.0.8');
+    final exec = _FakeExec();
+    await rebootAndLeave(
+      tester,
+      spi: spi,
+      exec: exec,
+      plugins: RecordingHooks(const [], onGuard: (_) => 'backup is running'),
+    );
+    // Built, then done coming in.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(exec.commands, isEmpty);
+    expect(find.text('${libL10n.reboot} Left: ${libL10n.fail}'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    // Not until it settles: the toast would be gone.
+    await tester.pump();
+    expect(find.textContaining(objectionText('Hooked', 'backup is running')), findsOneWidget);
   });
 
   testWidgets('suspend shows suspendTip once and persists showSuspendTip=false', (

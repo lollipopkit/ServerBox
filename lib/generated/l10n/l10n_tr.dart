@@ -1977,6 +1977,11 @@ class AppLocalizationsTr extends AppLocalizations {
       'Metrik: cpu / memory / swap / disk / network / temperature. Eşleştirici: tek bir çekirdek için cpu0, bellek için used / free / avail, ağ için rx / tx; disk ve sıcaklık bunu yok sayar. Eşik: >=80%, >=70c veya >10m/s gibi bir karşılaştırma işleci ve değer.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Eşleştirici: bir eklentinin yayımladığı ölçümün anahtarı, örneğin $metric, ya da tek bir serisi için $series. Eşik: birimli veya birimsiz bir değer (>=20, <20%) ya da bir durum (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Bildirim kanalları';
 
   @override
@@ -4955,6 +4960,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get kbAppSettings => 'Ayarları aç';
 
   @override
+  String get kbAppCommands => 'Eklentiler ve komutlar';
+
+  @override
   String get kbSettingsSearch => 'Ayarlar: ara';
 
   @override
@@ -6802,6 +6810,52 @@ class AppLocalizationsTr extends AppLocalizations {
       'Terminallerin açılıp kapandığını, komutlarının ve dosya aktarımlarının bittiğini ve kapsayıcıların değiştiğini öğren (içerikleri olmadan)';
 
   @override
+  String get pluginPermGuard =>
+      'Bir sunucudaki kapsayıcılar, dosyalar ve güç üzerindeki işlemlerden önce sorulmak ve reddetmek';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin bu işlemi reddetti.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin bu işlemi reddetti: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return 'Buna $plugin izin vermeli, ancak yanıt vermedi.';
+  }
+
+  @override
+  String get pluginSettingRequired => 'Zorunlu';
+
+  @override
+  String get pluginAgentCommands => 'Aracılar için komutlar';
+
+  @override
+  String get pluginSettingNumber => 'Bir sayı girin';
+
+  @override
+  String get pluginSettingWhole => 'Bir tam sayı girin';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'En az $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'En fazla $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return '$min ile $max arasında';
+  }
+
+  @override
   String get pluginPermProviders =>
       'Yapay zeka model sağlayıcılarına ve anahtarlarına eriş';
 
@@ -7204,6 +7258,40 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get pluginDiagHostCalls => 'Ana makine';
+
+  @override
+  String get pluginUsage => 'Kullanılan kaynaklar';
+
+  @override
+  String get pluginUsageCpu => 'CPU süresi';
+
+  @override
+  String get pluginUsageMemory => 'En yüksek bellek';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return 'en uzun $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return 'her $background, sunucu sayfasında $focused';
+  }
+
+  @override
+  String pluginBatchServers(String count) {
+    return '$count sunucuda';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '$done/$total tamamlandı';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count başarısız';
+  }
 
   @override
   String pluginDiagExitCode(int code) {

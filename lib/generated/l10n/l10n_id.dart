@@ -1985,6 +1985,11 @@ class AppLocalizationsId extends AppLocalizations {
       'Metrik: cpu / memory / swap / disk / network / temperature. Pencocok: cpu0 untuk satu core, used / free / avail untuk memori, rx / tx untuk jaringan; disk dan suhu mengabaikannya. Ambang: operator pembanding dan nilai, seperti >=80%, >=70c, atau >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Pencocok: kunci metrik yang diterbitkan plugin, seperti $metric, atau $series untuk salah satu serinya. Ambang: nilai dengan atau tanpa satuan (>=20, <20%), atau keadaan (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Saluran notifikasi';
 
   @override
@@ -4963,6 +4968,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get kbAppSettings => 'Buka pengaturan';
 
   @override
+  String get kbAppCommands => 'Plugin dan perintah';
+
+  @override
   String get kbSettingsSearch => 'Pengaturan: cari';
 
   @override
@@ -6803,6 +6811,52 @@ class AppLocalizationsId extends AppLocalizations {
       'Mengetahui saat terminal dibuka dan ditutup, perintahnya dan transfer file selesai, serta kontainer berubah, tanpa isinya';
 
   @override
+  String get pluginPermGuard =>
+      'Ditanya sebelum tindakan pada kontainer, berkas, dan daya server, dan menolaknya';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin menolak tindakan ini.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin menolak tindakan ini: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin harus mengizinkan ini dan tidak menjawab.';
+  }
+
+  @override
+  String get pluginSettingRequired => 'Wajib diisi';
+
+  @override
+  String get pluginAgentCommands => 'Perintah untuk agen';
+
+  @override
+  String get pluginSettingNumber => 'Masukkan angka';
+
+  @override
+  String get pluginSettingWhole => 'Masukkan bilangan bulat';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Minimal $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Maksimal $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'Antara $min dan $max';
+  }
+
+  @override
   String get pluginPermProviders =>
       'Mengakses penyedia model AI beserta kuncinya';
 
@@ -7204,6 +7258,40 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get pluginDiagHostCalls => 'Host';
+
+  @override
+  String get pluginUsage => 'Sumber daya terpakai';
+
+  @override
+  String get pluginUsageCpu => 'Waktu CPU';
+
+  @override
+  String get pluginUsageMemory => 'Memori puncak';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return 'terlama $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return 'tiap $background, $focused di halaman server';
+  }
+
+  @override
+  String pluginBatchServers(String count) {
+    return 'Di $count server';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '$done dari $total selesai';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count gagal';
+  }
 
   @override
   String pluginDiagExitCode(int code) {

@@ -1994,6 +1994,11 @@ class AppLocalizationsRu extends AppLocalizations {
       'Метрика: cpu / memory / swap / disk / network / temperature. Фильтр: cpu0 для одного ядра, used / free / avail для памяти, rx / tx для сети; для диска и температуры он игнорируется. Порог: оператор сравнения и значение, например >=80%, >=70c или >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Фильтр: ключ метрики, которую публикует плагин, например $metric, или $series для одного её ряда. Порог: значение с единицей или без неё (>=20, <20%) либо состояние (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Каналы уведомлений';
 
   @override
@@ -5005,6 +5010,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get kbAppSettings => 'Открыть настройки';
 
   @override
+  String get kbAppCommands => 'Плагины и команды';
+
+  @override
   String get kbSettingsSearch => 'Настройки: поиск';
 
   @override
@@ -6868,6 +6876,52 @@ class AppLocalizationsRu extends AppLocalizations {
       'Узнавать, когда открываются и закрываются терминалы, завершаются их команды и передачи файлов и меняются контейнеры, без содержимого';
 
   @override
+  String get pluginPermGuard =>
+      'Получать запрос перед действиями с контейнерами, файлами и питанием сервера и отклонять их';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin: действие отклонено.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin: действие отклонено: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin должен разрешить это и не ответил.';
+  }
+
+  @override
+  String get pluginSettingRequired => 'Обязательно';
+
+  @override
+  String get pluginAgentCommands => 'Команды для агентов';
+
+  @override
+  String get pluginSettingNumber => 'Введите число';
+
+  @override
+  String get pluginSettingWhole => 'Введите целое число';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Не меньше $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Не больше $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'От $min до $max';
+  }
+
+  @override
   String get pluginPermProviders =>
       'Использовать провайдеров ИИ-моделей и их ключи';
 
@@ -7272,6 +7326,40 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pluginDiagHostCalls => 'Хост';
+
+  @override
+  String get pluginUsage => 'Использование ресурсов';
+
+  @override
+  String get pluginUsageCpu => 'Время ЦП';
+
+  @override
+  String get pluginUsageMemory => 'Пик памяти';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return 'макс. $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return 'каждые $background, на странице сервера — $focused';
+  }
+
+  @override
+  String pluginBatchServers(String count) {
+    return 'Серверов: $count';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return 'Готово: $done из $total';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return 'Ошибок: $count';
+  }
 
   @override
   String pluginDiagExitCode(int code) {

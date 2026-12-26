@@ -17,6 +17,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
     getSettings: vi.fn(),
     updateSettings: vi.fn(),
     getCustomCmds: vi.fn(),
+    pluginMetricKeys: vi.fn(),
     getPush: vi.fn(),
     listApiTokens: vi.fn(),
     getMcpPolicy: vi.fn(),
@@ -74,6 +75,7 @@ beforeEach(() => {
   capabilitiesStore.byServer = { local: caps(true) }
   mocked.getSettings.mockResolvedValue(settingsView())
   mocked.getCustomCmds.mockResolvedValue({ commands: [], editable: true })
+  mocked.pluginMetricKeys.mockResolvedValue(['plugin.acme.ups.charge'])
   mocked.getPush.mockResolvedValue({
     pushes: [],
     push_rate: null,

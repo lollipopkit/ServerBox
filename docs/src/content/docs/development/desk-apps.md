@@ -122,7 +122,7 @@ fields.
 | `title` | A string, or translations by locale with `en` required; up to 64 characters |
 | `glyph` | A Material Symbols Rounded name, such as `sticky_note_2` |
 | `tone` | `berry`, `soft`, `ink`, `sky`, `teal`, `violet`, `amber`, `leaf`, `pale`, `bright` or `mist` |
-| `permissions` | See [Permissions](/docs/advanced/monitor-desk-apps/#permissions). A `web` app may ask for `notifications` and `background`; a `wasm` app also for `status`, `metrics`, `process`, `root`, `providers`, `exec-argv`, `network`, and `events` |
+| `permissions` | See [Permissions](/docs/advanced/monitor-desk-apps/#permissions). A `web` app may ask for `notifications` and `background`; a `wasm` app also for `status`, `metrics`, `process`, `root`, `providers`, `exec-argv`, `network`, `events`, and `guard` |
 | `instances` | How many windows may be open, 1 to 8 (default 1) |
 | `size`, `min_size` | `{ "width", "height" }`: the first window's size and the smallest allowed |
 | `opens` | `{ "ext": ["md", "txt"], "dirs": false }`: the files (`"*"` for any) and whether folders the app offers to open in Files' "Open with" |

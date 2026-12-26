@@ -46,6 +46,7 @@ description: 在 Monitor 面板的桌面中安装第三方应用
 | `providers` | 仅 `wasm`：访问 Agent 模式配置的 AI 模型提供方及其密钥 |
 | `network` | 仅 `wasm`：从宿主发起出站 HTTP 请求与校验下载 |
 | `events` | 仅 `wasm`：接收容器与 Web 应用变更以及告警规则触发的事件 |
+| `guard` | 仅 `wasm`：在对容器、Web 应用、文件或电源进行操作前接受询问，并可拒绝 |
 
 后端能做什么，由应用批准时获得的权限和 Monitor 的传输规则决定：`process`、`root`、`providers` 和 `network`
 与 Monitor 的其他功能一样，需要 HTTPS 或同机调用方。它们能访问的范围就是 Monitor 运行所用的
@@ -58,7 +59,8 @@ description: 在 Monitor 面板的桌面中安装第三方应用
 ## 使用和移除应用
 
 每个应用在 **设置 → 应用 → 全部应用** 下都有自己的页面：是否在程序坞中、窗口隐藏时
-是否继续运行（需要 `background` 权限），以及批准时授予的权限。
+是否继续运行（需要 `background` 权限）、批准时授予的权限，以及其后端自 Monitor 加载以来
+使用的 CPU 时间、内存和调用次数。
 
 **已安装** 下的 **移除** 会移除该应用，并删除其中保存的数据。
 

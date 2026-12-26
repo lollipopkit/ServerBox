@@ -13,6 +13,7 @@ import 'package:server_box/core/extension/context/locale.dart' show l10n;
 import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/local/server.dart';
 import 'package:server_box/core/monitor/exec.dart';
+import 'package:server_box/core/plugin/plugin_guards.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -337,9 +338,29 @@ Future<void> _handle(
         body: body.takeBytes(),
         hosts: _hosts(container, servers),
         settingsSchema: jsonEncode(mcpPreferenceSchema(container)),
+        commands: [
+          for (final (:command, plugin: _) in _agentCommands(container))
+            ffi.AppMcpPluginCommand(
+              name: command.tool!.name,
+              description: command.tool!.description,
+              schema: command.tool!.schema,
+              onHost: command.contexts.any(
+                (c) => c != ffi_plugin.PluginCommandContext.global,
+              ),
+            ),
+        ],
       ),
       run: (run) => _run(container, servers, run),
       settings: (name, arguments) => _settings(container, name, arguments),
+      command: (run) => _command(container, servers, run),
+      guard: (asked) => pluginObjections(
+        container,
+        asked.host,
+        ffi_plugin.PluginGuardedAction.container(
+          target: asked.target,
+          action: asked.action,
+        ),
+      ),
     );
     if (response.call case final call?) {
       // Opaque digest prefix only: arguments and output can hold credentials.
@@ -425,6 +446,71 @@ ffi.AppMcpHost _host(Spi spi, ServerState state) {
         ?.ffi,
     script: true,
   );
+}
+
+/// The plugins' commands an MCP client may run; none before the plugins are
+/// loaded.
+List<OfferedCommand> _agentCommands(ProviderContainer container) =>
+    container.read(pluginsProvider.exists)
+    ? container
+              .read(pluginsProvider)
+              .asData
+              ?.value
+              .agentCommands(container.read(pluginServiceProvider)) ??
+          const []
+    : const [];
+
+/// Runs a plugin's command for an MCP client: nobody is there for a password.
+Future<ffi.AppMcpCommandRan> _command(
+  ProviderContainer container,
+  Map<String, Spi> servers,
+  ffi.AppMcpCommandRun run,
+) async {
+  ffi.AppMcpCommandRan refused(String why) =>
+      ffi.AppMcpCommandRan(ok: false, text: why);
+  final host = run.host;
+  if (host != null &&
+      (host == LocalDevice.id
+          ? !LocalDevice.isOffered
+          : container.read(serversProvider).servers[host] != servers[host])) {
+    return refused('the server changed in ServerBox while the call ran');
+  }
+  OfferedCommand? offered;
+  for (final it in _agentCommands(container)) {
+    if (it.command.tool!.name == run.name) offered = it;
+  }
+  if (offered == null) return refused('the command is no longer offered');
+  final service = container.read(pluginServiceProvider);
+  final cancel = service.createCancelHandle();
+  try {
+    return ffi.AppMcpCommandRan(
+      ok: true,
+      text: await service.runAgentCommand(
+        container: container,
+        pluginId: offered.plugin.id,
+        command: offered.command.id,
+        arguments: run.arguments,
+        serverId: host,
+        cancel: cancel,
+      ),
+    );
+  } on ffi_plugin.PluginBridgeError catch (e) {
+    return refused(switch (e) {
+      ffi_plugin.PluginBridgeError_InvalidArguments(:final detail) => detail,
+      ffi_plugin.PluginBridgeError_PermissionDenied(:final permission) =>
+        'not permitted: $permission',
+      ffi_plugin.PluginBridgeError_AppError(:final code, :final message) =>
+        message.isEmpty ? code : '$code: $message',
+      ffi_plugin.PluginBridgeError_DeadlineExceeded() =>
+        'the command took too long',
+      _ => 'the command could not be run',
+    });
+  } catch (e, s) {
+    _log.warning('App MCP plugin command failed: ${e.runtimeType}', e, s);
+    return refused('the command could not be run');
+  } finally {
+    cancel.dispose();
+  }
 }
 
 ffi.AppMcpRan _failed(ffi.AppMcpFailure failure) => ffi.AppMcpRan(

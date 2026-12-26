@@ -1983,6 +1983,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Metric: cpu / memory / swap / disk / network / temperature. Matcher: cpu0 for one core, used / free / avail for memory, rx / tx for network; disk and temperature ignore it. Threshold: a comparator and a value, such as >=80%, >=70c or >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Matcher: the key of a metric a plugin publishes, such as $metric, or $series for one series of it. Threshold: a value with or without a unit (>=20, <20%), or a state (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Notification channels';
 
   @override
@@ -4966,6 +4971,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get kbAppSettings => 'Open settings';
 
   @override
+  String get kbAppCommands => 'Plugins and commands';
+
+  @override
   String get kbSettingsSearch => 'Settings: search';
 
   @override
@@ -6816,6 +6824,52 @@ class AppLocalizationsEn extends AppLocalizations {
       'Be told when terminals open and close, their commands and file transfers end, and containers change, without the contents';
 
   @override
+  String get pluginPermGuard =>
+      'Be asked before containers, files and power on a server are acted on, and refuse';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin refused this.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin refused this: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin has to allow this and did not answer.';
+  }
+
+  @override
+  String get pluginSettingRequired => 'Required';
+
+  @override
+  String get pluginAgentCommands => 'Commands for agents';
+
+  @override
+  String get pluginSettingNumber => 'Enter a number';
+
+  @override
+  String get pluginSettingWhole => 'Enter a whole number';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'At least $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'At most $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'Between $min and $max';
+  }
+
+  @override
   String get pluginPermProviders => 'Access AI model providers and their keys';
 
   @override
@@ -7225,6 +7279,40 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pluginDiagHostCalls => 'Host';
+
+  @override
+  String get pluginUsage => 'Resources used';
+
+  @override
+  String get pluginUsageCpu => 'CPU time';
+
+  @override
+  String get pluginUsageMemory => 'Peak memory';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return 'longest $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return 'every $background, $focused on the server\'s page';
+  }
+
+  @override
+  String pluginBatchServers(String count) {
+    return 'On $count servers';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '$done of $total done';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count failed';
+  }
 
   @override
   String pluginDiagExitCode(int code) {

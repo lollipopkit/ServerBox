@@ -38,6 +38,16 @@ final class KbState {
         ?activatorOf(c): KbIntent.of(c),
   };
 
+  /// [shortcut], which a plugin's command names (`Mod+Shift+K`), as a chord of
+  /// this keyboard; null when a command of the app has it.
+  String? pluginChord(String shortcut) {
+    final chord = shortcut.replaceFirst(
+      'Mod',
+      platform == KbPlatform.mac ? 'Meta' : 'Ctrl',
+    );
+    return KbCommand.values.any((c) => chordOf(c) == chord) ? null : chord;
+  }
+
   /// The commands that would answer [chord] wherever [command] does.
   List<KbCommand> conflictsOf(KbCommand command, String chord) => [
     for (final c in KbCommand.values)

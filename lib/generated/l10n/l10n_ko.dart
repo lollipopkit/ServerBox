@@ -1891,6 +1891,11 @@ class AppLocalizationsKo extends AppLocalizations {
       '지표: cpu / memory / swap / disk / network / temperature. 대상: 단일 코어는 cpu0, memory는 used / free / avail, network는 rx / tx를 사용하며 disk와 temperature는 이 필드를 무시합니다. 임계값은 >=80%, >=70c, >10m/s처럼 비교 연산자와 값을 입력합니다.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return '대상: 플러그인이 게시하는 지표의 키(예: $metric), 또는 그중 한 계열은 $series. 임계값: 단위가 있거나 없는 값(>=20, <20%), 또는 상태(=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => '알림 채널';
 
   @override
@@ -4757,6 +4762,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get kbAppSettings => '설정 열기';
 
   @override
+  String get kbAppCommands => '플러그인 및 명령';
+
+  @override
   String get kbSettingsSearch => '설정: 검색';
 
   @override
@@ -6559,6 +6567,51 @@ class AppLocalizationsKo extends AppLocalizations {
       '터미널이 열리고 닫힐 때, 명령과 파일 전송이 끝날 때, 컨테이너가 변경될 때 알림 받기(내용 제외)';
 
   @override
+  String get pluginPermGuard => '서버의 컨테이너, 파일, 전원에 대한 작업 전에 확인을 받고 거부하기';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin이(가) 이 작업을 거부했습니다.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin이(가) 이 작업을 거부했습니다: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '이 작업은 $plugin의 허용이 필요하지만 응답이 없습니다.';
+  }
+
+  @override
+  String get pluginSettingRequired => '필수';
+
+  @override
+  String get pluginAgentCommands => '에이전트용 명령';
+
+  @override
+  String get pluginSettingNumber => '숫자를 입력하세요';
+
+  @override
+  String get pluginSettingWhole => '정수를 입력하세요';
+
+  @override
+  String pluginSettingMin(String min) {
+    return '$min 이상';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return '$max 이하';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return '$min~$max';
+  }
+
+  @override
   String get pluginPermProviders => 'AI 모델 제공자 및 키 접근';
 
   @override
@@ -6950,6 +7003,40 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get pluginDiagHostCalls => '호스트';
+
+  @override
+  String get pluginUsage => '리소스 사용량';
+
+  @override
+  String get pluginUsageCpu => 'CPU 시간';
+
+  @override
+  String get pluginUsageMemory => '최대 메모리';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return '최장 $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return '$background마다, 서버 페이지에서는 $focused마다';
+  }
+
+  @override
+  String pluginBatchServers(String count) {
+    return '서버 $count대';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return '$done/$total 완료';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return '$count대 실패';
+  }
 
   @override
   String pluginDiagExitCode(int code) {

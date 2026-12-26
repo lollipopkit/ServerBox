@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 pub mod background;
 pub mod breaker;
 pub mod clock;
+pub mod commands;
 pub mod engine;
+pub mod guards;
 pub mod hooks;
 pub mod image;
 pub mod manager;
@@ -14,11 +16,14 @@ pub mod metrics;
 pub mod net;
 pub mod package;
 pub mod probes;
+pub mod profile;
 pub mod revocation;
 pub mod runtime;
+pub mod settings;
 pub mod sign;
 pub mod ui;
 pub mod value;
+pub mod watch;
 
 /// Target operating system family shared by `sbm:app/probes` and
 /// `sbm:monitor/background` (mirrors WIT `sbm:app/types.os`).

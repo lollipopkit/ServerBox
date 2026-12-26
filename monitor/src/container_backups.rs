@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::server::AppState;
 use crate::api::ws::audit::{Action, Event, Kind, Outcome};
-use crate::stacks::Refusal;
+use crate::stacks::{Refusal, refusal};
 use crate::stacks::job::{Job, JobKind, JobState, StepError};
 
 const META: &str = "meta.json";
@@ -683,10 +683,6 @@ async fn run_with_helper(
             Err(err)
         }
     }
-}
-
-fn refusal(status: u16, error: &'static str) -> Refusal {
-    Refusal { status, error, field: None }
 }
 
 impl ContainerBackups {

@@ -49,6 +49,12 @@ export function fmtBytesPerSec(v: number): string {
   return `${fmtBytes(v)}/s`
 }
 
+/// A time measured in microseconds: `4.2 ms`, `1.5 s`.
+export function fmtMicros(us: number): string {
+  if (us >= 1_000_000) return `${(us / 1_000_000).toFixed(1)} s`
+  return `${(us / 1000).toFixed(us < 10_000 ? 1 : 0)} ms`
+}
+
 export function fmtPercent(v: number): string {
   return `${v.toFixed(1)}%`
 }

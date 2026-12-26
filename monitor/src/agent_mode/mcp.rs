@@ -456,52 +456,62 @@ impl Gated {
     /// The call as the person and the judge read it: `server · tool` and its
     /// arguments.
     fn shown(&self, call: &ToolCall) -> String {
-        let args = serde_json::to_string_pretty(&call.args).unwrap_or_default();
-        let args = match args.char_indices().nth(MAX_SHOWN_ARGS) {
-            Some((at, _)) => format!("{}…", &args[..at]),
-            None => args,
-        };
-        format!("MCP {} {args}", self.handle.label())
+        format!("MCP {} {}", self.handle.label(), shown_args(call))
     }
+}
 
-    /// Whether [call] may run now; Err for one that is refused, with what to
-    /// tell the model.
-    async fn allowed(&self, call: &ToolCall) -> Result<bool, String> {
-        let state = &self.state;
-        let flow = &self.flow;
-        let shown = self.shown(call);
-        let perms = permissions::load(&state.db).await.map_err(|e| format!("reading the permissions: {e}"))?;
-        let picked = flow.view.locked().mode;
-        // By the mode, as any call: a tool's word that it only reads included.
-        let ask = match permissions::decide(&perms, picked, None, Shell::HOST, Effect::Change, false) {
-            Decision::Run => {
-                super::tools::record(state, &format!("bypass: {}", first_line(&shown, 200)), Outcome::Ok).await;
+/// Whether [call], one of another program's tools, may run now, by the task's
+/// permission mode; Err for one that is refused, with what to tell the model.
+/// [label] names it, and [shown] is it with its arguments, as the person and the
+/// judge read it.
+pub(super) async fn allowed(
+    state: &Arc<AppState>,
+    flow: &Arc<Flow>,
+    call: &ToolCall,
+    label: &str,
+    shown: String,
+    effect: Effect,
+) -> Result<bool, String> {
+    let perms = permissions::load(&state.db).await.map_err(|e| format!("reading the permissions: {e}"))?;
+    let picked = flow.view.locked().mode;
+    // By the mode, as any call: a tool's word that it only reads included.
+    let ask = match permissions::decide(&perms, picked, None, Shell::HOST, effect, false) {
+        Decision::Run => {
+            super::tools::record(state, &format!("bypass: {}", first_line(&shown, 200)), Outcome::Ok).await;
+            false
+        }
+        Decision::Judge => match super::tools::judge(state, flow, &shown, label, "change", false, &perms.auto_mode).await {
+            Some(Judgment::Allow) => {
+                super::tools::record(state, &format!("auto: allowed {}", first_line(&shown, 200)), Outcome::Ok).await;
                 false
             }
-            Decision::Judge => match super::tools::judge(state, flow, &shown, &self.handle.label(), "change", false, &perms.auto_mode).await {
-                Some(Judgment::Allow) => {
-                    super::tools::record(state, &format!("auto: allowed {}", first_line(&shown, 200)), Outcome::Ok).await;
-                    false
-                }
-                Some(Judgment::Block { rule, reason }) => {
-                    super::tools::record(state, &format!("auto: blocked [{rule}] {}", first_line(&shown, 200)), Outcome::Denied).await;
-                    return Err(permissions::block_message(&rule, &reason));
-                }
-                None => true,
-            },
-            Decision::Ask { .. } | Decision::Deny { .. } => true,
-        };
-        if !ask {
-            return Ok(true);
-        }
-        let mut view = super::tools::pending_view("confirm", call, self.handle.label());
-        view.command = Some(shown);
-        let Some(answer) = state.agent.ask(flow, view).await else { return Err("The task was stopped.".into()) };
-        match answer.action.as_str() {
-            "run" | "always" => Ok(true),
-            "edit" => Err(format!("Not called. The person said: {}", answer.text.unwrap_or_default())),
-            _ => Ok(false),
-        }
+            Some(Judgment::Block { rule, reason }) => {
+                super::tools::record(state, &format!("auto: blocked [{rule}] {}", first_line(&shown, 200)), Outcome::Denied).await;
+                return Err(permissions::block_message(&rule, &reason));
+            }
+            None => true,
+        },
+        Decision::Ask { .. } | Decision::Deny { .. } => true,
+    };
+    if !ask {
+        return Ok(true);
+    }
+    let mut view = super::tools::pending_view("confirm", call, label.to_string());
+    view.command = Some(shown);
+    let Some(answer) = state.agent.ask(flow, view).await else { return Err("The task was stopped.".into()) };
+    match answer.action.as_str() {
+        "run" | "always" => Ok(true),
+        "edit" => Err(format!("Not called. The person said: {}", answer.text.unwrap_or_default())),
+        _ => Ok(false),
+    }
+}
+
+/// [call]'s arguments, as a person is shown them.
+pub(super) fn shown_args(call: &ToolCall) -> String {
+    let args = serde_json::to_string_pretty(&call.args).unwrap_or_default();
+    match args.char_indices().nth(MAX_SHOWN_ARGS) {
+        Some((at, _)) => format!("{}…", &args[..at]),
+        None => args,
     }
 }
 
@@ -517,7 +527,7 @@ impl Tool for Gated {
             let title = self.handle.label();
             hub.step_begin(&self.flow, &call.id, &title, "system");
             hub.persist(&self.flow).await;
-            let r = match self.allowed(&call).await {
+            let r = match allowed(&self.state, &self.flow, &call, &title, self.shown(&call), Effect::Change).await {
                 Ok(true) => {
                     // Asked and answered: the account and the transport rule are checked again, now.
                     super::tools::may_run(&self.state, &self.flow).await?;

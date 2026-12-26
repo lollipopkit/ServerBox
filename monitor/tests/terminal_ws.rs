@@ -7,7 +7,7 @@
 mod common;
 
 use std::sync::{Arc, Once};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ntex::io::{Io, Sealed};
 use ntex::service::map_state_factory;
@@ -26,6 +26,18 @@ use server_box_monitor::api::ws::ticket::Purpose;
 use server_box_monitor::core::config::Config;
 use server_box_monitor::core::remote_access::RemoteAccessConfig;
 use server_box_monitor::utils::http::install_crypto;
+
+/// The longest one wait takes. The shell is the account's own, which reads and
+/// writes its files before it answers: on a busy disk that alone has taken more
+/// than 5 s. Every wait ends with what it is for, so the limit costs time only
+/// in a test that fails.
+const WAIT: Duration = Duration::from_secs(30);
+
+/// What is left of a wait that ends at [until]: of the whole wait, as the
+/// heartbeat would start one counted per frame again.
+fn left(until: Instant) -> Duration {
+    until.saturating_duration_since(Instant::now())
+}
 
 fn ensure_crypto_provider() {
     static ONCE: Once = Once::new();
@@ -69,8 +81,9 @@ async fn test_server(state: Arc<AppState>) -> TestServer {
 /// Skips the heartbeat and any binary the session might have produced, so a
 /// test can assert on the reply it cares about without racing the pumps.
 async fn next_control(io: &Io<Sealed>, codec: &ws::Codec) -> serde_json::Value {
+    let until = Instant::now() + WAIT;
     loop {
-        let frame = timeout(Duration::from_secs(5), io.recv(codec))
+        let frame = timeout(left(until), io.recv(codec))
             .await
             .expect("a control frame should arrive")
             .unwrap()
@@ -237,7 +250,7 @@ async fn a_ping_is_answered() {
     .await
     .unwrap();
 
-    let frame = timeout(Duration::from_secs(5), io.recv(&codec))
+    let frame = timeout(WAIT, io.recv(&codec))
         .await
         .unwrap()
         .unwrap()
@@ -301,8 +314,9 @@ async fn read_until(io: &Io<Sealed>, codec: &ws::Codec, needle: &[u8]) -> Vec<u8
     const DA1: [&[u8]; 2] = [b"\x1b[c", b"\x1b[0c"];
     let mut seen = Vec::new();
     let mut answered = 0;
+    let until = Instant::now() + WAIT;
     while seen.windows(needle.len()).all(|w| w != needle) {
-        let Ok(Ok(Some(frame))) = timeout(Duration::from_secs(5), io.recv(codec)).await else {
+        let Ok(Ok(Some(frame))) = timeout(left(until), io.recv(codec)).await else {
             break;
         };
         if let ws::Frame::Binary(data) = frame {
@@ -330,8 +344,9 @@ async fn read_until(io: &Io<Sealed>, codec: &ws::Codec, needle: &[u8]) -> Vec<u8
 /// the way as `read_until` does.
 async fn next_output(io: &Io<Sealed>, codec: &ws::Codec) -> Vec<u8> {
     const DA1: [&[u8]; 2] = [b"\x1b[c", b"\x1b[0c"];
+    let until = Instant::now() + WAIT;
     loop {
-        let frame = timeout(Duration::from_secs(5), io.recv(codec))
+        let frame = timeout(left(until), io.recv(codec))
             .await
             .expect("a frame should arrive")
             .unwrap()
@@ -571,10 +586,8 @@ async fn a_reconnect_replays_only_what_was_missed() {
     // what has been read — fish does, at a wrapped prompt — and until the
     // reply the command above sits unprocessed in the pty's input buffer.
     // Answering again each round covers a query that arrived late.
-    for _ in 0..10 {
-        if produced(&session) {
-            break;
-        }
+    let until = Instant::now() + WAIT;
+    while !produced(&session) && !left(until).is_zero() {
         answer_pending_cursor_query(&io, &codec).await;
         ntex::time::sleep(Duration::from_millis(100)).await;
     }
@@ -976,7 +989,7 @@ async fn an_outage_longer_than_the_buffer_reports_and_replays() {
     let mut saw_truncated = false;
     let mut saw_replay = false;
     for _ in 0..6 {
-        match timeout(Duration::from_secs(5), io3.recv(&codec3)).await {
+        match timeout(WAIT, io3.recv(&codec3)).await {
             Ok(Ok(Some(ws::Frame::Text(data)))) => {
                 let v: serde_json::Value = serde_json::from_slice(&data).unwrap();
                 if v["code"] == "gap_truncated" {

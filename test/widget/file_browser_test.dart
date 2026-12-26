@@ -165,6 +165,7 @@ final anySelected = find.textContaining(
     FileBackend backend, {
     String root = '/',
     FileRef Function(String path)? refOf,
+    Future<String?> Function(List<String> paths)? deletionRefusal,
     String? Function(FileEntry entry, String fullPath)? labelOf,
     double textScale = 1,
   }) async {
@@ -185,6 +186,7 @@ final anySelected = find.textContaining(
               backend: backend,
               root: root,
               refOf: refOf,
+              deletionRefusal: deletionRefusal,
               labelOf: labelOf,
             ),
           ),
@@ -1027,6 +1029,86 @@ final anySelected = find.textContaining(
       // And the selection is gone, so the bar does not name files that are not
       // there any more.
       expect(anySelected, findsNothing);
+    });
+
+    testWidgets('removes none of them when any may not go, and says why', (
+      tester,
+    ) async {
+      final backend = threeFiles();
+      final asked = <List<String>>[];
+      String? refusal = 'kept by a plugin';
+
+      await pump(
+        tester,
+        backend,
+        deletionRefusal: (paths) async {
+          asked.add(paths);
+          return refusal;
+        },
+      );
+      Future<void> delete() async {
+        await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(libL10n.ok));
+        await tester.pumpAndSettle();
+      }
+
+      await pick(tester, ['a.txt', 'b.txt']);
+      await delete();
+      expect(find.text(refusal), findsOneWidget);
+      expect(backend.removed, isEmpty);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(find.text(en.selected(2)), findsOneWidget);
+
+      refusal = null;
+      await delete();
+      expect(backend.removed, ['/a.txt', '/b.txt']);
+      expect(asked, [
+        ['/a.txt', '/b.txt'],
+        ['/a.txt', '/b.txt'],
+      ]);
+    });
+
+    testWidgets('asks the plugins about the files it was asked to delete', (
+      tester,
+    ) async {
+      final backend = _MapBackend({
+        '/': [_dir('srv'), _file('a.txt'), _file('b.txt')],
+        '/srv': [_file('a.txt'), _file('b.txt')],
+      });
+      final asked = <List<String>>[];
+      await pump(
+        tester,
+        backend,
+        deletionRefusal: (paths) async {
+          asked.add(paths);
+          return null;
+        },
+      );
+
+      final browser = tester.state(find.byType(FileBrowserPage)) as FileBrowserHandle;
+
+      for (final names in [
+        ['a.txt'],
+        ['b.txt', 'a.txt'],
+      ]) {
+        await browser.goTo('/srv');
+        await tester.pumpAndSettle();
+        await pick(tester, names);
+        await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+        await tester.pumpAndSettle();
+        // Taken elsewhere, as a terminal's directory does, under the question.
+        await browser.goTo('/');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(libL10n.ok));
+        await tester.pumpAndSettle();
+      }
+      expect(backend.removed, ['/srv/a.txt', '/srv/a.txt', '/srv/b.txt']);
+      expect(asked, [
+        ['/srv/a.txt'],
+        ['/srv/a.txt', '/srv/b.txt'],
+      ]);
     });
 
     testWidgets('stays with the directory it was asked in', (tester) async {

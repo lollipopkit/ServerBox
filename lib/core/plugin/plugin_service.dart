@@ -21,6 +21,7 @@ import 'package:server_box/core/plugin/plugin_diagnostics.dart';
 import 'package:server_box/core/plugin/plugin_hooks.dart';
 import 'package:server_box/core/plugin/plugin_http_policy.dart';
 import 'package:server_box/core/plugin/plugin_metrics.dart';
+import 'package:server_box/core/plugin/plugin_settings.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
@@ -250,6 +251,67 @@ abstract interface class PluginFfiAdapter {
     List<String>? excludedPlugins,
     String? locale,
   });
+
+  /// Tells the plugins that watch metrics of those that changed on [targetId];
+  /// the rest is as for [dispatchHook].
+  Future<List<String>> tellMetricChanges(
+    FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
+    hostCall, {
+    required String targetId,
+    required String locale,
+    List<String>? excludedPlugins,
+  });
+
+  /// Asks the plugins that guard [action]; the rest is as for [dispatchHook].
+  Future<List<ffi.PluginObjection>> guard(
+    ffi.PluginGuardedAction action,
+    FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
+    hostCall, {
+    required String targetId,
+    required String locale,
+    List<String>? excludedPlugins,
+  });
+
+  /// Runs [command] of plugin [id]; the rest is as for [invokeCancellable].
+  Future<ffi.PluginCommandAnswer> runCommand(
+    String id,
+    String command,
+    ffi.PluginCommandTarget target,
+    String args,
+    PluginCancelHandle cancel,
+    FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall, {
+    String? scope,
+    String? targetId,
+    String? locale,
+  });
+
+  /// What is wrong with [args] for [command] of plugin [id] on a server.
+  Future<List<ffi.PluginSettingProblem>> checkCommand(
+    String id,
+    String command,
+    String args,
+  );
+
+  /// What an agent's [arguments] ask [command] of plugin [id] for.
+  Future<ffi.PluginToolCall> toolCall(
+    String id,
+    String command,
+    String arguments, {
+    String? serverId,
+  });
+
+  /// [id]'s settings form, filled in from [stored], a JSON object.
+  Future<List<ffi.PluginSetting>> settings(
+    String id,
+    String stored,
+    String locale,
+  );
+
+  /// What is wrong with [values], a JSON object, as [id]'s settings.
+  Future<List<ffi.PluginSettingProblem>> checkSettings(String id, String values);
+
+  /// What plugin [id]'s calls used since it was loaded; none before its first.
+  Future<ffi.PluginUsage?> usage(String id);
   Future<int> trimIdleInstances(Duration maxAge);
   Future<bool> hasProbePlugins();
   Future<ffi.PluginProbeBatch?> planSshProbes({
@@ -445,6 +507,105 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
     locale: locale,
     hostCall: hostCall,
   );
+
+  @override
+  Future<List<String>> tellMetricChanges(
+    FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
+    hostCall, {
+    required String targetId,
+    required String locale,
+    List<String>? excludedPlugins,
+  }) => ffi.pluginTellMetricChanges(
+    targetId: targetId,
+    excludedPlugins: excludedPlugins,
+    locale: locale,
+    hostCall: hostCall,
+  );
+
+  @override
+  Future<List<ffi.PluginObjection>> guard(
+    ffi.PluginGuardedAction action,
+    FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
+    hostCall, {
+    required String targetId,
+    required String locale,
+    List<String>? excludedPlugins,
+  }) => ffi.pluginGuard(
+    action: action,
+    targetId: targetId,
+    excludedPlugins: excludedPlugins,
+    locale: locale,
+    hostCall: hostCall,
+  );
+
+  @override
+  Future<ffi.PluginCommandAnswer> runCommand(
+    String id,
+    String command,
+    ffi.PluginCommandTarget target,
+    String args,
+    PluginCancelHandle cancel,
+    FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall, {
+    String? scope,
+    String? targetId,
+    String? locale,
+  }) async {
+    final ffiCancel = cancel as _FfiPluginCancelHandle;
+    if (!ffiCancel.acquireForFfi()) {
+      throw const ffi.PluginBridgeError.cancelled();
+    }
+    try {
+      return await ffi.pluginRunCommand(
+        id: id,
+        command: command,
+        target: target,
+        args: args,
+        scope: scope,
+        targetId: targetId,
+        locale: locale,
+        cancel: ffiCancel.token,
+        hostCall: hostCall,
+      );
+    } finally {
+      ffiCancel.releaseFromFfi();
+    }
+  }
+
+  @override
+  Future<List<ffi.PluginSettingProblem>> checkCommand(
+    String id,
+    String command,
+    String args,
+  ) => ffi.pluginCheckCommand(id: id, command: command, args: args);
+
+  @override
+  Future<ffi.PluginToolCall> toolCall(
+    String id,
+    String command,
+    String arguments, {
+    String? serverId,
+  }) => ffi.pluginToolCall(
+    id: id,
+    command: command,
+    serverId: serverId,
+    arguments: arguments,
+  );
+
+  @override
+  Future<List<ffi.PluginSetting>> settings(
+    String id,
+    String stored,
+    String locale,
+  ) => ffi.pluginSettings(id: id, stored: stored, locale: locale);
+
+  @override
+  Future<List<ffi.PluginSettingProblem>> checkSettings(
+    String id,
+    String values,
+  ) => ffi.pluginCheckSettings(id: id, values: values);
+
+  @override
+  Future<ffi.PluginUsage?> usage(String id) => ffi.pluginUsage(id: id);
 
   @override
   Future<int> trimIdleInstances(Duration maxAge) async {
@@ -1025,7 +1186,51 @@ final class PluginService {
       rethrow;
     }
     await _store?.deletePlugin(id);
+    await PluginSettings.remove(id);
+    if (agentCommandsFor(id).isNotEmpty) setAgentCommands(id, const {});
     PluginBackup.touchUpdatedAt();
+  }
+
+  /// [id]'s settings form as it is filled in now, and the secrets that are set.
+  Future<({List<ffi.PluginSetting> fields, Set<String> secrets})> settingsOf(
+    String id, {
+    String? locale,
+  }) async {
+    final fields = await _ffi.settings(
+      id,
+      jsonEncode(PluginSettings.of(id)),
+      _resolveHostLocale(locale),
+    );
+    final secrets = fields.any((f) => f.kind is ffi.PluginSettingKind_Secret)
+        ? (await PluginSettings.secretsOf(id)).keys.toSet()
+        : const <String>{};
+    return (fields: fields, secrets: secrets);
+  }
+
+  /// Keeps [values] as [id]'s settings, a null taking one back to its default:
+  /// all of them, or none when any has a problem. Settings not in it stay.
+  Future<({List<ffi.PluginSettingProblem> problems, List<String> changed})>
+  saveSettings(String id, Map<String, Object?> values) async {
+    final problems = await _ffi.checkSettings(id, jsonEncode(values));
+    if (problems.isNotEmpty) return (problems: problems, changed: const <String>[]);
+    final secret = {
+      for (final field in await _ffi.settings(id, '{}', 'en'))
+        if (field.kind is ffi.PluginSettingKind_Secret) field.key,
+    };
+    final changed = await PluginSettings.put(
+      id,
+      values: {
+        for (final MapEntry(:key, :value) in values.entries)
+          if (!secret.contains(key)) key: value == '' ? null : value,
+      },
+      secrets: {
+        for (final MapEntry(:key, :value) in values.entries)
+          if (secret.contains(key))
+            key: value is String && value.isNotEmpty ? value : null,
+      },
+    );
+    if (changed.isNotEmpty) PluginBackup.touchUpdatedAt();
+    return (problems: problems, changed: changed);
   }
 
   /// Returns the allowed server IDs for [pluginId], or `null` when all servers
@@ -1125,6 +1330,132 @@ final class PluginService {
     String? serverId,
     String? locale,
     PluginSudoPrompt? sudoPrompt,
+  }) => _recorded(
+    container: container,
+    pluginId: pluginId,
+    serverId: serverId,
+    entryPoint: '${kind.name}.$method',
+    sudoPrompt: sudoPrompt,
+    call: (hostCall) => _ffi.invoke(
+      ffi.PluginInvokeRequest(
+        pluginId: pluginId,
+        kind: kind,
+        method: method,
+        argsJson: jsonEncode(args),
+        scope: _residentScopeFor(container, serverId),
+        targetId: serverId,
+        locale: locale,
+      ),
+      hostCall,
+    ),
+  );
+
+  PluginCancelHandle createCancelHandle() => _ffi.createCancelHandle();
+
+  /// Runs [command] of [pluginId] on [target], of server [serverId] when it has
+  /// one, until it answers or [cancel] is.
+  Future<ffi.PluginCommandAnswer> runCommand({
+    required ProviderContainer container,
+    required String pluginId,
+    required String command,
+    required ffi.PluginCommandTarget target,
+    required PluginCancelHandle cancel,
+    Map<String, Object?> args = const {},
+    String? serverId,
+    String? locale,
+    PluginSudoPrompt? sudoPrompt,
+  }) => _recorded(
+    container: container,
+    pluginId: pluginId,
+    serverId: serverId,
+    entryPoint: 'command.$command',
+    sudoPrompt: sudoPrompt,
+    cancel: cancel,
+    call: (hostCall) => _ffi.runCommand(
+      pluginId,
+      command,
+      target,
+      jsonEncode(args),
+      cancel,
+      hostCall,
+      scope: _residentScopeFor(container, serverId),
+      targetId: serverId,
+      locale: _resolveHostLocale(locale),
+    ),
+  );
+
+  /// What is wrong with [args] for [command] of [pluginId] on a server; nothing is
+  /// run.
+  Future<List<ffi.PluginSettingProblem>> checkCommand(
+    String pluginId,
+    String command,
+    Map<String, Object?> args,
+  ) => _ffi.checkCommand(pluginId, command, jsonEncode(args));
+
+  /// Runs [command] of [pluginId] as an agent's [arguments], a JSON object, ask;
+  /// what it answers.
+  Future<String> runAgentCommand({
+    required ProviderContainer container,
+    required String pluginId,
+    required String command,
+    required String arguments,
+    required PluginCancelHandle cancel,
+    String? serverId,
+  }) async {
+    // Asked again: what was allowed when the tools were listed may not be now.
+    if (!agentCommandsFor(pluginId).contains(command)) {
+      throw const ffi.PluginBridgeError.permissionDenied(permission: 'agent');
+    }
+    final call = await _ffi.toolCall(
+      pluginId,
+      command,
+      arguments,
+      serverId: serverId,
+    );
+    final answer = await runCommand(
+      container: container,
+      pluginId: pluginId,
+      command: command,
+      target: call.target,
+      args: (jsonDecode(call.args) as Map).cast(),
+      serverId: serverId,
+      cancel: cancel,
+    );
+    return switch (answer) {
+      ffi.PluginCommandAnswer_Done(:final text) => text ?? 'Done.',
+      ffi.PluginCommandAnswer_Refused(:final detail) =>
+        throw ffi.PluginBridgeError.invalidArguments(detail: detail),
+    };
+  }
+
+  /// The commands of [pluginId] the user lets agents run, on this device.
+  Set<String> agentCommandsFor(String pluginId) {
+    if (!getIt.isRegistered<SettingStore>()) return const {};
+    return {...?Stores.setting.pluginAgentCommands.fetch()[pluginId]};
+  }
+
+  void setAgentCommands(String pluginId, Set<String> commands) {
+    final prop = Stores.setting.pluginAgentCommands;
+    prop.put({
+      for (final e in prop.fetch().entries)
+        if (e.key != pluginId) e.key: e.value,
+      if (commands.isNotEmpty) pluginId: commands.toList()..sort(),
+    });
+  }
+
+  /// Makes [call], refused for a server [pluginId] is kept from, and records
+  /// how it went.
+  Future<T> _recorded<T>({
+    required ProviderContainer container,
+    required String pluginId,
+    required String? serverId,
+    required String entryPoint,
+    required Future<T> Function(
+      FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall,
+    )
+    call,
+    PluginSudoPrompt? sudoPrompt,
+    PluginCancelHandle? cancel,
   }) async {
     if (serverId != null &&
         serverId.isNotEmpty &&
@@ -1135,46 +1466,37 @@ final class PluginService {
       diagnostics.recordCall(
         pluginId: pluginId,
         serverId: serverId,
-        entryPoint: '${kind.name}.$method',
+        entryPoint: entryPoint,
         durationMs: 0,
         errorKind: err.runtimeType.toString(),
       );
       throw err;
     }
-    final req = ffi.PluginInvokeRequest(
-      pluginId: pluginId,
-      kind: kind,
-      method: method,
-      argsJson: jsonEncode(args),
-      scope: _residentScopeFor(container, serverId),
-      targetId: serverId,
-      locale: locale,
-    );
     final sw = Stopwatch()..start();
     final hostCalls = <String, int>{};
     String? errorKind;
     try {
-      return await _ffi.invoke(
-        req,
-        (call) => handleHostCall(
+      return await call(
+        (hostCall) => handleHostCall(
           container: container,
           pluginId: pluginId,
           serverId: serverId,
-          call: call,
+          call: hostCall,
           sudoPrompt: sudoPrompt,
+          cancel: cancel,
           hostCallCounts: hostCalls,
         ),
       );
     } catch (e) {
       errorKind = e.runtimeType.toString();
-      _emitDevLog(pluginId, 'error', '${kind.name}.$method failed: $e');
+      _emitDevLog(pluginId, 'error', '$entryPoint failed: $e');
       rethrow;
     } finally {
       sw.stop();
       diagnostics.recordCall(
         pluginId: pluginId,
         serverId: serverId,
-        entryPoint: '${kind.name}.$method',
+        entryPoint: entryPoint,
         durationMs: sw.elapsedMilliseconds,
         errorKind: errorKind,
         hostCalls: hostCalls,
@@ -1301,7 +1623,8 @@ final class PluginService {
       ffi.PluginHookEvent_AppBackground() ||
       ffi.PluginHookEvent_PluginEnabled() ||
       ffi.PluginHookEvent_PluginUpdated() ||
-      ffi.PluginHookEvent_PluginDisabling() => () => false,
+      ffi.PluginHookEvent_PluginDisabling() ||
+      ffi.PluginHookEvent_SettingsChanged() => () => false,
       // A terminal or a transfer has a connection of its own, which says
       // nothing of the one commands go over.
       ffi.PluginHookEvent_SessionOpened() ||
@@ -1336,6 +1659,67 @@ final class PluginService {
       _syncMetricRevision(container, targetId);
     }
   }
+
+  /// What plugin [id]'s calls used since it was loaded; none before its first.
+  Future<ffi.PluginUsage?> usageOf(String id) => _ffi.usage(id);
+
+  /// Asks the plugins allowed on [serverId] that guard [action] whether it may be
+  /// done there; those that object.
+  Future<List<ffi.PluginObjection>> guard({
+    required ProviderContainer container,
+    required String serverId,
+    required ffi.PluginGuardedAction action,
+  }) async {
+    final denied = _deniedPluginsFor(serverId);
+    try {
+      return await _ffi.guard(
+        action,
+        _whileConnected(container, serverId),
+        targetId: serverId,
+        excludedPlugins: denied.isEmpty ? null : denied,
+        locale: _resolveHostLocale(null),
+      );
+    } finally {
+      _syncMetricRevision(container, serverId);
+    }
+  }
+
+  /// Tells the plugins allowed on [serverId] that watch metrics of those that
+  /// changed there.
+  Future<void> tellMetricChanges({
+    required ProviderContainer container,
+    required String serverId,
+  }) async {
+    final denied = _deniedPluginsFor(serverId);
+    try {
+      await _ffi.tellMetricChanges(
+        _whileConnected(container, serverId),
+        targetId: serverId,
+        excludedPlugins: denied.isEmpty ? null : denied,
+        locale: _resolveHostLocale(null),
+      );
+    } finally {
+      _syncMetricRevision(container, serverId);
+    }
+  }
+
+  /// Answers what a plugin asks of [serverId], commands only while it is
+  /// connected: one would dial.
+  Future<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
+  _whileConnected(ProviderContainer container, String serverId) =>
+      (pluginId, call) async {
+        if (_runsCommand(call) && !_isConnected(container, serverId)) {
+          return const ffi.PluginHostReply.unavailable(
+            detail: 'serverNotConnected',
+          );
+        }
+        return handleHostCall(
+          container: container,
+          pluginId: pluginId,
+          serverId: serverId,
+          call: call,
+        );
+      };
 
   static bool _isConnected(ProviderContainer container, String serverId) {
     try {
@@ -1916,6 +2300,7 @@ final class PluginService {
     ffi.PluginHostCall_ScheduleList() ||
     ffi.PluginHostCall_ScheduleSet() ||
     ffi.PluginHostCall_ScheduleRunNow() => 'schedule',
+    ffi.PluginHostCall_SettingGet() => 'settings',
   };
 
   /// Services a single host capability call from a running Wasm plugin.
@@ -2075,6 +2460,21 @@ final class PluginService {
         } catch (e) {
           return ffi.PluginHostReply.internal(detail: e.toString());
         }
+
+      case ffi.PluginHostCall_SettingGet(:final key, :final secret):
+        final Object? value;
+        try {
+          value = secret
+              ? (await PluginSettings.secretsOf(pluginId))[key]
+              : PluginSettings.of(pluginId)[key];
+        } catch (e, s) {
+          // The keychain's own words are of no use to the plugin.
+          _log.warning('Reading a setting of $pluginId failed', e, s);
+          return const ffi.PluginHostReply.unavailable(detail: 'settings');
+        }
+        return ffi.PluginHostReply.optionalBytes(
+          value: value == null ? null : utf8.encode(jsonEncode(value)),
+        );
 
       case ffi.PluginHostCall_Exec(:final script, :final stdin):
         return _handleExec(

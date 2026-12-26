@@ -59,6 +59,7 @@ pub const MCP_OAUTH_REFRESH_TOKEN: Field = field("mcp_oauth", "refresh_token");
 pub const BACKUP_PASSWORD: Field = field("monitor_backup", "password");
 pub const LKC_ACCESS_TOKEN: Field = required("lkc_session", "access_token");
 pub const LKC_REFRESH_TOKEN: Field = field("lkc_session", "refresh_token");
+pub const DESK_APP_SECRET: Field = required("desk_app_secret", "secret");
 
 /// Every column holding a credential. A new one goes here
 /// (`every_credential_column_is_sealed`).
@@ -75,6 +76,7 @@ pub const FIELDS: &[Field] = &[
     BACKUP_PASSWORD,
     LKC_ACCESS_TOKEN,
     LKC_REFRESH_TOKEN,
+    DESK_APP_SECRET,
 ];
 
 const PREFIX: &str = "sealed:v1:";

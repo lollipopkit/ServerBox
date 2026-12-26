@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
@@ -112,6 +113,32 @@ void main() {
     expect(hooks.excluded, [
       ['example.hooked'],
     ]);
+  });
+
+  test('metric changes are looked for after a refresh, one at a time', () async {
+    final watching = RecordingHooks(const [PluginHookKind.metricsChanged]);
+    final container = ProviderContainer(overrides: watching.overrides);
+    addTearDown(container.dispose);
+    await container.read(pluginsProvider.future);
+    Future<void> refreshed(String serverId) =>
+        container.read(pluginHookDispatcherProvider).onServerRefreshed(
+          container: container,
+          serverId: serverId,
+          justConnected: false,
+          transport: 'ssh',
+        );
+    final gate = Completer<void>();
+    watching.hold = gate.future;
+    final first = refreshed('a');
+    await refreshed('a');
+    final other = refreshed('b');
+    await pumpEventQueue();
+    expect(watching.metricsOf, ['a', 'b']);
+    gate.complete();
+    await Future.wait([first, other]);
+    await refreshed('a');
+    expect(watching.metricsOf, ['a', 'b', 'a']);
+
   });
 
   test('an edit that reconnects says why the connection ended', () async {

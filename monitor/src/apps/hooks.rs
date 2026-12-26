@@ -26,6 +26,7 @@ use sbm_app_runtime::hooks::{
     AlertEvent, DisconnectReason, HookEvent, HookKind, HookRate, ServerErrorKind, ServerEvent, TargetChange,
     discovery_backoff,
 };
+use sbm_app_runtime::package::Manifest;
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use tokio::task::JoinSet;
 
@@ -46,7 +47,7 @@ pub const LAST_CALL: Duration = Duration::from_secs(3);
 const QUEUE_MAX: usize = 32;
 
 /// The one server an agent has, and how it is reached.
-const LOCAL: &str = "local";
+pub(super) const LOCAL: &str = "local";
 
 /// How the machine's samples go, as the apps are told of it.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -420,6 +421,7 @@ impl Visit {
             permissions: app.permissions.clone(),
             exec_allow: app.exec_allow.clone(),
             http_allow: app.http_allow.clone(),
+            settings: app.settings.clone(),
             first_party: app.first_party,
             // The agent itself, over no link.
             reach: Ok(()),
@@ -445,7 +447,9 @@ fn event(kind: HookKind) -> Option<HookEvent> {
 /// A sample was taken ([ok]) or failed: tells the apps, detached from the
 /// monitoring loop.
 pub fn spawn_sampled(state: Arc<AppState>, ok: bool) {
-    tokio::spawn(async move { sampled_at(&state, ok, Instant::now()).await });
+    tokio::spawn(async move {
+        tokio::join!(sampled_at(&state, ok, Instant::now()), tell_metric_changes(&state, Instant::now()));
+    });
 }
 
 /// [`spawn_sampled`] at [now], done once every visit it began is.
@@ -509,6 +513,37 @@ pub async fn tell(state: &Arc<AppState>, event: &HookEvent, only: Option<&str>) 
     while told.join_next().await.is_some() {}
 }
 
+/// Tells the apps that watch metrics (`watchMetrics`) of those that changed on
+/// this machine; done once each has heard it.
+pub async fn tell_metric_changes(state: &Arc<AppState>, now: Instant) {
+    let rows: Result<Vec<(String, String)>, _> = sqlx::query_as(
+        "SELECT app_id, manifest FROM desk_app_package \
+         WHERE approved_permissions IS NOT NULL AND json_extract(manifest, '$.watchMetrics') IS NOT NULL",
+    )
+    .fetch_all(&state.db)
+    .await;
+    let rows = rows.unwrap_or_else(|e| {
+        tracing::warn!("watched metrics: {e}");
+        Vec::new()
+    });
+    let mut told = JoinSet::new();
+    for (app_id, manifest) in rows {
+        let wants = !state.apps.halted(&app_id) && state.apps.hooks.locked().may_want(&app_id, HookKind::MetricsChanged, now);
+        let Ok(manifest) = serde_json::from_str::<Manifest>(&manifest) else { continue };
+        if !wants {
+            continue;
+        }
+        let keys = state.apps.metrics.watched_changes(&app_id, LOCAL, &manifest.watch_metrics, now);
+        if keys.is_empty() {
+            continue;
+        }
+        let event = HookEvent::MetricsChanged { server_id: LOCAL.into(), keys };
+        let visit = Visit::of(state, app_id);
+        told.spawn(async move { visit.tell(&event, now).await });
+    }
+    while told.join_next().await.is_some() {}
+}
+
 /// Tells [app_id] of [event] only while its lifecycle epoch still equals
 /// [epoch], so a detached lifecycle notification created for one package can
 /// never be delivered to a replacement that landed before the task ran.
@@ -536,7 +571,8 @@ pub fn spawn_alerts(state: &Arc<AppState>, started: Vec<Firing>, ended: Vec<Firi
         let alert = |f: Firing| AlertEvent {
             server_id: LOCAL.into(),
             rule: f.rule,
-            metric: f.monitor_type,
+            // A plugin's metric is told by its name.
+            metric: if f.monitor_type == "plugin" { f.matcher } else { f.monitor_type },
             value: f.value,
             threshold: f.threshold,
         };

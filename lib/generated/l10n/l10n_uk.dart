@@ -1992,6 +1992,11 @@ class AppLocalizationsUk extends AppLocalizations {
       'Метрика: cpu / memory / swap / disk / network / temperature. Фільтр: cpu0 для одного ядра, used / free / avail для пам’яті, rx / tx для мережі; для диска й температури він ігнорується. Поріг: оператор порівняння та значення, наприклад >=80%, >=70c або >10m/s.';
 
   @override
+  String rulePluginTip(String metric, String series) {
+    return 'Фільтр: ключ метрики, яку публікує плагін, наприклад $metric, або $series для одного її ряду. Поріг: значення з одиницею або без неї (>=20, <20%) чи стан (=offline, !=online).';
+  }
+
+  @override
   String get pushChannels => 'Канали сповіщень';
 
   @override
@@ -5004,6 +5009,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get kbAppSettings => 'Відкрити налаштування';
 
   @override
+  String get kbAppCommands => 'Плагіни та команди';
+
+  @override
   String get kbSettingsSearch => 'Налаштування: пошук';
 
   @override
@@ -6865,6 +6873,52 @@ class AppLocalizationsUk extends AppLocalizations {
       'Дізнаватися, коли відкриваються й закриваються термінали, завершуються їхні команди та передавання файлів і змінюються контейнери, без вмісту';
 
   @override
+  String get pluginPermGuard =>
+      'Отримувати запит перед діями з контейнерами, файлами та живленням сервера й відхиляти їх';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin: дію відхилено.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin: дію відхилено: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin має дозволити це й не відповів.';
+  }
+
+  @override
+  String get pluginSettingRequired => 'Обов’язково';
+
+  @override
+  String get pluginAgentCommands => 'Команди для агентів';
+
+  @override
+  String get pluginSettingNumber => 'Введіть число';
+
+  @override
+  String get pluginSettingWhole => 'Введіть ціле число';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Не менше $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Не більше $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'Від $min до $max';
+  }
+
+  @override
   String get pluginPermProviders =>
       'Отримувати доступ до провайдерів ШІ-моделей та їхніх ключів';
 
@@ -7268,6 +7322,40 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get pluginDiagHostCalls => 'Хост';
+
+  @override
+  String get pluginUsage => 'Використання ресурсів';
+
+  @override
+  String get pluginUsageCpu => 'Час ЦП';
+
+  @override
+  String get pluginUsageMemory => 'Пік пам’яті';
+
+  @override
+  String pluginUsageLongest(String time) {
+    return 'макс. $time';
+  }
+
+  @override
+  String pluginUsageEvery(String background, String focused) {
+    return 'кожні $background, на сторінці сервера — $focused';
+  }
+
+  @override
+  String pluginBatchServers(String count) {
+    return 'Серверів: $count';
+  }
+
+  @override
+  String pluginBatchDone(String done, String total) {
+    return 'Готово: $done з $total';
+  }
+
+  @override
+  String pluginBatchFailed(String count) {
+    return 'Помилок: $count';
+  }
 
   @override
   String pluginDiagExitCode(int code) {

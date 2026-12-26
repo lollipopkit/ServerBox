@@ -6,12 +6,13 @@
 //! flow through one typed, zero-FFI-hop data plane.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::RwLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, MutexGuard, RwLock};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::runtime::AppError;
+use crate::watch::{Watches, matches};
 
 pub const MAX_SERIES_POINTS: usize = 300;
 pub const MAX_PUBLISH_BATCH: usize = 128;
@@ -112,16 +113,18 @@ struct MetricState {
 #[derive(Default)]
 pub struct MetricStore {
     state: RwLock<MetricState>,
+    watches: Mutex<Watches>,
 }
 
-fn now_ms() -> u64 {
+/// The clock `ts_ms` is read from.
+pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
 
-fn valid_metric_key(key: &str) -> bool {
+pub(crate) fn valid_metric_key(key: &str) -> bool {
     if key.is_empty() || key.len() > MAX_KEY_LEN {
         return false;
     }
@@ -642,6 +645,27 @@ impl MetricStore {
         (bucket.revision, by_plugin)
     }
 
+    /// The keys [patterns] name whose value on [target_id] is not what [plugin_id]
+    /// was last told (`watch`), its own left out: it knows of those.
+    pub fn watched_changes(&self, plugin_id: &str, target_id: &str, patterns: &[String], now: Instant) -> Vec<String> {
+        let own = format!("plugin.{plugin_id}.");
+        let samples: BTreeMap<_, _> = patterns
+            .iter()
+            .flat_map(|pattern| {
+                let prefix = pattern.strip_suffix('*').unwrap_or(pattern);
+                self.host_query_latest(target_id, prefix).into_iter().filter(|s| matches(pattern, &s.key))
+            })
+            .filter(|s| !s.key.starts_with(&own))
+            // Patterns may overlap.
+            .map(|s| ((s.key.clone(), s.labels.clone()), s))
+            .collect();
+        self.watches().changed(plugin_id, target_id, samples.into_values().collect(), now)
+    }
+
+    fn watches(&self) -> MutexGuard<'_, Watches> {
+        self.watches.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Monotonic invalidation epoch for [target_id], bumped by [`remove_target`].
     pub fn target_epoch(&self, target_id: &str) -> u64 {
         let guard = self.state.read().unwrap_or_else(|e| e.into_inner());
@@ -656,6 +680,7 @@ impl MetricStore {
 
     /// Removes all stored metrics for [target_id] and bumps its invalidation epoch.
     pub fn remove_target(&self, target_id: &str) {
+        self.watches().forget_target(target_id);
         let mut guard = self.state.write().unwrap_or_else(|e| e.into_inner());
         guard.targets.remove(target_id);
         let ep = guard.target_epochs.entry(target_id.to_string()).or_insert(0);
@@ -665,6 +690,7 @@ impl MetricStore {
     /// Removes all series published by [plugin_id] across every target and bumps
     /// its invalidation epoch so in-flight calls cannot recreate cleared series.
     pub fn remove_plugin(&self, plugin_id: &str) {
+        self.watches().forget_plugin(plugin_id);
         let mut guard = self.state.write().unwrap_or_else(|e| e.into_inner());
         let ep = guard.plugin_epochs.entry(plugin_id.to_string()).or_insert(0);
         *ep = ep.wrapping_add(1);

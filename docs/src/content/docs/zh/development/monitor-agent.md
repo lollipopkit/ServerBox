@@ -120,7 +120,7 @@ MCP 客户端（Claude Code、Claude Desktop 或任何 Streamable HTTP 客户端
 | `read` | `machine_status`、`machine_metrics`、`machine_capabilities`、`containers`、`tmux`、`virt`、`stacks` |
 | `fs_read` | `fs_roots`、`fs_list`、`fs_stat`、`fs_read` |
 | `fs_write` | `fs_write`、`fs_mkdir`、`fs_rename`、`fs_chmod`、`fs_remove` |
-| `exec` | `run_command` |
+| `exec` | `run_command`，以及允许 Agent 使用的应用命令（`app_*`），后者不受命令规则约束 |
 | `container` | `container_action`（仅生命周期与镜像操作；创建或运行容器需要带 `exec` scope 的 `run_command`） |
 | `virt` | `virt_power` |
 | `stacks` | `stack_action` |

@@ -2566,6 +2566,17 @@
   "@ruleTip": {
     "description": "Help text for the rule setting or action."
   },
+  "rulePluginTip": "Matcher: the key of a metric a plugin publishes, such as {metric}, or {series} for one series of it. Threshold: a value with or without a unit (>=20, <20%), or a state (=offline, !=online).",
+  "@rulePluginTip": {
+    "placeholders": {
+      "metric": {
+        "type": "String"
+      },
+      "series": {
+        "type": "String"
+      }
+    }
+  },
   "pushChannels": "Notification channels",
   "@pushChannels": {
     "description": "User-facing label or message for push channels."
@@ -6458,6 +6469,7 @@
   "@kbAppSettings": {
     "description": "Command."
   },
+  "kbAppCommands": "Plugins and commands",
   "kbSettingsSearch": "Settings: search",
   "@kbSettingsSearch": {
     "description": "Command."
@@ -8185,6 +8197,65 @@
   "pluginPermNotifications": "Send notifications",
   "pluginPermBackground": "Run background tasks and schedules",
   "pluginPermEvents": "Be told when terminals open and close, their commands and file transfers end, and containers change, without the contents",
+  "pluginPermGuard": "Be asked before containers, files and power on a server are acted on, and refuse",
+  "pluginGuardRefused": "{plugin} refused this.",
+  "@pluginGuardRefused": {
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginGuardRefusedWhy": "{plugin} refused this: {reason}",
+  "@pluginGuardRefusedWhy": {
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginGuardSilent": "{plugin} has to allow this and did not answer.",
+  "@pluginGuardSilent": {
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginSettingRequired": "Required",
+  "pluginAgentCommands": "Commands for agents",
+  "pluginSettingNumber": "Enter a number",
+  "pluginSettingWhole": "Enter a whole number",
+  "pluginSettingMin": "At least {min}",
+  "@pluginSettingMin": {
+    "placeholders": {
+      "min": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginSettingMax": "At most {max}",
+  "@pluginSettingMax": {
+    "placeholders": {
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginSettingRange": "Between {min} and {max}",
+  "@pluginSettingRange": {
+    "placeholders": {
+      "min": {
+        "type": "String"
+      },
+      "max": {
+        "type": "String"
+      }
+    }
+  },
   "pluginPermProviders": "Access AI model providers and their keys",
   "pluginPermExecArgv": "Run allowlisted commands directly without a shell",
   "@pluginPermExecArgv": {
@@ -8558,6 +8629,55 @@
   "pluginDiagAvg": "Avg",
   "pluginDiagErrors": "Errors",
   "pluginDiagHostCalls": "Host",
+  "pluginUsage": "Resources used",
+  "pluginUsageCpu": "CPU time",
+  "pluginUsageMemory": "Peak memory",
+  "pluginUsageLongest": "longest {time}",
+  "@pluginUsageLongest": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginUsageEvery": "every {background}, {focused} on the server's page",
+  "@pluginUsageEvery": {
+    "placeholders": {
+      "background": {
+        "type": "String"
+      },
+      "focused": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginBatchServers": "On {count} servers",
+  "@pluginBatchServers": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginBatchDone": "{done} of {total} done",
+  "@pluginBatchDone": {
+    "placeholders": {
+      "done": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginBatchFailed": "{count} failed",
+  "@pluginBatchFailed": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
   "pluginDiagExitCode": "exit {code}",
   "@pluginDiagExitCode": {
     "placeholders": {
