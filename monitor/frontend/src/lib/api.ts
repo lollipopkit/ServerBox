@@ -394,7 +394,7 @@ export async function getStatusFor(entry: ServerEntry, signal?: AbortSignal): Pr
 
 /// An entry with no session to ask with.
 function signedOut(): ApiError {
-  return new ApiError(get(LL).agentSessionExpired(), 401)
+  return new ApiError(get(LL).agentSessionExpired(), 401, 'signedOut')
 }
 
 /// Unauthenticated reachability probe for a candidate URL (add/edit server

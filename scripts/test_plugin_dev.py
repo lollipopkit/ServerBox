@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import gzip
 import http.server
 import importlib.util
@@ -12,12 +13,14 @@ import io
 import json
 import os
 import re
+import socket
 import socketserver
 import subprocess
 import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -366,7 +369,7 @@ class PrebuiltTests(unittest.TestCase):
         source = constants + "".join(inspect.getsource(f) for f in built_by)
         self.assertEqual(
             (pd.BUILD_RECIPE, pd._blake3_hex(source.encode("utf-8"))[:16]),
-            (1, "25c7267ea167a966"),
+            (1, "686619be6929915e"),
             "The code that builds packages changed. If a package comes out different, raise BUILD_RECIPE and "
             "write the prebuilt pins again; then record the new pair here.",
         )
@@ -608,6 +611,235 @@ class PrebuiltTests(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_a_server_that_does_not_answer_is_asked_for_one_package_only(self) -> None:
+        silent = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(silent.close)
+        url = f"http://127.0.0.1:{silent.getsockname()[1]}/"
+        budget = pd._DownloadBudget(total=60, read=0.2)
+        with self.assertRaisesRegex(RuntimeError, "failed to fetch"):
+            pd._download_prebuilt_bytes(url + "a.fsba", budget=budget)
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "earlier package"):
+            pd._download_prebuilt_bytes(url + "b.fsba", budget=budget)
+        self.assertLess(time.monotonic() - started, 0.1)
+
+    def test_a_server_that_answers_drop_by_drop_does_not_hold_the_run(self) -> None:
+        class Dripping(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.end_headers()
+                with contextlib.suppress(OSError):
+                    while True:
+                        self.wfile.write(b"x")
+                        time.sleep(0.05)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Dripping)
+        httpd.daemon_threads = True
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "time for all downloads"):
+            pd._download_prebuilt_bytes(
+                f"http://127.0.0.1:{httpd.server_address[1]}/a.fsba",
+                budget=pd._DownloadBudget(total=1, read=0.5),
+            )
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_outdated_packages_are_named(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            base_dir, pkg_dir = self._make_fake_repo(root, is_desk=False)
+            out_dir = root / "out"
+            out_dir.mkdir()
+
+            def outdated() -> list[str]:
+                return pd._outdated_packages(base_dir, out_dir, is_desk=False, repo_root=root)
+
+            self.assertEqual(outdated(), ["serverbox.alpha: missing, 0.1.0 in the source"])
+            manifest = (pkg_dir / "manifest.json").read_bytes()
+            files = {"backend.wasm": b"\x00asm\x01\x00\x00\x00", "manifest.json": manifest}
+            valid_fsba = pd.pack_fsba(pkg_dir, files=files)
+            (out_dir / "serverbox.alpha.fsba").write_bytes(valid_fsba)
+            self.assertEqual(outdated(), [])
+
+            # Corrupt archive and missing manifest.json must be reported, not raise.
+            (out_dir / "serverbox.alpha.fsba").write_bytes(b"not-a-gzip")
+            self.assertEqual(len(outdated()), 1)
+            self.assertIn("unreadable archive", outdated()[0])
+
+            no_manifest = io.BytesIO()
+            with tarfile.open(fileobj=no_manifest, mode="w:gz") as tf:
+                ti = tarfile.TarInfo("backend.wasm")
+                ti.size = 4
+                tf.addfile(ti, io.BytesIO(b"\x00asm"))
+            (out_dir / "serverbox.alpha.fsba").write_bytes(no_manifest.getvalue())
+            self.assertEqual(len(outdated()), 1)
+            self.assertIn("unreadable archive", outdated()[0])
+
+            # Wrong package ID (publisher.name mismatch) at the same version must be flagged.
+            wrong_id_manifest = manifest.replace(b'"alpha"', b'"other"')
+            wrong_id_fsba = pd.pack_fsba(
+                pkg_dir,
+                files={"backend.wasm": b"\x00asm\x01\x00\x00\x00", "manifest.json": wrong_id_manifest},
+            )
+            (out_dir / "serverbox.alpha.fsba").write_bytes(wrong_id_fsba)
+            self.assertEqual(
+                outdated(),
+                ["serverbox.alpha: archive id 'serverbox.other', expected 'serverbox.alpha'"],
+            )
+
+            # Stale archive for a removed plugin must be flagged.
+            (out_dir / "serverbox.alpha.fsba").write_bytes(valid_fsba)
+            (out_dir / "serverbox.removed.fsba").write_bytes(valid_fsba)
+            self.assertEqual(
+                outdated(),
+                ["serverbox.removed: stale archive not in plugins/"],
+            )
+            (out_dir / "serverbox.removed.fsba").unlink()
+
+            # Same-version content drift against pinned prebuilt.json must be flagged
+            # when source inputs match prebuilt.json, skipped when BUILD_FROM_SOURCE=1,
+            # and allowed when local source differs.
+            inputs_b3 = pd._compute_package_inputs_blake3(root, pkg_dir, is_desk=False)
+            alt_files = {"backend.wasm": b"\x00asm\x01\x00\x00\x01", "manifest.json": manifest}
+            alt_fsba = pd.pack_fsba(pkg_dir, files=alt_files)
+            pd._write_prebuilt_manifest(
+                base_dir,
+                {
+                    "serverbox.alpha": {
+                        "version": "0.1.0",
+                        "url": "serverbox.alpha-0.1.0.fsba",
+                        "blake3": pd._blake3_hex(alt_fsba),
+                        "outputBlake3": pd._blake3_hex(alt_fsba),
+                        "inputsBlake3": inputs_b3,
+                    }
+                },
+            )
+            self.assertEqual(
+                outdated(),
+                ["serverbox.alpha: content differs from prebuilt 0.1.0"],
+            )
+            with mock.patch.dict(os.environ, {"BUILD_FROM_SOURCE": "1"}, clear=False):
+                self.assertEqual(outdated(), [])
+            (pkg_dir / "src" / "lib.rs").write_text("// local edit\n", encoding="utf-8")
+            self.assertEqual(outdated(), [])
+            (out_dir / "serverbox.alpha.fsba").write_bytes(alt_fsba)
+            self.assertEqual(outdated(), [])
+
+            # Version mismatch is still reported.
+            (pkg_dir / "manifest.json").write_bytes(manifest.replace(b"0.1.0", b"0.2.0"))
+            self.assertEqual(outdated(), ["serverbox.alpha: 0.1.0, 0.2.0 in the source"])
+
+    def test_download_budget_bounds_trickled_headers_and_slow_redirects(self) -> None:
+        # 1. Server trickling response headers 1 byte at a time must stop at the total budget.
+        def accept_trickle_headers(srv: socket.socket) -> None:
+            with contextlib.suppress(OSError):
+                conn, _ = srv.accept()
+                with conn:
+                    conn.recv(4096)
+                    conn.sendall(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+                    for _ in range(200):
+                        conn.sendall(b"a")
+                        time.sleep(0.05)
+
+        srv = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(srv.close)
+        threading.Thread(target=accept_trickle_headers, args=(srv,), daemon=True).start()
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "time for all downloads"):
+            pd._download_prebuilt_bytes(
+                f"http://127.0.0.1:{srv.getsockname()[1]}/hdr.fsba",
+                budget=pd._DownloadBudget(total=0.5, read=5.0),
+            )
+        self.assertLess(time.monotonic() - started, 2.0)
+
+        # 2. Slow redirect followed by a hanging target must still respect the total budget.
+        silent = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(silent.close)
+        silent_port = silent.getsockname()[1]
+
+        class SlowRedirect(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                time.sleep(0.35)
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{silent_port}/hang.fsba")
+                self.end_headers()
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), SlowRedirect)
+        httpd.daemon_threads = True
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "time for all downloads"):
+            pd._download_prebuilt_bytes(
+                f"http://127.0.0.1:{httpd.server_address[1]}/go.fsba",
+                budget=pd._DownloadBudget(total=0.7, read=5.0),
+            )
+        self.assertLess(time.monotonic() - started, 2.0)
+
+    def test_download_retries_truncated_body_and_enforces_budget_during_read(self) -> None:
+        calls = {"n": 0}
+
+        class TruncateThenOk(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                calls["n"] += 1
+                self.send_response(200)
+                self.send_header("Content-Length", "10")
+                self.end_headers()
+                if calls["n"] == 1:
+                    self.wfile.write(b"1234")
+                else:
+                    self.wfile.write(b"0123456789")
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), TruncateThenOk)
+        httpd.daemon_threads = True
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        data = pd._download_prebuilt_bytes(
+            f"http://127.0.0.1:{httpd.server_address[1]}/a.fsba",
+            budget=pd._DownloadBudget(total=10, read=2),
+        )
+        self.assertEqual(data, b"0123456789")
+        self.assertEqual(calls["n"], 2)
+
+        # Oversized Content-Length fails fast without retrying.
+        cl_calls = {"n": 0}
+
+        class TooLarge(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                cl_calls["n"] += 1
+                self.send_response(200)
+                self.send_header("Content-Length", "9999")
+                self.end_headers()
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        httpd2 = socketserver.ThreadingTCPServer(("127.0.0.1", 0), TooLarge)
+        httpd2.daemon_threads = True
+        threading.Thread(target=httpd2.serve_forever, daemon=True).start()
+        self.addCleanup(httpd2.server_close)
+        self.addCleanup(httpd2.shutdown)
+        with self.assertRaisesRegex(RuntimeError, "exceeded 100 bytes"):
+            pd._download_prebuilt_bytes(
+                f"http://127.0.0.1:{httpd2.server_address[1]}/big.fsba",
+                max_bytes=100,
+                budget=pd._DownloadBudget(total=10, read=2),
+            )
+        self.assertEqual(cl_calls["n"], 1)
+
     def test_write_prebuilt_preserves_custom_base_url_on_merge(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pdir = Path(tmp)
@@ -618,10 +850,11 @@ class PrebuiltTests(unittest.TestCase):
             self.assertEqual(loaded_url, custom_url)
             self.assertEqual(sorted(pkgs.keys()), ["serverbox.a", "serverbox.b"])
 
-    def test_docker_build_store_write_prebuilt_never_injects_signing_key(self) -> None:
+    @staticmethod
+    def _docker_args(*, is_store: bool, **changed: object) -> argparse.Namespace:
         ns = argparse.Namespace(
-            sign=True,
-            write_prebuilt=True,
+            sign=False,
+            write_prebuilt=False,
             no_desk=True,
             desk_dir=None,
             skip_ui=True,
@@ -635,16 +868,129 @@ class PrebuiltTests(unittest.TestCase):
             prebuilt_url=None,
             only=None,
         )
+        if is_store:
+            ns.signed = False
+        else:
+            ns.write_signatures = False
+            ns.emit_listings = None
+            ns.no_signature = False
+            ns.skip_verify_signature = False
+        for name, value in changed.items():
+            setattr(ns, name, value)
+        return ns
+
+    def test_the_build_container_never_gets_the_signing_key(self) -> None:
         fake_res = subprocess.CompletedProcess(args=["docker"], returncode=0)
         with (
-            mock.patch.dict(os.environ, {}, clear=False),
+            mock.patch.dict(os.environ, {"SBM_APP_SIGNING_KEY": "the-key"}),
             mock.patch.object(pd.subprocess, "run", return_value=fake_res) as run_mock,
         ):
-            os.environ.pop("SBM_APP_SIGNING_KEY", None)
-            rc = pd._run_build_in_docker(ns, is_desk=False, is_store=True)
-        self.assertEqual(rc, 0)
-        docker_cmd = run_mock.call_args.args[0]
-        self.assertNotIn("SBM_APP_SIGNING_KEY", docker_cmd)
+            for is_store, changed in (
+                (True, {"signed": True}),
+                (True, {"signed": True, "write_prebuilt": True}),
+                (False, {}),
+            ):
+                self.assertEqual(
+                    pd._run_build_in_docker(
+                        self._docker_args(is_store=is_store, **changed), is_desk=False, is_store=is_store
+                    ),
+                    0,
+                )
+                command = run_mock.call_args.args[0]
+                self.assertNotIn("SIGNING_KEY", " ".join(command))
+                self.assertNotIn("SBM_APP_SIGNING_KEY", run_mock.call_args.kwargs["env"])
+                self.assertEqual("--signed" in command[-1].split(), "signed" in changed)
+
+            # Asked to sign in there, it refuses and names the way that keeps the key out.
+            run_mock.reset_mock()
+            for is_store, changed in ((True, {"sign": True}), (False, {"sign": True}), (False, {"write_signatures": True})):
+                with self.assertRaisesRegex(RuntimeError, "sign-listings"):
+                    pd._run_build_in_docker(
+                        self._docker_args(is_store=is_store, **changed), is_desk=False, is_store=is_store
+                    )
+            run_mock.assert_not_called()
+
+    def test_build_store_signed_and_write_prebuilt_key_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdir = root / "plugins"
+            plugin = pdir / "alpha"
+            plugin.mkdir(parents=True)
+            (plugin / "manifest.json").write_text(
+                json.dumps({
+                    "publisher": "serverbox",
+                    "name": "alpha",
+                    "version": "1.0.0",
+                    "api": 2,
+                    "kind": "wasm",
+                    "title": {"en": "Alpha"},
+                    "description": {"en": "Alpha plugin"},
+                }),
+                encoding="utf-8",
+            )
+            wasm_file = plugin / "backend.wasm"
+            out_dir = root / "out"
+
+            def _make_wasm(*_a: object, **_kw: object) -> Path:
+                wasm_file.write_bytes(b"\x00asm\x01\x00\x00\x00")
+                return wasm_file
+
+            def _run_store(extra_args: list[str], verify_side_effect: object = None) -> int:
+                argv = [
+                    "plugin-dev.py",
+                    "build-store",
+                    "--plugins-dir",
+                    str(pdir),
+                    "--out-dir",
+                    str(out_dir),
+                    "--no-desk",
+                    *extra_args,
+                ]
+                with (
+                    mock.patch.object(sys, "argv", argv),
+                    mock.patch.object(pd, "build_wasm", side_effect=_make_wasm),
+                    mock.patch.object(pd, "_check_wasm_no_host_paths"),
+                    mock.patch.object(pd, "_verify_fsba_bytes_signature", side_effect=verify_side_effect),
+                    mock.patch.object(pd, "_load_signing_key_der") as load_key_mock,
+                    mock.patch.object(pd, "_write_prebuilt_manifest"),
+                ):
+                    try:
+                        return pd.main()
+                    finally:
+                        load_key_mock.assert_not_called()
+
+            # --sign conflicts with --signed and --write-prebuilt even outside --docker.
+            with self.assertRaisesRegex(RuntimeError, "cannot be combined"):
+                _run_store(["--sign", "--signed"])
+            with self.assertRaisesRegex(RuntimeError, "cannot be combined"):
+                _run_store(["--sign", "--write-prebuilt"])
+
+            # Missing SIGNATURE fails under --signed.
+            with self.assertRaisesRegex(RuntimeError, "--signed requires a valid committed SIGNATURE"):
+                _run_store(["--signed"])
+
+            # Valid SIGNATURE with matching key passes, writes signedBy, and never loads the private key.
+            (plugin / "SIGNATURE").write_text(
+                json.dumps({"key": pd.DEFAULT_SIGNING_KEY_ID, "signature": "AA=="}),
+                encoding="utf-8",
+            )
+            self.assertEqual(_run_store(["--signed"]), 0)
+            index = json.loads((out_dir / "index.json").read_text(encoding="utf-8"))
+            self.assertEqual(index["plugins"][0]["signedBy"], pd.DEFAULT_SIGNING_KEY_ID)
+
+            # Tampered / unverifiable SIGNATURE fails under --signed.
+            with self.assertRaisesRegex(RuntimeError, "bad signature"):
+                _run_store(["--signed"], verify_side_effect=RuntimeError("bad signature"))
+
+            # Valid SIGNATURE for a different key fails under --signed AND under --write-prebuilt alone.
+            (plugin / "SIGNATURE").write_text(
+                json.dumps({"key": "other-key", "signature": "AA=="}),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, "--signed requires a valid committed SIGNATURE"):
+                _run_store(["--signed"])
+            with self.assertRaisesRegex(RuntimeError, "--write-prebuilt requires a valid committed SIGNATURE"):
+                _run_store(["--write-prebuilt"])
 
     def test_build_from_source_env_and_write_prebuilt_guards(self) -> None:
         env = dict(os.environ, BUILD_FROM_SOURCE="1")

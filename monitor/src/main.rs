@@ -4,8 +4,21 @@
 use anyhow::Result;
 use server_box_monitor::cli::{build_cli, handle_matches};
 
-#[ntex::main]
-async fn main() -> Result<()> {
+/// How often, in milliseconds, each of ntex's threads is woken to see whether
+/// something blocks it. On tokio's runtime that also has the server look at
+/// its workers twenty times a second: a hundred wakeups a second in all, and
+/// most of what an idle agent costs. A block is to be found while developing.
+const LATENCY_INTERVAL: usize = if cfg!(debug_assertions) { 100 } else { 0 };
+
+fn main() -> Result<()> {
+    ntex::rt::System::build()
+        .name("main")
+        .latency_interval(LATENCY_INTERVAL)
+        .build(ntex::rt::DefaultRuntime)
+        .block_on(run())
+}
+
+async fn run() -> Result<()> {
     // Load .env file into private memory (never mutating std::env)
     server_box_monitor::core::config::load_dotenv();
 

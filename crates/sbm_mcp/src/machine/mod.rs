@@ -12,11 +12,12 @@ pub mod tmux;
 mod tools;
 
 use async_trait::async_trait;
+pub use cmd_rules::Shell;
 use sbm_parser::SystemType;
 use sbm_parser::output::CommandOutput;
 use sbm_parser::script::ShellFunc;
 
-pub use tools::{call, command_summary, run_command};
+pub use tools::{call, command_summary, command_summary_for, run_command};
 
 /// One command, and how it is to be run.
 #[derive(Debug, Clone, Copy)]
@@ -105,6 +106,16 @@ pub enum Audit<'a> {
 pub trait Machine: Send + Sync {
     /// What the machine runs.
     fn system(&self) -> SystemType;
+
+    /// The shell used to evaluate `run_command` policies on this machine.
+    /// Defaults to mapping [`Self::system`]; hosts whose OS has not yet been
+    /// probed should override this to return [`Shell::Any`] (fail-closed).
+    fn command_shell(&self) -> Shell {
+        match self.system() {
+            SystemType::Windows => Shell::Windows,
+            SystemType::Linux | SystemType::Bsd => Shell::Posix,
+        }
+    }
 
     /// Runs [run] within the host's own bounds, with at least [room] bytes of
     /// output kept: a reading of the whole machine (a process table, every

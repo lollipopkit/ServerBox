@@ -21,7 +21,7 @@
   import PowerModal from '../../components/PowerModal.svelte'
   import StackSheet from '../../components/stack/StackSheet.svelte'
   import { app } from '../registry.svelte'
-  import { BridgeError, WebAppBridge, type BackendHost, type SudoGiven } from './bridge.svelte'
+  import { bridgeApiError, BridgeError, WebAppBridge, type BackendHost, type SudoGiven } from './bridge.svelte'
 
   const win = useWindow()
   const desk = useDesk()
@@ -44,7 +44,7 @@
   /// words.
   function bridged<T>(p: Promise<T>): Promise<T> {
     return p.catch((e: unknown) => {
-      if (e instanceof ApiError) throw new BridgeError(e.code ?? (e.body?.error as string | undefined) ?? 'failed', (e.body?.message as string | undefined) ?? undefined)
+      if (e instanceof ApiError) throw bridgeApiError(e)
       throw e
     })
   }

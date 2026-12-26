@@ -414,9 +414,14 @@ ffi.AppMcpHost _host(Spi spi, ServerState state) {
       if (hasSsh) 'ssh',
       if (hasMonitor) 'monitor',
     ],
-    // Only what a reading has said: before one, the default would be a guess.
-    system: (spi.customSystemType ??
-            (state.conn == ServerConn.finished ? state.status.system : null))
+    // Local hosts always run the app's own OS; remote hosts use their explicit
+    // override or sampled system, leaving unsampled hosts null (`Shell::Any`).
+    system: (isLocal
+            ? LocalServer.systemType
+            : (spi.customSystemType ??
+                  (state.conn == ServerConn.finished
+                      ? state.status.system
+                      : null)))
         ?.ffi,
     script: true,
   );

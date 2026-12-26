@@ -224,6 +224,7 @@ async fn handle_serve(matches: &clap::ArgMatches) -> anyhow::Result<()> {
         });
     }
 
+    let samples = app_state.samples.clone();
     tokio::select! {
         result = crate::api::server::start_server(app_state) => {
             if let Err(e) = result {
@@ -235,7 +236,13 @@ async fn handle_serve(matches: &clap::ArgMatches) -> anyhow::Result<()> {
         }
     }
 
+    // Stop sampling before the final flush so no sample is queued after it.
+    // `SampleLog::record` writes via `flush()`'s spawned task, so aborting the
+    // loop never interrupts an in-flight commit before `samples.clear()`.
     monitoring_handle.abort();
+    let _ = monitoring_handle.await;
+    // The service manager kills an agent that takes too long over it.
+    samples.flush_with_timeout(tokio::time::Duration::from_secs(5)).await;
 
     Ok(())
 }

@@ -1128,8 +1128,10 @@ pub async fn restore(state: &Arc<AppState>, name: &str, passphrase: &str) -> Res
     let restart = state.monitor_backup.restart.load(Ordering::Relaxed)
         && tokio::task::spawn_blocking(crate::utils::supervisor::restarts_on_exit).await.unwrap_or(false);
     if restart {
-        tokio::spawn(async {
+        let samples = state.samples.clone();
+        tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(1500)).await;
+            samples.flush_with_timeout(Duration::from_secs(5)).await;
             tracing::info!("monitor backup: restored; restarting");
             std::process::exit(crate::utils::supervisor::EXIT_CODE);
         });

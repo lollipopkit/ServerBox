@@ -207,8 +207,15 @@ pub fn load_component_cached(
         Err(_) => {
             let component = Component::from_binary(engine, wasm_bytes)
                 .map_err(|e| format!("invalid component: {e}"))?;
-            if let Ok(serialized) = component.serialize() {
-                let _ = atomic_write_unique(&cached, &serialized);
+            let written = component
+                .serialize()
+                .is_ok_and(|serialized| atomic_write_unique(&cached, &serialized).is_ok());
+            // From the file from now on, as at the next start: its pages are the
+            // system's to drop and read again, where what was just compiled is
+            // this process's own memory for as long as it runs.
+            // SAFETY: as above; it was written by this engine a moment ago.
+            if written && let Ok(mapped) = unsafe { Component::deserialize_file(engine, &cached) } {
+                return Ok(mapped);
             }
             Ok(component)
         }
@@ -220,5 +227,46 @@ pub fn remove_cached_component(digest: &str, cache: &Path) {
     let _ = std::fs::remove_file(cache.join(format!("{digest}.cwasm")));
     for tag in ["native", "pulley64", "pulley32"] {
         let _ = std::fs::remove_file(cache.join(format!("{digest}-{tag}.cwasm")));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A component of nothing.
+    const EMPTY: &[u8] = b"\0asm\x0d\0\x01\0";
+
+    /// The files this process has mapped, where it can be asked.
+    #[cfg(target_os = "linux")]
+    fn mapped(path: &Path) -> bool {
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+        maps.lines().any(|l| l.ends_with(path.to_str().unwrap()))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_component_is_run_from_its_file_from_the_first_load_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().canonicalize().unwrap();
+        let engine = build_engine(false).unwrap();
+        let cached = cache_path_for(&engine, "empty", &cache);
+
+        let compiled = load_component_cached(&engine, EMPTY, "empty", &cache).unwrap();
+        assert!(mapped(&cached), "not kept as this process's own memory");
+        drop(compiled);
+        assert!(!mapped(&cached));
+        let _again = load_component_cached(&engine, b"not looked at", "empty", &cache).unwrap();
+        assert!(mapped(&cached));
+    }
+
+    #[test]
+    fn a_component_loads_where_nothing_can_be_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a file");
+        std::fs::write(&file, "").unwrap();
+        let engine = build_engine(false).unwrap();
+        assert!(load_component_cached(&engine, EMPTY, "empty", &file.join("cache")).is_ok());
+        assert!(load_component_cached(&engine, b"wrong", "wrong", dir.path()).is_err());
     }
 }

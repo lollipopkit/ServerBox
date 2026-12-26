@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show SemanticsNode;
+import 'package:flutter/rendering.dart' show RenderParagraph, SemanticsNode;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -165,6 +165,8 @@ final anySelected = find.textContaining(
     FileBackend backend, {
     String root = '/',
     FileRef Function(String path)? refOf,
+    String? Function(FileEntry entry, String fullPath)? labelOf,
+    double textScale = 1,
   }) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -173,14 +175,129 @@ final anySelected = find.textContaining(
         child: MaterialApp(
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) => MediaQuery.withClampedTextScaling(
+            minScaleFactor: textScale,
+            maxScaleFactor: textScale,
+            child: child!,
+          ),
           home: FileBrowserPage(
-            args: FileBrowserArgs(backend: backend, root: root, refOf: refOf),
+            args: FileBrowserArgs(
+              backend: backend,
+              root: root,
+              refOf: refOf,
+              labelOf: labelOf,
+            ),
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('a jump to the end of a large folder builds only what it shows', (
+    tester,
+  ) async {
+    var built = 0;
+    final names = [for (var i = 0; i < 5000; i++) 'f${'$i'.padLeft(4, '0')}'];
+    await pump(
+      tester,
+      _MapBackend({'/': names.map(_file).toList()}),
+      // Asked for every row that is built.
+      labelOf: (_, _) {
+        built++;
+        return null;
+      },
+    );
+    final list = find.byWidgetPredicate(
+      (w) => w is ListView && w.childrenDelegate.estimatedChildCount == 5000,
+    );
+    final scrollable = tester.state<ScrollableState>(
+      find.descendant(of: list, matching: find.byType(Scrollable)),
+    );
+
+    built = 0;
+    scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.text(names.last), findsOneWidget);
+    expect(built, lessThan(200));
+  });
+
+  testWidgets('rows are one height in any script and size, but for a label', (
+    tester,
+  ) async {
+    double heightOf(String name) => tester
+        .getSize(
+          find.ancestor(of: find.text(name), matching: find.byType(InkWell)).first,
+        )
+        .height;
+
+    const names = ['0', 'plain', '中文文件名', 'ไฟล์ภาษาไทย', 'पांडुलिपि', '😀.png'];
+    for (final scale in [1.0, 2.0]) {
+      final seenLabels = <String>[];
+      await pump(
+        tester,
+        _MapBackend({
+          '/': [_dir('home')],
+          '/home': [...names.map(_file)],
+        }),
+        textScale: scale,
+        labelOf: (e, _) {
+          seenLabels.add(e.name);
+          return null;
+        },
+      );
+      await tester.tap(find.text('home'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      // prototypeItem must never pass a synthetic empty entry to labelOf or
+      // collide with a file named '0'.
+      expect(seenLabels, isNot(contains('')));
+      expect(find.text('0'), findsOneWidget);
+      // No ghost InkWell from prototypeItem: only `..` + the 6 files inside ListView.
+      final listFinder = find.byWidgetPredicate(
+        (w) => w is ListView && w.childrenDelegate.estimatedChildCount == names.length + 1,
+      );
+      expect(
+        find.descendant(of: listFinder, matching: find.byType(InkWell)),
+        findsNWidgets(names.length + 1),
+      );
+      expect({for (final n in ['..', ...names]) heightOf(n)}, hasLength(1));
+      // Neither `..` nor any file name text may be clipped vertically or fall
+      // back to MaterialApp's red/underlined error text style.
+      final expectedColor = Theme.of(tester.element(listFinder)).textTheme.bodyMedium?.color;
+      for (final n in ['..', ...names]) {
+        final rp = tester.renderObject<RenderParagraph>(find.text(n));
+        expect(rp.didExceedMaxLines, isFalse);
+        expect(rp.size.height, greaterThanOrEqualTo(rp.getMinIntrinsicHeight(rp.size.width)));
+        expect(rp.text.style?.decoration, isNot(TextDecoration.underline));
+        expect(rp.text.style?.color, expectedColor);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+
+    // Two-line mode must work for both directories and files when labelOf
+    // returns non-null, and pick up dynamically appearing labels on rebuild.
+    var dynamicLabels = false;
+    String? maybeLabel(FileEntry e, String _) => switch (e.name) {
+      'id-1' => dynamicLabels ? 'web' : null,
+      'labeled.txt' => dynamicLabels ? 'Notes' : null,
+      _ => null,
+    };
+    final backend = _MapBackend({
+      '/': [_dir('id-1'), _file('labeled.txt'), _file('plain')],
+    });
+    await pump(tester, backend, labelOf: maybeLabel);
+    expect(tester.takeException(), isNull);
+    expect({heightOf('id-1'), heightOf('labeled.txt'), heightOf('plain')}, hasLength(1));
+
+    dynamicLabels = true;
+    await pump(tester, backend, labelOf: maybeLabel);
+    expect(tester.takeException(), isNull);
+    expect(heightOf('web'), greaterThan(heightOf('plain')));
+    expect(heightOf('Notes'), greaterThan(heightOf('plain')));
+    expect(find.text('id-1'), findsOneWidget);
+    expect(find.text('labeled.txt'), findsOneWidget);
+  });
 
   testWidgets('an empty directory reads as empty; nothing on it is nameless', (
     tester,
