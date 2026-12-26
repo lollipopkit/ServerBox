@@ -3561,6 +3561,10 @@ abstract class AppLocalizations {
 
   String get pushTokenUnavailable;
 
+  String get pushPermissionDenied;
+
+  String get pushHiddenTokenConfirm(String names);
+
   /// User-facing label or message for data retention.
   ///
   /// In en, this message translates to:

@@ -570,6 +570,8 @@
   "pushAddThisDevice": "新增本機",
   "pushFillThisDeviceToken": "填入本機 Token",
   "pushTokenUnavailable": "無法取得本機 APNs Token",
+  "pushPermissionDenied": "ServerBox 的通知權限已關閉，請在系統設定中開啟後再取得本機 APNs Token。",
+  "pushHiddenTokenConfirm": "以下 iOS 通道已設定 Token，但伺服器隱藏了其值，無法確認是否已使用本機 Token：\n{names}\n\n仍要再新增一個嗎？",
   "dataRetention": "資料保留",
   "dataRetentionTip": "關閉後，Monitor 不會刪除任何資料，其資料庫會無限增長。",
   "retentionMetrics": "指標保留",

@@ -560,6 +560,8 @@
   "pushAddThisDevice": "Ajouter cet appareil",
   "pushFillThisDeviceToken": "Utiliser le jeton de cet appareil",
   "pushTokenUnavailable": "Impossible de lire le jeton APNs de cet appareil",
+  "pushPermissionDenied": "Les notifications de ServerBox sont désactivées. Activez-les dans Réglages système pour lire le jeton APNs de cet appareil.",
+  "pushHiddenTokenConfirm": "Ces canaux iOS ont déjà un jeton configuré, mais le serveur masque sa valeur, l'application ne peut donc pas savoir s'ils utilisent le jeton de cet appareil :\n{names}\n\nAjouter quand même un autre canal ?",
   "dataRetention": "Conservation des données",
   "dataRetentionTip": "Lorsque cette option est désactivée, le Monitor ne supprime aucune donnée et sa base de données continue de croître sans limite.",
   "retentionMetrics": "Conserver les métriques",

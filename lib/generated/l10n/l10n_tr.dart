@@ -2024,6 +2024,13 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pushTokenUnavailable => 'Bu cihazın APNs jetonu okunamadı';
 
   @override
+  String get pushPermissionDenied => 'ServerBox bildirimleri kapalı. Bu cihazın APNs Token değerini okumak için Sistem Ayarları\'ndan bildirimlere izin verin.';
+
+  @override
+  String get pushHiddenTokenConfirm(String names) =>
+      'Bu iOS kanallarında zaten bir Token ayarlı, ancak sunucu değerini gizlediği için bu uygulama bu cihazın Token değerini kullanıp kullanmadıklarını bilemez:\n{names}\n\nYine de başka bir kanal eklensin mi?';
+
+  @override
   String get dataRetention => 'Veri saklama';
 
   @override

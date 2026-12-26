@@ -2054,6 +2054,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get pushTokenUnavailable => 'No se pudo leer el token APNs de este dispositivo';
 
   @override
+  String get pushPermissionDenied => 'Las notificaciones de ServerBox están desactivadas. Actívalas en Ajustes del sistema para leer el token APNs de este dispositivo.';
+
+  @override
+  String get pushHiddenTokenConfirm(String names) =>
+      'Estos canales de iOS ya tienen un token configurado, pero el servidor oculta su valor, así que la app no puede saber si usan el token de este dispositivo:\n{names}\n\n¿Añadir otro canal de todos modos?';
+
+  @override
   String get dataRetention => 'Retención de datos';
 
   @override

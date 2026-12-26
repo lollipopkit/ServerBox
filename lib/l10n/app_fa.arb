@@ -567,6 +567,8 @@
   "pushAddThisDevice": "افزودن این دستگاه",
   "pushFillThisDeviceToken": "استفاده از توکن این دستگاه",
   "pushTokenUnavailable": "خواندن توکن APNs این دستگاه ممکن نشد",
+  "pushPermissionDenied": "اعلان‌های ServerBox خاموش است. برای خواندن Token مربوط به APNs این دستگاه، آن‌ها را در تنظیمات سیستم فعال کنید.",
+  "pushHiddenTokenConfirm": "برای کانال‌های iOS زیر Token تنظیم شده است، اما سرور مقدار آن را پنهان می‌کند و نمی‌توان تشخیص داد که آیا Token این دستگاه است:\n{names}\n\nبا این حال کانال دیگری اضافه شود؟",
   "dataRetention": "نگهداری داده‌ها",
   "dataRetentionTip": "وقتی غیرفعال باشد، Monitor هیچ داده‌ای را حذف نمی‌کند و پایگاه داده بدون محدودیت رشد می‌کند.",
   "retentionMetrics": "نگهداری معیارها",

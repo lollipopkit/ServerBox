@@ -560,6 +560,8 @@
   "pushAddThisDevice": "このデバイスを追加",
   "pushFillThisDeviceToken": "このデバイスのトークンを使用",
   "pushTokenUnavailable": "このデバイスの APNs トークンを取得できませんでした",
+  "pushPermissionDenied": "ServerBox の通知が無効になっています。システム設定で通知を許可してから、このデバイスの APNs Token を取得してください。",
+  "pushHiddenTokenConfirm": "次の iOS チャンネルには Token が設定されていますが、サーバーが値を隠しているため、このデバイスの Token かどうかを確認できません：\n{names}\n\nそれでも新しいチャンネルを追加しますか？",
   "dataRetention": "データ保持",
   "dataRetentionTip": "無効にすると、Monitor はデータを一切削除せず、データベースは無制限に増え続けます。",
   "retentionMetrics": "指標を保持",

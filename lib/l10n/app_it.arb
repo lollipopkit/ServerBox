@@ -560,6 +560,8 @@
   "pushAddThisDevice": "Aggiungi questo dispositivo",
   "pushFillThisDeviceToken": "Usa il token di questo dispositivo",
   "pushTokenUnavailable": "Impossibile leggere il token APNs di questo dispositivo",
+  "pushPermissionDenied": "Le notifiche di ServerBox sono disattivate. Attivale nelle Impostazioni di sistema per leggere il token APNs di questo dispositivo.",
+  "pushHiddenTokenConfirm": "Questi canali iOS hanno già un token impostato, ma il server ne nasconde il valore, quindi l'app non può sapere se usano il token di questo dispositivo:\n{names}\n\nAggiungere comunque un altro canale?",
   "dataRetention": "Conservazione dei dati",
   "dataRetentionTip": "Quando questa opzione è disattivata, il Monitor non elimina mai i dati e il suo database continua a crescere senza limiti.",
   "retentionMetrics": "Conserva metriche",

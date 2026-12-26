@@ -109,6 +109,9 @@ void main() {
       same(local),
     );
     expect(findIosPushByToken([other, withheld, nonIos], 'apns-token'), isNull);
+    expect(findWithheldIosPushes([other, withheld, nonIos]).toList(), [
+      same(withheld),
+    ]);
   });
 
   testWidgets("a type's settings the channel lacks are offered blank", (

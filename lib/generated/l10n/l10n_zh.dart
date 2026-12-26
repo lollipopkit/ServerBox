@@ -1893,6 +1893,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pushTokenUnavailable => '无法获取本机 APNs Token';
 
   @override
+  String get pushPermissionDenied => 'ServerBox 的通知权限已关闭，请在系统设置中开启后再获取本机 APNs Token。';
+
+  @override
+  String get pushHiddenTokenConfirm(String names) =>
+      '以下 iOS 通道已设置 Token，但服务器隐藏了其值，无法确认是否已使用本机 Token：\n{names}\n\n仍要再添加一个吗？';
+
+  @override
   String get dataRetention => '数据保留';
 
   @override
@@ -9191,6 +9198,13 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get pushTokenUnavailable => '無法取得本機 APNs Token';
+
+  @override
+  String get pushPermissionDenied => 'ServerBox 的通知權限已關閉，請在系統設定中開啟後再取得本機 APNs Token。';
+
+  @override
+  String get pushHiddenTokenConfirm(String names) =>
+      '以下 iOS 通道已設定 Token，但伺服器隱藏了其值，無法確認是否已使用本機 Token：\n{names}\n\n仍要再新增一個嗎？';
 
   @override
   String get dataRetention => '資料保留';

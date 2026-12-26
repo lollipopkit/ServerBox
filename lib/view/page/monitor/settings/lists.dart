@@ -19,11 +19,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:icons_plus/icons_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/utils/apns_token.dart';
 import 'package:server_box/data/model/server/monitor/monitor_push.dart';
 import 'package:server_box/data/model/server/monitor/monitor_settings.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/view/page/monitor/settings/push_edit.dart';
+import 'package:server_box/view/page/monitor/settings/push_local.dart';
 import 'package:server_box/view/page/monitor/settings/widgets.dart';
 
 final class _RulesKey {
@@ -392,7 +392,7 @@ final class MonitorPushListArgs {
   final void Function(List<MonitorPushEntry>) onChanged;
 
   /// Fetches this device's APNs token for the iOS "add this device" action.
-  /// Defaults to [requestApnsPushToken].
+  /// Defaults to the platform APNs flow through [LocalPushTokenButton].
   final Future<String?> Function()? requestPushToken;
 
   const MonitorPushListArgs({
@@ -423,7 +423,6 @@ final class MonitorPushListPage extends ConsumerStatefulWidget {
 final class _MonitorPushListPageState
     extends ConsumerState<MonitorPushListPage> {
   late final _stateKey = _PushListKey(widget.args.pushes);
-  var _addingLocalIosPush = false;
 
   void _emit(List<MonitorPushEntry> pushes) =>
       widget.args.onChanged([...pushes]);
@@ -459,16 +458,11 @@ final class _MonitorPushListPageState
               (push == null ||
                   push.pushTypes.isEmpty ||
                   push.pushTypes.contains('ios')))
-            Btn.icon(
-              icon: _addingLocalIosPush
-                  ? const SizedLoading(
-                      18,
-                      padding: 0,
-                      builder: SizedLoading.circularBuilder,
-                    )
-                  : const Icon(Icons.phone_iphone, size: 18),
+            LocalPushTokenButton(
+              icon: Icons.phone_iphone,
               text: l10n.pushAddThisDevice,
-              onTap: _addingLocalIosPush ? null : _addLocalIosPush,
+              requestPushToken: widget.args.requestPushToken,
+              onToken: _addLocalIosPush,
             ),
           MonitorUi.addBtn(() => _editPush(null)),
           if (push?.appliesOnRestart ?? true)
@@ -506,44 +500,50 @@ final class _MonitorPushListPageState
     _emit(ref.read(_pushListProvider(_stateKey).notifier).removeAt(idx));
   }
 
-  Future<void> _addLocalIosPush() async {
-    if (_addingLocalIosPush) return;
-    setState(() => _addingLocalIosPush = true);
-    try {
-      final request = widget.args.requestPushToken ?? requestApnsPushToken;
-      final token = await request();
-      if (!mounted) return;
-      if (token == null || token.isEmpty) {
-        Toast.error(l10n.pushTokenUnavailable);
-        return;
-      }
-      final pushes = ref.read(_pushListProvider(_stateKey));
-      final existing = findIosPushByToken(pushes, token);
-      if (existing != null) {
-        Toast.info(l10n.nameAlreadyExistsFmt(existing.name));
-        return;
-      }
-      final name = _localIosPushName();
-      if (pushes.any((entry) => entry.name == name)) {
-        Toast.error(l10n.nameAlreadyExistsFmt(name));
-        return;
-      }
-      final entry = localIosPushEntry(token: token, name: name);
-      _emit(
-        ref.read(_pushListProvider(_stateKey).notifier).upsert(null, entry),
-      );
-    } catch (e) {
-      if (mounted) {
-        Toast.error(l10n.pushTokenUnavailable, body: '$e');
-      }
-    } finally {
-      if (mounted) setState(() => _addingLocalIosPush = false);
+  Future<void> _addLocalIosPush(String token) async {
+    final initial = ref.read(_pushListProvider(_stateKey));
+    final existing = findIosPushByToken(initial, token);
+    if (existing != null) {
+      Toast.info(l10n.nameAlreadyExistsFmt(existing.name));
+      return;
     }
+    final withheld = findWithheldIosPushes(initial).toList();
+    if (withheld.isNotEmpty) {
+      final names = [
+        for (final entry in withheld)
+          entry.name.isEmpty ? l10n.thisDevice : entry.name,
+      ].join('\n');
+      final ok = await context.showSheet<bool>(
+        title: l10n.pushChannels,
+        child: Text(l10n.pushHiddenTokenConfirm(names)),
+        actions: Btnx.cancelOk,
+      );
+      if (ok != true || !mounted) return;
+    }
+    final pushes = ref.read(_pushListProvider(_stateKey));
+    final duplicate = findIosPushByToken(pushes, token);
+    if (duplicate != null) {
+      Toast.info(l10n.nameAlreadyExistsFmt(duplicate.name));
+      return;
+    }
+    final name = _localIosPushName(pushes);
+    final entry = localIosPushEntry(token: token, name: name);
+    _emit(ref.read(_pushListProvider(_stateKey).notifier).upsert(null, entry));
   }
 
-  String _localIosPushName() {
+  /// The device hostname, or the first numbered variation if a channel is
+  /// already using it. Adding the same phone twice must not fail every time
+  /// on the default name alone.
+  String _localIosPushName(List<MonitorPushEntry> pushes) {
     final host = Platform.localHostname.trim();
-    return host.isEmpty ? l10n.thisDevice : host;
+    final base = host.isEmpty ? l10n.thisDevice : host;
+    final names = {for (final entry in pushes) entry.name};
+    if (!names.contains(base)) return base;
+    var suffix = 2;
+    while (names.contains('$base $suffix')) {
+      suffix++;
+    }
+    return '$base $suffix';
   }
 
   Future<void> _editPush(int? idx) async {

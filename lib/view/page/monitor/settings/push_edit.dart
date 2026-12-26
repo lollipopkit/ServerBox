@@ -6,8 +6,8 @@ import 'package:icons_plus/icons_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/monitor/http.dart';
-import 'package:server_box/core/utils/apns_token.dart';
 import 'package:server_box/data/model/server/monitor/monitor_push.dart';
+import 'package:server_box/view/page/monitor/settings/push_local.dart';
 
 /// Runs a single request against a server's pooled route [MonitorHttpClient].
 typedef MonitorClientRunner =
@@ -25,7 +25,7 @@ final class MonitorPushEditArgs {
   final MonitorClientRunner run;
 
   /// Fetches this device's APNs token when filling the iOS token field.
-  /// Defaults to [requestApnsPushToken].
+  /// Defaults to the platform APNs flow through [LocalPushTokenButton].
   final Future<String?> Function()? requestPushToken;
 
   const MonitorPushEditArgs({
@@ -205,6 +205,19 @@ MonitorPushEntry? findIosPushByToken(
   }
   return null;
 }
+
+/// iOS channels whose token is set on the agent but hidden from this app.
+///
+/// A withheld token arrives as `null`, so it cannot be compared with the token
+/// read from this device; callers must ask before adding a channel beside one.
+Iterable<MonitorPushEntry> findWithheldIosPushes(
+  Iterable<MonitorPushEntry> pushes,
+) => pushes.where(
+  (entry) =>
+      entry.pushType == 'ios' &&
+      entry.config.containsKey('token') &&
+      entry.config['token'] == null,
+);
 
 _FieldKind? _kindOf(Object? value) => switch (value) {
   num() => _FieldKind.number,
@@ -569,7 +582,6 @@ final class _MonitorPushEditPageState
     extends ConsumerState<MonitorPushEditPage> {
   late final _nameCtrl = TextEditingController(text: widget.args.entry.name);
   late final _stateKey = _PushEditKey(widget.args.entry);
-  var _fillingLocalToken = false;
 
   _PushEditNotifier get _notifier =>
       ref.read(_pushEditProvider(_stateKey).notifier);
@@ -649,16 +661,11 @@ extension on _MonitorPushEditPageState {
             children: s.fields.map(_buildField).toList(),
           ),
         if (isIOS && s.type == 'ios')
-          Btn.icon(
-            icon: _fillingLocalToken
-                ? const SizedLoading(
-                    18,
-                    padding: 0,
-                    builder: SizedLoading.circularBuilder,
-                  )
-                : const Icon(Icons.phone_iphone, size: 18),
+          LocalPushTokenButton(
+            icon: Icons.phone_iphone,
             text: l10n.pushFillThisDeviceToken,
-            onTap: _fillingLocalToken ? null : _fillLocalToken,
+            requestPushToken: widget.args.requestPushToken,
+            onToken: _fillLocalToken,
           ),
         if (headers != null)
           Column(
@@ -717,26 +724,9 @@ extension on _MonitorPushEditPageState {
     );
   }
 
-  Future<void> _fillLocalToken() async {
-    if (_fillingLocalToken) return;
-    setState(() => _fillingLocalToken = true);
-    try {
-      final request = widget.args.requestPushToken ?? requestApnsPushToken;
-      final token = await request();
-      if (!mounted) return;
-      if (token == null || token.isEmpty) {
-        Toast.error(l10n.pushTokenUnavailable);
-        return;
-      }
-      if (ref.read(_pushEditProvider(_stateKey)).type != 'ios') return;
-      _notifier.setFieldText('token', token);
-    } catch (e) {
-      if (mounted) {
-        Toast.error(l10n.pushTokenUnavailable, body: '$e');
-      }
-    } finally {
-      if (mounted) setState(() => _fillingLocalToken = false);
-    }
+  void _fillLocalToken(String token) {
+    if (ref.read(_pushEditProvider(_stateKey)).type != 'ios') return;
+    _notifier.setFieldText('token', token);
   }
 
   /// A switch rather than a text box, so the only two values a TOML boolean
