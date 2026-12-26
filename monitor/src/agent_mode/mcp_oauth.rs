@@ -381,9 +381,21 @@ pub async fn forget(db: &SqlitePool, server_id: &str) -> sqlx::Result<()> {
 
 type Row = (String, String, String, Option<String>, String, String, Option<String>, Option<i64>);
 
-/// Held while a token is refreshed: a server that gives a new refresh token
-/// with each takes the old one a second time for a stolen one.
-static REFRESHING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Per-server refresh locks: a server that rotates refresh tokens takes the
+/// old one a second time for a stolen one, while unrelated MCP servers must
+/// not stall behind a slow token endpoint.
+fn refresh_lock(server_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>> =
+        std::sync::LazyLock::new(Default::default);
+    let mut map = LOCKS.locked();
+    map.retain(|_, w| w.strong_count() > 0);
+    if let Some(existing) = map.get(server_id).and_then(std::sync::Weak::upgrade) {
+        return existing;
+    }
+    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    map.insert(server_id.to_owned(), Arc::downgrade(&lock));
+    lock
+}
 
 /// `Authorization` for server [server_id] when signed in to it: its access
 /// token, refreshed first when it is about to run out. A refresh the server
@@ -394,7 +406,8 @@ pub async fn bearer(db: &SqlitePool, sealer: &Sealer, fetch: &Arc<dyn Fetch>, se
     if let Known::Token(token) = known(db, sealer, server_id).await? {
         return Some(token);
     }
-    let _refreshing = REFRESHING.lock().await;
+    let lock = refresh_lock(server_id);
+    let _refreshing = lock.lock().await;
     // Another one may have done it meanwhile.
     let stale = match known(db, sealer, server_id).await? {
         Known::Token(token) => return Some(token),

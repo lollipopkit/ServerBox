@@ -319,18 +319,12 @@ fn handler(
         async move {
             match frame {
                 Frame::Text(data) => Ok(on_control(&ctx, &sink, &phase, &typed, &data).await),
-                Frame::Binary(data) => {
-                    on_input(&phase, &typed, data.to_vec()).await;
-                    Ok(None)
-                }
+                Frame::Binary(data) => Ok(on_input(&phase, &typed, data.to_vec()).await),
                 // Terminal input is a byte stream, so fragments go through in
                 // order without reassembly.
                 Frame::Continuation(
                     Item::FirstBinary(data) | Item::Continue(data) | Item::Last(data),
-                ) => {
-                    on_input(&phase, &typed, data.to_vec()).await;
-                    Ok(None)
-                }
+                ) => Ok(on_input(&phase, &typed, data.to_vec()).await),
                 Frame::Ping(payload) => Ok(Some(Message::Pong(payload))),
                 Frame::Pong(_) => Ok(None),
                 Frame::Close(_) => {
@@ -355,17 +349,21 @@ fn handler(
     })
 }
 
-async fn on_input(phase: &Rc<RefCell<Phase>>, typed: &InOrder<SessionInput>, data: Vec<u8>) {
+async fn on_input(phase: &Rc<RefCell<Phase>>, typed: &InOrder<SessionInput>, data: Vec<u8>) -> Option<Message> {
     if data.is_empty() {
-        return;
+        return None;
     }
     let sender = match &*phase.borrow() {
         Phase::Running { session, .. } => Some(session.input.clone()),
         _ => None,
     };
     if let Some(sender) = sender {
-        typed.send(&sender, SessionInput::Data(data)).await;
+        let len = data.len();
+        if !typed.send_sized(&sender, SessionInput::Data(data), len).await {
+            return Some(error_frame("overflow", "Terminal input buffer full"));
+        }
     }
+    None
 }
 
 async fn on_control(
@@ -408,8 +406,10 @@ async fn on_control(
                 Phase::Running { session, .. } => Some(session.input.clone()),
                 _ => None,
             };
-            if let Some(sender) = sender {
-                typed.send(&sender, SessionInput::Resize { cols, rows }).await;
+            if let Some(sender) = sender
+                && !typed.send(&sender, SessionInput::Resize { cols, rows }).await
+            {
+                return Some(error_frame("overflow", "Terminal input buffer full"));
             }
             None
         }

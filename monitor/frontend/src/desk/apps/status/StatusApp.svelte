@@ -10,7 +10,7 @@
   import { health } from '../../../lib/health.svelte'
   import { historyEvery } from '../../../lib/historyPace'
   import { displayName, servers } from '../../../lib/servers.svelte'
-  import { DATE_TIME, fmtBytes, fmtBytesPerSec, fmtDate, fmtPercent } from '../../../lib/format'
+  import { DATE_TIME, fmtBytes, fmtBytesPerSec, fmtDate, fmtPercent, parseTimestamp } from '../../../lib/format'
   import { LL } from '../../../i18n/i18n-svelte'
   import { Poller } from '../../../lib/poller.svelte'
   import { moveAmongVisible } from '../../../lib/cardOrder'
@@ -212,8 +212,9 @@
   const xLabels = $derived.by((): [string, string, string] => {
     if (historyLabels.length === 0) return ['', '', '']
     const fmt = (t: number) => fmtDate(t, rangeMinutes > 1440 ? { month: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' })
-    const first = new Date(historyLabels[0]).getTime()
-    const last = new Date(historyLabels[historyLabels.length - 1]).getTime()
+    const first = parseTimestamp(historyLabels[0]).getTime()
+    const last = parseTimestamp(historyLabels[historyLabels.length - 1]).getTime()
+    if (!Number.isFinite(first) || !Number.isFinite(last)) return ['', '', '']
     return [fmt(first), fmt((first + last) / 2), fmt(last)]
   })
 

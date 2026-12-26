@@ -4,7 +4,7 @@ use crate::{
     api::auth,
     api::authz,
     api::ratelimit::Who,
-    api::ws::audit::{self, Action, Event, Kind, Outcome},
+    api::ws::audit::{Action, Event, Kind, Outcome},
     utils::error::{MonitorError, Result},
 };
 use ntex::http::header::RETRY_AFTER;
@@ -105,7 +105,7 @@ pub(super) async fn login(
         Ok(attempt) => attempt,
         Err(wait) => {
             let seconds = wait.as_secs().max(1);
-            login_event(&http_req, Action::Denied, Outcome::Denied, "throttled")
+            login_event(client_ip, Action::Denied, Outcome::Denied, "throttled")
                 .record(&app_state.db)
                 .await;
             return Ok(HttpResponse::TooManyRequests()
@@ -151,7 +151,7 @@ pub(super) async fn login(
         app_state.login_throttle.record_success(attempt);
         crate::db::accounts::record_login(&app_state.db, owner.id).await?;
         let seen = if known_device.is_some() { "device known" } else { "new device" };
-        login_event(&http_req, Action::Open, Outcome::Ok, seen).record(&app_state.db).await;
+        login_event(client_ip, Action::Open, Outcome::Ok, seen).record(&app_state.db).await;
         let (device_hash, device) = match known_device {
             Some(hash) => (hash, None),
             None => {
@@ -166,7 +166,7 @@ pub(super) async fn login(
     }
 
     app_state.login_throttle.record_failure(attempt);
-    login_event(&http_req, Action::Denied, Outcome::Denied, "wrong password")
+    login_event(client_ip, Action::Denied, Outcome::Denied, "wrong password")
         .record(&app_state.db)
         .await;
 
@@ -193,9 +193,9 @@ pub(super) async fn renew(req: HttpRequest, app_state: Arc<AppState>) -> Result<
 
 /// A sign-in for the audit log: where from and what became of it, never the
 /// password or the device token.
-pub(super) fn login_event(req: &HttpRequest, action: Action, outcome: Outcome, detail: &str) -> Event {
+pub(super) fn login_event(remote_ip: Option<std::net::IpAddr>, action: Action, outcome: Outcome, detail: &str) -> Event {
     Event::new(Kind::Login, action, outcome)
-        .remote_ip(audit::peer_ip(req))
+        .remote_ip(remote_ip.map(|ip| ip.to_string()))
         .detail(detail)
 }
 

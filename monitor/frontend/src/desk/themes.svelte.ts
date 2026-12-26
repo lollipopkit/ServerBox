@@ -19,6 +19,7 @@ export class DeskThemes {
   #entry: ServerEntry
   #prefs: DeskPrefs
   #backgroundFor: string | null = null
+  #bgSeq = 0
 
   constructor(entry: ServerEntry, prefs: DeskPrefs) {
     this.#entry = sessionOf(entry)
@@ -60,12 +61,13 @@ export class DeskThemes {
   async #take(install: () => Promise<InstalledTheme>): Promise<InstalledTheme> {
     const known = this.installed.map((p) => p.id)
     const chosen = this.active
+    const chosenTheme = this.#prefs.value.theme
     const installed = await install()
     await this.load()
     const themes = installed.package.themes
     if (!known.includes(installed.id)) {
       if (themes[0]) this.select(installed.installationId, themes[0])
-    } else if (chosen?.pkg.id === installed.id) {
+    } else if (chosen?.pkg.id === installed.id && this.#prefs.value.theme === chosenTheme) {
       const same = themes.find((t) => t.variant?.key === chosen.theme.variant?.key) ?? themes[0]
       if (same) this.#prefs.update({ theme: themeValue(installed.installationId, same) })
       void this.#syncBackground()
@@ -122,6 +124,7 @@ export class DeskThemes {
     const active = this.active
     const key = active && active.theme.background.style === 'image' ? themeValue(active.pkg.installationId, active.theme) : null
     if (key === this.#backgroundFor) return
+    const seq = ++this.#bgSeq
     this.#backgroundFor = key
     let url: string | null = null
     if (active && key) {
@@ -129,13 +132,13 @@ export class DeskThemes {
         url = await deskApi.themeBackgroundUrl(this.#entry, active.pkg.installationId, active.theme.variant?.key ?? null)
       } catch {
         // Drawn without its picture; the next load asks for it again.
-        if (this.#backgroundFor === key) this.#backgroundFor = null
+        if (seq === this.#bgSeq) this.#backgroundFor = null
         else return
       }
     }
-    // Another theme was chosen while this one loaded.
-    if (url && this.#backgroundFor !== key) {
-      URL.revokeObjectURL(url)
+    // Another theme (or close) superseded this request while it loaded.
+    if (seq !== this.#bgSeq) {
+      if (url) URL.revokeObjectURL(url)
       return
     }
     if (this.backgroundUrl) URL.revokeObjectURL(this.backgroundUrl)
@@ -148,6 +151,7 @@ export class DeskThemes {
   }
 
   close() {
+    this.#bgSeq++
     if (this.backgroundUrl) URL.revokeObjectURL(this.backgroundUrl)
     this.backgroundUrl = null
     this.#backgroundFor = null

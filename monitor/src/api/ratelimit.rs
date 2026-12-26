@@ -28,7 +28,7 @@
 
 use crate::utils::lock::LockExt;
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -228,9 +228,19 @@ fn release_reservation(entries: &Mutex<HashMap<Key, Entry>>, attempt_keys: &[Key
     }
 }
 
+/// Canonicalizes client IPs and buckets IPv6 addresses by `/64` prefix so a
+/// single residential IPv6 allocation cannot rotate interface IDs to bypass
+/// per-IP throttling.
+fn throttle_ip(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & (!0u128 << 64))),
+    }
+}
+
 fn keys(ip: Option<IpAddr>, who: Who) -> Vec<Key> {
     match who {
-        Who::Stranger => ip.map(Key::Ip).into_iter().chain([Key::Account]).collect(),
+        Who::Stranger => ip.map(throttle_ip).map(Key::Ip).into_iter().chain([Key::Account]).collect(),
         Who::Device(hash) => vec![Key::Device(hash)],
         Who::SignedIn => vec![Key::Reauth],
     }
@@ -443,5 +453,18 @@ mod tests {
         assert_eq!(entries[&Key::Ip(addr(u32::MAX - 1).unwrap())].in_flight, 1);
         drop(entries);
         drop(pending);
+    }
+
+    #[test]
+    fn ipv6_addresses_share_a_slash_64_bucket() {
+        let throttle = LoginThrottle::new();
+        for suffix in 1u16..=(FREE_ATTEMPTS as u16 + 1) {
+            let v6: IpAddr = format!("2001:db8:abcd:1234::{suffix:x}").parse().unwrap();
+            fail(&throttle, Some(v6));
+        }
+        let next_in_prefix: IpAddr = "2001:db8:abcd:1234::ffff".parse().unwrap();
+        let other_prefix: IpAddr = "2001:db8:abcd:5678::1".parse().unwrap();
+        assert!(throttle.begin(Some(next_in_prefix), Who::Stranger).is_err());
+        assert_admitted(&throttle, Some(other_prefix));
     }
 }

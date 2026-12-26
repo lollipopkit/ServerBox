@@ -162,54 +162,136 @@ impl TrustedProxies {
 
 /// The address of the client a request is from. [peer] is that, unless it is a
 /// proxy ([proxies], or one on this machine), which has the same one for every
-/// client: then what it says in `X-Forwarded-For`, or else in `Forwarded`.
+/// client: then what it says in `X-Forwarded-For` or RFC 7239 `Forwarded`.
 ///
 /// Read from the right, past the hops that are proxies too: what a client sent
 /// itself is to the left of what they added. What is no address ends it there.
+/// If both `X-Forwarded-For` and `Forwarded` are present, both must resolve to
+/// the same address — otherwise we fail closed to [peer], preventing a client
+/// from spoofing whichever header the proxy does not overwrite.
 pub fn client_ip(peer: Option<IpAddr>, headers: &HeaderMap, proxies: &TrustedProxies) -> Option<IpAddr> {
     let is_proxy = |ip: IpAddr| is_loopback_ip(ip) || proxies.contains(ip);
-    let mut client = peer?.to_canonical();
-    if !is_proxy(client) {
-        return Some(client);
+    let peer = peer?.to_canonical();
+    if !is_proxy(peer) {
+        return Some(peer);
     }
-    let hops = forwarded_for(headers);
-    for hop in hops.iter().rev() {
-        let Some(ip) = hop else { break };
-        client = *ip;
-        if !is_proxy(client) {
-            break;
+    let resolve = |hops: &[Option<IpAddr>]| {
+        let mut client = peer;
+        for hop in hops.iter().rev() {
+            let Some(ip) = hop else { break };
+            client = *ip;
+            if !is_proxy(client) {
+                break;
+            }
         }
+        client
+    };
+    match (x_forwarded_for_hops(headers), forwarded_for_hops(headers)) {
+        (Some(xff), None) => Some(resolve(&xff)),
+        (None, Some(fwd)) => Some(resolve(&fwd)),
+        (Some(xff), Some(fwd)) => {
+            let a = resolve(&xff);
+            let b = resolve(&fwd);
+            Some(if a == b { a } else { peer })
+        }
+        (None, None) => Some(peer),
     }
-    Some(client)
 }
 
-/// The hops named by `X-Forwarded-For`, or by `Forwarded` where there is none:
-/// None for one that is not an address (`unknown`, a made-up name).
-fn forwarded_for(headers: &HeaderMap) -> Vec<Option<IpAddr>> {
+/// `None` if no `X-Forwarded-For` header is present; otherwise the list of
+/// parsed hops (`None` for any empty/invalid/non-UTF-8 entry).
+fn x_forwarded_for_hops(headers: &HeaderMap) -> Option<Vec<Option<IpAddr>>> {
+    let mut present = false;
     let mut hops = Vec::new();
     for value in headers.get_all("x-forwarded-for") {
+        present = true;
         match value.to_str() {
             Ok(list) => hops.extend(list.split(',').map(hop_ip)),
             Err(_) => hops.push(None),
         }
     }
-    if !hops.is_empty() {
-        return hops;
-    }
+    present.then_some(hops)
+}
+
+/// `None` if no `Forwarded` header declares a `for=` parameter (e.g. a proxy
+/// that only sets `Forwarded: proto=https`); otherwise the list of parsed
+/// `for=` hops (`None` for malformed quotes, duplicate `for=`, or non-IP values).
+fn forwarded_for_hops(headers: &HeaderMap) -> Option<Vec<Option<IpAddr>>> {
+    let mut saw_for_or_invalid = false;
+    let mut hops = Vec::new();
     for value in headers.get_all("forwarded") {
-        let elements = value.to_str().ok().and_then(|raw| split_unquoted(raw, ','));
-        match elements {
-            Some(elements) => hops.extend(elements.into_iter().map(|element| {
-                split_unquoted(element, ';')?
-                    .into_iter()
-                    .filter_map(|param| param.split_once('='))
-                    .find(|(key, _)| key.trim().eq_ignore_ascii_case("for"))
-                    .and_then(|(_, node)| hop_ip(node.trim().trim_matches('"')))
-            })),
-            None => hops.push(None),
+        let Some(elements) = value.to_str().ok().and_then(|raw| split_unquoted(raw, ',')) else {
+            saw_for_or_invalid = true;
+            hops.push(None);
+            continue;
+        };
+        for element in elements {
+            match forwarded_element_for(element) {
+                ForwardedFor::Absent => hops.push(None),
+                ForwardedFor::Invalid => {
+                    saw_for_or_invalid = true;
+                    hops.push(None);
+                }
+                ForwardedFor::Ip(ip) => {
+                    saw_for_or_invalid = true;
+                    hops.push(Some(ip));
+                }
+            }
         }
     }
-    hops
+    saw_for_or_invalid.then_some(hops)
+}
+
+enum ForwardedFor {
+    Absent,
+    Invalid,
+    Ip(IpAddr),
+}
+
+fn forwarded_element_for(element: &str) -> ForwardedFor {
+    let Some(params) = split_unquoted(element.trim(), ';') else {
+        return ForwardedFor::Invalid;
+    };
+    let mut found: Option<&str> = None;
+    for param in params {
+        let param = param.trim();
+        if param.is_empty() {
+            continue;
+        }
+        let Some((key, val)) = param.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("for") {
+            // Multiple `for` params in the same hop element are ambiguous: fail closed.
+            if found.is_some() {
+                return ForwardedFor::Invalid;
+            }
+            let val = val.trim();
+            let parsed = if val.starts_with('"') {
+                if val.len() < 2 || !val.ends_with('"') {
+                    return ForwardedFor::Invalid;
+                }
+                let inner = &val[1..val.len() - 1];
+                if inner.contains(['"', '\\']) {
+                    return ForwardedFor::Invalid;
+                }
+                inner
+            } else {
+                if val.is_empty() || val.contains(['"', '\\']) || val.chars().any(char::is_whitespace) {
+                    return ForwardedFor::Invalid;
+                }
+                val
+            };
+            found = Some(parsed);
+        }
+    }
+    match found {
+        None => ForwardedFor::Absent,
+        Some(raw) => match hop_ip(raw) {
+            Some(ip) => ForwardedFor::Ip(ip),
+            None => ForwardedFor::Invalid,
+        },
+    }
 }
 
 /// `192.0.2.1`, `2001:db8::1`, `[2001:db8::1]`, each with a port or without.
@@ -390,6 +472,25 @@ mod tests {
         assert_eq!(client("172.17.0.1", &[("x-forwarded-for", "10.9.9.9"), ("x-forwarded-for", "2001:db8::7")]), "2001:db8::7");
         assert_eq!(client("172.17.0.1", &[("x-forwarded-for", "198.51.100.1, unknown")]), "172.17.0.1");
         assert_eq!(client("127.0.0.1", &[("forwarded", "for=10.9.9.9, for=\"[2001:db8::7]:80\";proto=https")]), "2001:db8::7");
+        // Empty X-Forwarded-For fails closed to peer instead of falling back.
+        assert_eq!(client("127.0.0.1", &[("x-forwarded-for", ""), ("forwarded", "for=198.51.100.1")]), "127.0.0.1");
+        // Cross-header disagreement fails closed to peer; agreement succeeds.
+        assert_eq!(
+            client("127.0.0.1", &[("x-forwarded-for", "198.51.100.1"), ("forwarded", "for=203.0.113.5")]),
+            "127.0.0.1"
+        );
+        assert_eq!(
+            client("127.0.0.1", &[("x-forwarded-for", "198.51.100.1"), ("forwarded", "for=198.51.100.1")]),
+            "198.51.100.1"
+        );
+        // Duplicate `for=` in the same hop or malformed quotes fail closed.
+        assert_eq!(client("127.0.0.1", &[("forwarded", "for=198.51.100.1;for=203.0.113.5")]), "127.0.0.1");
+        assert_eq!(client("127.0.0.1", &[("forwarded", "for=\"198.51.100.1")]), "127.0.0.1");
+        // A `Forwarded` header carrying only `proto=` does not conflict with `X-Forwarded-For`.
+        assert_eq!(
+            client("127.0.0.1", &[("x-forwarded-for", "198.51.100.1"), ("forwarded", "proto=https")]),
+            "198.51.100.1"
+        );
     }
 
     #[test]

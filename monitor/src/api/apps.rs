@@ -393,17 +393,26 @@ connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'";
 /// app's frame stays on this agent.
 const FRAME_PAGE: &str = ".frame.html";
 
-/// Hands the bridge's port the panel gives this page to the app's. An app that
-/// loads another page is over: this page loads again, which the panel sees and
-/// ends the bridge for.
+/// Hands the bridge's port the panel gives this page to the app's once. An app
+/// that navigates to another page is torn down immediately and replaced with
+/// `about:blank`, which triggers the panel's second-load guard without running
+/// the app a second time.
 const FRAME_SCRIPT: &str = "\
 const app = document.createElement('iframe')
 let loads = 0
+let handed = false
 app.onload = () => {
-  if (++loads > 1) location.reload()
+  if (++loads > 1) {
+    handed = true
+    app.remove()
+    location.replace('about:blank')
+  }
 }
 addEventListener('message', (e) => {
-  if (e.source === parent && e.ports[0]) app.contentWindow.postMessage(e.data, '*', [e.ports[0]])
+  if (!handed && loads <= 1 && e.source === parent && e.ports[0] && app.contentWindow) {
+    handed = true
+    app.contentWindow.postMessage(e.data, '*', [e.ports[0]])
+  }
 })
 app.title = document.title
 app.referrerPolicy = 'no-referrer'

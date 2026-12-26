@@ -53,6 +53,7 @@ export class DeskPrefs {
   #saves = 0
   #saving: Promise<void> = Promise.resolve()
   #loadSeq = 0
+  #wallpaperSeq = 0
   #closed = false
 
   constructor(storage: DeskStorage) {
@@ -108,6 +109,7 @@ export class DeskPrefs {
   }
 
   async #readWallpaper(sha: string | null, seq: number) {
+    const wpSeq = ++this.#wallpaperSeq
     let url: string | null
     try {
       url = sha ? await this.#storage.wallpaperUrl() : null
@@ -115,7 +117,7 @@ export class DeskPrefs {
       // The next load asks again.
       return
     }
-    if (this.#closed || seq !== this.#loadSeq) {
+    if (this.#closed || seq !== this.#loadSeq || wpSeq !== this.#wallpaperSeq) {
       if (url) URL.revokeObjectURL(url)
       return
     }
@@ -231,7 +233,9 @@ export class DeskPrefs {
   }
 
   async removeCustomWallpaper() {
+    this.#wallpaperSeq++
     await this.#storage.deleteWallpaper()
+    this.#wallpaperSeq++
     this.#setWallpaperUrl(null)
     this.#wallpaperSha = null
     if (this.value.wallpaper === 'custom') this.update({ wallpaper: 'preset:bloom' })

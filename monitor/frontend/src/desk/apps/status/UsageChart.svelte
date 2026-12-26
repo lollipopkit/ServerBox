@@ -10,7 +10,7 @@
 
 <script lang="ts">
   import { locale } from '../../../i18n/i18n-svelte'
-  import { fmtDate } from '../../../lib/format'
+  import { fmtDate, parseTimestamp } from '../../../lib/format'
   import { nearest, runs, timeline } from '../../../lib/timeline'
 
   /// A history chart as the design draws it: lines over dashed gridlines, a
@@ -73,11 +73,11 @@
     hover = nearest(line, (e.clientX - r.left) / r.width)
   }
   const hoverX = $derived(hover === null ? 0 : (line.at[hover] ?? 0) * 100)
-  const hoverTime = $derived(
-    hover === null || !times[hover]
-      ? ''
-      : fmtDate(new Date(times[hover]), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }, $locale),
-  )
+  const hoverTime = $derived.by(() => {
+    if (hover === null || !times[hover]) return ''
+    const t = parseTimestamp(times[hover]).getTime()
+    return Number.isFinite(t) ? fmtDate(t, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }, $locale) : ''
+  })
 </script>
 
 <div class="flex gap-[7px]">

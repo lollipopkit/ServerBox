@@ -202,7 +202,8 @@ struct Refusals {
     left_out: u32,
 }
 
-static REFUSALS: Mutex<Option<Refusals>> = Mutex::new(None);
+static LOGIN_REFUSALS: Mutex<Option<Refusals>> = Mutex::new(None);
+static OTHER_REFUSALS: Mutex<Option<Refusals>> = Mutex::new(None);
 
 impl Refusals {
     /// How many were left out before this one, or None for one more of those.
@@ -262,7 +263,13 @@ impl Event {
     /// Whether the row was written.
     pub async fn record(mut self, pool: &SqlitePool) -> bool {
         if matches!(self.outcome, Outcome::Denied) {
-            match Refusals::admit(&mut REFUSALS.locked(), Instant::now()) {
+            // Keep unauthenticated login floods from suppressing refusal logs
+            // for authenticated/subsystem endpoints.
+            let bucket = match self.kind {
+                Kind::Login => &LOGIN_REFUSALS,
+                _ => &OTHER_REFUSALS,
+            };
+            match Refusals::admit(&mut bucket.locked(), Instant::now()) {
                 None => return false,
                 Some(0) => {}
                 Some(n) => {
