@@ -16,11 +16,13 @@ import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/plugin/error.dart';
 import 'package:server_box/view/widget/actions_sink.dart';
+import 'package:server_box/view/widget/plugin_command.dart';
 import 'package:server_box/view/widget/plugin_diagnostics_sheet.dart';
 import 'package:server_box/view/widget/plugin_glyph.dart';
 import 'package:server_box/view/widget/plugin_job_sheet.dart';
 import 'package:server_box/view/widget/plugin_permission_sheet.dart';
 import 'package:server_box/view/widget/plugin_reactive_view.dart';
+import 'package:server_box/view/widget/plugin_settings_sheet.dart';
 import 'package:server_box/view/widget/plugin_ui.dart';
 import 'package:server_box/view/widget/server_picker.dart';
 import 'package:server_box/view/widget/surface_widgets.dart';
@@ -828,6 +830,12 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
             trailing: Text(selectedLabel ?? '', style: UIs.text12Grey),
             onTap: () => sheetCtx.popSheet('server'),
           ),
+        if (plugin.hasSettings)
+          ListTile(
+            leading: const Icon(Icons.tune),
+            title: Text(libL10n.setting),
+            onTap: () => sheetCtx.popSheet('settings'),
+          ),
         ListTile(
           leading: const Icon(Icons.shield_outlined),
           title: Text(l10n.pluginPermissions),
@@ -837,6 +845,16 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
           ),
           onTap: () => sheetCtx.popSheet('perms'),
         ),
+        if (plugin.commands.any((c) => c.tool != null))
+          ListTile(
+            leading: const Icon(Icons.smart_toy_outlined),
+            title: Text(l10n.pluginAgentCommands),
+            trailing: Text(
+              '${ref.read(pluginServiceProvider).agentCommandsFor(plugin.id).length}',
+              style: UIs.text12Grey,
+            ),
+            onTap: () => sheetCtx.popSheet('agent'),
+          ),
         ListTile(
           leading: const Icon(Icons.dns_outlined),
           title: Text(l10n.pluginServerScope),
@@ -922,8 +940,12 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     switch (action) {
       case 'server':
         await _pickServer(plugin);
+      case 'settings':
+        await showPluginSettingsSheet(context, ref, plugin: plugin);
       case 'perms':
         await _approvePendingPermissions(plugin);
+      case 'agent':
+        await showPluginAgentSheet(context, plugin: plugin);
       case 'scope':
         await showPluginServerScopeSheet(
           context,

@@ -420,6 +420,7 @@ impl Visit {
             permissions: app.permissions.clone(),
             exec_allow: app.exec_allow.clone(),
             http_allow: app.http_allow.clone(),
+            settings: app.settings.clone(),
             first_party: app.first_party,
             // The agent itself, over no link.
             reach: Ok(()),

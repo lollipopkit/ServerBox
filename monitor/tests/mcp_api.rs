@@ -903,3 +903,42 @@ async fn pre_auth_ip_rate_limit_blocks_before_auth_and_ignores_xff() {
     assert_eq!(resp.headers().get("x-ratelimit-remaining").unwrap(), "0");
     assert!(resp.headers().get("retry-after").is_some());
 }
+
+#[ntex::test]
+async fn an_apps_commands_are_tools_of_a_token_that_may_run_commands() {
+    let (srv, state) = server().await;
+    let manifest = json!({
+        "publisher": "acme", "name": "notes", "version": "1.0.0", "api": 2, "kind": "wasm", "title": "Notes",
+        "commands": [
+            { "id": "clean", "title": "Clean up", "contexts": ["server"], "agent": true, "destructive": true },
+            { "id": "scan", "title": "Scan", "contexts": ["server"], "agent": true },
+        ],
+    });
+    sqlx::query(
+        "INSERT INTO desk_app_package (app_id, version, manifest, sha256, approved_permissions, installed_at, agent_commands) \
+         VALUES ('acme.notes', '1.0.0', ?, 'x', '[]', '', '[\"clean\"]')",
+    )
+    .bind(manifest.to_string())
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let app_tools = async |scopes: &[&str]| {
+        let (_, token) = mint(&srv, &scopes.join(" "), scopes).await;
+        let (_, listed) = Mcp::new(&srv, Some(token.clone())).post(rpc(2, "tools/list", json!({}))).await;
+        let tools = listed["result"]["tools"].as_array().unwrap().clone();
+        (token, tools.into_iter().filter(|t| t["name"].as_str().unwrap().starts_with("app_")).collect::<Vec<_>>())
+    };
+    assert_eq!(app_tools(&["read", "process"]).await.1, Vec::<Value>::new());
+    let (token, tools) = app_tools(&["read", "exec"]).await;
+    assert_eq!(tools.len(), 1, "{tools:?}");
+    assert_eq!(tools[0]["name"], "app_acme__notes__clean");
+    assert_eq!(tools[0]["description"], "Notes: Clean up (Loses something that cannot be got back.)");
+
+    // Its package has no backend here: said to the client, and audited.
+    let call = rpc(3, "tools/call", json!({ "name": "app_acme__notes__clean", "arguments": {} }));
+    let (_, answer) = Mcp::new(&srv, Some(token)).post(call).await;
+    assert_eq!(answer["result"]["isError"], true, "{answer}");
+    let audited: Vec<String> =
+        sqlx::query_scalar("SELECT detail FROM access_log WHERE detail LIKE 'app acme.notes%'").fetch_all(&state.db).await.unwrap();
+    assert_eq!(audited, ["app acme.notes command clean"]);
+}

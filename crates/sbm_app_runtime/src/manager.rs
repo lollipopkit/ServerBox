@@ -15,6 +15,7 @@ use tokio::sync::{broadcast, watch};
 use wasmtime::Engine;
 
 use crate::breaker::{Breaker, Tripped};
+use crate::commands::{CommandCall, CommandDef, CommandError, params_of};
 use crate::engine::{atomic_write_unique, cache_path_for, remove_cached_component, shared_engine};
 use crate::hooks::{HookEvent, HookKind, HookRate, discovery_backoff, settle_subscription};
 use crate::image::{MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES};
@@ -27,6 +28,7 @@ use crate::probes::{
     ProbeDef, ProbePlan, ProbeResult, ProbeScheduler, RegisteredPluginProbes, validate_probe_defs,
 };
 use crate::revocation::Revocations;
+use crate::settings::SettingDef;
 use crate::sign::{replaces, same_publisher_key};
 use crate::runtime::{
     AppError, AppHost, ComponentBackend, ExportKind, ExportedMethod, InvokeError, PureSpecHost,
@@ -127,7 +129,7 @@ pub enum PluginSource {
     DevDir { dir: PathBuf },
 }
 
-const CACHED_META_SCHEMA_VERSION: u32 = 5;
+const CACHED_META_SCHEMA_VERSION: u32 = 7;
 const CACHED_META_RUNTIME_ABI: &str = concat!(env!("CARGO_PKG_VERSION"), ":wit-app-0.1.0");
 
 /// Cached manifest and export metadata persisted inside `registry.json` so
@@ -299,7 +301,7 @@ pub struct PackagePreview {
 }
 
 /// Public snapshot describing a loaded plugin.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PluginSnapshot {
     pub id: String,
     pub version: String,
@@ -346,6 +348,10 @@ pub struct PluginSnapshot {
     pub has_hooks: bool,
     pub subscribed_hooks: Vec<HookKind>,
     pub has_web_ui: bool,
+    /// Whether it declares settings ([`PluginManager::settings`]).
+    pub has_settings: bool,
+    /// What it offers to run ([`PluginManager::run_command`]), in one language.
+    pub commands: Vec<CommandDef>,
     pub methods: Vec<ExportedMethod>,
     pub source_path: String,
 }
@@ -696,6 +702,8 @@ impl LivePlugin {
             has_hooks: self.has_hooks,
             subscribed_hooks: self.subscribed_hooks.clone().unwrap_or_default(),
             has_web_ui: self.has_web_ui,
+            has_settings: !self.manifest.settings.is_empty(),
+            commands: self.manifest.commands.iter().map(|c| c.clone().localized(locale)).collect(),
             methods: self.methods.clone(),
             source_path,
         }
@@ -1476,11 +1484,15 @@ impl PluginManager {
         Ok(())
     }
 
-    fn check_import_permissions(
-        backend: &ComponentBackend,
-        declared: &[String],
-    ) -> Result<(), ManagerError> {
-        let missing = backend.missing_permissions(declared);
+    /// Whether [backend] is what [manifest] says: it asks for the permissions
+    /// it imports, and runs the commands it declares.
+    fn check_backend(backend: &ComponentBackend, manifest: &Manifest) -> Result<(), ManagerError> {
+        if !manifest.commands.is_empty() && !backend.has_commands() {
+            return Err(ManagerError::Package(PackageError::InvalidManifest(
+                "commands are declared and `sbm:app/commands` is not exported".into(),
+            )));
+        }
+        let missing = backend.missing_permissions(&manifest.permissions);
         if !missing.is_empty() {
             return Err(ManagerError::Package(PackageError::InvalidManifest(format!(
                 "missing permissions required by component imports: {}",
@@ -1699,7 +1711,7 @@ impl PluginManager {
             &self.cache_dir(),
         )
         .map_err(ManagerError::Compile)?;
-        Self::check_import_permissions(&backend, &pkg.manifest.permissions)?;
+        Self::check_backend(&backend, &pkg.manifest)?;
 
         // Serialize archive creation, commit, and rollback under `commit_lock`
         // so concurrent installs or removals can never race on a shared
@@ -1789,7 +1801,7 @@ impl PluginManager {
             &self.cache_dir(),
         )
         .map_err(ManagerError::Compile)?;
-        Self::check_import_permissions(&backend, &pkg.manifest.permissions)?;
+        Self::check_backend(&backend, &pkg.manifest)?;
 
         let (snapshot, was_existing) = self.commit_install(
             pkg,
@@ -1872,7 +1884,7 @@ impl PluginManager {
                 return Err(ManagerError::Compile(e));
             }
         };
-        if let Err(err) = Self::check_import_permissions(&backend, &pkg.manifest.permissions) {
+        if let Err(err) = Self::check_backend(&backend, &pkg.manifest) {
             let _ = self.events.send(PluginEvent::ReloadFailed {
                 id: id.to_string(),
                 reason: err.to_string(),
@@ -2761,6 +2773,39 @@ impl PluginManager {
             .is_some_and(|p| p.effective_permissions().iter().any(|x| x == permission))
     }
 
+    /// The settings [id]'s installed version declares.
+    pub fn settings(&self, id: &str) -> Result<Vec<SettingDef>, ManagerError> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = st.plugins.get(id).ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+        Ok(entry.manifest.settings.clone())
+    }
+
+    /// The commands [id]'s installed version declares.
+    pub fn commands(&self, id: &str) -> Result<Vec<CommandDef>, ManagerError> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = st.plugins.get(id).ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+        Ok(entry.manifest.commands.clone())
+    }
+
+    /// Runs [call]'s command of [id] on the host [make_host] makes; what it has
+    /// to say.
+    pub async fn run_command<F>(
+        &self,
+        id: &str,
+        call: &CommandCall,
+        make_host: F,
+        caller_cancel: Option<watch::Receiver<bool>>,
+    ) -> Result<Option<String>, CommandFailure>
+    where
+        F: FnOnce(&InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
+    {
+        let params = params_of(&self.commands(id)?, call)?;
+        let (said, _) = self
+            .invoke_cancellable_with_host(id, ExportKind::Command, "run", &params, make_host, caller_cancel)
+            .await?;
+        Ok(said.as_str().map(str::to_string))
+    }
+
     /// Returns the manifest `execAllow` list for [id], if loaded.
     pub fn exec_allow(&self, id: &str) -> Vec<String> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2851,6 +2896,7 @@ impl PluginManager {
                     permissions: entry.effective_permissions(),
                     exec_allow: entry.manifest.exec_allow.clone(),
                     http_allow: entry.manifest.http_allow.clone(),
+                    settings: entry.manifest.settings.clone(),
                 },
                 entry.scope_cancel.subscribe(),
                 entry.call_identity(),
@@ -3059,6 +3105,7 @@ impl PluginManager {
                             permissions,
                             exec_allow: p.manifest.exec_allow.clone(),
                             http_allow: p.manifest.http_allow.clone(),
+                            settings: p.manifest.settings.clone(),
                         },
                         p.subscribed_hooks.clone(),
                         p.scope_cancel.subscribe(),
@@ -3506,13 +3553,40 @@ fn preview_of(pkg: &LoadedPackage, locale: &str) -> PackagePreview {
     }
 }
 
+/// Why a command answered nothing.
+#[derive(Debug)]
+pub enum CommandFailure {
+    /// It was not run.
+    Refused(CommandError),
+    Invoke(InvokeFailure),
+}
+
+impl From<CommandError> for CommandFailure {
+    fn from(e: CommandError) -> Self {
+        Self::Refused(e)
+    }
+}
+
+impl From<ManagerError> for CommandFailure {
+    fn from(e: ManagerError) -> Self {
+        Self::Invoke(InvokeFailure::Manager(e))
+    }
+}
+
+impl From<InvokeFailure> for CommandFailure {
+    fn from(e: InvokeFailure) -> Self {
+        Self::Invoke(e)
+    }
+}
+
 /// Effective permissions and allowlists snapshotted under the same registration
 /// lock as the component backend and cancellation scope for a single call.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InvocationPolicy {
     pub permissions: Vec<String>,
     pub exec_allow: Vec<String>,
     pub http_allow: Vec<String>,
+    pub settings: Vec<SettingDef>,
 }
 
 impl InvocationPolicy {
@@ -3917,7 +3991,7 @@ mod archive_safety_tests {
             &["loopback".to_string()],
         );
         assert_eq!(net_dropped, vec!["status"]);
-        assert_eq!(CACHED_META_SCHEMA_VERSION, 5);
+        assert_eq!(CACHED_META_SCHEMA_VERSION, 7);
     }
 
     #[test]

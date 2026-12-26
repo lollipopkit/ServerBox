@@ -33,6 +33,7 @@ use super::ws::audit::{Action, Event, Kind, Outcome};
 use super::ws::origin_allowed;
 use crate::api::authz::{self, Caller, TokenCaller};
 use crate::api::respond::error;
+use crate::apps::agent::{self, AgentCommand};
 use crate::db::api_tokens::{self, CommandPolicy, Scope};
 
 /// Large enough to carry a file written through `fs_write` (base64 or text),
@@ -46,6 +47,9 @@ struct TokenHost {
     secure: bool,
     remote_ip: Option<String>,
     scopes: Vec<Scope>,
+    /// Installed apps' commands the owner lets agents run. With `exec`: what
+    /// one does is the app's own, as far as its permissions go.
+    apps: Vec<AgentCommand>,
     config_commands: CommandPolicy,
     global_commands: CommandPolicy,
     token_commands: CommandPolicy,
@@ -59,7 +63,8 @@ impl Host for TokenHost {
     }
 
     fn tools(&self) -> Vec<Tool> {
-        self.scopes.iter().flat_map(|scope| catalog::monitor(*scope)).collect()
+        let apps = self.apps.iter().map(|c| sbm_mcp::tool(c.tool.clone(), c.def.tool_description(&c.app), c.def.tool_schema()));
+        self.scopes.iter().flat_map(|scope| catalog::monitor(*scope)).chain(apps).collect()
     }
 
     async fn call(&self, name: &str, arguments: Value) -> CallToolResult {
@@ -195,6 +200,7 @@ impl Host for TokenHost {
             "virt_power" => self.virt_power(arguments).await,
             "stack_action" => self.stack_action(arguments).await,
             "power" => self.power(arguments).await,
+            name if self.apps.iter().any(|c| c.tool == name) => self.app_command(name, &arguments).await,
             _ => match sbm_mcp::machine::call(&self.here(), name, &arguments).await {
                 Some(result) => result,
                 None => tool_error(format!("unknown tool: {name}")),
@@ -212,6 +218,26 @@ impl TokenHost {
             remote_ip: self.remote_ip.clone(),
             mcp: Some(McpCommand { token_name: &self.token_name, recorded: &self.audited_before_run }),
             told: Some(&self.state),
+        }
+    }
+
+    async fn app_command(&self, name: &str, arguments: &Value) -> CallToolResult {
+        let Some(command) = self.apps.iter().find(|c| c.tool == name) else {
+            return tool_error(format!("unknown tool: {name}"));
+        };
+        // Recorded before it runs: it may end what records it.
+        let written = Event::new(Kind::Mcp, Action::Open, Outcome::Ok)
+            .subject(format!("api token '{}'", self.token_name))
+            .remote_ip(self.remote_ip.clone())
+            .detail(format!("app {} command {}", command.app_id, command.def.id))
+            .record(&self.state.db)
+            .await;
+        if written {
+            self.audited_before_run.store(true, Ordering::Relaxed);
+        }
+        match agent::run(&self.state, command, arguments).await {
+            Ok(text) => sbm_mcp::text(text.unwrap_or_else(|| "Done.".into())),
+            Err(why) => tool_error(why),
         }
     }
 
@@ -443,6 +469,7 @@ async fn post_authed(
         })
         .collect();
 
+    let apps = if effective_scopes.contains(&Scope::Exec) { agent::offered(&state).await } else { Vec::new() };
     let host = TokenHost {
         state: state.clone(),
         caller: caller.caller.clone(),
@@ -450,6 +477,7 @@ async fn post_authed(
         secure,
         remote_ip: caller.remote_ip.clone(),
         scopes: effective_scopes,
+        apps,
         config_commands: config_mcp.commands,
         global_commands: global_policy.commands,
         token_commands: token.commands.clone(),

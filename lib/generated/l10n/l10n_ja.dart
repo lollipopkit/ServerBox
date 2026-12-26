@@ -4752,6 +4752,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get kbAppSettings => '設定を開く';
 
   @override
+  String get kbAppCommands => 'プラグインとコマンド';
+
+  @override
   String get kbSettingsSearch => '設定: 検索';
 
   @override
@@ -6555,6 +6558,33 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get pluginPermEvents =>
       'ターミナルの開閉、そのコマンドやファイル転送の終了、コンテナの変化を知る（内容は含まない）';
+
+  @override
+  String get pluginSettingRequired => '必須';
+
+  @override
+  String get pluginAgentCommands => 'エージェント向けコマンド';
+
+  @override
+  String get pluginSettingNumber => '数値を入力してください';
+
+  @override
+  String get pluginSettingWhole => '整数を入力してください';
+
+  @override
+  String pluginSettingMin(String min) {
+    return '$min 以上';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return '$max 以下';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return '$min～$max';
+  }
 
   @override
   String get pluginPermProviders => 'AI モデルプロバイダーとそのキーにアクセス';

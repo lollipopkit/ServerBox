@@ -55,6 +55,7 @@ pub const KEPT: &[Kept] = &[
     kept("desk_theme_background"),
     Kept { table: "desk_app_storage", volatile: &["value", "updated_at"] },
     kept("desk_app_declined"),
+    kept("desk_app_setting"),
     kept("agent_settings"),
     kept("agent_provider"),
     kept("agent_credential"),
@@ -99,6 +100,9 @@ pub const LEFT_OUT: &[&str] = &[
     "desk_app_file",
     "desk_app_previous",
     "desk_app_previous_file",
+    // An app's secrets are for the machine they were entered on, as the App
+    // keeps them on its device.
+    "desk_app_secret",
     "agent_flow",
     "agent_memory",
     "agent_skill",

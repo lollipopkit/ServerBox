@@ -218,6 +218,7 @@ extension KbCommandL10n on KbCommand {
     KbCommand.wsSwitcher => l10n.kbWsSwitcher,
     KbCommand.homeTab => l10n.kbHomeTab,
     KbCommand.appSettings => l10n.kbAppSettings,
+    KbCommand.appCommands => l10n.kbAppCommands,
     KbCommand.settingsSearch => l10n.kbSettingsSearch,
     KbCommand.serverPrev => l10n.kbServerPrev,
     KbCommand.serverNext => l10n.kbServerNext,

@@ -114,6 +114,7 @@ async fn every_event_reaches_the_guest_that_may_hear_it() {
         (HookEvent::PluginEnabled(version(None)), r#"VersionChange { previous: None, version: "2.0.0" }"#),
         (HookEvent::PluginUpdated(version(Some("1.0.0"))), r#"VersionChange { previous: Some("1.0.0"), version: "2.0.0" }"#),
         (HookEvent::PluginDisabling(version(None)), r#"VersionChange { previous: None, version: "2.0.0" }"#),
+        (HookEvent::SettingsChanged { keys: vec!["a".into(), "b".into()] }, r#"SettingsChange { keys: ["a", "b"] }"#),
     ] {
         // Plugin-own lifecycle events must never broadcast when `only` is None.
         assert_eq!(tell(&event, None).await.0, 0, "{event:?} must not broadcast");

@@ -588,6 +588,11 @@
     } else {
       items.push({ label: $LL.filesDownload(), icon: 'download', action: () => void download(entry) })
     }
+    const offers = kind && path ? win.commands({ tag: 'file', val: { path, directory: kind === 'dir' } }) : []
+    if (offers.length > 0) items.push({ separator: true })
+    for (const offer of offers) {
+      items.push({ label: offer.title, icon: offer.glyph, danger: offer.danger, action: offer.run })
+    }
     items.push(
       { separator: true },
       { label: $LL.filesRename(), icon: 'edit', action: () => ask({ kind: 'rename', entry, value: entry.name }) },

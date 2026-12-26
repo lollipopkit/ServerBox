@@ -9,6 +9,7 @@ export {
   OPEN,
   type OpenPath,
   type AppHandler,
+  type AppCommandOffer,
   useMenus,
   useDockMenu,
   useIntents,

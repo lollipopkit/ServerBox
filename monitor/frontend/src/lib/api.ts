@@ -5,6 +5,7 @@ import type {
   AgentUpdate,
   LkcSignIn,
   LkcState,
+  AppSetting,
   InstalledApp,
   OfferedApp,
   ContainerBackup,
@@ -1237,6 +1238,20 @@ export const api = {
           ...(expectedVersion ? { expected_version: expectedVersion } : {}),
         }),
       },
+    ),
+  /// Lets agents run [commands] of the app, and no other.
+  allowAppAgent: (id: string, commands: string[], currentPassword: string) =>
+    request<InstalledApp>(
+      `/apps/${encodeURIComponent(id)}/agent`,
+      { method: 'PUT', body: JSON.stringify({ commands, current_password: currentPassword }) },
+    ),
+  appSettings: (id: string) => request<{ settings: AppSetting[] }>(`/apps/${encodeURIComponent(id)}/settings`, {}),
+  /// All of [values] or none: `422` names what is wrong with each. Null is a
+  /// setting's default, and leaves a secret as it is.
+  saveAppSettings: (id: string, values: Record<string, unknown>) =>
+    request<{ settings: AppSetting[] }>(
+      `/apps/${encodeURIComponent(id)}/settings`,
+      { method: 'PUT', body: JSON.stringify({ values }) },
     ),
   resumeApp: (id: string) => request<void>(`/apps/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
   removeApp: (id: string, currentPassword: string) =>

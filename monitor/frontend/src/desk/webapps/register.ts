@@ -49,6 +49,7 @@ export function webAppSpec(app: InstalledApp): AppSpec {
 /// never replaced.
 export class WebApps {
   readonly #entry: ServerEntry
+  readonly #onread: (apps: InstalledApp[]) => void
   /// By app id: what was registered (its package and grant) and how to take
   /// it away.
   readonly #held = new Map<string, { key: string; off: () => void }>()
@@ -56,8 +57,10 @@ export class WebApps {
   #queue: Promise<void> = Promise.resolve()
   #closed = false
 
-  constructor(entry: ServerEntry) {
+  /// [onread] hears of every app installed, each time they are read.
+  constructor(entry: ServerEntry, onread: (apps: InstalledApp[]) => void = () => {}) {
     this.#entry = entry
+    this.#onread = onread
   }
 
   /// Reads the installed apps again and registers what changed.
@@ -72,6 +75,7 @@ export class WebApps {
   async #reload() {
     const { apps } = await deskApi.apps(this.#entry)
     if (this.#closed) return
+    this.#onread(apps)
     const next = new Map(apps.filter((a) => a.approved_permissions).map((a) => [a.id, a]))
     for (const [id, held] of this.#held) {
       const app = next.get(id)

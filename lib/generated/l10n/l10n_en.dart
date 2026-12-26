@@ -4966,6 +4966,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get kbAppSettings => 'Open settings';
 
   @override
+  String get kbAppCommands => 'Plugins and commands';
+
+  @override
   String get kbSettingsSearch => 'Settings: search';
 
   @override
@@ -6814,6 +6817,33 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get pluginPermEvents =>
       'Be told when terminals open and close, their commands and file transfers end, and containers change, without the contents';
+
+  @override
+  String get pluginSettingRequired => 'Required';
+
+  @override
+  String get pluginAgentCommands => 'Commands for agents';
+
+  @override
+  String get pluginSettingNumber => 'Enter a number';
+
+  @override
+  String get pluginSettingWhole => 'Enter a whole number';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'At least $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'At most $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'Between $min and $max';
+  }
 
   @override
   String get pluginPermProviders => 'Access AI model providers and their keys';

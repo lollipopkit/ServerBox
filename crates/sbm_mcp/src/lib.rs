@@ -18,6 +18,8 @@ pub mod http;
 pub mod machine;
 pub mod token;
 
+use std::borrow::Cow;
+
 use async_trait::async_trait;
 use rmcp::model::{ContentBlock, Implementation, InitializeResult, ListToolsResult, ProtocolVersion, ServerCapabilities};
 /// The protocol's own types, re-exported: a host answers in them.
@@ -150,7 +152,7 @@ const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
-pub fn tool(name: &'static str, description: &'static str, schema: Value) -> Tool {
+pub fn tool(name: impl Into<Cow<'static, str>>, description: impl Into<Cow<'static, str>>, schema: Value) -> Tool {
     Tool::new(name, description, schema.as_object().cloned().unwrap_or_default())
 }
 

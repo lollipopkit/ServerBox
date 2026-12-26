@@ -5032,6 +5032,9 @@ class AppLocalizationsFr extends AppLocalizations {
   String get kbAppSettings => 'Ouvrir les réglages';
 
   @override
+  String get kbAppCommands => 'Extensions et commandes';
+
+  @override
   String get kbSettingsSearch => 'Réglages : rechercher';
 
   @override
@@ -6905,6 +6908,33 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get pluginPermEvents =>
       'Savoir quand des terminaux s’ouvrent et se ferment, quand leurs commandes et les transferts de fichiers se terminent et quand des conteneurs changent, sans leur contenu';
+
+  @override
+  String get pluginSettingRequired => 'Obligatoire';
+
+  @override
+  String get pluginAgentCommands => 'Commandes pour les agents';
+
+  @override
+  String get pluginSettingNumber => 'Saisissez un nombre';
+
+  @override
+  String get pluginSettingWhole => 'Saisissez un nombre entier';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Au moins $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Au plus $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'Entre $min et $max';
+  }
 
   @override
   String get pluginPermProviders =>

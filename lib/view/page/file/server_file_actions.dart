@@ -13,11 +13,13 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/shell_pin.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/src/rust/api/files.dart' as files;
+import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 import 'package:server_box/view/page/file/download.dart';
 import 'package:server_box/view/page/file/file_browser.dart';
 import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/ssh/page/args.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';
+import 'package:server_box/view/widget/plugin_command.dart';
 
 /// What a server's files offer beyond the browser's own actions, whichever
 /// transport lists them: the SSH page and the Monitor page both mix this in,
@@ -80,6 +82,14 @@ mixin ServerFileActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
           onTap: () => _decompress(handle, entry, path),
         ),
     ],
+    ...pluginCommandActions(
+      context,
+      serverId: fileServer.id,
+      target: ffi_plugin.PluginCommandTarget.file(
+        path: path,
+        directory: entry.isDir,
+      ),
+    ),
   ];
 
   /// Opens [entry] in the terminal editor the user configured (#489) when it

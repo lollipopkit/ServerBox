@@ -2101,6 +2101,762 @@ as String,
 }
 
 /// @nodoc
+mixin _$PluginCommandAnswer {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandAnswer);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PluginCommandAnswer()';
+}
+
+
+}
+
+/// @nodoc
+class $PluginCommandAnswerCopyWith<$Res>  {
+$PluginCommandAnswerCopyWith(PluginCommandAnswer _, $Res Function(PluginCommandAnswer) __);
+}
+
+
+/// Adds pattern-matching-related methods to [PluginCommandAnswer].
+extension PluginCommandAnswerPatterns on PluginCommandAnswer {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginCommandAnswer_Done value)?  done,TResult Function( PluginCommandAnswer_Refused value)?  refused,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case PluginCommandAnswer_Done() when done != null:
+return done(_that);case PluginCommandAnswer_Refused() when refused != null:
+return refused(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginCommandAnswer_Done value)  done,required TResult Function( PluginCommandAnswer_Refused value)  refused,}){
+final _that = this;
+switch (_that) {
+case PluginCommandAnswer_Done():
+return done(_that);case PluginCommandAnswer_Refused():
+return refused(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginCommandAnswer_Done value)?  done,TResult? Function( PluginCommandAnswer_Refused value)?  refused,}){
+final _that = this;
+switch (_that) {
+case PluginCommandAnswer_Done() when done != null:
+return done(_that);case PluginCommandAnswer_Refused() when refused != null:
+return refused(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String? text)?  done,TResult Function( List<PluginSettingProblem> problems,  String detail)?  refused,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case PluginCommandAnswer_Done() when done != null:
+return done(_that.text);case PluginCommandAnswer_Refused() when refused != null:
+return refused(_that.problems,_that.detail);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String? text)  done,required TResult Function( List<PluginSettingProblem> problems,  String detail)  refused,}) {final _that = this;
+switch (_that) {
+case PluginCommandAnswer_Done():
+return done(_that.text);case PluginCommandAnswer_Refused():
+return refused(_that.problems,_that.detail);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String? text)?  done,TResult? Function( List<PluginSettingProblem> problems,  String detail)?  refused,}) {final _that = this;
+switch (_that) {
+case PluginCommandAnswer_Done() when done != null:
+return done(_that.text);case PluginCommandAnswer_Refused() when refused != null:
+return refused(_that.problems,_that.detail);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class PluginCommandAnswer_Done extends PluginCommandAnswer {
+  const PluginCommandAnswer_Done({this.text}): super._();
+  
+
+ final  String? text;
+
+/// Create a copy of PluginCommandAnswer
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginCommandAnswer_DoneCopyWith<PluginCommandAnswer_Done> get copyWith => _$PluginCommandAnswer_DoneCopyWithImpl<PluginCommandAnswer_Done>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandAnswer_Done&&(identical(other.text, text) || other.text == text));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,text);
+}
+
+@override
+String toString() {
+    return 'PluginCommandAnswer.done(text: $text)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginCommandAnswer_DoneCopyWith<$Res> implements $PluginCommandAnswerCopyWith<$Res> {
+  factory $PluginCommandAnswer_DoneCopyWith(PluginCommandAnswer_Done value, $Res Function(PluginCommandAnswer_Done) _then) = _$PluginCommandAnswer_DoneCopyWithImpl;
+@useResult
+$Res call({
+ String? text
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginCommandAnswer_DoneCopyWithImpl<$Res>
+    implements $PluginCommandAnswer_DoneCopyWith<$Res> {
+  _$PluginCommandAnswer_DoneCopyWithImpl(this._self, this._then);
+
+  final PluginCommandAnswer_Done _self;
+  final $Res Function(PluginCommandAnswer_Done) _then;
+
+/// Create a copy of PluginCommandAnswer
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? text = freezed,}) {
+  return _then(PluginCommandAnswer_Done(
+text: freezed == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
+as String?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginCommandAnswer_Refused extends PluginCommandAnswer {
+  const PluginCommandAnswer_Refused({required  List<PluginSettingProblem> problems, required this.detail}): _problems = problems,super._();
+  
+
+ final  List<PluginSettingProblem> _problems;
+ List<PluginSettingProblem> get problems {
+  if (_problems is EqualUnmodifiableListView) return _problems;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_problems);
+}
+
+ final  String detail;
+
+/// Create a copy of PluginCommandAnswer
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginCommandAnswer_RefusedCopyWith<PluginCommandAnswer_Refused> get copyWith => _$PluginCommandAnswer_RefusedCopyWithImpl<PluginCommandAnswer_Refused>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandAnswer_Refused&&const DeepCollectionEquality().equals(other.problems, _problems)&&(identical(other.detail, detail) || other.detail == detail));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_problems),detail);
+}
+
+@override
+String toString() {
+    return 'PluginCommandAnswer.refused(problems: $problems, detail: $detail)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginCommandAnswer_RefusedCopyWith<$Res> implements $PluginCommandAnswerCopyWith<$Res> {
+  factory $PluginCommandAnswer_RefusedCopyWith(PluginCommandAnswer_Refused value, $Res Function(PluginCommandAnswer_Refused) _then) = _$PluginCommandAnswer_RefusedCopyWithImpl;
+@useResult
+$Res call({
+ List<PluginSettingProblem> problems, String detail
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginCommandAnswer_RefusedCopyWithImpl<$Res>
+    implements $PluginCommandAnswer_RefusedCopyWith<$Res> {
+  _$PluginCommandAnswer_RefusedCopyWithImpl(this._self, this._then);
+
+  final PluginCommandAnswer_Refused _self;
+  final $Res Function(PluginCommandAnswer_Refused) _then;
+
+/// Create a copy of PluginCommandAnswer
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? problems = null,Object? detail = null,}) {
+  return _then(PluginCommandAnswer_Refused(
+problems: null == problems ? _self._problems : problems // ignore: cast_nullable_to_non_nullable
+as List<PluginSettingProblem>,detail: null == detail ? _self.detail : detail // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$PluginCommandTarget {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandTarget);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PluginCommandTarget()';
+}
+
+
+}
+
+/// @nodoc
+class $PluginCommandTargetCopyWith<$Res>  {
+$PluginCommandTargetCopyWith(PluginCommandTarget _, $Res Function(PluginCommandTarget) __);
+}
+
+
+/// Adds pattern-matching-related methods to [PluginCommandTarget].
+extension PluginCommandTargetPatterns on PluginCommandTarget {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginCommandTarget_Global value)?  global,TResult Function( PluginCommandTarget_Server value)?  server,TResult Function( PluginCommandTarget_File value)?  file,TResult Function( PluginCommandTarget_Container value)?  container,TResult Function( PluginCommandTarget_Process value)?  process,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case PluginCommandTarget_Global() when global != null:
+return global(_that);case PluginCommandTarget_Server() when server != null:
+return server(_that);case PluginCommandTarget_File() when file != null:
+return file(_that);case PluginCommandTarget_Container() when container != null:
+return container(_that);case PluginCommandTarget_Process() when process != null:
+return process(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginCommandTarget_Global value)  global,required TResult Function( PluginCommandTarget_Server value)  server,required TResult Function( PluginCommandTarget_File value)  file,required TResult Function( PluginCommandTarget_Container value)  container,required TResult Function( PluginCommandTarget_Process value)  process,}){
+final _that = this;
+switch (_that) {
+case PluginCommandTarget_Global():
+return global(_that);case PluginCommandTarget_Server():
+return server(_that);case PluginCommandTarget_File():
+return file(_that);case PluginCommandTarget_Container():
+return container(_that);case PluginCommandTarget_Process():
+return process(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginCommandTarget_Global value)?  global,TResult? Function( PluginCommandTarget_Server value)?  server,TResult? Function( PluginCommandTarget_File value)?  file,TResult? Function( PluginCommandTarget_Container value)?  container,TResult? Function( PluginCommandTarget_Process value)?  process,}){
+final _that = this;
+switch (_that) {
+case PluginCommandTarget_Global() when global != null:
+return global(_that);case PluginCommandTarget_Server() when server != null:
+return server(_that);case PluginCommandTarget_File() when file != null:
+return file(_that);case PluginCommandTarget_Container() when container != null:
+return container(_that);case PluginCommandTarget_Process() when process != null:
+return process(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  global,TResult Function()?  server,TResult Function( String path,  bool directory)?  file,TResult Function( String id,  String name)?  container,TResult Function( int pid,  String name)?  process,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case PluginCommandTarget_Global() when global != null:
+return global();case PluginCommandTarget_Server() when server != null:
+return server();case PluginCommandTarget_File() when file != null:
+return file(_that.path,_that.directory);case PluginCommandTarget_Container() when container != null:
+return container(_that.id,_that.name);case PluginCommandTarget_Process() when process != null:
+return process(_that.pid,_that.name);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  global,required TResult Function()  server,required TResult Function( String path,  bool directory)  file,required TResult Function( String id,  String name)  container,required TResult Function( int pid,  String name)  process,}) {final _that = this;
+switch (_that) {
+case PluginCommandTarget_Global():
+return global();case PluginCommandTarget_Server():
+return server();case PluginCommandTarget_File():
+return file(_that.path,_that.directory);case PluginCommandTarget_Container():
+return container(_that.id,_that.name);case PluginCommandTarget_Process():
+return process(_that.pid,_that.name);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  global,TResult? Function()?  server,TResult? Function( String path,  bool directory)?  file,TResult? Function( String id,  String name)?  container,TResult? Function( int pid,  String name)?  process,}) {final _that = this;
+switch (_that) {
+case PluginCommandTarget_Global() when global != null:
+return global();case PluginCommandTarget_Server() when server != null:
+return server();case PluginCommandTarget_File() when file != null:
+return file(_that.path,_that.directory);case PluginCommandTarget_Container() when container != null:
+return container(_that.id,_that.name);case PluginCommandTarget_Process() when process != null:
+return process(_that.pid,_that.name);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class PluginCommandTarget_Global extends PluginCommandTarget {
+  const PluginCommandTarget_Global(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandTarget_Global);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PluginCommandTarget.global()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PluginCommandTarget_Server extends PluginCommandTarget {
+  const PluginCommandTarget_Server(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandTarget_Server);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PluginCommandTarget.server()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PluginCommandTarget_File extends PluginCommandTarget {
+  const PluginCommandTarget_File({required this.path, required this.directory}): super._();
+  
+
+ final  String path;
+ final  bool directory;
+
+/// Create a copy of PluginCommandTarget
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginCommandTarget_FileCopyWith<PluginCommandTarget_File> get copyWith => _$PluginCommandTarget_FileCopyWithImpl<PluginCommandTarget_File>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandTarget_File&&(identical(other.path, path) || other.path == path)&&(identical(other.directory, directory) || other.directory == directory));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,path,directory);
+}
+
+@override
+String toString() {
+    return 'PluginCommandTarget.file(path: $path, directory: $directory)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginCommandTarget_FileCopyWith<$Res> implements $PluginCommandTargetCopyWith<$Res> {
+  factory $PluginCommandTarget_FileCopyWith(PluginCommandTarget_File value, $Res Function(PluginCommandTarget_File) _then) = _$PluginCommandTarget_FileCopyWithImpl;
+@useResult
+$Res call({
+ String path, bool directory
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginCommandTarget_FileCopyWithImpl<$Res>
+    implements $PluginCommandTarget_FileCopyWith<$Res> {
+  _$PluginCommandTarget_FileCopyWithImpl(this._self, this._then);
+
+  final PluginCommandTarget_File _self;
+  final $Res Function(PluginCommandTarget_File) _then;
+
+/// Create a copy of PluginCommandTarget
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? path = null,Object? directory = null,}) {
+  return _then(PluginCommandTarget_File(
+path: null == path ? _self.path : path // ignore: cast_nullable_to_non_nullable
+as String,directory: null == directory ? _self.directory : directory // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginCommandTarget_Container extends PluginCommandTarget {
+  const PluginCommandTarget_Container({required this.id, required this.name}): super._();
+  
+
+ final  String id;
+ final  String name;
+
+/// Create a copy of PluginCommandTarget
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginCommandTarget_ContainerCopyWith<PluginCommandTarget_Container> get copyWith => _$PluginCommandTarget_ContainerCopyWithImpl<PluginCommandTarget_Container>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandTarget_Container&&(identical(other.id, id) || other.id == id)&&(identical(other.name, name) || other.name == name));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,id,name);
+}
+
+@override
+String toString() {
+    return 'PluginCommandTarget.container(id: $id, name: $name)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginCommandTarget_ContainerCopyWith<$Res> implements $PluginCommandTargetCopyWith<$Res> {
+  factory $PluginCommandTarget_ContainerCopyWith(PluginCommandTarget_Container value, $Res Function(PluginCommandTarget_Container) _then) = _$PluginCommandTarget_ContainerCopyWithImpl;
+@useResult
+$Res call({
+ String id, String name
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginCommandTarget_ContainerCopyWithImpl<$Res>
+    implements $PluginCommandTarget_ContainerCopyWith<$Res> {
+  _$PluginCommandTarget_ContainerCopyWithImpl(this._self, this._then);
+
+  final PluginCommandTarget_Container _self;
+  final $Res Function(PluginCommandTarget_Container) _then;
+
+/// Create a copy of PluginCommandTarget
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? id = null,Object? name = null,}) {
+  return _then(PluginCommandTarget_Container(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginCommandTarget_Process extends PluginCommandTarget {
+  const PluginCommandTarget_Process({required this.pid, required this.name}): super._();
+  
+
+ final  int pid;
+ final  String name;
+
+/// Create a copy of PluginCommandTarget
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginCommandTarget_ProcessCopyWith<PluginCommandTarget_Process> get copyWith => _$PluginCommandTarget_ProcessCopyWithImpl<PluginCommandTarget_Process>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginCommandTarget_Process&&(identical(other.pid, pid) || other.pid == pid)&&(identical(other.name, name) || other.name == name));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,pid,name);
+}
+
+@override
+String toString() {
+    return 'PluginCommandTarget.process(pid: $pid, name: $name)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginCommandTarget_ProcessCopyWith<$Res> implements $PluginCommandTargetCopyWith<$Res> {
+  factory $PluginCommandTarget_ProcessCopyWith(PluginCommandTarget_Process value, $Res Function(PluginCommandTarget_Process) _then) = _$PluginCommandTarget_ProcessCopyWithImpl;
+@useResult
+$Res call({
+ int pid, String name
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginCommandTarget_ProcessCopyWithImpl<$Res>
+    implements $PluginCommandTarget_ProcessCopyWith<$Res> {
+  _$PluginCommandTarget_ProcessCopyWithImpl(this._self, this._then);
+
+  final PluginCommandTarget_Process _self;
+  final $Res Function(PluginCommandTarget_Process) _then;
+
+/// Create a copy of PluginCommandTarget
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? pid = null,Object? name = null,}) {
+  return _then(PluginCommandTarget_Process(
+pid: null == pid ? _self.pid : pid // ignore: cast_nullable_to_non_nullable
+as int,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$PluginHookEvent {
 
 
@@ -2144,7 +2900,7 @@ extension PluginHookEventPatterns on PluginHookEvent {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginHookEvent_ServerConnected value)?  serverConnected,TResult Function( PluginHookEvent_ServerStatus value)?  serverStatus,TResult Function( PluginHookEvent_ServerDisconnected value)?  serverDisconnected,TResult Function( PluginHookEvent_ServerError value)?  serverError,TResult Function( PluginHookEvent_ServerAdded value)?  serverAdded,TResult Function( PluginHookEvent_ServerRemoved value)?  serverRemoved,TResult Function( PluginHookEvent_SessionOpened value)?  sessionOpened,TResult Function( PluginHookEvent_SessionClosed value)?  sessionClosed,TResult Function( PluginHookEvent_CommandFinished value)?  commandFinished,TResult Function( PluginHookEvent_TransferFinished value)?  transferFinished,TResult Function( PluginHookEvent_ContainerChanged value)?  containerChanged,TResult Function( PluginHookEvent_AppForeground value)?  appForeground,TResult Function( PluginHookEvent_AppBackground value)?  appBackground,TResult Function( PluginHookEvent_PluginEnabled value)?  pluginEnabled,TResult Function( PluginHookEvent_PluginUpdated value)?  pluginUpdated,TResult Function( PluginHookEvent_PluginDisabling value)?  pluginDisabling,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginHookEvent_ServerConnected value)?  serverConnected,TResult Function( PluginHookEvent_ServerStatus value)?  serverStatus,TResult Function( PluginHookEvent_ServerDisconnected value)?  serverDisconnected,TResult Function( PluginHookEvent_ServerError value)?  serverError,TResult Function( PluginHookEvent_ServerAdded value)?  serverAdded,TResult Function( PluginHookEvent_ServerRemoved value)?  serverRemoved,TResult Function( PluginHookEvent_SessionOpened value)?  sessionOpened,TResult Function( PluginHookEvent_SessionClosed value)?  sessionClosed,TResult Function( PluginHookEvent_CommandFinished value)?  commandFinished,TResult Function( PluginHookEvent_TransferFinished value)?  transferFinished,TResult Function( PluginHookEvent_ContainerChanged value)?  containerChanged,TResult Function( PluginHookEvent_AppForeground value)?  appForeground,TResult Function( PluginHookEvent_AppBackground value)?  appBackground,TResult Function( PluginHookEvent_PluginEnabled value)?  pluginEnabled,TResult Function( PluginHookEvent_PluginUpdated value)?  pluginUpdated,TResult Function( PluginHookEvent_PluginDisabling value)?  pluginDisabling,TResult Function( PluginHookEvent_SettingsChanged value)?  settingsChanged,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case PluginHookEvent_ServerConnected() when serverConnected != null:
@@ -2163,7 +2919,8 @@ return appForeground(_that);case PluginHookEvent_AppBackground() when appBackgro
 return appBackground(_that);case PluginHookEvent_PluginEnabled() when pluginEnabled != null:
 return pluginEnabled(_that);case PluginHookEvent_PluginUpdated() when pluginUpdated != null:
 return pluginUpdated(_that);case PluginHookEvent_PluginDisabling() when pluginDisabling != null:
-return pluginDisabling(_that);case _:
+return pluginDisabling(_that);case PluginHookEvent_SettingsChanged() when settingsChanged != null:
+return settingsChanged(_that);case _:
   return orElse();
 
 }
@@ -2181,7 +2938,7 @@ return pluginDisabling(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginHookEvent_ServerConnected value)  serverConnected,required TResult Function( PluginHookEvent_ServerStatus value)  serverStatus,required TResult Function( PluginHookEvent_ServerDisconnected value)  serverDisconnected,required TResult Function( PluginHookEvent_ServerError value)  serverError,required TResult Function( PluginHookEvent_ServerAdded value)  serverAdded,required TResult Function( PluginHookEvent_ServerRemoved value)  serverRemoved,required TResult Function( PluginHookEvent_SessionOpened value)  sessionOpened,required TResult Function( PluginHookEvent_SessionClosed value)  sessionClosed,required TResult Function( PluginHookEvent_CommandFinished value)  commandFinished,required TResult Function( PluginHookEvent_TransferFinished value)  transferFinished,required TResult Function( PluginHookEvent_ContainerChanged value)  containerChanged,required TResult Function( PluginHookEvent_AppForeground value)  appForeground,required TResult Function( PluginHookEvent_AppBackground value)  appBackground,required TResult Function( PluginHookEvent_PluginEnabled value)  pluginEnabled,required TResult Function( PluginHookEvent_PluginUpdated value)  pluginUpdated,required TResult Function( PluginHookEvent_PluginDisabling value)  pluginDisabling,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginHookEvent_ServerConnected value)  serverConnected,required TResult Function( PluginHookEvent_ServerStatus value)  serverStatus,required TResult Function( PluginHookEvent_ServerDisconnected value)  serverDisconnected,required TResult Function( PluginHookEvent_ServerError value)  serverError,required TResult Function( PluginHookEvent_ServerAdded value)  serverAdded,required TResult Function( PluginHookEvent_ServerRemoved value)  serverRemoved,required TResult Function( PluginHookEvent_SessionOpened value)  sessionOpened,required TResult Function( PluginHookEvent_SessionClosed value)  sessionClosed,required TResult Function( PluginHookEvent_CommandFinished value)  commandFinished,required TResult Function( PluginHookEvent_TransferFinished value)  transferFinished,required TResult Function( PluginHookEvent_ContainerChanged value)  containerChanged,required TResult Function( PluginHookEvent_AppForeground value)  appForeground,required TResult Function( PluginHookEvent_AppBackground value)  appBackground,required TResult Function( PluginHookEvent_PluginEnabled value)  pluginEnabled,required TResult Function( PluginHookEvent_PluginUpdated value)  pluginUpdated,required TResult Function( PluginHookEvent_PluginDisabling value)  pluginDisabling,required TResult Function( PluginHookEvent_SettingsChanged value)  settingsChanged,}){
 final _that = this;
 switch (_that) {
 case PluginHookEvent_ServerConnected():
@@ -2200,7 +2957,8 @@ return appForeground(_that);case PluginHookEvent_AppBackground():
 return appBackground(_that);case PluginHookEvent_PluginEnabled():
 return pluginEnabled(_that);case PluginHookEvent_PluginUpdated():
 return pluginUpdated(_that);case PluginHookEvent_PluginDisabling():
-return pluginDisabling(_that);}
+return pluginDisabling(_that);case PluginHookEvent_SettingsChanged():
+return settingsChanged(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -2214,7 +2972,7 @@ return pluginDisabling(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginHookEvent_ServerConnected value)?  serverConnected,TResult? Function( PluginHookEvent_ServerStatus value)?  serverStatus,TResult? Function( PluginHookEvent_ServerDisconnected value)?  serverDisconnected,TResult? Function( PluginHookEvent_ServerError value)?  serverError,TResult? Function( PluginHookEvent_ServerAdded value)?  serverAdded,TResult? Function( PluginHookEvent_ServerRemoved value)?  serverRemoved,TResult? Function( PluginHookEvent_SessionOpened value)?  sessionOpened,TResult? Function( PluginHookEvent_SessionClosed value)?  sessionClosed,TResult? Function( PluginHookEvent_CommandFinished value)?  commandFinished,TResult? Function( PluginHookEvent_TransferFinished value)?  transferFinished,TResult? Function( PluginHookEvent_ContainerChanged value)?  containerChanged,TResult? Function( PluginHookEvent_AppForeground value)?  appForeground,TResult? Function( PluginHookEvent_AppBackground value)?  appBackground,TResult? Function( PluginHookEvent_PluginEnabled value)?  pluginEnabled,TResult? Function( PluginHookEvent_PluginUpdated value)?  pluginUpdated,TResult? Function( PluginHookEvent_PluginDisabling value)?  pluginDisabling,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginHookEvent_ServerConnected value)?  serverConnected,TResult? Function( PluginHookEvent_ServerStatus value)?  serverStatus,TResult? Function( PluginHookEvent_ServerDisconnected value)?  serverDisconnected,TResult? Function( PluginHookEvent_ServerError value)?  serverError,TResult? Function( PluginHookEvent_ServerAdded value)?  serverAdded,TResult? Function( PluginHookEvent_ServerRemoved value)?  serverRemoved,TResult? Function( PluginHookEvent_SessionOpened value)?  sessionOpened,TResult? Function( PluginHookEvent_SessionClosed value)?  sessionClosed,TResult? Function( PluginHookEvent_CommandFinished value)?  commandFinished,TResult? Function( PluginHookEvent_TransferFinished value)?  transferFinished,TResult? Function( PluginHookEvent_ContainerChanged value)?  containerChanged,TResult? Function( PluginHookEvent_AppForeground value)?  appForeground,TResult? Function( PluginHookEvent_AppBackground value)?  appBackground,TResult? Function( PluginHookEvent_PluginEnabled value)?  pluginEnabled,TResult? Function( PluginHookEvent_PluginUpdated value)?  pluginUpdated,TResult? Function( PluginHookEvent_PluginDisabling value)?  pluginDisabling,TResult? Function( PluginHookEvent_SettingsChanged value)?  settingsChanged,}){
 final _that = this;
 switch (_that) {
 case PluginHookEvent_ServerConnected() when serverConnected != null:
@@ -2233,7 +2991,8 @@ return appForeground(_that);case PluginHookEvent_AppBackground() when appBackgro
 return appBackground(_that);case PluginHookEvent_PluginEnabled() when pluginEnabled != null:
 return pluginEnabled(_that);case PluginHookEvent_PluginUpdated() when pluginUpdated != null:
 return pluginUpdated(_that);case PluginHookEvent_PluginDisabling() when pluginDisabling != null:
-return pluginDisabling(_that);case _:
+return pluginDisabling(_that);case PluginHookEvent_SettingsChanged() when settingsChanged != null:
+return settingsChanged(_that);case _:
   return null;
 
 }
@@ -2250,7 +3009,7 @@ return pluginDisabling(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String serverId,  String transport)?  serverConnected,TResult Function( String serverId,  String transport)?  serverStatus,TResult Function( String serverId,  PluginDisconnectReason reason)?  serverDisconnected,TResult Function( String serverId,  PluginServerErrorKind error)?  serverError,TResult Function( String serverId)?  serverAdded,TResult Function( String serverId)?  serverRemoved,TResult Function( String? serverId)?  sessionOpened,TResult Function( String? serverId)?  sessionClosed,TResult Function( String? serverId,  int? exitCode,  int? durationMs)?  commandFinished,TResult Function( String? fromServer,  String? toServer,  bool directory,  bool ok)?  transferFinished,TResult Function( String serverId,  String target,  String action,  bool ok)?  containerChanged,TResult Function()?  appForeground,TResult Function()?  appBackground,TResult Function( String version)?  pluginEnabled,TResult Function( String previous,  String version)?  pluginUpdated,TResult Function( String version)?  pluginDisabling,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String serverId,  String transport)?  serverConnected,TResult Function( String serverId,  String transport)?  serverStatus,TResult Function( String serverId,  PluginDisconnectReason reason)?  serverDisconnected,TResult Function( String serverId,  PluginServerErrorKind error)?  serverError,TResult Function( String serverId)?  serverAdded,TResult Function( String serverId)?  serverRemoved,TResult Function( String? serverId)?  sessionOpened,TResult Function( String? serverId)?  sessionClosed,TResult Function( String? serverId,  int? exitCode,  int? durationMs)?  commandFinished,TResult Function( String? fromServer,  String? toServer,  bool directory,  bool ok)?  transferFinished,TResult Function( String serverId,  String target,  String action,  bool ok)?  containerChanged,TResult Function()?  appForeground,TResult Function()?  appBackground,TResult Function( String version)?  pluginEnabled,TResult Function( String previous,  String version)?  pluginUpdated,TResult Function( String version)?  pluginDisabling,TResult Function( List<String> keys)?  settingsChanged,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case PluginHookEvent_ServerConnected() when serverConnected != null:
 return serverConnected(_that.serverId,_that.transport);case PluginHookEvent_ServerStatus() when serverStatus != null:
@@ -2268,7 +3027,8 @@ return appForeground();case PluginHookEvent_AppBackground() when appBackground !
 return appBackground();case PluginHookEvent_PluginEnabled() when pluginEnabled != null:
 return pluginEnabled(_that.version);case PluginHookEvent_PluginUpdated() when pluginUpdated != null:
 return pluginUpdated(_that.previous,_that.version);case PluginHookEvent_PluginDisabling() when pluginDisabling != null:
-return pluginDisabling(_that.version);case _:
+return pluginDisabling(_that.version);case PluginHookEvent_SettingsChanged() when settingsChanged != null:
+return settingsChanged(_that.keys);case _:
   return orElse();
 
 }
@@ -2286,7 +3046,7 @@ return pluginDisabling(_that.version);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String serverId,  String transport)  serverConnected,required TResult Function( String serverId,  String transport)  serverStatus,required TResult Function( String serverId,  PluginDisconnectReason reason)  serverDisconnected,required TResult Function( String serverId,  PluginServerErrorKind error)  serverError,required TResult Function( String serverId)  serverAdded,required TResult Function( String serverId)  serverRemoved,required TResult Function( String? serverId)  sessionOpened,required TResult Function( String? serverId)  sessionClosed,required TResult Function( String? serverId,  int? exitCode,  int? durationMs)  commandFinished,required TResult Function( String? fromServer,  String? toServer,  bool directory,  bool ok)  transferFinished,required TResult Function( String serverId,  String target,  String action,  bool ok)  containerChanged,required TResult Function()  appForeground,required TResult Function()  appBackground,required TResult Function( String version)  pluginEnabled,required TResult Function( String previous,  String version)  pluginUpdated,required TResult Function( String version)  pluginDisabling,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String serverId,  String transport)  serverConnected,required TResult Function( String serverId,  String transport)  serverStatus,required TResult Function( String serverId,  PluginDisconnectReason reason)  serverDisconnected,required TResult Function( String serverId,  PluginServerErrorKind error)  serverError,required TResult Function( String serverId)  serverAdded,required TResult Function( String serverId)  serverRemoved,required TResult Function( String? serverId)  sessionOpened,required TResult Function( String? serverId)  sessionClosed,required TResult Function( String? serverId,  int? exitCode,  int? durationMs)  commandFinished,required TResult Function( String? fromServer,  String? toServer,  bool directory,  bool ok)  transferFinished,required TResult Function( String serverId,  String target,  String action,  bool ok)  containerChanged,required TResult Function()  appForeground,required TResult Function()  appBackground,required TResult Function( String version)  pluginEnabled,required TResult Function( String previous,  String version)  pluginUpdated,required TResult Function( String version)  pluginDisabling,required TResult Function( List<String> keys)  settingsChanged,}) {final _that = this;
 switch (_that) {
 case PluginHookEvent_ServerConnected():
 return serverConnected(_that.serverId,_that.transport);case PluginHookEvent_ServerStatus():
@@ -2304,7 +3064,8 @@ return appForeground();case PluginHookEvent_AppBackground():
 return appBackground();case PluginHookEvent_PluginEnabled():
 return pluginEnabled(_that.version);case PluginHookEvent_PluginUpdated():
 return pluginUpdated(_that.previous,_that.version);case PluginHookEvent_PluginDisabling():
-return pluginDisabling(_that.version);}
+return pluginDisabling(_that.version);case PluginHookEvent_SettingsChanged():
+return settingsChanged(_that.keys);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -2318,7 +3079,7 @@ return pluginDisabling(_that.version);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String serverId,  String transport)?  serverConnected,TResult? Function( String serverId,  String transport)?  serverStatus,TResult? Function( String serverId,  PluginDisconnectReason reason)?  serverDisconnected,TResult? Function( String serverId,  PluginServerErrorKind error)?  serverError,TResult? Function( String serverId)?  serverAdded,TResult? Function( String serverId)?  serverRemoved,TResult? Function( String? serverId)?  sessionOpened,TResult? Function( String? serverId)?  sessionClosed,TResult? Function( String? serverId,  int? exitCode,  int? durationMs)?  commandFinished,TResult? Function( String? fromServer,  String? toServer,  bool directory,  bool ok)?  transferFinished,TResult? Function( String serverId,  String target,  String action,  bool ok)?  containerChanged,TResult? Function()?  appForeground,TResult? Function()?  appBackground,TResult? Function( String version)?  pluginEnabled,TResult? Function( String previous,  String version)?  pluginUpdated,TResult? Function( String version)?  pluginDisabling,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String serverId,  String transport)?  serverConnected,TResult? Function( String serverId,  String transport)?  serverStatus,TResult? Function( String serverId,  PluginDisconnectReason reason)?  serverDisconnected,TResult? Function( String serverId,  PluginServerErrorKind error)?  serverError,TResult? Function( String serverId)?  serverAdded,TResult? Function( String serverId)?  serverRemoved,TResult? Function( String? serverId)?  sessionOpened,TResult? Function( String? serverId)?  sessionClosed,TResult? Function( String? serverId,  int? exitCode,  int? durationMs)?  commandFinished,TResult? Function( String? fromServer,  String? toServer,  bool directory,  bool ok)?  transferFinished,TResult? Function( String serverId,  String target,  String action,  bool ok)?  containerChanged,TResult? Function()?  appForeground,TResult? Function()?  appBackground,TResult? Function( String version)?  pluginEnabled,TResult? Function( String previous,  String version)?  pluginUpdated,TResult? Function( String version)?  pluginDisabling,TResult? Function( List<String> keys)?  settingsChanged,}) {final _that = this;
 switch (_that) {
 case PluginHookEvent_ServerConnected() when serverConnected != null:
 return serverConnected(_that.serverId,_that.transport);case PluginHookEvent_ServerStatus() when serverStatus != null:
@@ -2336,7 +3097,8 @@ return appForeground();case PluginHookEvent_AppBackground() when appBackground !
 return appBackground();case PluginHookEvent_PluginEnabled() when pluginEnabled != null:
 return pluginEnabled(_that.version);case PluginHookEvent_PluginUpdated() when pluginUpdated != null:
 return pluginUpdated(_that.previous,_that.version);case PluginHookEvent_PluginDisabling() when pluginDisabling != null:
-return pluginDisabling(_that.version);case _:
+return pluginDisabling(_that.version);case PluginHookEvent_SettingsChanged() when settingsChanged != null:
+return settingsChanged(_that.keys);case _:
   return null;
 
 }
@@ -3387,6 +4149,80 @@ as String,
 }
 
 /// @nodoc
+
+
+class PluginHookEvent_SettingsChanged extends PluginHookEvent {
+  const PluginHookEvent_SettingsChanged({required  List<String> keys}): _keys = keys,super._();
+  
+
+ final  List<String> _keys;
+ List<String> get keys {
+  if (_keys is EqualUnmodifiableListView) return _keys;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_keys);
+}
+
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginHookEvent_SettingsChangedCopyWith<PluginHookEvent_SettingsChanged> get copyWith => _$PluginHookEvent_SettingsChangedCopyWithImpl<PluginHookEvent_SettingsChanged>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginHookEvent_SettingsChanged&&const DeepCollectionEquality().equals(other.keys, _keys));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_keys));
+}
+
+@override
+String toString() {
+    return 'PluginHookEvent.settingsChanged(keys: $keys)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginHookEvent_SettingsChangedCopyWith<$Res> implements $PluginHookEventCopyWith<$Res> {
+  factory $PluginHookEvent_SettingsChangedCopyWith(PluginHookEvent_SettingsChanged value, $Res Function(PluginHookEvent_SettingsChanged) _then) = _$PluginHookEvent_SettingsChangedCopyWithImpl;
+@useResult
+$Res call({
+ List<String> keys
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginHookEvent_SettingsChangedCopyWithImpl<$Res>
+    implements $PluginHookEvent_SettingsChangedCopyWith<$Res> {
+  _$PluginHookEvent_SettingsChangedCopyWithImpl(this._self, this._then);
+
+  final PluginHookEvent_SettingsChanged _self;
+  final $Res Function(PluginHookEvent_SettingsChanged) _then;
+
+/// Create a copy of PluginHookEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? keys = null,}) {
+  return _then(PluginHookEvent_SettingsChanged(
+keys: null == keys ? _self._keys : keys // ignore: cast_nullable_to_non_nullable
+as List<String>,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$PluginHostCall {
 
 
@@ -3430,7 +4266,7 @@ extension PluginHostCallPatterns on PluginHostCall {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginHostCall_Log value)?  log,TResult Function( PluginHostCall_Exec value)?  exec,TResult Function( PluginHostCall_ExecArgv value)?  execArgv,TResult Function( PluginHostCall_ExecRoot value)?  execRoot,TResult Function( PluginHostCall_ExecRootStdin value)?  execRootStdin,TResult Function( PluginHostCall_JobLine value)?  jobLine,TResult Function( PluginHostCall_JobRun value)?  jobRun,TResult Function( PluginHostCall_JobRunRoot value)?  jobRunRoot,TResult Function( PluginHostCall_StoreGet value)?  storeGet,TResult Function( PluginHostCall_StoreSet value)?  storeSet,TResult Function( PluginHostCall_StoreDelete value)?  storeDelete,TResult Function( PluginHostCall_StoreClearBucket value)?  storeClearBucket,TResult Function( PluginHostCall_StoreList value)?  storeList,TResult Function( PluginHostCall_StoreUsage value)?  storeUsage,TResult Function( PluginHostCall_HttpFetch value)?  httpFetch,TResult Function( PluginHostCall_CheckServerScope value)?  checkServerScope,TResult Function( PluginHostCall_ScheduleList value)?  scheduleList,TResult Function( PluginHostCall_ScheduleSet value)?  scheduleSet,TResult Function( PluginHostCall_ScheduleRunNow value)?  scheduleRunNow,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginHostCall_Log value)?  log,TResult Function( PluginHostCall_Exec value)?  exec,TResult Function( PluginHostCall_ExecArgv value)?  execArgv,TResult Function( PluginHostCall_ExecRoot value)?  execRoot,TResult Function( PluginHostCall_ExecRootStdin value)?  execRootStdin,TResult Function( PluginHostCall_JobLine value)?  jobLine,TResult Function( PluginHostCall_JobRun value)?  jobRun,TResult Function( PluginHostCall_JobRunRoot value)?  jobRunRoot,TResult Function( PluginHostCall_StoreGet value)?  storeGet,TResult Function( PluginHostCall_StoreSet value)?  storeSet,TResult Function( PluginHostCall_StoreDelete value)?  storeDelete,TResult Function( PluginHostCall_StoreClearBucket value)?  storeClearBucket,TResult Function( PluginHostCall_StoreList value)?  storeList,TResult Function( PluginHostCall_StoreUsage value)?  storeUsage,TResult Function( PluginHostCall_SettingGet value)?  settingGet,TResult Function( PluginHostCall_HttpFetch value)?  httpFetch,TResult Function( PluginHostCall_CheckServerScope value)?  checkServerScope,TResult Function( PluginHostCall_ScheduleList value)?  scheduleList,TResult Function( PluginHostCall_ScheduleSet value)?  scheduleSet,TResult Function( PluginHostCall_ScheduleRunNow value)?  scheduleRunNow,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case PluginHostCall_Log() when log != null:
@@ -3447,7 +4283,8 @@ return storeSet(_that);case PluginHostCall_StoreDelete() when storeDelete != nul
 return storeDelete(_that);case PluginHostCall_StoreClearBucket() when storeClearBucket != null:
 return storeClearBucket(_that);case PluginHostCall_StoreList() when storeList != null:
 return storeList(_that);case PluginHostCall_StoreUsage() when storeUsage != null:
-return storeUsage(_that);case PluginHostCall_HttpFetch() when httpFetch != null:
+return storeUsage(_that);case PluginHostCall_SettingGet() when settingGet != null:
+return settingGet(_that);case PluginHostCall_HttpFetch() when httpFetch != null:
 return httpFetch(_that);case PluginHostCall_CheckServerScope() when checkServerScope != null:
 return checkServerScope(_that);case PluginHostCall_ScheduleList() when scheduleList != null:
 return scheduleList(_that);case PluginHostCall_ScheduleSet() when scheduleSet != null:
@@ -3470,7 +4307,7 @@ return scheduleRunNow(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginHostCall_Log value)  log,required TResult Function( PluginHostCall_Exec value)  exec,required TResult Function( PluginHostCall_ExecArgv value)  execArgv,required TResult Function( PluginHostCall_ExecRoot value)  execRoot,required TResult Function( PluginHostCall_ExecRootStdin value)  execRootStdin,required TResult Function( PluginHostCall_JobLine value)  jobLine,required TResult Function( PluginHostCall_JobRun value)  jobRun,required TResult Function( PluginHostCall_JobRunRoot value)  jobRunRoot,required TResult Function( PluginHostCall_StoreGet value)  storeGet,required TResult Function( PluginHostCall_StoreSet value)  storeSet,required TResult Function( PluginHostCall_StoreDelete value)  storeDelete,required TResult Function( PluginHostCall_StoreClearBucket value)  storeClearBucket,required TResult Function( PluginHostCall_StoreList value)  storeList,required TResult Function( PluginHostCall_StoreUsage value)  storeUsage,required TResult Function( PluginHostCall_HttpFetch value)  httpFetch,required TResult Function( PluginHostCall_CheckServerScope value)  checkServerScope,required TResult Function( PluginHostCall_ScheduleList value)  scheduleList,required TResult Function( PluginHostCall_ScheduleSet value)  scheduleSet,required TResult Function( PluginHostCall_ScheduleRunNow value)  scheduleRunNow,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginHostCall_Log value)  log,required TResult Function( PluginHostCall_Exec value)  exec,required TResult Function( PluginHostCall_ExecArgv value)  execArgv,required TResult Function( PluginHostCall_ExecRoot value)  execRoot,required TResult Function( PluginHostCall_ExecRootStdin value)  execRootStdin,required TResult Function( PluginHostCall_JobLine value)  jobLine,required TResult Function( PluginHostCall_JobRun value)  jobRun,required TResult Function( PluginHostCall_JobRunRoot value)  jobRunRoot,required TResult Function( PluginHostCall_StoreGet value)  storeGet,required TResult Function( PluginHostCall_StoreSet value)  storeSet,required TResult Function( PluginHostCall_StoreDelete value)  storeDelete,required TResult Function( PluginHostCall_StoreClearBucket value)  storeClearBucket,required TResult Function( PluginHostCall_StoreList value)  storeList,required TResult Function( PluginHostCall_StoreUsage value)  storeUsage,required TResult Function( PluginHostCall_SettingGet value)  settingGet,required TResult Function( PluginHostCall_HttpFetch value)  httpFetch,required TResult Function( PluginHostCall_CheckServerScope value)  checkServerScope,required TResult Function( PluginHostCall_ScheduleList value)  scheduleList,required TResult Function( PluginHostCall_ScheduleSet value)  scheduleSet,required TResult Function( PluginHostCall_ScheduleRunNow value)  scheduleRunNow,}){
 final _that = this;
 switch (_that) {
 case PluginHostCall_Log():
@@ -3487,7 +4324,8 @@ return storeSet(_that);case PluginHostCall_StoreDelete():
 return storeDelete(_that);case PluginHostCall_StoreClearBucket():
 return storeClearBucket(_that);case PluginHostCall_StoreList():
 return storeList(_that);case PluginHostCall_StoreUsage():
-return storeUsage(_that);case PluginHostCall_HttpFetch():
+return storeUsage(_that);case PluginHostCall_SettingGet():
+return settingGet(_that);case PluginHostCall_HttpFetch():
 return httpFetch(_that);case PluginHostCall_CheckServerScope():
 return checkServerScope(_that);case PluginHostCall_ScheduleList():
 return scheduleList(_that);case PluginHostCall_ScheduleSet():
@@ -3506,7 +4344,7 @@ return scheduleRunNow(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginHostCall_Log value)?  log,TResult? Function( PluginHostCall_Exec value)?  exec,TResult? Function( PluginHostCall_ExecArgv value)?  execArgv,TResult? Function( PluginHostCall_ExecRoot value)?  execRoot,TResult? Function( PluginHostCall_ExecRootStdin value)?  execRootStdin,TResult? Function( PluginHostCall_JobLine value)?  jobLine,TResult? Function( PluginHostCall_JobRun value)?  jobRun,TResult? Function( PluginHostCall_JobRunRoot value)?  jobRunRoot,TResult? Function( PluginHostCall_StoreGet value)?  storeGet,TResult? Function( PluginHostCall_StoreSet value)?  storeSet,TResult? Function( PluginHostCall_StoreDelete value)?  storeDelete,TResult? Function( PluginHostCall_StoreClearBucket value)?  storeClearBucket,TResult? Function( PluginHostCall_StoreList value)?  storeList,TResult? Function( PluginHostCall_StoreUsage value)?  storeUsage,TResult? Function( PluginHostCall_HttpFetch value)?  httpFetch,TResult? Function( PluginHostCall_CheckServerScope value)?  checkServerScope,TResult? Function( PluginHostCall_ScheduleList value)?  scheduleList,TResult? Function( PluginHostCall_ScheduleSet value)?  scheduleSet,TResult? Function( PluginHostCall_ScheduleRunNow value)?  scheduleRunNow,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginHostCall_Log value)?  log,TResult? Function( PluginHostCall_Exec value)?  exec,TResult? Function( PluginHostCall_ExecArgv value)?  execArgv,TResult? Function( PluginHostCall_ExecRoot value)?  execRoot,TResult? Function( PluginHostCall_ExecRootStdin value)?  execRootStdin,TResult? Function( PluginHostCall_JobLine value)?  jobLine,TResult? Function( PluginHostCall_JobRun value)?  jobRun,TResult? Function( PluginHostCall_JobRunRoot value)?  jobRunRoot,TResult? Function( PluginHostCall_StoreGet value)?  storeGet,TResult? Function( PluginHostCall_StoreSet value)?  storeSet,TResult? Function( PluginHostCall_StoreDelete value)?  storeDelete,TResult? Function( PluginHostCall_StoreClearBucket value)?  storeClearBucket,TResult? Function( PluginHostCall_StoreList value)?  storeList,TResult? Function( PluginHostCall_StoreUsage value)?  storeUsage,TResult? Function( PluginHostCall_SettingGet value)?  settingGet,TResult? Function( PluginHostCall_HttpFetch value)?  httpFetch,TResult? Function( PluginHostCall_CheckServerScope value)?  checkServerScope,TResult? Function( PluginHostCall_ScheduleList value)?  scheduleList,TResult? Function( PluginHostCall_ScheduleSet value)?  scheduleSet,TResult? Function( PluginHostCall_ScheduleRunNow value)?  scheduleRunNow,}){
 final _that = this;
 switch (_that) {
 case PluginHostCall_Log() when log != null:
@@ -3523,7 +4361,8 @@ return storeSet(_that);case PluginHostCall_StoreDelete() when storeDelete != nul
 return storeDelete(_that);case PluginHostCall_StoreClearBucket() when storeClearBucket != null:
 return storeClearBucket(_that);case PluginHostCall_StoreList() when storeList != null:
 return storeList(_that);case PluginHostCall_StoreUsage() when storeUsage != null:
-return storeUsage(_that);case PluginHostCall_HttpFetch() when httpFetch != null:
+return storeUsage(_that);case PluginHostCall_SettingGet() when settingGet != null:
+return settingGet(_that);case PluginHostCall_HttpFetch() when httpFetch != null:
 return httpFetch(_that);case PluginHostCall_CheckServerScope() when checkServerScope != null:
 return checkServerScope(_that);case PluginHostCall_ScheduleList() when scheduleList != null:
 return scheduleList(_that);case PluginHostCall_ScheduleSet() when scheduleSet != null:
@@ -3545,7 +4384,7 @@ return scheduleRunNow(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( PluginLogLevel level,  String message)?  log,TResult Function( String script,  Uint8List? stdin)?  exec,TResult Function( List<String> argv,  Uint8List? stdin)?  execArgv,TResult Function( String script)?  execRoot,TResult Function( String script,  Uint8List stdin)?  execRootStdin,TResult Function( String text)?  jobLine,TResult Function( String script)?  jobRun,TResult Function( String script)?  jobRunRoot,TResult Function( String bucket,  String key)?  storeGet,TResult Function( String bucket,  String key,  Uint8List value,  int? ttlSecs)?  storeSet,TResult Function( String bucket,  String key)?  storeDelete,TResult Function( String bucket)?  storeClearBucket,TResult Function( String bucket,  String? prefix,  int limit)?  storeList,TResult Function()?  storeUsage,TResult Function( String method,  String url,  List<(String, String,)> headers,  Uint8List? body,  int timeoutSecs)?  httpFetch,TResult Function()?  checkServerScope,TResult Function()?  scheduleList,TResult Function( String taskId,  PluginScheduleCadence? cadence)?  scheduleSet,TResult Function( String taskId)?  scheduleRunNow,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( PluginLogLevel level,  String message)?  log,TResult Function( String script,  Uint8List? stdin)?  exec,TResult Function( List<String> argv,  Uint8List? stdin)?  execArgv,TResult Function( String script)?  execRoot,TResult Function( String script,  Uint8List stdin)?  execRootStdin,TResult Function( String text)?  jobLine,TResult Function( String script)?  jobRun,TResult Function( String script)?  jobRunRoot,TResult Function( String bucket,  String key)?  storeGet,TResult Function( String bucket,  String key,  Uint8List value,  int? ttlSecs)?  storeSet,TResult Function( String bucket,  String key)?  storeDelete,TResult Function( String bucket)?  storeClearBucket,TResult Function( String bucket,  String? prefix,  int limit)?  storeList,TResult Function()?  storeUsage,TResult Function( String key,  bool secret)?  settingGet,TResult Function( String method,  String url,  List<(String, String,)> headers,  Uint8List? body,  int timeoutSecs)?  httpFetch,TResult Function()?  checkServerScope,TResult Function()?  scheduleList,TResult Function( String taskId,  PluginScheduleCadence? cadence)?  scheduleSet,TResult Function( String taskId)?  scheduleRunNow,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case PluginHostCall_Log() when log != null:
 return log(_that.level,_that.message);case PluginHostCall_Exec() when exec != null:
@@ -3561,7 +4400,8 @@ return storeSet(_that.bucket,_that.key,_that.value,_that.ttlSecs);case PluginHos
 return storeDelete(_that.bucket,_that.key);case PluginHostCall_StoreClearBucket() when storeClearBucket != null:
 return storeClearBucket(_that.bucket);case PluginHostCall_StoreList() when storeList != null:
 return storeList(_that.bucket,_that.prefix,_that.limit);case PluginHostCall_StoreUsage() when storeUsage != null:
-return storeUsage();case PluginHostCall_HttpFetch() when httpFetch != null:
+return storeUsage();case PluginHostCall_SettingGet() when settingGet != null:
+return settingGet(_that.key,_that.secret);case PluginHostCall_HttpFetch() when httpFetch != null:
 return httpFetch(_that.method,_that.url,_that.headers,_that.body,_that.timeoutSecs);case PluginHostCall_CheckServerScope() when checkServerScope != null:
 return checkServerScope();case PluginHostCall_ScheduleList() when scheduleList != null:
 return scheduleList();case PluginHostCall_ScheduleSet() when scheduleSet != null:
@@ -3584,7 +4424,7 @@ return scheduleRunNow(_that.taskId);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( PluginLogLevel level,  String message)  log,required TResult Function( String script,  Uint8List? stdin)  exec,required TResult Function( List<String> argv,  Uint8List? stdin)  execArgv,required TResult Function( String script)  execRoot,required TResult Function( String script,  Uint8List stdin)  execRootStdin,required TResult Function( String text)  jobLine,required TResult Function( String script)  jobRun,required TResult Function( String script)  jobRunRoot,required TResult Function( String bucket,  String key)  storeGet,required TResult Function( String bucket,  String key,  Uint8List value,  int? ttlSecs)  storeSet,required TResult Function( String bucket,  String key)  storeDelete,required TResult Function( String bucket)  storeClearBucket,required TResult Function( String bucket,  String? prefix,  int limit)  storeList,required TResult Function()  storeUsage,required TResult Function( String method,  String url,  List<(String, String,)> headers,  Uint8List? body,  int timeoutSecs)  httpFetch,required TResult Function()  checkServerScope,required TResult Function()  scheduleList,required TResult Function( String taskId,  PluginScheduleCadence? cadence)  scheduleSet,required TResult Function( String taskId)  scheduleRunNow,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( PluginLogLevel level,  String message)  log,required TResult Function( String script,  Uint8List? stdin)  exec,required TResult Function( List<String> argv,  Uint8List? stdin)  execArgv,required TResult Function( String script)  execRoot,required TResult Function( String script,  Uint8List stdin)  execRootStdin,required TResult Function( String text)  jobLine,required TResult Function( String script)  jobRun,required TResult Function( String script)  jobRunRoot,required TResult Function( String bucket,  String key)  storeGet,required TResult Function( String bucket,  String key,  Uint8List value,  int? ttlSecs)  storeSet,required TResult Function( String bucket,  String key)  storeDelete,required TResult Function( String bucket)  storeClearBucket,required TResult Function( String bucket,  String? prefix,  int limit)  storeList,required TResult Function()  storeUsage,required TResult Function( String key,  bool secret)  settingGet,required TResult Function( String method,  String url,  List<(String, String,)> headers,  Uint8List? body,  int timeoutSecs)  httpFetch,required TResult Function()  checkServerScope,required TResult Function()  scheduleList,required TResult Function( String taskId,  PluginScheduleCadence? cadence)  scheduleSet,required TResult Function( String taskId)  scheduleRunNow,}) {final _that = this;
 switch (_that) {
 case PluginHostCall_Log():
 return log(_that.level,_that.message);case PluginHostCall_Exec():
@@ -3600,7 +4440,8 @@ return storeSet(_that.bucket,_that.key,_that.value,_that.ttlSecs);case PluginHos
 return storeDelete(_that.bucket,_that.key);case PluginHostCall_StoreClearBucket():
 return storeClearBucket(_that.bucket);case PluginHostCall_StoreList():
 return storeList(_that.bucket,_that.prefix,_that.limit);case PluginHostCall_StoreUsage():
-return storeUsage();case PluginHostCall_HttpFetch():
+return storeUsage();case PluginHostCall_SettingGet():
+return settingGet(_that.key,_that.secret);case PluginHostCall_HttpFetch():
 return httpFetch(_that.method,_that.url,_that.headers,_that.body,_that.timeoutSecs);case PluginHostCall_CheckServerScope():
 return checkServerScope();case PluginHostCall_ScheduleList():
 return scheduleList();case PluginHostCall_ScheduleSet():
@@ -3619,7 +4460,7 @@ return scheduleRunNow(_that.taskId);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( PluginLogLevel level,  String message)?  log,TResult? Function( String script,  Uint8List? stdin)?  exec,TResult? Function( List<String> argv,  Uint8List? stdin)?  execArgv,TResult? Function( String script)?  execRoot,TResult? Function( String script,  Uint8List stdin)?  execRootStdin,TResult? Function( String text)?  jobLine,TResult? Function( String script)?  jobRun,TResult? Function( String script)?  jobRunRoot,TResult? Function( String bucket,  String key)?  storeGet,TResult? Function( String bucket,  String key,  Uint8List value,  int? ttlSecs)?  storeSet,TResult? Function( String bucket,  String key)?  storeDelete,TResult? Function( String bucket)?  storeClearBucket,TResult? Function( String bucket,  String? prefix,  int limit)?  storeList,TResult? Function()?  storeUsage,TResult? Function( String method,  String url,  List<(String, String,)> headers,  Uint8List? body,  int timeoutSecs)?  httpFetch,TResult? Function()?  checkServerScope,TResult? Function()?  scheduleList,TResult? Function( String taskId,  PluginScheduleCadence? cadence)?  scheduleSet,TResult? Function( String taskId)?  scheduleRunNow,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( PluginLogLevel level,  String message)?  log,TResult? Function( String script,  Uint8List? stdin)?  exec,TResult? Function( List<String> argv,  Uint8List? stdin)?  execArgv,TResult? Function( String script)?  execRoot,TResult? Function( String script,  Uint8List stdin)?  execRootStdin,TResult? Function( String text)?  jobLine,TResult? Function( String script)?  jobRun,TResult? Function( String script)?  jobRunRoot,TResult? Function( String bucket,  String key)?  storeGet,TResult? Function( String bucket,  String key,  Uint8List value,  int? ttlSecs)?  storeSet,TResult? Function( String bucket,  String key)?  storeDelete,TResult? Function( String bucket)?  storeClearBucket,TResult? Function( String bucket,  String? prefix,  int limit)?  storeList,TResult? Function()?  storeUsage,TResult? Function( String key,  bool secret)?  settingGet,TResult? Function( String method,  String url,  List<(String, String,)> headers,  Uint8List? body,  int timeoutSecs)?  httpFetch,TResult? Function()?  checkServerScope,TResult? Function()?  scheduleList,TResult? Function( String taskId,  PluginScheduleCadence? cadence)?  scheduleSet,TResult? Function( String taskId)?  scheduleRunNow,}) {final _that = this;
 switch (_that) {
 case PluginHostCall_Log() when log != null:
 return log(_that.level,_that.message);case PluginHostCall_Exec() when exec != null:
@@ -3635,7 +4476,8 @@ return storeSet(_that.bucket,_that.key,_that.value,_that.ttlSecs);case PluginHos
 return storeDelete(_that.bucket,_that.key);case PluginHostCall_StoreClearBucket() when storeClearBucket != null:
 return storeClearBucket(_that.bucket);case PluginHostCall_StoreList() when storeList != null:
 return storeList(_that.bucket,_that.prefix,_that.limit);case PluginHostCall_StoreUsage() when storeUsage != null:
-return storeUsage();case PluginHostCall_HttpFetch() when httpFetch != null:
+return storeUsage();case PluginHostCall_SettingGet() when settingGet != null:
+return settingGet(_that.key,_that.secret);case PluginHostCall_HttpFetch() when httpFetch != null:
 return httpFetch(_that.method,_that.url,_that.headers,_that.body,_that.timeoutSecs);case PluginHostCall_CheckServerScope() when checkServerScope != null:
 return checkServerScope();case PluginHostCall_ScheduleList() when scheduleList != null:
 return scheduleList();case PluginHostCall_ScheduleSet() when scheduleSet != null:
@@ -4591,6 +5433,76 @@ String toString() {
 
 
 
+
+/// @nodoc
+
+
+class PluginHostCall_SettingGet extends PluginHostCall {
+  const PluginHostCall_SettingGet({required this.key, required this.secret}): super._();
+  
+
+ final  String key;
+ final  bool secret;
+
+/// Create a copy of PluginHostCall
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginHostCall_SettingGetCopyWith<PluginHostCall_SettingGet> get copyWith => _$PluginHostCall_SettingGetCopyWithImpl<PluginHostCall_SettingGet>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginHostCall_SettingGet&&(identical(other.key, key) || other.key == key)&&(identical(other.secret, secret) || other.secret == secret));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,key,secret);
+}
+
+@override
+String toString() {
+    return 'PluginHostCall.settingGet(key: $key, secret: $secret)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginHostCall_SettingGetCopyWith<$Res> implements $PluginHostCallCopyWith<$Res> {
+  factory $PluginHostCall_SettingGetCopyWith(PluginHostCall_SettingGet value, $Res Function(PluginHostCall_SettingGet) _then) = _$PluginHostCall_SettingGetCopyWithImpl;
+@useResult
+$Res call({
+ String key, bool secret
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginHostCall_SettingGetCopyWithImpl<$Res>
+    implements $PluginHostCall_SettingGetCopyWith<$Res> {
+  _$PluginHostCall_SettingGetCopyWithImpl(this._self, this._then);
+
+  final PluginHostCall_SettingGet _self;
+  final $Res Function(PluginHostCall_SettingGet) _then;
+
+/// Create a copy of PluginHostCall
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? key = null,Object? secret = null,}) {
+  return _then(PluginHostCall_SettingGet(
+key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
+as String,secret: null == secret ? _self.secret : secret // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
 
 /// @nodoc
 
@@ -7132,6 +8044,873 @@ day: null == day ? _self.day : day // ignore: cast_nullable_to_non_nullable
 as int,hour: null == hour ? _self.hour : hour // ignore: cast_nullable_to_non_nullable
 as int,minute: null == minute ? _self.minute : minute // ignore: cast_nullable_to_non_nullable
 as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$PluginSettingKind {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginSettingKind);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PluginSettingKind()';
+}
+
+
+}
+
+/// @nodoc
+class $PluginSettingKindCopyWith<$Res>  {
+$PluginSettingKindCopyWith(PluginSettingKind _, $Res Function(PluginSettingKind) __);
+}
+
+
+/// Adds pattern-matching-related methods to [PluginSettingKind].
+extension PluginSettingKindPatterns on PluginSettingKind {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginSettingKind_Text value)?  text,TResult Function( PluginSettingKind_Number value)?  number,TResult Function( PluginSettingKind_Flag value)?  flag,TResult Function( PluginSettingKind_Select value)?  select,TResult Function( PluginSettingKind_Secret value)?  secret,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case PluginSettingKind_Text() when text != null:
+return text(_that);case PluginSettingKind_Number() when number != null:
+return number(_that);case PluginSettingKind_Flag() when flag != null:
+return flag(_that);case PluginSettingKind_Select() when select != null:
+return select(_that);case PluginSettingKind_Secret() when secret != null:
+return secret(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginSettingKind_Text value)  text,required TResult Function( PluginSettingKind_Number value)  number,required TResult Function( PluginSettingKind_Flag value)  flag,required TResult Function( PluginSettingKind_Select value)  select,required TResult Function( PluginSettingKind_Secret value)  secret,}){
+final _that = this;
+switch (_that) {
+case PluginSettingKind_Text():
+return text(_that);case PluginSettingKind_Number():
+return number(_that);case PluginSettingKind_Flag():
+return flag(_that);case PluginSettingKind_Select():
+return select(_that);case PluginSettingKind_Secret():
+return secret(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginSettingKind_Text value)?  text,TResult? Function( PluginSettingKind_Number value)?  number,TResult? Function( PluginSettingKind_Flag value)?  flag,TResult? Function( PluginSettingKind_Select value)?  select,TResult? Function( PluginSettingKind_Secret value)?  secret,}){
+final _that = this;
+switch (_that) {
+case PluginSettingKind_Text() when text != null:
+return text(_that);case PluginSettingKind_Number() when number != null:
+return number(_that);case PluginSettingKind_Flag() when flag != null:
+return flag(_that);case PluginSettingKind_Select() when select != null:
+return select(_that);case PluginSettingKind_Secret() when secret != null:
+return secret(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( int maxLength)?  text,TResult Function( double? min,  double? max,  bool integer)?  number,TResult Function()?  flag,TResult Function( List<PluginSettingOption> options)?  select,TResult Function( int maxLength)?  secret,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case PluginSettingKind_Text() when text != null:
+return text(_that.maxLength);case PluginSettingKind_Number() when number != null:
+return number(_that.min,_that.max,_that.integer);case PluginSettingKind_Flag() when flag != null:
+return flag();case PluginSettingKind_Select() when select != null:
+return select(_that.options);case PluginSettingKind_Secret() when secret != null:
+return secret(_that.maxLength);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( int maxLength)  text,required TResult Function( double? min,  double? max,  bool integer)  number,required TResult Function()  flag,required TResult Function( List<PluginSettingOption> options)  select,required TResult Function( int maxLength)  secret,}) {final _that = this;
+switch (_that) {
+case PluginSettingKind_Text():
+return text(_that.maxLength);case PluginSettingKind_Number():
+return number(_that.min,_that.max,_that.integer);case PluginSettingKind_Flag():
+return flag();case PluginSettingKind_Select():
+return select(_that.options);case PluginSettingKind_Secret():
+return secret(_that.maxLength);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( int maxLength)?  text,TResult? Function( double? min,  double? max,  bool integer)?  number,TResult? Function()?  flag,TResult? Function( List<PluginSettingOption> options)?  select,TResult? Function( int maxLength)?  secret,}) {final _that = this;
+switch (_that) {
+case PluginSettingKind_Text() when text != null:
+return text(_that.maxLength);case PluginSettingKind_Number() when number != null:
+return number(_that.min,_that.max,_that.integer);case PluginSettingKind_Flag() when flag != null:
+return flag();case PluginSettingKind_Select() when select != null:
+return select(_that.options);case PluginSettingKind_Secret() when secret != null:
+return secret(_that.maxLength);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class PluginSettingKind_Text extends PluginSettingKind {
+  const PluginSettingKind_Text({required this.maxLength}): super._();
+  
+
+ final  int maxLength;
+
+/// Create a copy of PluginSettingKind
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginSettingKind_TextCopyWith<PluginSettingKind_Text> get copyWith => _$PluginSettingKind_TextCopyWithImpl<PluginSettingKind_Text>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginSettingKind_Text&&(identical(other.maxLength, maxLength) || other.maxLength == maxLength));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,maxLength);
+}
+
+@override
+String toString() {
+    return 'PluginSettingKind.text(maxLength: $maxLength)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginSettingKind_TextCopyWith<$Res> implements $PluginSettingKindCopyWith<$Res> {
+  factory $PluginSettingKind_TextCopyWith(PluginSettingKind_Text value, $Res Function(PluginSettingKind_Text) _then) = _$PluginSettingKind_TextCopyWithImpl;
+@useResult
+$Res call({
+ int maxLength
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginSettingKind_TextCopyWithImpl<$Res>
+    implements $PluginSettingKind_TextCopyWith<$Res> {
+  _$PluginSettingKind_TextCopyWithImpl(this._self, this._then);
+
+  final PluginSettingKind_Text _self;
+  final $Res Function(PluginSettingKind_Text) _then;
+
+/// Create a copy of PluginSettingKind
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? maxLength = null,}) {
+  return _then(PluginSettingKind_Text(
+maxLength: null == maxLength ? _self.maxLength : maxLength // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginSettingKind_Number extends PluginSettingKind {
+  const PluginSettingKind_Number({this.min, this.max, required this.integer}): super._();
+  
+
+ final  double? min;
+ final  double? max;
+ final  bool integer;
+
+/// Create a copy of PluginSettingKind
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginSettingKind_NumberCopyWith<PluginSettingKind_Number> get copyWith => _$PluginSettingKind_NumberCopyWithImpl<PluginSettingKind_Number>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginSettingKind_Number&&(identical(other.min, min) || other.min == min)&&(identical(other.max, max) || other.max == max)&&(identical(other.integer, integer) || other.integer == integer));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,min,max,integer);
+}
+
+@override
+String toString() {
+    return 'PluginSettingKind.number(min: $min, max: $max, integer: $integer)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginSettingKind_NumberCopyWith<$Res> implements $PluginSettingKindCopyWith<$Res> {
+  factory $PluginSettingKind_NumberCopyWith(PluginSettingKind_Number value, $Res Function(PluginSettingKind_Number) _then) = _$PluginSettingKind_NumberCopyWithImpl;
+@useResult
+$Res call({
+ double? min, double? max, bool integer
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginSettingKind_NumberCopyWithImpl<$Res>
+    implements $PluginSettingKind_NumberCopyWith<$Res> {
+  _$PluginSettingKind_NumberCopyWithImpl(this._self, this._then);
+
+  final PluginSettingKind_Number _self;
+  final $Res Function(PluginSettingKind_Number) _then;
+
+/// Create a copy of PluginSettingKind
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? min = freezed,Object? max = freezed,Object? integer = null,}) {
+  return _then(PluginSettingKind_Number(
+min: freezed == min ? _self.min : min // ignore: cast_nullable_to_non_nullable
+as double?,max: freezed == max ? _self.max : max // ignore: cast_nullable_to_non_nullable
+as double?,integer: null == integer ? _self.integer : integer // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginSettingKind_Flag extends PluginSettingKind {
+  const PluginSettingKind_Flag(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginSettingKind_Flag);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PluginSettingKind.flag()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PluginSettingKind_Select extends PluginSettingKind {
+  const PluginSettingKind_Select({required  List<PluginSettingOption> options}): _options = options,super._();
+  
+
+ final  List<PluginSettingOption> _options;
+ List<PluginSettingOption> get options {
+  if (_options is EqualUnmodifiableListView) return _options;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_options);
+}
+
+
+/// Create a copy of PluginSettingKind
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginSettingKind_SelectCopyWith<PluginSettingKind_Select> get copyWith => _$PluginSettingKind_SelectCopyWithImpl<PluginSettingKind_Select>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginSettingKind_Select&&const DeepCollectionEquality().equals(other.options, _options));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_options));
+}
+
+@override
+String toString() {
+    return 'PluginSettingKind.select(options: $options)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginSettingKind_SelectCopyWith<$Res> implements $PluginSettingKindCopyWith<$Res> {
+  factory $PluginSettingKind_SelectCopyWith(PluginSettingKind_Select value, $Res Function(PluginSettingKind_Select) _then) = _$PluginSettingKind_SelectCopyWithImpl;
+@useResult
+$Res call({
+ List<PluginSettingOption> options
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginSettingKind_SelectCopyWithImpl<$Res>
+    implements $PluginSettingKind_SelectCopyWith<$Res> {
+  _$PluginSettingKind_SelectCopyWithImpl(this._self, this._then);
+
+  final PluginSettingKind_Select _self;
+  final $Res Function(PluginSettingKind_Select) _then;
+
+/// Create a copy of PluginSettingKind
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? options = null,}) {
+  return _then(PluginSettingKind_Select(
+options: null == options ? _self._options : options // ignore: cast_nullable_to_non_nullable
+as List<PluginSettingOption>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginSettingKind_Secret extends PluginSettingKind {
+  const PluginSettingKind_Secret({required this.maxLength}): super._();
+  
+
+ final  int maxLength;
+
+/// Create a copy of PluginSettingKind
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginSettingKind_SecretCopyWith<PluginSettingKind_Secret> get copyWith => _$PluginSettingKind_SecretCopyWithImpl<PluginSettingKind_Secret>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginSettingKind_Secret&&(identical(other.maxLength, maxLength) || other.maxLength == maxLength));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,maxLength);
+}
+
+@override
+String toString() {
+    return 'PluginSettingKind.secret(maxLength: $maxLength)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginSettingKind_SecretCopyWith<$Res> implements $PluginSettingKindCopyWith<$Res> {
+  factory $PluginSettingKind_SecretCopyWith(PluginSettingKind_Secret value, $Res Function(PluginSettingKind_Secret) _then) = _$PluginSettingKind_SecretCopyWithImpl;
+@useResult
+$Res call({
+ int maxLength
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginSettingKind_SecretCopyWithImpl<$Res>
+    implements $PluginSettingKind_SecretCopyWith<$Res> {
+  _$PluginSettingKind_SecretCopyWithImpl(this._self, this._then);
+
+  final PluginSettingKind_Secret _self;
+  final $Res Function(PluginSettingKind_Secret) _then;
+
+/// Create a copy of PluginSettingKind
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? maxLength = null,}) {
+  return _then(PluginSettingKind_Secret(
+maxLength: null == maxLength ? _self.maxLength : maxLength // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$PluginSettingValue {
+
+ Object get value;
+
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as PluginSettingValue;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginSettingValue&&const DeepCollectionEquality().equals(other.value, _this.value));
+}
+
+
+@override
+int get hashCode {
+  final _this = this as PluginSettingValue;
+  return Object.hash(runtimeType,const DeepCollectionEquality().hash(_this.value));
+}
+
+@override
+String toString() {
+  final _this = this as PluginSettingValue;
+  return 'PluginSettingValue(value: ${_this.value})';
+}
+
+
+}
+
+/// @nodoc
+class $PluginSettingValueCopyWith<$Res>  {
+$PluginSettingValueCopyWith(PluginSettingValue _, $Res Function(PluginSettingValue) __);
+}
+
+
+/// Adds pattern-matching-related methods to [PluginSettingValue].
+extension PluginSettingValuePatterns on PluginSettingValue {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PluginSettingValue_Text value)?  text,TResult Function( PluginSettingValue_Number value)?  number,TResult Function( PluginSettingValue_Flag value)?  flag,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case PluginSettingValue_Text() when text != null:
+return text(_that);case PluginSettingValue_Number() when number != null:
+return number(_that);case PluginSettingValue_Flag() when flag != null:
+return flag(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PluginSettingValue_Text value)  text,required TResult Function( PluginSettingValue_Number value)  number,required TResult Function( PluginSettingValue_Flag value)  flag,}){
+final _that = this;
+switch (_that) {
+case PluginSettingValue_Text():
+return text(_that);case PluginSettingValue_Number():
+return number(_that);case PluginSettingValue_Flag():
+return flag(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PluginSettingValue_Text value)?  text,TResult? Function( PluginSettingValue_Number value)?  number,TResult? Function( PluginSettingValue_Flag value)?  flag,}){
+final _that = this;
+switch (_that) {
+case PluginSettingValue_Text() when text != null:
+return text(_that);case PluginSettingValue_Number() when number != null:
+return number(_that);case PluginSettingValue_Flag() when flag != null:
+return flag(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String value)?  text,TResult Function( double value)?  number,TResult Function( bool value)?  flag,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case PluginSettingValue_Text() when text != null:
+return text(_that.value);case PluginSettingValue_Number() when number != null:
+return number(_that.value);case PluginSettingValue_Flag() when flag != null:
+return flag(_that.value);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String value)  text,required TResult Function( double value)  number,required TResult Function( bool value)  flag,}) {final _that = this;
+switch (_that) {
+case PluginSettingValue_Text():
+return text(_that.value);case PluginSettingValue_Number():
+return number(_that.value);case PluginSettingValue_Flag():
+return flag(_that.value);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String value)?  text,TResult? Function( double value)?  number,TResult? Function( bool value)?  flag,}) {final _that = this;
+switch (_that) {
+case PluginSettingValue_Text() when text != null:
+return text(_that.value);case PluginSettingValue_Number() when number != null:
+return number(_that.value);case PluginSettingValue_Flag() when flag != null:
+return flag(_that.value);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class PluginSettingValue_Text extends PluginSettingValue {
+  const PluginSettingValue_Text({required this.value}): super._();
+  
+
+@override final  String value;
+
+/// Create a copy of PluginSettingValue
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginSettingValue_TextCopyWith<PluginSettingValue_Text> get copyWith => _$PluginSettingValue_TextCopyWithImpl<PluginSettingValue_Text>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginSettingValue_Text&&(identical(other.value, value) || other.value == value));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,value);
+}
+
+@override
+String toString() {
+    return 'PluginSettingValue.text(value: $value)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginSettingValue_TextCopyWith<$Res> implements $PluginSettingValueCopyWith<$Res> {
+  factory $PluginSettingValue_TextCopyWith(PluginSettingValue_Text value, $Res Function(PluginSettingValue_Text) _then) = _$PluginSettingValue_TextCopyWithImpl;
+@useResult
+$Res call({
+ String value
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginSettingValue_TextCopyWithImpl<$Res>
+    implements $PluginSettingValue_TextCopyWith<$Res> {
+  _$PluginSettingValue_TextCopyWithImpl(this._self, this._then);
+
+  final PluginSettingValue_Text _self;
+  final $Res Function(PluginSettingValue_Text) _then;
+
+/// Create a copy of PluginSettingValue
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? value = null,}) {
+  return _then(PluginSettingValue_Text(
+value: null == value ? _self.value : value // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginSettingValue_Number extends PluginSettingValue {
+  const PluginSettingValue_Number({required this.value}): super._();
+  
+
+@override final  double value;
+
+/// Create a copy of PluginSettingValue
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginSettingValue_NumberCopyWith<PluginSettingValue_Number> get copyWith => _$PluginSettingValue_NumberCopyWithImpl<PluginSettingValue_Number>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginSettingValue_Number&&(identical(other.value, value) || other.value == value));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,value);
+}
+
+@override
+String toString() {
+    return 'PluginSettingValue.number(value: $value)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginSettingValue_NumberCopyWith<$Res> implements $PluginSettingValueCopyWith<$Res> {
+  factory $PluginSettingValue_NumberCopyWith(PluginSettingValue_Number value, $Res Function(PluginSettingValue_Number) _then) = _$PluginSettingValue_NumberCopyWithImpl;
+@useResult
+$Res call({
+ double value
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginSettingValue_NumberCopyWithImpl<$Res>
+    implements $PluginSettingValue_NumberCopyWith<$Res> {
+  _$PluginSettingValue_NumberCopyWithImpl(this._self, this._then);
+
+  final PluginSettingValue_Number _self;
+  final $Res Function(PluginSettingValue_Number) _then;
+
+/// Create a copy of PluginSettingValue
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? value = null,}) {
+  return _then(PluginSettingValue_Number(
+value: null == value ? _self.value : value // ignore: cast_nullable_to_non_nullable
+as double,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PluginSettingValue_Flag extends PluginSettingValue {
+  const PluginSettingValue_Flag({required this.value}): super._();
+  
+
+@override final  bool value;
+
+/// Create a copy of PluginSettingValue
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PluginSettingValue_FlagCopyWith<PluginSettingValue_Flag> get copyWith => _$PluginSettingValue_FlagCopyWithImpl<PluginSettingValue_Flag>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PluginSettingValue_Flag&&(identical(other.value, value) || other.value == value));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,value);
+}
+
+@override
+String toString() {
+    return 'PluginSettingValue.flag(value: $value)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PluginSettingValue_FlagCopyWith<$Res> implements $PluginSettingValueCopyWith<$Res> {
+  factory $PluginSettingValue_FlagCopyWith(PluginSettingValue_Flag value, $Res Function(PluginSettingValue_Flag) _then) = _$PluginSettingValue_FlagCopyWithImpl;
+@useResult
+$Res call({
+ bool value
+});
+
+
+
+
+}
+/// @nodoc
+class _$PluginSettingValue_FlagCopyWithImpl<$Res>
+    implements $PluginSettingValue_FlagCopyWith<$Res> {
+  _$PluginSettingValue_FlagCopyWithImpl(this._self, this._then);
+
+  final PluginSettingValue_Flag _self;
+  final $Res Function(PluginSettingValue_Flag) _then;
+
+/// Create a copy of PluginSettingValue
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? value = null,}) {
+  return _then(PluginSettingValue_Flag(
+value: null == value ? _self.value : value // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 

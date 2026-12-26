@@ -5004,6 +5004,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get kbAppSettings => 'Instellingen openen';
 
   @override
+  String get kbAppCommands => 'Plug-ins en opdrachten';
+
+  @override
   String get kbSettingsSearch => 'Instellingen: zoeken';
 
   @override
@@ -6862,6 +6865,33 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get pluginPermEvents =>
       'Horen wanneer terminals openen en sluiten, hun opdrachten en bestandsoverdrachten eindigen en containers veranderen, zonder de inhoud';
+
+  @override
+  String get pluginSettingRequired => 'Verplicht';
+
+  @override
+  String get pluginAgentCommands => 'Opdrachten voor agents';
+
+  @override
+  String get pluginSettingNumber => 'Voer een getal in';
+
+  @override
+  String get pluginSettingWhole => 'Voer een geheel getal in';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Minstens $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Hoogstens $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'Tussen $min en $max';
+  }
 
   @override
   String get pluginPermProviders =>

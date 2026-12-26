@@ -4964,6 +4964,9 @@ class AppLocalizationsAz extends AppLocalizations {
   String get kbAppSettings => 'Parametrləri aç';
 
   @override
+  String get kbAppCommands => 'Plaginlər və əmrlər';
+
+  @override
   String get kbSettingsSearch => 'Parametrlər: axtar';
 
   @override
@@ -6800,6 +6803,33 @@ class AppLocalizationsAz extends AppLocalizations {
   @override
   String get pluginPermEvents =>
       'Terminalların açılıb-bağlanması, əmrlərinin və fayl köçürmələrinin bitməsi, konteynerlərin dəyişməsi barədə məlumat al (məzmunu olmadan)';
+
+  @override
+  String get pluginSettingRequired => 'Tələb olunur';
+
+  @override
+  String get pluginAgentCommands => 'Agentlər üçün əmrlər';
+
+  @override
+  String get pluginSettingNumber => 'Rəqəm daxil edin';
+
+  @override
+  String get pluginSettingWhole => 'Tam ədəd daxil edin';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Ən azı $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Ən çoxu $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return '$min ilə $max arasında';
+  }
 
   @override
   String get pluginPermProviders =>

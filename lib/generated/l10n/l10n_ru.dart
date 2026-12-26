@@ -5005,6 +5005,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get kbAppSettings => 'Открыть настройки';
 
   @override
+  String get kbAppCommands => 'Плагины и команды';
+
+  @override
   String get kbSettingsSearch => 'Настройки: поиск';
 
   @override
@@ -6866,6 +6869,33 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get pluginPermEvents =>
       'Узнавать, когда открываются и закрываются терминалы, завершаются их команды и передачи файлов и меняются контейнеры, без содержимого';
+
+  @override
+  String get pluginSettingRequired => 'Обязательно';
+
+  @override
+  String get pluginAgentCommands => 'Команды для агентов';
+
+  @override
+  String get pluginSettingNumber => 'Введите число';
+
+  @override
+  String get pluginSettingWhole => 'Введите целое число';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Не меньше $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Не больше $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'От $min до $max';
+  }
 
   @override
   String get pluginPermProviders =>

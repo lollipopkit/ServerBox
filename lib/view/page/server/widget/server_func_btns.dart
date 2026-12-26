@@ -30,6 +30,7 @@ import 'package:server_box/view/page/plugin/run.dart';
 import 'package:server_box/view/page/port_forward.dart';
 import 'package:server_box/view/page/server/widget/server_power.dart';
 import 'package:server_box/view/page/ssh/snippet_run.dart';
+import 'package:server_box/view/widget/plugin_command.dart';
 import 'package:server_box/view/widget/plugin_glyph.dart';
 import 'package:server_box/view/widget/plugin_picker_sheet.dart';
 
@@ -1122,14 +1123,37 @@ extension ServerFuncBtnsBuild on ServerFuncBtns {
     BuildContext context,
     List<ffi.PluginInfo> plugins,
   ) async {
-    final picked = await showPluginPickerSheet(context, plugins: plugins);
-    if (picked == null || !context.mounted) return;
-    unawaited(
-      PluginRunPage.route.go(
-        context,
-        args: PluginRunArgs(picked.id, initialServerId: spi.id),
-      ),
+    final picked = await showPluginPickerSheet(
+      context,
+      plugins: plugins,
+      commands: [
+        for (final offered in pluginCommandsOn(
+          context,
+          spi.id,
+          ffi.PluginCommandContext.server,
+        ))
+          if (offered.plugin.supportsServer(
+            targetOs: targetOs,
+            hasShellAccess: hasShellAccess,
+          ))
+            offered,
+      ],
     );
+    if (picked == null || !context.mounted) return;
+    switch (picked) {
+      case PickedPlugin(:final plugin):
+        await PluginRunPage.route.go(
+          context,
+          args: PluginRunArgs(plugin.id, initialServerId: spi.id),
+        );
+      case PickedCommand(:final offered):
+        await runPluginCommand(
+          context,
+          offered,
+          serverId: spi.id,
+          target: const ffi.PluginCommandTarget.server(),
+        );
+    }
   }
 }
 

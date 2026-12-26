@@ -22,11 +22,13 @@ import 'package:server_box/data/model/server/server_private_info.dart'
 import 'package:server_box/data/provider/container.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 import 'package:server_box/view/page/container/resource_views.dart';
 import 'package:server_box/view/page/ssh/page/page.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';
 import 'package:server_box/view/widget/actions_sink.dart';
 import 'package:server_box/view/widget/grant_permission_sheet.dart';
+import 'package:server_box/view/widget/plugin_command.dart';
 
 part 'actions.dart';
 part 'types.dart';
@@ -434,6 +436,15 @@ extension _ContainerPageWidgets on _ContainerPageState {
               icon: e.icon,
               destructive: e == ContainerMenu.rm,
               onTap: () => _onTapMoreBtn(e, dItem),
+            ),
+          if (dItem.id case final id?)
+            ...pluginCommandActions(
+              context,
+              serverId: widget.args.spi.id,
+              target: ffi_plugin.PluginCommandTarget.container(
+                id: id,
+                name: dItem.name ?? id,
+              ),
             ),
         ],
       ),

@@ -710,6 +710,8 @@ class SettingStore extends SqliteStore with ThemeSettings {
     'pluginAutoUpdate',
     'pluginCatalogLastCheckedAtMs',
     'pluginAllowedServers',
+    'pluginAgentCommands',
+    'pluginSettings',
     'pluginStateUpdatedAtMs',
   };
 
@@ -1099,6 +1101,22 @@ class SettingStore extends SqliteStore with ThemeSettings {
     0,
   );
 
+  /// What was set of each plugin's settings, by plugin ID and key, a secret
+  /// left out (`PluginSettings`). Synced under `SyncCategory.plugins`.
+  late final pluginSettings = propertyDefault<Map<String, Map<String, Object?>>>(
+    'pluginSettings',
+    const {},
+    fromObj: (raw) => {
+      if (raw is Map)
+        for (final MapEntry(:key, :value) in raw.entries)
+          if (key is String && value is Map)
+            key: {
+              for (final MapEntry(:key, :value) in value.entries)
+                if (key is String && value != null) key: value,
+            },
+    },
+  );
+
   /// Per-plugin allowed server IDs on this device. Absent entry allows all
   /// servers; an explicit empty list denies all servers. Kept device-local so
   /// restrictions are never weakened unexpectedly by sync.
@@ -1117,6 +1135,22 @@ class SettingStore extends SqliteStore with ThemeSettings {
         };
       }
       return <String, List<String>>{};
+    },
+  );
+
+  /// The commands of each plugin that agents may run (the Agent, clients of the
+  /// app's MCP server), by plugin ID. Device-local, as [pluginAllowedServers].
+  late final pluginAgentCommands = propertyDefault<Map<String, List<String>>>(
+    'pluginAgentCommands',
+    const {},
+    fromObj: (raw) => {
+      if (raw is Map)
+        for (final MapEntry(:key, :value) in raw.entries)
+          if (key is String && value is List)
+            key: [
+              for (final id in value)
+                if (id is String) id,
+            ],
     },
   );
 

@@ -6,6 +6,7 @@ import type { MenuEntry } from '../lk/Menu.svelte'
 import type { AppIconChrome, AppMenu, LifecycleState, WindowChrome } from '../window/chrome.svelte'
 import type { AppStorage } from '../appData'
 import type { AppNotice } from '../notifications.svelte'
+import type { AppCommandTarget } from '../../types'
 import type { Intent, OpenOptions } from '../windows.svelte'
 
 export type { LifecycleState }
@@ -46,6 +47,9 @@ export interface WindowHandle {
   /// "Open with" menu; open one with `open(id, { intent: { action: 'open',
   /// data: { path, kind } } })`.
   handlers(path: string, kind: 'file' | 'dir'): AppHandler[]
+  /// What installed apps offer to do with [target], for its menu. Running one
+  /// asks what it needs to know, over the desk.
+  commands(target: AppCommandTarget): AppCommandOffer[]
   /// Reads the installed apps again (after the App Store installed one).
   reloadApps(): Promise<void>
   /// Puts an icon on the desk that opens [path] with this window's app.
@@ -79,6 +83,17 @@ export interface PaneControls {
   readonly count: number
   /// The tabs in this window (more than one: they are its title bar).
   readonly tabs: number
+}
+
+/// A command an installed app offers on something.
+export interface AppCommandOffer {
+  key: string
+  title: string
+  /// The app that runs it.
+  app: string
+  glyph: string
+  danger: boolean
+  run(): void
 }
 
 export interface AppHandler {
@@ -118,6 +133,7 @@ const DETACHED: WindowHandle = {
   canOpenWindow: false,
   notify() {},
   handlers: () => [],
+  commands: () => [],
   storage: {
     get: async () => undefined,
     set: async () => {},

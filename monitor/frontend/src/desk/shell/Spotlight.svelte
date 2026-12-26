@@ -4,7 +4,7 @@
   /// the things a term names, the answer to a question, or a change drafted
   /// as a plan — read only; a change runs once it is carried into Agent mode.
 
-  import { LL } from '../../i18n/i18n-svelte'
+  import { LL, locale } from '../../i18n/i18n-svelte'
 
   import { errorText } from '../../lib/errorText'
   import Markdown from '../../components/Markdown.svelte'
@@ -15,6 +15,10 @@
   import { displayName, servers } from '../../lib/servers.svelte'
   import { app } from '../registry.svelte'
   import type { AppSpec } from '../sys/manifest'
+  import type { LocalizedText } from '../../types'
+  import { pick } from '../../components/stack/text'
+  import { commandsOn } from '../commands'
+  import { parseIconTone } from '../lk/iconTone'
   import { useDesk } from '../deskState.svelte'
   import LkAppIcon, { type IconTone } from '../lk/AppIcon.svelte'
   import Button from '../lk/Button.svelte'
@@ -33,6 +37,8 @@
   function focusNow(el: HTMLInputElement) {
     queueMicrotask(() => el.focus())
   }
+
+  const words = (text: string | LocalizedText) => (typeof text === 'string' ? text : pick(text, $locale))
 
   interface Hit {
     key: string
@@ -68,6 +74,19 @@
       if (matches([spec.title($LL), spec.id, ...(spec.keywords?.($LL) ?? [])])) {
         out.push({ key: `app:${spec.id}`, group: $LL.deskApps(), label: spec.title($LL), spec, run: () => desk.open(spec.id) })
       }
+    }
+    for (const { app: owner, command } of commandsOn(desk.installed, ['global', 'server'])) {
+      const [label, by] = [words(command.title), words(owner.manifest.title)]
+      if (!q || !matches([label, by])) continue
+      out.push({
+        key: `cmd:${owner.id}:${command.id}`,
+        group: $LL.deskCommands(),
+        label,
+        detail: by,
+        glyph: command.icon ?? owner.manifest.glyph,
+        tone: parseIconTone(owner.manifest.tone),
+        run: () => (desk.command = { app: owner, command, target: { tag: command.contexts.includes('global') ? 'global' : 'server' } }),
+      })
     }
     for (const w of desk.windows.windows) {
       const spec = app(w.appId)

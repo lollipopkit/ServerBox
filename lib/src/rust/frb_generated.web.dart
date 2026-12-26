@@ -350,6 +350,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FutureOr<AppMcpCommandRan> Function(AppMcpCommandRun)
+  dco_decode_DartFn_Inputs_app_mcp_command_run_Output_app_mcp_command_ran_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
   FutureOr<AppMcpRan> Function(AppMcpRun)
   dco_decode_DartFn_Inputs_app_mcp_run_Output_app_mcp_ran_AnyhowException(
     dynamic raw,
@@ -479,6 +485,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppMcpCall dco_decode_app_mcp_call(dynamic raw);
 
   @protected
+  AppMcpCommandRan dco_decode_app_mcp_command_ran(dynamic raw);
+
+  @protected
+  AppMcpCommandRun dco_decode_app_mcp_command_run(dynamic raw);
+
+  @protected
   AppMcpContainerChange dco_decode_app_mcp_container_change(dynamic raw);
 
   @protected
@@ -489,6 +501,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppMcpMinted dco_decode_app_mcp_minted(dynamic raw);
+
+  @protected
+  AppMcpPluginCommand dco_decode_app_mcp_plugin_command(dynamic raw);
 
   @protected
   AppMcpRan dco_decode_app_mcp_ran(dynamic raw);
@@ -710,6 +725,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginCommandTarget dco_decode_box_autoadd_plugin_command_target(dynamic raw);
+
+  @protected
+  PluginCommandTool dco_decode_box_autoadd_plugin_command_tool(dynamic raw);
+
+  @protected
   PluginExpectedInstall dco_decode_box_autoadd_plugin_expected_install(
     dynamic raw,
   );
@@ -724,6 +745,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PluginScheduleCadence dco_decode_box_autoadd_plugin_schedule_cadence(
     dynamic raw,
   );
+
+  @protected
+  PluginSettingValue dco_decode_box_autoadd_plugin_setting_value(dynamic raw);
 
   @protected
   PluginTripped dco_decode_box_autoadd_plugin_tripped(dynamic raw);
@@ -1125,6 +1149,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<AppMcpHost> dco_decode_list_app_mcp_host(dynamic raw);
 
   @protected
+  List<AppMcpPluginCommand> dco_decode_list_app_mcp_plugin_command(dynamic raw);
+
+  @protected
   List<AppMcpToken> dco_decode_list_app_mcp_token(dynamic raw);
 
   @protected
@@ -1233,6 +1260,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PendingField> dco_decode_list_pending_field(dynamic raw);
 
   @protected
+  List<PluginCommand> dco_decode_list_plugin_command(dynamic raw);
+
+  @protected
+  List<PluginCommandContext> dco_decode_list_plugin_command_context(
+    dynamic raw,
+  );
+
+  @protected
   List<PluginHookKind> dco_decode_list_plugin_hook_kind(dynamic raw);
 
   @protected
@@ -1249,6 +1284,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PluginSeriesPoint> dco_decode_list_plugin_series_point(dynamic raw);
+
+  @protected
+  List<PluginSetting> dco_decode_list_plugin_setting(dynamic raw);
+
+  @protected
+  List<PluginSettingOption> dco_decode_list_plugin_setting_option(dynamic raw);
+
+  @protected
+  List<PluginSettingProblem> dco_decode_list_plugin_setting_problem(
+    dynamic raw,
+  );
 
   @protected
   List<PluginStoreEntry> dco_decode_list_plugin_store_entry(dynamic raw);
@@ -1571,12 +1617,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MoshConnectData? dco_decode_opt_box_autoadd_mosh_connect_data(dynamic raw);
 
   @protected
+  PluginCommandTool? dco_decode_opt_box_autoadd_plugin_command_tool(
+    dynamic raw,
+  );
+
+  @protected
   PluginExpectedInstall? dco_decode_opt_box_autoadd_plugin_expected_install(
     dynamic raw,
   );
 
   @protected
   PluginScheduleCadence? dco_decode_opt_box_autoadd_plugin_schedule_cadence(
+    dynamic raw,
+  );
+
+  @protected
+  PluginSettingValue? dco_decode_opt_box_autoadd_plugin_setting_value(
     dynamic raw,
   );
 
@@ -1736,6 +1792,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PluginBridgeError dco_decode_plugin_bridge_error(dynamic raw);
 
   @protected
+  PluginCommand dco_decode_plugin_command(dynamic raw);
+
+  @protected
+  PluginCommandAnswer dco_decode_plugin_command_answer(dynamic raw);
+
+  @protected
+  PluginCommandContext dco_decode_plugin_command_context(dynamic raw);
+
+  @protected
+  PluginCommandTarget dco_decode_plugin_command_target(dynamic raw);
+
+  @protected
+  PluginCommandTool dco_decode_plugin_command_tool(dynamic raw);
+
+  @protected
   PluginDisconnectReason dco_decode_plugin_disconnect_reason(dynamic raw);
 
   @protected
@@ -1796,10 +1867,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PluginServerErrorKind dco_decode_plugin_server_error_kind(dynamic raw);
 
   @protected
+  PluginSetting dco_decode_plugin_setting(dynamic raw);
+
+  @protected
+  PluginSettingError dco_decode_plugin_setting_error(dynamic raw);
+
+  @protected
+  PluginSettingKind dco_decode_plugin_setting_kind(dynamic raw);
+
+  @protected
+  PluginSettingOption dco_decode_plugin_setting_option(dynamic raw);
+
+  @protected
+  PluginSettingProblem dco_decode_plugin_setting_problem(dynamic raw);
+
+  @protected
+  PluginSettingValue dco_decode_plugin_setting_value(dynamic raw);
+
+  @protected
   PluginStoreEntry dco_decode_plugin_store_entry(dynamic raw);
 
   @protected
   PluginTargetRevisions dco_decode_plugin_target_revisions(dynamic raw);
+
+  @protected
+  PluginToolCall dco_decode_plugin_tool_call(dynamic raw);
 
   @protected
   PluginTripped dco_decode_plugin_tripped(dynamic raw);
@@ -2544,6 +2636,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppMcpCall sse_decode_app_mcp_call(SseDeserializer deserializer);
 
   @protected
+  AppMcpCommandRan sse_decode_app_mcp_command_ran(SseDeserializer deserializer);
+
+  @protected
+  AppMcpCommandRun sse_decode_app_mcp_command_run(SseDeserializer deserializer);
+
+  @protected
   AppMcpContainerChange sse_decode_app_mcp_container_change(
     SseDeserializer deserializer,
   );
@@ -2556,6 +2654,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppMcpMinted sse_decode_app_mcp_minted(SseDeserializer deserializer);
+
+  @protected
+  AppMcpPluginCommand sse_decode_app_mcp_plugin_command(
+    SseDeserializer deserializer,
+  );
 
   @protected
   AppMcpRan sse_decode_app_mcp_ran(SseDeserializer deserializer);
@@ -2807,6 +2910,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginCommandTarget sse_decode_box_autoadd_plugin_command_target(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginCommandTool sse_decode_box_autoadd_plugin_command_tool(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PluginExpectedInstall sse_decode_box_autoadd_plugin_expected_install(
     SseDeserializer deserializer,
   );
@@ -2823,6 +2936,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginScheduleCadence sse_decode_box_autoadd_plugin_schedule_cadence(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginSettingValue sse_decode_box_autoadd_plugin_setting_value(
     SseDeserializer deserializer,
   );
 
@@ -3320,6 +3438,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<AppMcpHost> sse_decode_list_app_mcp_host(SseDeserializer deserializer);
 
   @protected
+  List<AppMcpPluginCommand> sse_decode_list_app_mcp_plugin_command(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<AppMcpToken> sse_decode_list_app_mcp_token(SseDeserializer deserializer);
 
   @protected
@@ -3444,6 +3567,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PluginCommand> sse_decode_list_plugin_command(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PluginCommandContext> sse_decode_list_plugin_command_context(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PluginHookKind> sse_decode_list_plugin_hook_kind(
     SseDeserializer deserializer,
   );
@@ -3468,6 +3601,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PluginSeriesPoint> sse_decode_list_plugin_series_point(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PluginSetting> sse_decode_list_plugin_setting(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PluginSettingOption> sse_decode_list_plugin_setting_option(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PluginSettingProblem> sse_decode_list_plugin_setting_problem(
     SseDeserializer deserializer,
   );
 
@@ -3876,12 +4024,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginCommandTool? sse_decode_opt_box_autoadd_plugin_command_tool(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PluginExpectedInstall? sse_decode_opt_box_autoadd_plugin_expected_install(
     SseDeserializer deserializer,
   );
 
   @protected
   PluginScheduleCadence? sse_decode_opt_box_autoadd_plugin_schedule_cadence(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginSettingValue? sse_decode_opt_box_autoadd_plugin_setting_value(
     SseDeserializer deserializer,
   );
 
@@ -4101,6 +4259,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginCommand sse_decode_plugin_command(SseDeserializer deserializer);
+
+  @protected
+  PluginCommandAnswer sse_decode_plugin_command_answer(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginCommandContext sse_decode_plugin_command_context(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginCommandTarget sse_decode_plugin_command_target(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginCommandTool sse_decode_plugin_command_tool(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PluginDisconnectReason sse_decode_plugin_disconnect_reason(
     SseDeserializer deserializer,
   );
@@ -4181,12 +4362,43 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PluginSetting sse_decode_plugin_setting(SseDeserializer deserializer);
+
+  @protected
+  PluginSettingError sse_decode_plugin_setting_error(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginSettingKind sse_decode_plugin_setting_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginSettingOption sse_decode_plugin_setting_option(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginSettingProblem sse_decode_plugin_setting_problem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginSettingValue sse_decode_plugin_setting_value(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PluginStoreEntry sse_decode_plugin_store_entry(SseDeserializer deserializer);
 
   @protected
   PluginTargetRevisions sse_decode_plugin_target_revisions(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PluginToolCall sse_decode_plugin_tool_call(SseDeserializer deserializer);
 
   @protected
   PluginTripped sse_decode_plugin_tripped(SseDeserializer deserializer);
@@ -4901,6 +5113,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void
+  sse_encode_DartFn_Inputs_app_mcp_command_run_Output_app_mcp_command_ran_AnyhowException(
+    FutureOr<AppMcpCommandRan> Function(AppMcpCommandRun) self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_DartFn_Inputs_app_mcp_run_Output_app_mcp_ran_AnyhowException(
     FutureOr<AppMcpRan> Function(AppMcpRun) self,
     SseSerializer serializer,
@@ -5051,6 +5270,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_mcp_call(AppMcpCall self, SseSerializer serializer);
 
   @protected
+  void sse_encode_app_mcp_command_ran(
+    AppMcpCommandRan self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_app_mcp_command_run(
+    AppMcpCommandRun self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_app_mcp_container_change(
     AppMcpContainerChange self,
     SseSerializer serializer,
@@ -5064,6 +5295,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_app_mcp_minted(AppMcpMinted self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_app_mcp_plugin_command(
+    AppMcpPluginCommand self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_app_mcp_ran(AppMcpRan self, SseSerializer serializer);
@@ -5389,6 +5626,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_plugin_command_target(
+    PluginCommandTarget self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_plugin_command_tool(
+    PluginCommandTool self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_plugin_expected_install(
     PluginExpectedInstall self,
     SseSerializer serializer,
@@ -5409,6 +5658,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_plugin_schedule_cadence(
     PluginScheduleCadence self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_plugin_setting_value(
+    PluginSettingValue self,
     SseSerializer serializer,
   );
 
@@ -6013,6 +6268,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_app_mcp_plugin_command(
+    List<AppMcpPluginCommand> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_app_mcp_token(
     List<AppMcpToken> self,
     SseSerializer serializer,
@@ -6181,6 +6442,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_plugin_command(
+    List<PluginCommand> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_plugin_command_context(
+    List<PluginCommandContext> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_plugin_hook_kind(
     List<PluginHookKind> self,
     SseSerializer serializer,
@@ -6213,6 +6486,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_plugin_series_point(
     List<PluginSeriesPoint> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_plugin_setting(
+    List<PluginSetting> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_plugin_setting_option(
+    List<PluginSettingOption> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_plugin_setting_problem(
+    List<PluginSettingProblem> self,
     SseSerializer serializer,
   );
 
@@ -6750,6 +7041,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_plugin_command_tool(
+    PluginCommandTool? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_plugin_expected_install(
     PluginExpectedInstall? self,
     SseSerializer serializer,
@@ -6758,6 +7055,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_plugin_schedule_cadence(
     PluginScheduleCadence? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_plugin_setting_value(
+    PluginSettingValue? self,
     SseSerializer serializer,
   );
 
@@ -7020,6 +7323,33 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_plugin_command(PluginCommand self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_plugin_command_answer(
+    PluginCommandAnswer self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_command_context(
+    PluginCommandContext self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_command_target(
+    PluginCommandTarget self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_command_tool(
+    PluginCommandTool self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_plugin_disconnect_reason(
     PluginDisconnectReason self,
     SseSerializer serializer,
@@ -7134,6 +7464,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_plugin_setting(PluginSetting self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_plugin_setting_error(
+    PluginSettingError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_setting_kind(
+    PluginSettingKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_setting_option(
+    PluginSettingOption self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_setting_problem(
+    PluginSettingProblem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_setting_value(
+    PluginSettingValue self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_plugin_store_entry(
     PluginStoreEntry self,
     SseSerializer serializer,
@@ -7142,6 +7505,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_plugin_target_revisions(
     PluginTargetRevisions self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_tool_call(
+    PluginToolCall self,
     SseSerializer serializer,
   );
 

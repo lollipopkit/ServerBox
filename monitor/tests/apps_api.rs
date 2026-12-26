@@ -15,10 +15,10 @@ use ntex::web::test::{self as web_test, TestServer};
 use ntex::web::{self, App};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use server_box_monitor::api::{app_backend, apps};
+use server_box_monitor::api::{app_backend, app_settings, apps};
 use server_box_monitor::api::auth::generate_token;
 use server_box_monitor::agent_mode::config;
-use server_box_monitor::apps::hooks;
+use server_box_monitor::apps::{agent, hooks};
 use server_box_monitor::apps::sign::{PUBLISHER_KEY_PREFIX, listing};
 use server_box_monitor::api::server::{Agent, AppState};
 use server_box_monitor::core::config::Config;
@@ -66,6 +66,13 @@ async fn server_and_state(db: sqlx::SqlitePool) -> (TestServer, Arc<AppState>) {
                     .service(web::resource("/apps/{id}").route(web::delete().to(apps::remove)))
                     .service(web::resource("/apps/{id}/approval").route(web::put().to(apps::approve)))
                     .service(web::resource("/apps/{id}/rollback").route(web::post().to(apps::rollback)))
+                    .service(web::resource("/apps/{id}/agent").route(web::put().to(apps::allow_agent)))
+                    .service(web::resource("/apps/{id}/commands/{command}").route(web::post().to(app_backend::command)))
+                    .service(
+                        web::resource("/apps/{id}/settings")
+                            .route(web::get().to(app_settings::get))
+                            .route(web::put().to(app_settings::put)),
+                    )
                     .service(web::resource("/apps/{id}/resume").route(web::post().to(apps::resume)))
                     .service(web::resource("/apps/{id}/launch").route(web::get().to(apps::launch)))
                     .service(web::resource("/apps/{id}/call").route(web::post().to(app_backend::call)))
@@ -549,7 +556,7 @@ async fn an_app_does_not_go_back_from_a_signed_version_to_an_unsigned_one() {
 
 #[ntex::test]
 async fn a_publisher_goes_on_signing_with_its_first_key() {
-    let srv = server().await;
+    let (srv, state) = server_and_state(common::database().await).await;
     let (one, other) = (publisher_key(), publisher_key());
     let first = install(&srv, signed("acme", "notes", "1.0.0", Some(&one))).await;
     assert_eq!(first.status, 200, "{}", first.json);
@@ -562,6 +569,15 @@ async fn a_publisher_goes_on_signing_with_its_first_key() {
     assert_eq!(install(&srv, signed("acme", "todo", "2.0.0", Some(&one))).await.json["publisher_key"], key.as_str());
     // A publisher whose name only begins the same is another one.
     assert_eq!(install(&srv, signed("acme_labs", "notes", "1.0.0", None)).await.status, 200);
+
+    // What was set stays with the publisher it was given to, not with the id.
+    for app in ["acme.notes", "acme_labs.notes"] {
+        sqlx::query("INSERT INTO desk_app_secret (app_id, key, secret) VALUES (?, 'token', 'x')").bind(app).execute(&state.db).await.unwrap();
+    }
+    assert_eq!(install(&srv, signed("acme", "notes", "2.0.0", Some(&one))).await.status, 200);
+    assert_eq!(install(&srv, signed("acme_labs", "notes", "2.0.0", Some(&other))).await.status, 200);
+    let kept: Vec<String> = sqlx::query_scalar("SELECT app_id FROM desk_app_secret").fetch_all(&state.db).await.unwrap();
+    assert_eq!(kept, ["acme.notes"]);
 
     for name in ["notes", "todo"] {
         let body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
@@ -843,6 +859,139 @@ async fn an_app_is_told_of_the_machine_once_a_connection_and_not_too_often() {
     installed_backend(&srv, &["metrics"]).await;
     hooks::sampled_at(&state, true, after(15)).await;
     assert_eq!(told(&srv).await, [CONNECTED, STATUS]);
+}
+
+#[ntex::test]
+async fn an_app_reads_what_is_set_and_no_one_reads_a_secret_back() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    let version = |v: &str| {
+        let mut m = manifest(PROBE_REQUIRED_PERMS);
+        (m["kind"], m["api"], m["version"]) = (json!("wasm"), json!(2), json!(v));
+        m["settings"] = json!([
+            { "key": "endpoint", "title": { "en": "Endpoint" }, "type": "string" },
+            { "key": "every", "title": "Every", "type": "number", "default": 30, "max": 60, "integer": true },
+            { "key": "token", "title": "Token", "type": "secret", "required": true },
+        ]);
+        package(&[("manifest.json", m.to_string().into_bytes()), ("ui/index.html", b"x".to_vec()), ("backend.wasm", probe())])
+    };
+    let get = async || call(&srv, true, Method::GET, "/api/v1/apps/acme.notes/settings", None).await;
+    let put = async |values: serde_json::Value| {
+        let body = json!({ "values": values }).to_string().into_bytes();
+        call(&srv, true, Method::PUT, "/api/v1/apps/acme.notes/settings", Some((body, "application/json"))).await
+    };
+    let read = async |key: &str| call_fn(&srv, "setting", json!({ "key": key })).await.json["value"].clone();
+    assert_eq!(get().await.status, 404);
+
+    install(&srv, version("1.0.0")).await;
+    approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await;
+    told_soon(&srv, &[r#"HookEvent::PluginEnabled(VersionChange { previous: None, version: "1.0.0" })"#]).await;
+    let form = get().await.json["settings"].clone();
+    assert_eq!(form[0], json!({ "key": "endpoint", "title": { "en": "Endpoint" }, "type": "string", "value": null, "set": false }));
+    assert_eq!((&form[1]["value"], &form[1]["set"]), (&json!(30.0), &json!(false)));
+    assert_eq!((read("endpoint").await, read("every").await, read("token").await), (json!("none"), json!("number 30"), json!("none")));
+
+    let refused = put(json!({ "endpoint": "http://a", "every": 0.5, "token": "", "other": true })).await;
+    assert_eq!(refused.status, 422);
+    assert_eq!(refused.json, json!({ "error": "invalidSettings", "problems": { "every": "notWhole", "token": "required", "other": "unknown" } }));
+    assert_eq!(read("endpoint").await, json!("none"));
+
+    let saved = put(json!({ "endpoint": "http://a", "every": 45, "token": "s3cret" })).await;
+    assert_eq!((saved.status, &saved.json), (200, &get().await.json));
+    assert_eq!((&saved.json["settings"][2]["value"], &saved.json["settings"][2]["set"]), (&json!(null), &json!(true)));
+    assert!(!saved.json.to_string().contains("s3cret"));
+    told_soon(&srv, &[r#"HookEvent::SettingsChanged(SettingsChange { keys: ["endpoint", "every", "token"] })"#]).await;
+    assert_eq!((read("endpoint").await, read("every").await, read("token").await), (json!("text http://a"), json!("number 45"), json!("text s3cret")));
+    let audited: Vec<String> = sqlx::query_scalar("SELECT detail FROM access_log WHERE detail LIKE 'app settings%'").fetch_all(&state.db).await.unwrap();
+    assert_eq!(audited, ["app settings acme.notes endpoint every token"]);
+
+    // Kept through an update; gone with the app.
+    install(&srv, version("2.0.0")).await;
+    approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await;
+    assert_eq!(read("token").await, json!("text s3cret"));
+    let body = json!({ "current_password": common::PASSWORD }).to_string().into_bytes();
+    assert_eq!(call(&srv, true, Method::DELETE, "/api/v1/apps/acme.notes", Some((body, "application/json"))).await.status, 204);
+    install(&srv, version("2.0.0")).await;
+    assert!(get().await.json["settings"].as_array().unwrap().iter().all(|f| f["set"] == json!(false)));
+}
+
+#[ntex::test]
+async fn a_command_of_the_manifest_runs_on_this_machine_and_is_audited() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    let mut m = manifest(PROBE_REQUIRED_PERMS);
+    (m["kind"], m["api"]) = (json!("wasm"), json!(2));
+    m["commands"] = json!([
+        { "id": "clean", "title": "Clean", "contexts": ["container"],
+          "args": [{ "key": "days", "title": "Days", "type": "number", "default": 7, "min": 1 }] },
+    ]);
+    let run = async |command: &str, body: serde_json::Value| {
+        let path = format!("/api/v1/apps/acme.notes/commands/{command}");
+        call(&srv, true, Method::POST, &path, Some((body.to_string().into_bytes(), "application/json"))).await
+    };
+    let web = json!({ "tag": "container", "val": { "id": "c1", "name": "web" } });
+    assert_eq!(run("clean", json!({ "target": web })).await.status, 404);
+    install(&srv, package(&[("manifest.json", m.to_string().into_bytes()), ("ui/index.html", b"x".to_vec()), ("backend.wasm", probe())])).await;
+    // Installed and not approved.
+    assert_eq!(run("clean", json!({ "target": web })).await.status, 404);
+    approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await;
+
+    let ran = run("clean", json!({ "target": web })).await;
+    assert_eq!((ran.status, &ran.json), (200, &json!({ "text": r#"clean local container c1 web {"days":7.0}"# })));
+    let refused = run("clean", json!({ "target": web, "args": { "days": 0, "x": 1 } })).await;
+    assert_eq!((refused.status, &refused.json["problems"]), (422, &json!({ "days": "outOfRange", "x": "unknown" })));
+    assert_eq!(run("clean", json!({ "target": { "tag": "server" } })).await.json["error"], "wrongContext");
+    assert_eq!(run("silent", json!({ "target": { "tag": "server" } })).await.json["error"], "unknownCommand");
+    let audited: Vec<String> = sqlx::query_scalar("SELECT detail FROM access_log WHERE detail LIKE '%command%'").fetch_all(&state.db).await.unwrap();
+    assert_eq!(audited, ["app acme.notes command clean"]);
+}
+
+#[ntex::test]
+async fn an_agent_runs_the_commands_the_owner_allows() {
+    let (srv, state) = server_and_state(common::database().await).await;
+    let version = |v: &str, commands: serde_json::Value| {
+        let mut m = manifest(PROBE_REQUIRED_PERMS);
+        (m["kind"], m["api"], m["version"], m["commands"]) = (json!("wasm"), json!(2), json!(v), commands);
+        package(&[("manifest.json", m.to_string().into_bytes()), ("ui/index.html", b"x".to_vec()), ("backend.wasm", probe())])
+    };
+    let clean = json!({ "id": "clean", "title": "Clean", "contexts": ["server", "file"], "agent": true,
+                        "args": [{ "key": "days", "title": "Days", "type": "number", "default": 7, "min": 1 }] });
+    let mine = json!({ "id": "mine", "title": "Mine", "contexts": ["server"] });
+    let allow = async |commands: &[&str], password: &str| {
+        let body = json!({ "commands": commands, "current_password": password }).to_string().into_bytes();
+        call(&srv, true, Method::PUT, "/api/v1/apps/acme.notes/agent", Some((body, "application/json"))).await
+    };
+    let offered = async || agent::offered(&state).await.into_iter().map(|c| c.tool).collect::<Vec<_>>();
+
+    install(&srv, version("1.0.0", json!([clean, mine]))).await;
+    approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await;
+    // Approving the app does not allow an agent anything.
+    assert_eq!(offered().await, Vec::<String>::new());
+    assert_eq!(allow(&["clean"], "wrong").await.status, 403);
+    // One the manifest does not call fit for an agent is the person's.
+    assert_eq!(allow(&["mine"], common::PASSWORD).await.json["error"], "invalidCommands");
+    assert_eq!(allow(&["clean"], common::PASSWORD).await.json["agent_commands"], json!(["clean"]));
+    assert_eq!(offered().await, ["app_acme__notes__clean"]);
+
+    let command = agent::offered(&state).await.remove(0);
+    let run = async |arguments: serde_json::Value| agent::run(&state, &command, &arguments).await;
+    assert_eq!(run(json!({})).await.unwrap().as_deref(), Some(r#"clean local server {"days":7.0}"#));
+    assert_eq!(
+        run(json!({ "target": { "kind": "file", "path": "/a" }, "args": { "days": 2 } })).await.unwrap().as_deref(),
+        Some(r#"clean local file /a {"days":2.0}"#)
+    );
+    assert_eq!(run(json!({ "args": { "days": 0 } })).await.unwrap_err(), "args.days: the value is out of range");
+    assert_eq!(run(json!({ "target": { "kind": "container", "id": "c" } })).await.unwrap_err(), "the command does not apply here");
+
+    // An update keeps what was allowed, waits for its approval, and asks again
+    // for what it adds.
+    let more = json!({ "id": "more", "title": "More", "contexts": ["server"], "agent": true });
+    install(&srv, version("2.0.0", json!([clean, more]))).await;
+    assert_eq!(offered().await, Vec::<String>::new());
+    approve(&srv, PROBE_REQUIRED_PERMS, common::PASSWORD).await;
+    assert_eq!(offered().await, ["app_acme__notes__clean"]);
+
+    allow(&[], common::PASSWORD).await;
+    assert_eq!(offered().await, Vec::<String>::new());
+    assert!(run(json!({})).await.is_err());
 }
 
 #[ntex::test]

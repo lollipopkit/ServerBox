@@ -286,6 +286,32 @@ pub struct AppMcpRequest {
     pub hosts: Vec<AppMcpHost>,
     /// `app_setting_set`'s input schema.
     pub settings_schema: String,
+    /// The plugins' commands the user lets agents run.
+    pub commands: Vec<AppMcpPluginCommand>,
+}
+
+/// A plugin's command as a tool (`plugin::PluginCommandTool`).
+pub struct AppMcpPluginCommand {
+    pub name: String,
+    pub description: String,
+    pub schema: String,
+    /// Whether it runs on a server, which a call then names.
+    pub on_host: bool,
+}
+
+/// One call of a plugin's command.
+pub struct AppMcpCommandRun {
+    pub name: String,
+    /// The server, by the app's own id.
+    pub host: Option<String>,
+    /// A JSON object.
+    pub arguments: String,
+}
+
+pub struct AppMcpCommandRan {
+    pub ok: bool,
+    /// What it answered, or why it did not run.
+    pub text: String,
 }
 
 /// What reached a server: a tool, by which token (its digest's first
@@ -371,6 +397,7 @@ pub async fn app_mcp_serve(
     request: AppMcpRequest,
     run: impl Fn(AppMcpRun) -> DartFnFuture<AppMcpRan> + Send + Sync + 'static,
     settings: impl Fn(String, String) -> DartFnFuture<Option<String>> + Send + Sync + 'static,
+    command: impl Fn(AppMcpCommandRun) -> DartFnFuture<AppMcpCommandRan> + Send + Sync + 'static,
 ) -> AppMcpResponse {
     let refuse = |status: u16, error: &str| AppMcpResponse {
         status,
@@ -410,6 +437,8 @@ pub async fn app_mcp_serve(
         settings_schema: serde_json::from_str(&request.settings_schema).unwrap_or_else(|_| json!({})),
         run: &run,
         settings: &settings,
+        commands: &request.commands,
+        command: &command,
         changed: Mutex::new(None),
     };
     // Logged, so only what this server itself names: a tool of its catalog
@@ -440,6 +469,7 @@ fn host_key(id: &str) -> String {
 }
 
 type RunFn = dyn Fn(AppMcpRun) -> DartFnFuture<AppMcpRan> + Send + Sync;
+type CommandFn = dyn Fn(AppMcpCommandRun) -> DartFnFuture<AppMcpCommandRan> + Send + Sync;
 type SettingsFn = dyn Fn(String, String) -> DartFnFuture<Option<String>> + Send + Sync;
 
 #[flutter_rust_bridge::frb(ignore)]
@@ -451,6 +481,8 @@ struct AppHost<'a> {
     settings_schema: Value,
     run: &'a RunFn,
     settings: &'a SettingsFn,
+    commands: &'a [AppMcpPluginCommand],
+    command: &'a CommandFn,
     /// The container a call changed.
     changed: Mutex<Option<AppMcpContainerChange>>,
 }
@@ -485,10 +517,31 @@ impl AppHost<'_> {
                 "Changes one ServerBox preference; `app_settings` lists them.",
                 self.settings_schema.clone(),
             )),
+            // What one does is its plugin's own, as far as its permissions go.
+            Scope::Exec => tools.extend(self.commands.iter().map(|c| {
+                let schema = serde_json::from_str(&c.schema).unwrap_or_else(|_| json!({ "type": "object" }));
+                let tool = sbm_mcp::tool(c.name.clone(), c.description.clone(), schema);
+                if c.on_host { catalog::with_host(tool) } else { tool }
+            })),
             _ => {}
         }
         tools.extend(catalog::shell(scope).into_iter().map(catalog::with_host));
         tools
+    }
+
+    async fn plugin_command(&self, command: &AppMcpPluginCommand, mut arguments: Value) -> CallToolResult {
+        let host = if command.on_host {
+            let key = arguments.as_object_mut().and_then(|a| a.remove("host"));
+            match key.as_ref().and_then(Value::as_str).and_then(|k| self.hosts.get(k)) {
+                Some(host) => Some(host.id.clone()),
+                None => return tool_error("unknown host: name one by its id from `list`"),
+            }
+        } else {
+            None
+        };
+        let run = AppMcpCommandRun { name: command.name.clone(), host, arguments: arguments.to_string() };
+        let ran = (self.command)(run).await;
+        if ran.ok { sbm_mcp::text(ran.text) } else { tool_error(ran.text) }
     }
 
     async fn on_host(&self, name: &str, mut arguments: Value) -> CallToolResult {
@@ -578,7 +631,10 @@ impl Host for AppHost<'_> {
                 Some(answer) => structured(serde_json::from_str(&answer).unwrap_or(Value::Null)),
                 None => tool_error("invalid preference or value: see the tool's input schema"),
             },
-            _ => self.on_host(name, arguments).await,
+            _ => match self.commands.iter().find(|c| c.name == name) {
+                Some(command) => self.plugin_command(command, arguments).await,
+                None => self.on_host(name, arguments).await,
+            },
         }
     }
 }
@@ -739,7 +795,12 @@ mod tests {
                 script: true,
             }],
             settings_schema: "{}".into(),
+            commands: Vec::new(),
         }
+    }
+
+    fn no_command(_: AppMcpCommandRun) -> DartFnFuture<AppMcpCommandRan> {
+        Box::pin(async { panic!("no command is offered") })
     }
 
     fn no_settings(_: String, _: String) -> DartFnFuture<Option<String>> {
@@ -748,7 +809,7 @@ mod tests {
 
     async fn call(registry: &str, token: &str, body: Value, run: fn(AppMcpRun) -> AppMcpRan) -> Value {
         let response =
-            app_mcp_serve(request(registry, token, body), move |r| Box::pin(async move { run(r) }), no_settings).await;
+            app_mcp_serve(request(registry, token, body), move |r| Box::pin(async move { run(r) }), no_settings, no_command).await;
         assert_eq!(response.status, 200);
         serde_json::from_str(&response.body.unwrap()).unwrap()
     }
@@ -826,6 +887,7 @@ mod tests {
                     req,
                     move |_| Box::pin(async move { AppMcpRan { failure: Some(failure), ..ran("") } }),
                     no_settings,
+                    no_command,
                 )
                 .await;
                 let body: Value = serde_json::from_str(&response.body.unwrap()).unwrap();
@@ -840,7 +902,7 @@ mod tests {
     async fn the_transport_is_refused_in_its_own_words() {
         let minted = app_mcp_mint(String::new(), "ci".into(), None, 0).unwrap();
         let status = |req: AppMcpRequest| async {
-            app_mcp_serve(req, |_| Box::pin(async { ran("") }), no_settings).await.status
+            app_mcp_serve(req, |_| Box::pin(async { ran("") }), no_settings, no_command).await.status
         };
         assert_eq!(status(request(&minted.registry, "sbt_wrong", json!({}))).await, 401);
         let mut req = request(&minted.registry, &minted.token, json!({}));
@@ -887,6 +949,7 @@ mod tests {
                 })
             },
             no_settings,
+            no_command,
         )
         .await;
         let changed = response.container.expect("the container it stopped");
@@ -901,7 +964,7 @@ mod tests {
         let minted = app_mcp_mint(String::new(), "ci".into(), None, 0).unwrap();
         let params = json!({ "name": "nope\nforged", "arguments": { "host": "x\ny" } });
         let response =
-            app_mcp_serve(request(&minted.registry, &minted.token, rpc("tools/call", params)), |_| Box::pin(async { ran("") }), no_settings)
+            app_mcp_serve(request(&minted.registry, &minted.token, rpc("tools/call", params)), |_| Box::pin(async { ran("") }), no_settings, no_command)
                 .await;
         let call = response.call.unwrap();
         assert_eq!(call.tool, "rejected");
@@ -950,6 +1013,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_plugins_command_is_a_tool_of_the_server_it_runs_on() {
+        let minted = app_mcp_mint(String::new(), "ci".into(), None, 0).unwrap();
+        let ask = async |body: Value| {
+            let mut req = request(&minted.registry, &minted.token, body);
+            req.commands = [("app_acme__notes__clean", true), ("app_acme__notes__clear", false)]
+                .into_iter()
+                .map(|(name, on_host)| AppMcpPluginCommand {
+                    name: name.into(),
+                    description: "Notes".into(),
+                    schema: json!({ "type": "object", "properties": {}, "required": [] }).to_string(),
+                    on_host,
+                })
+                .collect();
+            let run = |r: AppMcpCommandRun| -> DartFnFuture<AppMcpCommandRan> {
+                Box::pin(async move {
+                    AppMcpCommandRan { ok: r.host.is_some(), text: format!("{} {:?} {}", r.name, r.host, r.arguments) }
+                })
+            };
+            let response = app_mcp_serve(req, |_| Box::pin(async { ran("") }), no_settings, run).await;
+            serde_json::from_str::<Value>(&response.body.unwrap()).unwrap()["result"].clone()
+        };
+        let listed = ask(rpc("tools/list", json!({}))).await;
+        let tool = |name: &str| listed["tools"].as_array().unwrap().iter().find(|t| t["name"] == name).unwrap().clone();
+        assert_eq!(tool("app_acme__notes__clean")["inputSchema"]["required"], json!(["host"]));
+        assert_eq!(tool("app_acme__notes__clear")["inputSchema"]["required"], json!([]));
+
+        let call = |name: &str, arguments: Value| rpc("tools/call", json!({ "name": name, "arguments": arguments }));
+        let on = ask(call("app_acme__notes__clean", json!({ "host": host_key("spi-1"), "args": { "a": 1 } }))).await;
+        assert_eq!((&on["isError"], &on["content"][0]["text"]), (&json!(false), &json!(r#"app_acme__notes__clean Some("spi-1") {"args":{"a":1}}"#)));
+        assert_eq!(ask(call("app_acme__notes__clean", json!({ "host": "spi-1" }))).await["isError"], true);
+        // The person's answer is the plugin's: one that failed is an error.
+        assert_eq!(ask(call("app_acme__notes__clear", json!({}))).await["isError"], true);
+    }
+
+    #[tokio::test]
     async fn run_command_uses_hosts_shell_and_fails_closed_when_system_unknown() {
         let minted = app_mcp_mint(String::new(), "ci".into(), None, 0).unwrap();
         let mut registry: Value = serde_json::from_str(&minted.registry).unwrap();
@@ -970,7 +1068,7 @@ mod tests {
                 });
                 let mut req = request(&reg_text, &token, rpc("tools/call", params));
                 req.hosts[0].system = system;
-                let resp = app_mcp_serve(req, |_| Box::pin(async { ran("ok\n") }), no_settings).await;
+                let resp = app_mcp_serve(req, |_| Box::pin(async { ran("ok\n") }), no_settings, no_command).await;
                 assert_eq!(resp.status, 200, "unexpected status: {:?}", resp.body);
                 let body: Value = serde_json::from_str(&resp.body.unwrap()).unwrap();
                 body["result"]["isError"] != true

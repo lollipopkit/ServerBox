@@ -12,7 +12,7 @@ import 'parser.dart';
 import 'script.dart';
 part 'app_mcp.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `app_tool`, `check`, `deserialize_opt_scopes`, `detect`, `failure`, `host_key`, `message`, `on_host`, `parse_scopes`, `parse`, `scope_names`, `scopes`, `text`, `token`, `tools_of`
+// These functions are ignored because they are not marked as `pub`: `app_tool`, `check`, `deserialize_opt_scopes`, `detect`, `failure`, `host_key`, `message`, `on_host`, `parse_scopes`, `parse`, `plugin_command`, `scope_names`, `scopes`, `text`, `token`, `tools_of`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppHost`, `AppMachine`, `Policy`, `Registry`, `TokenEntry`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `call`, `clone`, `clone`, `container_changed`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `record`, `run`, `server_info`, `system`, `tools`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`, `default`
@@ -56,10 +56,12 @@ Future<AppMcpResponse> appMcpServe({
   required AppMcpRequest request,
   required FutureOr<AppMcpRan> Function(AppMcpRun) run,
   required FutureOr<String?> Function(String, String) settings,
+  required FutureOr<AppMcpCommandRan> Function(AppMcpCommandRun) command,
 }) => RustLib.instance.api.crateApiAppMcpAppMcpServe(
   request: request,
   run: run,
   settings: settings,
+  command: command,
 );
 
 /// What [`app_mcp_authorized`] found.
@@ -92,6 +94,55 @@ class AppMcpCall {
           tool == other.tool &&
           token == other.token &&
           host == other.host;
+}
+
+class AppMcpCommandRan {
+  final bool ok;
+
+  /// What it answered, or why it did not run.
+  final String text;
+
+  const AppMcpCommandRan({required this.ok, required this.text});
+
+  @override
+  int get hashCode => ok.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppMcpCommandRan &&
+          runtimeType == other.runtimeType &&
+          ok == other.ok &&
+          text == other.text;
+}
+
+/// One call of a plugin's command.
+class AppMcpCommandRun {
+  final String name;
+
+  /// The server, by the app's own id.
+  final String? host;
+
+  /// A JSON object.
+  final String arguments;
+
+  const AppMcpCommandRun({
+    required this.name,
+    this.host,
+    required this.arguments,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ host.hashCode ^ arguments.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppMcpCommandRun &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          host == other.host &&
+          arguments == other.arguments;
 }
 
 /// What a call did to a container of [host].
@@ -209,6 +260,37 @@ class AppMcpMinted {
           token == other.token;
 }
 
+/// A plugin's command as a tool (`plugin::PluginCommandTool`).
+class AppMcpPluginCommand {
+  final String name;
+  final String description;
+  final String schema;
+
+  /// Whether it runs on a server, which a call then names.
+  final bool onHost;
+
+  const AppMcpPluginCommand({
+    required this.name,
+    required this.description,
+    required this.schema,
+    required this.onHost,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^ description.hashCode ^ schema.hashCode ^ onHost.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppMcpPluginCommand &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          description == other.description &&
+          schema == other.schema &&
+          onHost == other.onHost;
+}
+
 class AppMcpRan {
   final String stdout;
   final String stderr;
@@ -280,6 +362,9 @@ class AppMcpRequest {
   /// `app_setting_set`'s input schema.
   final String settingsSchema;
 
+  /// The plugins' commands the user lets agents run.
+  final List<AppMcpPluginCommand> commands;
+
   const AppMcpRequest({
     required this.registry,
     this.authorization,
@@ -289,6 +374,7 @@ class AppMcpRequest {
     required this.body,
     required this.hosts,
     required this.settingsSchema,
+    required this.commands,
   });
 
   @override
@@ -300,7 +386,8 @@ class AppMcpRequest {
       contentType.hashCode ^
       body.hashCode ^
       hosts.hashCode ^
-      settingsSchema.hashCode;
+      settingsSchema.hashCode ^
+      commands.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -314,7 +401,8 @@ class AppMcpRequest {
           contentType == other.contentType &&
           body == other.body &&
           hosts == other.hosts &&
-          settingsSchema == other.settingsSchema;
+          settingsSchema == other.settingsSchema &&
+          commands == other.commands;
 }
 
 class AppMcpResponse {

@@ -10,10 +10,12 @@ use serde::{Deserialize, Serialize};
 use tar::Archive;
 use thiserror::Error;
 
+use crate::commands::{CommandDef, validate_commands};
 use crate::image::{
     MAX_ASSET_SUBDIR_DEPTH, MAX_PLUGIN_ASSET_BYTES, MAX_PLUGIN_ICON_BYTES, validate_asset_rel_path,
     validate_packaged_image,
 };
+use crate::settings::{SettingDef, validate_settings};
 use crate::sign;
 
 pub const MAX_PACKAGE_BYTES: usize = 20 << 20;
@@ -342,6 +344,12 @@ pub struct Manifest {
     /// optionally with `:port`).
     #[serde(default, rename = "httpAllow", skip_serializing_if = "Vec::is_empty")]
     pub http_allow: Vec<String>,
+    /// What the user may set, drawn and kept by the host (`sbm:app/settings`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<SettingDef>,
+    /// What the host offers to run where it applies (`sbm:app/commands`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<CommandDef>,
 }
 
 impl Manifest {
@@ -447,6 +455,8 @@ impl Manifest {
             .map_err(PackageError::InvalidManifest)?;
         validate_exec_allow(&self.exec_allow).map_err(PackageError::InvalidManifest)?;
         crate::net::validate_http_allow(&self.http_allow).map_err(PackageError::InvalidManifest)?;
+        validate_settings(&self.settings).map_err(PackageError::InvalidManifest)?;
+        validate_commands(&self.commands).map_err(PackageError::InvalidManifest)?;
         if !self.supports_host("app") {
             return Err(PackageError::UnsupportedHost("app"));
         }
@@ -467,7 +477,7 @@ fn short_text(text: &str, max: usize) -> bool {
     (1..=max).contains(&text.chars().count()) && !text.chars().any(char::is_control)
 }
 
-fn valid_localized(text: &serde_json::Value, max: usize) -> bool {
+pub(crate) fn valid_localized(text: &serde_json::Value, max: usize) -> bool {
     match text {
         serde_json::Value::String(t) => short_text(t, max),
         serde_json::Value::Object(map) => {
