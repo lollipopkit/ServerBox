@@ -39,6 +39,19 @@ Future<String> _readBanner(Stream<Uint8List> stream, String expected) async {
 }
 
 void main() {
+  group('SshProxy.isValidHost', () {
+    test('accepts IPv4, IPv6, bracketed IPv6, and hostnames while rejecting ports and injection', () {
+      expect(SshProxy.isValidHost('127.0.0.1'), isTrue);
+      expect(SshProxy.isValidHost('::1'), isTrue);
+      expect(SshProxy.isValidHost('[2001:db8::1]'), isTrue);
+      expect(SshProxy.isValidHost('proxy.example.com'), isTrue);
+      expect(SshProxy.isValidHost('foo:8080'), isFalse);
+      expect(SshProxy.isValidHost('[::1]:80'), isFalse);
+      expect(SshProxy.isValidHost('host/path'), isFalse);
+      expect(SshProxy.isValidHost('host\r\nX: 1'), isFalse);
+    });
+  });
+
   group('SocketHead.takeUntil', () {
     test('matches delimiter split across chunks without consuming trailing bytes', () async {
       final controller = StreamController<List<int>>();

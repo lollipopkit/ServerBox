@@ -48,14 +48,6 @@ abstract interface class FileBrowserHandle {
   Future<void> goTo(String path);
 }
 
-/// Where a browser has been told to go before, for the goto dialog to suggest.
-///
-/// An interface rather than a store, because whether to remember anything at
-/// all is a setting, and a browser should not be the thing that reads it.
-abstract interface class BrowsePathHistory {
-  void add(String path);
-}
-
 /// Everything a browser needs beyond the backend itself.
 class FileBrowserArgs {
   const FileBrowserArgs({
@@ -71,7 +63,6 @@ class FileBrowserArgs {
     this.createActions,
     this.entryActions,
     this.pathTrailing,
-    this.pathHistory,
     this.refOf,
     this.labelOf,
     this.onOpenFile,
@@ -134,9 +125,6 @@ class FileBrowserArgs {
   /// Shown beside the path, for a backend with something to say about how it
   /// is reading it — SFTP's sudo mode.
   final Widget? pathTrailing;
-
-  /// Suggestions for the goto dialog. Null offers none.
-  final BrowsePathHistory? pathHistory;
 
   /// How to name a path here so that a transfer can find it again from an
   /// isolate. Null leaves "send to…" out, for a browser whose files cannot be

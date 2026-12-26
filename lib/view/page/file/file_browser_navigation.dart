@@ -257,9 +257,7 @@ extension _Navigation on _FileBrowserPageState {
       _syncPathField();
       return;
     }
-    final before = _path.path;
     await goTo(target);
-    if (_path.path != before) widget.args.pathHistory?.add(target);
     // A refusal leaves the old path in place, so the field has to be told —
     // otherwise it keeps showing somewhere the browser is not.
     _syncPathField();

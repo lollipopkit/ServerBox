@@ -267,7 +267,6 @@ class _SftpPageState extends ConsumerState<SftpPage>
                   ? Icon(Icons.security, size: 16, color: UIs.primaryColor)
                   : UIs.placeholder,
             ),
-            pathHistory: const _GotoHistory(),
             refOf: _refOf,
             onOpenFile: (handle, entry, path) =>
                 openServerFile(handle, entry, path, forceEditor: false),
@@ -918,17 +917,6 @@ final class _SudoEscalation implements SftpEscalation {
 
   @override
   void onEscalated() => mode.value = true;
-}
-
-/// Where the goto dialog's suggestions come from.
-final class _GotoHistory implements BrowsePathHistory {
-  const _GotoHistory();
-
-  @override
-  void add(String path) {
-    if (!Stores.setting.recordHistory.fetch()) return;
-    Stores.history.sftpGoPath.add(path);
-  }
 }
 
 String _normalizeSftpPath(String path) => path.replaceAll(RegExp(r'/+'), '/');

@@ -1,4 +1,3 @@
-
 import 'package:fl_lib/fl_lib.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:server_box/data/model/route/server_route.dart';
