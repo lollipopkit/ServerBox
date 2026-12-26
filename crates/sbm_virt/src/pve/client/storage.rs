@@ -320,7 +320,9 @@ impl Client {
         let volumes = match (change, pool) {
             // A storage is the cluster's: turned off or removed, it is so on
             // every node, with what the guests there have on it. Offline nodes
-            // or inactive pool instances cannot be verified, so fail closed.
+            // cannot be verified so fail closed; for an inactive/disabled pool
+            // on an online node, still check guest configs in `/etc/pve` so
+            // unused disabled pools can be deleted while in-use ones stay safe.
             (Change::PoolSetActive { active: false, .. } | Change::PoolDelete { .. }, Some(p)) => {
                 let (_, offline) = self.cluster_nodes().await?;
                 if let Some(node) = offline.first() {
@@ -333,18 +335,23 @@ impl Client {
                 }
                 let shared = p.shared == Some(true);
                 let mut all = Vec::new();
+                let mut cluster_guests: Option<Vec<Guest>> = None;
                 for o in pools.iter().filter(|o| if shared { o.id == p.id } else { o.name == p.name }) {
                     if !o.active {
-                        unread = unread.or_else(|| {
-                            Some(Error::msg(
-                                ErrorKind::ActionFailed,
-                                format!(
-                                    "storage {} on {} is inactive: volumes on it cannot be checked",
-                                    o.name,
-                                    o.node.as_deref().unwrap_or("node")
-                                ),
-                            ))
-                        });
+                        if cluster_guests.is_none() {
+                            let Value::Array(list) = self.call(Method::Get, "/cluster/resources?type=vm", None, false).await? else {
+                                return Err(Error::detail(ErrorKind::InvalidResponse, Detail::InvalidData));
+                            };
+                            cluster_guests = Some(resources::parse(&list, self.now()).guests);
+                        }
+                        let prefix = format!("{}:", o.name);
+                        let (users, left_out) = self.volume_users(o, cluster_guests.as_deref().unwrap_or(&[])).await?;
+                        unread = unread.or(left_out);
+                        for (volid, refs) in users {
+                            if volid.starts_with(&prefix) && !refs.is_empty() {
+                                all.push(Volume { id: volid, users: refs, ..Default::default() });
+                            }
+                        }
                         continue;
                     }
                     let (volumes, left_out) = self.volumes_read(o, |_| true).await?;

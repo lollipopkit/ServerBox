@@ -238,15 +238,18 @@ impl Client {
         }
         let others = guests.iter().filter(|g| g.id != guest.id);
         let (users, unread) = self.volumes_of(others).await?;
-        // PVE deletes volumes referenced in the guest's own config (and unusedN)
-        // even with `destroy-unreferenced-disks=0`. Refuse if another guest
-        // references any of this guest's volumes (including linked-clone bases).
+        // PVE deletes direct storage volumes referenced in the guest's own
+        // config (and unusedN) even with `destroy-unreferenced-disks=0`. Read
+        // the guest's config (failing closed on error) and refuse if another
+        // guest references any of those direct volumes (e.g. shared disk or a
+        // template's base volume used by a linked clone).
         let base_path = guest_path(guest)?;
-        if let Ok(Value::Object(own_config)) = self.call(Method::Get, &format!("{base_path}/config"), None, false).await {
-            let own_volumes = resources::volume_users(guest, &own_config);
-            if own_volumes.keys().any(|v| users.contains_key(v)) {
-                return Err(crate::resource::refusal(crate::resource::Issue::InUse));
-            }
+        let Value::Object(own_config) = self.call(Method::Get, &format!("{base_path}/config"), None, false).await? else {
+            return Err(Error::detail(ErrorKind::InvalidResponse, Detail::InvalidData));
+        };
+        let own_volumes = resources::direct_storage_volumes(guest, &own_config);
+        if own_volumes.iter().any(|v| users.contains_key(v)) {
+            return Err(crate::resource::refusal(crate::resource::Issue::InUse));
         }
         let given_away = unread.is_some() || users.keys().any(|v| resources::volume_owner(v) == guest.vmid);
         let path = format!("{base_path}?purge=1&destroy-unreferenced-disks={}", u8::from(!given_away));

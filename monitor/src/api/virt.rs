@@ -955,14 +955,22 @@ pub(crate) async fn run_libvirt<T>(
         }
         match parse(&combined(&out)) {
             Err(libvirt::VirtError::PermissionDenied { message }) => {
-                // Only cache `via_sudo = true` when libvirt itself refused the
-                // connection (or on read probes), not for one-off file/NVRAM
-                // permission checks during a specific hardware mutation.
-                let is_socket_refusal = does == Script::Read
-                    || message.contains("libvirt")
-                    || message.contains("hypervisor")
-                    || message.contains("polkit");
-                if is_socket_refusal {
+                // Only cache `via_sudo = true` when libvirt daemon/socket/ACL
+                // refused the connection (or on read probes), not for one-off
+                // file/NVRAM permission checks under `/var/lib/libvirt/...`.
+                let lower = message.to_ascii_lowercase();
+                let is_daemon_refusal = does == Script::Read
+                    || lower.contains("failed to connect to the hypervisor")
+                    || lower.contains("failed to connect socket")
+                    || lower.contains("polkit")
+                    || lower.contains("authentication unavailable")
+                    || lower.contains("authentication failed")
+                    || lower.contains("not authorized")
+                    || lower.lines().any(|l| {
+                        let l = l.trim();
+                        l.starts_with("error: access denied") || l.starts_with("access denied:")
+                    });
+                if is_daemon_refusal {
                     state.virt.libvirt.lock().await.via_sudo = true;
                 }
                 refused = Some(message);

@@ -117,7 +117,8 @@ async fn a_libvirt_host() {
     assert!(read("log").contains("define --file"), "{}", read("log"));
     let given = read("sudo_log");
     assert!(!given.is_empty() && !given.contains("virsh") && !given.contains("<domain"), "{given}");
-    let modes: Vec<&str> = read("sudo_modes").lines().collect();
+    let raw_modes = read("sudo_modes");
+    let modes: Vec<&str> = raw_modes.lines().collect();
     assert!(!modes.is_empty() && modes.iter().all(|mode| *mode == "600"), "{modes:?}");
     let _ = std::fs::remove_dir_all(host());
 }

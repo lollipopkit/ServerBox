@@ -474,6 +474,22 @@ async fn disabled_and_enabled_removed() {
     fake.route("GET /nodes", |_| ok(json!([{"node": "pve", "status": "online"}, {"node": "pve2", "status": "offline"}])));
     let e = err(pve.manage(&Change::PoolDelete { pool: "pve/local".into(), delete_storage: false }, None)).await;
     assert_eq!(e.kind, ErrorKind::ActionFailed);
+
+    // A disabled/inactive pool on an online node can still be deleted when no
+    // guest config references it, and is refused if a guest still uses it.
+    fake.route("GET /nodes", |_| ok(json!([{"node": "pve", "status": "online"}])));
+    fake.route("GET /nodes/pve/storage", |_| {
+        ok(json!([{"storage": "old-nfs", "type": "nfs", "active": 0, "enabled": 0, "shared": 1, "content": "images"}]))
+    });
+    fake.route("GET /cluster/resources", |_| ok(json!([])));
+    fake.route("DELETE /storage/old-nfs", |_| ok(Value::Null));
+    pve.manage(&Change::PoolDelete { pool: "pve/old-nfs".into(), delete_storage: false }, None).await.unwrap();
+    fake.route("GET /cluster/resources", |_| {
+        ok(json!([{"id": "qemu/101", "vmid": 101, "name": "vm", "type": "qemu", "status": "stopped", "node": "pve"}]))
+    });
+    fake.route("GET /nodes/pve/qemu/101/config", |_| ok(json!({"scsi0": "old-nfs:101/vm-101-disk-0.qcow2"})));
+    let e = err(pve.manage(&Change::PoolDelete { pool: "pve/old-nfs".into(), delete_storage: false }, None)).await;
+    assert_eq!(refused(&e), Some(Issue::InUse));
 }
 
 #[tokio::test]

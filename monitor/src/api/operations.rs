@@ -78,6 +78,26 @@ fn running(id: &str) -> HttpResponse {
     HttpResponse::Accepted().json(&serde_json::json!({ "operation": id }))
 }
 
+struct SlotGuard {
+    operations: Arc<Operations>,
+    id: String,
+    active: bool,
+}
+
+impl SlotGuard {
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        if self.active {
+            self.operations.0.locked().remove(&self.id);
+        }
+    }
+}
+
 /// `handler`, answered as the module says.
 pub(crate) fn polled<B: 'static>(
     handler: impl AsyncFn(HttpRequest, B, Arc<AppState>) -> Result<HttpResponse, WebError> + Clone + 'static,
@@ -87,20 +107,13 @@ pub(crate) fn polled<B: 'static>(
             return handler(req, body, state).await;
         };
         let (handler, operations) = (handler.clone(), state.operations.clone());
-        let mut change = ntex::rt::spawn(async move { handler(req, body, state).await });
-        let ended = |answer: Result<Result<HttpResponse, WebError>, _>| match answer {
-            Ok(Ok(response)) => response,
-            Ok(Err(_)) | Err(_) => HttpResponse::InternalServerError().build(),
-        };
-        if let Ok(answer) = tokio::time::timeout(wait, &mut change).await {
-            return Ok(ended(answer));
-        }
         let id = uuid_v4();
         let (done, answer) = watch::channel(None);
+        // Reserve a slot before spawning `handler` so a 503 never triggers an
+        // untracked background mutation.
         {
             let mut map = operations.0.locked();
             if map.len() >= MAX_OPERATIONS {
-                // Evict the oldest finished entry first to keep capacity bounded.
                 let oldest_done = map
                     .iter()
                     .filter(|(_, s)| s.answer.borrow().is_some())
@@ -118,11 +131,24 @@ pub(crate) fn polled<B: 'static>(
             }
             map.insert(id.clone(), Slot { created: Instant::now(), answer });
         }
+        let mut guard = SlotGuard { operations: operations.clone(), id: id.clone(), active: true };
+        let mut change = ntex::rt::spawn(async move { handler(req, body, state).await });
+        let ended = |answer: Result<Result<HttpResponse, WebError>, _>| match answer {
+            Ok(Ok(response)) => response,
+            Ok(Err(_)) | Err(_) => HttpResponse::InternalServerError().build(),
+        };
+        if let Ok(answer) = tokio::time::timeout(wait, &mut change).await {
+            // Finished within `wait`: SlotGuard removes the reserved entry on drop.
+            return Ok(ended(answer));
+        }
+        // Hand ownership of the slot cleanup over to the detached watcher.
+        guard.disarm();
         let told = running(&id);
+        let cleanup_guard = SlotGuard { operations: operations.clone(), id: id.clone(), active: true };
         ntex::rt::spawn_detached(async move {
+            let _cleanup = cleanup_guard;
             done.send_replace(Some(Answer::of(ended(change.await))));
             tokio::time::sleep(KEPT_FOR).await;
-            operations.0.locked().remove(&id);
         });
         Ok(told)
     }
@@ -148,13 +174,16 @@ pub async fn get(
     let ended = tokio::time::timeout(wait.time().unwrap_or(Duration::from_secs(1)), answer.wait_for(Option::is_some)).await;
     Ok(match ended {
         Ok(Ok(answer)) => answer.as_ref().map_or_else(|| running(&id), Answer::response),
-        // Sender dropped without producing a response: fail explicitly instead
-        // of returning 202 forever.
-        Ok(Err(_)) => authz::error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "operation_failed",
-            "The background operation ended without an answer.",
-        ),
+        // Sender dropped without producing a response: remove the dead slot and
+        // fail explicitly instead of returning 202 forever.
+        Ok(Err(_)) => {
+            state.operations.0.locked().remove(id.as_str());
+            authz::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "operation_failed",
+                "The background operation ended without an answer.",
+            )
+        }
         Err(_) => running(&id),
     })
 }

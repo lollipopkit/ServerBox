@@ -638,6 +638,39 @@ pub fn backing_volume(volid: &str) -> Option<String> {
     }
 }
 
+/// Whether a disk value's volume string names a PVE storage volume (as opposed
+/// to an empty drive `"none"`, host `"cdrom"`, or a host bind-mount path like
+/// `"/mnt/shared"`).
+fn is_storage_volid(vol: &str) -> bool {
+    !vol.is_empty() && !vol.starts_with('/') && vol.contains(':') && !matches!(vol, "none" | "cdrom")
+}
+
+/// Whether a disk config string represents removable CD-ROM media (`media=cdrom`)
+/// other than a per-VM cloud-init drive (which PVE owns and deletes with the VM).
+fn is_removable_cdrom(raw: &str, vol: &str) -> bool {
+    options(raw).iter().any(|(k, v)| *k == "media" && *v == "cdrom")
+        && (vol.contains(":iso/") || !vol.contains("cloudinit"))
+}
+
+/// Direct PVE storage volumes in `guest`'s own configuration that PVE would
+/// destroy when deleting `guest` (attached disks, cloud-init drives, and
+/// `unusedN` entries). Excludes empty drives, removable ISO/CD-ROM media, host
+/// bind mounts, and linked-clone backing bases (deleting a linked clone only
+/// removes its child delta, not the template's base volume).
+pub fn direct_storage_volumes(guest: &Guest, config: &serde_json::Map<String, Value>) -> Vec<String> {
+    let mut out = Vec::new();
+    for (key, value) in config {
+        let disk = if guest.kind == GuestKind::Lxc { lxc_disk(key) } else { qemu_disk_bus(key).is_some() };
+        let Some(raw) = value.as_str().filter(|_| disk) else { continue };
+        let Some(volume) = volume_of(raw) else { continue };
+        if !is_storage_volid(&volume) || is_removable_cdrom(raw, &volume) {
+            continue;
+        }
+        out.push(volume);
+    }
+    out
+}
+
 /// The volumes a guest's configuration names, with the disk each is. What a
 /// volume is called says whose it was made for, not who has it: PVE attaches
 /// one to any guest, and a linked clone depends on its template's base volume.
@@ -645,7 +678,11 @@ pub fn volume_users(guest: &Guest, config: &serde_json::Map<String, Value>) -> B
     let mut out: BTreeMap<String, Vec<crate::resource::GuestRef>> = BTreeMap::new();
     for (key, value) in config {
         let disk = if guest.kind == GuestKind::Lxc { lxc_disk(key) } else { qemu_disk_bus(key).is_some() };
-        let Some(volume) = value.as_str().filter(|_| disk).and_then(volume_of) else { continue };
+        let Some(raw) = value.as_str().filter(|_| disk) else { continue };
+        let Some(volume) = volume_of(raw) else { continue };
+        if !is_storage_volid(&volume) || is_removable_cdrom(raw, &volume) {
+            continue;
+        }
         let guest_ref = crate::resource::GuestRef {
             guest_id: Some(guest.id.clone()),
             vmid: guest.vmid,
