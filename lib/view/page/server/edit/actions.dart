@@ -474,6 +474,9 @@ extension _Actions on _ServerEditPageState {
     _pendingSudoPassword = value;
     _sudoPasswordDirty = true;
     _hasStoredSudoPassword.value = value != null && value.isNotEmpty;
+    // Always notify EditGuard even when replacing an already-stored password
+    // (`true -> true`), which does not trigger `_hasStoredSudoPassword`.
+    _sudoPasswordRev.value++;
   }
 
   bool get _hasAnySshConfigured {
@@ -1465,11 +1468,13 @@ extension _Actions on _ServerEditPageState {
     bool disabled, {
     bool notify = true,
   }) {
+    final next = {..._disabledCmdTypes.value};
     if (disabled) {
-      _disabledCmdTypes.value.add(display);
+      next.add(display);
     } else {
-      _disabledCmdTypes.value.remove(display);
+      next.remove(display);
     }
+    _disabledCmdTypes.value = next;
     if (notify) {
       _disabledCmdTypes.notify();
     }

@@ -425,6 +425,7 @@ final class WidgetSync {
               _movedSince(spi, ep.nodeId, ep.endpoint)) {
             tokens.remove(slotKey);
             mintedInstallIds.remove(slotKey);
+            mintedLogins.remove(slotKey);
             await _revokeEndpoint(
               spi,
               ep,
@@ -443,6 +444,7 @@ final class WidgetSync {
         if ((_editGens[key] ?? 0) != value) key,
     };
     stale.forEach(tokens.remove);
+    stale.forEach(mintedLogins.remove);
 
     // Re-read current server/endpoint state and revalidate every token against
     // the exact address about to be published, omitting any mismatched token

@@ -1899,7 +1899,7 @@ final class WatchSync {
       Loggers.app.info('Watch token of ${slot.serverId} not checked: $e');
       return;
     }
-    if (_disposed || taken != false || !identical(slot.activeToken, token)) return;
+    if (_disposed || taken != false || !identical(slot.activeToken, token) || slot.running != null) return;
     // Another is issued, and pushed once it is there.
     slot.clearActive();
     slot.phase = _SlotPhase.idle;

@@ -281,6 +281,7 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
   final _systemType = ValueNotifier<SystemType?>(null);
   final _disabledCmdTypes = <String>{}.vn;
   final _hasStoredSudoPassword = ValueNotifier<bool?>(null);
+  final _sudoPasswordRev = ValueNotifier<int>(0);
   String? _pendingSudoPassword;
 
   final _storedSecrets = <TextEditingController>{};
@@ -344,6 +345,7 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
     ..._fields,
     _routeDraft,
     _hasStoredSudoPassword,
+    _sudoPasswordRev,
   ]);
   late final _baseline = EditBaseline(() {
     final draft = _routeDraft.value;
@@ -458,6 +460,7 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
     _systemType.dispose();
     _disabledCmdTypes.dispose();
     _hasStoredSudoPassword.dispose();
+    _sudoPasswordRev.dispose();
     _cfProbing.dispose();
     _cfVerifiedApp.dispose();
     _dismissedSshHintKey.dispose();

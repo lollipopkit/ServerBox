@@ -213,9 +213,43 @@ impl Client {
     }
 }
 
-/// Dials [addresses] in order, each beside the ones still waiting, and keeps the
-/// first to answer. One after the other, an address that never answers (IPv6 on
-/// a network that drops it) uses up the time the next one needed.
+/// Interleaves IPv6 and IPv4 addresses per RFC 8305 (Happy Eyeballs v2),
+/// preserving relative order within each family and starting with whichever
+/// family the resolver returned first.
+fn interleave_families(addresses: impl Iterator<Item = SocketAddr>) -> Vec<SocketAddr> {
+    let mut first_v6 = None;
+    let mut v6 = std::collections::VecDeque::new();
+    let mut v4 = std::collections::VecDeque::new();
+    for addr in addresses {
+        if first_v6.is_none() {
+            first_v6 = Some(addr.is_ipv6());
+        }
+        if addr.is_ipv6() {
+            v6.push_back(addr);
+        } else {
+            v4.push_back(addr);
+        }
+    }
+    let mut out = Vec::with_capacity(v6.len() + v4.len());
+    let mut take_v6 = first_v6.unwrap_or(true);
+    while !v6.is_empty() || !v4.is_empty() {
+        let next = if take_v6 {
+            v6.pop_front().or_else(|| v4.pop_front())
+        } else {
+            v4.pop_front().or_else(|| v6.pop_front())
+        };
+        if let Some(addr) = next {
+            out.push(addr);
+        }
+        take_v6 = !take_v6;
+    }
+    out
+}
+
+/// Dials [addresses] in Happy-Eyeballs order, each beside the ones still
+/// waiting, and keeps the first to answer. One after the other, an address that
+/// never answers (IPv6 on a network that drops it) uses up the time the next
+/// one needed.
 async fn first_to_answer<T, F>(
     addresses: impl Iterator<Item = SocketAddr>,
     dial: impl Fn(SocketAddr) -> F,
@@ -223,19 +257,20 @@ async fn first_to_answer<T, F>(
 where
     F: Future<Output = io::Result<T>>,
 {
-    let mut addresses = addresses.fuse();
+    let mut addresses = interleave_families(addresses).into_iter().peekable();
     let mut dials = FuturesUnordered::new();
     let mut refused = io::Error::new(io::ErrorKind::NotFound, "the name has no address");
     loop {
-        let next = addresses.next();
-        let more = next.is_some();
-        dials.extend(next.map(&dial));
+        if let Some(next) = addresses.next() {
+            dials.push(dial(next));
+        }
+        let has_more = addresses.peek().is_some();
         tokio::select! {
             Some(answer) = dials.next() => match answer {
                 Ok(connection) => return Ok(connection),
                 Err(e) => refused = e,
             },
-            () = tokio::time::sleep(NEXT_ADDRESS_AFTER), if more => {}
+            () = tokio::time::sleep(NEXT_ADDRESS_AFTER), if has_more => {}
             else => return Err(refused),
         }
     }
@@ -382,5 +417,17 @@ mod tests {
         assert_eq!(refused.kind(), io::ErrorKind::ConnectionRefused);
         let nothing = first_to_answer(std::iter::empty(), dial).await.unwrap_err();
         assert_eq!(nothing.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn interleave_families_alternates_ipv6_and_ipv4() {
+        let v6a: SocketAddr = "[2001:db8::1]:443".parse().unwrap();
+        let v6b: SocketAddr = "[2001:db8::2]:443".parse().unwrap();
+        let v4a: SocketAddr = "192.0.2.1:443".parse().unwrap();
+        let v4b: SocketAddr = "192.0.2.2:443".parse().unwrap();
+        assert_eq!(
+            interleave_families([v6a, v6b, v4a, v4b].into_iter()),
+            vec![v6a, v4a, v6b, v4b]
+        );
     }
 }

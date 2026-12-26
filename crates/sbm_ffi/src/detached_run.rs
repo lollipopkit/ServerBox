@@ -35,7 +35,16 @@ pub fn start_command(entry: SudoEntry) -> String {
     let read = if asks { "IFS= read -r pw || exit 1\n" } else { "" };
     let feed = if asks { r#"printf '%s\n' "$pw" | "# } else { "" };
     let stdin = if asks { "" } else { " </dev/null" };
-    let run = entry.wrap(r#"sh "$d/script""#);
+    // For SudoPassword: pass `-k` so a cached sudo timestamp never causes sudo
+    // to skip reading the password from stdin, AND wrap execution so `$d/script`
+    // always gets `</dev/null` even under NOPASSWD rules.
+    let run = match entry {
+        SudoEntry::SudoPassword => {
+            r#"env LC_ALL= LC_MESSAGES=C LANGUAGE= sudo -k -S -p '' sh -c 'exec sh "$1" </dev/null' _ "$d/script""#
+                .to_owned()
+        }
+        _ => entry.wrap(r#"sh "$d/script""#),
+    };
     format!(
         r#"{read}m=$(umask)
 umask 077
@@ -46,7 +55,8 @@ cat > "$d/script" && : > "$d/out" || {{ rm -rf "$d"; exit 1; }}
 cat > "$d/run" <<'RUN'
 d=$1
 umask "$2"
-echo $$ > "$d/pid"
+echo $$ > "$d/pid.new"
+mv "$d/pid.new" "$d/pid"
 {run} >>"$d/out" 2>&1
 echo $? > "$d/exit.new"
 mv "$d/exit.new" "$d/exit"
@@ -57,6 +67,8 @@ else
   set -m
   {feed}nohup sh "$d/run" "$d" "$m"{stdin} >/dev/null 2>&1 &
 fi
+bg=$!
+[ -f "$d/pid" ] || printf '%s\n' "$bg" > "$d/pid"
 printf '{STARTED}%s\n' "$d""#
     )
 }
@@ -312,6 +324,20 @@ mod tests {
         }
         let asked = std::fs::read_to_string(log).unwrap();
         assert!(!asked.contains("pw") && !asked.contains("wrong"), "{asked}");
+        assert!(asked.contains("-k"), "expected -k to bypass cached sudo timestamps: {asked}");
+
+        // Even if sudo does NOT consume stdin (e.g. NOPASSWD or cached timestamp),
+        // the script must see /dev/null and never receive the password on stdin.
+        let nopass_bin = tempfile::tempdir().unwrap();
+        let nopass_sudo = nopass_bin.path().join("sudo");
+        std::fs::write(&nopass_sudo, "#!/bin/sh\nwhile [ \"$1\" != sh ]; do shift; done\nexec \"$@\"\n").unwrap();
+        std::fs::set_permissions(&nopass_sudo, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let nopass_path = format!("{}:{}", nopass_bin.path().display(), std::env::var("PATH").unwrap());
+        let said = sh_in(&nopass_path, &start_command(SudoEntry::SudoPassword), "secret-pw\ncat; echo done");
+        let run = find_run(&said).unwrap_or_else(|| panic!("{said}"));
+        let (state, out) = finish(run);
+        assert_eq!((state, std::str::from_utf8(&out).unwrap()), (RunState::Ended(0), "done\n"));
+        sh(&stop_command(run, SudoEntry::Direct), "");
     }
 
     #[test]

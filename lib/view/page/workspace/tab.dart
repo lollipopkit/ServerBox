@@ -453,11 +453,10 @@ class _WorkspaceTabState extends ConsumerState<WorkspaceTabPage>
     if (_asking) return false;
     _asking = true;
     try {
-      for (final tab in [...tabs]) {
-        final pages = _runtimes[tab.id]?.navigator.currentState;
-        if (pages != null && !await PopGuard.confirmLeave(pages)) return false;
-      }
-      return mounted;
+      final ok = await WsTabRuntime.confirmLeaveAll([
+        for (final tab in [...tabs]) _runtimes[tab.id]?.navigator.currentState,
+      ]);
+      return ok && mounted;
     } finally {
       _asking = false;
     }

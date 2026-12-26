@@ -43,6 +43,7 @@ final class RemoteDesktopProfileEditArgs {
     this.profile,
     required this.onClose,
     this.onTestSessionOpening,
+    this.ownRoute = true,
   });
 
   final String? serverId;
@@ -52,6 +53,10 @@ final class RemoteDesktopProfileEditArgs {
   /// Back to the list.
   final VoidCallback onClose;
   final ValueChanged<String?>? onTestSessionOpening;
+
+  /// Whether this form owns its route's [PopGuard] (false when hosted inline
+  /// inside the home remote-desktop tab).
+  final bool ownRoute;
 }
 
 typedef _ProfileFormKey = ({
@@ -202,7 +207,7 @@ class _RemoteDesktopProfileEditPageState
     return EditGuard(
       listenable: _fieldChanges,
       isDirty: () => _baseline.isDirty,
-      ownRoute: false,
+      ownRoute: widget.args.ownRoute,
       child: _buildPage(context),
     );
   }

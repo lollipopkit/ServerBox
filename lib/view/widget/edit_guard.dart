@@ -95,8 +95,18 @@ final class EditBaseline {
   List<Object?>? _filled;
 
   /// Takes the fields as they are for the ones to compare with. Until the first
-  /// call nothing counts as edited.
-  void mark() => _filled = _read();
+  /// call nothing counts as edited. Collections are deep-copied so subsequent
+  /// in-place mutations cannot alias the recorded baseline.
+  void mark() => _filled = [for (final v in _read()) _snapshot(v)];
+
+  static Object? _snapshot(Object? value) => switch (value) {
+    final List<Object?> l => [for (final e in l) _snapshot(e)],
+    final Set<Object?> s => {for (final e in s) _snapshot(e)},
+    final Map<Object?, Object?> m => {
+      for (final e in m.entries) _snapshot(e.key): _snapshot(e.value),
+    },
+    _ => value,
+  };
 
   bool get isDirty => switch (_filled) {
     final filled? => !const DeepCollectionEquality().equals(filled, _read()),

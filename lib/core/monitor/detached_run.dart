@@ -24,6 +24,8 @@ class MonitorDetachedRun {
   static const _shortestWait = Duration(milliseconds: 500);
   static const _longestWait = Duration(seconds: 5);
 
+  static const _maxChunkBytes = 512 * 1024;
+
   /// Starts [script], the way [entry] says with [password] where it asks for
   /// one, and gives [onOutput] what it prints, as it comes, until it ends or
   /// [cancel] completes, which stops it. Its exit status, null when it has none:
@@ -38,12 +40,20 @@ class MonitorDetachedRun {
     SudoEntry entry = SudoEntry.direct,
     String? password,
   }) async {
+    if (entry == SudoEntry.sudoPassword && password != null) {
+      if (password.contains('\n') || password.contains('\r') || password.contains('\x00')) {
+        throw ArgumentError.value('password', 'password', 'sudo password must not contain line breaks or NUL bytes');
+      }
+    }
     final login = entry == SudoEntry.sudoPassword ? '${password ?? ''}\n' : '';
     var cancelled = false;
     final stop = cancel.then((_) => cancelled = true);
     String? run;
     // It ended, or is to: its files go. Given up, it goes on without this app.
     var done = false;
+    // When the script exited on its own, its temp dir belongs to the unprivileged
+    // user and needs no sudo/password replay to clean up.
+    var endedNormally = false;
     try {
       String? node;
       final started = await _holder.run(
@@ -65,11 +75,15 @@ class MonitorDetachedRun {
           if (poll.output.isNotEmpty) onOutput(poll.output);
           if (poll.isLast) {
             done = true;
+            endedNormally = true;
             return switch (poll.state) {
               RunState_Ended(:final field0) => field0,
               _ => null,
             };
           }
+          // A full chunk means more bytes are already queued in `$d/out`; drain
+          // immediately without waiting up to 5s between chunks.
+          if (poll.output.length >= _maxChunkBytes) continue;
         } else if (sinceAnswer.elapsed > _giveUpAfter) {
           throw error ?? TimeoutException('The Monitor does not answer', _giveUpAfter);
         }
@@ -91,7 +105,9 @@ class MonitorDetachedRun {
       return null;
     } finally {
       if (run != null && done) {
-        unawaited(_stop(detachedRunStopCommand(run: run, entry: entry), login));
+        final stopEntry = endedNormally ? SudoEntry.direct : entry;
+        final stopStdin = endedNormally ? '' : login;
+        unawaited(_stop(detachedRunStopCommand(run: run, entry: stopEntry), stopStdin));
       } else {
         _holder.release();
       }

@@ -223,11 +223,13 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
   @override
   void didUpdateWidget(RemoteComposer old) {
     super.didUpdateWidget(old);
-    if (old.draft != widget.draft) _restore();
-    if (old.serverId != widget.serverId) {
+    final draftChanged = old.draft != widget.draft;
+    final serverChanged = old.serverId != widget.serverId;
+    if (draftChanged) _restore();
+    if (draftChanged || serverChanged) {
       Future.microtask(() {
         if (mounted) {
-          unawaited(_notifier.loadChoices(widget.serverId, reset: true));
+          unawaited(_notifier.loadChoices(widget.serverId, reset: serverChanged));
         }
       });
     }
@@ -346,6 +348,7 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
     final model = st.model;
     final thinking = st.thinking;
     final draft = widget.draft;
+    final sentId = _id;
     // Taken out now: what is typed and added while it goes is the next message.
     _notifier.take();
     _text.clear();
@@ -380,7 +383,9 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
     } catch (e) {
       Toast.show('$e');
     } finally {
-      if (mounted) _notifier.setSending(false);
+      if (mounted) {
+        ref.read(_remoteComposerProvider(sentId).notifier).setSending(false);
+      }
       if (!sent) _putBack(draft, text, st);
     }
   }
