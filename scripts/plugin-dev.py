@@ -1718,6 +1718,8 @@ def _download_prebuilt_bytes(
                             raise _PrebuiltSizeError(
                                 f"prebuilt download exceeded {max_bytes} bytes: {url}"
                             )
+                    if guard.expired:
+                        raise RuntimeError("the time for all downloads is up")
                     remaining_len = getattr(resp, "length", None)
                     if remaining_len not in (None, 0):
                         raise http.client.IncompleteRead(bytes(buf), remaining_len)
@@ -1726,13 +1728,13 @@ def _download_prebuilt_bytes(
             raise
         except urllib.error.HTTPError as exc:
             if guard.expired:
-                budget.timeout()
+                raise RuntimeError("the time for all downloads is up") from exc
             last_err = exc
             if exc.code < 500 and exc.code != 429:
                 raise RuntimeError(f"HTTP {exc.code} fetching {url}") from exc
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
             if guard.expired:
-                budget.timeout()
+                raise RuntimeError("the time for all downloads is up") from exc
             last_err = exc
         if attempt < 2:
             remaining = budget.timeout()
