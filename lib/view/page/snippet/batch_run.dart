@@ -2013,7 +2013,9 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
                               onPaste: () => unawaited(
                                 pasteIntoTerminal(
                                   termKey: termKey,
-                                  isLocal: false,
+                                  isLocal: isLocalHostTerminalSource(
+                                    session.source,
+                                  ),
                                 ),
                               ),
                               onKeyEvent: (node, event) => ctrlAC.handle(

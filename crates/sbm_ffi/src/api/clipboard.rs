@@ -1,11 +1,11 @@
 //! Desktop OS clipboard image detection and PNG encoding for terminal paste (#2401).
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux", test))]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 const MAX_IMAGE_DIM: usize = 16_384;
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux", test))]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 const MAX_RGBA_BYTES: usize = 64 * 1024 * 1024;
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux", test))]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn encode_rgba_to_png(width: usize, height: usize, rgba: &[u8]) -> Option<Vec<u8>> {
     if width == 0 || height == 0 || width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM {
         return None;
@@ -57,7 +57,10 @@ pub fn clipboard_read_image_png() -> Option<Vec<u8>> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(target_os = "windows", target_os = "macos", target_os = "linux")
+))]
 mod tests {
     use super::*;
 

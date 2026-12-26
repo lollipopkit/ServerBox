@@ -7,10 +7,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
 import 'package:xterm_plus/core.dart';
 import 'package:xterm_plus/ui.dart';
 
+import '../helpers/route_fixture.dart';
 import '../helpers/test_db.dart';
 
 final class _TestCustomIntent extends Intent {
@@ -622,6 +624,31 @@ void main() {
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
+    },
+  );
+
+  test(
+    'isLocalHostTerminalSource recognizes LocalSource and local ServerSource',
+    () {
+      expect(isLocalHostTerminalSource(const LocalSource()), isTrue);
+      expect(
+        isLocalHostTerminalSource(const LocalSource(rootfs: true)),
+        isFalse,
+      );
+      expect(
+        isLocalHostTerminalSource(
+          ServerSource(seedLocalServer(id: 'local-1', name: 'This machine')),
+        ),
+        isTrue,
+      );
+      expect(
+        isLocalHostTerminalSource(
+          ServerSource(
+            seedSshServer(id: 'remote-1', name: 'remote', host: '192.0.2.10'),
+          ),
+        ),
+        isFalse,
+      );
     },
   );
 }

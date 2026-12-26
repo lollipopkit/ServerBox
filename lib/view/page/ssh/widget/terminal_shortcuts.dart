@@ -4,7 +4,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/src/rust/api/clipboard.dart';
 import 'package:server_box/src/rust/frb_generated.dart';
 import 'package:xterm_plus/core.dart';
@@ -35,10 +37,20 @@ Future<Uint8List?> Function()? debugClipboardReadImagePngOverride;
 @visibleForTesting
 Directory? debugClipboardImageParentDirOverride;
 
+/// Whether [source] runs directly on this host OS (not a proot rootfs or
+/// remote SSH/Monitor host), so foreground TUIs share the local OS clipboard
+/// and can read local temp files.
+bool isLocalHostTerminalSource(TerminalSource source) => switch (source) {
+  LocalSource(rootfs: false) => true,
+  ServerSource(:final spi) => SpiRouteQuery.isLocalServer(spi),
+  _ => false,
+};
+
 final _pastingTerminals = Expando<bool>('terminalPasteInFlight');
 const _pasteTempPrefix = 'serverbox-paste-';
 const _pasteTempTtl = Duration(hours: 24);
-final _safeBarePathRe = RegExp(r'^[A-Za-z0-9_./:\\-]+$');
+final _safeBarePosixPathRe = RegExp(r'^[A-Za-z0-9_./:-]+$');
+final _safeBareWindowsPathRe = RegExp(r'^[A-Za-z0-9_./:\\-]+$');
 
 bool _isPlainCtrlVPasteTrigger() {
   if (defaultTargetPlatform == TargetPlatform.macOS ||
@@ -99,16 +111,21 @@ Future<void> _pruneStalePasteDirs(Directory parent) async {
           .where((segment) => segment.isNotEmpty)
           .lastOrNull;
       if (name == null || !name.startsWith(_pasteTempPrefix)) continue;
-      final stat = await entity.stat();
-      if (stat.modified.isBefore(cutoff)) {
-        await entity.delete(recursive: true);
-      }
+      try {
+        final stat = await entity.stat();
+        if (stat.modified.isBefore(cutoff)) {
+          await entity.delete(recursive: true);
+        }
+      } catch (_) {}
     }
   } catch (_) {}
 }
 
 String _quotePathForLocalShell(String path) {
-  if (_safeBarePathRe.hasMatch(path)) return path;
+  final safeRe = Platform.isWindows
+      ? _safeBareWindowsPathRe
+      : _safeBarePosixPathRe;
+  if (safeRe.hasMatch(path)) return path;
   if (Platform.isWindows) {
     final escaped = path.replaceAll('"', '\\"');
     return '"$escaped"';

@@ -1720,7 +1720,7 @@ class SSHPageState extends ConsumerState<SSHPage>
 
   Future<void> _onTerminalPaste() => pasteIntoTerminal(
     termKey: _termKey,
-    isLocal: widget.args.source is LocalSource,
+    isLocal: isLocalHostTerminalSource(widget.args.source),
   );
 
   Future<void> _onClipboardAction() async {
