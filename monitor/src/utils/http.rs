@@ -44,9 +44,13 @@ pub fn through_env_proxy(builder: ClientBuilder) -> ClientBuilder {
 fn env_proxies(process: impl Fn(&str) -> Option<String>, dotenv: impl Fn(&str) -> Option<String>) -> Vec<Proxy> {
     let find = |names: [&str; 2]| {
         let first = |read: &dyn Fn(&str) -> Option<String>| names.iter().find_map(|n| read(n));
-        first(&process).map(|v| (v, false)).or_else(|| first(&dotenv).map(|v| (v, true)))
+        if let Some(v) = first(&process) {
+            // An explicit process env var (even empty, disabling proxies) wins over .env.
+            return Some((v, false));
+        }
+        first(&dotenv).filter(|v| !v.is_empty()).map(|v| (v, true))
     };
-    let [http, https, all, no] = [["HTTP_PROXY", "http_proxy"], ["HTTPS_PROXY", "https_proxy"], ["ALL_PROXY", "all_proxy"], ["NO_PROXY", "no_proxy"]].map(find);
+    let [http, https, all, no] = [["http_proxy", "HTTP_PROXY"], ["https_proxy", "HTTPS_PROXY"], ["all_proxy", "ALL_PROXY"], ["no_proxy", "NO_PROXY"]].map(find);
     if ![&http, &https, &all, &no].into_iter().flatten().any(|(_, added)| *added) {
         return Vec::new();
     }

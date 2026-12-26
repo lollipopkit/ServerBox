@@ -46,8 +46,16 @@ pub fn answer(view: &impl Serialize, list: &impl Serialize) -> HttpResponse {
     HttpResponse::Ok().json(&view)
 }
 
-/// The refusal of a write made from another list than [now], the stored one.
+/// The refusal of a write made from another list than [now], the stored one,
+/// or a `400` if the query string itself is malformed (so a broken `?revision=`
+/// never silently bypasses optimistic concurrency checks).
 pub fn moved(req: &HttpRequest, now: &impl Serialize) -> Option<HttpResponse> {
-    let named = Query::<Named>::from_query(req.query_string()).ok()?.into_inner().revision?;
+    if req.query_string().is_empty() {
+        return None;
+    }
+    let named = match Query::<Named>::from_query(req.query_string()) {
+        Ok(q) => q.into_inner().revision?,
+        Err(_) => return Some(super::respond::error(StatusCode::BAD_REQUEST, "invalid_query")),
+    };
     (named != of(now)).then(|| super::respond::error(StatusCode::CONFLICT, CHANGED_ELSEWHERE))
 }

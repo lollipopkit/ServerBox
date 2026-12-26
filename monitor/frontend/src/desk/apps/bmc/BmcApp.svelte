@@ -46,6 +46,8 @@
 
   async function load(serverId = servers.currentId) {
     loading = true
+    busy = false
+    list = null
     error = ''
     try {
       const next = await api.getBmc()
@@ -117,20 +119,32 @@
   }
 
   async function save(change: (now: BmcTargetInput[]) => BmcTargetInput[], done: string) {
+    const entry = servers.current
     // Not read yet: what would be sent is a set of the change alone.
-    if (!list) return false
+    if (!list || !entry) return false
+    const serverId = entry.id
     busy = true
     error = ''
     notice = ''
     try {
-      list = await rewrite(list, api.getBmc, (now) => api.updateBmc(change(keepPasswords(now.targets)), now.revision))
+      const saved = await rewrite(
+        list,
+        () => api.getBmc(entry),
+        (now) => api.updateBmc(change(keepPasswords(now.targets)), now.revision, entry),
+        (latest) => {
+          if (!stale(serverId)) list = latest
+        },
+      )
+      if (stale(serverId)) return false
+      list = saved
       notice = done
       return true
     } catch (e) {
+      if (stale(serverId)) return false
       error = bmcErrorText(e)
       return false
     } finally {
-      busy = false
+      if (!stale(serverId)) busy = false
     }
   }
 

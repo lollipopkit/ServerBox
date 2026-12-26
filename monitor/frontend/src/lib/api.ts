@@ -573,11 +573,12 @@ export const api = {
   getTmux: () =>
     request<TmuxView>('/tmux', {}, undefined, MACHINE_TIMEOUT_MS),
   /// The snippet library saved on the agent.
-  getSnippets: () => request<SnippetsView>('/snippets', {}),
+  getSnippets: (entry?: ServerEntry) => requestFor<SnippetsView>(entry ?? servers.current, '/snippets', {}),
   /// Replaces the whole library, in the order given. A refusal arrives with
   /// its code as `ApiError.message` and the row as `body.index`.
-  updateSnippets: (snippets: Snippet[], revision?: string) =>
-    request<SnippetsView>(
+  updateSnippets: (snippets: Snippet[], revision?: string, entry?: ServerEntry) =>
+    requestFor<SnippetsView>(
+      entry ?? servers.current,
       `/snippets${madeFrom(revision)}`,
       { method: 'PUT', body: JSON.stringify({ snippets }) },
     ),
@@ -590,11 +591,11 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ script, context: {} }) },
     ),
   /// The desktop routes saved on the agent.
-  getBmc: () => request<BmcList>('/bmc', {}),
+  getBmc: (entry?: ServerEntry) => requestFor<BmcList>(entry ?? servers.current, '/bmc', {}),
   /// Replaces the whole set. A refusal arrives with its code as
   /// `ApiError.message` and the row as `body.index`.
-  updateBmc: (targets: BmcTargetInput[], revision?: string) =>
-    request<BmcList>(`/bmc${madeFrom(revision)}`, { method: 'PUT', body: JSON.stringify({ targets }) }),
+  updateBmc: (targets: BmcTargetInput[], revision?: string, entry?: ServerEntry) =>
+    requestFor<BmcList>(entry ?? servers.current, `/bmc${madeFrom(revision)}`, { method: 'PUT', body: JSON.stringify({ targets }) }),
   probeBmc: (url: string) =>
     request<BmcCertInfo>(
       '/bmc/probe',
@@ -894,11 +895,12 @@ export const api = {
       undefined,
       MACHINE_TIMEOUT_MS,
     ),
-  getDesktops: () => request<DesktopsView>('/desktops', {}),
+  getDesktops: (entry?: ServerEntry) => requestFor<DesktopsView>(entry ?? servers.current, '/desktops', {}),
   /// Replaces the whole set, in order. A refusal arrives with its code as
   /// `ApiError.message` and the row as `body.index`.
-  updateDesktops: (desktops: Desktop[], revision?: string) =>
-    request<DesktopsView>(
+  updateDesktops: (desktops: Desktop[], revision?: string, entry?: ServerEntry) =>
+    requestFor<DesktopsView>(
+      entry ?? servers.current,
       `/desktops${madeFrom(revision)}`,
       { method: 'PUT', body: JSON.stringify({ desktops }) },
     ),

@@ -53,6 +53,8 @@
 
   async function load(serverId = servers.currentId) {
     loading = true
+    busy = false
+    view = null
     error = ''
     try {
       const next = await api.getSnippets()
@@ -83,21 +85,33 @@
   /// expression for a move, and an add, a change and a removal are the same
   /// request with a different list.
   async function save(change: (now: Snippet[]) => Snippet[], done: string) {
+    const entry = servers.current
     // Not read yet: what would be sent is a library of the change alone.
-    if (!view) return false
+    if (!view || !entry) return false
+    const serverId = entry.id
     busy = true
     notice = ''
     actionError = ''
     try {
-      view = await rewrite(view, api.getSnippets, (now) => api.updateSnippets(change(now.snippets), now.revision))
+      const saved = await rewrite(
+        view,
+        () => api.getSnippets(entry),
+        (now) => api.updateSnippets(change(now.snippets), now.revision, entry),
+        (latest) => {
+          if (!stale(serverId)) view = latest
+        },
+      )
+      if (stale(serverId)) return false
+      view = saved
       notice = done
       return true
     } catch (e) {
+      if (stale(serverId)) return false
       // A refusal made before anything was stored, as its own code.
       actionError = snippetRefusalText(e)
       return false
     } finally {
-      busy = false
+      if (!stale(serverId)) busy = false
     }
   }
 

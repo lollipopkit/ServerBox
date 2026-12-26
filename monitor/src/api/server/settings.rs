@@ -157,7 +157,7 @@ pub(super) async fn update_settings(
     *app_state.live_settings.write().await = LiveSettings::from_config(&monitoring);
 
     tracing::info!("Settings saved via PUT /api/v1/settings");
-    Ok(HttpResponse::Ok().json(&serde_json::json!({ "status": "ok" })))
+    Ok(revision::answer(&serde_json::json!({ "status": "ok" }), &shown(&config, &app_state).await))
 }
 
 /// Home-grid card order — split out from `SettingsPayload`/`PUT /settings`

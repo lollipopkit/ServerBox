@@ -6,7 +6,7 @@ use crate::{core::config::{Config, PushConfig}, utils::error::Result};
 use futures::StreamExt;
 use futures::future::join_all;
 use crate::utils::http::Clients;
-use reqwest::header::{CONTENT_TYPE, LOCATION};
+use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE, LOCATION, TRANSFER_ENCODING};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
@@ -525,6 +525,10 @@ impl Record {
         self.past.locked().retry_at.is_some_and(|at| now < at)
     }
 
+    fn wait_duration(&self, now: Instant) -> Option<Duration> {
+        self.past.locked().retry_at.and_then(|at| at.checked_duration_since(now)).filter(|d| !d.is_zero())
+    }
+
     /// [firing] with the rules tried longest ago first: the rate limit may have
     /// room for one, and would otherwise always give it to the first configured.
     /// A failure counts: a message the channel refuses would hold up the others.
@@ -570,9 +574,13 @@ pub async fn send_waiting(state: Arc<AppState>) {
         async move {
             let record = outlet.record(&state.push_state);
             loop {
-                record.added.notified().await;
-                while send_next(state, &outlet, &record).await {
-                    tokio::time::sleep(LOOK_AGAIN).await;
+                if let Some(delay) = send_next(state, &outlet, &record).await {
+                    tokio::select! {
+                        _ = tokio::time::sleep(delay) => {}
+                        _ = record.added.notified() => {}
+                    }
+                } else {
+                    record.added.notified().await;
                 }
             }
         }
@@ -580,11 +588,13 @@ pub async fn send_waiting(state: Arc<AppState>) {
     join_all(outlets).await;
 }
 
-/// Offers [outlet] the first alert waiting for it. Whether any is left.
-async fn send_next(state: &AppState, outlet: &Outlet, record: &Record) -> bool {
-    let Some(next) = record.later.locked().front().cloned() else { return false };
-    if record.waits(Instant::now()) {
-        return true;
+/// Offers [outlet] the first alert waiting for it. Returns how long to wait
+/// before trying again when alerts remain, or `None` when the queue is empty.
+async fn send_next(state: &AppState, outlet: &Outlet, record: &Record) -> Option<Duration> {
+    let _round = record.round.lock().await;
+    let next = record.later.locked().front().cloned()?;
+    if let Some(delay) = record.wait_duration(Instant::now()) {
+        return Some(delay);
     }
     let sent = outlet.send(state, record, Alert { message: &next.message, level: next.level, thread: &next.thread }).await;
     let mut later = record.later.locked();
@@ -600,7 +610,11 @@ async fn send_next(state: &AppState, outlet: &Outlet, record: &Record) -> bool {
             later.pop_front();
         }
     }
-    !later.is_empty()
+    if later.is_empty() {
+        return None;
+    }
+    drop(later);
+    Some(record.wait_duration(Instant::now()).unwrap_or(LOOK_AGAIN))
 }
 
 /// Sends the alerts of the rules [firing] at one check like [`push_all`],
@@ -759,23 +773,39 @@ async fn send_request(request: RequestBuilder, answers_elsewhere: bool) -> Resul
     let mut follow = request.method() == Method::GET;
     let mut headers = request.headers().clone();
     headers.remove(CONTENT_TYPE);
+    headers.remove(CONTENT_LENGTH);
+    headers.remove(TRANSFER_ENCODING);
     let mut response = client.execute(request).await?;
     for _ in 0..MAX_REDIRECTS {
         let from = response.url();
         let location = response.headers().get(LOCATION).filter(|_| response.status().is_redirection());
-        let Some(to) = location.and_then(|to| from.join(to.to_str().ok()?).ok()) else { break };
+        let Some(to) = location.and_then(|to| from.join(to.to_str().ok()?).ok()) else {
+            return Ok(response);
+        };
         let same_host = to.host_str() == from.host_str();
+        let same_origin = same_host
+            && to.scheme() == from.scheme()
+            && to.port_or_known_default() == from.port_or_known_default();
+        let same_path = to.path().trim_end_matches('/') == from.path().trim_end_matches('/');
         let taken = matches!(response.status(), StatusCode::FOUND | StatusCode::SEE_OTHER)
-            && !(same_host && to.path() == from.path());
+            && !(same_host && same_path);
         if !follow && !(answers_elsewhere && taken) {
             return Err(push_error(format!("not sent: the server is at {} now", to.origin().ascii_serialization())));
         }
         follow = true;
+        // Once redirected cross-origin (host, port, or scheme change), drop
+        // original headers permanently so subsequent hops never receive them.
+        if !same_origin {
+            headers.clear();
+        }
         let mut next = http_client().get(&to);
-        if same_host && (to.scheme() == from.scheme() || to.scheme() == "https") {
+        if !headers.is_empty() {
             next = next.headers(headers.clone());
         }
         response = next.send().await?;
+    }
+    if response.status().is_redirection() && response.headers().contains_key(LOCATION) {
+        return Err(push_error(format!("too many redirects (>{MAX_REDIRECTS})")));
     }
     Ok(response)
 }
@@ -1710,5 +1740,54 @@ mod tests {
         let p2 = limiter.try_reserve("ch", 1, window).expect("slot freed after rollback");
         p2.commit();
         assert!(limiter.try_reserve("ch", 1, window).is_none(), "committed slot consumes quota");
+    }
+
+    #[tokio::test]
+    async fn multi_hop_cross_origin_redirect_permanently_drops_credentials() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        // Server B: first hop redirects to `/final` on the SAME origin B,
+        // second hop records the request headers received at `/final`.
+        let b = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let b_addr = b.local_addr().unwrap();
+        let b_task = tokio::spawn(async move {
+            let (mut s1, _) = b.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let n1 = s1.read(&mut buf).await.unwrap();
+            let req1 = String::from_utf8_lossy(&buf[..n1]).into_owned();
+            let resp1 = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{b_addr}/final\r\nContent-Length: 0\r\n\r\n"
+            );
+            s1.write_all(resp1.as_bytes()).await.unwrap();
+            drop(s1);
+
+            let (mut s2, _) = b.accept().await.unwrap();
+            let n2 = s2.read(&mut buf).await.unwrap();
+            let req2 = String::from_utf8_lossy(&buf[..n2]).into_owned();
+            s2.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await.unwrap();
+            (req1, req2)
+        });
+
+        // Server A (different port = different origin) redirects to Server B.
+        let a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a_addr = a.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = a.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = s.read(&mut buf).await;
+            let resp = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{b_addr}/step1\r\nContent-Length: 0\r\n\r\n"
+            );
+            let _ = s.write_all(resp.as_bytes()).await;
+        });
+
+        let req = http_client()
+            .get(format!("http://{a_addr}/start"))
+            .header("authorization", "Bearer super-secret-token");
+        let resp = send_request(req, true).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let (req1, req2) = b_task.await.unwrap();
+        assert!(!req1.to_ascii_lowercase().contains("super-secret-token"), "hop 1 leaked token: {req1}");
+        assert!(!req2.to_ascii_lowercase().contains("super-secret-token"), "hop 2 leaked token: {req2}");
     }
 }

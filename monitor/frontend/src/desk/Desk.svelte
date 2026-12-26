@@ -52,6 +52,14 @@
     desk.locked = locked
   })
 
+  // If initial `start()` exited early on a 401 before capabilities settled,
+  // resume initialization once the user re-authenticates and unlocks.
+  $effect(() => {
+    if (!locked && servers.signedIn && !desk.storage) {
+      untrack(() => void desk.start())
+    }
+  })
+
   /// The login screen shows each server's wallpaper before signing in, from a
   /// copy kept in this browser (`lock/wallpapers.ts`).
   $effect(() => {

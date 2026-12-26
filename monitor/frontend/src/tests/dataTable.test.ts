@@ -37,4 +37,9 @@ describe('a table of thousands of rows', () => {
     await rerender(props)
     expect(drawn(container)).toBe(200)
   })
+
+  it('does not mount all rows when the container is hidden or unlaid out', () => {
+    const { container } = render(DataTable, { props })
+    expect(drawn(container)).toBe(200)
+  })
 })

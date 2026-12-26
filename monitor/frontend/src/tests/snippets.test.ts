@@ -112,7 +112,7 @@ describe('Snippets page', () => {
     const confirm = screen.getAllByRole('button', { name: ll.snippetDelete() })
     await fireEvent.click(confirm[confirm.length - 1])
 
-    await waitFor(() => expect(updateSnippets).toHaveBeenCalledWith([login], 'r1'))
+    await waitFor(() => expect(updateSnippets).toHaveBeenCalledWith([login], 'r1', expect.anything()))
   })
 
   it('keeps what another browser saved since the library was read', async () => {
@@ -127,7 +127,7 @@ describe('Snippets page', () => {
     const confirm = screen.getAllByRole('button', { name: ll.snippetDelete() })
     await fireEvent.click(confirm[confirm.length - 1])
 
-    await waitFor(() => expect(updateSnippets).toHaveBeenLastCalledWith([login, added], 'r2'))
+    await waitFor(() => expect(updateSnippets).toHaveBeenLastCalledWith([login, added], 'r2', expect.anything()))
     expect(await screen.findByRole('button', { name: /Added/ })).toBeInTheDocument()
   })
 

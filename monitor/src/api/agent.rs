@@ -246,6 +246,7 @@ pub async fn answer(req: HttpRequest, id: web::types::Path<String>, body: web::t
         let Some(rule) = state.agent.pending_rule(user, &id, &answer.id) else {
             return Ok(refused(FlowError::Stale));
         };
+        let _turn = revision::turn().await;
         let mut perms = match permissions::load(&state.db).await {
             Ok(p) => p,
             Err(e) => return Ok(refused(e.into())),

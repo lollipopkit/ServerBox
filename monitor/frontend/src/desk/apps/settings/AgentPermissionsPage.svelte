@@ -13,6 +13,7 @@
   import { LL } from '../../../i18n/i18n-svelte'
   import { agentApi, type AutoModeRules, type PermissionMode, type PermissionsView } from '../../../lib/agentApi'
   import { ApiError } from '../../../lib/api'
+  import { changedElsewhere } from '../../../lib/rewrite'
   import { servers } from '../../../lib/servers.svelte'
 
   interface Props {
@@ -25,6 +26,7 @@
   let loading = $state(true)
   let saving = $state(false)
   let saved = $state(false)
+  let saveStale = $state(false)
   let error = $state<string | null>(null)
   let view = $state<PermissionsView | null>(null)
   let loadSeq = 0
@@ -64,7 +66,9 @@
     if (!entry) return
     const seq = ++loadSeq
     loading = true
+    saving = false
     error = null
+    saveStale = false
     view = null
     try {
       const next = await agentApi.permissions(entry)
@@ -87,6 +91,7 @@
     if (!entry || saving || !view) return
     saving = true
     saved = false
+    saveStale = false
     error = null
     const autoMode: AutoModeRules = {}
     // Empty is the built-in list.
@@ -99,7 +104,10 @@
       clearTimeout(savedTimer)
       savedTimer = setTimeout(() => (saved = false), 1500)
     } catch (e) {
-      if (!stale(entry.id)) error = e instanceof ApiError ? ((e.body?.reason as string | undefined) ?? e.message) : String(e)
+      if (!stale(entry.id)) {
+        saveStale = changedElsewhere(e)
+        error = e instanceof ApiError ? ((e.body?.reason as string | undefined) ?? e.message) : String(e)
+      }
     } finally {
       if (!stale(entry.id)) saving = false
     }
@@ -130,7 +138,14 @@
   {:else if !view}
     <ReadFailed {error} onretry={() => void load()} />
   {:else}
-    {#if error}<p class="px-[2px] text-[13px] break-all text-(--color-danger)">{error}</p>{/if}
+    {#if error}
+      <div class="flex items-center gap-[9px] px-[2px]">
+        <p class="flex-1 text-[13px] break-all text-(--color-danger)">{error}</p>
+        {#if saveStale}
+          <Button size="sm" variant="secondary" icon="refresh" onclick={() => void load()}>{$LL.refresh()}</Button>
+        {/if}
+      </div>
+    {/if}
 
     <Group>
       <Row label={$LL.settingsAgentMode()} sub={modeNote}>

@@ -25,15 +25,20 @@
 
   function look() {
     const parent = el?.parentElement
-    if (!el || !parent) return
+    if (!el || !parent || shown <= 0) return
+    const parentRect = parent.getBoundingClientRect()
     const top = el.getBoundingClientRect().top
+    // Hidden or unlaid-out containers report zero height; skip to avoid
+    // mounting every remaining row synchronously in a tight $effect loop.
+    if (parentRect.height <= 0) return
     // Screen px on both sides; the window may be zoomed, the height is not.
-    const each = (top - parent.getBoundingClientRect().top) / shown
-    const zoom = parent.offsetHeight ? parent.getBoundingClientRect().height / parent.offsetHeight : 1
+    const each = (top - parentRect.top) / shown
+    if (each <= 0) return
+    const zoom = parent.offsetHeight ? parentRect.height / parent.offsetHeight : 1
     height = ((total - shown) * each) / (zoom || 1)
     const missing = window.innerHeight + AHEAD - top
     if (missing <= 0) return
-    ongrow(Math.min(total, shown + Math.max(STEP, each > 0 ? Math.ceil(missing / each) : 0)))
+    ongrow(Math.min(total, shown + Math.max(STEP, Math.ceil(missing / each))))
   }
 
   $effect(() => {

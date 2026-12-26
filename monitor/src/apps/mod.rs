@@ -186,7 +186,6 @@ impl Drop for Scratch {
 }
 
 pub struct Apps {
-    _scratch: Option<Scratch>,
     /// `<database dir>/apps/cache`: compiled components (a protected tree).
     cache: PathBuf,
     /// `<database dir>/apps/data/<app id>`: each app's own folder.
@@ -248,6 +247,9 @@ pub struct Apps {
     /// removals cannot double-fire `PluginDisabling` or delete the app while an
     /// earlier request is still running its last-call hook.
     removing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Dropped last so SQLite stores and wasm caches release all file handles
+    /// before removing the temporary test directory (critical on Windows).
+    _scratch: Option<Scratch>,
 }
 
 /// RAII guard holding a per-app removal lock and pruning the map entry once idle.

@@ -660,8 +660,10 @@ fn settled(path: &Path) -> PathBuf {
 
 /// See [`FsRoots::listed`].
 pub struct ListedDir {
+    #[cfg(unix)]
     procfs: bool,
     /// The device it is on, when that is known to be no virtual file system.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     plain_dev: Option<u64>,
 }
 
@@ -731,7 +733,10 @@ impl FsRoots {
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
         {
             let _ = dir;
-            ListedDir { procfs: false, plain_dev: None }
+            ListedDir {
+                #[cfg(unix)]
+                procfs: false,
+            }
         }
     }
 

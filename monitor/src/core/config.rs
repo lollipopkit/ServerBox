@@ -518,7 +518,7 @@ pub const AMBIENT: &[&str] = &["SSL_CERT_FILE", "SSL_CERT_DIR", "DOCKER_HOST", "
 pub unsafe fn export_ambient() {
     for name in AMBIENT {
         if env::var_os(name).is_none()
-            && let Some(value) = dotenv_var(name)
+            && let Some(value) = dotenv_var(name).filter(|v| !v.is_empty())
         {
             // SAFETY: the caller's.
             unsafe { env::set_var(name, value) };

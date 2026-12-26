@@ -508,6 +508,11 @@
   const TILES = 300
   let tileLimit = $state(TILES)
   $effect(() => {
+    void servers.currentId
+    void cwd
+    tileLimit = TILES
+  })
+  $effect(() => {
     if (sorted.length <= TILES) tileLimit = TILES
   })
   const tiles = $derived(sorted.length > tileLimit ? sorted.slice(0, tileLimit) : sorted)
@@ -833,6 +838,7 @@
         <DataTable
           density={systemPrefs.value.density}
           label={$LL.files()}
+          resetKey={`${servers.currentId}:${cwd}`}
           columns={columns}
           rows={lines}
           rowKey="name"

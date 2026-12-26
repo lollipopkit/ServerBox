@@ -16,11 +16,20 @@ export function madeFrom(revision: string | undefined): string {
 /// Saves with [write], which makes one change in the list it is given: in the
 /// one on screen, or, where another browser has replaced that since it was
 /// read, in what [read] answers now. What the other one saved stays.
-export async function rewrite<V, R>(held: V, read: () => Promise<V>, write: (now: V) => Promise<R>): Promise<R> {
+/// If [onrefresh] is provided, it receives the freshly read value before the
+/// retry write so callers keep their view synced even if the retry fails.
+export async function rewrite<V, R>(
+  held: V,
+  read: () => Promise<V>,
+  write: (now: V) => Promise<R>,
+  onrefresh?: (latest: V) => void,
+): Promise<R> {
   try {
     return await write(held)
   } catch (e) {
     if (!changedElsewhere(e)) throw e
   }
-  return write(await read())
+  const latest = await read()
+  onrefresh?.(latest)
+  return write(latest)
 }

@@ -53,6 +53,8 @@
 
   async function load(serverId = servers.currentId) {
     loading = true
+    busy = false
+    view = null
     error = ''
     try {
       const next = await api.getDesktops()
@@ -77,20 +79,32 @@
 
   /// A write replaces the whole set: the order is part of what is stored.
   async function save(change: (now: Desktop[]) => Desktop[], done: string) {
+    const entry = servers.current
     // Not read yet: what would be sent is a set of the change alone.
-    if (!view) return false
+    if (!view || !entry) return false
+    const serverId = entry.id
     busy = true
     notice = ''
     actionError = ''
     try {
-      view = await rewrite(view, api.getDesktops, (now) => api.updateDesktops(change(now.desktops), now.revision))
+      const saved = await rewrite(
+        view,
+        () => api.getDesktops(entry),
+        (now) => api.updateDesktops(change(now.desktops), now.revision, entry),
+        (latest) => {
+          if (!stale(serverId)) view = latest
+        },
+      )
+      if (stale(serverId)) return false
+      view = saved
       notice = done
       return true
     } catch (e) {
+      if (stale(serverId)) return false
       actionError = desktopRefusalText(e)
       return false
     } finally {
-      busy = false
+      if (!stale(serverId)) busy = false
     }
   }
 

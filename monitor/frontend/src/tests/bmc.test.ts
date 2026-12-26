@@ -168,6 +168,6 @@ describe('the BMC page', () => {
     await fireEvent.click(screen.getByRole('button', { name: ll.bmcRemove() }))
     const confirm = screen.getAllByRole('button', { name: ll.bmcRemove() })
     await fireEvent.click(confirm[confirm.length - 1])
-    await waitFor(() => expect(updateBmc).toHaveBeenCalledWith([], undefined))
+    await waitFor(() => expect(updateBmc).toHaveBeenCalledWith([], undefined, expect.anything()))
   })
 })

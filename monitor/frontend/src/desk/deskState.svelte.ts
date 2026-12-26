@@ -238,36 +238,44 @@ export class Desk {
     return this.session?.status === 'ready' || this.session?.status === 'failed'
   }
 
+  #starting = false
+
   /// Loads what this desk keeps, then listens for what changes it.
   async start() {
-    // Which storage this desk keeps itself in, for as long as it is open.
-    await capabilitiesStore.settle(this.entry.id, this.#abort.signal)
-    if (this.#abort.signal.aborted) return
-    const storage: DeskStorage = this.caps?.features?.includes('desk')
-      ? new AgentStorage(this.entry)
-      : new BrowserStorage(this.entry.id)
-    this.storage = storage
-    this.prefs = new DeskPrefs(storage)
-    this.themes = storage.keepsThemes ? new DeskThemes(this.entry, this.prefs) : null
-    this.notifications = new DeskNotifications(storage)
-    this.appData = new AppData(storage)
-    this.session = new SessionSync(this.windows, storage, deviceId(), this.entry.id)
-    // Installed apps first: a restored window of one needs it registered.
-    await Promise.all([this.reloadWebApps(), this.reloadStackApps()])
-    const system = systemPrefs.value
-    await Promise.all([
-      this.prefs.load(),
-      this.session.load(system.restoreWindows),
-      this.notifications.load(),
-      this.themes?.load(),
-    ])
-    if (this.#abort.signal.aborted) return
-    // The app the page was opened for, else, when nothing came back, the
-    // app this browser opens at start.
-    const asked = takeAskedApp()
-    const opened = asked !== null && this.open(asked) !== null
-    if (!opened && this.windows.windows.length === 0 && system.openOnStart !== 'none') this.open(system.openOnStart)
-    if (storage.events) void this.#listen(storage)
+    if (this.storage || this.#starting) return
+    this.#starting = true
+    try {
+      // Which storage this desk keeps itself in, for as long as it is open.
+      const settled = await capabilitiesStore.settle(this.entry.id, this.#abort.signal)
+      if (this.#abort.signal.aborted || !settled) return
+      const storage: DeskStorage = this.caps?.features?.includes('desk')
+        ? new AgentStorage(this.entry)
+        : new BrowserStorage(this.entry.id)
+      this.storage = storage
+      this.prefs = new DeskPrefs(storage)
+      this.themes = storage.keepsThemes ? new DeskThemes(this.entry, this.prefs) : null
+      this.notifications = new DeskNotifications(storage)
+      this.appData = new AppData(storage)
+      this.session = new SessionSync(this.windows, storage, deviceId(), this.entry.id)
+      // Installed apps first: a restored window of one needs it registered.
+      await Promise.all([this.reloadWebApps(), this.reloadStackApps()])
+      const system = systemPrefs.value
+      await Promise.all([
+        this.prefs.load(),
+        this.session.load(system.restoreWindows),
+        this.notifications.load(),
+        this.themes?.load(),
+      ])
+      if (this.#abort.signal.aborted) return
+      // The app the page was opened for, else, when nothing came back, the
+      // app this browser opens at start.
+      const asked = takeAskedApp()
+      const opened = asked !== null && this.open(asked) !== null
+      if (!opened && this.windows.windows.length === 0 && system.openOnStart !== 'none') this.open(system.openOnStart)
+      if (storage.events) void this.#listen(storage)
+    } finally {
+      this.#starting = false
+    }
   }
 
   /// Reads the catalog's web apps (`/stacks`) as desk apps of their own.

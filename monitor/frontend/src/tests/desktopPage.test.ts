@@ -92,7 +92,7 @@ describe('Desktop page', () => {
     await fireEvent.click(screen.getByRole('button', { name: ll.desktopDelete() }))
     const confirm = screen.getAllByRole('button', { name: ll.desktopDelete() })
     await fireEvent.click(confirm[confirm.length - 1])
-    await waitFor(() => expect(updateDesktops).toHaveBeenCalledWith([], undefined))
+    await waitFor(() => expect(updateDesktops).toHaveBeenCalledWith([], undefined, expect.anything()))
   })
 
   it('phrases a refused save in the viewer’s language', async () => {
