@@ -1704,6 +1704,11 @@ final class WatchSync {
       if (slots.any((key) => _slots[key]?.activeToken != null || issued.contains(_issuedName(key))) ||
           (legacy?.containsKey(spi.id) ?? false)) {
         _scheduleRevokeAll(spi);
+      } else if (!_priorLegacyDiscovered) {
+        final endpoints = SpiRouteQuery.directMonitorEndpointsOf(spi);
+        if (endpoints.isNotEmpty) {
+          unawaited(_revokeLegacyFromPriorContext(spi, endpoints));
+        }
       }
     }
   }

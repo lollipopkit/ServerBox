@@ -592,7 +592,9 @@ void main() {
     test('it goes on with nobody watching the host any more', () async {
       _seedSpi('kvm');
       var down = false;
-      final exec = _Exec((call) {
+      final overviewEntered = Completer<void>();
+      final overviewGate = Completer<void>();
+      final exec = _Exec((call) async {
         if (call.script.contains('V shutdown')) {
           down = true;
           return _ok(_section('virt.action', 'Domain is being shutdown'));
@@ -601,7 +603,12 @@ void main() {
           down = false;
           return _ok(_section('virt.action', 'Domain started'));
         }
-        return _ok(down ? _overviewStopped() : _overview());
+        if (down) {
+          if (!overviewEntered.isCompleted) overviewEntered.complete();
+          await overviewGate.future;
+          return _ok(_overviewStopped());
+        }
+        return _ok(_overview());
       });
       final c = container({'kvm': exec});
       final provider = virtHostProvider('kvm');
@@ -611,6 +618,11 @@ void main() {
       final restart = c.read(provider.notifier).restartToApply(_run);
       // Another host chosen, before the guest has answered anything.
       sub.close();
+      await overviewEntered.future;
+      // Let Riverpod's zero-delay autoDispose timer run; without keepAlive the
+      // provider would dispose before V start is issued.
+      await Future<void>.delayed(Duration.zero);
+      overviewGate.complete();
       await restart;
       expect(exec.calls.where((c) => c.script.contains('V start')), hasLength(1));
       // And only until it ended.

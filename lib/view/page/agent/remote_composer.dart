@@ -210,9 +210,14 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
   /// As many files as one task takes at once (the agent's `MAX_PER_TASK`).
   static const _maxFiles = 10;
 
+  /// Mounted composers indexed by draft key so a failed send restores into a
+  /// replacement composer reopened for the same draft before `onSend` settled.
+  static final _active = <String, _RemoteComposerState>{};
+
   @override
   void initState() {
     super.initState();
+    _active[widget.draft] = this;
     _restore();
     _text.addListener(_keep);
     Future.microtask(() {
@@ -225,7 +230,11 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
     super.didUpdateWidget(old);
     final draftChanged = old.draft != widget.draft;
     final serverChanged = old.serverId != widget.serverId;
-    if (draftChanged) _restore();
+    if (draftChanged) {
+      if (identical(_active[old.draft], this)) _active.remove(old.draft);
+      _active[widget.draft] = this;
+      _restore();
+    }
     if (draftChanged || serverChanged) {
       Future.microtask(() {
         if (mounted) {
@@ -237,6 +246,7 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
 
   @override
   void dispose() {
+    if (identical(_active[widget.draft], this)) _active.remove(widget.draft);
     _text.dispose();
     super.dispose();
   }
@@ -261,15 +271,22 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
   /// What was to be sent, back in the box and before what was typed since, or
   /// for the next box where this one is gone.
   void _putBack(String key, String text, _RemoteComposerStateData taken) {
-    final here = mounted && widget.draft == key;
-    final since = here ? (text: _text.value, files: _st.files) : _drafts[key];
+    final active = _active[key];
+    final target = mounted && widget.draft == key
+        ? this
+        : (active != null && active.mounted && active.widget.draft == key
+              ? active
+              : null);
+    final since = target != null
+        ? (text: target._text.value, files: target._st.files)
+        : _drafts[key];
     final typed = since?.text.text ?? '';
     final whole = [text, typed].where((s) => s.isNotEmpty).join('\n');
     final files = [...taken.files, ...?since?.files].take(_maxFiles).toList();
     final value = TextEditingValue(text: whole, selection: TextSelection.collapsed(offset: whole.length));
-    if (here) {
-      _notifier.putBack(taken, files);
-      _text.value = value;
+    if (target != null) {
+      target._notifier.putBack(taken, files);
+      target._text.value = value;
     }
     _store(key, (text: value, files: files));
   }

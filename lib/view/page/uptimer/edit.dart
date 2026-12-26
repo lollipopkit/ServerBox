@@ -296,10 +296,13 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
       s.groupName,
       s.customInterval,
       s.httpMethod,
+      s.unknown.httpMethod,
       s.followRedirects,
       s.headers,
       s.keywordMode,
+      s.unknown.keywordMode,
       s.forbiddenKeywordMode,
+      s.unknown.forbiddenKeywordMode,
       s.showOnStatusPage,
       s.isActive,
     ];

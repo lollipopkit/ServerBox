@@ -25,8 +25,10 @@ use rustls::{CertificateError, DigitallySignedStruct, SignatureScheme};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
-use x509_cert::der::asn1::{AnyRef, Ia5StringRef, PrintableStringRef, TeletexStringRef, Utf8StringRef};
-use x509_cert::der::{Decode, Encode, Tag, Tagged};
+use x509_cert::der::asn1::{
+    AnyRef, Ia5StringRef, PrintableStringRef, TeletexStringRef, UintRef, Utf8StringRef,
+};
+use x509_cert::der::{Decode, Encode, Reader, SliceReader, Tag, Tagged};
 
 use crate::error::{Error, Failure};
 
@@ -390,9 +392,27 @@ impl PublicKey {
         })
     }
 
-    /// 2048 bits of modulus are 256 bytes, before anything around them.
+    /// Bit length of the modulus in a DER-encoded PKCS#1 `RSAPublicKey`.
+    fn rsa_modulus_bits(&self) -> Option<usize> {
+        let mut reader = SliceReader::new(&self.bits).ok()?;
+        reader
+            .sequence(|seq| {
+                let modulus: UintRef<'_> = seq.decode()?;
+                let _exponent: UintRef<'_> = seq.decode()?;
+                let bytes = modulus.as_bytes();
+                let bits = match bytes.first() {
+                    None => 0,
+                    Some(&first) => (bytes.len() - 1) * 8 + (8 - first.leading_zeros() as usize),
+                };
+                Ok::<_, x509_cert::der::Error>(bits)
+            })
+            .ok()
+    }
+
+    /// True when this is an RSA key whose modulus is shorter than 2048 bits.
     fn is_short_rsa(&self) -> bool {
-        self.algorithm.starts_with(Self::RSA) && self.bits.len() < 256
+        self.algorithm.starts_with(Self::RSA)
+            && self.rsa_modulus_bits().is_some_and(|bits| bits < 2048)
     }
 }
 
@@ -470,5 +490,36 @@ mod tests {
         let v1 = include_bytes!("../tests/fixtures/redfish_test_cert_v1.pem");
         let v1 = CertificateDer::from_pem_slice(v1).unwrap();
         assert!(!PublicKey::of(&v1).unwrap().is_short_rsa());
+
+        fn pkcs1_rsa(modulus_bits: usize) -> PublicKey {
+            let n_bytes = modulus_bits.div_ceil(8);
+            let mut n = vec![0u8; n_bytes];
+            let top_bit = (modulus_bits - 1) % 8;
+            n[0] = 1u8 << top_bit;
+            let mut body = Vec::new();
+            UintRef::new(&n).unwrap().encode_to_vec(&mut body).unwrap();
+            UintRef::new(&[0x01, 0x00, 0x01]).unwrap().encode_to_vec(&mut body).unwrap();
+            let mut der = Vec::new();
+            der.push(0x30);
+            if body.len() < 0x80 {
+                der.push(body.len() as u8);
+            } else if body.len() <= 0xff {
+                der.push(0x81);
+                der.push(body.len() as u8);
+            } else {
+                der.push(0x82);
+                der.push((body.len() >> 8) as u8);
+                der.push((body.len() & 0xff) as u8);
+            }
+            der.extend_from_slice(&body);
+            PublicKey { algorithm: PublicKey::RSA.to_vec(), bits: der }
+        }
+
+        // 1984-bit modulus encodes to >256 bytes of DER RSAPublicKey, yet is still <2048 bits.
+        let near_2048 = pkcs1_rsa(1984);
+        assert!(near_2048.bits.len() >= 256);
+        assert!(near_2048.is_short_rsa());
+        assert!(pkcs1_rsa(2047).is_short_rsa());
+        assert!(!pkcs1_rsa(2048).is_short_rsa());
     }
 }

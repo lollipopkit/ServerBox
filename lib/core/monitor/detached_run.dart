@@ -15,9 +15,14 @@ import 'package:server_box/src/rust/api/exec_session.dart' show SudoEntry;
 /// what it printed meanwhile comes with the next answer.
 class MonitorDetachedRun {
   /// Takes over [_holder], and releases it at the end.
-  MonitorDetachedRun(this._holder);
+  ///
+  /// When [forNode] is provided, stopping a run after failover dials the exact
+  /// agent node that started the script instead of whichever node now holds a
+  /// lease.
+  MonitorDetachedRun(this._holder, {this.forNode});
 
   final RouteMonitorHolder _holder;
+  final RouteMonitorHolder Function(String nodeId)? forNode;
 
   /// How long the agent may be out of reach before the run is given up.
   static const _giveUpAfter = Duration(minutes: 10);
@@ -44,6 +49,7 @@ class MonitorDetachedRun {
     var cancelled = false;
     final stop = cancel.then((_) => cancelled = true);
     String? run;
+    String? node;
     // It ended, or is to: its files go. Given up, it goes on without this app.
     var done = false;
     // When the script exited on its own, its temp dir belongs to the unprivileged
@@ -55,7 +61,6 @@ class MonitorDetachedRun {
           throw ArgumentError.value('password', 'password', 'sudo password must not contain line breaks or NUL bytes');
         }
       }
-      String? node;
       final started = await _holder.run(
         (client) => client.exec(detachedRunStartCommand(entry: entry), stdin: '$login$script'),
         onLease: (lease) => node = lease.route.nodeId,
@@ -107,7 +112,7 @@ class MonitorDetachedRun {
       if (run != null && done) {
         final stopEntry = endedNormally ? SudoEntry.direct : entry;
         final stopStdin = endedNormally ? '' : login;
-        unawaited(_stop(detachedRunStopCommand(run: run, entry: stopEntry), stopStdin));
+        unawaited(_stop(detachedRunStopCommand(run: run, entry: stopEntry), stopStdin, node));
       } else {
         _holder.release();
       }
@@ -133,21 +138,40 @@ class MonitorDetachedRun {
   }
 
   /// Asked more than once where the agent is out of reach: a script that was to
-  /// stop would go on.
-  Future<void> _stop(String command, String login) async {
+  /// stop would go on. Always targets [node] (the agent that started the run)
+  /// so a failover lease on another node cannot falsely report success.
+  Future<void> _stop(String command, String login, String? node) async {
+    RouteMonitorHolder holder = _holder;
+    final pin = forNode;
+    if (node != null && pin != null && holder.currentLease?.route.nodeId != node) {
+      holder.release();
+      holder = pin(node);
+    }
     try {
       for (var wait = const Duration(seconds: 1); ; wait *= 2) {
         try {
-          await _holder.run((client) => client.exec(command, stdin: login));
+          String? answering;
+          await holder.run(
+            (client) async {
+              if (node != null && answering != node) {
+                throw StateError('Stop requires node $node, got $answering');
+              }
+              return client.exec(command, stdin: login);
+            },
+            onLease: (lease) => answering = lease.route.nodeId,
+          );
           return;
         } catch (e) {
           Loggers.app.warning('Ending a script failed: $e');
           if (wait > const Duration(minutes: 1)) return;
+          if (node != null && holder.currentLease?.route.nodeId != node) {
+            holder.dropLease();
+          }
           await Future<void>.delayed(wait);
         }
       }
     } finally {
-      _holder.release();
+      holder.release();
     }
   }
 }

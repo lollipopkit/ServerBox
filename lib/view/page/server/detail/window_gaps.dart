@@ -73,6 +73,18 @@ Set<int> sampleBreaks(List<int> times) {
   for (var i = 0; i < apart.length; i++) {
     // Nearly every distance ends here, before its neighbours are looked at.
     if (apart[i] <= least * _kBreakFactor) continue;
+    // Boundary intervals have neighbors on one side only; if the adjacent
+    // interval shares the same cadence, keep the prefix/suffix unbroken.
+    if (i == 0 &&
+        apart[0] <= apart[1] * _kBreakFactor &&
+        apart[1] <= apart[0] * _kBreakFactor) {
+      continue;
+    }
+    if (i == apart.length - 1 &&
+        apart[i] <= apart[i - 1] * _kBreakFactor &&
+        apart[i - 1] <= apart[i] * _kBreakFactor) {
+      continue;
+    }
     final around = math.max(
       usual(i - _kUsualOver, i),
       usual(i + 1, i + 1 + _kUsualOver),

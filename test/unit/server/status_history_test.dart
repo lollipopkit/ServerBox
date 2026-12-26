@@ -174,6 +174,25 @@ void main() {
     expect(counted.first.netRxs, samples.first.netRxs);
 
     expect(StatusHistorySample.counting(samples, null), same(samples));
-    expect(StatusHistorySample.counting(samples, 'tun9'), same(samples));
+    // An interface idle across the whole window reads 0 where per-interface
+    // maps exist, rather than falling back to other interfaces' aggregate rates.
+    final idle = StatusHistorySample.counting(samples, 'tun9');
+    expect([for (final s in idle) s.netRx], [0, 0, null]);
+
+    // A legacy window with no per-interface data at all is returned unchanged.
+    const legacy = [
+      StatusHistorySample(timeMs: 1, netRx: 10, netTx: 1),
+      StatusHistorySample(timeMs: 2, netRx: 20, netTx: 2),
+    ];
+    expect(StatusHistorySample.counting(legacy, 'eth0'), same(legacy));
+
+    // Recounting retained samples after changing netDev updates netRx/netTx in place.
+    final h = StatusHistory()..seed(StatusHistorySample.counting(samples, 'eth0'));
+    expect(h.netRx.toList(), [10, 10, null]);
+    h.recountNetwork('wg0');
+    expect(h.netRx.toList(), [20, 0, null]);
+    expect(h.netTx.toList(), [2, null, null]);
+    h.recountNetwork(null);
+    expect(h.netRx.toList(), [30, 10, null]);
   });
 }

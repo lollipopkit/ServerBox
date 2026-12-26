@@ -33,7 +33,7 @@ class MonitorExec implements CommandExec {
   final void Function(Object error)? onError;
 
   /// A connection of its own for [runLong], which may outlive [client].
-  final RouteMonitorHolder Function()? newRoute;
+  final RouteMonitorHolder Function({String? onlyNodeId})? newRoute;
 
   /// Runs [script] for as long as it takes, where [run] is ended by the agent
   /// after a minute: see [MonitorDetachedRun.run], whose errors these are.
@@ -57,7 +57,10 @@ class MonitorExec implements CommandExec {
       if (printed.isNotEmpty) onOutput?.call(printed);
     }
 
-    final code = await MonitorDetachedRun(route()).run(
+    final code = await MonitorDetachedRun(
+      route(),
+      forNode: (nodeId) => route(onlyNodeId: nodeId),
+    ).run(
       script,
       entry: entry,
       password: password,

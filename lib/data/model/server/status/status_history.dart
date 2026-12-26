@@ -199,6 +199,54 @@ class StatusHistory {
     _hasLive = hadLive;
   }
 
+  /// Recomputes the aggregate [netRx] and [netTx] series for [device] from the
+  /// per-interface maps already held in this buffer, so changing `custom.netDev`
+  /// on an open connection updates retained points immediately.
+  void recountNetwork(String? device) {
+    if (isEmpty) return;
+    final current = [for (var i = 0; i < length; i++) _sampleAt(i)];
+    if (!current.any(
+      (s) => (s.netRxs?.isNotEmpty ?? false) || (s.netTxs?.isNotEmpty ?? false),
+    )) {
+      return;
+    }
+    final List<StatusHistorySample> next;
+    if (device != null) {
+      next = StatusHistorySample.counting(current, device);
+    } else {
+      double? sum(Map<String, double>? rates, double? fallback) =>
+          rates == null || rates.isEmpty
+          ? fallback
+          : rates.values.fold<double>(0, (a, b) => a + b);
+      next = [
+        for (final s in current)
+          StatusHistorySample(
+            timeMs: s.timeMs,
+            cpu: s.cpu,
+            mem: s.mem,
+            swap: s.swap,
+            disk: s.disk,
+            netRx: sum(s.netRxs, s.netRx),
+            netTx: sum(s.netTxs, s.netTx),
+            diskRead: s.diskRead,
+            diskWrite: s.diskWrite,
+            temp: s.temp,
+            temps: s.temps,
+            swaps: s.swaps,
+            diskReads: s.diskReads,
+            diskWrites: s.diskWrites,
+            netRxs: s.netRxs,
+            netTxs: s.netTxs,
+            mounts: s.mounts,
+          ),
+      ];
+    }
+    final hadLive = _hasLive;
+    _clear();
+    next.forEach(_append);
+    _hasLive = hadLive;
+  }
+
   /// Drops what claims to be from [timeMs] on: the clock was set back, or the
   /// samples now come from a source whose clock is behind (the agent's, then
   /// this device's). Kept, they would hold up every sample until it catches up.
@@ -270,10 +318,14 @@ class _DeviceHistory {
     }
   }
 
-  /// What sample [i] had per device, the devices without a reading left out.
-  Map<String, double> at(int i) => {
-    for (final MapEntry(:key, :value) in byDevice.entries) key: ?value[i],
-  };
+  /// What sample [i] had per device, the devices without a reading left out,
+  /// or null when no device reported at [i].
+  Map<String, double>? at(int i) {
+    final map = {
+      for (final MapEntry(:key, :value) in byDevice.entries) key: ?value[i],
+    };
+    return map.isEmpty ? null : map;
+  }
 }
 
 /// Per-mount byte usage carried by a stored history bucket.
@@ -322,23 +374,21 @@ class StatusHistorySample {
   });
 
   /// [samples] with [device]'s own rates as the network's, as the live totals
-  /// have them ([NetSpeed.counted]). As they are where none names it: a window
-  /// stored without its interfaces has only the sum.
+  /// have them ([NetSpeed.counted]). As they are where no sample carries
+  /// per-interface data: a window stored without its interfaces has only the sum.
   static List<StatusHistorySample> counting(
     List<StatusHistorySample> samples,
     String? device,
   ) {
     if (device == null ||
         !samples.any(
-          (s) =>
-              (s.netRxs?.containsKey(device) ?? false) ||
-              (s.netTxs?.containsKey(device) ?? false),
+          (s) => (s.netRxs?.isNotEmpty ?? false) || (s.netTxs?.isNotEmpty ?? false),
         )) {
       return samples;
     }
     // An idle interface is left out of a sample that names the others.
     double? of(Map<String, double>? rates) =>
-        rates == null ? null : rates[device] ?? 0;
+        rates == null || rates.isEmpty ? null : rates[device] ?? 0;
     return [
       for (final s in samples)
         StatusHistorySample(

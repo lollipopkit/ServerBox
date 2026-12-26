@@ -147,6 +147,14 @@ class MonitorShellBackend implements ShellBackend {
         cancel: dial,
       ),
     ),
+    forNode: (nodeId) => RouteMonitorHolder(
+      (dial) => RouteDialService.acquireMonitor(
+        _spi,
+        graph: _routeGraph,
+        onlyNodeId: nodeId,
+        cancel: dial,
+      ),
+    ),
   ).run(script, onOutput: onOutput, cancel: cancel);
 
   /// Creates a per-discovery [TmuxSession] whose commands (`find`,

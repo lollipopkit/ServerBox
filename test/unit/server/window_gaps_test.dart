@@ -158,6 +158,17 @@ void main() {
       expect(sampleBreaks(times), isEmpty);
     });
 
+    test('short coarse prefixes and mirrored suffixes stay unbroken', () {
+      expect(
+        sampleBreaks([0, 300000, 600000, 603000, 606000, 609000, 612000, 615000]),
+        isEmpty,
+      );
+      expect(
+        sampleBreaks([0, 3000, 6000, 9000, 12000, 15000, 315000, 615000]),
+        isEmpty,
+      );
+    });
+
     test('nothing says what is usual between two samples', () {
       expect(sampleBreaks([0, hour]), isEmpty);
       expect(sampleBreaks([0, 0, 0, 0]), isEmpty);

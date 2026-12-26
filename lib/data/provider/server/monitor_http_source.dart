@@ -50,10 +50,11 @@ class MonitorHttpDataSource implements ServerDataSource {
   late final CommandExec exec = MonitorExec(
     _client,
     onError: _onTransportError,
-    newRoute: () => RouteMonitorHolder(
+    newRoute: ({String? onlyNodeId}) => RouteMonitorHolder(
       (cancel) => RouteDialService.acquireMonitor(
         spi,
-        preferNodeId: _routeLease.route.nodeId,
+        preferNodeId: onlyNodeId ?? _routeLease.route.nodeId,
+        onlyNodeId: onlyNodeId,
         cancel: cancel,
         unattended: NonInteractiveSsh(),
       ),

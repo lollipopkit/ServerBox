@@ -751,7 +751,12 @@ class ServerNotifier extends _$ServerNotifier
     if (spi.customSystemType != old.customSystemType) _systemDetected = false;
 
     if (!reconnect) {
-      state = state.copyWith(spi: spi);
+      if (spi.custom?.netDev != old.custom?.netDev) {
+        state.status.history.recountNetwork(spi.custom?.netDev);
+        state = state.copyWith(spi: spi, status: _copyStatus(state.status));
+      } else {
+        state = state.copyWith(spi: spi);
+      }
       // Installed now, not eventually. Clearing the flag is enough while the
       // server is between connections — the next one writes the script on its
       // way up — but on a connection that is staying open nothing else asks:

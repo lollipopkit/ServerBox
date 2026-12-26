@@ -49,6 +49,7 @@ pub fn start_command(entry: SudoEntry) -> String {
         r#"{read}m=$(umask)
 umask 077
 t=${{TMPDIR:-/tmp}}
+case "$t" in /*) ;; *) t=/tmp ;; esac
 find "$t" -maxdepth 1 -name 'sbm-run.*' -user "$(id -u)" -mtime +7 -exec rm -rf {{}} + 2>/dev/null
 d=$(mktemp -d "$t/sbm-run.XXXXXX") || exit 1
 cat > "$d/script" && : > "$d/out" || {{ rm -rf "$d"; exit 1; }}
@@ -112,10 +113,23 @@ pub fn poll_command(run: &str, offset: u64) -> String {
     let from = offset.saturating_add(1);
     format!(
         r#"d={d}
+same() {{
+  kill -0 "$1" 2>/dev/null || return 1
+  if [ -r "/proc/$1/cmdline" ]; then
+    c=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null || cat "/proc/$1/cmdline" 2>/dev/null)
+  elif command -v ps >/dev/null 2>&1; then
+    c=$(ps -o args= -p "$1" 2>/dev/null)
+  else
+    return 0
+  fi
+  case "$c" in *"$d/run"*) return 0;; *) return 1;; esac
+}}
 if [ -f "$d/exit" ]; then s=$(cat "$d/exit")
 elif [ ! -d "$d" ]; then s=lost
-elif [ -f "$d/pid" ] && ! kill -0 "$(cat "$d/pid")" 2>/dev/null && [ ! -f "$d/exit" ]; then s=lost
-else s=running
+elif [ -f "$d/pid" ] && ! same "$(cat "$d/pid")" && [ ! -f "$d/exit" ]; then s=lost
+else
+  s=running
+  touch "$d" 2>/dev/null || true
 fi
 printf '{STATE}%s\n' "$s"
 [ ! -f "$d/out" ] || tail -c +{from} "$d/out" | head -c {MAX_CHUNK} | base64"#
@@ -143,12 +157,35 @@ pub fn stop_command(run: &str, entry: SudoEntry) -> String {
     let d = shell_quote_unix(run);
     let body = format!(
         r#"d={d}
-each() {{ for c in $(pgrep -P "$1"); do each "$c"; done; kill -TERM "$1" 2>/dev/null; }}
-if [ ! -f "$d/exit" ] && p=$(cat "$d/pid" 2>/dev/null) && [ -n "$p" ]; then
-  kill -TERM "-$p" 2>/dev/null || each "$p"
-  n=0
-  while kill -0 "-$p" 2>/dev/null && [ $n -lt 5 ]; do sleep 1; n=$((n + 1)); done
-  kill -KILL "-$p" 2>/dev/null
+same() {{
+  kill -0 "$1" 2>/dev/null || return 1
+  if [ -r "/proc/$1/cmdline" ]; then
+    c=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null || cat "/proc/$1/cmdline" 2>/dev/null)
+  elif command -v ps >/dev/null 2>&1; then
+    c=$(ps -o args= -p "$1" 2>/dev/null)
+  else
+    return 0
+  fi
+  case "$c" in *"$d/run"*) return 0;; *) return 1;; esac
+}}
+tree() {{ for c in $(pgrep -P "$1" 2>/dev/null); do tree "$c"; done; printf '%s\n' "$1"; }}
+if [ ! -f "$d/exit" ] && p=$(cat "$d/pid" 2>/dev/null) && [ -n "$p" ] && same "$p"; then
+  if kill -TERM "-$p" 2>/dev/null; then
+    n=0
+    while kill -0 "-$p" 2>/dev/null && [ $n -lt 5 ]; do sleep 1; n=$((n + 1)); done
+    kill -KILL "-$p" 2>/dev/null
+  else
+    pids=$(tree "$p")
+    for q in $pids; do kill -TERM "$q" 2>/dev/null; done
+    n=0
+    while [ $n -lt 5 ]; do
+      alive=0
+      for q in $pids; do kill -0 "$q" 2>/dev/null && alive=1; done
+      [ $alive -eq 0 ] && break
+      sleep 1; n=$((n + 1))
+    done
+    for q in $pids; do kill -KILL "$q" 2>/dev/null; done
+  fi
 fi
 rm -rf -- "$d""#
     );
@@ -255,7 +292,7 @@ mod tests {
     #[test]
     fn a_run_works_and_stops_in_any_sh() {
         let find = |name: &str| ["/bin", "/usr/bin"].iter().map(|d| format!("{d}/{name}")).find(|p| std::path::Path::new(p).exists());
-        let tools = ["id", "find", "rm", "mktemp", "cat", "mv", "tail", "head", "base64", "sleep", "nohup", "pgrep"];
+        let tools = ["id", "find", "rm", "mktemp", "cat", "mv", "tail", "head", "base64", "sleep", "nohup", "pgrep", "ps", "tr", "touch"];
         for (i, (name, setsid)) in [("dash", true), ("bash", true), ("busybox", true), ("dash", false), ("bash", false), ("busybox", false)].into_iter().enumerate() {
             let Some(shell) = find(name) else { continue };
             let bin = tempfile::tempdir().unwrap();
@@ -356,5 +393,38 @@ mod tests {
         assert_eq!(find_run("sbm-run-started:\n"), None);
         assert_eq!(find_run("umask : The term 'umask' is not recognized"), None);
         assert_eq!(read_poll("sh: not found"), None);
+    }
+
+    #[test]
+    fn reused_pid_is_reported_lost_and_left_untouched() {
+        let mut bystander = Command::new("sleep").arg("60").spawn().unwrap();
+        let dir = tempfile::Builder::new().prefix("sbm-run.").tempdir().unwrap();
+        let run = dir.path().to_str().unwrap().to_owned();
+        std::fs::write(dir.path().join("out"), b"").unwrap();
+        std::fs::write(dir.path().join("pid"), format!("{}\n", bystander.id())).unwrap();
+
+        assert_eq!(poll(&run, 0).state, RunState::Lost);
+        sh(&stop_command(&run, SudoEntry::Direct), "");
+        assert!(!std::path::Path::new(&run).exists());
+        assert!(bystander.try_wait().unwrap().is_none(), "unrelated process must not be signalled");
+        let _ = bystander.kill();
+        let _ = bystander.wait();
+    }
+
+    #[test]
+    fn relative_tmpdir_still_starts_with_an_absolute_run_path() {
+        let mut child = Command::new("sh")
+            .args(["-c", &start_command(SudoEntry::Direct)])
+            .env("TMPDIR", "relative-tmp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"echo ok").unwrap();
+        let said = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+        let run = find_run(&said).unwrap_or_else(|| panic!("{said}"));
+        assert!(run.starts_with('/'), "{run}");
+        assert_eq!(finish(run), (RunState::Ended(0), b"ok\n".to_vec()));
+        sh(&stop_command(run, SudoEntry::Direct), "");
     }
 }

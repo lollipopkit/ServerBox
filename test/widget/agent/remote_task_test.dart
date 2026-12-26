@@ -542,11 +542,29 @@ void main() {
     expect(find.text('first'), findsOneWidget);
 
     agent.flowStatusCode = 200;
-    await tester.tap(find.text(libL10n.retry));
+    agent.flowDetail = {
+      'flow': {'id': 'f1', 'title': 'Live task', 'status': 'done', 'line': '', 'mode': 'auto'},
+      'entries': [
+        {
+          'id': 'e1',
+          'seq': 1,
+          'type': 'message',
+          'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'first'}]},
+        },
+        {
+          'id': 'e2',
+          'seq': 2,
+          'type': 'message',
+          'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': 'recovered'}]},
+        },
+      ],
+    };
     final read = agent.flowReads;
-    await pumpUntil(tester, () => agent.flowReads > read);
+    await tester.tap(find.text(libL10n.retry));
+    await pumpUntil(tester, () => agent.flowReads > read && find.text('recovered').evaluate().isNotEmpty);
+    expect(agent.flowReads, greaterThan(read));
     expect(find.text(libL10n.retry), findsNothing);
-    expect(find.text('first'), findsOneWidget);
+    expect(find.text('recovered'), findsOneWidget);
     await finishTest(tester);
   });
 
