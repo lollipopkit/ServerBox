@@ -3,7 +3,8 @@
 //! that, so this test signs a copy of itself the way the release is signed.
 #![cfg(all(target_os = "macos", feature = "pulley"))]
 
-use std::path::PathBuf;
+mod common;
+
 use std::process::Command;
 use std::sync::Arc;
 
@@ -13,31 +14,19 @@ use tempfile::tempdir;
 
 use sbm_app_runtime::runtime::{AppHost, ComponentBackend, ExportKind};
 
+use common::probe_wasm;
+
 struct NoHost;
 
 #[async_trait]
 impl AppHost for NoHost {}
-
-fn probe_wasm() -> Vec<u8> {
-    let probe_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../monitor/tests/apps/probe");
-    let wasm_path = probe_dir.join("target/wasm32-wasip2/release/sbm_app_probe.wasm");
-    if !wasm_path.exists() {
-        let status = Command::new("cargo")
-            .args(["build", "--release", "--target", "wasm32-wasip2"])
-            .current_dir(&probe_dir)
-            .status()
-            .expect("cargo build probe wasm");
-        assert!(status.success(), "building sbm_app_probe failed");
-    }
-    std::fs::read(&wasm_path).expect("read sbm_app_probe.wasm")
-}
 
 /// Run by the test below, in the signed copy.
 #[tokio::test]
 #[ignore]
 async fn shared_engine_runs_a_plugin() {
     let cache = tempdir().unwrap();
-    let backend = ComponentBackend::load(&probe_wasm(), "hardened-runtime", cache.path()).unwrap();
+    let backend = ComponentBackend::load(probe_wasm(), "hardened-runtime", cache.path()).unwrap();
     let args = json!({
         "text": "hi",
         "count": 1,

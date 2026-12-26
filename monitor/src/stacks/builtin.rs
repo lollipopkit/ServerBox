@@ -3,7 +3,7 @@
 //! equal to the folders.
 
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use super::manifest::Package;
 
@@ -92,17 +92,17 @@ const PART_FILES: &[(&str, &[(&str, &str)])] = &[
 /// The desk app the parts belong to.
 pub const PARTS_OF: &str = "serverbox.inference";
 
-static PACKAGES: LazyLock<Vec<Package>> = LazyLock::new(|| read(FILES));
-static PARTS: LazyLock<Vec<Package>> = LazyLock::new(|| read(PART_FILES));
+static PACKAGES: LazyLock<Vec<Arc<Package>>> = LazyLock::new(|| read(FILES));
+static PARTS: LazyLock<Vec<Arc<Package>>> = LazyLock::new(|| read(PART_FILES));
 
-fn read(files: &[(&str, &[(&str, &str)])]) -> Vec<Package> {
+fn read(files: &[(&str, &[(&str, &str)])]) -> Vec<Arc<Package>> {
     files
         .iter()
         .filter_map(|(id, files)| {
             let files: BTreeMap<String, Vec<u8>> =
                 files.iter().map(|(name, text)| (name.to_string(), text.as_bytes().to_vec())).collect();
             match Package::read(&files) {
-                Ok(p) if p.manifest.id == *id => Some(p),
+                Ok(p) if p.manifest.id == *id => Some(Arc::new(p)),
                 Ok(_) => {
                     tracing::error!("built-in app {id}: its manifest names another id");
                     None
@@ -116,11 +116,11 @@ fn read(files: &[(&str, &[(&str, &str)])]) -> Vec<Package> {
         .collect()
 }
 
-pub fn packages() -> &'static [Package] {
+pub fn packages() -> &'static [Arc<Package>] {
     &PACKAGES
 }
 
-pub fn parts() -> &'static [Package] {
+pub fn parts() -> &'static [Arc<Package>] {
     &PARTS
 }
 

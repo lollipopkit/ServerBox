@@ -128,9 +128,17 @@ In an answer, a stretch appears in **every bucket it overlaps**, with the
 value it held: a six-hour stretch is six points in a one-hour-bucket answer,
 not a spike at its start and a gap after. When multiple stretches of the same
 device overlap a single bucket, they are merged into one duration-weighted
-entry per device so every point lists each device at most once. Interface
-figures are rates (`rx_bytes_per_sec`, `tx_bytes_per_sec`), so a client does
-not derive them again from counters it may only hold part of.
+entry per device so every point lists each device at most once.
+
+Interface figures are rates (`rx_bytes_per_sec`, `tx_bytes_per_sec`), so a
+client does not derive them again from counters it may only hold part of. A
+rate is what the interface moved since the point before, over **all** of that
+time, idle time included, as `net_rx_speed` is: times the distance to the point
+before, it is the bytes moved. An interface that moved anything in the window
+is listed at zero at the window's first and last point and on both sides of
+where it was busy, and left out of the idle points between, so a client that
+joins the points it finds draws the line that was. Traffic below the 10 KB/s
+floor counts as none.
 
 ## Access model
 

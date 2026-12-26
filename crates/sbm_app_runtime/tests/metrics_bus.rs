@@ -1,6 +1,6 @@
-use std::path::PathBuf;
-use std::process::Command;
-use std::sync::{Arc, OnceLock};
+mod common;
+
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::json;
@@ -12,21 +12,7 @@ use sbm_app_runtime::runtime::{
     AppError, AppHost, ComponentBackend, ExportKind, InvokeError, ResidentPoolConfig,
 };
 
-fn build_probe_wasm() -> &'static [u8] {
-    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
-    BYTES.get_or_init(|| {
-        let probe_dir =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../monitor/tests/apps/probe");
-        let status = Command::new("cargo")
-            .args(["build", "--release", "--target", "wasm32-wasip2"])
-            .current_dir(&probe_dir)
-            .status()
-            .expect("cargo build probe wasm");
-        assert!(status.success(), "building sbm_app_probe failed");
-        let wasm_path = probe_dir.join("target/wasm32-wasip2/release/sbm_app_probe.wasm");
-        std::fs::read(&wasm_path).expect("read sbm_app_probe.wasm")
-    })
-}
+use common::probe_wasm;
 
 struct MetricsTestHost {
     plugin_id: String,
@@ -55,7 +41,7 @@ impl AppHost for MetricsTestHost {
 
 #[tokio::test]
 async fn wasm_metrics_bus_enforces_permissions_namespaces_and_target_isolation() {
-    let wasm = build_probe_wasm();
+    let wasm = probe_wasm();
     let cache = tempdir().unwrap();
     let engine = build_engine(false).unwrap();
     let backend = ComponentBackend::load_with_engine_and_pool(

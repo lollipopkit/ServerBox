@@ -12,8 +12,8 @@ use tracing::info;
 /// file, well below SQLite's own default of 1000 (4 MiB at the default page
 /// size).
 ///
-/// This agent commits one small row every few seconds for as long as it runs,
-/// so with the default the WAL sits near its ceiling essentially all the time.
+/// This agent commits a few small rows a minute for as long as it runs, so
+/// with the default the WAL sits near its ceiling essentially all the time.
 /// That costs nothing while the file stays cached — and everything when it
 /// does not: rebuilding the WAL index reads *every* frame, so on a host that
 /// keeps reclaiming the page cache (a VM with free-page reporting, a small

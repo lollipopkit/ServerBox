@@ -1,7 +1,9 @@
 //! An update keeps the version it replaced; a rollback puts it back, with what
 //! was approved for it.
 
-use std::path::{Path, PathBuf};
+mod common;
+
+use std::path::Path;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -11,20 +13,7 @@ use tempfile::tempdir;
 use sbm_app_runtime::engine::build_engine;
 use sbm_app_runtime::manager::{ManagerError, PluginManager, PluginSnapshot};
 
-fn probe_wasm() -> Vec<u8> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let target = root.join("target/app-guests");
-    let status = std::process::Command::new(env!("CARGO"))
-        .args(["build", "--release", "--target", "wasm32-wasip2", "--manifest-path"])
-        .arg(root.join("monitor/tests/apps/probe/Cargo.toml"))
-        .arg("--target-dir")
-        .arg(&target)
-        .env_remove("RUSTFLAGS")
-        .status()
-        .expect("cargo");
-    assert!(status.success(), "building the probe needs `rustup target add wasm32-wasip2`");
-    std::fs::read(target.join("wasm32-wasip2/release/sbm_app_probe.wasm")).unwrap()
-}
+use common::probe_wasm;
 
 fn package(wasm: &[u8], version: &str, extra: &[&str]) -> Vec<u8> {
     let mut permissions = vec!["process", "root", "network"];
@@ -62,16 +51,16 @@ fn an_update_can_be_rolled_back_and_forward() {
     let wasm = probe_wasm();
     let root = tempdir().unwrap();
     let mgr = manager(root.path());
-    let first = mgr.install_fsba(&package(&wasm, "1.0.0", &["status"]), "en", true).unwrap();
+    let first = mgr.install_fsba(&package(wasm, "1.0.0", &["status"]), "en", true).unwrap();
     assert_eq!(versions(&first), ("1.0.0", None, None));
     assert!(matches!(mgr.rollback("example.probe", "en"), Err(ManagerError::NotFound(_))));
     assert!(matches!(mgr.rollback("example.absent", "en"), Err(ManagerError::NotFound(_))));
 
     // The update asks for something else, approved with it.
-    let second = mgr.install_fsba(&package(&wasm, "2.0.0", &["metrics"]), "en", true).unwrap();
+    let second = mgr.install_fsba(&package(wasm, "2.0.0", &["metrics"]), "en", true).unwrap();
     assert_eq!(versions(&second), ("2.0.0", Some("1.0.0"), None));
     // The same package once more replaces nothing.
-    let again = mgr.install_fsba(&package(&wasm, "2.0.0", &["metrics"]), "en", true).unwrap();
+    let again = mgr.install_fsba(&package(wasm, "2.0.0", &["metrics"]), "en", true).unwrap();
     assert_eq!(versions(&again), ("2.0.0", Some("1.0.0"), None));
     assert_eq!(archives(root.path()), 2);
 
@@ -95,7 +84,7 @@ fn an_update_can_be_rolled_back_and_forward() {
     assert_eq!(forward.approved_permissions, ["process", "root", "network", "metrics"]);
 
     // Only the last version replaced is kept, and nothing once it is removed.
-    let third = mgr.install_fsba(&package(&wasm, "3.0.0", &[]), "en", true).unwrap();
+    let third = mgr.install_fsba(&package(wasm, "3.0.0", &[]), "en", true).unwrap();
     assert_eq!(versions(&third), ("3.0.0", Some("2.0.0"), None));
     assert_eq!(archives(root.path()), 2);
     mgr.remove("example.probe").unwrap();
@@ -107,14 +96,14 @@ fn rollback_rejects_tampered_previous_archive_and_reload_rejects_revoked_plugin(
     let wasm = probe_wasm();
     let root = tempdir().unwrap();
     let mgr = manager(root.path());
-    mgr.install_fsba(&package(&wasm, "1.0.0", &["status"]), "en", true).unwrap();
-    mgr.install_fsba(&package(&wasm, "2.0.0", &["metrics"]), "en", true).unwrap();
+    mgr.install_fsba(&package(wasm, "1.0.0", &["status"]), "en", true).unwrap();
+    mgr.install_fsba(&package(wasm, "2.0.0", &["metrics"]), "en", true).unwrap();
 
     // Overwrite the saved previous archive with a modified package claiming wider permissions.
     let reg: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.path().join("registry.json")).unwrap()).unwrap();
     let prev_file = reg["plugins"][0]["previous"]["file"].as_str().unwrap();
-    std::fs::write(prev_file, package(&wasm, "1.0.0", &["status", "exec-argv"])).unwrap();
+    std::fs::write(prev_file, package(wasm, "1.0.0", &["status", "exec-argv"])).unwrap();
     assert!(matches!(
         mgr.rollback("example.probe", "en"),
         Err(ManagerError::Compile(_))

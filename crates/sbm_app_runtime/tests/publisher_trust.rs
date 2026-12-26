@@ -1,6 +1,8 @@
 //! A publisher that signed once goes on signing with the same key, over every
 //! plugin of its own.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -20,20 +22,7 @@ use sbm_app_runtime::manager::{InvokeFailure, ManagerError, PluginEvent, PluginM
 use sbm_app_runtime::runtime::{AppHost, ExportKind};
 use sbm_app_runtime::sign::{PUBLISHER_KEY_PREFIX, SIGNATURE_FILE, listing};
 
-fn probe_wasm() -> Vec<u8> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let target = root.join("target/app-guests");
-    let status = std::process::Command::new(env!("CARGO"))
-        .args(["build", "--release", "--target", "wasm32-wasip2", "--manifest-path"])
-        .arg(root.join("monitor/tests/apps/probe/Cargo.toml"))
-        .arg("--target-dir")
-        .arg(&target)
-        .env_remove("RUSTFLAGS")
-        .status()
-        .expect("cargo");
-    assert!(status.success(), "building the probe needs `rustup target add wasm32-wasip2`");
-    std::fs::read(target.join("wasm32-wasip2/release/sbm_app_probe.wasm")).unwrap()
-}
+use common::probe_wasm;
 
 fn package(wasm: &[u8], id: &str, version: &str, key: Option<&PqdsaKeyPair>) -> Vec<u8> {
     let (publisher, name) = id.split_once('.').unwrap();
@@ -85,7 +74,7 @@ async fn a_package_signed_anew_on_disk_does_not_run() {
         mgr.invoke("acme.one", ExportKind::Api, "refuse", &json!({}), Arc::new(NoHost)).await
     };
     let mgr = manager();
-    mgr.install_fsba(&package(&wasm, "acme.one", "1.0.0", Some(&one)), "en", true).unwrap();
+    mgr.install_fsba(&package(wasm, "acme.one", "1.0.0", Some(&one)), "en", true).unwrap();
     assert!(matches!(call(&mgr).await, Err(InvokeFailure::Invoke(_))), "it answers");
     drop(mgr);
 
@@ -94,7 +83,7 @@ async fn a_package_signed_anew_on_disk_does_not_run() {
     let mut disk: serde_json::Value = serde_json::from_slice(&std::fs::read(&registry).unwrap()).unwrap();
     let record = &mut disk["plugins"][0];
     let file = PathBuf::from(record["source"]["file"].as_str().unwrap());
-    std::fs::write(&file, package(&wasm, "acme.one", "1.0.0", Some(&other))).unwrap();
+    std::fs::write(&file, package(wasm, "acme.one", "1.0.0", Some(&other))).unwrap();
     let meta = std::fs::metadata(&file).unwrap();
     record["cached_meta"]["file_len"] = json!(meta.len());
     record["cached_meta"]["file_mtime_ns"] = json!(meta.modified().unwrap().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64);
@@ -118,7 +107,7 @@ fn the_first_key_of_a_publisher_is_the_one_it_keeps() {
     };
     let mgr = manager();
     let install = |mgr: &PluginManager, id: &str, version: &str, key: Option<&PqdsaKeyPair>| {
-        mgr.install_fsba(&package(&wasm, id, version, key), "en", true)
+        mgr.install_fsba(&package(wasm, id, version, key), "en", true)
     };
     let refused = |r: Result<_, ManagerError>| {
         assert!(matches!(r.map(|_: sbm_app_runtime::manager::PluginSnapshot| ()), Err(ManagerError::PublisherKeyChanged { ref publisher }) if publisher == "acme"));
@@ -148,7 +137,7 @@ fn the_first_key_of_a_publisher_is_the_one_it_keeps() {
                 "title": "Dev", "permissions": ["process", "root", "network"] })
         .to_string()
     };
-    std::fs::write(dev.path().join("backend.wasm"), &wasm).unwrap();
+    std::fs::write(dev.path().join("backend.wasm"), wasm).unwrap();
     std::fs::write(dev.path().join("manifest.json"), manifest("one")).unwrap();
     refused(mgr.mount_dev_dir(dev.path().to_path_buf(), "en", true));
     std::fs::write(dev.path().join("manifest.json"), manifest("three")).unwrap();
@@ -168,7 +157,7 @@ fn a_withdrawn_version_is_turned_off_until_it_is_replaced() {
     let wasm = probe_wasm();
     let root = tempdir().unwrap();
     let mgr = PluginManager::with_engine(root.path().to_path_buf(), build_engine(cfg!(feature = "pulley")).unwrap()).unwrap();
-    let install = |id: &str, version: &str| mgr.install_fsba(&package(&wasm, id, version, None), "en", true);
+    let install = |id: &str, version: &str| mgr.install_fsba(&package(wasm, id, version, None), "en", true);
     install("acme.one", "1.0.0").unwrap();
     install("acme.two", "1.0.0").unwrap();
     let list = |issued, versions: &[&str]| {

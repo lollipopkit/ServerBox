@@ -23,6 +23,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use ntex::web::{HttpRequest, HttpResponse};
+use sbm_mcp::machine::{Shell, command_summary_for};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -117,7 +118,9 @@ pub async fn exec(
     }
 }
 
-pub(crate) use sbm_mcp::machine::command_summary;
+pub(crate) fn command_summary(cmd: &str) -> String {
+    command_summary_for(cmd, Shell::HOST)
+}
 
 /// Runs [cmd] in a shell under [limits]. Also what the machine-management
 /// endpoints (`api::machine`) run their commands through, so a command they

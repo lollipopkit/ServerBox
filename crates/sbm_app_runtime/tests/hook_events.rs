@@ -1,7 +1,8 @@
 //! Every event reaches a real guest as its own WIT type, those of what people do
 //! only with the permission.
 
-use std::path::PathBuf;
+mod common;
+
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -14,6 +15,8 @@ use sbm_app_runtime::hooks::{
 };
 use sbm_app_runtime::manager::PluginManager;
 use sbm_app_runtime::runtime::{AppError, AppHost};
+
+use common::probe_wasm;
 
 /// Keeps the last `events` the guest wrote.
 #[derive(Default)]
@@ -30,21 +33,6 @@ impl AppHost for Host {
         *self.0.lock().unwrap() = value;
         Ok(())
     }
-}
-
-fn probe_wasm() -> Vec<u8> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let target = root.join("target/app-guests");
-    let status = std::process::Command::new(env!("CARGO"))
-        .args(["build", "--release", "--target", "wasm32-wasip2", "--manifest-path"])
-        .arg(root.join("monitor/tests/apps/probe/Cargo.toml"))
-        .arg("--target-dir")
-        .arg(&target)
-        .env_remove("RUSTFLAGS")
-        .status()
-        .expect("cargo");
-    assert!(status.success(), "building the probe needs `rustup target add wasm32-wasip2`");
-    std::fs::read(target.join("wasm32-wasip2/release/sbm_app_probe.wasm")).unwrap()
 }
 
 #[tokio::test]

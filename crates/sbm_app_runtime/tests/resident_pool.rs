@@ -1,6 +1,6 @@
-use std::path::PathBuf;
-use std::process::Command;
-use std::sync::{Arc, OnceLock};
+mod common;
+
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -13,22 +13,7 @@ use sbm_app_runtime::runtime::{
     AppError, AppHost, ComponentBackend, ExecOutput, ExportKind, InvokeError, ResidentPoolConfig,
 };
 
-fn build_probe_wasm() -> &'static [u8] {
-    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
-    BYTES.get_or_init(|| {
-        let probe_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../monitor/tests/apps/probe");
-        let wasm_path = probe_dir.join("target/wasm32-wasip2/release/sbm_app_probe.wasm");
-        if !wasm_path.exists() {
-            let status = Command::new("cargo")
-                .args(["build", "--release", "--target", "wasm32-wasip2"])
-                .current_dir(&probe_dir)
-                .status()
-                .expect("cargo build probe wasm");
-            assert!(status.success(), "building sbm_app_probe failed");
-        }
-        std::fs::read(&wasm_path).expect("read sbm_app_probe.wasm")
-    })
-}
+use common::probe_wasm;
 
 struct ScopedHost {
     key: Option<String>,
@@ -70,7 +55,7 @@ fn echo_args(text: &str, count: u32) -> serde_json::Value {
 
 #[tokio::test]
 async fn resident_reuse_isolation_lru_and_detached_host() {
-    let wasm = build_probe_wasm();
+    let wasm = probe_wasm();
     let cache = tempdir().unwrap();
     let engine = build_engine(false).unwrap();
     let backend = ComponentBackend::load_with_engine_and_pool(
@@ -203,7 +188,7 @@ async fn resident_reuse_isolation_lru_and_detached_host() {
 
 #[tokio::test]
 async fn trap_timeout_cancel_and_memory_ceiling_evict_dirty_stores() {
-    let wasm = build_probe_wasm();
+    let wasm = probe_wasm();
     let cache = tempdir().unwrap();
     let engine = build_engine(false).unwrap();
     let backend = ComponentBackend::load_with_engine_and_pool(
@@ -309,7 +294,7 @@ async fn trap_timeout_cancel_and_memory_ceiling_evict_dirty_stores() {
 
 #[tokio::test]
 async fn trim_zero_prevents_in_flight_store_from_reentering_pool() {
-    let wasm = build_probe_wasm();
+    let wasm = probe_wasm();
     let cache = tempdir().unwrap();
     let engine = build_engine(false).unwrap();
     let backend = Arc::new(
@@ -384,7 +369,7 @@ async fn trim_zero_prevents_in_flight_store_from_reentering_pool() {
 }
 
 async fn bench_mode(label: &str, force_pulley: bool, iterations: usize) {
-    let wasm = build_probe_wasm();
+    let wasm = probe_wasm();
     let cache = tempdir().unwrap();
     let engine = build_engine(force_pulley).unwrap();
     let args = echo_args("benchmark-payload-0123456789", 42);

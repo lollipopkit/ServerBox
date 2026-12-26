@@ -5,6 +5,7 @@ SHELL := /bin/bash
 FLUTTER ?= flutter
 DART ?= dart
 CARGO ?= cargo
+PYTHON ?= python3
 DEVICE ?=
 TEST ?=
 PLATFORM ?=
@@ -16,7 +17,7 @@ DMG_AMD64_PATH ?=
 TAP_REPO_PATH ?=
 
 .PHONY: help deps pub-get run run-device analyze test test-one coverage \
-	gen gen-build gen-build-clean gen-l10n gen-proto build build-android build-ios \
+	gen gen-build gen-build-clean gen-l10n gen-proto bundled-plugins build build-android build-ios \
 	build-ios-nosign build-macos build-linux build-windows clean \
 	release-macos-dmg package-dmg sync-homebrew-cask monitor-dev monitor-deploy
 
@@ -41,6 +42,7 @@ help:
 		'  gen-proto          Regenerate the tombstone protobuf reader (needs protoc)' \
 		'' \
 		'Build targets:' \
+		'  bundled-plugins    Fetch the plugins that go into the app, where they are not current' \
 		'  build              Build via fl_build: make build PLATFORM=<android|ios|macos|linux|windows>' \
 		'  build-android      Build Android package' \
 		'  build-ios          Build iOS package' \
@@ -136,25 +138,34 @@ build:
 		echo 'PLATFORM is required. Example: make build PLATFORM=android'; \
 		exit 1; \
 	fi
+	@$(MAKE) --no-print-directory bundled-plugins
 	$(if $(findstring android,$(PLATFORM)),scripts/release/android-signing.sh) $(DART) run fl_build -p $(PLATFORM)
 
-build-android:
+# The plugins that go into the app are in `assets/plugins/`, built apart and not
+# in git: after a pull they are the old ones, and a new checkout has none.
+# Fetched where they are published as they are here; else this says what to run.
+bundled-plugins:
+	@$(PYTHON) scripts/plugin-dev.py check-bundled 2>/dev/null \
+		|| $(PYTHON) scripts/plugin-dev.py build-bundled --prebuilt-only \
+		|| $(PYTHON) scripts/plugin-dev.py check-bundled
+
+build-android: bundled-plugins
 	scripts/release/android-signing.sh $(DART) run fl_build -p android
 
-build-ios:
+build-ios: bundled-plugins
 	$(DART) run fl_build -p ios
 
-build-ios-nosign:
+build-ios-nosign: bundled-plugins
 	$(FLUTTER) build ios --release --no-codesign
 	bash scripts/release/package-unsigned-ipa.sh
 
-build-macos:
+build-macos: bundled-plugins
 	$(DART) run fl_build -p macos
 
-build-linux:
+build-linux: bundled-plugins
 	$(DART) run fl_build -p linux
 
-build-windows:
+build-windows: bundled-plugins
 	$(DART) run fl_build -p windows
 
 clean:

@@ -11,7 +11,7 @@ use crate::{
     core::config::Config,
     core::remote_access::RemoteAccess,
     core::trusted_proxies::TrustedProxies,
-    monitoring::{LiveSettings, SystemMetrics},
+    monitoring::{LiveSettings, SampleLog, SystemMetrics},
     monitoring::velocity::VelocityManager,
     utils::error::{MonitorError, Result},
 };
@@ -94,6 +94,8 @@ pub type WebError = ntex::web::WebError<Agent>;
 pub struct AppState {
     pub config: Arc<Config>,
     pub db: SqlitePool,
+    /// The samples not yet in the database — see `monitoring::SampleLog`.
+    pub samples: Arc<SampleLog>,
     pub current_metrics: Arc<RwLock<Option<SystemMetrics>>>,
     pub velocity_manager: Arc<RwLock<VelocityManager>>,
     /// Settings that apply immediately on save — see `LiveSettings` doc
@@ -299,6 +301,7 @@ impl AppState {
             remote_access.terminal.detached_timeout,
         ));
         Arc::new(Self {
+            samples: Arc::new(SampleLog::new(db.clone())),
             remote_access: Arc::new(remote_access),
             tls_active,
             trusted_proxies,

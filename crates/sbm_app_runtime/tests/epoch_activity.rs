@@ -1,9 +1,9 @@
 //! Its own test binary: the epoch activity count is process-wide.
 
+mod common;
+
 use std::future::poll_fn;
-use std::path::PathBuf;
 use std::pin::pin;
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,22 +15,10 @@ use tokio::sync::{Mutex, Notify};
 use sbm_app_runtime::engine::{EPOCH_TICK, build_engine, epoch_active_stores};
 use sbm_app_runtime::runtime::{AppError, AppHost, ComponentBackend, ExecOutput, ExportKind, InvokeError, PureSpecHost, ResidentPoolConfig};
 
+use common::probe_wasm;
+
 /// The activity count is the process's: one test at a time.
 static ALONE: Mutex<()> = Mutex::const_new(());
-
-fn build_probe_wasm() -> Vec<u8> {
-    let probe_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../monitor/tests/apps/probe");
-    let wasm_path = probe_dir.join("target/wasm32-wasip2/release/sbm_app_probe.wasm");
-    if !wasm_path.exists() {
-        let status = Command::new("cargo")
-            .args(["build", "--release", "--target", "wasm32-wasip2"])
-            .current_dir(&probe_dir)
-            .status()
-            .expect("cargo build probe wasm");
-        assert!(status.success(), "building sbm_app_probe failed");
-    }
-    std::fs::read(&wasm_path).expect("read sbm_app_probe.wasm")
-}
 
 /// `exec` parks until released, like a long host await.
 struct ParkedHost {
@@ -61,7 +49,7 @@ async fn a_busy_guest_yields_once_a_tick() {
     let _alone = ALONE.lock().await;
     let cache = tempdir().unwrap();
     let backend =
-        ComponentBackend::load_with_engine(build_engine(false).unwrap(), &build_probe_wasm(), "epoch-yield-test", cache.path()).unwrap();
+        ComponentBackend::load_with_engine(build_engine(false).unwrap(), probe_wasm(), "epoch-yield-test", cache.path()).unwrap();
     let wall = Duration::from_millis(300);
     let args = json!({});
     let mut spin = pin!(backend.invoke_with_wall(ExportKind::Api, "spin", &args, vec![], Arc::new(PureSpecHost), None, wall));
@@ -79,12 +67,12 @@ async fn a_busy_guest_yields_once_a_tick() {
 #[tokio::test]
 async fn host_awaits_and_idle_resident_stores_release_the_epoch_ticker() {
     let _alone = ALONE.lock().await;
-    let wasm = build_probe_wasm();
+    let wasm = probe_wasm();
     let cache = tempdir().unwrap();
     let backend = Arc::new(
         ComponentBackend::load_with_engine_and_pool(
             build_engine(false).unwrap(),
-            &wasm,
+            wasm,
             "epoch-activity-test",
             cache.path(),
             ResidentPoolConfig::default(),

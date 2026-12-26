@@ -12,6 +12,7 @@
 //! checks and signature); installing one is uploading it, so it waits for
 //! approval like any other.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, RwLock};
@@ -19,7 +20,7 @@ use std::sync::{Arc, LazyLock, RwLock};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::api::apps::{Package, read_package};
+use crate::api::apps::{Manifest, Package, Refusal, read_package};
 use crate::utils::lock::RwLockExt;
 
 /// Primary CDN index for first-party Wasm plugins (`.fsba`), shared with the
@@ -265,13 +266,52 @@ pub enum Source {
     Store,
 }
 
-/// A package on offer.
+/// A [`Package`] without its files.
+#[derive(Debug, Clone)]
+pub struct Listing {
+    pub manifest: Manifest,
+    pub sha256: String,
+    pub signed_by: Option<&'static str>,
+    pub publisher_key: Option<String>,
+}
+
+impl From<Package> for Listing {
+    fn from(p: Package) -> Self {
+        Self { manifest: p.manifest, sha256: p.sha256, signed_by: p.signed_by, publisher_key: p.publisher_key }
+    }
+}
+
+/// A package on offer, read and checked once and kept as it came: the twenty or
+/// so are 20 MB unpacked, and one of them is installed now and then.
 pub struct Offered {
-    pub bytes: Vec<u8>,
-    pub package: Package,
+    pub bytes: Cow<'static, [u8]>,
+    pub package: Listing,
     pub source: Source,
     /// The repository's address, for a store package.
     pub repo: Option<String>,
+}
+
+impl Offered {
+    /// The package whole, to install it.
+    pub fn unpack(&self) -> Result<Package, Refusal> {
+        read_package(&self.bytes)
+    }
+}
+
+/// [bytes] as [repo] offers them; [known] has what was read before, and is not
+/// read again where it is the same.
+fn store_offer(id: &str, bytes: Cow<'_, [u8]>, repo: Option<String>, known: &[Option<&Arc<Offered>>]) -> Result<Arc<Offered>, String> {
+    if let Some(same) = known.iter().flatten().find(|o| *o.bytes == *bytes) {
+        if same.source == Source::Store && same.repo == repo {
+            return Ok(Arc::clone(same));
+        }
+        return Ok(Arc::new(Offered { bytes: same.bytes.clone(), package: same.package.clone(), source: Source::Store, repo }));
+    }
+    let package = read_package(&bytes).map_err(|e| e.error.to_string())?;
+    if package.manifest.id() != id {
+        return Err(format!("it names {}", package.manifest.id()));
+    }
+    Ok(Arc::new(Offered { bytes: Cow::Owned(bytes.into_owned()), package: package.into(), source: Source::Store, repo }))
 }
 
 static SHIPPED: LazyLock<BTreeMap<String, Arc<Offered>>> = LazyLock::new(|| {
@@ -279,7 +319,7 @@ static SHIPPED: LazyLock<BTreeMap<String, Arc<Offered>>> = LazyLock::new(|| {
         .iter()
         .filter_map(|(id, bytes)| match read_package(bytes) {
             Ok(package) if package.manifest.id() == *id => {
-                Some((id.to_string(), Arc::new(Offered { bytes: bytes.to_vec(), package, source: Source::Bundled, repo: None })))
+                Some((id.to_string(), Arc::new(Offered { bytes: Cow::Borrowed(*bytes), package: package.into(), source: Source::Bundled, repo: None })))
             }
             Ok(p) => {
                 tracing::error!("shipped desk app {id} names {}", p.manifest.id());
@@ -360,7 +400,7 @@ fn read_local_bundled_dir(dir: &Path, out: &mut BTreeMap<String, Arc<Offered>>) 
             .and_then(|b| read_package(&b).map(|p| (b, p)).map_err(|e| e.error.to_string()))
         {
             Ok((bytes, package)) if package.manifest.id() == id => {
-                let candidate = Arc::new(Offered { bytes, package, source: Source::Bundled, repo: None });
+                let candidate = Arc::new(Offered { bytes: bytes.into(), package: package.into(), source: Source::Bundled, repo: None });
                 let picked = prefer_override(out.get(&id), candidate);
                 out.insert(id, picked);
             }
@@ -389,13 +429,14 @@ impl DeskCatalog {
     /// The store's packages as cached in [cache], merged with shipped and local
     /// bundled `.fsba` packages.
     pub fn new(cache: PathBuf) -> Self {
-        let store = read_cache(&cache);
         let mut bundled = SHIPPED.clone();
         // Iterate lowest-to-highest priority so higher-priority local dirs
         // (e.g. `SBM_PLUGINS_DIR`) override same-version shipped packages.
         for dir in local_bundled_dirs().into_iter().rev() {
             read_local_bundled_dir(&dir, &mut bundled);
         }
+        // After them: most of the store's are the same, and are not kept twice.
+        let store = read_cache(&cache, &bundled);
         Self {
             cache,
             bundled,
@@ -456,7 +497,7 @@ impl DeskCatalog {
         store
             .get(id)
             .filter(|o| verify_blake3(&o.bytes, expected_blake3))
-            .map(|o| o.bytes.clone())
+            .map(|o| o.bytes.to_vec())
     }
 
     /// Returns cached raw `.fsba` bytes for [id] if the cached store package
@@ -467,7 +508,7 @@ impl DeskCatalog {
         store
             .get(id)
             .filter(|o| o.package.sha256.eq_ignore_ascii_case(expected_sha256))
-            .map(|o| o.bytes.clone())
+            .map(|o| o.bytes.to_vec())
     }
 
     /// Returns cached raw `.fsba` bytes for [id] if present in the store cache
@@ -477,7 +518,7 @@ impl DeskCatalog {
             .read_locked()
             .get(id)
             .filter(|o| o.repo.as_deref() == Some(repo))
-            .map(|o| o.bytes.clone())
+            .map(|o| o.bytes.to_vec())
     }
 
     /// The repositories' packages as just read: [read] each repository's
@@ -490,7 +531,7 @@ impl DeskCatalog {
         for (address, files) in read {
             match files {
                 Ok(files) => {
-                    for (id, offered) in packages_in(address, files) {
+                    for (id, offered) in self.packages_in(address, files) {
                         // First repository wins unless it was unsigned and a
                         // later repository provides a first-party signed package.
                         match next.get(&id) {
@@ -577,7 +618,7 @@ impl DeskCatalog {
         let rank_of = |repo: Option<&str>| {
             repo.and_then(|r| priority.iter().position(|p| p == r)).unwrap_or(priority.len())
         };
-        let incoming = packages_in(address, files);
+        let incoming = self.packages_in(address, files);
         let incoming_ids: BTreeSet<&str> = incoming.keys().map(String::as_str).collect();
         let mut next = self.store.read_locked().clone();
         let mut removed = Vec::new();
@@ -613,6 +654,23 @@ impl DeskCatalog {
         removed
     }
 
+    /// A repository's `desk/<id>.fsba` files, each read whole; one that is
+    /// wrong is left out and said so.
+    fn packages_in(&self, address: &str, files: &[(String, Vec<u8>)]) -> BTreeMap<String, Arc<Offered>> {
+        let known = self.store.read_locked().clone();
+        let mut out = BTreeMap::new();
+        for (path, bytes) in files {
+            let Some(id) = path.strip_prefix("desk/").and_then(|n| n.strip_suffix(".fsba")).filter(|n| !n.contains('/')) else { continue };
+            match store_offer(id, Cow::Borrowed(bytes.as_slice()), Some(address.to_string()), &[known.get(id), self.bundled.get(id)]) {
+                Ok(offered) => {
+                    out.insert(id.to_string(), offered);
+                }
+                Err(e) => tracing::warn!("desk app catalog: {path}: {e}"),
+            }
+        }
+        out
+    }
+
     /// Re-offers retained lower-priority candidates (e.g. from `repos.toml`)
     /// without removing sibling packages owned by the same repository.
     pub fn restore_candidates_if(
@@ -634,10 +692,10 @@ impl DeskCatalog {
         let mut next = self.store.read_locked().clone();
         let mut updated = Vec::new();
         for (id, repo_addr, bytes) in candidates {
-            let Ok(package) = read_package(bytes) else { continue };
-            if package.manifest.id() != *id {
+            let Ok(offered) = store_offer(id, Cow::Borrowed(bytes.as_slice()), Some(repo_addr.clone()), &[next.get(id), self.bundled.get(id)]) else {
                 continue;
-            }
+            };
+            let package = &offered.package;
             let new_rank = rank_of(Some(repo_addr.as_str()));
             let replace = match next.get(id) {
                 None => true,
@@ -654,15 +712,7 @@ impl DeskCatalog {
             };
             if replace {
                 updated.push(id.clone());
-                next.insert(
-                    id.clone(),
-                    Arc::new(Offered {
-                        bytes: bytes.clone(),
-                        package,
-                        source: Source::Store,
-                        repo: Some(repo_addr.clone()),
-                    }),
-                );
+                next.insert(id.clone(), offered);
             }
         }
         self.persist_and_store(next, &updated, &[]);
@@ -715,26 +765,9 @@ fn newer(store: Option<&Arc<Offered>>, shipped: Option<&Arc<Offered>>) -> Option
     }
 }
 
-/// A repository's `desk/<id>.fsba` files, each read whole; one that is
-/// wrong is left out and said so.
-fn packages_in(address: &str, files: &[(String, Vec<u8>)]) -> BTreeMap<String, Arc<Offered>> {
-    let mut out = BTreeMap::new();
-    for (path, bytes) in files {
-        let Some(id) = path.strip_prefix("desk/").and_then(|n| n.strip_suffix(".fsba")).filter(|n| !n.contains('/')) else { continue };
-        match read_package(bytes) {
-            Ok(package) if package.manifest.id() == id => {
-                out.insert(id.to_string(), Arc::new(Offered { bytes: bytes.clone(), package, source: Source::Store, repo: Some(address.to_string()) }));
-            }
-            Ok(p) => tracing::warn!("desk app catalog: {path} names {}", p.manifest.id()),
-            Err(e) => tracing::warn!("desk app catalog: {path}: {}", e.error),
-        }
-    }
-    out
-}
-
 const SOURCE_SUFFIX: &str = ".source";
 
-fn read_cache(cache: &Path) -> BTreeMap<String, Arc<Offered>> {
+fn read_cache(cache: &Path, bundled: &BTreeMap<String, Arc<Offered>>) -> BTreeMap<String, Arc<Offered>> {
     let mut out = BTreeMap::new();
     let Ok(entries) = std::fs::read_dir(cache) else { return out };
     for entry in entries.flatten() {
@@ -746,12 +779,11 @@ fn read_cache(cache: &Path) -> BTreeMap<String, Arc<Offered>> {
             .map(|s| s.trim().to_string());
         match read_file_bounded(&path, crate::api::apps::MAX_PACKAGE_BYTES)
             .map_err(|e| e.to_string())
-            .and_then(|b| read_package(&b).map(|p| (b, p)).map_err(|e| e.error.to_string()))
+            .and_then(|bytes| store_offer(&id, Cow::Owned(bytes), repo, &[bundled.get(&id)]))
         {
-            Ok((bytes, package)) if package.manifest.id() == id => {
-                out.insert(id, Arc::new(Offered { bytes, package, source: Source::Store, repo }));
+            Ok(offered) => {
+                out.insert(id, offered);
             }
-            Ok(_) => tracing::warn!("desk app catalog: {} is not {id}", path.display()),
             Err(e) => tracing::warn!("desk app catalog: {}: {e}", path.display()),
         }
     }
@@ -820,7 +852,7 @@ mod tests {
         let (_, bytes) = BUNDLED.iter().find(|(id, _)| *id == "serverbox.cleanup").unwrap();
         let mut package = read_package(bytes).unwrap();
         package.manifest.version = version.into();
-        Arc::new(Offered { bytes: bytes.to_vec(), package, source, repo: None })
+        Arc::new(Offered { bytes: Cow::Borrowed(*bytes), package: package.into(), source, repo: None })
     }
 
     #[test]
@@ -834,6 +866,48 @@ mod tests {
     }
 
     #[test]
+    fn an_offer_unpacks_to_what_was_read() {
+        for (id, bytes) in BUNDLED {
+            let offered = &SHIPPED[*id];
+            assert!(matches!(offered.bytes, Cow::Borrowed(_)), "{id} is in the program already");
+            let whole = offered.unpack().unwrap();
+            assert_eq!(whole.sha256, offered.package.sha256);
+            assert_eq!(whole.sha256, read_package(bytes).unwrap().sha256);
+            assert!(whole.files.contains_key("manifest.json"));
+        }
+    }
+
+    #[test]
+    fn a_package_that_did_not_change_is_not_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = DeskCatalog::new(dir.path().join("cache"));
+        let (id, shipped) = BUNDLED[0];
+        let files = vec![(format!("desk/{id}.fsba"), shipped.to_vec())];
+        let priority = ["https://a.example".to_string(), "https://b.example".to_string()];
+        let in_store = |catalog: &DeskCatalog| catalog.store.read_locked().get(id).cloned().unwrap();
+
+        catalog.apply_repo_if(&priority[0], &Ok(files.clone()), &priority, || true);
+        let first = in_store(&catalog);
+        assert_eq!((first.source, first.repo.as_deref()), (Source::Store, Some("https://a.example")));
+        // The same bytes as the shipped one: not held twice.
+        assert!(matches!(first.bytes, Cow::Borrowed(_)));
+
+        let known = catalog.packages_in(&priority[0], &files);
+        assert!(Arc::ptr_eq(&known[id], &first));
+        let elsewhere = catalog.packages_in(&priority[1], &files);
+        assert_eq!(elsewhere[id].repo.as_deref(), Some("https://b.example"));
+
+        // And from the cache at the next start.
+        let again = in_store(&DeskCatalog::new(dir.path().join("cache")));
+        assert!(matches!(again.bytes, Cow::Borrowed(_)));
+        assert_eq!(again.repo.as_deref(), Some("https://a.example"));
+
+        let mut wrong = files;
+        wrong[0].0 = "desk/serverbox.other.fsba".into();
+        assert!(catalog.packages_in(&priority[0], &wrong).is_empty());
+    }
+
+    #[test]
     fn unsigned_store_package_cannot_shadow_first_party_bundled() {
         let make = |version: &str, source: Source, signed_by: Option<&'static str>| {
             let (_, bytes) = BUNDLED.iter().find(|(id, _)| *id == "serverbox.cleanup").unwrap();
@@ -841,7 +915,7 @@ mod tests {
             package.manifest.publisher = "serverbox".into();
             package.manifest.version = version.into();
             package.signed_by = signed_by;
-            Arc::new(Offered { bytes: bytes.to_vec(), package, source, repo: None })
+            Arc::new(Offered { bytes: Cow::Borrowed(*bytes), package: package.into(), source, repo: None })
         };
         let bundled = make("0.1.0", Source::Bundled, Some("serverbox-plugin-mldsa87-2026"));
         let unsigned_store = make("9.9.9", Source::Store, None);
@@ -856,7 +930,7 @@ mod tests {
         let make = |version: &str, source: Source, signed_by: Option<&'static str>| {
             let mut package = offered(version, source).package.clone();
             package.signed_by = signed_by;
-            Arc::new(Offered { bytes: Vec::new(), package, source, repo: None })
+            Arc::new(Offered { bytes: Cow::Borrowed(&[]), package, source, repo: None })
         };
         let catalog = |store: Arc<Offered>, bundled: Arc<Offered>| DeskCatalog {
             cache: PathBuf::new(),
