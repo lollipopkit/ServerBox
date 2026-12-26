@@ -55,11 +55,12 @@ pub struct RemoteAccessConfig {
     /// Serve everything beyond reading the numbers to callers on a plaintext
     /// network link.
     ///
-    /// TLS, or a loopback peer (a same-host reverse proxy), unless this is on.
-    /// A private source address does not prove a path is encrypted, so it is
-    /// off by default and only an operator editing this file can turn it on;
-    /// the app has a second, per-server opt-in before it will send anything
-    /// over HTTP.
+    /// TLS, a loopback peer (a same-host reverse proxy), or a Tailscale peer
+    /// (`100.64.0.0/10` / `fd7a:115c:a1e0::/48`), unless this is on. A private
+    /// source address alone does not prove a path is encrypted, so it is off by
+    /// default and only an operator editing this file can turn it on; the app
+    /// has a second, per-server opt-in before it will send anything over HTTP
+    /// to other remote addresses.
     #[serde(default)]
     pub allow_insecure: bool,
 

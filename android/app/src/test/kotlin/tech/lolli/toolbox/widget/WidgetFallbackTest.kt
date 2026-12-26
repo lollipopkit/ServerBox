@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.URL
 import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -156,6 +157,43 @@ class WidgetFallbackTest {
         )
         assertEquals("{}", WidgetApi.get(srv, "/api/v1/metrics", "t"))
         assertEquals(1, hits())
+    }
+
+    @Test
+    fun tailnetHostsAreSendableWithoutOptIn() {
+        val srv = server(addr = "http://100.64.0.1:3770", allowInsecure = false)
+        assertTrue(WidgetApi.isSendable(srv, URL("http://100.64.0.1:3770/api/v1/metrics")))
+        assertTrue(WidgetApi.isSendable(srv, URL("http://100.127.255.254:3770/api/v1/metrics")))
+        assertTrue(WidgetApi.isSendable(srv, URL("http://[fd7a:115c:a1e0::1]:3770/api/v1/metrics")))
+        assertTrue(WidgetApi.isSendable(srv, URL("http://box.tail1234.ts.net:3770/api/v1/metrics")))
+        assertTrue(WidgetApi.isTailnetHost("::ffff:100.64.0.10"))
+        assertTrue(WidgetApi.isTailnetHost("100.64.0.1."))
+        assertTrue(WidgetApi.isTailnetHost("[FD7A:115C:A1E0::1]"))
+    }
+
+    @Test
+    fun loopbackAddressesAreSendableWithoutOptIn() {
+        val srv = server(addr = "http://127.0.0.2:3770", allowInsecure = false)
+        assertTrue(WidgetApi.isSendable(srv, URL("http://127.0.0.2:3770/api/v1/metrics")))
+        assertTrue(WidgetApi.isSendable(srv, URL("http://[::ffff:127.0.0.1]:3770/api/v1/metrics")))
+        assertTrue(WidgetApi.isLoopbackHost("127.0.0.1"))
+        assertTrue(WidgetApi.isLoopbackHost("::1"))
+        assertFalse(WidgetApi.isLoopbackHost("128.0.0.1"))
+    }
+
+    @Test
+    fun nonTailnetPlaintextNeedsOptIn() {
+        val srv = server(addr = "http://example.com:3770", allowInsecure = false)
+        assertFalse(WidgetApi.isSendable(srv, URL("http://example.com:3770/api/v1/metrics")))
+        assertFalse(WidgetApi.isSendable(srv, URL("http://100.63.255.255:3770/api/v1/metrics")))
+        assertFalse(WidgetApi.isSendable(srv, URL("http://100.128.0.1:3770/api/v1/metrics")))
+        assertFalse(WidgetApi.isTailnetHost("ts.net"))
+        assertFalse(WidgetApi.isTailnetHost(".ts.net"))
+        assertFalse(WidgetApi.isTailnetHost("a..ts.net"))
+        assertFalse(WidgetApi.isTailnetHost("a.ts.net.example.com"))
+        assertFalse(WidgetApi.isTailnetHost("fd7b:115c:a1e0::1"))
+        assertTrue(WidgetApi.isSendable(server(addr = "http://example.com", allowInsecure = true), URL("http://example.com/")))
+        assertTrue(WidgetApi.isSendable(srv, URL("https://example.com/")))
     }
 
     @Test

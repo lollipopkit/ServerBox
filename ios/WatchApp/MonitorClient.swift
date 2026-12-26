@@ -9,6 +9,7 @@
 //  on Wi-Fi away from its phone still updates.
 //
 
+import Darwin
 import Foundation
 
 /// `sbm_parser::protocol::PROTOCOL`, named in `X-SBM-Protocol`;
@@ -160,9 +161,10 @@ final class MonitorClient: NSObject {
     /// Whether a bearer token may go to this URL.
     ///
     /// The same question the phone asks before every request, and the home
-    /// widget after it. Loopback counts as secure without TLS — that is the
-    /// reverse proxy on the same host, which really is encrypted — and
-    /// everything else in plaintext needs the endpoint's own opt-in.
+    /// widget after it. Loopback and Tailscale count as secure without TLS —
+    /// the reverse proxy on the same host and the tailnet tunnel really are
+    /// encrypted — and everything else in plaintext needs the endpoint's own
+    /// opt-in.
     private static func isSendable(_ url: URL, allowInsecure: Bool) -> Bool {
         guard let scheme = url.scheme?.lowercased(),
               let host = url.host?.lowercased(), !host.isEmpty
@@ -170,7 +172,46 @@ final class MonitorClient: NSObject {
         if scheme == "https" { return true }
         guard scheme == "http" else { return false }
         if allowInsecure { return true }
-        return host == "localhost" || host == "127.0.0.1" || host == "::1"
+        return isSecurePlaintextHost(host)
+    }
+
+    /// Loopback or a Tailscale address (`100.64.0.0/10`,
+    /// `fd7a:115c:a1e0::/48`, or `*.ts.net`), mirroring the app's
+    /// `isTailnetHost`.
+    private static func isSecurePlaintextHost(_ raw: String) -> Bool {
+        var host = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if host.hasPrefix("["), host.hasSuffix("]"), host.count > 2 {
+            host = String(host.dropFirst().dropLast())
+        }
+        if host.hasSuffix(".") { host.removeLast() }
+        if host.isEmpty { return false }
+        if host == "localhost" { return true }
+        if host.hasSuffix(".ts.net"), host.count > ".ts.net".count,
+           !host.hasPrefix("."), !host.contains("..") {
+            return true
+        }
+        let literal = host.split(separator: "%", maxSplits: 1).first.map { String($0) } ?? host
+        var v4 = in_addr()
+        if inet_pton(AF_INET, literal, &v4) == 1 {
+            let bytes = withUnsafeBytes(of: &v4) { Array($0) }
+            if bytes[0] == 127 { return true }
+            return bytes[0] == 100 && (bytes[1] & 0xC0) == 64
+        }
+        var v6 = in6_addr()
+        if inet_pton(AF_INET6, literal, &v6) == 1 {
+            let bytes = withUnsafeBytes(of: &v6) { Array($0) }
+            if bytes[0..<15].allSatisfy({ $0 == 0 }), bytes[15] == 1 {
+                return true
+            }
+            if bytes[0..<10].allSatisfy({ $0 == 0 }),
+               bytes[10] == 0xff, bytes[11] == 0xff {
+                if bytes[12] == 127 { return true }
+                return bytes[12] == 100 && (bytes[13] & 0xC0) == 64
+            }
+            return bytes[0] == 0xfd && bytes[1] == 0x7a && bytes[2] == 0x11
+                && bytes[3] == 0x5c && bytes[4] == 0xa1 && bytes[5] == 0xe0
+        }
+        return false
     }
 
     private static func normalizeBase(_ raw: String) -> String {

@@ -24,7 +24,7 @@ App 和 Monitor 使用同一个协议版本号（`sbm_parser::protocol`）。只
 
 App 通过 `GET /api/v1/capabilities` 查询 Monitor 支持的功能，以及当前调用者能否使用它们。返回内容包括：
 
-- `access`：`ok`，为 false 时还带有 `why`。`insecure_transport` 表示请求需要 TLS、loopback 调用方、来自 `[server] trusted_proxies` 且转发 HTTPS 的反向代理，或 `[remote_access] allow_insecure`。watch token 的 `access` 是 `{"ok": false}`。
+- `access`：`ok`，为 false 时还带有 `why`。`insecure_transport` 表示请求需要 TLS、loopback 或 Tailscale 调用方、来自 `[server] trusted_proxies` 且转发 HTTPS 的反向代理，或 `[remote_access] allow_insecure`。watch token 的 `access` 是 `{"ok": false}`。
 - `features`：Monitor 提供的机器管理 endpoint，例如 `power`。名称在列表中且 `access.ok` 时，客户端才提供对应页面。`container_exec`、`iperf` 和 `tmux` 是终端的 target，不是页面；各自只在列出时提供。`alerts`、`audit` 和 `live` 对应 Monitor 标签页的各部分（`GET /alerts`、`GET /audit`、`/live*`），`desk` 对应其中的通知。`update` 对应 `GET /update`：Monitor 的版本、读到的最新 release（`?check=1` 重新读取）、`outdated`、安装方式（`install`：`script`、`container`、`nix`、`other`），`script` 时还有用于更新的 `command`、启动更新是否需要 sudo 密码，以及上一次更新的 `run`（状态和输出）。`POST /update/run` 在 Monitor 之外启动更新，更新不受 Monitor 重启影响。
 
 不要仅根据 Monitor 版本或默认配置推断功能是否可用；应读取运行中 Monitor
@@ -107,7 +107,7 @@ MCP 客户端（Claude Code、Claude Desktop 或任何 Streamable HTTP 客户端
 | `GET /api/v1/api-tokens/policy` | 全局 MCP 权限上限（`scopes`、`commands`、`config_scopes`） |
 | `PUT /api/v1/api-tokens/policy` | 更新全局 `scopes` 与 `commands`；需 `current_password`（再次验证），无需重启立即生效。会写入 audit |
 
-权限默认开放（全部 scope 与 `allow_all` 命令策略），并可在三层交集中收紧：`config.toml`（`[mcp]`）、界面管理的全局策略（`mcp_policy`）以及单个 token 自身的权限。不存在用于管理 token 或账号本身的 scope。与写操作一致，使用 API token 需要 TLS 或 loopback 调用方；修改密码会删除全部 token，列表会记录每个 token 的最近使用时间（最多每分钟更新一次）。
+权限默认开放（全部 scope 与 `allow_all` 命令策略），并可在三层交集中收紧：`config.toml`（`[mcp]`）、界面管理的全局策略（`mcp_policy`）以及单个 token 自身的权限。不存在用于管理 token 或账号本身的 scope。与写操作一致，使用 API token 需要 TLS、loopback 或 Tailscale 调用方；修改密码会删除全部 token，列表会记录每个 token 的最近使用时间（最多每分钟更新一次）。
 
 协议、token 格式、scope、工具目录以及经由 shell 访问的通用工具（`containers`、`tmux`、`run_command` 及相关操作）均由 `crates/sbm_mcp` 实现，与 App 内置 MCP server 共享。
 
@@ -151,7 +151,7 @@ MCP 通道不接收 `sudo` 密码：需要 root 的操作会返回 `sudo_rejecte
 
 ### 传输安全
 
-除只读查询外的所有操作均要求使用 TLS 加密、本机回环（loopback，含双栈监听下的 IPv4-mapped IPv6 `::ffff:127.0.0.0/104`）调用，或来自 `[server] trusted_proxies` 白名单且携带 `X-Forwarded-Proto: https` / `Forwarded: proto=https` 的反向代理，除非显式配置了 `[remote_access] allow_insecure = true`（旧版单端点 `[remote_access.terminal] allow_insecure` 与 `[remote_access.fs] allow_insecure` 已废弃，不再静默提升为全局明文放行，启动时会打印迁移告警）。此外，当客户端通过明文 HTTP 连接时，还需在应用内为该服务器开启 **允许不安全 HTTP**。若未满足上述条件，`/capabilities` 接口返回的 `access` 会标记 `why: insecure_transport`，且相关写操作接口均会返回 `403 forbidden`。
+除只读查询外的所有操作均要求使用 TLS 加密、本机回环（loopback，含双栈监听下的 IPv4-mapped IPv6 `::ffff:127.0.0.0/104`）或 Tailscale 对端（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`）调用，或来自 `[server] trusted_proxies` 白名单且携带 `X-Forwarded-Proto: https` / `Forwarded: proto=https` 的反向代理，除非显式配置了 `[remote_access] allow_insecure = true`（旧版单端点 `[remote_access.terminal] allow_insecure` 与 `[remote_access.fs] allow_insecure` 已废弃，不再静默提升为全局明文放行，启动时会打印迁移告警）。此外，App、手表和小组件扩展默认允许通过明文 HTTP 连接本机回环和 Tailscale 地址（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`、`*.ts.net`）；连接其他远程 Monitor 地址时，还需在应用内为该服务器开启 **允许不安全 HTTP**。Tailscale 判定基于 Monitor 看到的直连 TCP 对端地址，因此 Docker 端口映射、反向代理或子网路由会表现为非 Tailscale 对端，仍需 TLS 或通过 `trusted_proxies` 转发 HTTPS。若未满足上述条件，`/capabilities` 接口返回的 `access` 会标记 `why: insecure_transport`，且相关写操作接口均会返回 `403 forbidden`。
 
 ### Monitor 标签页 endpoint
 

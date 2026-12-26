@@ -328,7 +328,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get monitorAllowInsecureHttpTip =>
-      'Only on a trusted private network that encrypts the transport itself, such as Tailscale';
+      'Only on a trusted private network that encrypts the transport itself';
 
   @override
   String monitorHttpTip(String url) {
@@ -1896,7 +1896,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get plainHttpEditTip =>
-      'Credentials and metrics cross the network unencrypted. Keep it to a LAN or a Tailscale address, or put the Monitor behind TLS.';
+      'Credentials and metrics cross the network unencrypted. Keep it to a LAN, or put the Monitor behind TLS.';
 
   @override
   String get behaviour => 'Behaviour';

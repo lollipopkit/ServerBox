@@ -1,7 +1,8 @@
 /// Why a `monitor` agent refuses everything beyond reading, as it says it —
 /// see `docs/src/content/docs/development/monitor-agent.md`.
 enum MonitorAccessWhy {
-  /// Plaintext HTTP away from loopback, without the agent's `allow_insecure`.
+  /// Plaintext HTTP away from loopback and Tailscale, without the agent's
+  /// `allow_insecure`.
   insecureTransport,
 
   /// A reason a later agent added. Read as "refused" with no more said.

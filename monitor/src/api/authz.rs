@@ -5,8 +5,8 @@
 //! agent narrows that (`docs/src/content/docs/development/monitor-agent.md`). What is left to
 //! decide per request is the credential — a panel JWT issued after the
 //! password was last set, or a watch token that only reads — and the
-//! transport: anything beyond reading the numbers needs TLS, a loopback peer,
-//! or a `[server] trusted_proxies` peer forwarding HTTPS unless
+//! transport: anything beyond reading the numbers needs TLS, a loopback or
+//! Tailscale peer, or a `[server] trusted_proxies` peer forwarding HTTPS unless
 //! `[remote_access] allow_insecure` says otherwise.
 
 use std::sync::Arc;
@@ -243,8 +243,9 @@ pub fn log_insecure_transport(req: &HttpRequest, state: &AppState) {
                 peer = %ip,
                 forwarded_https,
                 "Remote access refused over plaintext peer {ip} (forwarded_https={forwarded_https}): \
-                 if behind a reverse proxy, add \"{ip}\" (or its CIDR) to [server] trusted_proxies, \
-                 proxy over 127.0.0.1, enable [server.tls], or set [remote_access] allow_insecure = true"
+                 connect over Tailscale (100.64.0.0/10 or fd7a:115c:a1e0::/48), if behind a reverse \
+                 proxy add \"{ip}\" (or its CIDR) to [server] trusted_proxies, proxy over 127.0.0.1, \
+                 enable [server.tls], or set [remote_access] allow_insecure = true"
             );
         }
         None => {

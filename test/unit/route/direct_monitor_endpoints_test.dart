@@ -93,18 +93,18 @@ void main() {
     );
     final nodes = [
       node('a', 'https://a.example:3770'),
-      node('b', 'http://100.64.0.1:3770'),
+      node('b', 'http://10.0.0.1:3770'),
     ];
     expect(
       SpiRouteQuery.insecureMonitorEndpointOf(
         spiOf(nodes),
         nodesById: {for (final n in nodes) n.id: n},
       ),
-      (addr: 'http://100.64.0.1:3770', isPrimary: false),
+      (addr: 'http://10.0.0.1:3770', isPrimary: false),
     );
     final optedIn = [
       nodes[0],
-      node('b', 'http://100.64.0.1:3770', allowInsecure: true),
+      node('b', 'http://10.0.0.1:3770', allowInsecure: true),
     ];
     expect(
       SpiRouteQuery.insecureMonitorEndpointOf(

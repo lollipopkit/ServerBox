@@ -2391,11 +2391,12 @@ extension _Actions on _ServerEditPageState {
       wol: wol,
     );
 
-    // Warn when an enabled Monitor route uses plaintext HTTP without allowInsecure.
+    // Warn when an enabled Monitor route uses plaintext HTTP that needs the
+    // per-server opt-in.
     final needsInsecureOptIn = pruned.routes.any((r) {
       if (!r.enabled) return false;
       final n = merged.nodesById[r.nodeId];
-      return n is MonitorNode && n.url.isScheme('http') && !n.allowInsecure;
+      return n is MonitorNode && n.needsInsecureOptIn;
     });
     if (needsInsecureOptIn) {
       Toast.warn(

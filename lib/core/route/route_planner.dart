@@ -1,5 +1,5 @@
+import 'package:server_box/core/utils/tailnet.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
-import 'package:server_box/data/model/route/legacy_spi.dart' show isTailnetHost;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';

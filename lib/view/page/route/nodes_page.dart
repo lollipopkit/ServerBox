@@ -10,6 +10,7 @@ import 'package:server_box/core/ssh/control_master.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/core/tailscale/tailcat_addr.dart';
+import 'package:server_box/core/utils/secure_endpoint.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
@@ -716,7 +717,10 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
             ),
         ];
       case NodeKind.monitor:
-        final isHttp = _urlCtrl.text.trim().toLowerCase().startsWith('http://');
+        final rawUrl = _urlCtrl.text.trim();
+        final isHttp = rawUrl.toLowerCase().startsWith('http://');
+        final needsInsecure = isHttp &&
+            !isSecureRemoteEndpoint(Uri.tryParse(rawUrl) ?? Uri());
         return [
           Input(
             controller: _urlCtrl,
@@ -754,7 +758,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
               trailing: const Icon(Icons.keyboard_arrow_right),
               onTap: () => _reviewMonitorCert(allNodes),
             ).cardx,
-          if (isHttp || _allowInsecure)
+          if (needsInsecure || _allowInsecure)
             ListTile(
               leading: const Icon(Icons.warning_amber_rounded),
               title: Text(l10n.monitorAllowInsecureHttp),

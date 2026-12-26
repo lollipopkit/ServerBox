@@ -315,8 +315,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get copyConnectionTrace => '연결 추적 복사';
 
   @override
-  String get monitorAllowInsecureHttpTip =>
-      'HTTP 외에 전송 자체가 암호화되는 신뢰할 수 있는 사설망에서만. 예를 들어 Tailscale';
+  String get monitorAllowInsecureHttpTip => '전송 자체가 암호화되는 신뢰할 수 있는 사설망에서만';
 
   @override
   String monitorHttpTip(String url) {
@@ -1805,7 +1804,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get plainHttpEditTip =>
-      '자격 증명과 측정값이 암호화되지 않은 채 네트워크를 지납니다. LAN이나 Tailscale 주소로 제한하거나, Monitor를 TLS 뒤에 두세요.';
+      '자격 증명과 측정값이 암호화되지 않은 채 네트워크를 지납니다. LAN으로 제한하거나, Monitor를 TLS 뒤에 두세요.';
 
   @override
   String get behaviour => '동작';

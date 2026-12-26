@@ -1820,10 +1820,15 @@ extension _Widgets on _ServerEditPageState {
         _monitor.addrCtrl,
         _dismissedMonHintKey,
         _useSsh,
+        _monitor.allowInsecure,
       ]),
       builder: (context, _) {
+        final rawAddr = _monitor.addrCtrl.text.trim();
+        final isHttp = rawAddr.toLowerCase().startsWith('http://');
+        final needsInsecure =
+            isHttp && !isSecureRemoteEndpoint(Uri.tryParse(rawAddr) ?? Uri());
         final plain =
-            _monitor.addrCtrl.text.trim().toLowerCase().startsWith('http://');
+            isHttp && (needsInsecure || _monitor.allowInsecure.value);
         final monHint = detectMonitorUrlHint(_monitor.addrCtrl.text);
         final showMonHint =
             monHint != null && _dismissedMonHintKey.value != monHint.key;
@@ -1887,8 +1892,8 @@ extension _Widgets on _ServerEditPageState {
   ///
   /// `Allow HTTP` is not a setting that happens to sit near a warning — it *is*
   /// the warning's answer, and the app refuses to call a plain-http URL
-  /// without it. Separated, the switch read as an option and the warning read
-  /// as something that had already been decided.
+  /// outside loopback and Tailscale without it. Separated, the switch read as
+  /// an option and the warning read as something that had already been decided.
   Widget _buildPlainHttpCallout() {
     final scheme = Theme.of(context).colorScheme;
     return CardX(

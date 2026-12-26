@@ -390,7 +390,7 @@
   "@copyConnectionTrace": {
     "description": "Action label to copy a redacted connection trace for bug reports."
   },
-  "monitorAllowInsecureHttpTip": "Only on a trusted private network that encrypts the transport itself, such as Tailscale",
+  "monitorAllowInsecureHttpTip": "Only on a trusted private network that encrypts the transport itself",
   "@monitorAllowInsecureHttpTip": {
     "description": "Help text for the monitor allow insecure HTTP setting or action."
   },
@@ -2453,7 +2453,7 @@
   "@monitorAgent": {
     "description": "User-facing label or message for Monitor."
   },
-  "plainHttpEditTip": "Credentials and metrics cross the network unencrypted. Keep it to a LAN or a Tailscale address, or put the Monitor behind TLS.",
+  "plainHttpEditTip": "Credentials and metrics cross the network unencrypted. Keep it to a LAN, or put the Monitor behind TLS.",
   "@plainHttpEditTip": {
     "description": "Help text for the plain HTTP edit setting or action."
   },

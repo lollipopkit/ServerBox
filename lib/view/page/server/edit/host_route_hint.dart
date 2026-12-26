@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:server_box/core/tailscale/tailcat_addr.dart';
-import 'package:server_box/data/model/route/legacy_spi.dart';
+import 'package:server_box/core/utils/tailnet.dart';
 import 'package:server_box/data/model/route/node.dart';
 
 /// Special route/hop kind inferred from a Simple-mode host or URL input.

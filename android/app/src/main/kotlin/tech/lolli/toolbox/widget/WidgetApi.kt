@@ -10,6 +10,7 @@ import tech.lolli.toolbox.ExitTraceReader
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.security.KeyStore
@@ -329,23 +330,127 @@ object WidgetApi {
     /**
      * Whether this connection may carry a credential.
      *
-     * The same question the app asks before every request. Loopback counts as
-     * secure without TLS — the reverse-proxy-on-the-same-host case, which
-     * really is encrypted — and everything else in plaintext needs the
-     * server's own opt-in.
+     * The same question the app asks before every request. Loopback and
+     * Tailscale count as secure without TLS — the reverse proxy on the same
+     * host and the tailnet tunnel really are encrypted — and everything else
+     * in plaintext needs the server's own opt-in.
      *
      * Distinct from `usesCleartextTraffic` in the manifest, which answers
      * whether this *process* may speak plaintext at all. That flag is what
      * makes an `http://` request possible; this is what decides whether one is
      * allowed to carry a bearer token.
      */
-    private fun isSendable(server: WidgetStore.WidgetServer, url: URL): Boolean {
+    internal fun isSendable(server: WidgetStore.WidgetServer, url: URL): Boolean {
         if (url.protocol.equals("https", ignoreCase = true)) return true
         if (!url.protocol.equals("http", ignoreCase = true)) return false
         if (server.allowInsecure) return true
         val host = url.host?.lowercase(Locale.ROOT) ?: return false
-        return host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+        return isSecurePlaintextHost(host)
     }
+
+    /** Loopback or a Tailscale address, mirroring the app's `isTailnetHost`. */
+    internal fun isSecurePlaintextHost(rawHost: String): Boolean {
+        var host = rawHost.trim().lowercase(Locale.ROOT)
+        if (host.startsWith("[") && host.endsWith("]") && host.length > 2) {
+            host = host.substring(1, host.length - 1)
+        }
+        if (host.endsWith(".")) host = host.dropLast(1)
+        if (host.isEmpty()) return false
+        return host == "localhost" ||
+            isLoopbackHost(host) ||
+            isTailnetHost(host)
+    }
+
+    /** `127.0.0.0/8`, `::1`, or an IPv4-mapped loopback address. */
+    internal fun isLoopbackHost(rawHost: String): Boolean {
+        var host = rawHost.trim().lowercase(Locale.ROOT)
+        if (host.startsWith("[") && host.endsWith("]") && host.length > 2) {
+            host = host.substring(1, host.length - 1)
+        }
+        if (host.endsWith(".")) host = host.dropLast(1)
+        if (host.isEmpty()) return false
+        val literal = host.substringBefore('%')
+        if (literal.contains(':')) {
+            val bytes = try {
+                InetAddress.getByName(literal).address
+            } catch (_: Exception) {
+                return false
+            }
+            if (bytes.size == 4) return bytes[0] == 127.toByte()
+            if (bytes.size == 16) {
+                if (bytes.take(15).all { it == 0.toByte() } && bytes[15] == 1.toByte()) {
+                    return true
+                }
+                val mapped = bytes.take(10).all { it == 0.toByte() } &&
+                    bytes[10] == 0xff.toByte() && bytes[11] == 0xff.toByte()
+                return mapped && bytes[12] == 127.toByte()
+            }
+            return false
+        }
+        val octets = parseIpv4(literal) ?: return false
+        return octets[0] == 127.toByte()
+    }
+
+    /** `100.64.0.0/10`, `fd7a:115c:a1e0::/48`, or `*.ts.net`. */
+    internal fun isTailnetHost(rawHost: String): Boolean {
+        var host = rawHost.trim().lowercase(Locale.ROOT)
+        if (host.startsWith("[") && host.endsWith("]") && host.length > 2) {
+            host = host.substring(1, host.length - 1)
+        }
+        if (host.endsWith(".")) host = host.dropLast(1)
+        if (host.isEmpty()) return false
+        if (host.endsWith(".ts.net") &&
+            host.length > ".ts.net".length &&
+            !host.startsWith(".") &&
+            !host.contains("..")
+        ) {
+            return true
+        }
+        val literal = host.substringBefore('%')
+        if (literal.contains(':')) {
+            val bytes = try {
+                InetAddress.getByName(literal).address
+            } catch (_: Exception) {
+                return false
+            }
+            if (bytes.size == 4) return isTailnetV4(bytes)
+            if (bytes.size == 16) {
+                val mapped = bytes.take(10).all { it == 0.toByte() } &&
+                    bytes[10] == 0xff.toByte() && bytes[11] == 0xff.toByte()
+                if (mapped) return isTailnetV4(bytes.subList(12, 16))
+                return bytes[0] == 0xfd.toByte() &&
+                    bytes[1] == 0x7a.toByte() &&
+                    bytes[2] == 0x11.toByte() &&
+                    bytes[3] == 0x5c.toByte() &&
+                    bytes[4] == 0xa1.toByte() &&
+                    bytes[5] == 0xe0.toByte()
+            }
+            return false
+        }
+        val octets = parseIpv4(literal) ?: return false
+        return isTailnetV4(octets)
+    }
+
+    private fun parseIpv4(literal: String): List<Byte>? {
+        val parts = literal.split('.')
+        if (parts.size != 4) return null
+        val octets = ByteArray(4)
+        for (i in 0 until 4) {
+            val part = parts[i]
+            if (part.isEmpty() || part.length > 3 || part.any { it !in '0'..'9' }) {
+                return null
+            }
+            val value = part.toIntOrNull() ?: return null
+            if (value !in 0..255) return null
+            octets[i] = value.toByte()
+        }
+        return octets.toList()
+    }
+
+    private fun isTailnetV4(bytes: List<Byte>): Boolean =
+        bytes.size == 4 &&
+            bytes[0] == 100.toByte() &&
+            (bytes[1].toInt() and 0xC0) == 64
 
     /** Which address answered last, per server, tried first next time. */
     private val lastGood = ConcurrentHashMap<String, String>()

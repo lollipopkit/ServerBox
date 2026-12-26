@@ -86,7 +86,7 @@ SSH 配置位于 `ssh` 对象内。导入时会自动提升为有序路由（`Sp
 
 每台服务器至少需配置一种连接方式。若同时省略 `ssh` 和 `monitorHttp`，导入后将无法连接该主机。
 
-`allowInsecure` 默认为 `false`。仅在确需通过明文 HTTP 连接 Monitor 时才设为 `true`（包括连接非回环的内网 IP 地址）。此外，Monitor 还会根据自身的 `allow_insecure` 配置，单独检查敏感接口是否允许明文访问。
+`allowInsecure` 默认为 `false`。仅在确需通过明文 HTTP 连接 Tailscale 之外的非回环地址时才设为 `true`；本机回环和 Tailscale 地址（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`、`*.ts.net`）无需开启。此外，Monitor 还会根据自身的 `allow_insecure` 配置，单独检查敏感接口是否允许明文访问。
 
 ## 导入步骤
 

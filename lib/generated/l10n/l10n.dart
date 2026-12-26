@@ -697,7 +697,7 @@ abstract class AppLocalizations {
   /// Help text for the monitor allow insecure HTTP setting or action.
   ///
   /// In en, this message translates to:
-  /// **'Only on a trusted private network that encrypts the transport itself, such as Tailscale'**
+  /// **'Only on a trusted private network that encrypts the transport itself'**
   String get monitorAllowInsecureHttpTip;
 
   /// Help text for the monitor HTTP setting or action.
@@ -3324,7 +3324,7 @@ abstract class AppLocalizations {
   /// Help text for the plain HTTP edit setting or action.
   ///
   /// In en, this message translates to:
-  /// **'Credentials and metrics cross the network unencrypted. Keep it to a LAN or a Tailscale address, or put the Monitor behind TLS.'**
+  /// **'Credentials and metrics cross the network unencrypted. Keep it to a LAN, or put the Monitor behind TLS.'**
   String get plainHttpEditTip;
 
   /// User-facing label or message for behaviour.

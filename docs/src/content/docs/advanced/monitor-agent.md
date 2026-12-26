@@ -64,13 +64,14 @@ Keep these details in mind:
   what the system account it runs as may do. Do not move it to root to make
   something work; tell me what that account lacks instead.
 - Everything beyond reading the numbers needs TLS, a loopback caller (a
-  same-host proxy forwarding to 127.0.0.1 / [::1]), or a proxy listed in
+  same-host proxy forwarding to 127.0.0.1 / [::1]), a Tailscale peer
+  (`100.64.0.0/10` or `fd7a:115c:a1e0::/48`), or a proxy listed in
   `[server] trusted_proxies` forwarding `X-Forwarded-Proto: https` or
   `Forwarded: proto=https`. If the Monitor binds 127.0.0.1, or a same-host
   proxy terminates TLS over loopback, nothing more is needed; for a Docker
   bridge or gateway proxy, add its IP/CIDR to `[server] trusted_proxies`. Only
   consider `[remote_access] allow_insecure = true` if the Monitor is reached
-  directly over plaintext from another machine, and say so before you do.
+  directly over plaintext from outside Tailscale, and say so before you do.
 
 Restart the Monitor after changing config.toml. Then tell me what you changed.
 ```
@@ -124,14 +125,14 @@ changing anything.
 
 - The App offers what the Monitor reports. `GET /api/v1/capabilities` with a
   login shows `access`: `ok`, and when it is false, `why`.
-  `insecure_transport` means it needs TLS, a loopback caller, a
+  `insecure_transport` means it needs TLS, a loopback or Tailscale caller, a
   `[server] trusted_proxies` peer forwarding HTTPS, or
   `[remote_access] allow_insecure`. The machine pages it serves are listed
   under `features`.
 - Signing in allows what the system account the Monitor runs as may do. A
   command, file or port that account cannot reach fails.
 - Files are browsed and transferred through the Monitor's file API, without
-  SSH. Like the terminal, it needs TLS or a loopback caller.
+  SSH. Like the terminal, it needs TLS, a loopback caller or a Tailscale peer.
 - A Monitor older than the relay or the listener offers no port forwarding
   or remote desktop. Update it.
 - The `access_log` table in the Monitor's SQLite database records the visitor,
@@ -214,8 +215,9 @@ retention, and allowed origins take effect after a restart. The extended cycle
 interval and both idle-pause settings apply immediately. The App marks any
 setting that needs a restart.
 
-If other devices need to connect to the Monitor, protect the connection with
-HTTPS. Configure built-in TLS under `[server.tls]` or use a reverse proxy. A
+If other devices outside your Tailscale network need to connect to the
+Monitor, protect the connection with HTTPS. Configure built-in TLS under
+`[server.tls]` or use a reverse proxy. A
 self-signed certificate is shown by the App on the first connection; once
 trusted, only that exact certificate is accepted, and a different one is shown
 again for review.
@@ -400,7 +402,7 @@ from the bar's title and the server from its server button.
 - **Audit log**: one server at a time. Sign-ins (accepted and refused, with the
   address), terminals, commands, file writes, machine management, deployments
   and the rest, filtered by type and result. It is shown only over a link the
-  Monitor lets act (HTTPS, loopback, or `allow_insecure`).
+  Monitor lets act (HTTPS, loopback, Tailscale, or `allow_insecure`).
 - **Sessions & devices**: one server at a time. Terminal sessions,
   connections relayed through the Monitor (forwarded ports, desktops, consoles),
   watch and widget tokens, and the devices that signed in with the password.
@@ -469,15 +471,30 @@ The `config.toml` keys of that model — `full_access`, `listen_public`,
 ### Plaintext HTTP
 
 Everything beyond reading the numbers needs HTTPS, a loopback caller (a
-same-host reverse proxy forwarding to `127.0.0.1` / `[::1]`), or a reverse
-proxy listed in `[server] trusted_proxies` (env `SBM_TRUSTED_PROXIES`, e.g.
+same-host reverse proxy forwarding to `127.0.0.1` / `[::1]`), a Tailscale peer
+(`100.64.0.0/10` or `fd7a:115c:a1e0::/48`), or a reverse proxy listed in
+`[server] trusted_proxies` (env `SBM_TRUSTED_PROXIES`, e.g.
 `["172.17.0.0/16"]` when the reverse proxy or Monitor runs on a Docker bridge
 network) sending `X-Forwarded-Proto: https` or `Forwarded: proto=https`.
 `X-Forwarded-Proto` and `Forwarded` from peers outside `trusted_proxies` are ignored.
 
-On a private network that already encrypts traffic, such as Tailscale, set
-`[remote_access] allow_insecure = true` and enable **Allow insecure HTTP** for
-this server in the App; both are required. Legacy per-endpoint
+Tailscale addresses (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`, `*.ts.net`) are
+treated as already encrypted on the Monitor, the App, and its watch and widget
+extensions, so plaintext HTTP to them needs neither setting. For any other
+remote plaintext address, set `[remote_access] allow_insecure = true` and
+enable **Allow insecure HTTP** for this server in the App; both are required.
+
+Tailnet detection uses the Monitor's direct TCP peer address. Docker port
+publishing, a reverse proxy, or a Tailscale subnet router presents the
+connection as a non-tailnet address (for example `172.17.x.x`), so those paths
+still need TLS or a reverse proxy in `[server] trusted_proxies` forwarding
+`X-Forwarded-Proto: https`; a Monitor listening directly on the host's Tailscale
+address does not. The whole `100.64.0.0/10` range is
+trusted as encrypted even though it is shared Carrier-Grade NAT space; use TLS
+if other networks on your tailnet side use it. `*.ts.net` names are trusted
+without resolving them, assuming MagicDNS routes them to the tailnet.
+
+Legacy per-endpoint
 `[remote_access.terminal] allow_insecure` and
 `[remote_access.fs] allow_insecure` keys are retired and warn at startup rather
 than silently enabling plaintext across every endpoint.
@@ -667,8 +684,9 @@ of an earlier check skips those of the current one.
 ## Troubleshooting
 
 **A feature is missing or greyed out.** The App offers what the Monitor
-reports. Everything beyond reading the numbers needs HTTPS or a caller on the
-same host; see [Plaintext HTTP](#plaintext-http). A Monitor older than a
+reports. Everything beyond reading the numbers needs HTTPS, a caller on the
+same host or a Tailscale peer; see [Plaintext HTTP](#plaintext-http). A Monitor
+older than a
 feature does not report it; update the Monitor. Restart the Monitor after editing
 `config.toml`.
 

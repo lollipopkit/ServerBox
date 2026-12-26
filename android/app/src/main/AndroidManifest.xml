@@ -43,10 +43,11 @@
         the widget now carries a bearer token, so "may this process speak
         plaintext" and "may this server's token go over an unencrypted wire"
         are two different questions with two different answers. The second is
-        `MonitorHttpCredential.allowInsecure`, chosen per server in the app,
-        published to the widget as `allowInsecure` (`WidgetStore`), and checked
-        before every request. Without that check this flag alone would put a
-        credential on the wire for a server whose owner never agreed to it.
+        `MonitorHttpCredential.allowInsecure` (loopback and Tailscale addresses
+        without it), chosen per server in the app, published to the widget as
+        `allowInsecure` (`WidgetStore`), and checked before every request.
+        Without that check this flag alone would put a credential on the wire
+        for a server whose owner never agreed to it.
     -->
     <application
         android:supportsRtl="true"

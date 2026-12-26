@@ -170,12 +170,14 @@ where
 
 /// Whether this request reached us over a link that can't be passively read.
 ///
-/// Three ways that holds:
+/// Four ways that holds:
 ///
 /// - the listener itself terminates TLS (`state.tls_active`),
 /// - the peer is on loopback (`127.0.0.0/8`, `::1`, or IPv4-mapped
 ///   `::ffff:127.0.0.0/104` on dual-stack listeners), which is how same-host
-///   reverse proxies on host networking show up, or
+///   reverse proxies on host networking show up,
+/// - the peer is on Tailscale (`100.64.0.0/10` or `fd7a:115c:a1e0::/48`,
+///   canonicalising IPv4-mapped IPv6), whose tunnel is already encrypted, or
 /// - the peer matches `[server] trusted_proxies` (e.g. a Docker bridge or
 ///   gateway reverse proxy) **and** the proxy reported HTTPS via
 ///   `X-Forwarded-Proto: https` (or RFC 7239 `Forwarded: proto=https`).
@@ -207,7 +209,9 @@ pub(crate) fn secure_transport(
     let Some(ip) = peer else {
         return false;
     };
-    if crate::core::trusted_proxies::is_loopback_ip(ip) {
+    if crate::core::trusted_proxies::is_loopback_ip(ip)
+        || crate::core::trusted_proxies::is_tailnet_ip(ip)
+    {
         return true;
     }
     forwarded_https && trusted_proxies.contains(ip)
@@ -290,6 +294,17 @@ mod tests {
         assert!(secure_transport(false, ip("::1"), &no_proxies(), false));
         // Dual-stack (`::`) listeners deliver local IPv4 peers as IPv4-mapped IPv6.
         assert!(secure_transport(false, ip("::ffff:127.0.0.1"), &no_proxies(), false));
+    }
+
+    #[test]
+    fn a_tailnet_peer_counts_as_secure_on_a_plaintext_listener() {
+        assert!(secure_transport(false, ip("100.64.0.10"), &no_proxies(), false));
+        assert!(secure_transport(false, ip("100.100.1.5"), &no_proxies(), false));
+        assert!(secure_transport(false, ip("::ffff:100.64.0.10"), &no_proxies(), false));
+        assert!(secure_transport(false, ip("fd7a:115c:a1e0::1"), &no_proxies(), false));
+        // Neighbours of the Tailscale ranges are still remote plaintext peers.
+        assert!(!secure_transport(false, ip("100.128.0.1"), &no_proxies(), false));
+        assert!(!secure_transport(false, ip("fd7a:115c:a1e1::1"), &no_proxies(), false));
     }
 
     #[test]

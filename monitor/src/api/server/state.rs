@@ -284,7 +284,7 @@ impl AppState {
                 tracing::warn!(
                     "[remote_access] {} no longer enable plaintext access globally: per-endpoint \
                      allow_insecure keys are not silently promoted to exec, terminal, fs, and \
-                     relay. Use TLS, a loopback/trusted reverse proxy, or set \
+                     relay. Use TLS, a loopback/Tailscale/trusted reverse proxy, or set \
                      [remote_access] allow_insecure = true explicitly if you intend to serve \
                      every remote-access endpoint over plaintext.",
                     retired_insecure.join(", ")

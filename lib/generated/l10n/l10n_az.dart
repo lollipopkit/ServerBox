@@ -329,7 +329,7 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get monitorAllowInsecureHttpTip =>
-      'Yalnız Tailscale kimi ötürülməni özü şifrələyən etibarlı özəl şəbəkədə';
+      'Yalnız ötürülməni özü şifrələyən etibarlı özəl şəbəkədə';
 
   @override
   String monitorHttpTip(String url) {
@@ -1901,7 +1901,7 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get plainHttpEditTip =>
-      'Giriş məlumatları və göstəricilər şəbəkədən şifrələnmədən keçir. Bunu LAN və ya Tailscale ünvanı ilə məhdudlaşdırın, ya da Monitor-u TLS arxasına qoyun.';
+      'Giriş məlumatları və göstəricilər şəbəkədən şifrələnmədən keçir. Bunu LAN ilə məhdudlaşdırın, ya da Monitor-u TLS arxasına qoyun.';
 
   @override
   String get behaviour => 'Davranış';
