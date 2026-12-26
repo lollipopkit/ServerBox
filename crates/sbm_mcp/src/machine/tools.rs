@@ -1,5 +1,6 @@
 //! [`crate::catalog::shell`]'s tools, answered on one [`Machine`].
 
+use cmd_rules::Shell;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -74,10 +75,11 @@ pub async fn run_command(
     if command.len() > max_bytes {
         return tool_error(format!("command exceeds the {max_bytes} byte limit"));
     }
-    if let Err(why) = evaluate_layers(command, layers) {
+    let shell = m.command_shell();
+    if let Err(why) = evaluate_layers(command, shell, layers) {
         return tool_error(why);
     }
-    m.record(Audit::Command { stage: Stage::Started, line: &command_summary(command) }).await;
+    m.record(Audit::Command { stage: Stage::Started, line: &command_summary_for(command, shell) }).await;
     match m.run(Run::Line(command), 0).await {
         Ok(out) => structured(json!({
             "exit_code": out.exit_code,
@@ -98,8 +100,13 @@ pub async fn run_command(
 /// Never an argument or a value, which can be a secret; the digest tells
 /// whether a command someone holds is the one that ran.
 pub fn command_summary(cmd: &str) -> String {
+    command_summary_for(cmd, Shell::Posix)
+}
+
+/// Like [`command_summary`], resolving program names according to [shell].
+pub fn command_summary_for(cmd: &str, shell: Shell) -> String {
     const MAX_PROGRAMS: usize = 16;
-    let programs = cmd_rules::programs(cmd);
+    let programs = cmd_rules::programs_for(cmd, shell);
     let mut names = programs.iter().take(MAX_PROGRAMS).cloned().collect::<Vec<_>>().join(", ");
     if programs.len() > MAX_PROGRAMS {
         names.push_str(", …");
@@ -142,6 +149,26 @@ mod tests {
 
         let long = run_command(&m, &json!({ "command": "echo hi" }), &[], 3).await;
         assert_eq!(long.is_error, Some(true));
+    }
+
+    /// An allowlist holds in the shell the machine has: what one reads as quoted
+    /// is a command of its own in another.
+    #[tokio::test]
+    async fn an_allowlist_is_read_as_the_machines_shell_reads_the_command() {
+        let policy = CommandPolicy { mode: CommandMode::Allowlist, allow: vec!["echo *".into()], deny: vec![] };
+        let quoted = r#"echo "\" ; rd x #""#;
+        for (system, command, runs) in [
+            (SystemType::Linux, quoted, true),
+            (SystemType::Windows, quoted, false),
+            (SystemType::Windows, r#"echo "a b""#, true),
+            (SystemType::Linux, "TZ=x\u{c}echo touch y", false),
+            (SystemType::Bsd, "echo \\<<<EOF\necho '\nEOF\ntouch y\necho '", false),
+        ] {
+            let m = Fake::new(system, vec![("echo", ok(""))]);
+            let answer = run_command(&m, &json!({ "command": command }), &[("token", &policy)], 1024).await;
+            assert_eq!(answer.is_error != Some(true), runs, "{system:?}: {command}");
+            assert_eq!(!m.asked.lock().unwrap().is_empty(), runs, "{system:?}: {command}");
+        }
     }
 
     #[test]

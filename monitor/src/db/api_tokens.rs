@@ -407,6 +407,7 @@ pub async fn revoke(pool: &SqlitePool, id: i64) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fl_pi_llm::permissions::rules::Shell;
 
     async fn pool() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
@@ -426,15 +427,15 @@ mod tests {
     #[test]
     fn command_policy_defaults_open_and_respects_rules() {
         let mut p = CommandPolicy::default();
-        assert!(p.evaluate("echo hi > /tmp/x && uname -a").is_ok());
+        assert!(p.evaluate("echo hi > /tmp/x && uname -a", Shell::Posix).is_ok());
         p.deny.push("rm -rf *".into());
-        assert!(p.evaluate("echo hi && sudo /bin/rm -rf /tmp/x").is_err());
-        assert!(p.evaluate("ls -la").is_ok());
+        assert!(p.evaluate("echo hi && sudo /bin/rm -rf /tmp/x", Shell::Posix).is_err());
+        assert!(p.evaluate("ls -la", Shell::Posix).is_ok());
 
         p.mode = CommandMode::Allowlist;
         p.allow.push("ls *".into());
-        assert!(p.evaluate("ls -la").is_ok());
-        assert!(p.evaluate("df -h").is_err());
+        assert!(p.evaluate("ls -la", Shell::Posix).is_ok());
+        assert!(p.evaluate("df -h", Shell::Posix).is_err());
     }
 
     #[tokio::test]

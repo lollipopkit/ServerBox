@@ -22,6 +22,7 @@ import contextlib
 import datetime
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -1500,6 +1501,10 @@ def _validate_prebuilt_rel_url(rel_url: str) -> str:
 
 
 class _NoHttpsDowngradeRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self, budget: _DownloadBudget | None = None) -> None:
+        super().__init__()
+        self._budget = budget
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         orig = urllib.parse.urlparse(req.full_url)
         resolved = urllib.parse.urljoin(req.full_url, newurl)
@@ -1507,7 +1512,21 @@ class _NoHttpsDowngradeRedirect(urllib.request.HTTPRedirectHandler):
         dest = urllib.parse.urlparse(resolved)
         if orig.scheme == "https" and dest.scheme != "https":
             raise _PrebuiltUrlError(f"refused HTTPS->HTTP redirect: {resolved}")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None and self._budget is not None:
+            remaining = self._budget.timeout()
+            # CPython's `HTTPRedirectHandler.http_error_302` passes `req.timeout`
+            # (the previous request's timeout) into `self.parent.open(new, ...)`.
+            req.timeout = remaining
+            new_req.timeout = remaining
+        return new_req
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        # Close the redirect response without draining an arbitrarily slow/large
+        # redirect body before following the hop.
+        with contextlib.suppress(Exception):
+            fp.close()
+        return super().http_error_302(req, fp, code, msg, headers)
 
 
 def _validate_prebuilt_url(url: str) -> str:
@@ -1522,36 +1541,206 @@ def _validate_prebuilt_url(url: str) -> str:
     raise _PrebuiltUrlError(f"refused non-HTTPS prebuilt URL: {url}")
 
 
-def _download_prebuilt_bytes(url: str, *, max_bytes: int = MAX_STORE_PACKAGE_BYTES) -> bytes:
+class _DownloadBudget:
+    """How long the downloads of one run may take together.
+
+    What is not downloaded is built from source, or reported as missing: a
+    server that takes connections and does not answer, or answers a few bytes at
+    a time, must leave the job the time for that.
+    """
+
+    TOTAL_SECS = 300.0
+    READ_SECS = 30.0
+
+    def __init__(self, total: float = TOTAL_SECS, read: float = READ_SECS) -> None:
+        self._deadline = time.monotonic() + total
+        self._read = read
+        self._silent = False
+
+    def remaining(self) -> float:
+        """Seconds left in the total budget (may be <= 0)."""
+        return self._deadline - time.monotonic()
+
+    def timeout(self) -> float:
+        """The limit of the next wait. Raises when there is to be none."""
+        if self._silent:
+            raise RuntimeError("the server did not answer for an earlier package")
+        left = self.remaining()
+        if left <= 0:
+            raise RuntimeError("the time for all downloads is up")
+        return min(self._read, left)
+
+    def give_up(self) -> None:
+        """The server did not answer for a whole package: none after it is tried."""
+        self._silent = True
+
+
+def _is_timeout(exc: Exception) -> bool:
+    return isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError)
+
+
+class _PrebuiltSizeError(RuntimeError):
+    """Non-retryable prebuilt archive size limit violation."""
+
+
+class _DeadlineSocketGuard:
+    """Aborts any active HTTP(S) socket once the shared download deadline hits.
+
+    Bounds response header reads, TLS handshakes, redirects, and chunked
+    framing even when a peer trickles one byte before each per-read socket
+    timeout.
+    """
+
+    def __init__(self, budget: _DownloadBudget) -> None:
+        self._budget = budget
+        self._lock = threading.Lock()
+        self._sockets: list[socket.socket] = []
+        self._expired = threading.Event()
+        self._timer: threading.Timer | None = None
+
+    def register(self, sock: socket.socket | None) -> None:
+        if sock is None:
+            return
+        with self._lock:
+            if self._expired.is_set():
+                with contextlib.suppress(OSError):
+                    sock.close()
+                return
+            self._sockets.append(sock)
+
+    def _on_deadline(self) -> None:
+        self._expired.set()
+        with self._lock:
+            sockets = list(self._sockets)
+            self._sockets.clear()
+        for sock in sockets:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+            with contextlib.suppress(OSError):
+                sock.close()
+
+    def __enter__(self) -> _DeadlineSocketGuard:
+        rem = self._budget.remaining()
+        if rem <= 0:
+            self._expired.set()
+            return self
+        self._timer = threading.Timer(rem, self._on_deadline)
+        self._timer.daemon = True
+        self._timer.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+        with self._lock:
+            self._sockets.clear()
+
+    @property
+    def expired(self) -> bool:
+        return self._expired.is_set()
+
+
+def _make_deadline_handlers(guard: _DeadlineSocketGuard) -> tuple[urllib.request.HTTPHandler, urllib.request.HTTPSHandler]:
+    class _GuardedHTTPConnection(http.client.HTTPConnection):
+        def connect(self) -> None:
+            super().connect()
+            guard.register(self.sock)
+
+    class _GuardedHTTPSConnection(http.client.HTTPSConnection):
+        def connect(self) -> None:
+            super().connect()
+            guard.register(self.sock)
+
+    class _HTTPHandler(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(_GuardedHTTPConnection, req)
+
+    class _HTTPSHandler(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(
+                _GuardedHTTPSConnection,
+                req,
+                context=self._context,
+            )
+
+    return _HTTPHandler(), _HTTPSHandler()
+
+
+def _download_prebuilt_bytes(
+    url: str,
+    *,
+    max_bytes: int = MAX_STORE_PACKAGE_BYTES,
+    budget: _DownloadBudget | None = None,
+) -> bytes:
     _validate_prebuilt_url(url)
-    opener = urllib.request.build_opener(_NoHttpsDowngradeRedirect)
+    budget = budget or _DownloadBudget()
     last_err: Exception | None = None
     for attempt in range(3):
+        timeout = budget.timeout()
         req = urllib.request.Request(
             url,
             headers={"User-Agent": PREBUILT_USER_AGENT},
         )
+        guard = _DeadlineSocketGuard(budget)
+        http_h, https_h = _make_deadline_handlers(guard)
+        opener = urllib.request.build_opener(
+            http_h,
+            https_h,
+            _NoHttpsDowngradeRedirect(budget),
+        )
         try:
-            with opener.open(req, timeout=30) as resp:
-                buf = bytearray()
-                while True:
-                    chunk = resp.read(65536)
-                    if not chunk:
-                        break
-                    buf.extend(chunk)
-                    if len(buf) > max_bytes:
-                        raise RuntimeError(f"prebuilt download exceeded {max_bytes} bytes: {url}")
-                return bytes(buf)
-        except _PrebuiltUrlError:
+            with guard:
+                with opener.open(req, timeout=timeout) as resp:
+                    raw_cl = resp.headers.get("Content-Length") if resp.headers else None
+                    if raw_cl is not None:
+                        try:
+                            if int(raw_cl.strip()) > max_bytes:
+                                raise _PrebuiltSizeError(
+                                    f"prebuilt download exceeded {max_bytes} bytes: {url}"
+                                )
+                        except ValueError:
+                            pass
+                    buf = bytearray()
+                    while True:
+                        if resp.fp is None or getattr(resp, "closed", False):
+                            break
+                        step_timeout = budget.timeout()
+                        sock = getattr(getattr(resp.fp, "raw", None), "_sock", None)
+                        if sock is not None and sock.fileno() != -1:
+                            sock.settimeout(step_timeout)
+                        # What there is, rather than a whole chunk however long that
+                        # takes to come.
+                        chunk = resp.read1(65536)
+                        if not chunk:
+                            break
+                        buf.extend(chunk)
+                        if len(buf) > max_bytes:
+                            raise _PrebuiltSizeError(
+                                f"prebuilt download exceeded {max_bytes} bytes: {url}"
+                            )
+                    if guard.expired:
+                        raise RuntimeError("the time for all downloads is up")
+                    remaining_len = getattr(resp, "length", None)
+                    if remaining_len not in (None, 0):
+                        raise http.client.IncompleteRead(bytes(buf), remaining_len)
+                    return bytes(buf)
+        except (_PrebuiltUrlError, _PrebuiltSizeError):
             raise
         except urllib.error.HTTPError as exc:
+            if guard.expired:
+                raise RuntimeError("the time for all downloads is up") from exc
             last_err = exc
             if exc.code < 500 and exc.code != 429:
                 raise RuntimeError(f"HTTP {exc.code} fetching {url}") from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
+            if guard.expired:
+                raise RuntimeError("the time for all downloads is up") from exc
             last_err = exc
         if attempt < 2:
-            time.sleep(0.5 * (attempt + 1))
+            remaining = budget.timeout()
+            time.sleep(min(0.5 * (attempt + 1), remaining))
+    if last_err is not None and _is_timeout(last_err):
+        budget.give_up()
     raise RuntimeError(f"failed to fetch {url}: {last_err}")
 
 
@@ -1854,6 +2043,7 @@ def _try_fetch_prebuilt_packages(
     expected_outputs: set[Path] = set()
     seen_ids: set[str] = set()
     digests: dict[Path, str] = {}
+    budget = _DownloadBudget()
 
     for name in selected_names:
         child = plugins_dir / name
@@ -1959,7 +2149,7 @@ def _try_fetch_prebuilt_packages(
 
         fetch_url = urllib.parse.urljoin(base_url, rel_url)
         try:
-            raw = _download_prebuilt_bytes(fetch_url)
+            raw = _download_prebuilt_bytes(fetch_url, budget=budget)
             final_bytes = _verify_prebuilt_fsba(
                 raw,
                 pkg_dir=child,
@@ -1981,6 +2171,127 @@ def _try_fetch_prebuilt_packages(
     return missing, expected_outputs
 
 
+MAX_MANIFEST_JSON_BYTES = 256 * 1024
+
+
+def _outdated_packages(
+    plugins_dir: Path,
+    out_dir: Path,
+    *,
+    is_desk: bool,
+    repo_root: Path | None = None,
+) -> list[str]:
+    """The packages under `plugins_dir` that `out_dir` has not, has corrupt,
+    has in another version or stale prebuilt content, or stale `.fsba` files
+    whose source package no longer exists."""
+    outdated: list[str] = []
+    seen_ids: set[str] = set()
+    root = repo_root or (
+        plugins_dir.resolve().parent.parent if is_desk else plugins_dir.resolve().parent
+    )
+    prebuilt_entries: dict[str, dict] = {}
+    if (plugins_dir / "prebuilt.json").is_file():
+        try:
+            _, prebuilt_entries = _load_prebuilt_manifest(plugins_dir)
+        except Exception:
+            prebuilt_entries = {}
+    digests: dict[Path, str] = {}
+
+    for name in _select_package_names(plugins_dir):
+        child = plugins_dir / name
+        _manifest, _publisher, plugin_id, version = _load_and_validate_manifest(
+            child, is_desk=is_desk, seen_ids=seen_ids
+        )
+        package = out_dir / f"{plugin_id}.fsba"
+        if package.is_symlink():
+            outdated.append(f"{plugin_id}: symlink, expected regular file")
+            continue
+        if not package.is_file():
+            outdated.append(f"{plugin_id}: missing, {version} in the source")
+            continue
+        try:
+            if package.stat().st_size > MAX_STORE_PACKAGE_BYTES:
+                raise ValueError(f"exceeds {MAX_STORE_PACKAGE_BYTES} bytes")
+            raw_pkg = package.read_bytes()
+            with tarfile.open(fileobj=io.BytesIO(raw_pkg), mode="r:gz") as tf:
+                member = tf.getmember("manifest.json")
+                if not member.isfile() or member.size > MAX_MANIFEST_JSON_BYTES:
+                    raise ValueError("invalid manifest.json entry")
+                packed = tf.extractfile(member)
+                if packed is None:
+                    raise ValueError("unreadable manifest.json")
+                doc = json.loads(packed.read(MAX_MANIFEST_JSON_BYTES + 1).decode("utf-8"))
+                if not isinstance(doc, dict) or "version" not in doc:
+                    raise ValueError("manifest.json missing version")
+                pub = str(doc.get("publisher", "")).strip()
+                pkg_name = str(doc.get("name", "")).strip()
+                if not pub or not pkg_name:
+                    raise ValueError("manifest.json missing publisher or name")
+                has_id = f"{pub}.{pkg_name}"
+                has = str(doc["version"]).strip()
+        except (
+            tarfile.TarError,
+            KeyError,
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+            OSError,
+            EOFError,
+            ValueError,
+            TypeError,
+        ) as exc:
+            outdated.append(f"{plugin_id}: unreadable archive ({exc})")
+            continue
+        if has_id != plugin_id:
+            outdated.append(f"{plugin_id}: archive id {has_id!r}, expected {plugin_id!r}")
+            continue
+        if has != version:
+            outdated.append(f"{plugin_id}: {has}, {version} in the source")
+            continue
+        # When the working tree matches `prebuilt.json`'s pinned inputs (e.g.
+        # after `git pull`), also verify the local archive digest so same-
+        # version fixes or re-signed packages are not silently reused.
+        # Skip when BUILD_FROM_SOURCE is forced (local non-Docker builds).
+        entry = None if _build_from_source_forced() else prebuilt_entries.get(plugin_id)
+        if isinstance(entry, dict) and str(entry.get("version", "")).strip() == version:
+            pinned_inputs = str(entry.get("inputsBlake3", "")).strip().lower()
+            pinned_b3 = str(entry.get("blake3", "")).strip().lower()
+            raw_out_b3 = entry.get("outputBlake3")
+            pinned_out_b3: str | None = None
+            out_b3_valid = True
+            if raw_out_b3 is not None:
+                cand = str(raw_out_b3).strip().lower()
+                if HEX64_RE.fullmatch(cand):
+                    pinned_out_b3 = cand
+                else:
+                    out_b3_valid = False
+            if (
+                out_b3_valid
+                and HEX64_RE.fullmatch(pinned_inputs)
+                and HEX64_RE.fullmatch(pinned_b3)
+            ):
+                try:
+                    live_inputs = _compute_package_inputs_blake3(
+                        root,
+                        child,
+                        is_desk=is_desk,
+                        digests=digests,
+                    )
+                except Exception:
+                    live_inputs = ""
+                if live_inputs == pinned_inputs:
+                    expected_b3 = pinned_out_b3 or pinned_b3
+                    if _blake3_hex(raw_pkg) != expected_b3:
+                        outdated.append(
+                            f"{plugin_id}: content differs from prebuilt {version}"
+                        )
+
+    if out_dir.is_dir():
+        for stale in sorted(out_dir.glob("*.fsba")):
+            if stale.stem not in seen_ids:
+                outdated.append(f"{stale.stem}: stale archive not in {plugins_dir.name}/")
+    return outdated
+
+
 def _repo_rel_container_path(path: Path, repo_root: Path, flag: str) -> tuple[Path, str]:
     resolved = path.resolve()
     try:
@@ -1997,17 +2308,19 @@ def _run_build_in_docker(
     is_store: bool = False,
 ) -> int:
     repo_root = Path(__file__).resolve().parent.parent
-    write_sigs = False if is_store else args.write_signatures
-    # `build-store --write-prebuilt` requires reusing valid committed SIGNATURE
-    # files and never signs fresh packages, so never inject the private key.
-    needs_docker_signing_key = (
-        (args.sign or write_sigs)
-        and not (is_store and getattr(args, "write_prebuilt", False))
-    )
-    if needs_docker_signing_key and not os.environ.get("SBM_APP_SIGNING_KEY", "").strip():
+    # The container runs the build scripts and macros of every dependency as
+    # root, and what a process was started with stays readable there
+    # (`/proc/<pid>/environ`): the private key never goes in.
+    if args.sign or (not is_store and args.write_signatures):
+        build_cmd = (
+            "`build-bundled --docker --emit-listings` / `build-desk --docker --emit-listings`"
+            if is_store
+            else "`--docker --emit-listings`"
+        )
         raise RuntimeError(
-            "--docker signing requires SBM_APP_SIGNING_KEY; for local 1Password keys, "
-            "use `--emit-listings` with host `sign-listings` instead"
+            f"--docker never takes the signing key: build with {build_cmd}, sign on the "
+            "host with `sign-listings`, then build with the committed SIGNATURE files"
+            + (" (`build-store --signed`)" if is_store else "")
         )
     store_desk_dir: Path | None = None
     if is_store and not args.no_desk:
@@ -2069,8 +2382,8 @@ def _run_build_in_docker(
         inner_args.extend(["--only", args.only])
     if args.offline:
         inner_args.append("--offline")
-    if args.sign:
-        inner_args.append("--sign")
+    if is_store and args.signed:
+        inner_args.append("--signed")
     if getattr(args, "write_prebuilt", False):
         inner_args.append("--write-prebuilt")
     if getattr(args, "prebuilt_url", None):
@@ -2080,8 +2393,6 @@ def _run_build_in_docker(
     if (is_desk or is_store) and args.ui_builder_image != DEFAULT_UI_BUILDER_IMAGE:
         inner_args.extend(["--ui-builder-image", args.ui_builder_image])
     if not is_store:
-        if args.write_signatures:
-            inner_args.append("--write-signatures")
         if args.no_signature:
             inner_args.append("--no-signature")
         if args.skip_verify_signature:
@@ -2103,7 +2414,7 @@ def _run_build_in_docker(
         chown_paths.append(out_container_path)
     rel_plugins, plugins_container_path = _repo_rel_container_path(args.plugins_dir, repo_root, "--plugins-dir")
     inner_args.extend(["--plugins-dir", plugins_container_path])
-    if (write_sigs or getattr(args, "write_prebuilt", False)) and rel_plugins != Path("."):
+    if getattr(args, "write_prebuilt", False) and rel_plugins != Path("."):
         chown_paths.append(plugins_container_path)
     if is_store and store_desk_dir is not None:
         rel_desk, desk_container_path = _repo_rel_container_path(store_desk_dir, repo_root, "--desk-dir")
@@ -2120,7 +2431,7 @@ def _run_build_in_docker(
         )
     else:
         parts.append(
-            "env -u SBM_APP_SIGNING_KEY sh -ceu "
+            "sh -ceu "
             + shlex.quote(
                 "(command -v python3 >/dev/null && command -v openssl >/dev/null || "
                 "if command -v apk >/dev/null; then apk add --no-cache python3 openssl >/dev/null; "
@@ -2149,7 +2460,7 @@ def _run_build_in_docker(
     if uid and chown_paths:
         quoted_chown = " ".join(shlex.quote(p) for p in chown_paths)
         trap_action = shlex.quote(
-            f"env -u SBM_APP_SIGNING_KEY chown -R {uid}:{gid} {quoted_chown} 2>/dev/null || true"
+            f"chown -R {uid}:{gid} {quoted_chown} 2>/dev/null || true"
         )
         inner_cmd = f"trap {trap_action} EXIT INT TERM; {inner_cmd}"
     docker_cmd = [
@@ -2165,9 +2476,6 @@ def _run_build_in_docker(
         *_proxy_docker_args(args.offline),
     ]
     docker_env = _sanitized_build_env()
-    if needs_docker_signing_key:
-        docker_cmd.extend(["-e", "SBM_APP_SIGNING_KEY"])
-        docker_env["SBM_APP_SIGNING_KEY"] = os.environ["SBM_APP_SIGNING_KEY"]
     docker_cmd.extend([args.builder_image, "sh", "-ceu", inner_cmd])
     print(f"[docker] running {cmd_name} in {args.builder_image}", flush=True)
     return subprocess.run(docker_cmd, env=docker_env).returncode
@@ -2935,6 +3243,12 @@ def main() -> int:
     p_keygen = sub.add_parser("keygen", help="Make a publisher's own ML-DSA-87 signing key")
     p_keygen.add_argument("-o", "--output", type=Path, required=True)
 
+    p_check = sub.add_parser(
+        "check-bundled",
+        help="Say which packages an app or Monitor built here would lack, or have in an old version",
+    )
+    p_check.add_argument("--desk", action="store_true", help="The Monitor's desk apps instead of the app's plugins")
+
     p_verify_sums = sub.add_parser("verify-sums", help="Verify a BLAKE3SUMS file")
     p_verify_sums.add_argument("sums_file", type=Path, help="Path to BLAKE3SUMS")
 
@@ -3058,6 +3372,11 @@ def main() -> int:
             )
         if sub_name == "build-store":
             sp.add_argument(
+                "--signed",
+                action="store_true",
+                help="Fail unless every package has a committed SIGNATURE by --key-id that holds; signs nothing",
+            )
+            sp.add_argument(
                 "--desk-dir",
                 type=Path,
                 default=None,
@@ -3107,6 +3426,24 @@ def main() -> int:
 
     if args.cmd == "keygen":
         return cmd_keygen(args)
+
+    if args.cmd == "check-bundled":
+        source, built, build = (
+            ("monitor/apps", "store/desk", "build-desk") if args.desk else ("plugins", "assets/plugins", "build-bundled")
+        )
+        outdated = _outdated_packages(
+            repo_root / source,
+            repo_root / built,
+            is_desk=args.desk,
+            repo_root=repo_root,
+        )
+        if not outdated:
+            return 0
+        print(f"{built}/ is not what {source}/ is now:", file=sys.stderr)
+        for line in outdated:
+            print(f"  {line}", file=sys.stderr)
+        print(f"Bring it up to date with: python3 scripts/plugin-dev.py {build} --prebuilt --docker", file=sys.stderr)
+        return 1
 
     if args.cmd == "verify-sums":
         count = _verify_blake3sums_file(args.sums_file)
@@ -3370,6 +3707,13 @@ jobs:
         is_full_selection = only_app is None and initial_only_names is None
         prebuilt_expected_outputs: set[Path] | None = None
 
+        if is_store and args.sign and args.signed:
+            raise RuntimeError("--signed cannot be combined with --sign")
+        if is_store and args.sign and args.write_prebuilt:
+            raise RuntimeError(
+                "--write-prebuilt cannot be combined with --sign on build-store; "
+                "sign committed SIGNATURE files with `sign-listings` first"
+            )
         if not is_store and args.write_prebuilt:
             if args.no_signature or args.skip_verify_signature or args.emit_listings is not None:
                 raise RuntimeError(
@@ -3545,9 +3889,9 @@ jobs:
                         raise RuntimeError("--no-signature cannot be combined with --sign or --write-signatures")
                     if is_store:
                         # Reuse the committed SIGNATURE whenever it already verifies
-                        # against the built files (and matches --key-id when --sign is
-                        # requested) so store archives stay byte-identical to
-                        # `build-bundled` / `build-desk` outputs.
+                        # against the built files (and matches --key-id when --sign,
+                        # --signed, or --write-prebuilt is requested) so store archives
+                        # stay byte-identical to `build-bundled` / `build-desk` outputs.
                         pkg_files = _collect_package_files(
                             child,
                             include_signature=True,
@@ -3569,7 +3913,7 @@ jobs:
                                 )
                                 sig_doc = json.loads(pkg_files["SIGNATURE"].decode("utf-8"))
                                 committed_key_id = str(sig_doc["key"])
-                                if not args.sign or committed_key_id == args.key_id:
+                                if not (args.sign or args.signed or args.write_prebuilt) or committed_key_id == args.key_id:
                                     signed_by_id = committed_key_id
                                     data = candidate
                                     reused_sig = True
@@ -3580,10 +3924,11 @@ jobs:
                                     raise
                                 pkg_files.pop("SIGNATURE", None)
                         if not reused_sig:
-                            if args.write_prebuilt:
+                            if args.write_prebuilt or args.signed:
                                 cmd = "build-desk" if src_is_desk else "build-bundled"
+                                flag = "--write-prebuilt" if args.write_prebuilt else "--signed"
                                 raise RuntimeError(
-                                    f"{plugin_id}: --write-prebuilt requires a valid committed SIGNATURE "
+                                    f"{plugin_id}: {flag} requires a valid committed SIGNATURE "
                                     f"matching key {args.key_id!r}; run `{cmd} --docker --emit-listings` "
                                     "and `sign-listings` first"
                                 )

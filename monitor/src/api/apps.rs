@@ -44,7 +44,7 @@ use sbm_app_runtime::revocation::Revocations;
 use sha2::{Digest, Sha256};
 
 use crate::apps::Apps;
-use crate::apps::catalog::{DeskCatalog, Offered, replaces};
+use crate::apps::catalog::{DeskCatalog, Listing, Offered, replaces};
 use crate::apps::hooks;
 use crate::apps::sign::{Signer, same_publisher_key, verify};
 use crate::core::app_id;
@@ -684,7 +684,7 @@ async fn store(
                     old.approved_permissions.is_some(),
                     old.signed_by.as_deref(),
                     old.rolled_back_from.as_deref(),
-                    package,
+                    (&package.manifest, &package.sha256, package.signed_by),
                 )
             }));
     if agent_blocked {
@@ -1379,14 +1379,14 @@ fn is_first_party_auto_install(offered: &crate::apps::catalog::Offered) -> bool 
 /// - Same trust class or one-way trust upgrade (`unsigned -> signed`, or
 ///   retired first-party key -> active first-party key) is permitted;
 ///   downgrading from signed to unsigned or switching keys is rejected.
-fn should_auto_upgrade(installed: &Installed, package: &Package) -> bool {
+fn should_auto_upgrade(installed: &Installed, package: &Listing) -> bool {
     should_auto_upgrade_fields(
         &installed.version,
         &installed.sha256,
         installed.approved_permissions.is_some(),
         installed.signed_by.as_deref(),
         installed.rolled_back_from.as_deref(),
-        package,
+        (&package.manifest, &package.sha256, package.signed_by),
     )
 }
 
@@ -1396,28 +1396,28 @@ fn should_auto_upgrade_fields(
     is_approved: bool,
     installed_signed_by: Option<&str>,
     rolled_back_from: Option<&str>,
-    package: &Package,
+    (manifest, sha256, signed_by): (&Manifest, &str, Option<&str>),
 ) -> bool {
     if !is_approved {
         return false;
     }
-    if !crate::apps::catalog::replaces(installed_signed_by, package.signed_by) {
+    if !crate::apps::catalog::replaces(installed_signed_by, signed_by) {
         return false;
     }
-    if installed_sha256 == package.sha256 || rolled_back_from == Some(package.manifest.version.as_str()) {
+    if installed_sha256 == sha256 || rolled_back_from == Some(manifest.version.as_str()) {
         return false;
     }
     let trust_upgrade = (installed_signed_by.is_none()
         || installed_signed_by.is_some_and(crate::apps::sign::is_retired_first_party_key))
-        && package.signed_by.is_some_and(crate::apps::sign::is_first_party_key);
+        && signed_by.is_some_and(crate::apps::sign::is_first_party_key);
     let same_version = match (
-        semver::Version::parse(&package.manifest.version),
+        semver::Version::parse(&manifest.version),
         semver::Version::parse(installed_version),
     ) {
         (Ok(a), Ok(b)) => a == b,
-        _ => package.manifest.version == installed_version,
+        _ => manifest.version == installed_version,
     };
-    later(&package.manifest.version, installed_version) || (trust_upgrade && same_version)
+    later(&manifest.version, installed_version) || (trust_upgrade && same_version)
 }
 
 /// Selects the first-party auto-install candidate for [id], falling back to
@@ -1433,6 +1433,23 @@ fn select_first_party_offer(
             catalog.bundled(id).filter(|b| replaces(installed_signer, b.package.signed_by))
         }
         other => other,
+    }
+}
+
+/// [offered] whole, off the async workers: it is inflated and its signature
+/// checked again.
+async fn unpacked(offered: Arc<Offered>) -> Result<Package, Refusal> {
+    tokio::task::spawn_blocking(move || offered.unpack()).await.unwrap_or_else(|e| {
+        tracing::error!("unpacking an app: {e}");
+        Err(refused("internal"))
+    })
+}
+
+fn unpack_error_response(e: &Refusal) -> HttpResponse {
+    if e.error == "internal" {
+        HttpResponse::InternalServerError().json(e)
+    } else {
+        HttpResponse::BadRequest().json(e)
     }
 }
 
@@ -1488,7 +1505,14 @@ pub async fn keep_first_party(state: &Arc<AppState>) {
         if !wanted {
             continue;
         }
-        match put(state, package, Install::Agent).await {
+        let package = match unpacked(offered).await {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::error!("desk app {id}: {}", e.error);
+                continue;
+            }
+        };
+        match put(state, &package, Install::Agent).await {
             Ok(Some((stored, epoch))) => {
                 let StoredApp { app, previous_approved_version, unchanged_approved } = stored;
                 tracing::info!("desk app {id} {} installed", app.version);
@@ -1822,8 +1846,10 @@ pub async fn install_offered(
         return Ok(HttpResponse::Conflict().json(&refused("notForThisSystem")));
     }
     let Some(body) = body.map(|b| b.into_inner()) else {
-        // Read and checked when the catalog took it.
-        return install_package(&req, &state, offered.package.clone(), Install::Upload).await;
+        return match unpacked(offered).await {
+            Ok(package) => install_package(&req, &state, package, Install::Upload).await,
+            Err(e) => Ok(unpack_error_response(&e)),
+        };
     };
     require!(reauth(&req, &state, body.current_password.as_deref()).await);
     let asked: BTreeSet<&String> = offered.package.manifest.permissions.iter().collect();
@@ -1831,7 +1857,10 @@ pub async fn install_offered(
     if body.sha256 != offered.package.sha256 || asked != given || body.permissions.len() != given.len() {
         return Ok(HttpResponse::Conflict().json(&refused("permissionsChanged")));
     }
-    install_package(&req, &state, offered.package.clone(), Install::Approved).await
+    match unpacked(offered).await {
+        Ok(package) => install_package(&req, &state, package, Install::Approved).await,
+        Err(e) => Ok(unpack_error_response(&e)),
+    }
 }
 
 pub async fn approve(
@@ -2401,10 +2430,9 @@ mod tests {
             let mut m = manifest();
             m.publisher = publisher.into();
             Offered {
-                bytes: Vec::new(),
-                package: Package {
+                bytes: Vec::new().into(),
+                package: Listing {
                     manifest: m,
-                    files: BTreeMap::new(),
                     sha256: "0".repeat(64),
                     signed_by,
                     publisher_key: None,
@@ -2442,9 +2470,8 @@ mod tests {
             m.publisher = "serverbox".into();
             m.name = "gpu".into();
             m.version = version.into();
-            Package {
+            Listing {
                 manifest: m,
-                files: BTreeMap::new(),
                 sha256: "b".repeat(64),
                 signed_by,
                 publisher_key: None,
@@ -2520,8 +2547,8 @@ mod tests {
             package.manifest.version = version.into();
             package.signed_by = signed_by;
             Arc::new(Offered {
-                bytes: bytes.to_vec(),
-                package,
+                bytes: bytes[..].into(),
+                package: package.into(),
                 source,
                 repo: repo.map(str::to_string),
             })
