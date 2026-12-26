@@ -7,6 +7,7 @@
 //! reads the tables calls [`SampleLog::flush`] first, and so does what ends the
 //! process.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,7 +35,7 @@ pub struct SampleLog {
 
 #[derive(Default)]
 struct Waiting {
-    samples: Vec<Sample>,
+    samples: VecDeque<Sample>,
     /// When the last ones went in. `None` until the first, which does not wait.
     written: Option<Instant>,
 }
@@ -69,17 +70,28 @@ impl SampleLog {
 
     /// Takes a sample, the one before it being [prev] and the next one coming
     /// in [interval], and writes what waits if that would be too late.
-    pub async fn record(&self, metrics: &SystemMetrics, prev: Option<&SystemMetrics>, interval: Duration) -> Result<()> {
+    pub async fn record(self: &Arc<Self>, metrics: &SystemMetrics, prev: Option<&SystemMetrics>, interval: Duration) -> Result<()> {
         let sample = Sample::of(metrics, prev)?;
-        let mut waiting = self.waiting.lock().await;
-        if waiting.samples.len() >= MAX_WAITING {
-            waiting.samples.remove(0);
-        }
-        waiting.samples.push(sample);
-        if waiting.written.is_some_and(|at| at.elapsed() + interval <= HOLD) {
-            return Ok(());
-        }
-        waiting.write(&self.db).await
+        let due = {
+            let mut waiting = self.waiting.lock().await;
+            if waiting.samples.len() >= MAX_WAITING {
+                waiting.samples.pop_front();
+            }
+            waiting.samples.push_back(sample);
+            !waiting.written.is_some_and(|at| at.elapsed().saturating_add(interval) <= HOLD)
+        };
+        if due { self.flush().await } else { Ok(()) }
+    }
+
+    /// Writes held samples when waiting another [interval] would exceed [`HOLD`],
+    /// keeping the hold bound even across repeated collection failures.
+    pub async fn flush_if_due(self: &Arc<Self>, interval: Duration) -> Result<()> {
+        let due = {
+            let waiting = self.waiting.lock().await;
+            !waiting.samples.is_empty()
+                && !waiting.written.is_some_and(|at| at.elapsed().saturating_add(interval) <= HOLD)
+        };
+        if due { self.flush().await } else { Ok(()) }
     }
 
     /// Writes what waits. In a task of its own: a client that hangs up does
@@ -89,6 +101,16 @@ impl SampleLog {
         tokio::spawn(async move { log.waiting.lock().await.write(&log.db).await })
             .await
             .map_err(|e| MonitorError::Monitoring(format!("writing the samples failed: {e}")))?
+    }
+
+    /// Best-effort bounded flush for shutdown and self-restart paths so a busy
+    /// database cannot stall exit indefinitely.
+    pub async fn flush_with_timeout(self: &Arc<Self>, limit: Duration) {
+        match tokio::time::timeout(limit, self.flush()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::warn!("the latest samples are lost: {e}"),
+            Err(_) => tracing::warn!("the latest samples are lost: the database is busy"),
+        }
     }
 }
 

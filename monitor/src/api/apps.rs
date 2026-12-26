@@ -1445,6 +1445,14 @@ async fn unpacked(offered: Arc<Offered>) -> Result<Package, Refusal> {
     })
 }
 
+fn unpack_error_response(e: &Refusal) -> HttpResponse {
+    if e.error == "internal" {
+        HttpResponse::InternalServerError().json(e)
+    } else {
+        HttpResponse::BadRequest().json(e)
+    }
+}
+
 /// The desk apps the agent ships signed with a first-party key (and the
 /// store's later first-party versions of them) are installed and approved on
 /// their own on the systems they are for, and kept at the latest version. One
@@ -1840,7 +1848,7 @@ pub async fn install_offered(
     let Some(body) = body.map(|b| b.into_inner()) else {
         return match unpacked(offered).await {
             Ok(package) => install_package(&req, &state, package, Install::Upload).await,
-            Err(e) => Ok(HttpResponse::BadRequest().json(&e)),
+            Err(e) => Ok(unpack_error_response(&e)),
         };
     };
     require!(reauth(&req, &state, body.current_password.as_deref()).await);
@@ -1851,7 +1859,7 @@ pub async fn install_offered(
     }
     match unpacked(offered).await {
         Ok(package) => install_package(&req, &state, package, Install::Approved).await,
-        Err(e) => Ok(HttpResponse::BadRequest().json(&e)),
+        Err(e) => Ok(unpack_error_response(&e)),
     }
 }
 

@@ -300,7 +300,7 @@ impl Offered {
 
 /// [bytes] as [repo] offers them; [known] has what was read before, and is not
 /// read again where it is the same.
-fn store_offer(id: &str, bytes: Vec<u8>, repo: Option<String>, known: &[Option<&Arc<Offered>>]) -> Result<Arc<Offered>, String> {
+fn store_offer(id: &str, bytes: Cow<'_, [u8]>, repo: Option<String>, known: &[Option<&Arc<Offered>>]) -> Result<Arc<Offered>, String> {
     if let Some(same) = known.iter().flatten().find(|o| *o.bytes == *bytes) {
         if same.source == Source::Store && same.repo == repo {
             return Ok(Arc::clone(same));
@@ -311,7 +311,7 @@ fn store_offer(id: &str, bytes: Vec<u8>, repo: Option<String>, known: &[Option<&
     if package.manifest.id() != id {
         return Err(format!("it names {}", package.manifest.id()));
     }
-    Ok(Arc::new(Offered { bytes: bytes.into(), package: package.into(), source: Source::Store, repo }))
+    Ok(Arc::new(Offered { bytes: Cow::Owned(bytes.into_owned()), package: package.into(), source: Source::Store, repo }))
 }
 
 static SHIPPED: LazyLock<BTreeMap<String, Arc<Offered>>> = LazyLock::new(|| {
@@ -661,7 +661,7 @@ impl DeskCatalog {
         let mut out = BTreeMap::new();
         for (path, bytes) in files {
             let Some(id) = path.strip_prefix("desk/").and_then(|n| n.strip_suffix(".fsba")).filter(|n| !n.contains('/')) else { continue };
-            match store_offer(id, bytes.clone(), Some(address.to_string()), &[known.get(id), self.bundled.get(id)]) {
+            match store_offer(id, Cow::Borrowed(bytes.as_slice()), Some(address.to_string()), &[known.get(id), self.bundled.get(id)]) {
                 Ok(offered) => {
                     out.insert(id.to_string(), offered);
                 }
@@ -692,7 +692,7 @@ impl DeskCatalog {
         let mut next = self.store.read_locked().clone();
         let mut updated = Vec::new();
         for (id, repo_addr, bytes) in candidates {
-            let Ok(offered) = store_offer(id, bytes.clone(), Some(repo_addr.clone()), &[next.get(id), self.bundled.get(id)]) else {
+            let Ok(offered) = store_offer(id, Cow::Borrowed(bytes.as_slice()), Some(repo_addr.clone()), &[next.get(id), self.bundled.get(id)]) else {
                 continue;
             };
             let package = &offered.package;
@@ -779,7 +779,7 @@ fn read_cache(cache: &Path, bundled: &BTreeMap<String, Arc<Offered>>) -> BTreeMa
             .map(|s| s.trim().to_string());
         match read_file_bounded(&path, crate::api::apps::MAX_PACKAGE_BYTES)
             .map_err(|e| e.to_string())
-            .and_then(|bytes| store_offer(&id, bytes, repo, &[bundled.get(&id)]))
+            .and_then(|bytes| store_offer(&id, Cow::Owned(bytes), repo, &[bundled.get(&id)]))
         {
             Ok(offered) => {
                 out.insert(id, offered);

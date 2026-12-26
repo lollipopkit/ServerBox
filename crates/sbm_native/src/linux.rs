@@ -18,11 +18,12 @@
 use sbm_parser::types::{BlockDevice, Disk};
 use sbm_parser::{ServerStatus, common, linux};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek};
+use std::io;
 use std::os::fd::{FromRawFd, RawFd};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -148,7 +149,7 @@ fn run_command_with_timeout(
         command.stdout(output.try_clone()?);
         Ok((command.spawn()?, output))
     });
-    let Ok((mut child, mut output)) = spawned else {
+    let Ok((mut child, output)) = spawned else {
         with_child_reaper(ChildReaper::release);
         return String::new();
     };
@@ -157,13 +158,12 @@ fn run_command_with_timeout(
         match child.try_wait() {
             Ok(Some(status)) => {
                 with_child_reaper(ChildReaper::release);
-                let mut stdout = Vec::new();
-                // The command wrote through the same position.
-                let read = output.rewind().and_then(|()| output.read_to_end(&mut stdout));
-                return if read.is_ok() && (status.success() || keep_failed_output) {
-                    String::from_utf8_lossy(&stdout).into_owned()
-                } else {
-                    String::new()
+                if !(status.success() || keep_failed_output) {
+                    return String::new();
+                }
+                return match read_bounded_from_start(&output, MAX_COMMAND_OUTPUT_BYTES as usize) {
+                    Ok(stdout) => String::from_utf8_lossy(&stdout).into_owned(),
+                    Err(_) => String::new(),
                 };
             }
             Ok(None)
@@ -218,15 +218,47 @@ fn memory_file(flags: libc::c_uint) -> Option<File> {
     }
 }
 
+/// Reads up to [limit] bytes from offset 0 via `pread` so the open file
+/// description's shared offset is never mutated while a lingering descendant
+/// might still hold the duplicated stdout descriptor.
+fn read_bounded_from_start(file: &File, limit: usize) -> io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let mut offset = 0u64;
+    while out.len() < limit {
+        let want = (limit - out.len()).min(chunk.len());
+        let n = match file.read_at(&mut chunk[..want], offset) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        out.extend_from_slice(&chunk[..n]);
+        offset = offset.saturating_add(n as u64);
+    }
+    Ok(out)
+}
+
 /// Where the kernel has no `memfd_create` (before 3.17, or refused by a
 /// sandbox): one in the temporary folder, its name gone at once.
 fn unlinked_file() -> io::Result<File> {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?;
-    let name = format!("sbm-native-{}.{}", std::process::id(), now.as_nanos());
-    let path = std::env::temp_dir().join(name);
-    let file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path)?;
-    fs::remove_file(path)?;
-    Ok(file)
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let temp = std::env::temp_dir();
+    let pid = std::process::id();
+    for _ in 0..16 {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = temp.join(format!("sbm-native-{pid}-{}-{seq}", now.as_nanos()));
+        match OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path) {
+            Ok(file) => {
+                fs::remove_file(&path)?;
+                return Ok(file);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "failed to allocate temporary output file"))
 }
 
 fn terminate(child: &mut std::process::Child) {
@@ -684,17 +716,32 @@ mod tests {
 
     #[test]
     fn output_needs_no_room_on_a_disk() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
         let file = output_file().unwrap();
-        let link = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).unwrap();
-        assert!(link.to_string_lossy().starts_with("/memfd:sbm-native"), "{link:?}");
+        let has_memfd =
+            [libc::MFD_CLOEXEC | libc::MFD_NOEXEC_SEAL, libc::MFD_CLOEXEC].into_iter().any(|f| memory_file(f).is_some());
+        if has_memfd {
+            let link = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).unwrap();
+            assert!(link.to_string_lossy().starts_with("/memfd:sbm-native"), "{link:?}");
+        } else {
+            let metadata = file.metadata().unwrap();
+            assert_eq!(metadata.permissions().mode() & 0o077, 0);
+            assert_eq!(metadata.nlink(), 0);
+        }
     }
 
     #[test]
     fn the_file_of_an_older_kernel_is_owner_only_and_has_no_name() {
+        use std::io::Write;
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-        let metadata = unlinked_file().unwrap().metadata().unwrap();
+        let mut file = unlinked_file().unwrap();
+        let metadata = file.metadata().unwrap();
         assert_eq!(metadata.permissions().mode() & 0o077, 0);
         assert_eq!(metadata.nlink(), 0);
+        file.write_all(b"abcdef").unwrap();
+        assert_eq!(read_bounded_from_start(&file, 4).unwrap(), b"abcd");
+        assert_eq!(read_bounded_from_start(&file, 16).unwrap(), b"abcdef");
     }
 }

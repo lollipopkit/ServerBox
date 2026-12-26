@@ -323,7 +323,7 @@ impl Catalog {
                 Ok(files) => {
                     for (id, package) in apps_in(&files) {
                         // The first repository listing an id has it.
-                        next.entry(id).or_insert(Entry { package: shared(package), source: Source::Store, repo: Some(address.clone()) });
+                        next.entry(id).or_insert_with(|| Entry { package: shared(package), source: Source::Store, repo: Some(address.clone()) });
                     }
                 }
                 Err(e) => {

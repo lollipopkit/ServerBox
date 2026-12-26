@@ -1131,9 +1131,7 @@ pub async fn restore(state: &Arc<AppState>, name: &str, passphrase: &str) -> Res
         let samples = state.samples.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(1500)).await;
-            if let Err(e) = samples.flush().await {
-                tracing::warn!("the latest samples are lost: {e}");
-            }
+            samples.flush_with_timeout(Duration::from_secs(5)).await;
             tracing::info!("monitor backup: restored; restarting");
             std::process::exit(crate::utils::supervisor::EXIT_CODE);
         });

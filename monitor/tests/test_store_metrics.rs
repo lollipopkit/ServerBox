@@ -68,7 +68,7 @@ fn sbm_parser_types_diskio(dev: &str, read: i64, write: i64) -> sbm_parser::type
 
 /// One sample, written at once.
 async fn store(pool: &SqlitePool, metrics: &SystemMetrics, prev: Option<&SystemMetrics>) -> Result<()> {
-    Ok(SampleLog::new(pool.clone()).record(metrics, prev, Duration::ZERO).await?)
+    Ok(Arc::new(SampleLog::new(pool.clone())).record(metrics, prev, Duration::ZERO).await?)
 }
 
 /// diskio_read_bytes/diskio_write_bytes should be the SUM across all
@@ -355,8 +355,9 @@ async fn samples_go_in_together() -> Result<()> {
         sqlx::query_as("SELECT start, end FROM metrics_temp").fetch_all(&pool).await?;
     assert_eq!(stretches, [(samples[0].timestamp, samples[3].timestamp)]);
 
-    // The next one comes too late to be waited for.
-    log.record(&samples[4], prev, Duration::from_secs(300)).await?;
+    // The next one comes too late to be waited for, and an extreme interval
+    // must saturate instead of panicking on Duration addition overflow.
+    log.record(&samples[4], prev, Duration::MAX).await?;
     assert_eq!(count(&pool).await?, 5);
     Ok(())
 }

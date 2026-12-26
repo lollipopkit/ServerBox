@@ -25,6 +25,9 @@ pub struct State {
     /// The kernel's threads as of the previous sample. They never count, and
     /// are most of what a small server lists.
     kernel: HashSet<u32>,
+    /// Double-buffered scratch set swapped with `kernel` each sample to avoid
+    /// reallocating and rehashing on every tick.
+    kernel_prev: HashSet<u32>,
     /// Samples until they are read again.
     recheck: u32,
 }
@@ -33,7 +36,13 @@ impl State {
     pub fn new() -> Self {
         // SAFETY: takes a constant and touches no memory of ours.
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        Self { page: u64::try_from(page).ok().filter(|&p| p > 0).unwrap_or(4096), prev: None, kernel: HashSet::new(), recheck: KERNEL_RECHECK }
+        Self {
+            page: u64::try_from(page).ok().filter(|&p| p > 0).unwrap_or(4096),
+            prev: None,
+            kernel: HashSet::new(),
+            kernel_prev: HashSet::new(),
+            recheck: KERNEL_RECHECK,
+        }
     }
 }
 
@@ -47,9 +56,10 @@ pub fn sample(state: &mut State, mem: Option<&Memory>) -> Vec<TopProcess> {
 fn read(state: &mut State) -> ProcSample {
     let stat = std::fs::read_to_string("/proc/stat").unwrap_or_default();
     let (total_ticks, cores) = sbm_parser::top_procs::machine_ticks(&stat);
-    let mut known = std::mem::take(&mut state.kernel);
+    std::mem::swap(&mut state.kernel, &mut state.kernel_prev);
+    state.kernel.clear();
     state.recheck = state.recheck.checked_sub(1).unwrap_or_else(|| {
-        known.clear();
+        state.kernel_prev.clear();
         KERNEL_RECHECK
     });
     let mut procs = Vec::new();
@@ -59,7 +69,7 @@ fn read(state: &mut State) -> ProcSample {
     for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
         let name = entry.file_name();
         let Some(pid) = name.to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
-        if known.contains(&pid) {
+        if state.kernel_prev.contains(&pid) {
             state.kernel.insert(pid);
             continue;
         }

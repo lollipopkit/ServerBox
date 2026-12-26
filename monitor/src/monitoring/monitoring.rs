@@ -135,6 +135,9 @@ pub async fn run_monitoring_loop(app_state: Arc<AppState>) -> Result<()> {
             }
             Err(e) => {
                 error!("Failed to collect metrics: {}", e);
+                if let Err(fe) = app_state.samples.flush_if_due(interval).await {
+                    error!("Failed to flush buffered metrics: {}", fe);
+                }
                 crate::apps::hooks::spawn_sampled(app_state.clone(), false);
             }
         }

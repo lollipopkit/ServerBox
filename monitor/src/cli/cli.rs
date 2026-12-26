@@ -236,13 +236,13 @@ async fn handle_serve(matches: &clap::ArgMatches) -> anyhow::Result<()> {
         }
     }
 
-    // The service manager kills an agent that takes too long over it.
-    match tokio::time::timeout(tokio::time::Duration::from_secs(5), samples.flush()).await {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => tracing::warn!("the latest samples are lost: {e}"),
-        Err(_) => tracing::warn!("the latest samples are lost: the database is busy"),
-    }
+    // Stop sampling before the final flush so no sample is queued after it.
+    // `SampleLog::record` writes via `flush()`'s spawned task, so aborting the
+    // loop never interrupts an in-flight commit before `samples.clear()`.
     monitoring_handle.abort();
+    let _ = monitoring_handle.await;
+    // The service manager kills an agent that takes too long over it.
+    samples.flush_with_timeout(tokio::time::Duration::from_secs(5)).await;
 
     Ok(())
 }
