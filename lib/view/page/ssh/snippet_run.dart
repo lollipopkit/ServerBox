@@ -1519,6 +1519,9 @@ class _SnippetRunViewState extends State<_SnippetRunView> {
                           .currentState
                           ?.laidOutRenderTerminal
                           ?.selectAll(),
+                      onPaste: () => unawaited(
+                        pasteIntoTerminal(termKey: _termKey, isLocal: false),
+                      ),
                       onKeyEvent: (focusNode, event) => _ctrlACShortcuts.handle(
                         focusNode: focusNode,
                         event: event,

@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/src/rust/api/clipboard.dart';
+import 'package:server_box/src/rust/frb_generated.dart';
 import 'package:xterm_plus/core.dart';
 import 'package:xterm_plus/ui.dart';
 
@@ -22,6 +25,162 @@ Map<ShortcutActivator, Intent> mergeTerminalShortcuts(
     if (Actions.maybeFind<Intent>(context, intent: value) != null) key: value,
   ...defaultTerminalShortcuts,
 };
+
+@visibleForTesting
+Future<bool> Function()? debugClipboardHasImageOverride;
+
+@visibleForTesting
+Future<Uint8List?> Function()? debugClipboardReadImagePngOverride;
+
+@visibleForTesting
+Directory? debugClipboardImageParentDirOverride;
+
+final _pastingTerminals = Expando<bool>('terminalPasteInFlight');
+const _pasteTempPrefix = 'serverbox-paste-';
+const _pasteTempTtl = Duration(hours: 24);
+final _safeBarePathRe = RegExp(r'^[A-Za-z0-9_./:\\-]+$');
+
+bool _isPlainCtrlVPasteTrigger() {
+  if (defaultTargetPlatform == TargetPlatform.macOS ||
+      defaultTargetPlatform == TargetPlatform.iOS) {
+    return false;
+  }
+  final hw = HardwareKeyboard.instance;
+  return hw.isControlPressed &&
+      !hw.isShiftPressed &&
+      !hw.isAltPressed &&
+      !hw.isMetaPressed &&
+      hw.logicalKeysPressed.contains(LogicalKeyboardKey.keyV);
+}
+
+Future<bool> _checkClipboardHasImage() async {
+  final override = debugClipboardHasImageOverride;
+  if (override != null) return override();
+  if (!RustLib.instance.initialized) return false;
+  try {
+    return await clipboardHasImage();
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<Uint8List?> _readClipboardImagePng() async {
+  final override = debugClipboardReadImagePngOverride;
+  if (override != null) return override();
+  if (!RustLib.instance.initialized) return null;
+  try {
+    return await clipboardReadImagePng();
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<String?> _writeTempClipboardImage(Uint8List pngBytes) async {
+  try {
+    final parent = debugClipboardImageParentDirOverride ?? Directory.systemTemp;
+    unawaited(_pruneStalePasteDirs(parent));
+    // `createTemp` uses OS mkdtemp (0700 on Unix), avoiding shared-/tmp symlink
+    // races.
+    final dir = await parent.createTemp(_pasteTempPrefix);
+    final file = File('${dir.path}${Platform.pathSeparator}image.png');
+    await file.writeAsBytes(pngBytes, flush: true);
+    return file.path;
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<void> _pruneStalePasteDirs(Directory parent) async {
+  try {
+    final cutoff = DateTime.now().subtract(_pasteTempTtl);
+    await for (final entity in parent.list(followLinks: false)) {
+      if (entity is! Directory) continue;
+      final name = entity.uri.pathSegments
+          .where((segment) => segment.isNotEmpty)
+          .lastOrNull;
+      if (name == null || !name.startsWith(_pasteTempPrefix)) continue;
+      final stat = await entity.stat();
+      if (stat.modified.isBefore(cutoff)) {
+        await entity.delete(recursive: true);
+      }
+    }
+  } catch (_) {}
+}
+
+String _quotePathForLocalShell(String path) {
+  if (_safeBarePathRe.hasMatch(path)) return path;
+  if (Platform.isWindows) {
+    final escaped = path.replaceAll('"', '\\"');
+    return '"$escaped"';
+  }
+  final escaped = path.replaceAll("'", "'\\''");
+  return "'$escaped'";
+}
+
+/// Unified terminal paste handler wired into `TerminalView.onPaste` and
+/// right-click paste across all terminal hosts (#2401):
+/// - Plain text on clipboard -> bracketed paste via [TerminalViewState.paste].
+/// - No plain text, local desktop terminal with an image on the OS clipboard:
+///   - Plain `Ctrl+V` on Windows/Linux -> forwards `^V` via
+///     [TerminalViewState.sendTerminalKey] so foreground TUIs (e.g. opencode,
+///     Claude Code) read the clipboard image natively.
+///   - Non-`Ctrl+V` paste (right-click, toolbar, `Ctrl+Shift+V`,
+///     `Shift+Insert`, `Cmd+V`) -> writes a private temporary PNG and pastes
+///     its shell-safe path.
+/// - Empty clipboard (neither text nor image) -> no-op (never sends stray `^V`).
+Future<void> pasteIntoTerminal({
+  required GlobalKey<TerminalViewState> termKey,
+  required bool isLocal,
+}) async {
+  final initial = termKey.currentState;
+  if (initial == null || !initial.mounted || initial.widget.readOnly) return;
+  final expectedTerminal = initial.widget.terminal;
+  if (_pastingTerminals[expectedTerminal] == true) return;
+  _pastingTerminals[expectedTerminal] = true;
+  final plainCtrlV = _isPlainCtrlVPasteTrigger();
+
+  TerminalViewState? liveState() {
+    final current = termKey.currentState;
+    if (current == null ||
+        !current.mounted ||
+        current.widget.readOnly ||
+        !identical(current.widget.terminal, expectedTerminal)) {
+      return null;
+    }
+    return current;
+  }
+
+  try {
+    String? text;
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      text = data?.text;
+    } on PlatformException {
+      text = null;
+    }
+
+    if (text != null && text.isNotEmpty) {
+      liveState()?.paste(text);
+      return;
+    }
+
+    if (!isLocal) return;
+
+    if (plainCtrlV) {
+      if (!await _checkClipboardHasImage()) return;
+      liveState()?.sendTerminalKey(TerminalKey.keyV, ctrl: true);
+      return;
+    }
+
+    final pngBytes = await _readClipboardImagePng();
+    if (pngBytes == null || pngBytes.isEmpty) return;
+    final path = await _writeTempClipboardImage(pngBytes);
+    if (path == null) return;
+    liveState()?.paste(_quotePathForLocalShell(path));
+  } finally {
+    _pastingTerminals[expectedTerminal] = null;
+  }
+}
 
 /// Stateful handler for optional `Ctrl+A/C` terminal shortcuts:
 /// - `Ctrl+C`: copies selected text when a non-empty selection is active,
@@ -108,42 +267,6 @@ final class TerminalCtrlACHandler {
   /// `State.dispose`.
   void dispose() => _disarmCtrlCRepeatGuard();
 
-  static bool get _ctrlVIsTerminalPaste =>
-      defaultTargetPlatform != TargetPlatform.macOS &&
-      defaultTargetPlatform != TargetPlatform.iOS;
-
-  /// Pastes plain text from the clipboard when present; otherwise forwards
-  /// `Ctrl+V` (`^V` / Kitty CSI-u) to the terminal so foreground TUI apps
-  /// (e.g. opencode, Claude Code) can read non-text clipboard content such as
-  /// screenshots (#2401).
-  static Future<void> _pasteOrForwardCtrlV({
-    required GlobalKey<TerminalViewState> termKey,
-    required TerminalController controller,
-    required Terminal expectedTerminal,
-  }) async {
-    String? text;
-    try {
-      final data = await Clipboard.getData(Clipboard.kTextPlain);
-      text = data?.text;
-    } on PlatformException {
-      text = null;
-    }
-    final state = termKey.currentState;
-    if (state == null ||
-        !state.mounted ||
-        state.widget.readOnly ||
-        !identical(state.widget.terminal, expectedTerminal)) {
-      return;
-    }
-    if (text != null && text.isNotEmpty) {
-      expectedTerminal.paste(text);
-      controller.clearSelection();
-      state.hideSelectionToolbar();
-    } else {
-      expectedTerminal.keyInput(TerminalKey.keyV, ctrl: true);
-    }
-  }
-
   /// Handles `TerminalView.onKeyEvent` before xterm's shortcut manager and
   /// terminal key encoder run.
   ///
@@ -163,6 +286,11 @@ final class TerminalCtrlACHandler {
       if (_shouldDisarmOnKeyUp(key)) {
         _disarmCtrlCRepeatGuard();
       }
+      return KeyEventResult.ignored;
+    }
+
+    if (!_active) {
+      _disarmCtrlCRepeatGuard();
       return KeyEventResult.ignored;
     }
 
@@ -201,32 +329,6 @@ final class TerminalCtrlACHandler {
           }
         }
       }
-    }
-
-    // On non-Apple platforms, `defaultTerminalShortcuts` binds plain Ctrl+V to
-    // `PasteTextIntent`, which silently drops non-text clipboards (e.g. images).
-    // Intercept plain Ctrl+V here so text still pastes as before while empty or
-    // image-only clipboards forward Ctrl+V to the foreground TUI (#2401).
-    if (_ctrlVIsTerminalPaste && key == LogicalKeyboardKey.keyV) {
-      _disarmCtrlCRepeatGuard();
-      final state = termKey.currentState;
-      if (state == null || !state.mounted) return KeyEventResult.ignored;
-      if (state.widget.readOnly) return KeyEventResult.handled;
-      if (event is KeyDownEvent) {
-        unawaited(
-          _pasteOrForwardCtrlV(
-            termKey: termKey,
-            controller: controller,
-            expectedTerminal: state.widget.terminal,
-          ),
-        );
-      }
-      return KeyEventResult.handled;
-    }
-
-    if (!_active) {
-      _disarmCtrlCRepeatGuard();
-      return KeyEventResult.ignored;
     }
 
     if (key == LogicalKeyboardKey.keyC) {

@@ -1141,6 +1141,7 @@ class SSHPageState extends ConsumerState<SSHPage>
           onCopied: _onTerminalCopied,
           onCopyFailed: (e, s) => context.showErrSheet(e, s, libL10n.copy),
           onSelectAll: _onTerminalSelectAll,
+          onPaste: () => unawaited(_onTerminalPaste()),
           predictionOverlay: _sess.predictionOverlay,
         ),
       ),
@@ -1717,8 +1718,10 @@ class SSHPageState extends ConsumerState<SSHPage>
     _termKey.currentState?.laidOutRenderTerminal?.selectAll();
   }
 
-  Future<void> _onTerminalPaste() =>
-      pasteClipboard(_terminal, _terminalController);
+  Future<void> _onTerminalPaste() => pasteIntoTerminal(
+    termKey: _termKey,
+    isLocal: widget.args.source is LocalSource,
+  );
 
   Future<void> _onClipboardAction() async {
     if (_terminalController.selection != null) {

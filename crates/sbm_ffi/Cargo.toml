@@ -59,6 +59,11 @@ zeroize = "1"
 # `sendmsg` with SCM_RIGHTS, for an OpenSSH master (api::control_master).
 libc = "0.2"
 
+[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
+# Desktop clipboard image detection & PNG encoding for terminal paste (#2401).
+arboard = { version = "3", features = ["wayland-data-control"] }
+png = "0.18"
+
 [dev-dependencies]
 sbm_cloudflare = { path = "../sbm_cloudflare", features = ["test-utils"] }
 tempfile = "3.27.0"

@@ -17,6 +17,7 @@ import 'package:server_box/data/provider/virtual_keyboard.dart';
 import 'package:server_box/data/res/terminal.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
+import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/data/terminal/virtual_key_support.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';
 import 'package:server_box/view/page/ssh/widget/mosh_status_banner.dart';
@@ -140,6 +141,7 @@ class _FloatTerminalState extends ConsumerState<_FloatTerminal> {
                             .currentState
                             ?.laidOutRenderTerminal
                             ?.selectAll(),
+                        onPaste: () => unawaited(_paste()),
                         shortcuts: mergeTerminalShortcuts(
                           context,
                           appShortcuts,
@@ -347,7 +349,10 @@ extension _Actions on _FloatTerminalState {
     if (mounted) _controller.clearSelection();
   }
 
-  Future<void> _paste() => pasteClipboard(_terminal, _controller);
+  Future<void> _paste() => pasteIntoTerminal(
+    termKey: _termKey,
+    isLocal: widget.session.source is LocalSource,
+  );
 
   Future<void> _clipboardAction() async {
     if (_controller.selection != null) {

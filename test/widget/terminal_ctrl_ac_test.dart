@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,12 +23,21 @@ void main() {
   String? clipboardText;
   bool failClipboardWrite = false;
   bool failClipboardRead = false;
+  bool clipboardImagePresent = false;
+  Uint8List? clipboardImagePng;
+  late Directory tempPasteDir;
 
   setUp(() async {
     await openTestDb();
+    tempPasteDir = await Directory.systemTemp.createTemp('sb-paste-test-');
     clipboardText = null;
     failClipboardWrite = false;
     failClipboardRead = false;
+    clipboardImagePresent = false;
+    clipboardImagePng = null;
+    debugClipboardHasImageOverride = () async => clipboardImagePresent;
+    debugClipboardReadImagePngOverride = () async => clipboardImagePng;
+    debugClipboardImageParentDirOverride = tempPasteDir;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, (call) async {
           if (call.method == 'Clipboard.setData') {
@@ -48,9 +60,15 @@ void main() {
   });
 
   tearDown(() async {
+    debugClipboardHasImageOverride = null;
+    debugClipboardReadImagePngOverride = null;
+    debugClipboardImageParentDirOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, null);
     await closeTestDb();
+    if (await tempPasteDir.exists()) {
+      await tempPasteDir.delete(recursive: true);
+    }
   });
 
   Future<
@@ -70,6 +88,7 @@ void main() {
     Map<Type, Action<Intent>> actions = const {},
     bool showToolbar = false,
     bool readOnly = false,
+    bool isLocal = true,
   }) async {
     final sent = <String>[];
     final copyErrors = <Object>[];
@@ -117,6 +136,9 @@ void main() {
                           .currentState
                           ?.laidOutRenderTerminal
                           ?.selectAll(),
+                      onPaste: () => unawaited(
+                        pasteIntoTerminal(termKey: termKey, isLocal: isLocal),
+                      ),
                       onKeyEvent: (focusNode, event) => handler.handle(
                         focusNode: focusNode,
                         event: event,
@@ -431,46 +453,44 @@ void main() {
   );
 
   testWidgets(
-    'Windows/Linux Ctrl+V pastes text when present and forwards ^V when clipboard has no text (#2401)',
+    'Windows/Linux paste handles text, image Ctrl+V passthrough, image file fallback, and empty clipboard no-op (#2401)',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       try {
-        // Default termCtrlAC = false must still handle Ctrl+V smart paste/forward.
         expect(Stores.setting.termCtrlAC.fetch(), isFalse);
-        final h = await pumpTerminal(tester);
+        final h = await pumpTerminal(tester, isLocal: true);
 
         // 1. Plain text on clipboard -> pasted as text, not ^V.
         clipboardText = 'hello from clipboard';
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
-        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyV);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pump();
         expect(h.sent, ['hello from clipboard']);
 
-        // 2. Non-text clipboard (e.g. screenshot image -> getData returns null)
-        // -> forwards ^V (\x16) once so TUI apps like opencode can read the image.
+        // 2. Completely empty clipboard (no text, no image) -> no-op (no stray ^V).
         h.sent.clear();
         clipboardText = null;
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
-        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyV);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-        await tester.pump();
-        expect(h.sent, ['\x16']);
-
-        // 3. Empty string or PlatformException on clipboard -> also forwards ^V.
-        h.sent.clear();
-        clipboardText = '';
+        clipboardImagePresent = false;
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pump();
+        expect(h.sent, isEmpty);
+
+        // 3. Local terminal + image on clipboard + plain Ctrl+V -> forwards ^V
+        // (\x16) via TerminalViewState.sendTerminalKey so TUI apps read it natively.
+        clipboardImagePresent = true;
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
         expect(h.sent, ['\x16']);
 
+        // 4. PlatformException on text read with image present -> still forwards ^V.
         h.sent.clear();
         failClipboardRead = true;
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -480,9 +500,10 @@ void main() {
         await tester.pump();
         expect(h.sent, ['\x16']);
 
-        // 4. Ctrl+Shift+V remains text-only paste (does not forward ^V).
+        // 5. Non-Ctrl+V paste (Ctrl+Shift+V / toolbar / right-click) with image
+        // -> saves a temp PNG and pastes its path.
         failClipboardRead = false;
-        clipboardText = null;
+        clipboardImagePng = Uint8List.fromList([0x89, 0x50, 0x4e, 0x47]);
         h.sent.clear();
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
@@ -490,8 +511,28 @@ void main() {
         await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        // Real filesystem I/O spans two awaits (createTemp + writeAsBytes)
+        // across FakeAsync and the native I/O pool; pump between turns.
+        for (var i = 0; i < 20 && h.sent.isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(h.sent, hasLength(1));
+        final pastedPath = h.sent.single.replaceAll('"', '').replaceAll("'", '');
+        expect(pastedPath, endsWith('image.png'));
+        expect(File(pastedPath).readAsBytesSync(), [0x89, 0x50, 0x4e, 0x47]);
+
+        // 6. Remote terminal (isLocal: false) with image on clipboard does NOT
+        // send stray ^V or local temp path to the remote host.
+        final remote = await pumpTerminal(tester, isLocal: false);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pump();
-        expect(h.sent, isEmpty);
+        expect(remote.sent, isEmpty);
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
@@ -521,6 +562,7 @@ void main() {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       try {
         clipboardText = null;
+        clipboardImagePresent = true;
         final ro = await pumpTerminal(tester, readOnly: true);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);

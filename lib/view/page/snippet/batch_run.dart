@@ -2010,6 +2010,12 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
                                   .currentState
                                   ?.laidOutRenderTerminal
                                   ?.selectAll(),
+                              onPaste: () => unawaited(
+                                pasteIntoTerminal(
+                                  termKey: termKey,
+                                  isLocal: false,
+                                ),
+                              ),
                               onKeyEvent: (node, event) => ctrlAC.handle(
                                 focusNode: node,
                                 event: event,

@@ -7,6 +7,7 @@ import 'api/agent_pipe.dart';
 import 'api/app_mcp.dart';
 import 'api/backup.dart';
 import 'api/bmc.dart';
+import 'api/clipboard.dart';
 import 'api/cloudflare.dart';
 import 'api/container.dart';
 import 'api/control_master.dart';

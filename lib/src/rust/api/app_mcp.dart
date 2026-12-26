@@ -14,7 +14,7 @@ part 'app_mcp.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `app_tool`, `check`, `deserialize_opt_scopes`, `detect`, `failure`, `host_key`, `message`, `on_host`, `parse_scopes`, `parse`, `scope_names`, `scopes`, `text`, `token`, `tools_of`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppHost`, `AppMachine`, `Policy`, `Registry`, `TokenEntry`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `call`, `clone`, `clone`, `container_changed`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `record`, `run`, `server_info`, `system`, `tools`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `call`, `clone`, `clone`, `command_shell`, `container_changed`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `record`, `run`, `server_info`, `system`, `tools`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`, `default`
 
 /// Every scope the app serves, in the order a list shows them.
