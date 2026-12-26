@@ -69,9 +69,6 @@ class _WorkspaceTabState extends ConsumerState<WorkspaceTabPage>
   /// Every tab's runtime, of every workspace, by tab id.
   final _runtimes = <String, WsTabRuntime>{};
 
-  /// [_mayLeave] waits for an answer.
-  var _asking = false;
-
   final _drag = ValueNotifier<_WsDrag?>(null);
 
   /// While a seam is held: panes follow the pointer instead of animating.
@@ -449,17 +446,10 @@ class _WorkspaceTabState extends ConsumerState<WorkspaceTabPage>
   /// Whether the pages open on [tabs] may go. One with unsaved edits asks; what
   /// is closed by itself, a shell that ended, does not come here.
   Future<bool> _mayLeave(Iterable<WsTab> tabs) async {
-    // Asked already, and not answered yet.
-    if (_asking) return false;
-    _asking = true;
-    try {
-      final ok = await WsTabRuntime.confirmLeaveAll([
-        for (final tab in [...tabs]) _runtimes[tab.id]?.navigator.currentState,
-      ]);
-      return ok && mounted;
-    } finally {
-      _asking = false;
-    }
+    final ok = await WsTabRuntime.confirmLeaveAll([
+      for (final tab in [...tabs]) _runtimes[tab.id]?.navigator.currentState,
+    ]);
+    return ok && mounted;
   }
 
   Future<void> _closeTab(String paneId, WsTab tab) async {

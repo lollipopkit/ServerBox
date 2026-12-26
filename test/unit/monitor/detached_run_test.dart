@@ -103,7 +103,7 @@ void main() {
 
   test('is stopped with what it started', () async {
     final cancel = Completer<void>();
-    final marker = 'sleep $pid$pid';
+    final marker = 'sleep ${60000 + (pid % 900000)}';
     final code = await backend().runScript(
       'echo on; ($marker) | cat; echo after',
       onOutput: (bytes) {

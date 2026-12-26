@@ -1463,11 +1463,7 @@ extension _Actions on _ServerEditPageState {
     context.popSheet();
   }
 
-  void _setCmdTypeDisabled(
-    String display,
-    bool disabled, {
-    bool notify = true,
-  }) {
+  void _setCmdTypeDisabled(String display, bool disabled) {
     final next = {..._disabledCmdTypes.value};
     if (disabled) {
       next.add(display);
@@ -1475,9 +1471,6 @@ extension _Actions on _ServerEditPageState {
       next.remove(display);
     }
     _disabledCmdTypes.value = next;
-    if (notify) {
-      _disabledCmdTypes.notify();
-    }
   }
 
   bool _isCmdGroupDisabled(Iterable<ShellCmdType> cmdTypes) {
@@ -1486,10 +1479,15 @@ extension _Actions on _ServerEditPageState {
   }
 
   void _setCmdGroupDisabled(Iterable<ShellCmdType> cmdTypes, bool disabled) {
+    final next = {..._disabledCmdTypes.value};
     for (final cmdType in cmdTypes) {
-      _setCmdTypeDisabled(cmdType.displayName, disabled, notify: false);
+      if (disabled) {
+        next.add(cmdType.displayName);
+      } else {
+        next.remove(cmdType.displayName);
+      }
     }
-    _disabledCmdTypes.notify();
+    _disabledCmdTypes.value = next;
   }
 
   String _cmdTypeTitle(ShellCmdType cmdType) {

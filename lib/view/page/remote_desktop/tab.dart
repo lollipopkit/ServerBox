@@ -369,7 +369,6 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
             profile: editing,
             onClose: _clearSelection,
             onTestSessionOpening: (id) => _testingSessionId = id,
-            ownRoute: false,
           ),
         );
       }

@@ -383,8 +383,8 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
     } catch (e) {
       Toast.show('$e');
     } finally {
-      if (mounted) {
-        ref.read(_remoteComposerProvider(sentId).notifier).setSending(false);
+      if (mounted && identical(_id, sentId)) {
+        _notifier.setSending(false);
       }
       if (!sent) _putBack(draft, text, st);
     }

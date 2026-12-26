@@ -40,11 +40,6 @@ class MonitorDetachedRun {
     SudoEntry entry = SudoEntry.direct,
     String? password,
   }) async {
-    if (entry == SudoEntry.sudoPassword && password != null) {
-      if (password.contains('\n') || password.contains('\r') || password.contains('\x00')) {
-        throw ArgumentError.value('password', 'password', 'sudo password must not contain line breaks or NUL bytes');
-      }
-    }
     final login = entry == SudoEntry.sudoPassword ? '${password ?? ''}\n' : '';
     var cancelled = false;
     final stop = cancel.then((_) => cancelled = true);
@@ -55,6 +50,11 @@ class MonitorDetachedRun {
     // user and needs no sudo/password replay to clean up.
     var endedNormally = false;
     try {
+      if (entry == SudoEntry.sudoPassword && password != null) {
+        if (password.contains('\n') || password.contains('\r') || password.contains('\x00')) {
+          throw ArgumentError.value('password', 'password', 'sudo password must not contain line breaks or NUL bytes');
+        }
+      }
       String? node;
       final started = await _holder.run(
         (client) => client.exec(detachedRunStartCommand(entry: entry), stdin: '$login$script'),
@@ -75,7 +75,7 @@ class MonitorDetachedRun {
           if (poll.output.isNotEmpty) onOutput(poll.output);
           if (poll.isLast) {
             done = true;
-            endedNormally = true;
+            endedNormally = poll.state is RunState_Ended;
             return switch (poll.state) {
               RunState_Ended(:final field0) => field0,
               _ => null,

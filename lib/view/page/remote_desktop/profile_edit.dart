@@ -43,7 +43,7 @@ final class RemoteDesktopProfileEditArgs {
     this.profile,
     required this.onClose,
     this.onTestSessionOpening,
-    this.ownRoute = true,
+    this.ownRoute = false,
   });
 
   final String? serverId;
@@ -55,7 +55,7 @@ final class RemoteDesktopProfileEditArgs {
   final ValueChanged<String?>? onTestSessionOpening;
 
   /// Whether this form owns its route's [PopGuard] (false when hosted inline
-  /// inside the home remote-desktop tab).
+  /// and closed via [onClose]).
   final bool ownRoute;
 }
 

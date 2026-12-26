@@ -68,7 +68,7 @@ else
   {feed}nohup sh "$d/run" "$d" "$m"{stdin} >/dev/null 2>&1 &
 fi
 bg=$!
-[ -f "$d/pid" ] || printf '%s\n' "$bg" > "$d/pid"
+(set -C; printf '%s\n' "$bg" > "$d/pid") 2>/dev/null || true
 printf '{STARTED}%s\n' "$d""#
     )
 }

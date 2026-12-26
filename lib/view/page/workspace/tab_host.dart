@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -107,20 +109,42 @@ final class WsTabRuntime {
     return _host = WsTabHost(tab: tab, paneId: paneId, runtime: this);
   }
 
-  static bool _askingLeave = false;
+  static Future<void>? _leavePending;
+  static final _askingNavigators = <NavigatorState>{};
 
   /// Serializes unsaved-edit leave confirmations across manual tab closes and
   /// automatic `onSessionEnd` callbacks so two dialogs never stack.
-  static Future<bool> confirmLeaveAll(Iterable<NavigatorState?> navigators) async {
-    if (_askingLeave) return false;
-    _askingLeave = true;
+  ///
+  /// When [waitIfBusy] is false (manual close), returns false immediately if
+  /// another confirmation is already open. When [waitIfBusy] is true
+  /// (`onSessionEnd`), returns false if any target navigator is already being
+  /// asked, otherwise waits for the active confirmation to finish before
+  /// checking so clean tabs are not dropped.
+  static Future<bool> confirmLeaveAll(
+    Iterable<NavigatorState?> navigators, {
+    bool waitIfBusy = false,
+  }) async {
+    final targets = [for (final n in navigators) ?n];
+    if (targets.any(_askingNavigators.contains)) return false;
+    if (!waitIfBusy && _leavePending != null) return false;
+    while (_leavePending != null) {
+      await _leavePending;
+      if (targets.any(_askingNavigators.contains)) return false;
+    }
+    final gate = Completer<void>();
+    _leavePending = gate.future;
+    _askingNavigators.addAll(targets);
     try {
-      for (final pages in navigators) {
-        if (pages != null && !await PopGuard.confirmLeave(pages)) return false;
+      for (final pages in targets) {
+        if (pages.mounted && !await PopGuard.confirmLeave(pages)) return false;
       }
       return true;
     } finally {
-      _askingLeave = false;
+      _askingNavigators.removeAll(targets);
+      if (identical(_leavePending, gate.future)) {
+        _leavePending = null;
+      }
+      gate.complete();
     }
   }
 
@@ -251,9 +275,13 @@ class WsTabHost extends ConsumerWidget {
           notFromTab: false,
           onSessionEnd: () async {
             // A file may be open over the terminal, with edits.
-            if (!await WsTabRuntime.confirmLeaveAll([runtime.navigator.currentState])) {
+            if (!await WsTabRuntime.confirmLeaveAll(
+              [runtime.navigator.currentState],
+              waitIfBusy: true,
+            )) {
               return;
             }
+            if (runtime.isDisposed) return;
             workspaces.closeTab(paneId, tab.id);
           },
           focusNode: runtime.focus,

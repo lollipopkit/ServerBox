@@ -444,6 +444,7 @@ final class WidgetSync {
         if ((_editGens[key] ?? 0) != value) key,
     };
     stale.forEach(tokens.remove);
+    stale.forEach(mintedInstallIds.remove);
     stale.forEach(mintedLogins.remove);
 
     // Re-read current server/endpoint state and revalidate every token against
@@ -468,6 +469,8 @@ final class WidgetSync {
       final tok = tokens[slotKey];
       if (tok != null && !tok.isEmpty && tok.endpoint != ep.endpoint) {
         tokens.remove(slotKey);
+        mintedInstallIds.remove(slotKey);
+        mintedLogins.remove(slotKey);
         stale.add(slotKey);
         needsRefreshPass = true;
       } else if (priorPrimaryNodeId != null &&
