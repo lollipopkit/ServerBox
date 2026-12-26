@@ -184,7 +184,7 @@ if [ ! -f "$d/exit" ] && p=$(cat "$d/pid" 2>/dev/null) && [ -n "$p" ] && same "$
       [ $alive -eq 0 ] && break
       sleep 1; n=$((n + 1))
     done
-    for q in $pids; do kill -KILL "$q" 2>/dev/null; done
+    [ $alive -eq 0 ] || for q in $pids; do kill -KILL "$q" 2>/dev/null; done
   fi
 fi
 rm -rf -- "$d""#

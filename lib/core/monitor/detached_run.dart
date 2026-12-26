@@ -165,7 +165,12 @@ class MonitorDetachedRun {
           Loggers.app.warning('Ending a script failed: $e');
           if (wait > const Duration(minutes: 1)) return;
           if (node != null && holder.currentLease?.route.nodeId != node) {
-            holder.dropLease();
+            if (pin != null && identical(holder, _holder)) {
+              holder.release();
+              holder = pin(node);
+            } else {
+              holder.dropLease();
+            }
           }
           await Future<void>.delayed(wait);
         }
