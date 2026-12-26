@@ -784,6 +784,35 @@ pub enum ContainerAction {
 }
 
 impl ContainerAction {
+    /// What it is called, as in its `action`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Start { .. } => "start",
+            Self::Stop { .. } => "stop",
+            Self::Restart { .. } => "restart",
+            Self::Remove { .. } => "remove",
+            Self::PruneContainers => "prune_containers",
+            Self::PruneVolumes => "prune_volumes",
+            Self::RemoveImage { .. } => "remove_image",
+            Self::PullImage { .. } => "pull_image",
+            Self::PruneImages { .. } => "prune_images",
+            Self::PruneSystem { .. } => "prune_system",
+            Self::Run { .. } => "run",
+        }
+    }
+
+    /// The container or image it is about; empty for one about all of them.
+    pub fn target(&self) -> &str {
+        match self {
+            Self::Start { id } | Self::Stop { id } | Self::Restart { id } | Self::Remove { id, .. } | Self::RemoveImage { id } => {
+                id.trim()
+            }
+            Self::PullImage { reference } => reference.trim(),
+            Self::Run { image, .. } => image.trim(),
+            Self::PruneContainers | Self::PruneVolumes | Self::PruneImages { .. } | Self::PruneSystem { .. } => "",
+        }
+    }
+
     /// Whether this action's values may be used, without building a command.
     ///
     /// Separate from [`exec`](Self::exec) so a caller can refuse a value before
@@ -2976,6 +3005,24 @@ mod tests {
                 args: "-p 80:80".into()
             }
         );
+        // What an action is called is its tag.
+        for (wire, target) in [
+            (r#"{"action":"start","id":" web "}"#, "web"),
+            (r#"{"action":"stop","id":"web"}"#, "web"),
+            (r#"{"action":"restart","id":"web"}"#, "web"),
+            (r#"{"action":"remove","id":"web"}"#, "web"),
+            (r#"{"action":"remove_image","id":"web"}"#, "web"),
+            (r#"{"action":"pull_image","reference":"web"}"#, "web"),
+            (r#"{"action":"run","image":"web","name":"w"}"#, "web"),
+            (r#"{"action":"prune_containers"}"#, ""),
+            (r#"{"action":"prune_volumes"}"#, ""),
+            (r#"{"action":"prune_images"}"#, ""),
+            (r#"{"action":"prune_system"}"#, ""),
+        ] {
+            let action: ContainerAction = serde_json::from_str(wire).unwrap();
+            let tag = serde_json::to_value(&action).unwrap()["action"].clone();
+            assert_eq!((action.name(), action.target()), (tag.as_str().unwrap(), target));
+        }
         // A variant this build does not implement is refused here rather than
         // reaching `exec`, which has no arm for it.
         assert!(serde_json::from_str::<ContainerAction>(r#"{"action":"pause","id":"abc"}"#).is_err());

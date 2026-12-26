@@ -10,6 +10,7 @@ import 'package:meta/meta.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/monitor/dial_hooks.dart';
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
+import 'package:server_box/core/plugin/plugin_objection.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/loopback_bridge.dart';
@@ -1662,9 +1663,22 @@ class MonitorHttpClient {
     if (type == null) return null;
     return MonitorHttpErr(
       type: type,
-      message: said is String && said.isNotEmpty ? said : '$status $code',
+      message: said is String && said.isNotEmpty
+          ? said
+          : _objections(body) ?? '$status $code',
     );
   }
+
+  /// Who does not let it be done, from a `guarded` answer: the agent's installed
+  /// apps (`apps::guards`).
+  static String? _objections(Object? body) => switch (body) {
+    {'error': 'guarded', 'objections': final List<dynamic> objections} => [
+      for (final o in objections)
+        if (o case {'title': final String title, 'reason': final String? reason})
+          objectionText(title, reason),
+    ].join('\n'),
+    _ => null,
+  };
 
   /// Answers with the saved set read back, not with what was sent: after a
   /// reorder the `from_index` positions an editor needs next are the new ones.

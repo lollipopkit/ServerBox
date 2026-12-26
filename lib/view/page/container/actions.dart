@@ -97,10 +97,12 @@ extension on _ContainerPageState {
         onTap: () async {
           try {
             final extraArgs = parseContainerRunArgs(argsCtrl.text.trim());
+            final image = imageCtrl.text.trim();
             context.popSheet();
             await _showAddCmdPreview(
+              image,
               _containerNotifier.runCommand(
-                image: imageCtrl.text.trim(),
+                image: image,
                 name: nameCtrl.text.trim(),
                 extraArgs: extraArgs,
               ),
@@ -220,7 +222,7 @@ extension on _ContainerPageState {
     }
   }
 
-  Future<void> _showAddCmdPreview(String cmd) async {
+  Future<void> _showAddCmdPreview(String image, String cmd) async {
     await context.showSheet(
       title: libL10n.preview,
       child: Text(cmd),
@@ -230,7 +232,11 @@ extension on _ContainerPageState {
           onTap: () async {
             context.popSheet();
             await _execContainerAction(
-              ({password}) => _containerNotifier.run(cmd, password: password),
+              ({password}) => _containerNotifier.run(
+                cmd,
+                action: (target: image, action: 'run'),
+                password: password,
+              ),
             );
           },
           text: libL10n.run,

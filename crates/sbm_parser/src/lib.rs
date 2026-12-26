@@ -23,6 +23,7 @@ pub mod container_backup;
 pub mod desktop;
 pub mod exec_session;
 pub mod files;
+pub mod guard;
 pub mod inference;
 pub mod kernel;
 pub mod linux;

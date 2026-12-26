@@ -27,6 +27,7 @@ use crate::engine::{load_component_cached, shared_engine};
 use crate::hooks::{HookEvent, HookKind, decode_subscribed_hooks_val, encode_hook_event_val};
 use crate::metrics::{MetricSample, MetricStore, MetricValue, SeriesPoint};
 use crate::probes::{ProbeDef, ProbeResult, TypedProbeResult, decode_probe_defs_val, lower_probe_results};
+use crate::settings::{SettingDef, SettingValue};
 use crate::value;
 
 pub mod wit {
@@ -247,6 +248,8 @@ pub enum ExportKind {
     Hook,
     Probe,
     Background,
+    Command,
+    Guard,
 }
 
 /// Exported method metadata surfaced to hosts and developer tools.
@@ -349,6 +352,16 @@ pub trait AppHost: Send + Sync + 'static {
     /// Optional outbound HTTP host/network allowlist (`manifest.httpAllow`).
     fn http_allow(&self) -> &[String] {
         &[]
+    }
+
+    /// The settings the plugin declares (`manifest.settings`).
+    fn settings(&self) -> &[SettingDef] {
+        &[]
+    }
+
+    /// What the user set [key] to, as it was stored; a [secret] is kept apart.
+    async fn setting(&self, _key: &str, _secret: bool) -> Result<Option<Value>, AppError> {
+        Ok(None)
     }
 
     /// Whether this host implicitly allows loopback HTTP requests (used only
@@ -1050,6 +1063,22 @@ impl wit::sbm::app::store::Host for StoreState {
     }
 }
 
+impl wit::sbm::app::settings::Host for StoreState {
+    async fn get(&mut self, key: String) -> Result<Option<wit::sbm::app::settings::Value>, AppError> {
+        let def = self.host.settings().iter().find(|d| d.key == key).cloned();
+        let Some(def) = def else { return Err(AppError::NotFound(key)) };
+        let limit = self.host.store_read_timeout();
+        let stored = tokio::time::timeout(limit, self.host.setting(&key, def.is_secret()))
+            .await
+            .map_err(|_| AppError::DeadlineExceeded)??;
+        Ok(def.effective(stored.as_ref()).map(|v| match v {
+            SettingValue::Text(t) => wit::sbm::app::settings::Value::Text(t),
+            SettingValue::Number(n) => wit::sbm::app::settings::Value::Number(n),
+            SettingValue::Flag(b) => wit::sbm::app::settings::Value::Flag(b),
+        }))
+    }
+}
+
 impl wit::sbm::monitor::series::Host for StoreState {
     async fn append(
         &mut self,
@@ -1520,6 +1549,8 @@ impl ComponentBackend {
                     ));
                 }
                 Some(("sbm:app", "probes")) => ExportKind::Probe,
+                Some(("sbm:app", "commands")) => ExportKind::Command,
+                Some(("sbm:app", "guards")) => ExportKind::Guard,
                 Some(("sbm:app", "background")) => {
                     return Err(format!(
                         "unsupported legacy export `{name}`: migrate to `sbm:monitor/background@0.1.0`"
@@ -1608,6 +1639,16 @@ impl ComponentBackend {
 
     pub fn has_native_ui(&self) -> bool {
         self.methods.contains_key(&(ExportKind::Ui, "spec".into()))
+    }
+
+    /// Whether the component runs commands (`sbm:app/commands`).
+    pub fn has_commands(&self) -> bool {
+        self.methods.contains_key(&(ExportKind::Command, "run".into()))
+    }
+
+    /// Whether the component answers for actions (`sbm:app/guards`).
+    pub fn has_guards(&self) -> bool {
+        self.methods.contains_key(&(ExportKind::Guard, "check".into()))
     }
 
     /// Whether the component exports a compact server-detail card (`sbm:app/ui.card`).
@@ -1841,7 +1882,7 @@ impl ComponentBackend {
             ExportKind::Hook => Some(HOOK_WALL),
             ExportKind::Probe => Some(PROBE_WALL),
             ExportKind::Background => Some(BACKGROUND_SPEC_WALL),
-            ExportKind::Api | ExportKind::Ui => Some(CALL_WALL),
+            ExportKind::Api | ExportKind::Ui | ExportKind::Command | ExportKind::Guard => Some(CALL_WALL),
         };
         self.invoke_with_timeout(kind, name, args, permissions, host, cancel, wall).await
     }

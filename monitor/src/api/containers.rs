@@ -62,7 +62,8 @@ use serde_json::json;
 use super::exec::Limits;
 use super::machine::{self, Here};
 use super::server::AppState;
-use sbm_mcp::machine::containers::{self, ContainerPart};
+use crate::apps::guards;
+use sbm_mcp::machine::containers::{self, ContainerPart, Refused};
 use sbm_parser::container::{ContainerAction, ContainerType};
 
 #[derive(Debug, Deserialize)]
@@ -106,10 +107,11 @@ pub async fn act(
     };
     match containers::apply(&Here::recorded(&state, gated.remote_ip), action).await {
         Ok(response) => Ok(HttpResponse::Ok().json(&response)),
-        Err(issue) if issue.is_input() => {
+        Err(Refused::Action(issue)) if issue.is_input() => {
             Ok(HttpResponse::BadRequest().json(&json!({ "error": "invalid_input", "issue": issue })))
         }
-        Err(issue) => Ok(HttpResponse::Conflict().json(&json!({ "error": "no_runtime", "issue": issue }))),
+        Err(Refused::Action(issue)) => Ok(HttpResponse::Conflict().json(&json!({ "error": "no_runtime", "issue": issue }))),
+        Err(Refused::Guarded(objections)) => Ok(guards::refused(&objections)),
     }
 }
 

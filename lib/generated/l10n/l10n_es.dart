@@ -5029,6 +5029,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get kbAppSettings => 'Abrir ajustes';
 
   @override
+  String get kbAppCommands => 'Complementos y comandos';
+
+  @override
   String get kbSettingsSearch => 'Ajustes: buscar';
 
   @override
@@ -6898,6 +6901,52 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get pluginPermEvents =>
       'Saber cuándo se abren y cierran terminales, terminan sus comandos y las transferencias de archivos, y cambian los contenedores, sin su contenido';
+
+  @override
+  String get pluginPermGuard =>
+      'Ser consultado antes de actuar sobre los contenedores, los archivos y la energía de un servidor, y negarse';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin lo ha rechazado.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin lo ha rechazado: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin debe permitirlo y no ha respondido.';
+  }
+
+  @override
+  String get pluginSettingRequired => 'Obligatorio';
+
+  @override
+  String get pluginAgentCommands => 'Comandos para agentes';
+
+  @override
+  String get pluginSettingNumber => 'Introduce un número';
+
+  @override
+  String get pluginSettingWhole => 'Introduce un número entero';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Como mínimo $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Como máximo $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'Entre $min y $max';
+  }
 
   @override
   String get pluginPermProviders =>

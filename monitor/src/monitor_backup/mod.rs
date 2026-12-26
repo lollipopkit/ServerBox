@@ -35,7 +35,7 @@ use crate::monitoring::push::{Alert, push_all};
 use crate::api::server::AppState;
 use crate::core::blobs::Blobs;
 use crate::db::sealed::{self, Sealer};
-use crate::stacks::Refusal;
+use crate::stacks::{Refusal, refusal};
 use webdav::{Dav, DavError};
 
 /// The largest backup made or read: what passes LK Cloud's WebDAV
@@ -59,10 +59,6 @@ const MAX_KEY_FILE: usize = 64 << 10;
 /// Fixed scrypt work factor (`N = 2^17`, 128 MiB), matching `fl_lib` / `sync_engine`
 /// so keys created on a fast host stay decryptable on constrained devices.
 const SCRYPT_WORK_FACTOR: u8 = 17;
-
-fn refusal(status: u16, error: &'static str) -> Refusal {
-    Refusal { status, error, field: None }
-}
 
 /// The folder's answer, as `webdav.<code>` (502).
 fn dav_refusal(e: &DavError) -> Refusal {

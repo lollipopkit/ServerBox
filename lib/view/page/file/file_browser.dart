@@ -76,6 +76,7 @@ class FileBrowserArgs {
     this.refOf,
     this.labelOf,
     this.onOpenFile,
+    this.deletionRefusal,
   });
 
   final FileBackend backend;
@@ -161,6 +162,9 @@ class FileBrowserArgs {
     String fullPath,
   )?
   onOpenFile;
+
+  /// Asked before [paths] are deleted: why they may not be, null when they may.
+  final Future<String?> Function(List<String> paths)? deletionRefusal;
 }
 
 /// One browser over one [FileBackend].
@@ -488,6 +492,8 @@ class _FileBrowserPageState extends ConsumerState<FileBrowserPage>
       recursiveSub.close();
     }
 
+    if (await _deletionRefused([for (final (_, full) in targets) full])) return;
+
     // Not `_run`: it treats a failure as "nothing happened" and skips the
     // reload, which is right for one operation and wrong for a batch. A refusal
     // part way through leaves the earlier ones deleted, so the listing is stale
@@ -580,9 +586,23 @@ class _FileBrowserPageState extends ConsumerState<FileBrowserPage>
     } finally {
       recursiveSub.close();
     }
+    if (await _deletionRefused([full])) return;
     await _run(
       () => backend.remove(full, recursive: entry.isDir && recursive),
     );
+  }
+
+  /// Whether [paths] may not be deleted, saying why; also once the page is gone.
+  Future<bool> _deletionRefused(List<String> paths) async {
+    final ask = widget.args.deletionRefusal;
+    if (ask == null) return false;
+    _busy.value = true;
+    final refusal = await ask(paths);
+    if (!mounted) return true;
+    _busy.value = false;
+    if (refusal == null) return false;
+    await context.showSheet(title: libL10n.error, child: Text(refusal));
+    return true;
   }
 
   // -------------------------------------------------------------------- build

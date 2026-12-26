@@ -47,12 +47,15 @@ my-plugin/
 | `api`, `kind` | Must be `2` and `"wasm"`. |
 | `title`, `description` | Plain string or locale map (`{"en": "...", "zh": "..."}`; Monitor requires the `"en"` key). |
 | `glyph`, `tone` | Material icon key and Monitor-allowlisted tone (`berry`, `soft`, `ink`, `sky`, `teal`, `violet`, `amber`, `leaf`, `pale`, `bright`, `mist`). |
-| `permissions` | Allowlisted capabilities: `status`, `metrics`, `process`, `exec-argv`, `root`, `network`, `notifications`, `background`, `providers`, `events`. |
+| `permissions` | Allowlisted capabilities: `status`, `metrics`, `process`, `exec-argv`, `root`, `network`, `notifications`, `background`, `providers`, `events`, `guard`. |
 | `execAllow` | The programs `sbm:app/argv` may run with the `exec-argv` permission: up to 64 names (`smartctl`) or absolute paths. Shells, interpreters and programs that run others (`env`, `sudo`, `xargs`, ...) are refused. |
 | `httpAllow` | Optional: the only places `network` reaches. `public`, `loopback`, `private`, a host or IP, or `*.example.com`, each with an optional `:port`. An update that widens this or `execAllow` waits for approval again. |
 | `os` | Optional target OS filter (`linux`, `macos`, `darwin`, `windows`, `freebsd`, `bsd`, `other`); empty = all OSes. |
 | `hosts` | Optional target host runtimes (`"app"`, `"monitor"`). Empty or omitted keeps backward compatibility (inferred as `["monitor"]` for `"web"`, or both for `"wasm"`). Packages declaring `hosts` or `cardSlot` require Monitor >= 0.6.0. |
 | `minHostVersion`, `maxHostVersion` | Optional oldest and newest release of each host, both included, as `major.minor.patch`: `{"app": "1.0.2206", "monitor": "0.7.0"}`. Checked before an install or update; an installed plugin goes on running. Older App releases and Monitor 0.6.x ignore them; Monitor < 0.6.0 rejects unknown manifest fields. |
+| `settings` | Optional: what the user may set, see [Settings](#settings). |
+| `commands` | Optional: what the user may run where it applies, see [Commands](#commands). |
+| `guards` | Optional: the actions the plugin is asked about before they are done, see [Guards](#guards). |
 | `cardSlot` | Optional server-detail placement: `"compute"`, `"storage"`, `"network"`, `"hardware"`, `"system"`, or `"card"` (standalone). |
 
 ## WIT contracts (`sbm:app@0.1.0` & `sbm:monitor@0.1.0`)
@@ -61,8 +64,8 @@ The canonical contracts live in `crates/sbm_app_runtime/wit/app.wit` and `crates
 
 - **Cross-client (`sbm:app@0.1.0`)** — supported in both App (including SSH-only servers) and Monitor:
   - Shared types (`use sbm:app/types@0.1.0.{...}`): `error`, `os`, `output`.
-  - Imports (import only what you need from `sbm:app/*@0.1.0`): `host` (`log`, `locale`), `shell` (`exec`), `root` (`exec`), `http` (`fetch`), `job` (`line`, `run`, `run-root`), `metrics` (`publish`, `query-latest`, `query-series`), and `store` (isolated bucketed persistent KV with TTL and quotas — SQLite on Monitor, per-plugin/server files on App).
-  - Exports: `sbm:app/ui@0.1.0` (`spec`, `action`, `card`), `sbm:app/probes@0.1.0` (`spec`, `parse`), `sbm:app/hooks@0.1.0` (`subscribed`, `on-event`), plus optional plugin-named `api` / `jobs`.
+  - Imports (import only what you need from `sbm:app/*@0.1.0`): `host` (`log`, `locale`), `shell` (`exec`), `root` (`exec`), `http` (`fetch`), `job` (`line`, `run`, `run-root`), `metrics` (`publish`, `query-latest`, `query-series`), `settings` (`get`), and `store` (isolated bucketed persistent KV with TTL and quotas — SQLite on Monitor, per-plugin/server files on App).
+  - Exports: `sbm:app/ui@0.1.0` (`spec`, `action`, `card`), `sbm:app/probes@0.1.0` (`spec`, `parse`), `sbm:app/hooks@0.1.0` (`subscribed`, `on-event`), `sbm:app/commands@0.1.0` (`run`), `sbm:app/guards@0.1.0` (`check`), plus optional plugin-named `api` / `jobs`.
   - Lifecycle hooks (`sbm:app/hooks`): see [Lifecycle hooks](#lifecycle-hooks).
 - **Monitor-only (`sbm:monitor@0.1.0`)**: `agent`, streaming/download `http`, persistent `series`, `notify`, `schedule`, and `background` export.
 
@@ -102,6 +105,7 @@ A plugin exporting `sbm:app/hooks@0.1.0` names the kinds it wants in `subscribed
 | `plugin-enabled` | This plugin was turned on, installed or approved | `version` (no `server-id`) | yes | yes |
 | `plugin-updated` | This plugin runs as another version than before, also one gone back to | `previous`, `version` (no `server-id`) | yes | yes |
 | `plugin-disabling` | This plugin is about to be turned off or removed, which waits for it for at most 3 seconds | `version` (no `server-id`) | yes | on removal |
+| `settings-changed` | This plugin's settings were saved and are not what they were | `keys` (no `server-id`) | yes | yes |
 
 \* Needs the `events` permission, and at most 30 of a kind are sent in a minute. `server-id` is none for a terminal or a file on the App's own device.
 
@@ -127,6 +131,100 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 ```
 
 `monitor/examples/plugin-native-demo` uses it to keep the last event it was told of.
+
+## Settings
+
+A plugin declares its settings in `manifest.json`; the App and Monitor draw the form, check what is entered and keep it. There is no settings page to write.
+
+```json
+"settings": [
+  { "key": "endpoint", "type": "string", "title": "Endpoint", "required": true, "maxLength": 200 },
+  { "key": "every", "type": "number", "title": { "en": "Interval (s)", "zh": "间隔（秒）" }, "default": 60, "min": 10, "max": 3600, "integer": true },
+  { "key": "verbose", "type": "bool", "title": "Verbose" },
+  { "key": "mode", "type": "select", "title": "Mode", "default": "push",
+    "options": [{ "value": "push", "title": "Push" }, { "value": "pull", "title": "Pull" }] },
+  { "key": "token", "type": "secret", "title": "API token", "description": "From the service's account page" }
+]
+```
+
+- `key` starts with a lowercase letter and has at most 32 letters, digits and `_`. `title` (64 characters) and `description` (300) are plain text or texts by locale. Up to 32 settings, and 64 options of a `select`.
+- `required` keeps the form from being saved while the setting has neither a value nor a `default`. Text is at most 4096 characters.
+- `sbm:app/settings` `get(key)` answers `text`, `number` or `flag`: what is set, else the `default` (`false` for a `bool` without one), else none. A value an update no longer takes counts as not set. In Rust, `sbm_plugin_sdk::define_settings!` reads them by type.
+- Settings belong to the plugin, not to a server. A saved change arrives as `settings-changed`; read them again as you need them rather than keeping a copy.
+- A `secret` is kept in the device's keychain in the App and encrypted in Monitor's database. No form shows it again, and neither the App's backup and sync nor Monitor's API contains it. The plugin gets it in clear: do not write it to a log, the store or the UI.
+- In the App, the other settings are backed up and synced with the plugins. Removing a plugin removes its settings.
+- The import needs no permission. Hosts released before it existed do not load a plugin that imports `sbm:app/settings`: set `minHostVersion`.
+
+## Commands
+
+A plugin declares commands in `manifest.json` and runs them in `sbm:app/commands`. The App and Monitor show each where it applies, ask for its arguments, and show what it answers.
+
+```json
+"commands": [
+  { "id": "clean", "title": "Clean up", "icon": "cleaning_services", "contexts": ["server"], "destructive": true, "shortcut": "Mod+Shift+K",
+    "args": [{ "key": "days", "type": "number", "title": "Older than (days)", "default": 7, "min": 1, "integer": true }] },
+  { "id": "scan", "title": "Scan", "contexts": ["file", "container"] }
+]
+```
+
+| `contexts` | Shown in | `target` |
+|---|---|---|
+| `global` | The palette | `global` |
+| `server` | The palette, which asks for the server, and the server's plugins | `server` |
+| `file` | The menu of a file or folder of a server | `file`: `path`, `directory` |
+| `container` | The menu of a container (the App), its actions (Monitor) | `container`: `id`, `name` |
+| `process` | The menu of a top process on a server's page (App only) | `process`: `pid`, `name` |
+
+- The palette is `Ctrl+Shift+P` (`⌘⇧P`) and the plugins page in the App, and Spotlight (`Ctrl+K`, `⌘K`) in Monitor.
+- `run(command, server-id, target, args)` gets `args` as a JSON object, checked and with the defaults filled in. It is an ordinary call: 60 seconds, the approved permissions, and sudo's password asked for when it needs root.
+- The text it answers is shown; none means there is nothing to say.
+- `id` has at most 32 lowercase letters, digits and `_`. `args` take the types of [settings](#settings), at most 8. Up to 32 commands.
+- `destructive` asks before it runs. `icon` is a Material Symbols name; without one the plugin's `glyph` is used.
+- `shortcut`, on a `global` or `server` command, is `Mod` (Control, `⌘` on Apple's keyboards) with `Shift`, `Alt` or both and a letter or digit. The host's own shortcuts come first, and of two plugins that name the same keys one has them. It does not answer while a terminal has the keyboard, and in Monitor the browser may keep a key for itself.
+- A package that declares commands and does not export `sbm:app/commands` is refused.
+
+`"agent": true` marks a command as fit for an agent. The user then allows each one: **Commands for agents** in the plugin's menu in the App, for that device, and **Agents…** under **Settings → Apps** in Monitor, with the account's password. An allowed command becomes a tool:
+
+- In the App's Agent and Monitor's Agent mode, where a call asks as any other change does.
+- To MCP clients of the App and of Monitor whose token has the `exec` scope.
+
+The tool is named `app_<publisher>__<name>__<command>`. `title`, `description` and `args` are its description and input schema, in English in Monitor. An agent runs it with the plugin's permissions and no sudo password. An update keeps what was allowed and asks again for commands it adds. A command with a `secret` argument cannot be an agent's.
+
+## Guards
+
+A plugin with the `guard` permission is asked before ServerBox does one of the actions it lists, and may refuse:
+
+```json
+"permissions": ["guard"],
+"guards": { "actions": ["container", "power"], "timeoutMs": 3000, "onFailure": "deny" }
+```
+
+| `actions` | Asked before | `check` gets | App | Monitor |
+|---|---|---|---|---|
+| `container` | A container is started, stopped, restarted, removed or created, an image is pulled or removed, or either is pruned | `target`, `action` | yes | yes |
+| `power` | The server is shut down, rebooted or suspended | `shutdown`, `reboot`, `suspend` | yes | yes |
+| `file-delete` | Files or folders are deleted in the file manager | The paths; the App asks once for all that are selected | yes | yes |
+| `stack` | A web app is installed, started, stopped, restarted, updated, set up again or removed | `target`, `action` | — | yes |
+
+```rust
+impl exports::sbm::app::guards::Guest for MyPlugin {
+    fn check(server_id: String, action: GuardedAction) -> Result<Verdict, Error> {
+        match action {
+            GuardedAction::Power(_) if backup_runs(&server_id)? => Ok(Verdict::Deny("a backup is running".into())),
+            _ => Ok(Verdict::Allow),
+        }
+    }
+}
+```
+
+- It is asked for a person's action and for an MCP client's, which gets the refusal as the tool's answer. The text of `deny`, one line of at most 300 characters, is shown with the plugin's title. Nobody can go on past a refusal; turning the plugin off ends it.
+- All plugins that guard an action are asked at once, and it is done when none refuses. It waits for each up to `timeoutMs` (100 to 10000, 3000 by default).
+- `onFailure` says what an error, a crash or no answer in time means: `allow` (the default) or `deny`. A plugin with `deny` is not turned off for a `check` that keeps failing. Turned off for another reason, or by the user, it guards nothing.
+- `check` runs like a hook: with the approved permissions and no sudo password. In the App its commands need the server connected.
+- A guard is not a security boundary. What a command does is not asked about: in a terminal, a snippet, the App's Agent, Monitor's Agent mode, an MCP client's `run_command`, or another plugin. The App asks its own plugins and Monitor its own apps; what the App does on a Monitor's server through commands is not asked of that Monitor's apps.
+- A package that declares `guards` without the `guard` permission or without exporting `sbm:app/guards` is refused. Hosts released before the permission existed refuse it too: set `minHostVersion`.
+
+`monitor/examples/plugin-native-demo` refuses to delete the file or container named in its note.
 
 ## Compatibility
 

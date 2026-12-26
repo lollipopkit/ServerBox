@@ -1,10 +1,12 @@
 wit_bindgen::generate!({ path: ["../../../wit", "../../../wit-monitor", "wit"], world: "test:probe/probe", generate_all });
 
+use exports::sbm::app::commands::{self, CommandTarget};
+use exports::sbm::app::guards::{self, GuardedAction, PowerAction, Verdict};
 use exports::sbm::app::hooks::{self, DisconnectReason, HookEvent, HookKind, ServerErrorKind};
 use exports::test::probe::api::{self, Echoed, Shade, Shape};
 use exports::test::probe::jobs;
 use sbm::app::types::Error;
-use sbm::app::{http, job, metrics, root, shell, store};
+use sbm::app::{http, job, metrics, root, settings, shell, store};
 use sbm::monitor::{agent, http as monitor_http};
 
 struct Probe;
@@ -58,6 +60,15 @@ impl api::Guest for Probe {
                 .map_err(|e| Error::Internal(e.to_string())),
             None => Ok(None),
         }
+    }
+
+    fn setting(key: String) -> Result<String, Error> {
+        Ok(match settings::get(&key)? {
+            Some(settings::Value::Text(t)) => format!("text {t}"),
+            Some(settings::Value::Number(n)) => format!("number {n}"),
+            Some(settings::Value::Flag(b)) => format!("flag {b}"),
+            None => "none".into(),
+        })
     }
 
     fn line_outside() -> Result<(), Error> {
@@ -168,6 +179,39 @@ impl jobs::Guest for Probe {
     }
 }
 
+impl commands::Guest for Probe {
+    fn run(command: String, server_id: Option<String>, target: CommandTarget, args: String) -> Result<Option<String>, Error> {
+        if command == "silent" {
+            return Ok(None);
+        }
+        let on = match target {
+            CommandTarget::Global => "global".to_string(),
+            CommandTarget::Server => "server".to_string(),
+            CommandTarget::File(f) => format!("{}{}", if f.directory { "folder " } else { "file " }, f.path),
+            CommandTarget::Container(c) => format!("container {} {}", c.id, c.name),
+            CommandTarget::Process(p) => format!("process {} {}", p.pid, p.name),
+        };
+        Ok(Some(format!("{command} {} {on} {args}", server_id.as_deref().unwrap_or("-"))))
+    }
+}
+
+impl guards::Guest for Probe {
+    fn check(server_id: String, action: GuardedAction) -> Result<Verdict, Error> {
+        let refused = match action {
+            GuardedAction::Container(c) => match c.target.as_str() {
+                "error" => return Err(Error::Internal("error".into())),
+                "trap" => panic!("trap"),
+                "spin" => return <Probe as api::Guest>::spin().map(|()| Verdict::Allow),
+                target => (target == "kept").then(|| format!("container {} {target}", c.action)),
+            },
+            GuardedAction::Stack(s) => (s.target == "kept").then(|| format!("stack {} {}", s.action, s.target)),
+            GuardedAction::Power(action) => (action == PowerAction::Reboot).then(|| "reboot".to_string()),
+            GuardedAction::FileDelete(paths) => paths.into_iter().find(|p| p.ends_with(".keep")).map(|p| format!("delete {p}")),
+        };
+        Ok(refused.map_or(Verdict::Allow, |what| Verdict::Deny(format!("{what} on {server_id}"))))
+    }
+}
+
 impl hooks::Guest for Probe {
     fn subscribed() -> Result<Vec<HookKind>, Error> {
         Ok(vec![
@@ -188,6 +232,7 @@ impl hooks::Guest for Probe {
             HookKind::PluginEnabled,
             HookKind::PluginUpdated,
             HookKind::PluginDisabling,
+            HookKind::SettingsChanged,
         ])
     }
 

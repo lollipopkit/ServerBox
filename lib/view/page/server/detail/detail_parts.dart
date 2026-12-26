@@ -2028,9 +2028,13 @@ class DetailTopProcsTable extends StatelessWidget {
     this.onOpen,
     this.standalone = false,
     this.meta,
+    this.actionsOf,
   });
 
   final List<TopProcessEntry> procs;
+
+  /// What a process's own menu offers; no menu where it offers nothing.
+  final List<ContextMenuAction> Function(TopProcessEntry proc)? actionsOf;
   final VoidCallback? onOpen;
 
   /// When true, renders a card-level title row even if [onOpen] is null.
@@ -2176,73 +2180,104 @@ class DetailTopProcsTable extends StatelessWidget {
           ),
         ),
         for (final p in rows)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 5),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: pidWidth,
-                  child: Text(
-                    '${p.pid}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: UIs.text11Grey.copyWith(
-                      fontFeatures: kTabularFigures,
+          _ProcMenu(
+            proc: p,
+            actionsOf: actionsOf,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: pidWidth,
+                    child: Text(
+                      '${p.pid}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: UIs.text11Grey.copyWith(
+                        fontFeatures: kTabularFigures,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    p.command,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w500,
-                      color: scheme.onSurface.withValues(alpha: 0.88),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      p.command,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: scheme.onSurface.withValues(alpha: 0.88),
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 6),
-                SizedBox(
-                  width: cpuWidth,
-                  child: Text(
-                    p.cpuPercent.isFinite
-                        ? '${p.cpuPercent >= 100 ? p.cpuPercent.toStringAsFixed(0) : p.cpuPercent.toStringAsFixed(1)}%'
-                        : '--',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: scheme.onSurface,
-                      fontFeatures: kTabularFigures,
+                  const SizedBox(width: 6),
+                  SizedBox(
+                    width: cpuWidth,
+                    child: Text(
+                      p.cpuPercent.isFinite
+                          ? '${p.cpuPercent >= 100 ? p.cpuPercent.toStringAsFixed(0) : p.cpuPercent.toStringAsFixed(1)}%'
+                          : '--',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurface,
+                        fontFeatures: kTabularFigures,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 6),
-                SizedBox(
-                  width: memWidth,
-                  child: Text(
-                    p.memPercent.isFinite
-                        ? '${p.memPercent.toStringAsFixed(1)}%'
-                        : '--',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.right,
-                    style: UIs.text11Grey.copyWith(
-                      fontFeatures: kTabularFigures,
+                  const SizedBox(width: 6),
+                  SizedBox(
+                    width: memWidth,
+                    child: Text(
+                      p.memPercent.isFinite
+                          ? '${p.memPercent.toStringAsFixed(1)}%'
+                          : '--',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                      style: UIs.text11Grey.copyWith(
+                        fontFeatures: kTabularFigures,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
       ],
     );
   }
+}
+
+/// [child], a process's row, with the menu of [actionsOf] on a long press or a
+/// secondary click.
+class _ProcMenu extends StatelessWidget {
+  const _ProcMenu({
+    required this.proc,
+    required this.actionsOf,
+    required this.child,
+  });
+
+  final TopProcessEntry proc;
+  final List<ContextMenuAction> Function(TopProcessEntry proc)? actionsOf;
+  final Widget child;
+
+  void _open(BuildContext context, [Offset? at]) {
+    final actions = actionsOf?.call(proc) ?? const <ContextMenuAction>[];
+    if (actions.isEmpty) return;
+    showContextMenu(context, actions, title: proc.command, at: at);
+  }
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onLongPress: () => _open(context),
+    child: child,
+  ).onSecondary((at) => _open(context, at));
 }
 
 /// Compact 3-column live resource summary table rendered under the CPU Cores

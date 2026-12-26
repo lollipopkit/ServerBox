@@ -5004,6 +5004,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get kbAppSettings => 'Відкрити налаштування';
 
   @override
+  String get kbAppCommands => 'Плагіни та команди';
+
+  @override
   String get kbSettingsSearch => 'Налаштування: пошук';
 
   @override
@@ -6863,6 +6866,52 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get pluginPermEvents =>
       'Дізнаватися, коли відкриваються й закриваються термінали, завершуються їхні команди та передавання файлів і змінюються контейнери, без вмісту';
+
+  @override
+  String get pluginPermGuard =>
+      'Отримувати запит перед діями з контейнерами, файлами та живленням сервера й відхиляти їх';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin: дію відхилено.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin: дію відхилено: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin має дозволити це й не відповів.';
+  }
+
+  @override
+  String get pluginSettingRequired => 'Обов’язково';
+
+  @override
+  String get pluginAgentCommands => 'Команди для агентів';
+
+  @override
+  String get pluginSettingNumber => 'Введіть число';
+
+  @override
+  String get pluginSettingWhole => 'Введіть ціле число';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Не менше $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Не більше $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'Від $min до $max';
+  }
 
   @override
   String get pluginPermProviders =>

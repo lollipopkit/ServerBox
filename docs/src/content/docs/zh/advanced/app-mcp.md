@@ -42,7 +42,7 @@ token 为 `sbt_` 加 64 位十六进制字符，注册表文件中只保存它�
 | Scope | 工具 |
 | --- | --- |
 | `read` | `list`、`machine_capabilities`、`containers`、`tmux`、`app_settings` |
-| `exec` | `run_command` |
+| `exec` | `run_command`，以及允许 Agent 使用的插件命令（`app_*`），后者不受命令规则约束 |
 | `container` | `container_action` |
 | `settings` | `app_setting_set` |
 

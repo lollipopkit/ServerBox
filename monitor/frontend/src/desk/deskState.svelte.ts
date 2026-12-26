@@ -10,14 +10,16 @@ import { stackAppId } from '../components/stack/apps'
 import { machineAccess } from '../lib/access'
 import { capabilitiesStore } from '../lib/capabilities.svelte'
 import { sessionOf, type ServerEntry } from '../lib/servers.svelte'
-import type { Capabilities } from '../types'
+import type { AppCommandTarget, Capabilities, InstalledApp, LocalizedText } from '../types'
+import { pick } from '../components/stack/text'
 import './apps'
 import { app, availableApps } from './registry.svelte'
 import { opensPath, type AppSpec } from './sys/manifest'
 import { WINDOW, type LifecycleState, type WindowHandle } from './sys/window.svelte'
 import { systemPrefs } from './sys/systemPrefs.svelte'
 import { get } from 'svelte/store'
-import { LL } from '../i18n/i18n-svelte'
+import { LL, locale } from '../i18n/i18n-svelte'
+import { commandsOn, type OfferedCommand } from './commands'
 import type { DeskNotification } from './deskApi'
 import type { IconTone } from './lk/AppIcon.svelte'
 import type { MenuEntry } from './lk/Menu.svelte'
@@ -78,6 +80,11 @@ export interface ContextMenu {
 const RETRY_MIN_MS = 1000
 const RETRY_MAX_MS = 30_000
 
+/// One command, on what it was asked for.
+export interface CommandRun extends OfferedCommand {
+  target: AppCommandTarget
+}
+
 export class Desk {
   readonly entry: ServerEntry
   readonly windows = new WindowManager((id) => app(id))
@@ -110,6 +117,11 @@ export class Desk {
   /// window of its app with panes, as a tab or beside one of its panes. The
   /// target draws it (`window/PaneHost.svelte`).
   paneDrop = $state<PaneDrop | null>(null)
+
+  /// Every app installed, for what they offer to run (`commands.ts`).
+  installed = $state.raw<InstalledApp[]>([])
+  /// The command being run, over the desk (`shell/CommandDialog.svelte`).
+  command = $state.raw<CommandRun | null>(null)
 
   #abort = new AbortController()
   #webApps: WebApps | null = null
@@ -287,7 +299,7 @@ export class Desk {
   async reloadWebApps() {
     if (!this.caps?.features?.includes('desk') || this.#abort.signal.aborted) return
     try {
-      this.#webApps ??= new WebApps(this.entry)
+      this.#webApps ??= new WebApps(this.entry, (apps) => (this.installed = apps))
       await this.#webApps.reload()
     } catch {
       // The desk works without them; they come back on the next start.
@@ -502,6 +514,18 @@ export function provideWindow(desk: Desk, id: string, chrome: WindowChrome, life
         .filter((a) => a.id !== self && opensPath(a.opens, path, kind))
         .map((a) => ({ id: a.id, title: a.title(ll), glyph: a.glyph, tone: a.tone }))
     },
+    commands: (target) => {
+      const lang = get(locale)
+      const words = (text: string | LocalizedText) => (typeof text === 'string' ? text : pick(text, lang))
+      return commandsOn(desk.installed, [target.tag]).map(({ app, command }) => ({
+        key: `${app.id} ${command.id}`,
+        title: words(command.title),
+        app: words(app.manifest.title),
+        glyph: command.icon ?? app.manifest.glyph,
+        danger: command.destructive === true,
+        run: () => (desk.command = { app, command, target }),
+      }))
+    },
     get storage() {
       const appId = desk.windows.get(id)?.appId
       if (!appId || !desk.appData) throw new Error('storage before the desk loaded')
@@ -550,6 +574,7 @@ export function provideAppSettings(desk: Desk, appId: string, settings: WindowHa
       desk.notifications?.posted(appId, notice)
     },
     handlers: () => [],
+    commands: () => [],
     get storage() {
       if (!desk.appData) throw new Error('storage before the desk loaded')
       return desk.appData.for(appId)

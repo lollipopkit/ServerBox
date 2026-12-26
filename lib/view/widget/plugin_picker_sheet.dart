@@ -1,10 +1,15 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/data/model/app/keybinding.dart';
+import 'package:server_box/data/provider/app/keybindings.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
+import 'package:server_box/view/widget/plugin_command.dart';
 import 'package:server_box/view/widget/plugin_glyph.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/sort_menu_button.dart';
@@ -88,22 +93,60 @@ List<ffi.PluginInfo> filterAndSortPlugins({
   return [for (final (_, p) in indexed) p];
 }
 
-/// Raises a searchable, sortable bottom sheet to pick a runnable plugin.
-Future<ffi.PluginInfo?> showPluginPickerSheet(
+/// What was picked in [showPluginPickerSheet].
+sealed class PluginPick {
+  const PluginPick();
+}
+
+/// A plugin, to open its page.
+final class PickedPlugin extends PluginPick {
+  const PickedPlugin(this.plugin);
+
+  final ffi.PluginInfo plugin;
+}
+
+/// A command, to run it.
+final class PickedCommand extends PluginPick {
+  const PickedCommand(this.offered);
+
+  final OfferedCommand offered;
+}
+
+/// Those of [commands] that [query] finds by title, plugin or description.
+List<OfferedCommand> filterPluginCommands(
+  List<OfferedCommand> commands,
+  String query,
+) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return commands;
+  return [
+    for (final offered in commands)
+      if (offered.command.title.toLowerCase().contains(q) ||
+          offered.plugin.title.toLowerCase().contains(q) ||
+          (offered.command.description?.toLowerCase().contains(q) ?? false))
+        offered,
+  ];
+}
+
+/// Raises a searchable, sortable bottom sheet to pick a runnable plugin, or one
+/// of [commands].
+Future<PluginPick?> showPluginPickerSheet(
   BuildContext context, {
   required List<ffi.PluginInfo> plugins,
+  List<OfferedCommand> commands = const [],
 }) {
-  return showResizableSheet<ffi.PluginInfo>(
+  return showResizableSheet<PluginPick>(
     context,
     restLimit: SheetScaffold.restLimit,
-    builder: (_) => _PluginPickerSheet(plugins: plugins),
+    builder: (_) => _PluginPickerSheet(plugins: plugins, commands: commands),
   );
 }
 
 class _PluginPickerSheet extends StatefulWidget {
-  const _PluginPickerSheet({required this.plugins});
+  const _PluginPickerSheet({required this.plugins, required this.commands});
 
   final List<ffi.PluginInfo> plugins;
+  final List<OfferedCommand> commands;
 
   @override
   State<_PluginPickerSheet> createState() => _PluginPickerSheetState();
@@ -189,9 +232,11 @@ class _PluginPickerSheetState extends State<_PluginPickerSheet> {
       usageCounts: _usageCounts,
       installOrder: _installOrder,
     );
+    final commands = filterPluginCommands(widget.commands, _query);
+    final count = filtered.length + commands.length;
     final countText = _query.trim().isEmpty
-        ? '${filtered.length}'
-        : '${filtered.length}/${widget.plugins.length}';
+        ? '$count'
+        : '$count/${widget.plugins.length + widget.commands.length}';
 
     return SheetScaffold(
       contentPadding: EdgeInsets.zero,
@@ -264,7 +309,7 @@ class _PluginPickerSheetState extends State<_PluginPickerSheet> {
             color: Hairline.color(context),
           ),
           Flexible(
-            child: filtered.isEmpty
+            child: count == 0
                 ? Padding(
                     padding: const EdgeInsets.symmetric(vertical: 28),
                     child: Center(
@@ -278,9 +323,14 @@ class _PluginPickerSheetState extends State<_PluginPickerSheet> {
                     child: ListView.builder(
                       shrinkWrap: true,
                       padding: const EdgeInsets.symmetric(vertical: 4),
-                      itemCount: filtered.length,
+                      itemCount: count,
                       itemBuilder: (ctx, i) {
-                        final plugin = filtered[i];
+                        // Commands first: a plugin's page is one more step to
+                        // the same thing.
+                        if (i < commands.length) {
+                          return _buildCommand(ctx, commands[i]);
+                        }
+                        final plugin = filtered[i - commands.length];
                         return _buildRow(
                           ctx,
                           plugin,
@@ -292,6 +342,46 @@ class _PluginPickerSheetState extends State<_PluginPickerSheet> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildCommand(BuildContext context, OfferedCommand offered) {
+    final destructive = offered.command.destructive;
+    final color = destructive ? Theme.of(context).colorScheme.error : null;
+    return Consumer(
+      builder: (context, ref, _) {
+        final keys = ref.watch(keybindingsProvider);
+        final chord = switch (offered.command.shortcut) {
+          final shortcut? => keys.pluginChord(shortcut),
+          null => null,
+        };
+        return ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 17),
+          leading: SizedBox.square(
+            dimension: 30,
+            child: Icon(pluginCommandIcon(offered), size: 21, color: color),
+          ),
+          title: Text(
+            offered.command.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: color == null ? null : TextStyle(color: color),
+          ),
+          subtitle: Text(
+            offered.plugin.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: UIs.text12Grey,
+          ),
+          trailing: chord == null || !(isDesktop || isAndroid)
+              ? null
+              : Text(
+                  KbChord.label(chord, keys.platform),
+                  style: UIs.text11Grey,
+                ),
+          onTap: () => context.popSheet(PickedCommand(offered)),
+        );
+      },
     );
   }
 
@@ -320,7 +410,7 @@ class _PluginPickerSheetState extends State<_PluginPickerSheet> {
           const Icon(Icons.chevron_right_rounded, size: 18),
         ],
       ),
-      onTap: () => context.popSheet(plugin),
+      onTap: () => context.popSheet(PickedPlugin(plugin)),
     );
   }
 }

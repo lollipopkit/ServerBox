@@ -5,11 +5,14 @@ import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
-/// An enabled plugin subscribed to [kinds].
+/// An enabled plugin subscribed to [kinds], approved to guard actions if it
+/// [guards].
 ffi.PluginInfo hookedPlugin(
   List<ffi.PluginHookKind> kinds, {
   String version = '1.0.0',
   bool enabled = true,
+  bool guards = false,
+  List<ffi.PluginCommand> commands = const [],
   List<String> pendingPermissions = const [],
 }) => ffi.PluginInfo(
   id: 'example.hooked',
@@ -18,11 +21,11 @@ ffi.PluginInfo hookedPlugin(
   description: null,
   glyph: 'code',
   tone: 'teal',
-  permissions: const ['status'],
+  permissions: ['status', if (guards) 'guard'],
   execAllow: const [],
   httpAllow: const [],
   os: const [],
-  approvedPermissions: const ['status'],
+  approvedPermissions: ['status', if (guards) 'guard'],
   pendingPermissions: pendingPermissions,
   signer: null,
   wasmDigest: 'd',
@@ -35,15 +38,27 @@ ffi.PluginInfo hookedPlugin(
   hasHooks: true,
   subscribedHooks: kinds,
   hasWebUi: false,
+  hasSettings: false,
+  commands: commands,
   methods: const [],
   sourcePath: '/tmp/h',
 );
 
 /// The one [hookedPlugin] loaded, and what the app told it.
-final class RecordingHooks implements PluginFfiAdapter {
-  RecordingHooks(this.kinds);
+class RecordingHooks implements PluginFfiAdapter {
+  RecordingHooks(this.kinds, {this.onGuard});
 
   final List<ffi.PluginHookKind> kinds;
+
+  /// Why the plugin objects to an action, null when it does not. One without
+  /// guards nothing.
+  final String? Function(ffi.PluginGuardedAction action)? onGuard;
+
+  /// What it was asked about, and on which server.
+  final guarded = <(String, ffi.PluginGuardedAction)>[];
+
+  /// What the plugin offers to run.
+  List<ffi.PluginCommand> get commands => const [];
 
   final events = <ffi.PluginHookEvent>[];
 
@@ -65,7 +80,11 @@ final class RecordingHooks implements PluginFfiAdapter {
 
   List<Override> get overrides => [
     pluginServiceProvider.overrideWithValue(service),
-    pluginsProvider.overrideWith(() => _Loaded(hookedPlugin(kinds))),
+    pluginsProvider.overrideWith(
+      () => _Loaded(
+        hookedPlugin(kinds, commands: commands, guards: onGuard != null),
+      ),
+    ),
   ];
 
   /// What was told since this was last asked.
@@ -95,6 +114,29 @@ final class RecordingHooks implements PluginFfiAdapter {
     if (probe case final probe?) reply = await hostCall('example.hooked', probe);
     await hold;
     return const [];
+  }
+
+  @override
+  Future<List<ffi.PluginObjection>> guard(
+    ffi.PluginGuardedAction action,
+    FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
+    hostCall, {
+    required String targetId,
+    required String locale,
+    List<String>? excludedPlugins,
+  }) async {
+    guarded.add((targetId, action));
+    excluded.add(excludedPlugins ?? const []);
+    if (probe case final probe?) reply = await hostCall('example.hooked', probe);
+    final reason = onGuard!(action);
+    return [
+      if (reason != null)
+        ffi.PluginObjection(
+          id: 'example.hooked',
+          title: 'Hooked',
+          reason: reason,
+        ),
+    ];
   }
 
   @override

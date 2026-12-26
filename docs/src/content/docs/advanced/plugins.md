@@ -57,6 +57,7 @@ Every plugin declares the capabilities it needs in `manifest.json`. The runtime 
 | `background` | Registering periodic watches and calendar schedules (Monitor) |
 | `providers` | Accessing Monitor AI Agent providers and endpoints |
 | `events` | Hearing of terminal sessions, the end of their commands and of file transfers, and container changes; on Monitor of container and web app changes and alerts. Never the commands, files or output themselves |
+| `guard` | Being asked before containers, files or power on a server are acted on, and on Monitor web apps, and refusing. A plugin that refuses is named with its reason; turn it off to go on |
 
 - Plugins never receive raw SSH private keys, SSH passwords, sudo passwords, or LK Cloud tokens.
 - Root actions always prompt through the host sudo dialog; the plugin never sees the password.

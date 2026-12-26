@@ -4955,6 +4955,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get kbAppSettings => 'Ayarları aç';
 
   @override
+  String get kbAppCommands => 'Eklentiler ve komutlar';
+
+  @override
   String get kbSettingsSearch => 'Ayarlar: ara';
 
   @override
@@ -6800,6 +6803,52 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get pluginPermEvents =>
       'Terminallerin açılıp kapandığını, komutlarının ve dosya aktarımlarının bittiğini ve kapsayıcıların değiştiğini öğren (içerikleri olmadan)';
+
+  @override
+  String get pluginPermGuard =>
+      'Bir sunucudaki kapsayıcılar, dosyalar ve güç üzerindeki işlemlerden önce sorulmak ve reddetmek';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin bu işlemi reddetti.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin bu işlemi reddetti: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return 'Buna $plugin izin vermeli, ancak yanıt vermedi.';
+  }
+
+  @override
+  String get pluginSettingRequired => 'Zorunlu';
+
+  @override
+  String get pluginAgentCommands => 'Aracılar için komutlar';
+
+  @override
+  String get pluginSettingNumber => 'Bir sayı girin';
+
+  @override
+  String get pluginSettingWhole => 'Bir tam sayı girin';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'En az $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'En fazla $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return '$min ile $max arasında';
+  }
 
   @override
   String get pluginPermProviders =>

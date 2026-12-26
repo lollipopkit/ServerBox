@@ -12,14 +12,17 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/terminal/palette_codec.dart';
 import 'package:server_box/data/provider/app_mcp/app_mcp.dart';
 import 'package:server_box/data/provider/app_mcp/app_mcp_tokens.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/res/terminal_palettes.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/src/rust/api/plugin.dart';
 
 import '../../helpers/fake_agent_health.dart';
+import '../../helpers/plugin_commands.dart';
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
 import '../../helpers/test_db.dart';
@@ -316,8 +319,23 @@ void main() {
       await req.response.close();
     });
     final client = _Client();
+    final plugin = RecordingCommands(const [
+      PluginCommand(
+        id: 'clean',
+        title: 'Clean',
+        contexts: [PluginCommandContext.server],
+        destructive: false,
+        args: [],
+        tool: PluginCommandTool(
+          name: 'app_example__hooked__clean',
+          description: 'Hooked: Clean',
+          schema: '{"type":"object","properties":{},"required":[]}',
+        ),
+      ),
+    ]);
     final container = ProviderContainer(
       overrides: [
+        ...plugin.overrides,
         serversProvider.overrideWith(() => _Servers(servers)),
         serverProvider.overrideWith2((_) => _Server(client, host, monitor)),
       ],
@@ -382,6 +400,39 @@ void main() {
       (h) => h['name'] == host.name && (h['transports'] as List).contains('ssh'),
     )['id'];
     final viaMonitor = idOf(monitor.name);
+
+    // A plugin's command is a tool once the user allows it, for a token that
+    // may run commands.
+    await container.read(pluginsProvider.future);
+    const clean = 'app_example__hooked__clean';
+    expect(await names(token), isNot(contains(clean)));
+    plugin.service.setAgentCommands('example.hooked', {'clean'});
+    expect(await names(token), contains(clean));
+    expect(await names(reader), isNot(contains(clean)));
+    final cleaned = await call(clean, {
+      'host': ssh,
+      'args': {'days': 3},
+    });
+    expect(cleaned['isError'], false);
+    expect((cleaned['content'] as List).single['text'], 'All of it');
+    final (command, target, args, on) = plugin.ran.single;
+    expect((command, target, on), (
+      'clean',
+      const PluginCommandTarget.server(),
+      _hostId,
+    ));
+    expect(args, {'days': 3});
+    plugin.answer = (_) async => throw const PluginBridgeError.appError(
+      code: 'permissionDenied',
+      message: 'sudo',
+    );
+    final refused = await call(clean, {'host': ssh});
+    expect(refused['isError'], true);
+    expect(
+      (refused['content'] as List).single['text'],
+      'permissionDenied: sudo',
+    );
+    plugin.service.setAgentCommands('example.hooked', const {});
 
     // A token without `exec` is refused a well-formed call, and nothing runs.
     expect(

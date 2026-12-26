@@ -733,6 +733,8 @@ fn shipped_migrations_keep_their_checksums() {
         (48, "b91c9d2a6dd288bf0a209eddd3753a1d5bdc3030e813452c4cb0497c323868c3bc422366f42882ed329ebb3bf9d340f1"),
         (49, "910388970069433357cfe739b34c45ecf2b8679549f862313c777ed73ce6b61718774cf1be6105f374763c0f52c2fff7"),
         (50, "60965ad962d86c05ac1b62d8cb7795ba249563e8a423308f90431d8c6cd4e3c1471846e871edf724d2b4cccf51453c67"),
+        (51, "ac011b97fec4e6a4336ac3a565c2c6317cb93ba58b33deff288eef5e7b5be4d4c5259a7f487cf0f120ff0acdeab6c582"),
+        (52, "a67b92b3c50855dc5af55f6718182a76c12bb530b8adf5fd4079e343491ccb682a231820db02daf18879e52b98ba7a4f"),
     ];
     let migrator = sqlx::migrate!("./migrations");
     let mut seen = std::collections::BTreeMap::new();

@@ -54,6 +54,7 @@ it with what the publisher lists.
 | `providers` | `wasm` only: accessing Agent mode's configured AI providers and their API keys |
 | `network` | `wasm` only: making outbound HTTP requests and verified downloads from the host |
 | `events` | `wasm` only: being told when containers and web apps change and when alert rules fire |
+| `guard` | `wasm` only: being asked before containers, web apps, files or power are acted on, and refusing |
 
 What a backend may do is bounded by the permissions the app was approved with
 and by the Monitor's transport rule: `process`, `root`, `providers`, and `network` need HTTPS or a

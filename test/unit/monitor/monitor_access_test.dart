@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
+import 'package:server_box/core/plugin/plugin_objection.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
@@ -260,6 +261,21 @@ void main() {
     expect(
       MonitorHttpClient.accessErr(403, {'error': 'forbidden', 'message': 'not_admin'})?.type,
       MonitorHttpErrType.forbidden,
+    );
+  });
+
+  test('an answer refused by the agent\'s apps names them and why', () {
+    final err = MonitorHttpClient.accessErr(409, {
+      'error': 'guarded',
+      'objections': [
+        {'id': 'acme.keep', 'title': 'Keep', 'reason': 'in use'},
+        {'id': 'acme.gone', 'title': 'Gone', 'reason': null},
+      ],
+    });
+    expect(err?.type, MonitorHttpErrType.conflict);
+    expect(
+      err?.message,
+      '${objectionText('Keep', 'in use')}\n${objectionText('Gone', null)}',
     );
   });
 

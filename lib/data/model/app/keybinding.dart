@@ -50,6 +50,7 @@ enum KbCommand {
   /// takes.
   homeTab('home.tab', KbScope.global, 'Ctrl+1…9', 'Meta+1…9', fixed: true),
   appSettings('app.settings', KbScope.global, 'Ctrl+,', 'Meta+,'),
+  appCommands('app.commands', KbScope.global, 'Ctrl+Shift+P', 'Meta+Shift+P'),
   settingsSearch('settings.search', KbScope.settings, 'Ctrl+F', 'Meta+F'),
   serverPrev('server.prev', KbScope.serverTab, 'Ctrl+[', 'Meta+['),
   serverNext('server.next', KbScope.serverTab, 'Ctrl+]', 'Meta+]'),

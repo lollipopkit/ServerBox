@@ -5002,6 +5002,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get kbAppSettings => 'باز کردن تنظیمات';
 
   @override
+  String get kbAppCommands => 'افزونه‌ها و دستورها';
+
+  @override
   String get kbSettingsSearch => 'تنظیمات: جستجو';
 
   @override
@@ -6851,6 +6854,52 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String get pluginPermEvents =>
       'آگاه شدن از باز و بسته شدن ترمینال‌ها، پایان دستورهای آن‌ها و انتقال فایل‌ها، و تغییر کانتینرها، بدون محتوای آن‌ها';
+
+  @override
+  String get pluginPermGuard =>
+      'پیش از انجام کار روی کانتینرها، فایل‌ها و برق سرور پرسیده شود و بتواند رد کند';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin این کار را رد کرد.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin این کار را رد کرد: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin باید اجازهٔ این کار را بدهد و پاسخ نداد.';
+  }
+
+  @override
+  String get pluginSettingRequired => 'الزامی';
+
+  @override
+  String get pluginAgentCommands => 'دستورها برای عامل‌ها';
+
+  @override
+  String get pluginSettingNumber => 'یک عدد وارد کنید';
+
+  @override
+  String get pluginSettingWhole => 'یک عدد صحیح وارد کنید';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'حداقل $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'حداکثر $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'بین $min و $max';
+  }
 
   @override
   String get pluginPermProviders =>

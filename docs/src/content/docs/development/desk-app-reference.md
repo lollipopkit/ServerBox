@@ -154,6 +154,7 @@ Monitor's own state.
 | `providers` | The backend's `agent.providers` and `agent.endpoint`: Agent mode's providers with an address on this machine, each one's key included | yes |
 | `network` | The backend's `http`: requests from the Monitor (loopback directly, the rest through its proxy settings; no redirect followed) and downloads checked by their SHA-256 into the app's folder (with `process` or `root`) | yes |
 | `events` | The hooks `container-changed`, `stack-changed`, `alert-firing` and `alert-resolved` | — |
+| `guard` | Being asked before the actions `guards` lists, `sbm:app/guards` ([Guards](/docs/development/plugins/#guards)) | — |
 
 The owner installs an app and approves it under **Settings → Apps**. An
 approval names the package (its SHA-256) and asks for the Monitor's password
@@ -255,6 +256,12 @@ paths (no `..`, no links), and refuses a backend it cannot compile
   handles one at a time, up to 32 waiting and the rest dropped, and at most 4
   apps run at once. It may do what a call with no sudo password may, except
   change its schedules or start a task.
+- **Guards (`sbm:app/guards`)**: an app with the `guard` permission is asked
+  before the actions its `guards` lists
+  ([Guards](/docs/development/plugins/#guards)). When one refuses,
+  `/containers`, `/power`, `/fs/remove` and the web app routes answer
+  `409 { error: "guarded", objections: [{ id, title, reason }] }`; `reason` is
+  null for an app that did not answer.
 - **Calls and jobs**: `POST /api/v1/apps/{id}/call` and
   `POST /api/v1/apps/{id}/jobs` take `{ function, args, sudo? }` (`sudo`:
   `{ password, remember }`, tried first: `403 sudo_rejected`; `remember` keeps

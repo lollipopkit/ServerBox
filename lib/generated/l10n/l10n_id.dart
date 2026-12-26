@@ -4963,6 +4963,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get kbAppSettings => 'Buka pengaturan';
 
   @override
+  String get kbAppCommands => 'Plugin dan perintah';
+
+  @override
   String get kbSettingsSearch => 'Pengaturan: cari';
 
   @override
@@ -6801,6 +6804,52 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get pluginPermEvents =>
       'Mengetahui saat terminal dibuka dan ditutup, perintahnya dan transfer file selesai, serta kontainer berubah, tanpa isinya';
+
+  @override
+  String get pluginPermGuard =>
+      'Ditanya sebelum tindakan pada kontainer, berkas, dan daya server, dan menolaknya';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin menolak tindakan ini.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin menolak tindakan ini: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '$plugin harus mengizinkan ini dan tidak menjawab.';
+  }
+
+  @override
+  String get pluginSettingRequired => 'Wajib diisi';
+
+  @override
+  String get pluginAgentCommands => 'Perintah untuk agen';
+
+  @override
+  String get pluginSettingNumber => 'Masukkan angka';
+
+  @override
+  String get pluginSettingWhole => 'Masukkan bilangan bulat';
+
+  @override
+  String pluginSettingMin(String min) {
+    return 'Minimal $min';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return 'Maksimal $max';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return 'Antara $min dan $max';
+  }
 
   @override
   String get pluginPermProviders =>

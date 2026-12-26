@@ -1,11 +1,14 @@
 //! Desk apps' backends run by the agent (`docs/src/content/docs/development/desk-app-reference.md`): the
 //! compiled components by package, and each app's job.
 
+pub mod agent;
 pub mod background;
 pub mod catalog;
+pub mod guards;
 pub mod hooks;
 pub mod probes;
 pub mod runtime;
+pub mod settings;
 pub mod store;
 pub use sbm_app_runtime::{sign, value};
 
@@ -205,6 +208,8 @@ pub struct Apps {
     pub hooks: Mutex<hooks::Hooks>,
     /// Concurrency cap for lifecycle hooks.
     pub hook_slots: Arc<tokio::sync::Semaphore>,
+    /// Concurrency cap for guards, apart from the hooks': an action waits for them.
+    pub guard_slots: tokio::sync::Semaphore,
     /// Each app's faults in a row, and why it is stopped once it is. In memory:
     /// a restarted agent gives it another try.
     breakers: Mutex<HashMap<String, (Breaker, Option<Tripped>)>>,
@@ -307,6 +312,7 @@ impl Apps {
             revoked: Mutex::default(),
             revoking: tokio::sync::Mutex::new(()),
             hook_slots: Arc::new(tokio::sync::Semaphore::new(MAX_HOOK_RUNS)),
+            guard_slots: tokio::sync::Semaphore::new(MAX_HOOK_RUNS),
             notice_limiter: Mutex::default(),
             probe_app_epochs: Mutex::default(),
             background_cancels: Mutex::default(),

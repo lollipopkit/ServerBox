@@ -35,6 +35,7 @@
 //! before every command — after a password change, or over a link that may
 //! no longer act, nothing more runs.
 
+mod apps;
 pub(crate) mod command;
 mod pi_file;
 pub mod files;
@@ -1430,6 +1431,7 @@ impl AgentMode {
             system_prompt = format!("{system_prompt}\n\n{note}");
         }
         tools.extend(mcp_tools);
+        tools.extend(apps::tools(state, flow).await);
         let session = {
             let _open = self.opening.lock().await;
             let (session, events) = rt

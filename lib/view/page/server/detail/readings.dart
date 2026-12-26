@@ -380,6 +380,14 @@ extension on _ServerDetailPageState {
     String? meta,
   }) => DetailTopProcsTable(
     procs: srv.status.topProcs,
+    actionsOf: (proc) => pluginCommandActions(
+      context,
+      serverId: srv.spi.id,
+      target: ffi.PluginCommandTarget.process(
+        pid: proc.pid,
+        name: proc.command,
+      ),
+    ),
     standalone: standalone,
     meta: meta,
     onOpen: ServerCapabilities.ofSpi(srv.spi, granted: srv.agentAccess).shell

@@ -14,6 +14,8 @@ wit_bindgen::generate!({
 });
 
 use exports::example::native_demo::api::Guest as ApiGuest;
+use exports::sbm::app::commands::{CommandTarget, Guest as CommandsGuest};
+use exports::sbm::app::guards::{Guest as GuardsGuest, GuardedAction, Verdict};
 use exports::sbm::app::hooks::{DisconnectReason, ServerErrorKind};
 use exports::sbm::app::ui::Guest as UiGuest;
 use sbm::app::metrics;
@@ -27,6 +29,7 @@ use serde_json::{Value, json};
 struct NativeDemo;
 
 sbm_plugin_sdk::define_store!(mod kv, super::sbm::app::store, super::sbm::app::types::Error);
+sbm_plugin_sdk::define_settings!(mod config, super::sbm::app::settings, super::sbm::app::types::Error);
 
 const KEY_NOTE: &str = "note";
 const KEY_COUNT: &str = "refresh_count";
@@ -79,6 +82,19 @@ fn build_reactive_spec() -> Result<String, Error> {
     let count = read_count();
     let note = read_string(KEY_NOTE, "");
     let last_server = read_string(KEY_LAST_SERVER, "-");
+    let summary_title = config::text("summaryTitle")?.unwrap_or_default();
+    let trend = if config::flag("showTrend")? {
+        UiNode::sparkline_builder()
+            .metric_key("core.cpu.total")
+            .window_secs(config::number("trendMinutes")?.unwrap_or(5.0) as u32 * 60)
+            .values(vec![14.0, 22.0, 19.5, 31.0, cpu_num.clamp(0.0, 100.0)])
+            .tone(UiTone::Primary)
+            .height(28.0)
+            .label("CPU Trend")
+            .build()
+    } else {
+        UiNode::divider()
+    };
 
     let spec = UiSpec::new(UiNode::column(
         12.0,
@@ -104,18 +120,11 @@ fn build_reactive_spec() -> Result<String, Error> {
             UiNode::cond("tab")
                 .equals(json!("overview"))
                 .then(vec![UiNode::card(
-                    Some("Host Summary"),
+                    Some(summary_title.as_str()),
                     vec![
                         UiNode::kv_bound("Host", "hostName", true),
                         UiNode::kv_bound("Uptime", "uptime", true),
-                        UiNode::sparkline_builder()
-                            .metric_key("core.cpu.total")
-                            .window_secs(300)
-                            .values(vec![14.0, 22.0, 19.5, 31.0, cpu_num.clamp(0.0, 100.0)])
-                            .tone(UiTone::Primary)
-                            .height(28.0)
-                            .label("CPU Trend")
-                            .build(),
+                        trend,
                         UiNode::divider(),
                         UiNode::input("note")
                             .label("Note")
@@ -324,6 +333,41 @@ fn told(server_id: Option<&str>, what: String) -> Result<(), Error> {
     kv::set_json(KEY_LAST_EVENT, &what)
 }
 
+impl CommandsGuest for NativeDemo {
+    fn run(command: String, _server_id: Option<String>, target: CommandTarget, args: String) -> Result<Option<String>, Error> {
+        let note = match (command.as_str(), target) {
+            ("note", _) => {
+                let args: Value = serde_json::from_str(&args).map_err(|e| Error::InvalidArgument(e.to_string()))?;
+                args["text"].as_str().unwrap_or_default().to_string()
+            }
+            ("note_this", CommandTarget::File(file)) => file.path,
+            ("note_this", CommandTarget::Container(container)) => container.name,
+            ("note_this", CommandTarget::Process(process)) => format!("{} ({})", process.name, process.pid),
+            ("clear", _) => {
+                kv::delete(KEY_NOTE)?;
+                return Ok(None);
+            }
+            _ => return Err(Error::NotFound(command)),
+        };
+        kv::set_json(KEY_NOTE, &note)?;
+        Ok(Some(format!("Noted: {note}")))
+    }
+}
+
+impl GuardsGuest for NativeDemo {
+    /// What the note names stays: a container by its name, a file by its path.
+    fn check(_server_id: String, action: GuardedAction) -> Result<Verdict, Error> {
+        let note = read_string(KEY_NOTE, "");
+        let noted = !note.is_empty()
+            && match action {
+                GuardedAction::Container(c) => c.action == "remove" && c.target == note,
+                GuardedAction::FileDelete(paths) => paths.contains(&note),
+                GuardedAction::Power(_) | GuardedAction::Stack(_) => false,
+            };
+        Ok(if noted { Verdict::Deny("it is in the note".into()) } else { Verdict::Allow })
+    }
+}
+
 sbm_plugin_sdk::define_hooks!(NativeDemo, exports::sbm::app::hooks, {
     ServerConnected(ev) => told(Some(&ev.server_id), format!("connected over {}", ev.transport)),
     ServerDisconnected(ev) => {
@@ -357,6 +401,10 @@ sbm_plugin_sdk::define_hooks!(NativeDemo, exports::sbm::app::hooks, {
         told(None, format!("updated from {} to {}", ev.previous.unwrap_or_default(), ev.version))
     },
     PluginDisabling(ev) => told(None, format!("disabling {}", ev.version)),
+    SettingsChanged(ev) => {
+        let token = config::text("token")?.map_or(0, |t| t.chars().count());
+        told(None, format!("settings: {}; a token of {token}", ev.keys.join(", ")))
+    },
 });
 
 export!(NativeDemo);

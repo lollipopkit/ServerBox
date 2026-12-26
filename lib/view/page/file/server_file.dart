@@ -576,6 +576,8 @@ class _LocalServerFilePage extends StatelessWidget {
         refOf: LocalFileRef.new,
         onOpenFile: (handle, entry, path) =>
             _open(context, handle, entry, path, forceEditor: false),
+        deletionRefusal: (paths) =>
+            serverDeletionRefusal(context, spi.id, paths),
         entryActions: (handle, entry, path) => [
           if (!entry.isDir)
             ContextMenuAction(
@@ -865,6 +867,8 @@ class _MonitorFilePageState extends ConsumerState<_MonitorFilePage>
         refOf: serverRefOf,
         onOpenFile: (handle, entry, path) =>
             openServerFile(handle, entry, path, forceEditor: false),
+        deletionRefusal: (paths) =>
+            serverDeletionRefusal(context, _spi.id, paths),
       ),
     );
   }

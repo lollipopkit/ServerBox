@@ -42,7 +42,7 @@ A missing `scopes` grants every scope, including any a newer version adds. A tok
 | Scope | Tools |
 | --- | --- |
 | `read` | `list`, `machine_capabilities`, `containers`, `tmux`, `app_settings` |
-| `exec` | `run_command` |
+| `exec` | `run_command`, and the plugin commands allowed for agents (`app_*`), which the command rules do not cover |
 | `container` | `container_action` |
 | `settings` | `app_setting_set` |
 

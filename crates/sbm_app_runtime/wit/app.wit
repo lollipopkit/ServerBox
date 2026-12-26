@@ -297,6 +297,8 @@ interface hooks {
     plugin-updated,
     /// This plugin is about to be turned off or removed: its last call.
     plugin-disabling,
+    /// The user saved this plugin's settings.
+    settings-changed,
   }
 
   record server-event {
@@ -389,6 +391,11 @@ interface hooks {
     version: string,
   }
 
+  record settings-change {
+    /// The settings that are not what they were.
+    keys: list<string>,
+  }
+
   variant hook-event {
     server-connected(server-event),
     server-status(server-event),
@@ -409,6 +416,7 @@ interface hooks {
     plugin-enabled(version-change),
     plugin-updated(version-change),
     plugin-disabling(version-change),
+    settings-changed(settings-change),
   }
 
   /// Returns the hook kinds this plugin subscribes to (cached per generation).
@@ -416,6 +424,105 @@ interface hooks {
 
   /// Handles a subscribed lifecycle event.
   on-event: func(event: hook-event) -> result<_, error>;
+}
+
+/// What the user set for this plugin, of the `settings` its manifest declares.
+/// The host draws the form, checks what is entered and keeps it.
+interface settings {
+  use types.{error};
+
+  variant value {
+    /// A `string`, a `select`'s option or a `secret`.
+    text(string),
+    number(f64),
+    flag(bool),
+  }
+
+  /// What [key] is set to, else its default; none when it has neither. A key
+  /// the manifest does not declare is `not-found`. A secret is given in clear:
+  /// it belongs in the request it is for, never in a log, the store or the UI.
+  get: func(key: string) -> result<option<value>, error>;
+}
+
+/// The commands the manifest declares (`commands`), run from where the host
+/// shows them: its palette, a shortcut, or the menu of a file, a container or a
+/// process (`export sbm:app/commands@0.1.0;`).
+interface commands {
+  use types.{error};
+
+  record file-target {
+    path: string,
+    directory: bool,
+  }
+
+  record container-target {
+    id: string,
+    name: string,
+  }
+
+  record process-target {
+    pid: u32,
+    name: string,
+  }
+
+  /// What the command was asked for on: one of the `contexts` it declares.
+  variant command-target {
+    /// The App or the panel itself: there may be no server.
+    global,
+    /// The server the calls made here are on.
+    server,
+    file(file-target),
+    container(container-target),
+    process(process-target),
+  }
+
+  /// Runs [command]. [args] is a JSON object of what its `args` declare,
+  /// checked, the defaults filled in. The text it answers is shown to whoever
+  /// ran it; none when there is nothing to say.
+  run: func(command: string, server-id: option<string>, target: command-target, args: string) -> result<option<string>, error>;
+}
+
+/// Asked before the host does one of the actions the manifest lists in `guards`,
+/// for a person or an MCP client (`export sbm:app/guards@0.1.0;`). What a command
+/// does, an agent's included, is not asked about. Needs `guard`.
+interface guards {
+  use types.{error};
+
+  record target-action {
+    /// The container, image or web app, as it was named to the host; empty for
+    /// what is about all of them (`prune_containers`).
+    target: string,
+    /// Of a container: `start`, `stop`, `restart`, `remove`, `run`, `pull_image`,
+    /// `remove_image`, `prune_containers`, `prune_images`, `prune_volumes`,
+    /// `prune_system`. Of a web app: `install`, `start`, `stop`, `restart`,
+    /// `update`, `reconfigure`, `remove`. Others may come.
+    action: string,
+  }
+
+  enum power-action {
+    shutdown,
+    reboot,
+    suspend,
+  }
+
+  variant guarded-action {
+    container(target-action),
+    power(power-action),
+    /// The paths deleted, a folder with what is in it.
+    file-delete(list<string>),
+    /// A web app's. Monitor only.
+    stack(target-action),
+  }
+
+  variant verdict {
+    allow,
+    /// Not done; whoever asked for it is told so, with this text.
+    deny(string),
+  }
+
+  /// Whether [action] may be done to [server-id]. An error, a trap and no answer
+  /// within `timeoutMs` count as the manifest's `onFailure` says.
+  check: func(server-id: string, action: guarded-action) -> result<verdict, error>;
 }
 
 /// Declarative telemetry probes scheduled and batched by the host
@@ -495,4 +602,5 @@ world imports {
   import job;
   import metrics;
   import store;
+  import settings;
 }

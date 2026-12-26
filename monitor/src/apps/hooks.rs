@@ -46,7 +46,7 @@ pub const LAST_CALL: Duration = Duration::from_secs(3);
 const QUEUE_MAX: usize = 32;
 
 /// The one server an agent has, and how it is reached.
-const LOCAL: &str = "local";
+pub(super) const LOCAL: &str = "local";
 
 /// How the machine's samples go, as the apps are told of it.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -420,6 +420,7 @@ impl Visit {
             permissions: app.permissions.clone(),
             exec_allow: app.exec_allow.clone(),
             http_allow: app.http_allow.clone(),
+            settings: app.settings.clone(),
             first_party: app.first_party,
             // The agent itself, over no link.
             reach: Ok(()),

@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use sbm_app_runtime::guards::GuardKind;
 use sbm_app_runtime::hooks::HookKind;
 use wit_parser::{Resolve, TypeDefKind, TypeId};
 
@@ -27,6 +28,23 @@ fn the_contract_names_the_kinds_the_hosts_know() {
     // The same names, so one stands for the other.
     let TypeDefKind::Variant(events) = &resolve.types[named("hook-event")].kind else { panic!("hook-event is a variant") };
     assert_eq!(events.cases.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), known());
+}
+
+#[test]
+fn the_contract_names_the_actions_the_hosts_ask_about() {
+    let mut resolve = Resolve::default();
+    let package = resolve.push_str("app.wit", &repo("crates/sbm_app_runtime/wit/app.wit")).unwrap();
+    let guards = resolve.packages[package].interfaces["guards"];
+    let TypeDefKind::Variant(actions) = &resolve.types[resolve.interfaces[guards].types["guarded-action"]].kind else {
+        panic!("guarded-action is a variant")
+    };
+    for doc in ["docs/src/content/docs/development/plugins.md", "docs/src/content/docs/zh/development/plugins.md"] {
+        let text = repo(doc);
+        for action in &actions.cases {
+            assert!(serde_json::from_value::<GuardKind>(action.name.clone().into()).is_ok(), "{}", action.name);
+            assert!(text.contains(&format!("\n| `{}` | ", action.name)), "{doc}: no row for {}", action.name);
+        }
+    }
 }
 
 #[test]

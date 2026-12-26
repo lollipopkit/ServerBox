@@ -4250,6 +4250,10 @@ type RootTranslation = {
 	 */
 	deskWindows: string
 	/**
+	 * C​o​m​m​a​n​d​s
+	 */
+	deskCommands: string
+	/**
 	 * S​e​r​v​e​r​s
 	 */
 	deskServers: string
@@ -5315,6 +5319,22 @@ type RootTranslation = {
 	 */
 	appFaultTimeout: string
 	/**
+	 * {​a​p​p​}​ ​r​e​f​u​s​e​d​ ​t​h​i​s​.
+	 * @param {string} app
+	 */
+	appGuardRefused: RequiredParams<'app'>
+	/**
+	 * {​a​p​p​}​ ​r​e​f​u​s​e​d​ ​t​h​i​s​:​ ​{​r​e​a​s​o​n​}
+	 * @param {string} app
+	 * @param {string} reason
+	 */
+	appGuardRefusedWhy: RequiredParams<'app' | 'reason'>
+	/**
+	 * {​a​p​p​}​ ​h​a​s​ ​t​o​ ​a​l​l​o​w​ ​t​h​i​s​ ​a​n​d​ ​d​i​d​ ​n​o​t​ ​a​n​s​w​e​r​.
+	 * @param {string} app
+	 */
+	appGuardSilent: RequiredParams<'app'>
+	/**
 	 * {​a​p​p​}​ ​w​a​s​ ​s​t​o​p​p​e​d
 	 * @param {string} app
 	 */
@@ -5383,6 +5403,59 @@ type RootTranslation = {
 	 * b​e​ ​t​o​l​d​ ​w​h​e​n​ ​c​o​n​t​a​i​n​e​r​s​ ​a​n​d​ ​w​e​b​ ​a​p​p​s​ ​o​n​ ​t​h​i​s​ ​s​e​r​v​e​r​ ​c​h​a​n​g​e​,​ ​a​n​d​ ​w​h​e​n​ ​a​l​e​r​t​ ​r​u​l​e​s​ ​f​i​r​e
 	 */
 	settingsPermEvents: string
+	/**
+	 * b​e​ ​a​s​k​e​d​ ​b​e​f​o​r​e​ ​c​o​n​t​a​i​n​e​r​s​,​ ​w​e​b​ ​a​p​p​s​,​ ​f​i​l​e​s​ ​a​n​d​ ​p​o​w​e​r​ ​o​n​ ​t​h​i​s​ ​s​e​r​v​e​r​ ​a​r​e​ ​a​c​t​e​d​ ​o​n​,​ ​a​n​d​ ​r​e​f​u​s​e
+	 */
+	settingsPermGuard: string
+	/**
+	 * S​e​t​t​i​n​g​s​…
+	 */
+	settingsAppSettings: string
+	/**
+	 * A​g​e​n​t​s​…
+	 */
+	settingsAppAgent: string
+	/**
+	 * S​e​t
+	 */
+	settingsAppSettingSet: string
+	/**
+	 * R​e​q​u​i​r​e​d
+	 */
+	settingsAppSettingRequired: string
+	/**
+	 * E​n​t​e​r​ ​a​ ​n​u​m​b​e​r
+	 */
+	settingsAppSettingNumber: string
+	/**
+	 * E​n​t​e​r​ ​a​ ​w​h​o​l​e​ ​n​u​m​b​e​r
+	 */
+	settingsAppSettingWhole: string
+	/**
+	 * A​t​ ​l​e​a​s​t​ ​{​m​i​n​}
+	 * @param {unknown} min
+	 */
+	settingsAppSettingMin: RequiredParams<'min'>
+	/**
+	 * A​t​ ​m​o​s​t​ ​{​m​a​x​}
+	 * @param {unknown} max
+	 */
+	settingsAppSettingMax: RequiredParams<'max'>
+	/**
+	 * B​e​t​w​e​e​n​ ​{​m​i​n​}​ ​a​n​d​ ​{​m​a​x​}
+	 * @param {unknown} max
+	 * @param {unknown} min
+	 */
+	settingsAppSettingRange: RequiredParams<'max' | 'min'>
+	/**
+	 * A​t​ ​m​o​s​t​ ​{​m​a​x​}​ ​c​h​a​r​a​c​t​e​r​s
+	 * @param {unknown} max
+	 */
+	settingsAppSettingTooLong: RequiredParams<'max'>
+	/**
+	 * N​o​t​ ​a​c​c​e​p​t​e​d
+	 */
+	settingsAppSettingInvalid: string
 	/**
 	 * N​o​ ​p​e​r​m​i​s​s​i​o​n​s
 	 */
@@ -12607,6 +12680,10 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 */
 	deskWindows: () => LocalizedString
 	/**
+	 * Commands
+	 */
+	deskCommands: () => LocalizedString
+	/**
 	 * Servers
 	 */
 	deskServers: () => LocalizedString
@@ -13647,6 +13724,18 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 */
 	appFaultTimeout: () => LocalizedString
 	/**
+	 * {app} refused this.
+	 */
+	appGuardRefused: (arg: { app: string }) => LocalizedString
+	/**
+	 * {app} refused this: {reason}
+	 */
+	appGuardRefusedWhy: (arg: { app: string, reason: string }) => LocalizedString
+	/**
+	 * {app} has to allow this and did not answer.
+	 */
+	appGuardSilent: (arg: { app: string }) => LocalizedString
+	/**
 	 * {app} was stopped
 	 */
 	noticeAppStopped: (arg: { app: string }) => LocalizedString
@@ -13710,6 +13799,54 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * be told when containers and web apps on this server change, and when alert rules fire
 	 */
 	settingsPermEvents: () => LocalizedString
+	/**
+	 * be asked before containers, web apps, files and power on this server are acted on, and refuse
+	 */
+	settingsPermGuard: () => LocalizedString
+	/**
+	 * Settings…
+	 */
+	settingsAppSettings: () => LocalizedString
+	/**
+	 * Agents…
+	 */
+	settingsAppAgent: () => LocalizedString
+	/**
+	 * Set
+	 */
+	settingsAppSettingSet: () => LocalizedString
+	/**
+	 * Required
+	 */
+	settingsAppSettingRequired: () => LocalizedString
+	/**
+	 * Enter a number
+	 */
+	settingsAppSettingNumber: () => LocalizedString
+	/**
+	 * Enter a whole number
+	 */
+	settingsAppSettingWhole: () => LocalizedString
+	/**
+	 * At least {min}
+	 */
+	settingsAppSettingMin: (arg: { min: unknown }) => LocalizedString
+	/**
+	 * At most {max}
+	 */
+	settingsAppSettingMax: (arg: { max: unknown }) => LocalizedString
+	/**
+	 * Between {min} and {max}
+	 */
+	settingsAppSettingRange: (arg: { max: unknown, min: unknown }) => LocalizedString
+	/**
+	 * At most {max} characters
+	 */
+	settingsAppSettingTooLong: (arg: { max: unknown }) => LocalizedString
+	/**
+	 * Not accepted
+	 */
+	settingsAppSettingInvalid: () => LocalizedString
 	/**
 	 * No permissions
 	 */

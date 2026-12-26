@@ -15,6 +15,64 @@
   "glyph": "dashboard",
   "tone": "berry",
   "permissions": [
-    "status"
+    "status",
+    "guard"
+  ],
+  "guards": { "actions": ["container", "file-delete"] },
+  "commands": [
+    {
+      "id": "note",
+      "title": { "en": "Save a note", "zh-CN": "保存备注" },
+      "icon": "edit_note",
+      "contexts": ["server"],
+      "shortcut": "Mod+Shift+N",
+      "agent": true,
+      "args": [
+        { "key": "text", "type": "string", "title": { "en": "Note", "zh-CN": "备注" }, "required": true, "maxLength": 200 }
+      ]
+    },
+    {
+      "id": "note_this",
+      "title": { "en": "Note this one", "zh-CN": "记下此项" },
+      "icon": "bookmark_add",
+      "contexts": ["file", "container", "process"]
+    },
+    {
+      "id": "clear",
+      "title": { "en": "Clear the note", "zh-CN": "清除备注" },
+      "icon": "delete",
+      "contexts": ["global", "server"],
+      "destructive": true
+    }
+  ],
+  "settings": [
+    {
+      "key": "summaryTitle",
+      "type": "string",
+      "title": { "en": "Summary title", "zh-CN": "摘要标题" },
+      "default": "Host Summary",
+      "maxLength": 40
+    },
+    {
+      "key": "showTrend",
+      "type": "bool",
+      "title": { "en": "CPU trend", "zh-CN": "CPU 趋势" },
+      "default": true
+    },
+    {
+      "key": "trendMinutes",
+      "type": "number",
+      "title": { "en": "Trend length (min)", "zh-CN": "趋势时长（分钟）" },
+      "default": 5,
+      "min": 1,
+      "max": 60,
+      "integer": true
+    },
+    {
+      "key": "token",
+      "type": "secret",
+      "title": { "en": "Token", "zh-CN": "令牌" },
+      "description": { "en": "The demo only counts its characters.", "zh-CN": "示例仅统计其字符数。" }
+    }
   ]
 }

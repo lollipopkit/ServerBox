@@ -36,13 +36,14 @@ pub enum HookKind {
     PluginEnabled,
     PluginUpdated,
     PluginDisabling,
+    SettingsChanged,
 }
 
 /// The permission a plugin needs to hear what people do on their servers.
 pub const EVENTS_PERMISSION: &str = "events";
 
 impl HookKind {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::ServerConnected,
         Self::ServerStatus,
         Self::ServerDisconnected,
@@ -62,6 +63,7 @@ impl HookKind {
         Self::PluginEnabled,
         Self::PluginUpdated,
         Self::PluginDisabling,
+        Self::SettingsChanged,
     ];
 
     /// The case both `hook-kind` and `hook-event` give it.
@@ -86,6 +88,7 @@ impl HookKind {
             Self::PluginEnabled => "plugin-enabled",
             Self::PluginUpdated => "plugin-updated",
             Self::PluginDisabling => "plugin-disabling",
+            Self::SettingsChanged => "settings-changed",
         }
     }
 
@@ -115,7 +118,8 @@ impl HookKind {
             | Self::AppBackground
             | Self::PluginEnabled
             | Self::PluginUpdated
-            | Self::PluginDisabling => None,
+            | Self::PluginDisabling
+            | Self::SettingsChanged => None,
         }
     }
 
@@ -124,10 +128,11 @@ impl HookKind {
         self.permission().is_none_or(|needed| permissions.iter().any(|p| p == needed))
     }
 
-    /// Whether this event belongs to a single plugin's own lifecycle and must
-    /// never be broadcast without an explicit target plugin ID.
+    /// Whether this event is about a single plugin, its lifecycle or its
+    /// settings, and must never be broadcast without an explicit target plugin
+    /// ID.
     pub const fn is_plugin_own(self) -> bool {
-        matches!(self, Self::PluginEnabled | Self::PluginUpdated | Self::PluginDisabling)
+        matches!(self, Self::PluginEnabled | Self::PluginUpdated | Self::PluginDisabling | Self::SettingsChanged)
     }
 }
 
@@ -235,6 +240,7 @@ pub enum HookEvent {
     PluginEnabled(VersionChange),
     PluginUpdated(VersionChange),
     PluginDisabling(VersionChange),
+    SettingsChanged { keys: Vec<String> },
 }
 
 impl HookEvent {
@@ -259,6 +265,7 @@ impl HookEvent {
             Self::PluginEnabled(_) => HookKind::PluginEnabled,
             Self::PluginUpdated(_) => HookKind::PluginUpdated,
             Self::PluginDisabling(_) => HookKind::PluginDisabling,
+            Self::SettingsChanged { .. } => HookKind::SettingsChanged,
         }
     }
 }
@@ -396,6 +403,9 @@ pub fn encode_hook_event_val(event: &HookEvent) -> Val {
             return Val::Variant(event.kind().wit_name().into(), None);
         }
         HookEvent::PluginEnabled(v) | HookEvent::PluginUpdated(v) | HookEvent::PluginDisabling(v) => version(v),
+        HookEvent::SettingsChanged { keys } => {
+            vec![("keys", Val::List(keys.iter().map(|k| text(k)).collect()))]
+        }
     };
     let fields = fields.into_iter().map(|(name, val)| (name.to_string(), val)).collect();
     Val::Variant(event.kind().wit_name().into(), Some(Box::new(Val::Record(fields))))

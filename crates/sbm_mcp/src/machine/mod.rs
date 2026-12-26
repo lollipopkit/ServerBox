@@ -14,6 +14,8 @@ mod tools;
 use async_trait::async_trait;
 pub use cmd_rules::Shell;
 use sbm_parser::SystemType;
+use sbm_parser::container::ContainerAction;
+use sbm_parser::guard::Objection;
 use sbm_parser::output::CommandOutput;
 use sbm_parser::script::ShellFunc;
 
@@ -126,6 +128,12 @@ pub trait Machine: Send + Sync {
     /// Records [audit] where the host keeps such things. Nothing by default.
     async fn record(&self, _audit: Audit<'_>) {}
 
+    /// Whether the host lets [action] be done, asked once the machine is known to
+    /// be able to; else what objects. It does by default.
+    async fn container_allowed(&self, _action: &ContainerAction) -> Result<(), Vec<Objection>> {
+        Ok(())
+    }
+
     /// Someone did [action] (`start`, `stop`, `restart`, `remove`) to the
     /// container [target], and whether it worked. Nothing by default.
     async fn container_changed(&self, _target: &str, _action: &str, _ok: bool) {}
@@ -153,11 +161,12 @@ pub(crate) mod fake {
         pub answers: Vec<(&'static str, Ran)>,
         pub asked: Mutex<Vec<String>>,
         pub audits: Mutex<Vec<String>>,
+        pub objections: Vec<Objection>,
     }
 
     impl Fake {
         pub fn new(system: SystemType, answers: Vec<(&'static str, Ran)>) -> Self {
-            Self { system, answers, asked: Mutex::default(), audits: Mutex::default() }
+            Self { system, answers, asked: Mutex::default(), audits: Mutex::default(), objections: Vec::new() }
         }
     }
 
@@ -187,6 +196,10 @@ pub(crate) mod fake {
                 .find(|(needle, _)| text.contains(needle))
                 .map(|(_, ran)| ran.clone())
                 .ok_or_else(|| format!("no answer for {text}"))
+        }
+
+        async fn container_allowed(&self, _action: &ContainerAction) -> Result<(), Vec<Objection>> {
+            if self.objections.is_empty() { Ok(()) } else { Err(self.objections.clone()) }
         }
 
         async fn record(&self, audit: Audit<'_>) {

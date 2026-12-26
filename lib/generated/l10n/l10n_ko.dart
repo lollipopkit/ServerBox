@@ -4757,6 +4757,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get kbAppSettings => '설정 열기';
 
   @override
+  String get kbAppCommands => '플러그인 및 명령';
+
+  @override
   String get kbSettingsSearch => '설정: 검색';
 
   @override
@@ -6557,6 +6560,51 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String get pluginPermEvents =>
       '터미널이 열리고 닫힐 때, 명령과 파일 전송이 끝날 때, 컨테이너가 변경될 때 알림 받기(내용 제외)';
+
+  @override
+  String get pluginPermGuard => '서버의 컨테이너, 파일, 전원에 대한 작업 전에 확인을 받고 거부하기';
+
+  @override
+  String pluginGuardRefused(String plugin) {
+    return '$plugin이(가) 이 작업을 거부했습니다.';
+  }
+
+  @override
+  String pluginGuardRefusedWhy(String plugin, String reason) {
+    return '$plugin이(가) 이 작업을 거부했습니다: $reason';
+  }
+
+  @override
+  String pluginGuardSilent(String plugin) {
+    return '이 작업은 $plugin의 허용이 필요하지만 응답이 없습니다.';
+  }
+
+  @override
+  String get pluginSettingRequired => '필수';
+
+  @override
+  String get pluginAgentCommands => '에이전트용 명령';
+
+  @override
+  String get pluginSettingNumber => '숫자를 입력하세요';
+
+  @override
+  String get pluginSettingWhole => '정수를 입력하세요';
+
+  @override
+  String pluginSettingMin(String min) {
+    return '$min 이상';
+  }
+
+  @override
+  String pluginSettingMax(String max) {
+    return '$max 이하';
+  }
+
+  @override
+  String pluginSettingRange(String min, String max) {
+    return '$min~$max';
+  }
 
   @override
   String get pluginPermProviders => 'AI 모델 제공자 및 키 접근';

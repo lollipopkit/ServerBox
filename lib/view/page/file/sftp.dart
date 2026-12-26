@@ -271,6 +271,8 @@ class _SftpPageState extends ConsumerState<SftpPage>
             refOf: _refOf,
             onOpenFile: (handle, entry, path) =>
                 openServerFile(handle, entry, path, forceEditor: false),
+            deletionRefusal: (paths) =>
+                serverDeletionRefusal(context, _spi.id, paths),
           ),
         );
       },

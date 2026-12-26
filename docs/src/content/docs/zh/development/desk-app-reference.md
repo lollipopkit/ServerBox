@@ -104,6 +104,7 @@ Manifest 列出应用需要的权限。Monitor 会在每次调用时检查权限
 | `providers` | 后端的 `agent.providers` 和 `agent.endpoint`：Agent 模式的 provider，以及每个 provider 的 key | 是 |
 | `network` | 后端的 `http`：从 Monitor 发出请求（loopback 直接访问，其余请求使用 Monitor 的 proxy 配置；不跟随 redirect），以及下载文件并通过 SHA-256 校验后写入应用目录（需同时具备 `process` 或 `root`） | 是 |
 | `events` | `container-changed`、`stack-changed`、`alert-firing` 和 `alert-resolved` 四种 hook 事件 | — |
+| `guard` | 在执行 `guards` 列出的操作前接受询问，即 `sbm:app/guards`（[操作检查](/docs/zh/development/plugins/#操作检查)） | — |
 
 所有者在 **设置 → 应用** 中安装应用并批准。批准会关联软件包（其 SHA-256），并要求再次输入 Monitor 密码；上传软件包时不要求密码，因此**任何新软件包，无论版本或权限如何，都必须再次批准**。移除应用时也会删除其存储的数据。
 
@@ -123,6 +124,7 @@ Manifest 列出应用需要的权限。Monitor 会在每次调用时检查权限
 - **Monitor 专属 Host function（`sbm:monitor`）**：`agent.home`、`agent.data-dir`（应用自己的 `0700` 目录，不会由 File API 提供，移除应用时删除；二者需要 `process` 或 `root`）、`agent.private-file`（将 secret 写入 `0600` 文件，job 结束时删除）、`agent.holds-state`、`agent.stack-leftovers`、`agent.web-apps`、`agent.shared-dir`、`agent.stacks`、`agent.models-changed`、`agent.providers` 与 `agent.endpoint`（需要 `providers`）；`http.fetch-lines` 与 `http.download`（需要 `network`；`download` 另需 `process` 或 `root`）；`series.append`、`series.query`、`series.delete`（持久化 SQLite 时序表）；`notify.send`（需要 `notifications`）；`schedule.list-tasks`、`schedule.set`、`schedule.run-now`（需要 `background`）。权限会在安装期按导入检查，并在每次运行时按规则校验。
 - **限制**：64 MiB 内存；guest 自身 CPU 时间达到 10 秒后 trap（host function 的耗时不计入）；一次调用最多 60 秒；同时最多 8 次调用（超出时返回 `429`）。trap 返回 `422 { error: "trap" }`。同一类导出连续 5 次出错（trap、超出 CPU 或内存限制、超时）后应用会被停止：调用返回 `503 { error: "appStopped" }`，直到请求 `POST /api/v1/apps/{id}/resume`、重新批准或 agent 重启。
 - **生命周期 hooks（`sbm:app/hooks`）**：Monitor 对每个获批的软件包只查询一次 `subscribed`，随后通过 `on-event` 发送 `server-connected`（首次采样成功、采样失败后首次恢复，以及应用获批或更新后各一次）、`server-status`（采样之后，至多每 10 秒一次），以及采样开始失败时各一次的 `server-disconnected`（`failed`）和 `server-error`（`status`），`server-id` 为 `local`。应用自身的变化通过 `plugin-enabled`、`plugin-updated` 以及移除前的 `plugin-disabling` 通知；具有 `events` 权限的应用还会收到 `container-changed`、`stack-changed`、`alert-firing` 和 `alert-resolved`（[触发时机与内容](/docs/zh/development/plugins/#生命周期-hooks)）。单个事件（包括其中运行的脚本）最多运行 10 秒，失败后不重试；每个应用同时只处理一个事件，最多 32 个事件排队，超出的丢弃；最多 4 个应用同时运行。其权限与不带 sudo 密码的调用相同，但不能修改计划任务或启动任务。
+- **操作检查（`sbm:app/guards`）**：执行 `guards` 列出的操作前，会询问拥有 `guard` 权限的应用（[操作检查](/docs/zh/development/plugins/#操作检查)）。有应用拒绝时，`/containers`、`/power`、`/fs/remove` 以及 Web 应用的接口返回 `409 { error: "guarded", objections: [{ id, title, reason }] }`；应用未响应时 `reason` 为 null。
 - **调用和 job**：`POST /api/v1/apps/{id}/call` 和 `POST /api/v1/apps/{id}/jobs` 接收 `{ function, args, sudo? }`（`sudo` 为 `{ password, remember }`；先尝试密码，错误时返回 `403 sudo_rejected`；`remember` 会在内存中保留密码 15 分钟）。每个应用一次只能运行一个 job（否则返回 `409`），直到 job 返回或调用 `POST /api/v1/apps/{id}/jobs/cancel`；通过 `GET /api/v1/apps/{id}/jobs?since=` 读取状态。需要 root 的操作和所有 job 都会以应用名记入 audit。
 
 仓库中的示例：`monitor/examples/desk-app-hello`（`web`）、`monitor/examples/desk-app-uptime`（`wasm`，带网页 UI 的 Rust component）、`monitor/examples/plugin-native-demo`（`wasm`，基于 `sbm:app/ui` 的声明式原生 UI）以及 `plugins/*` 下的第一方插件。
