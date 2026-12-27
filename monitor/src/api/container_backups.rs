@@ -263,6 +263,7 @@ pub async fn destinations(req: HttpRequest, state: Arc<AppState>) -> Result<Http
         )
         .await
             && !out.timed_out
+            && !out.truncated
             && let Ok(json) = serde_json::from_str::<serde_json::Value>(&out.stdout)
             && let Some(devs) = json["blockdevices"].as_array()
         {
@@ -280,6 +281,7 @@ pub async fn destinations(req: HttpRequest, state: Arc<AppState>) -> Result<Http
             )
             .await
             && !out.timed_out
+            && !out.truncated
         {
             collect_backup_destinations_df(&out.stdout, &mut found);
         }
