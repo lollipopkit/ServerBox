@@ -21,7 +21,7 @@
     "tailwind-variants": "^4.1.0"
   },
   "devDependencies": {
-    "svelte": "^5.61.1",
-    "typescript": "^7.0.2"
+    "svelte": "^5.63.0",
+    "typescript": "^7.1.2"
   }
 }
