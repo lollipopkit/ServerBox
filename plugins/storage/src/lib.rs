@@ -3683,6 +3683,7 @@ mod wasm_entry {
                     removable: false,
                     read_only: true,
                     part_type: None,
+                    part_type_unknown: false,
                     fstype: None,
                     label: None,
                     uuid: None,

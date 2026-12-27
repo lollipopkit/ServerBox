@@ -82,6 +82,10 @@ pub struct BlockDevice {
     /// Partition table type: GPT GUID or MBR `0x..` id (lowercased).
     #[serde(default)]
     pub part_type: Option<String>,
+    /// True when `lsblk` lacked the `PARTTYPE` column (`util-linux < 2.25`),
+    /// so system-partition protection cannot rule out an EFI/BIOS partition.
+    #[serde(default)]
+    pub part_type_unknown: bool,
     pub fstype: Option<String>,
     pub label: Option<String>,
     pub uuid: Option<String>,
@@ -167,6 +171,7 @@ fn device(v: &Value) -> Option<BlockDevice> {
         removable: flag(&v["rm"]),
         read_only: flag(&v["ro"]),
         part_type: text(&v["parttype"]).map(|t| t.to_ascii_lowercase()),
+        part_type_unknown: false,
         fstype,
         label: text(&v["label"]),
         uuid: text(&v["uuid"]),
@@ -288,10 +293,12 @@ fn parse_lsblk_pairs(stdout: &str) -> Option<Vec<BlockDevice>> {
         let mounted = mountpoints.iter().any(|m| m.starts_with('/'));
         let mountable =
             !mounted && fstype.as_deref().is_some_and(|f| f != "swap" && !is_member_fs(f));
+        let kind = field("TYPE").unwrap_or_default();
+        let part_type_unknown = kind == "part" && !fields.contains_key("PARTTYPE");
         let mut dev = BlockDevice {
             path,
             name,
-            kind: field("TYPE").unwrap_or_default(),
+            kind,
             size: field("SIZE").and_then(|s| s.parse().ok()).unwrap_or(0),
             model: field("MODEL"),
             serial: field("SERIAL"),
@@ -300,6 +307,7 @@ fn parse_lsblk_pairs(stdout: &str) -> Option<Vec<BlockDevice>> {
             removable: field("RM").as_deref() == Some("1"),
             read_only: field("RO").as_deref() == Some("1"),
             part_type: field("PARTTYPE").map(|t| t.to_ascii_lowercase()),
+            part_type_unknown,
             fstype,
             label: field("LABEL"),
             uuid: field("UUID"),
@@ -603,6 +611,9 @@ pub fn in_use(devices: &[BlockDevice], path: &str, held: &Held) -> Option<&'stat
             .is_some_and(|t| SYSTEM_PART_TYPES.contains(&t))
         {
             return Some("systemPartition");
+        }
+        if d.part_type_unknown {
+            return Some("unknownPartType");
         }
         if d.fstype.as_deref() == Some("LVM2_member") {
             return Some("lvmMember");
@@ -2205,6 +2216,7 @@ pub fn busy_reason_label(code: &str) -> &'static str {
         "raidMember" => "RAID member",
         "poolMember" => "ZFS pool member",
         "systemPartition" => "System partition",
+        "unknownPartType" => "Partition type unavailable",
         "lvmMember" => "LVM volume group member",
         "holdsVolume" => "Holds active volume",
         "readOnly" => "Read-only",
@@ -2958,6 +2970,35 @@ smartctl
         assert_eq!(view.disks[1].path, "/dev/sdb");
         assert!(!view.disks[1].rotational);
         assert_eq!(view.disks[1].transport.as_deref(), Some("nvme"));
+
+        // Without PARTTYPE (util-linux 2.23.2), an unmounted partition and its
+        // containing disk must stay protected from destructive actions while an
+        // unpartitioned spare disk remains usable.
+        let esp_probe = r#"### os
+Linux
+### user
+root
+### lsblk
+NAME="/dev/sda" KNAME="/dev/sda" PKNAME="" TYPE="disk" SIZE="53687091200" MODEL="Disk" SERIAL="" ROTA="1" TRAN="sata" RM="0" RO="0" FSTYPE="" LABEL="" UUID="" MOUNTPOINT=""
+NAME="/dev/sda1" KNAME="/dev/sda1" PKNAME="/dev/sda" TYPE="part" SIZE="536870912" MODEL="" SERIAL="" ROTA="1" TRAN="" RM="0" RO="0" FSTYPE="vfat" LABEL="ESP" UUID="1234" MOUNTPOINT=""
+NAME="/dev/sdb" KNAME="/dev/sdb" PKNAME="" TYPE="disk" SIZE="10000000000" MODEL="Spare" SERIAL="" ROTA="0" TRAN="nvme" RM="0" RO="0" FSTYPE="" LABEL="" UUID="" MOUNTPOINT=""
+### tools
+mkfs.ext4
+"#;
+        let ProbeOutcome::Ready { view: esp_view, .. } = parse_probe(esp_probe) else {
+            panic!("expected Ready");
+        };
+        assert_eq!(
+            esp_view.busy.get("/dev/sda1").map(String::as_str),
+            Some("unknownPartType")
+        );
+        assert_eq!(
+            esp_view.busy.get("/dev/sda").map(String::as_str),
+            Some("unknownPartType")
+        );
+        assert!(!esp_view.free.contains(&"/dev/sda1".to_string()));
+        assert!(!esp_view.free.contains(&"/dev/sda".to_string()));
+        assert!(esp_view.free.contains(&"/dev/sdb".to_string()));
 
         // Invalid non-JSON / non-pairs output still yields MissingLsblk.
         assert!(matches!(

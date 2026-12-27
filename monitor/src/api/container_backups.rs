@@ -193,7 +193,11 @@ const BACKUP_SKIP_FSTYPES: &[&str] = &[
 fn collect_backup_destinations_df(stdout: &str, out: &mut Vec<BackupDestination>) {
     for line in stdout.lines().skip(1) {
         let trimmed = line.trim();
-        if !trimmed.starts_with("/dev/") || trimmed.starts_with("/dev/loop") {
+        if !trimmed.starts_with("/dev/")
+            || trimmed.starts_with("/dev/loop")
+            || trimmed.starts_with("/dev/sr")
+            || trimmed.starts_with("/dev/cdrom")
+        {
             continue;
         }
         let mut tokens: Vec<(usize, &str)> = Vec::new();
@@ -370,5 +374,19 @@ tmpfs               tmpfs        4000000        0   4000000       0% /mnt/ramdis
         assert_eq!(out[0].free, Some(80_000_000 * 1024));
         assert_eq!(out[1].path, "/run/media/My Drive");
         assert_eq!(out[1].free, Some(45_000_000 * 1024));
+
+        // Untyped `df -lkP` fallback must still exclude optical media while
+        // keeping writable block devices.
+        let untyped = "\
+Filesystem          1024-blocks     Used Available Capacity Mounted on
+/dev/sr0                1000000  1000000         0     100% /media/cdrom
+/dev/cdrom              1000000  1000000         0     100% /mnt/iso
+/dev/sdb1             100000000 20000000  80000000      20% /mnt/backups
+";
+        let mut untyped_out = Vec::new();
+        collect_backup_destinations_df(untyped, &mut untyped_out);
+        assert_eq!(untyped_out.len(), 1);
+        assert_eq!(untyped_out[0].path, "/mnt/backups");
+        assert_eq!(untyped_out[0].free, Some(80_000_000 * 1024));
     }
 }
