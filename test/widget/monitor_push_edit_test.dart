@@ -18,6 +18,7 @@ import 'package:server_box/view/page/monitor/settings/lists.dart';
 import 'package:server_box/view/page/monitor/settings/push_edit.dart';
 import 'package:server_box/view/page/monitor/settings/push_local.dart';
 
+import '../helpers/l10n.dart';
 import '../helpers/route_fixture.dart';
 
 void main() {
@@ -243,7 +244,7 @@ void main() {
       final fillButton = find.byType(LocalPushTokenButton);
       expect(tokenField, findsOneWidget);
       expect(fillButton, findsOneWidget);
-      expect(find.text("Use this device's token"), findsOneWidget);
+      expect(find.text(l10n.pushFillThisDeviceToken), findsOneWidget);
       expect(find.byIcon(Icons.lock_outline), findsOneWidget);
 
       // In wide two-column PageColumns, the button must stay in the same
@@ -280,6 +281,40 @@ void main() {
     },
   );
 
+  testWidgets(
+    'clearing a filled withheld token restores the lock and preserves null on save',
+    (tester) async {
+      const withheldIos = MonitorPushEntry(
+        name: 'phone',
+        pushType: 'ios',
+        config: {'token': null, 'title': 'ServerBox Monitor'},
+        fromIndex: 0,
+      );
+      final result = await openEdit(
+        tester,
+        initial: withheldIos,
+        requestPushToken: () async => const ApnsTokenReady('apns-local-123'),
+      );
+
+      final tokenField = field('token');
+      await tester.tap(find.byType(LocalPushTokenButton));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.lock_outline), findsNothing);
+
+      // Clearing the replacement value reverts to keeping the stored secret.
+      await tester.enterText(tokenField, '');
+      await tester.pump();
+      expect(find.byIcon(Icons.lock_outline), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.save));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      final saved = await result;
+      expect(saved!.config.containsKey('token'), isTrue);
+      expect(saved.config['token'], isNull);
+    },
+  );
+
   testWidgets('denied permission shows dedicated toast and keeps withheld lock', (
     tester,
   ) async {
@@ -300,10 +335,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(find.byIcon(Icons.lock_outline), findsOneWidget);
-    expect(
-      find.textContaining('Notifications are off for ServerBox'),
-      findsOneWidget,
-    );
+    expect(find.text(l10n.pushPermissionDenied), findsOneWidget);
   });
 
   testWidgets('list page pairs add-this-device with add, adds once, and reports duplicate', (
@@ -316,8 +348,8 @@ void main() {
     );
 
     final localBtn = find.byType(LocalPushTokenButton);
-    final addLabel = find.text('Add');
-    expect(find.text('Add this device'), findsOneWidget);
+    final addLabel = find.text(libL10n.add);
+    expect(find.text(l10n.pushAddThisDevice), findsOneWidget);
     expect(addLabel, findsOneWidget);
     // Equal-width paired action row: both buttons sit side by side on one line.
     expect(
@@ -339,7 +371,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(updates, hasLength(1));
-    expect(find.textContaining('This device is already added'), findsOneWidget);
+    expect(
+      find.textContaining(startOf(l10n.pushDeviceAlreadyAdded(l10nHole))),
+      findsOneWidget,
+    );
   });
 
   testWidgets('list page falls back to Empty when duplicate iOS channel is unnamed', (
@@ -362,7 +397,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(updates, isEmpty);
-    expect(find.text('This device is already added (Empty)'), findsOneWidget);
+    expect(
+      find.text(l10n.pushDeviceAlreadyAdded(libL10n.empty)),
+      findsOneWidget,
+    );
   });
 
   testWidgets('list page asks before adding when a withheld iOS channel exists', (
@@ -472,9 +510,6 @@ void main() {
     gate.complete(const ApnsTokenPermissionDenied());
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(
-      find.textContaining('Notifications are off for ServerBox'),
-      findsNothing,
-    );
+    expect(find.text(l10n.pushPermissionDenied), findsNothing);
   });
 }

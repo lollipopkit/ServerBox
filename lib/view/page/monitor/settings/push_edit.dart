@@ -236,8 +236,7 @@ final class _Field {
   final bool boolValue;
   final _FieldKind kind;
 
-  /// Arrived as `null`: set on the agent and not disclosed. Cleared when
-  /// replaced with this device's local token so the lock goes away.
+  /// Arrived as `null`: set on the agent and not disclosed.
   final bool withheld;
 
   /// Not in the channel's config, offered from its type's template. Left
@@ -264,28 +263,10 @@ final class _Field {
   }) : ctrl = null,
        kind = _FieldKind.boolean;
 
-  const _Field._existing({
-    required this.key,
-    required this.ctrl,
-    required this.boolValue,
-    required this.kind,
-    required this.withheld,
-    required this.optional,
-  });
-
   _Field copyWithBool(bool value) => _Field._bool(
     key: key,
     boolValue: value,
     withheld: withheld,
-    optional: optional,
-  );
-
-  _Field copyWith({bool? withheld}) => _Field._existing(
-    key: key,
-    ctrl: ctrl,
-    boolValue: boolValue,
-    kind: kind,
-    withheld: withheld ?? this.withheld,
     optional: optional,
   );
 }
@@ -436,25 +417,13 @@ final class _PushEditNotifier extends Notifier<_PushEditState> {
   }
 
   void setFieldText(String key, String value) {
-    var changed = false;
-    final next = [
-      for (final field in state.fields)
-        if (field.key == key && field.ctrl != null)
-          () {
-            field.ctrl!.value = TextEditingValue(
-              text: value,
-              selection: TextSelection.collapsed(offset: value.length),
-            );
-            if (!field.withheld) return field;
-            changed = true;
-            return field.copyWith(withheld: false);
-          }()
-        else
-          field,
-    ];
-    if (changed) {
-      _fields = next;
-      state = state.copyWith(fields: next);
+    for (final field in state.fields) {
+      if (field.key == key && field.ctrl != null) {
+        field.ctrl!.value = TextEditingValue(
+          text: value,
+          selection: TextSelection.collapsed(offset: value.length),
+        );
+      }
     }
   }
 
@@ -754,6 +723,16 @@ extension on _MonitorPushEditPageState {
 
   Widget _buildField(_Field field) {
     if (field.kind == _FieldKind.boolean) return _buildBool(field);
+    final suffix = field.withheld
+        ? field.ctrl!.listenVal(
+            (value) => value.text.isEmpty
+                ? Tooltip(
+                    message: l10n.pushSecretSet,
+                    child: const Icon(Icons.lock_outline, size: 17),
+                  )
+                : UIs.placeholder,
+          )
+        : null;
     return Input(
       controller: field.ctrl,
       label: field.key,
@@ -762,12 +741,7 @@ extension on _MonitorPushEditPageState {
           ? TextInputType.number
           : TextInputType.text,
       suggestion: false,
-      suffix: field.withheld
-          ? Tooltip(
-              message: l10n.pushSecretSet,
-              child: const Icon(Icons.lock_outline, size: 17),
-            )
-          : null,
+      suffix: suffix,
     );
   }
 
