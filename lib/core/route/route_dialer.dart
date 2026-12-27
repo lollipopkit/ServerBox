@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:dartssh2/dartssh2.dart' show SSHAuthError;
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/route/connection.dart';
@@ -1507,7 +1506,8 @@ final class RouteDialer {
           if (cancel.isCancelled) {
             throw const DialCancelledException();
           }
-          if (handle.deferredIdentity && e is SSHAuthError) {
+          if (handle.deferredIdentity &&
+              classifyDialFailure(e) == DialFailureClass.authentication) {
             final interactionErr = SshInteractionRequired();
             verified.trace?.recordStage(
               nodeId: node.id,

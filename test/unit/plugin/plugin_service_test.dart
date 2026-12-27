@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:dartssh2/dartssh2.dart';
 import 'package:dio/dio.dart';
 import 'package:fl_lib/fl_lib.dart' show Err;
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart';
@@ -1826,6 +1827,32 @@ void main() {
         ),
         (
           const SSHErr(type: SSHErrType.auth),
+          ffi.PluginServerErrorKind.authentication,
+        ),
+        (
+          SSHErr(
+            type: SSHErrType.getStatus,
+            cause: SSHDisconnectError(
+              reasonCode: SSHDisconnectReason.connectionLost.code,
+              description: 'Connection lost',
+              message: 'Disconnected by peer (Connection lost, code 10)',
+            ),
+          ),
+          ffi.PluginServerErrorKind.unreachable,
+        ),
+        (
+          SSHErr(
+            type: SSHErrType.connect,
+            cause: SSHAuthAbortError(
+              'aborted',
+              SSHDisconnectError(
+                reasonCode: SSHDisconnectReason.noMoreAuthMethodsAvailable.code,
+                description: 'No more auth methods',
+                message:
+                    'Disconnected by peer (No more auth methods available, code 14)',
+              ),
+            ),
+          ),
           ffi.PluginServerErrorKind.authentication,
         ),
         (

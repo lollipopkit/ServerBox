@@ -108,6 +108,51 @@ void main() {
     );
     expect(
       ConnectionResult.fromError(
+        SSHDisconnectError(
+          reasonCode: SSHDisconnectReason.noMoreAuthMethodsAvailable.code,
+          description: 'No more auth methods',
+          message:
+              'Disconnected by peer (No more auth methods available, code 14)',
+        ),
+      ),
+      ConnectionResult.authFailed,
+    );
+    expect(
+      ConnectionResult.fromError(
+        SSHAuthAbortError(
+          'aborted',
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.protocolError.code,
+            description: 'Too many authentication failures',
+            message:
+                'Disconnected by peer (Protocol error, code 2): Too many authentication failures',
+          ),
+        ),
+      ),
+      ConnectionResult.authFailed,
+    );
+    expect(
+      ConnectionResult.fromError(
+        SSHDisconnectError(
+          reasonCode: SSHDisconnectReason.connectionLost.code,
+          description: 'Connection lost',
+          message: 'Disconnected by peer (Connection lost, code 10)',
+        ),
+      ),
+      ConnectionResult.networkError,
+    );
+    expect(
+      ConnectionResult.fromError(
+        SSHDisconnectError(
+          reasonCode: SSHDisconnectReason.byApplication.code,
+          description: 'Idle timeout',
+          message: 'Disconnected by peer (By application, code 11): Idle timeout',
+        ),
+      ),
+      ConnectionResult.timeout,
+    );
+    expect(
+      ConnectionResult.fromError(
         DioException(
           requestOptions: RequestOptions(path: '/health'),
           type: DioExceptionType.badResponse,

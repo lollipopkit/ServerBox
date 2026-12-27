@@ -51,6 +51,7 @@ abstract final class ReportFilter {
     // this app writing to a connection it should know is gone.
     SSHAuthError() ||
     SSHHandshakeError() ||
+    SSHDisconnectError() ||
     SSHSocketError() ||
     SSHHostkeyError() ||
     SSHChannelOpenError() ||

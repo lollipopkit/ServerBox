@@ -110,6 +110,44 @@ void main() {
       classifyFileError(SftpUnavailable(TimeoutException('open'))),
       FileIssue.timeout,
     );
+    // Remote SSH disconnect text must never fall through to `_classifyText`
+    // and trigger sudo escalation or false notFound.
+    final spoofedDenied = SftpUnavailable(
+      SSHDisconnectError(
+        reasonCode: SSHDisconnectReason.byApplication.code,
+        description: 'Permission denied',
+        message:
+            'Disconnected by peer (By application, code 11): Permission denied',
+      ),
+    );
+    expect(classifyFileError(spoofedDenied), FileIssue.unknown);
+    expect(isPermissionDenied(spoofedDenied), isFalse);
+    expect(
+      classifyFileError(
+        SftpUnavailable(
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.byApplication.code,
+            description: 'No such file',
+            message:
+                'Disconnected by peer (By application, code 11): No such file',
+          ),
+        ),
+      ),
+      FileIssue.unknown,
+    );
+    expect(
+      classifyFileError(
+        SftpUnavailable(
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.byApplication.code,
+            description: 'Idle timeout',
+            message:
+                'Disconnected by peer (By application, code 11): Idle timeout',
+          ),
+        ),
+      ),
+      FileIssue.timeout,
+    );
   });
 
   test('numbers inside other words are not codes', () {

@@ -606,6 +606,7 @@ bool _isConnectionLoss(Object? cause) => switch (cause) {
   SSHStateError() ||
   SSHKeepAliveError() ||
   SSHHandshakeError() ||
+  SSHDisconnectError() ||
   SocketException() ||
   TimeoutException() ||
   HandshakeException() ||

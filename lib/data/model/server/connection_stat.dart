@@ -5,6 +5,7 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:dio/dio.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
+import 'package:server_box/core/ssh/disconnect.dart';
 import 'package:server_box/core/ssh/mosh.dart';
 import 'package:server_box/data/model/app/error.dart';
 
@@ -139,6 +140,9 @@ enum ConnectionResult {
         return _isSocketTimeout(e) ? timeout : networkError;
       case SSHHandshakeError(:final message):
         return _mentionsTimeout(message) ? timeout : networkError;
+      case SSHDisconnectError():
+        if (isSshAuthDisconnect(e)) return authFailed;
+        return _mentionsTimeout(e.description) ? timeout : networkError;
       case SSHSocketError(:final error):
         return switch (fromError(error)) {
           unknownError => networkError,

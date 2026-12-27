@@ -1686,8 +1686,7 @@ class ServerNotifier extends _$ServerNotifier
       if (!_isRefreshCurrent(gen, origSpi)) {
         Loggers.app.info('Discarded superseded shell connect for ${spi.name}: $e');
         // The person's own answer stays theirs; a failure is the old server's.
-        if (e is SSHAuthAbortError ||
-            e is SshInteractionRequired ||
+        if (classifyDialFailure(e) == DialFailureClass.userDecision ||
             isSshAuthCancelled(e)) {
           Error.throwWithStackTrace(e, s);
         }

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/failures.dart';
+import 'package:server_box/core/ssh/disconnect.dart';
 import 'package:server_box/core/tailscale/errors.dart';
 import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -315,6 +316,7 @@ final class HopPool<T extends Object> {
     HandshakeException() ||
     HttpException() ||
     SSHHandshakeError() => true,
+    SSHDisconnectError() => isTransientSshDisconnect(error),
     SSHSocketError(:final error) => _isRetryableNetworkError(error),
     SSHAuthAbortError(:final reason) =>
       reason != null && _isRetryableNetworkError(reason),

@@ -22,6 +22,11 @@ void main() {
       SSHAuthFailError('All authentication methods failed'),
       SSHAuthAbortError('Authentication timed out'),
       SSHHandshakeError('Handshake timed out'),
+      SSHDisconnectError(
+        reasonCode: SSHDisconnectReason.connectionLost.code,
+        description: 'Connection lost',
+        message: 'Disconnected by peer (Connection lost, code 10)',
+      ),
       SSHChannelOpenError(2, 'open failed'),
       SftpAbortError('Connection closed'),
       const RemoteBackupPasswordMissing(),

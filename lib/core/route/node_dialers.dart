@@ -1551,7 +1551,8 @@ Future<SSHClient> dialAuthenticatedSshNode(
     rethrow;
   } catch (e, s) {
     verified.client.close();
-    if (verified.deferredIdentity && e is SSHAuthError) {
+    if (verified.deferredIdentity &&
+        classifyDialFailure(e) == DialFailureClass.authentication) {
       throw NodeDialFailure(
         nodeId: node.id,
         failureClass: DialFailureClass.userDecision,

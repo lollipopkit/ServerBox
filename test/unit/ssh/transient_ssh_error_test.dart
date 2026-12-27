@@ -5,6 +5,7 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/ssh/client.dart';
+import 'package:server_box/core/ssh/disconnect.dart';
 import 'package:server_box/data/model/app/error.dart';
 
 void main() {
@@ -147,9 +148,198 @@ void main() {
         ),
         isTrue,
       );
+      expect(
+        isTransientSshError(
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.connectionLost.code,
+            description: 'Connection lost',
+            message: 'Disconnected by peer (Connection lost, code 10)',
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isTransientSshError(
+          SSHAuthAbortError(
+            'aborted',
+            SSHDisconnectError(
+              reasonCode: SSHDisconnectReason.tooManyConnections.code,
+              description: 'Session limit reached',
+              message:
+                  'Disconnected by peer (Too many connections, code 12): Session limit reached',
+            ),
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isTransientSshError(
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.byApplication.code,
+            description: 'Server shutting down',
+            message:
+                'Disconnected by peer (By application, code 11): Server shutting down',
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isTransientSshError(
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.serviceNotAvailable.code,
+            description: 'Service unavailable',
+            message:
+                'Disconnected by peer (Service not available, code 7): Service unavailable',
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isTransientSshError(
+          SSHSocketError(
+            SSHDisconnectError(
+              reasonCode: SSHDisconnectReason.connectionLost.code,
+              description: 'Connection lost',
+              message: 'Disconnected by peer (Connection lost, code 10)',
+            ),
+          ),
+        ),
+        isTrue,
+      );
     });
 
     test('auth, host key, untyped, and non-retryable config errors do not fail over', () {
+      expect(
+        isTransientSshError(
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.noMoreAuthMethodsAvailable.code,
+            description: 'No more authentication methods available',
+            message:
+                'Disconnected by peer (No more auth methods available, code 14)',
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        isTransientSshError(
+          SSHSocketError(
+            SSHDisconnectError(
+              reasonCode: SSHDisconnectReason.noMoreAuthMethodsAvailable.code,
+              description: 'No more auth methods',
+              message:
+                  'Disconnected by peer (No more auth methods available, code 14)',
+            ),
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        isTransientSshError(
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.illegalUserName.code,
+            description: 'Illegal user name',
+            message: 'Disconnected by peer (Illegal user name, code 15)',
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        isTransientSshError(
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.authCancelledByUser.code,
+            description: 'Auth cancelled by user',
+            message: 'Disconnected by peer (Auth cancelled by user, code 13)',
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        isTransientSshError(
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.protocolError.code,
+            description: 'Unexpected packet',
+            message:
+                'Disconnected by peer (Protocol error, code 2): Unexpected packet',
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        isTransientSshError(
+          SSHDisconnectError(
+            reasonCode: 99,
+            description: 'Vendor disconnect',
+            message: 'Disconnected by peer (code 99): Vendor disconnect',
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        isSshAuthDisconnect(
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.illegalUserName.code,
+            description: 'Illegal user name',
+            message: 'Disconnected by peer (Illegal user name, code 15)',
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isSshAuthDisconnect(
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.authCancelledByUser.code,
+            description: 'Auth cancelled by user',
+            message: 'Disconnected by peer (Auth cancelled by user, code 13)',
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isSshAuthDisconnect(
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.protocolError.code,
+            description: 'Unexpected packet',
+            message:
+                'Disconnected by peer (Protocol error, code 2): Unexpected packet',
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        isSshAuthDisconnect(
+          SSHDisconnectError(
+            reasonCode: 99,
+            description: 'Vendor disconnect',
+            message: 'Disconnected by peer (code 99): Vendor disconnect',
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        isTransientSshError(
+          SSHAuthAbortError(
+            'aborted',
+            SSHDisconnectError(
+              reasonCode: SSHDisconnectReason.protocolError.code,
+              description: 'Too many authentication failures',
+              message:
+                  'Disconnected by peer (Protocol error, code 2): Too many authentication failures',
+            ),
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        isTransientSshError(
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.hostNotAllowedToConnect.code,
+            description: 'Host not allowed',
+            message:
+                'Disconnected by peer (Host not allowed to connect, code 1)',
+          ),
+        ),
+        isFalse,
+      );
       expect(isTransientSshError('Connection refused'), isFalse);
       expect(isTransientSshError('Authentication failed'), isFalse);
       expect(isTransientSshError('Too many authentication failures'), isFalse);

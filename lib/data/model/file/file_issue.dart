@@ -46,6 +46,19 @@ FileIssue classifyFileError(Object? error) => switch (error) {
     SftpStatusCode.failure => FileIssue.denied,
     _ => FileIssue.unknown,
   },
+  // Typed SSH transport/protocol errors never carry shell file-operation text;
+  // do not let remote disconnect/handshake descriptions fall through to
+  // `_classifyText` where "permission denied" could trigger sudo escalation.
+  SSHKeepAliveError() => FileIssue.timeout,
+  SSHHandshakeError(:final message) =>
+    _mentionsTimeout(message) ? FileIssue.timeout : FileIssue.unknown,
+  SSHDisconnectError(:final description) =>
+    _mentionsTimeout(description) ? FileIssue.timeout : FileIssue.unknown,
+  SSHAuthAbortError(:final message, :final reason) => reason != null
+      ? classifyFileError(reason)
+      : (_mentionsTimeout(message) ? FileIssue.timeout : FileIssue.unknown),
+  SSHSocketError(:final error) => classifyFileError(error),
+  SSHError() => FileIssue.unknown,
   // 403 is a monitor agent refusing a path outside the roots it serves.
   MonitorHttpErr(type: MonitorHttpErrType.forbidden) => FileIssue.denied,
   MonitorHttpErr(type: MonitorHttpErrType.notFound) => FileIssue.notFound,
@@ -64,6 +77,11 @@ FileIssue classifyFileError(Object? error) => switch (error) {
   _ => _classifyText('$error'),
 };
 
+bool _mentionsTimeout(String text) {
+  final message = text.toLowerCase();
+  return message.contains('timed out') || message.contains('timeout');
+}
+
 /// What a shell printed, which has no type to go by.
 FileIssue _classifyText(String text) {
   final message = text.toLowerCase();
@@ -72,7 +90,7 @@ FileIssue _classifyText(String text) {
   // refusal test below would also match.
   if (message.contains('no such file')) return FileIssue.notFound;
 
-  if (message.contains('timed out') || message.contains('timeout')) {
+  if (_mentionsTimeout(message)) {
     return FileIssue.timeout;
   }
 

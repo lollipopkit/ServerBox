@@ -478,6 +478,129 @@ void main() {
       await expectLater(pending, throwsA(isA<ServerChangedConcurrently>()));
       expect(TryLimiter.canTry('${spi.id}#shell'), isTrue);
     });
+
+    test('a superseded dial failing with remote SSHDisconnectError throws ServerChangedConcurrently', () async {
+      final spi = seedSshServer(
+        name: 'edit-disconnect',
+        id: 'edit-disconnect',
+        host: '10.0.0.5',
+      );
+
+      final gate = Completer<void>();
+      final container = ProviderContainer(
+        overrides: [
+          serverProvider(spi.id).overrideWith(
+            () => ServerNotifier(
+              sshClientFactory: (
+                spi, {
+                required timeout,
+                onKeyboardInteractive,
+                unattended,
+              }) async {
+                await gate.future;
+                throw SSHAuthAbortError(
+                  'Connection closed before authentication',
+                  SSHDisconnectError(
+                    reasonCode: SSHDisconnectReason.connectionLost.code,
+                    description: 'Connection lost',
+                    message: 'Disconnected by peer (Connection lost, code 10)',
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(serversProvider);
+
+      Stores.setting.maxRetryCount.put(1);
+      final notifier = container.read(serverProvider(spi.id).notifier);
+      final pending = notifier.ensureShellClient();
+      notifier.closeConnection();
+      gate.complete();
+
+      await expectLater(pending, throwsA(isA<ServerChangedConcurrently>()));
+      expect(TryLimiter.canTry('${spi.id}#shell'), isTrue);
+    });
+
+    test('classifies transient vs auth SSHDisconnectError inside SSHAuthAbortError accurately', () async {
+      final transientSpi = seedSshServer(
+        name: 'disconnect-transient',
+        id: 'disconnect-transient',
+        host: '10.0.0.6',
+      );
+      final transientContainer = ProviderContainer(
+        overrides: [
+          serverProvider(transientSpi.id).overrideWith(
+            () => ServerNotifier(
+              sshClientFactory: (
+                spi, {
+                required timeout,
+                onKeyboardInteractive,
+                unattended,
+              }) async {
+                throw SSHAuthAbortError(
+                  'Connection closed before authentication',
+                  SSHDisconnectError(
+                    reasonCode: SSHDisconnectReason.connectionLost.code,
+                    description: 'Connection lost',
+                    message: 'Disconnected by peer (Connection lost, code 10)',
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+      addTearDown(transientContainer.dispose);
+      transientContainer.read(serversProvider);
+      await transientContainer
+          .read(serverProvider(transientSpi.id).notifier)
+          .refresh();
+      expect(
+        transientContainer.read(serverProvider(transientSpi.id)).status.err,
+        isA<SSHErr>().having((e) => e.type, 'type', SSHErrType.connect),
+      );
+
+      final authSpi = seedSshServer(
+        name: 'disconnect-auth',
+        id: 'disconnect-auth',
+        host: '10.0.0.7',
+      );
+      final authContainer = ProviderContainer(
+        overrides: [
+          serverProvider(authSpi.id).overrideWith(
+            () => ServerNotifier(
+              sshClientFactory: (
+                spi, {
+                required timeout,
+                onKeyboardInteractive,
+                unattended,
+              }) async {
+                throw SSHAuthAbortError(
+                  'Connection closed before authentication',
+                  SSHDisconnectError(
+                    reasonCode:
+                        SSHDisconnectReason.noMoreAuthMethodsAvailable.code,
+                    description: 'No more auth methods',
+                    message:
+                        'Disconnected by peer (No more auth methods available, code 14)',
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+      addTearDown(authContainer.dispose);
+      authContainer.read(serversProvider);
+      await authContainer.read(serverProvider(authSpi.id).notifier).refresh();
+      expect(
+        authContainer.read(serverProvider(authSpi.id)).status.err,
+        isA<SSHErr>().having((e) => e.type, 'type', SSHErrType.auth),
+      );
+    });
   });
 
   group('ServerNotifier _refreshStatusSsh', () {

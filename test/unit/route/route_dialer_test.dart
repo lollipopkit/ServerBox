@@ -1025,6 +1025,81 @@ void main() {
         classifyDialFailure(const TailscaleErr(type: TailscaleErrType.authRequired, message: 'signed out')),
         DialFailureClass.unreachable,
       );
+      expect(
+        classifyDialFailure(
+          SSHAuthAbortError(
+            'aborted',
+            SSHDisconnectError(
+              reasonCode: SSHDisconnectReason.noMoreAuthMethodsAvailable.code,
+              description: 'No more auth methods',
+              message:
+                  'Disconnected by peer (No more auth methods available, code 14)',
+            ),
+          ),
+        ),
+        DialFailureClass.authentication,
+      );
+      expect(
+        classifyDialFailure(
+          SSHAuthAbortError(
+            'aborted',
+            SSHDisconnectError(
+              reasonCode: SSHDisconnectReason.protocolError.code,
+              description: 'Too many authentication failures',
+              message:
+                  'Disconnected by peer (Protocol error, code 2): Too many authentication failures',
+            ),
+          ),
+        ),
+        DialFailureClass.authentication,
+      );
+      expect(
+        classifyDialFailure(
+          SSHAuthAbortError(
+            'aborted',
+            SSHDisconnectError(
+              reasonCode: SSHDisconnectReason.connectionLost.code,
+              description: 'Connection lost',
+              message: 'Disconnected by peer (Connection lost, code 10)',
+            ),
+          ),
+        ),
+        DialFailureClass.unreachable,
+      );
+      expect(
+        classifyDialFailure(
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.illegalUserName.code,
+            description: 'Illegal user name',
+            message: 'Disconnected by peer (Illegal user name, code 15)',
+          ),
+        ),
+        DialFailureClass.authentication,
+      );
+      expect(
+        classifyDialFailure(
+          SSHSocketError(
+            SSHDisconnectError(
+              reasonCode: SSHDisconnectReason.noMoreAuthMethodsAvailable.code,
+              description: 'No more auth methods',
+              message:
+                  'Disconnected by peer (No more auth methods available, code 14)',
+            ),
+          ),
+        ),
+        DialFailureClass.authentication,
+      );
+      expect(
+        classifyDialFailure(
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.protocolError.code,
+            description: 'Unexpected packet',
+            message:
+                'Disconnected by peer (Protocol error, code 2): Unexpected packet',
+          ),
+        ),
+        DialFailureClass.unreachable,
+      );
     });
   });
 

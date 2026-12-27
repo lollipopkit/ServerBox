@@ -1449,6 +1449,85 @@ void main() {
       ),
       isFalse,
     );
+    expect(
+      isRetryableTerminalConnectionError(
+        SSHAuthAbortError(
+          'Connection closed before authentication',
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.tooManyConnections.code,
+            description: 'Too many connections',
+            message: 'Disconnected by peer (Too many connections, code 12)',
+          ),
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      isRetryableTerminalConnectionError(
+        SSHAuthAbortError(
+          'Connection closed before authentication',
+          SSHDisconnectError(
+            reasonCode: SSHDisconnectReason.noMoreAuthMethodsAvailable.code,
+            description: 'No more auth methods',
+            message:
+                'Disconnected by peer (No more auth methods available, code 14)',
+          ),
+        ),
+      ),
+      isFalse,
+    );
+    expect(
+      isRetryableTerminalConnectionError(
+        SSHDisconnectError(
+          reasonCode: SSHDisconnectReason.connectionLost.code,
+          description: 'Connection lost',
+          message: 'Disconnected by peer (Connection lost, code 10)',
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      isRetryableTerminalConnectionError(
+        SSHDisconnectError(
+          reasonCode: SSHDisconnectReason.noMoreAuthMethodsAvailable.code,
+          description: 'No more auth methods',
+          message:
+              'Disconnected by peer (No more auth methods available, code 14)',
+        ),
+      ),
+      isFalse,
+    );
+    expect(
+      isRetryableTerminalConnectionError(
+        SSHAuthAbortError(
+          'Connection closed before authentication',
+          SSHSocketError(
+            SSHDisconnectError(
+              reasonCode: SSHDisconnectReason.connectionLost.code,
+              description: 'Connection lost',
+              message: 'Disconnected by peer (Connection lost, code 10)',
+            ),
+          ),
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      isRetryableTerminalConnectionError(
+        SSHAuthAbortError(
+          'Connection closed before authentication',
+          SSHSocketError(
+            SSHDisconnectError(
+              reasonCode: SSHDisconnectReason.noMoreAuthMethodsAvailable.code,
+              description: 'No more auth methods',
+              message:
+                  'Disconnected by peer (No more auth methods available, code 14)',
+            ),
+          ),
+        ),
+      ),
+      isFalse,
+    );
   });
 }
 

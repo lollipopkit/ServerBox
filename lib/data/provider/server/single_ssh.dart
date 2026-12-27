@@ -250,7 +250,7 @@ mixin _SshStatus on _ScriptStatus {
 
       final errType = needsPrompt
           ? SSHErrType.interactiveAuth
-          : cancelled || e is SSHAuthError
+          : cancelled || classifyDialFailure(e) == DialFailureClass.authentication
           ? SSHErrType.auth
           : SSHErrType.connect;
       // Clear either the client adopted by this dial or a closed pre-dial
@@ -390,10 +390,12 @@ mixin _SshStatus on _ScriptStatus {
         _scriptSystem = detectedSystemType;
       }
       return null;
-    } on SSHAuthAbortError catch (e) {
+    } on SSHAuthAbortError catch (e, s) {
+      final isAuth = classifyDialFailure(e) == DialFailureClass.authentication;
       return _sshFailure(
-        SSHErrType.auth,
+        isAuth ? SSHErrType.auth : SSHErrType.writeScript,
         e,
+        stack: isAuth ? null : s,
         operation: operation,
         spi: spi,
         closeClient: true,

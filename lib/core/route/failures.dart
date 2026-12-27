@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
+import 'package:server_box/core/ssh/disconnect.dart';
 import 'package:server_box/core/ssh/key_unlock.dart' show PrivateKeyChangedException;
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
@@ -253,6 +254,8 @@ DialFailureClass classifyDialFailure(
       }
       return DialFailureClass.authentication;
     case SSHAuthFailError() || SSHAuthError():
+      return DialFailureClass.authentication;
+    case SSHDisconnectError() when isSshAuthDisconnect(error):
       return DialFailureClass.authentication;
     case SSHSocketError(:final error):
       return classifyDialFailure(error, fromProxy: fromProxy);

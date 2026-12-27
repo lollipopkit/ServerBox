@@ -101,8 +101,9 @@ bool isRetryableTerminalConnectionError(Object error) {
   // ones are pending, which a server being brute-forced always has, with
   // "Not allowed at this time" in place of its version line. The next attempt
   // may well get in; the user has nothing to resolve.
-  if (error is SSHAuthAbortError && error.reason is SSHHandshakeError) {
-    return true;
+  if (error is SSHAuthAbortError) {
+    final reason = error.reason;
+    return reason != null && isRetryableTerminalConnectionError(reason);
   }
   if (error is TerminalRemoteAccessUnavailable ||
       error is TerminalSessionClosed ||

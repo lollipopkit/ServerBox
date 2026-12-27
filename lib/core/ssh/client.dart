@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:server_box/core/route/failures.dart';
+import 'package:server_box/core/ssh/disconnect.dart';
 import 'package:server_box/core/tailscale/errors.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/src/rust/api/control_master.dart' show MuxError;
@@ -33,10 +34,14 @@ bool isTransientSshError(Object error) {
     }
     return error.retryable;
   }
+  if (error is SSHDisconnectError) {
+    return isTransientSshDisconnect(error);
+  }
   if (error is SSHSocketError) {
     final inner = error.error;
     if (inner is SSHErr ||
         inner is SSHAuthError ||
+        inner is SSHDisconnectError ||
         inner is SSHHostkeyError ||
         inner is ProxyDenialException) {
       return isTransientSshError(inner);
