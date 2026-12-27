@@ -128,8 +128,6 @@ final class SshCredential extends Credential {
   @override
   String get derivedLabel => user;
 
-  bool get isRoot => user == 'root';
-
   SshCredential copyWith({
     String? id,
     String? Function()? name,
@@ -305,9 +303,6 @@ final class ProxyCredential extends Credential {
 
   @override
   String get derivedLabel => (user != null && user!.isNotEmpty) ? user! : 'proxy';
-
-  bool get hasAuth =>
-      (user != null && user!.isNotEmpty) || (pwd != null && pwd!.isNotEmpty);
 
   ProxyCredential copyWith({
     String? id,

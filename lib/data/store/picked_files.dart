@@ -4,7 +4,6 @@ import 'dart:isolate';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/theme.dart';
-import 'package:flutter/foundation.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/res/terminal.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -224,9 +223,6 @@ abstract final class PickedFiles {
     if (settings.appThemePreset.fetch() != ThemePackages.customPreset) return;
     settings.set(settings.appBackgroundPath.key, path, updateLastUpdateTsOnSet: false);
   }
-
-  @visibleForTesting
-  static Iterable<String> get roles => _roles.keys;
 }
 
 // Top-level, so the closure sent to the isolate captures its arguments and

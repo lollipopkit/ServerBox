@@ -240,8 +240,11 @@ abstract final class LegacySpi {
       if (colonIdx <= 0) return null;
       host = hostPort.substring(0, colonIdx);
       portStr = hostPort.substring(colonIdx + 1);
-      // Unbracketed multi-colon literal is ambiguous IPv6 with port.
-      if (host.contains(':')) return null;
+      // Releases before the routes took the last colon for the port's, so an
+      // address without brackets worked, and with them it did not.
+      if (host.contains(':') && InternetAddress.tryParse(host)?.type != InternetAddressType.IPv6) {
+        return null;
+      }
       if (!SshProxy.isValidHost(host)) return null;
     }
 

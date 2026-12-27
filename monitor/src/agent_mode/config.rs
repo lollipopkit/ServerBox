@@ -298,26 +298,21 @@ pub async fn store(db: &SqlitePool, sealer: &Sealer, w: &SettingsWrite) -> Resul
         }
     }
 
-    match &w.model {
-        Some(m) => {
-            sqlx::query(
-                "INSERT INTO agent_settings (id, model, thinking_level, max_running, pi_sessions, updated_at) VALUES (1, ?, ?, ?, COALESCE(?, 0), ?) \
-                 ON CONFLICT(id) DO UPDATE SET model = excluded.model, thinking_level = excluded.thinking_level, \
-                 max_running = excluded.max_running, pi_sessions = COALESCE(?, agent_settings.pi_sessions), updated_at = excluded.updated_at",
-            )
-            .bind(serde_json::to_string(m).expect("a model reference serialises"))
-            .bind(&w.thinking_level)
-            .bind(w.max_running)
-            .bind(w.pi_sessions)
-            .bind(&now)
-            .bind(w.pi_sessions)
-            .execute(&mut *tx)
-            .await?;
-        }
-        None => {
-            sqlx::query("DELETE FROM agent_settings").execute(&mut *tx).await?;
-        }
-    }
+    // No model is a value of its own in the row (`null`): the row holds the
+    // other settings as well, and they are not the model's.
+    sqlx::query(
+        "INSERT INTO agent_settings (id, model, thinking_level, max_running, pi_sessions, updated_at) VALUES (1, ?, ?, ?, COALESCE(?, 0), ?) \
+         ON CONFLICT(id) DO UPDATE SET model = excluded.model, thinking_level = excluded.thinking_level, \
+         max_running = excluded.max_running, pi_sessions = COALESCE(?, agent_settings.pi_sessions), updated_at = excluded.updated_at",
+    )
+    .bind(serde_json::to_string(&w.model).expect("a model reference serialises"))
+    .bind(&w.thinking_level)
+    .bind(w.max_running)
+    .bind(w.pi_sessions)
+    .bind(&now)
+    .bind(w.pi_sessions)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("DELETE FROM agent_provider").execute(&mut *tx).await?;
     for (position, p) in w.providers.iter().enumerate() {
         sqlx::query("INSERT INTO agent_provider (id, position, name, api, base_url, allow_insecure, models) VALUES (?, ?, ?, ?, ?, ?, ?)")

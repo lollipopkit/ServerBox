@@ -56,12 +56,16 @@ final class _StorageNicNotifier extends Notifier<_StorageNicState> {
   @override
   _StorageNicState build() => const _StorageNicState();
 
-  void setGrow(String diskKey, int bytes) =>
-      state = state.copyWith(grow: {...state.grow, diskKey: bytes});
+  /// The disk's own, not its slot's: one detached and another put in its place
+  /// have the same key.
+  static String _growId(VirtHwDisk d) => '${d.key}\n${d.source ?? ''}';
 
-  void clearGrow(String diskKey) {
-    if (!state.grow.containsKey(diskKey)) return;
-    final next = {...state.grow}..remove(diskKey);
+  void setGrow(VirtHwDisk d, int bytes) =>
+      state = state.copyWith(grow: {...state.grow, _growId(d): bytes});
+
+  void clearGrow(VirtHwDisk d) {
+    if (!state.grow.containsKey(_growId(d))) return;
+    final next = {...state.grow}..remove(_growId(d));
     state = state.copyWith(grow: next);
   }
 
@@ -157,7 +161,7 @@ mixin VirtHardwareStorageNicMixin<W extends ConsumerStatefulWidget>
     bool busy,
   ) {
     final size = d.size;
-    final grown = sn.grow[d.key];
+    final grown = sn.grow[_StorageNicNotifier._growId(d)];
     final summary = [
       ?size?.bytes2Str,
       if (editIsLxc) ?d.mountPoint else ...[?d.format, ?d.bus],
@@ -185,10 +189,10 @@ mixin VirtHardwareStorageNicMixin<W extends ConsumerStatefulWidget>
             onDec: grown == null || grown - (8 << 30) <= size
                 ? (grown == null
                       ? null
-                      : () => _storageNicNotifier.clearGrow(d.key))
-                : () => _storageNicNotifier.setGrow(d.key, grown - (8 << 30)),
+                      : () => _storageNicNotifier.clearGrow(d))
+                : () => _storageNicNotifier.setGrow(d, grown - (8 << 30)),
             onInc: () =>
-                _storageNicNotifier.setGrow(d.key, (grown ?? size) + (8 << 30)),
+                _storageNicNotifier.setGrow(d, (grown ?? size) + (8 << 30)),
           ),
         if (!editIsLxc && d.kind == VirtHwDiskKind.disk) ...[
           if (hw.support.buses.isNotEmpty)
@@ -238,7 +242,7 @@ mixin VirtHardwareStorageNicMixin<W extends ConsumerStatefulWidget>
             VirtPaneAction(
               libL10n.cancel,
               icon: Icons.close,
-              onTap: () => _storageNicNotifier.clearGrow(d.key),
+              onTap: () => _storageNicNotifier.clearGrow(d),
             ),
             VirtPaneAction(
               l10n.virtHwGrow,
@@ -249,7 +253,7 @@ mixin VirtHardwareStorageNicMixin<W extends ConsumerStatefulWidget>
                   : () => saveHwChange(
                       hw,
                       VirtHwGrowDisk(key: d.key, bytes: grown),
-                      () => _storageNicNotifier.clearGrow(d.key),
+                      () => _storageNicNotifier.clearGrow(d),
                     ),
             ),
           ],

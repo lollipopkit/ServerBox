@@ -209,6 +209,85 @@ export function bootOrder(draft: { key: string; on: boolean }[]): string[] {
   return draft.filter((b) => b.on).map((b) => b.key)
 }
 
+/// What the hardware page's groups hold as edited, by key where there are
+/// several of a kind.
+export interface HardwareDrafts {
+  cpu: CpuDraft
+  memory: MemoryDraft
+  disks: Record<string, DiskDraft>
+  nics: Record<string, NicDraft>
+  display: DisplayDraft
+  boot: { key: string; on: boolean }[]
+  firmware: FirmwareDraft
+}
+
+export interface DiskDraft {
+  /// GiB to grow to.
+  grow: string
+  bus: string
+  cache: string
+  /// What to insert, an [offerKey]; empty for nothing.
+  media: string
+}
+
+export interface FirmwareDraft {
+  uefi: boolean
+  secureBoot: boolean
+  /// Where the EFI variables go; empty keeps where they are.
+  storage: string
+}
+
+export function hardwareDrafts(hw: VirtHardware): HardwareDrafts {
+  const disk = (d: VirtHwDisk): DiskDraft => ({
+    grow: d.size !== null ? String(Math.ceil(d.size / 1024 ** 3)) : '',
+    bus: d.bus ?? '',
+    cache: d.cache ?? 'default',
+    media: '',
+  })
+  return {
+    cpu: cpuDraft(hw),
+    memory: memoryDraft(hw),
+    disks: Object.fromEntries(hw.disks.map((d) => [d.key, disk(d)])),
+    nics: Object.fromEntries(hw.nics.map((n) => [n.key, nicDraft(n)])),
+    display: displayDraft(hw),
+    boot: bootDraft(hw),
+    firmware: { uefi: hw.firmware?.uefi ?? false, secureBoot: hw.firmware?.secure_boot ?? false, storage: '' },
+  }
+}
+
+/// The drafts for `now`, read after `was`, the one `edited` was made from:
+/// what was edited and not sent stays, and what `sent` changed is as the host
+/// has it.
+export function keepEdits(edited: HardwareDrafts, was: VirtHardware, now: VirtHardware, sent: VirtHwChange | null): HardwareDrafts {
+  const before = hardwareDrafts(was)
+  const next = hardwareDrafts(now)
+  const merge = <T extends object>(edit: T | undefined, old: T | undefined, read: T, done: readonly (keyof T)[]): T => {
+    if (!edit || !old) return read
+    const kept = (Object.keys(read) as (keyof T)[]).filter((k) => !done.includes(k) && edit[k] !== old[k])
+    return { ...read, ...Object.fromEntries(kept.map((k) => [k, edit[k]])) }
+  }
+  const all = <T extends object>(op: VirtHwChange['op'], read: T) => (sent?.op === op ? (Object.keys(read) as (keyof T)[]) : [])
+  const byKey = <T extends object>(edits: Record<string, T>, olds: Record<string, T>, reads: Record<string, T>, done: Partial<Record<VirtHwChange['op'], (keyof T)[]>>) =>
+    Object.fromEntries(
+      Object.entries(reads).map(([key, read]) => [key, merge(edits[key], olds[key], read, (sent && 'key' in sent && sent.key === key && done[sent.op]) || [])]),
+    )
+  const order = (list: HardwareDrafts['boot']) => list.map((b) => `${b.key} ${b.on}`).join()
+  const boot =
+    sent?.op === 'set_boot' || order(edited.boot) === order(before.boot)
+      ? next.boot
+      : // As it was put, without what the guest no longer has, what is new last.
+        [...edited.boot.filter((b) => next.boot.some((n) => n.key === b.key)), ...next.boot.filter((n) => !edited.boot.some((b) => b.key === n.key))]
+  return {
+    cpu: merge(edited.cpu, before.cpu, next.cpu, all('set_cpu', next.cpu)),
+    memory: merge(edited.memory, before.memory, next.memory, all('set_memory', next.memory)),
+    disks: byKey(edited.disks, before.disks, next.disks, { grow_disk: ['grow'], update_disk: ['bus', 'cache'], set_media: ['media'] }),
+    nics: byKey(edited.nics, before.nics, next.nics, { update_nic: ['network', 'linkUp', 'firewall'], set_nic_hardware: ['model', 'mac'] }),
+    display: merge(edited.display, before.display, next.display, all('set_display', next.display)),
+    boot,
+    firmware: merge(edited.firmware, before.firmware, next.firmware, all('set_firmware', next.firmware)),
+  }
+}
+
 /// The cloud-init form as typed; [cloudInitEdit] turns it into the request.
 export interface CiDraft {
   user: string

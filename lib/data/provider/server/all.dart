@@ -220,19 +220,6 @@ class ServersNotifier extends _$ServersNotifier {
     }
   }
 
-  /// Get a [Spi] by [spi] or [id].
-  ///
-  /// Priority: [spi] > [id]
-  Spi? pick({Spi? spi, String? id}) {
-    if (spi != null) {
-      return state.servers[spi.id];
-    }
-    if (id != null) {
-      return state.servers[id];
-    }
-    return null;
-  }
-
   final _manualDisconnectGenerations = <String, int>{};
 
   /// Server IDs parked in `state.manualDisconnectedIds` solely because an

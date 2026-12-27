@@ -42,6 +42,7 @@ use sbm_redfish::model::{PowerIntent, ResetRequest};
 use super::authz;
 use crate::db::sealed::{self, Sealer};
 use super::machine;
+use super::revision;
 use super::server::AppState;
 use super::ws::audit::{Action, Event, Kind, Outcome};
 
@@ -149,10 +150,14 @@ fn upstream(e: &sbm_redfish::Error) -> HttpResponse {
     }))
 }
 
+fn views(sealer: &Sealer, rows: Vec<Row>) -> Vec<TargetView> {
+    rows.into_iter().map(|row| row.view(sealer)).collect()
+}
+
 /// The targets, as `GET` and `PUT /bmc` answer them.
-fn list_answer(_req: &HttpRequest, sealer: &Sealer, rows: Vec<Row>) -> HttpResponse {
-    let view = ListResponse { targets: rows.into_iter().map(|row| row.view(sealer)).collect() };
-    HttpResponse::Ok().json(&view)
+fn list_answer(sealer: &Sealer, rows: Vec<Row>) -> HttpResponse {
+    let view = ListResponse { targets: views(sealer, rows) };
+    revision::answer(&view, &view.targets)
 }
 
 pub async fn list(
@@ -163,7 +168,7 @@ pub async fn list(
         return Ok(refused);
     }
     match load(&state.db).await {
-        Ok(rows) => Ok(list_answer(&req, &state.sealer, rows)),
+        Ok(rows) => Ok(list_answer(&state.sealer, rows)),
         Err(e) => Ok(super::respond::internal(&e)),
     }
 }
@@ -182,6 +187,15 @@ pub async fn replace(
     }
 
     let names = targets.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
+    let _turn = revision::turn().await;
+    match load(&state.db).await {
+        Ok(rows) => {
+            if let Some(refused) = revision::moved(&req, &views(&state.sealer, rows)) {
+                return Ok(refused);
+            }
+        }
+        Err(e) => return Ok(super::respond::internal(&e)),
+    }
     let result = match store(&state.db, &state.sealer, &targets).await {
         Ok(Err(refusal)) => return Ok(HttpResponse::BadRequest().json(&refusal)),
         Ok(Ok(())) => Ok(()),
@@ -195,7 +209,7 @@ pub async fn replace(
         .await;
     match result {
         Ok(()) => match load(&state.db).await {
-            Ok(rows) => Ok(list_answer(&req, &state.sealer, rows)),
+            Ok(rows) => Ok(list_answer(&state.sealer, rows)),
             Err(e) => Ok(super::respond::internal(&e)),
         },
         Err(e) => Ok(super::respond::internal(&e)),

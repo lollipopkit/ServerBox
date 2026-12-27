@@ -157,8 +157,6 @@ const zhCN: Translation = {
     title: '全栈工具，融于一处。',
     subtitle:
       '告别在多个终端、SFTP 客户端与监控面板之间频繁切换。',
-    installIosPrompt: '# iOS',
-    installReleasePrompt: '# Android、Linux 与 Windows',
   },
   monitor: {
     metaTitle: 'ServerBox Monitor — 运行在服务器端的 Web 桌面与监控引擎',
@@ -285,8 +283,6 @@ const zhCN: Translation = {
     title: '基于 AGPLv3 免费开源。',
     subtitle:
       '代码完全透明，欢迎在 GitHub 参与共建，或立即下载体验。',
-    appStoreAction: 'App Store 下载',
-    githubAction: 'GitHub Releases',
   },
   pride: {
     badge: '支持 LGBTQ+',

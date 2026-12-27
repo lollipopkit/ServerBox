@@ -236,5 +236,26 @@ void main() {
       expect(ns.ifaces, ['eth0', 'docker0']);
       expect(ns.speedInBytesOf(), 10);
     });
+
+    test('the totals count the interface asked for, where there is one', () {
+      List<NetSpeedPart> at(int eth, int wg, int time) => [
+        _part('eth0', eth, 0, time),
+        _part('wg0', wg, 0, time),
+      ];
+      final ns = NetSpeed()..counted = 'wg0';
+      ns.update(at(0, 0, 1));
+      ns.update(at(10, 50, 2));
+      expect(ns.realIfaces, ['wg0']);
+      expect(ns.speedInBytesOf(), 50);
+      expect(ns.cachedVals.speedIn, '50 B/s');
+
+      // Carried by the copy each poll starts from.
+      final next = NetSpeed.copy(ns)..update(at(20, 120, 3));
+      expect(next.sizeInBytesOf(), BigInt.from(120));
+
+      next.counted = 'tun9';
+      next.update(at(30, 130, 4));
+      expect(next.realIfaces, ['eth0'], reason: 'none of that name');
+    });
   });
 }

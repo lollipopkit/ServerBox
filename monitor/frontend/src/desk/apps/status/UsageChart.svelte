@@ -10,7 +10,8 @@
 
 <script lang="ts">
   import { locale } from '../../../i18n/i18n-svelte'
-  import { fmtDate } from '../../../lib/format'
+  import { fmtDate, parseTimestamp } from '../../../lib/format'
+  import { nearest, runs, timeline } from '../../../lib/timeline'
 
   /// A history chart as the design draws it: lines over dashed gridlines, a
   /// scale on the left ([axis]), and a reading of every series under the
@@ -33,37 +34,50 @@
   const { series, times, max, format, height = 160, axis = false, xLabels, label }: Props = $props()
 
   const W = 600
-  const n = $derived(Math.max(0, ...series.map((s) => s.values.length)))
+  const line = $derived(timeline(times))
   const top = $derived.by(() => {
     if (max != null) return max
     const peak = Math.max(0, ...series.flatMap((s) => s.values))
     return peak > 0 ? peak * 1.15 : 1
   })
 
+  const x = (i: number) => (line.at[i] * W).toFixed(1)
+
+  /// One line per run of readings: nothing is drawn across the time between
+  /// two of them. A reading alone is a dot, the shortest line there is.
+  function lines(values: number[]): { d: string; first: number; last: number }[] {
+    if (values.length < 2) return []
+    return runs(line, values).map((run) => {
+      const points = run.length === 1 ? [run[0], run[0]] : run
+      const d = points.map((i, k) => `${k ? 'L' : 'M'}${x(i)} ${(height - Math.min(1, values[i] / top) * height).toFixed(1)}`).join(' ')
+      return { d, first: run[0], last: run[run.length - 1] }
+    })
+  }
+
   function path(values: number[]): string {
-    if (values.length < 2) return ''
-    return values
-      .map((v, i) => `${i ? 'L' : 'M'}${((i / (values.length - 1)) * W).toFixed(1)} ${(height - Math.min(1, v / top) * height).toFixed(1)}`)
+    return lines(values)
+      .map((l) => l.d)
       .join(' ')
   }
 
   function area(values: number[]): string {
-    const line = path(values)
-    return line ? `${line} L${W} ${height} L0 ${height} Z` : ''
+    return lines(values)
+      .map((l) => `${l.d} L${x(l.last)} ${height} L${x(l.first)} ${height} Z`)
+      .join(' ')
   }
 
   let hover = $state<number | null>(null)
   function onmove(e: PointerEvent) {
-    if (n < 2) return
+    if (times.length < 2) return
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-    hover = Math.round(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (n - 1))
+    hover = nearest(line, (e.clientX - r.left) / r.width)
   }
-  const hoverX = $derived(hover === null || n < 2 ? 0 : (hover / (n - 1)) * 100)
-  const hoverTime = $derived(
-    hover === null || !times[hover]
-      ? ''
-      : fmtDate(new Date(times[hover]), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }, $locale),
-  )
+  const hoverX = $derived(hover === null ? 0 : (line.at[hover] ?? 0) * 100)
+  const hoverTime = $derived.by(() => {
+    if (hover === null || !times[hover]) return ''
+    const t = parseTimestamp(times[hover]).getTime()
+    return Number.isFinite(t) ? fmtDate(t, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }, $locale) : ''
+  })
 </script>
 
 <div class="flex gap-[7px]">
@@ -90,7 +104,7 @@
         {#if s.fill && i === 0}<path d={area(s.values)} fill="color-mix(in srgb, {s.color} 10%, transparent)"></path>{/if}
       {/each}
       {#each [...series].reverse() as s (s.label)}
-        <path d={path(s.values)} fill="none" stroke={s.color} stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+        <path d={path(s.values)} fill="none" stroke={s.color} stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
       {/each}
     </svg>
     {#if hover !== null}

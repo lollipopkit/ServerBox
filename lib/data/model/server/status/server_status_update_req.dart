@@ -48,9 +48,10 @@ Future<ServerStatus> getStatus(ServerStatusUpdateReq req) async {
     countNetwork: req.diskCountsNetwork,
   );
 
-  final time =
-      int.tryParse(StatusCmdType.time.findInMap(req.parsedOutput).trim()) ??
-      DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  final time = _sampleTime(
+    StatusCmdType.time.findInMap(req.parsedOutput),
+    req.system,
+  );
 
   // Parse each segment independently so one failure does not discard results
   // from the other segments.
@@ -77,6 +78,22 @@ Future<ServerStatus> getStatus(ServerStatusUpdateReq req) async {
   _noteFailedSections(ss, status, req.parsedOutput, req.system);
 
   return ss;
+}
+
+/// When the sample was taken, in seconds, from the `time` section: what
+/// [elapsedSeconds] takes rates over.
+///
+/// Linux prints the time since it started under the date, in hundredths, and
+/// Windows its clock in milliseconds. BSD has `date +%s` alone.
+num _sampleTime(String raw, SystemType system) {
+  final lines = raw.trim().split('\n');
+  if (lines.length > 1) {
+    if (double.tryParse(lines[1].trim()) case final uptime?) return uptime;
+  }
+  if (int.tryParse(lines.first.trim()) case final clock?) {
+    return system == SystemType.windows ? clock / 1000 : clock;
+  }
+  return DateTime.now().millisecondsSinceEpoch / 1000;
 }
 
 /// How much of a command's complaint is kept as the reason.
@@ -394,7 +411,7 @@ void _applyDisks(ServerStatus ss, ffi.StatusReport status) {
 
 /// Cumulative counters on every system, Windows included: the rates are
 /// taken across polls by [NetSpeed].
-void _applyNet(ServerStatus ss, ffi.StatusReport status, int time) {
+void _applyNet(ServerStatus ss, ffi.StatusReport status, num time) {
   final parts = [for (final n in status.net) NetSpeedPart(n.device, n.rxBytes, n.txBytes, time)];
   if (parts.isNotEmpty) {
     ss.netSpeed.update(parts);
@@ -476,7 +493,7 @@ void _applyDiskIO(
   ServerStatus ss,
   ffi.StatusReport status,
   SystemType system,
-  int time,
+  num time,
 ) {
   final pieces = [
     for (final p in status.diskio)

@@ -102,8 +102,8 @@ impl Catalog {
     /// The shipped packages, the store's as cached in [cache], and those in
     /// [local].
     pub fn new(cache: PathBuf, local: Option<&Path>) -> Self {
-        let bundled = builtin::packages().iter().map(|p| (p.manifest.id.clone(), Arc::new(p.clone()))).collect();
-        let parts = builtin::parts().iter().map(|p| (p.manifest.id.clone(), Arc::new(p.clone()))).collect();
+        let bundled = builtin::packages().iter().map(|p| (p.manifest.id.clone(), p.clone())).collect();
+        let parts = builtin::parts().iter().map(|p| (p.manifest.id.clone(), p.clone())).collect();
         let store = read_cache(&cache);
         let local = local.map(read_local).unwrap_or_default();
         let desk = Arc::new(crate::apps::catalog::DeskCatalog::new(cache.with_file_name(DESK_CACHE_DIR)));
@@ -323,7 +323,7 @@ impl Catalog {
                 Ok(files) => {
                     for (id, package) in apps_in(&files) {
                         // The first repository listing an id has it.
-                        next.entry(id).or_insert(Entry { package: Arc::new(package), source: Source::Store, repo: Some(address.clone()) });
+                        next.entry(id).or_insert_with(|| Entry { package: shared(package), source: Source::Store, repo: Some(address.clone()) });
                     }
                 }
                 Err(e) => {
@@ -800,6 +800,15 @@ fn apps_in<'a>(files: impl IntoIterator<Item = (&'a String, &'a Vec<u8>)>) -> BT
     out
 }
 
+/// [package], or the shipped one where they are the same, as most are: the
+/// store and the agent are built from one tree.
+fn shared(package: Package) -> Arc<Package> {
+    builtin::packages()
+        .iter()
+        .find(|p| p.manifest_text == package.manifest_text && p.files == package.files)
+        .map_or_else(|| Arc::new(package), Arc::clone)
+}
+
 fn read_cache(cache: &Path) -> BTreeMap<String, Entry> {
     let mut out = BTreeMap::new();
     let Ok(dirs) = std::fs::read_dir(cache) else { return out };
@@ -814,7 +823,7 @@ fn read_cache(cache: &Path) -> BTreeMap<String, Entry> {
         let repo = std::fs::read_to_string(path.with_extension(SOURCE_FILE)).ok().map(|s| s.trim().to_string());
         match Package::read_dir(&path) {
             Ok(p) => {
-                out.insert(p.manifest.id.clone(), Entry { package: Arc::new(p), source: Source::Store, repo });
+                out.insert(p.manifest.id.clone(), Entry { package: shared(p), source: Source::Store, repo });
             }
             Err(problems) => tracing::warn!("app catalog: {}: {problems:?}", path.display()),
         }

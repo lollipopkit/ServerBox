@@ -56,6 +56,7 @@ const virtConsole = vi.mocked(api.virtConsole)
 const virtHistory = vi.mocked(api.virtHistory)
 const virtSnapshots = vi.mocked(api.virtSnapshots)
 const virtSnapshot = vi.mocked(api.virtSnapshot)
+const virtSnapshotDiff = vi.mocked(api.virtSnapshotDiff)
 const virtStorage = vi.mocked(api.virtStorage)
 const virtVolumes = vi.mocked(api.virtVolumes)
 const virtNetworks = vi.mocked(api.virtNetworks)
@@ -428,6 +429,27 @@ describe('the virtualization page', () => {
     await waitFor(() => expect(virtSnapshot).toHaveBeenLastCalledWith('qemu/100', { op: 'revert', name: 'pre-up', start: false }, undefined))
   })
 
+  it('shows a snapshot its own differences, not the late ones of another', async () => {
+    const view = loaded([guest({})])
+    view.view!.capabilities.snapshots = true
+    loadVirt.mockResolvedValue(view)
+    const snap = (name: string) => ({ name, parent: null, description: null, created_at: null, current: false, with_memory: false, external: false, layers: [] })
+    virtSnapshots.mockResolvedValue({ snapshots: [snap('one'), snap('two')], memory: 'optional', refusal: null, chain: null, error: null })
+    const answers: Record<string, (d: Awaited<ReturnType<typeof api.virtSnapshotDiff>>) => void> = {}
+    virtSnapshotDiff.mockImplementation((_id, name) => new Promise((resolve) => (answers[name] = resolve)))
+    render(Virt)
+    await fireEvent.click(await screen.findByRole('tab', { name: ll.virtViewSnapshots() }))
+    const [one, two] = await screen.findAllByRole('button', { name: ll.virtSnapDiff() })
+    await fireEvent.click(one)
+    await fireEvent.click(two)
+    answers.two({ diff: [{ group: 'cpu', key: 'cores', before: '2', after: '4' }], error: null })
+    expect(await screen.findByText('cores')).toBeInTheDocument()
+    answers.one({ diff: [{ group: 'memory', key: 'memory', before: '1024', after: '2048' }], error: null })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(screen.queryByText('memory')).not.toBeInTheDocument()
+    expect(screen.getByText('cores')).toBeInTheDocument()
+  })
+
   it('says why a snapshot cannot be taken, instead of the form', async () => {
     const view = loaded([guest({})])
     view.view!.capabilities.snapshots = true
@@ -574,6 +596,18 @@ describe('the virtualization page: storage and networks', () => {
       expect(virtManage).toHaveBeenCalledWith({ op: 'volume_delete', pool: 'pve/local', volume: 'local:100/vm-100-disk-0.qcow2' }, undefined),
     )
     expect(await screen.findByText(issueText('in_use'))).toBeInTheDocument()
+  })
+
+  it('drops the error of a failed read once the networks are there', async () => {
+    virtNetworks.mockRejectedValueOnce(new Error('connection lost'))
+    render(Virt)
+    await fireEvent.click(await screen.findByRole('button', { name: ll.virtSectionNetworks() }))
+    expect(await screen.findByText(/connection lost/)).toBeInTheDocument()
+    virtNetworks.mockResolvedValue({ networks: [net({})], changes: [], error: null })
+    const refresh = screen.getAllByRole('button', { name: ll.refresh() })
+    await fireEvent.click(refresh[refresh.length - 1])
+    expect(await screen.findByText('vmbr0')).toBeInTheDocument()
+    expect(screen.queryByText(/connection lost/)).not.toBeInTheDocument()
   })
 
   it('shows a node\'s pending changes, keeps the management bridge locked, and asks before applying', async () => {

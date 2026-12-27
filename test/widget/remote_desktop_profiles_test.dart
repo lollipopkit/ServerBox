@@ -223,6 +223,49 @@ void main() {
     },
   );
 
+  testWidgets('unsaved edits are asked about before the rail replaces them', (
+    tester,
+  ) async {
+    seedSshServer(id: 'other', name: 'other', host: 'h2', user: 'u');
+    await pumpPage(tester, width: 834, home: const RemoteDesktopTabPage());
+    Future<void> tap(Finder what) async {
+      await tester.tap(what);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    await tap(find.byKey(ValueKey('server:$sid')));
+    await tap(find.widgetWithText(Btn, libL10n.edit));
+    // Nothing typed: nothing asked.
+    await tap(find.byKey(const ValueKey('server:other')));
+    expect(find.text(en.discardUnsaved), findsNothing);
+    expect(find.byType(RemoteDesktopProfileEditPage), findsNothing);
+
+    await tap(find.byKey(ValueKey('server:$sid')));
+    await tap(find.widgetWithText(Btn, libL10n.edit));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'administrator'),
+      'someone',
+    );
+    await tester.pump();
+    await tap(find.byKey(const ValueKey('server:other')));
+    expect(find.text(en.discardUnsaved), findsOneWidget);
+    await tap(find.text(libL10n.cancel));
+    expect(find.widgetWithText(TextField, 'someone'), findsOneWidget);
+
+    await tap(find.byIcon(Icons.arrow_back));
+    expect(find.text(en.discardUnsaved), findsOneWidget);
+    await tap(find.text(libL10n.ok));
+    // The sheet leaves first, and the editor after it.
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(RemoteDesktopProfileEditPage), findsNothing);
+    expect(
+      Stores.remoteDesktop.forServer(sid).single.username,
+      'administrator',
+    );
+  });
+
   testWidgets('a server asked for from its detail page is the one shown', (
     tester,
   ) async {

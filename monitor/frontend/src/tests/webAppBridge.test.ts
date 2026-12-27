@@ -49,6 +49,8 @@ describe('the bridge to an installed app', () => {
   it('refuses app state the agent would not keep, and opening apps in a loop', async () => {
     const { call } = setup()
     expect(await call('setAppState', { state: 'x'.repeat(17 * 1024) })).toMatchObject({ ok: false, error: 'tooLarge' })
+    // Counted as the agent counts it, in bytes.
+    expect(await call('setAppState', { state: '字'.repeat(6 * 1024) })).toMatchObject({ ok: false, error: 'tooLarge' })
     for (let i = 0; i < 3; i++) expect(await call('open', { appId: 'serverbox.files' })).toMatchObject({ ok: true })
     expect(await call('open', { appId: 'serverbox.terminal' })).toMatchObject({ ok: false, error: 'busy' })
   })

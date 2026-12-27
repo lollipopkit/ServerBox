@@ -197,26 +197,41 @@ void main() {
       );
     });
 
-    test('rejects a command block larger than the protocol limit', () {
+    test('keeps the end of a command block larger than the limit', () {
       final parser = TmuxControlProtocolParser();
       parser.push(utf8.encode('\x1bP1000p%begin 1 2 1\n'));
-      final line = List<int>.filled(60 * 1024, 0x61);
+      for (var i = 0; i < 40; i++) {
+        parser.push(utf8.encode('$i${'a' * (60 * 1024)}\n'));
+      }
+      TmuxControlCommandResult end() =>
+          (parser.push(utf8.encode('%end 1 2 1\n')).single
+                  as TmuxControlProtocolCommandResult)
+              .result;
+      final result = end();
+      expect(result.truncated, isTrue);
+      expect(result.lines.first, startsWith('23a'));
+      expect(result.lines.last, startsWith('39a'));
 
-      expect(() {
-        for (var i = 0; i < 18; i++) {
-          parser.push([...line, 0x0a]);
-        }
-      }, throwsA(isA<TmuxControlProtocolOverflow>()));
+      // Empty lines count too: each is an entry.
+      parser.push(utf8.encode('%begin 1 2 1\n'));
+      parser.push(List<int>.filled(1024 * 1024 + 5, 0x0a));
+      expect(end().lines, hasLength(1024 * 1024));
+
+      parser.push(utf8.encode('%begin 1 2 1\nshort\n'));
+      final short = end();
+      expect(short.truncated, isFalse);
+      expect(short.lines, ['short']);
     });
 
-    test('counts empty lines against the command block limit', () {
+    test('overflows when an unclosed command block exceeds total consumed budget', () {
       final parser = TmuxControlProtocolParser();
       parser.push(utf8.encode('\x1bP1000p%begin 1 2 1\n'));
-
-      expect(
-        () => parser.push(List<int>.filled(1024 * 1024 + 1, 0x0a)),
-        throwsA(isA<TmuxControlProtocolOverflow>()),
-      );
+      final chunk = utf8.encode('${'x' * (60 * 1024)}\n');
+      expect(() {
+        for (var i = 0; i < 300; i++) {
+          parser.push(chunk);
+        }
+      }, throwsA(isA<TmuxControlProtocolOverflow>()));
     });
 
     test('a trailing ESC in command output keeps its line boundary', () {

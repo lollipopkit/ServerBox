@@ -6,7 +6,7 @@
 //! no rules — and narrows where the operator asks. Effective reach is the
 //! intersection of every layer that has a say.
 
-use cmd_rules::{CommandRules, RuleVerdict};
+use cmd_rules::{CommandRules, RuleVerdict, Shell};
 use serde::{Deserialize, Serialize};
 
 /// What an MCP client may do, split fine enough that a token can read without
@@ -149,9 +149,10 @@ impl CommandPolicy {
         self.rules().check()
     }
 
-    /// Whether [command] may run under this policy, or why it was refused.
-    pub fn evaluate(&self, command: &str) -> Result<(), String> {
-        match self.rules().verdict(command) {
+    /// Whether [command], given to [shell], may run under this policy, or why it
+    /// was refused.
+    pub fn evaluate(&self, command: &str, shell: Shell) -> Result<(), String> {
+        match self.rules().verdict(command, shell) {
             RuleVerdict::Deny(rule) => Err(format!("refused by deny rule `{rule}`")),
             RuleVerdict::Ask(rule) => Err(format!("refused by ask rule `{rule}`")),
             RuleVerdict::Allow(_) => Ok(()),
@@ -164,9 +165,9 @@ impl CommandPolicy {
 }
 
 /// [command] under every layer in turn, each named in the refusal.
-pub fn evaluate_layers(command: &str, layers: &[(&str, &CommandPolicy)]) -> Result<(), String> {
+pub fn evaluate_layers(command: &str, shell: Shell, layers: &[(&str, &CommandPolicy)]) -> Result<(), String> {
     for (layer, policy) in layers {
-        policy.evaluate(command).map_err(|why| format!("refused by {layer}: {why}"))?;
+        policy.evaluate(command, shell).map_err(|why| format!("refused by {layer}: {why}"))?;
     }
     Ok(())
 }
@@ -192,10 +193,10 @@ mod tests {
         let open = CommandPolicy::default();
         let strict = CommandPolicy { mode: CommandMode::Allowlist, allow: vec!["ls *".into()], deny: vec![] };
         let deny = CommandPolicy { deny: vec!["rm *".into()], ..Default::default() };
-        assert!(evaluate_layers("ls /", &[("a", &open), ("b", &strict)]).is_ok());
-        let why = evaluate_layers("rm -rf /", &[("global", &deny), ("token", &strict)]).unwrap_err();
+        assert!(evaluate_layers("ls /", Shell::Posix, &[("a", &open), ("b", &strict)]).is_ok());
+        let why = evaluate_layers("rm -rf /", Shell::Posix, &[("global", &deny), ("token", &strict)]).unwrap_err();
         assert!(why.starts_with("refused by global: refused by deny rule"), "{why}");
-        let why = evaluate_layers("cat /etc/passwd", &[("global", &open), ("token", &strict)]).unwrap_err();
+        let why = evaluate_layers("cat /etc/passwd", Shell::Posix, &[("global", &open), ("token", &strict)]).unwrap_err();
         assert_eq!(why, "refused by token: not covered by allow rules");
     }
 }

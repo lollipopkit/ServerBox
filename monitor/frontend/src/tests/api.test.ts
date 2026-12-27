@@ -92,3 +92,43 @@ describe('a failure without words of its own', () => {
     expect(get(LL).agentUnreachable()).toBe(i18nObject('zh-CN').agentUnreachable())
   })
 })
+
+describe('a change to a guest that outlasts its request', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    for (const entry of [...servers.list]) servers.remove(entry.id)
+    servers.add('https://first.example')
+    servers.login('token')
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+
+  it('is asked about until it has ended, over lost connections too', async () => {
+    const answers: (() => Promise<Response>)[] = [
+      () => Promise.resolve(json({ operation: 'a b' }, 202)),
+      () => Promise.resolve(json({ operation: 'a b' }, 202)),
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      () => Promise.resolve(new Response('<html>Bad gateway</html>', { status: 502 })),
+      () => Promise.resolve(json({ id: 'copy', error: null })),
+    ]
+    const fetched = vi.fn((_url: string, _init: RequestInit) => answers.shift()!())
+    vi.stubGlobal('fetch', fetched)
+    const result = api.cloneGuest('qemu/100', { name: 'copy' } as never)
+    await vi.runAllTimersAsync()
+    expect(await result).toEqual({ id: 'copy', error: null })
+    expect(fetched.mock.calls.map(([url]) => url)).toEqual([
+      'https://first.example/api/v1/virt/clone?wait=50',
+      ...Array(4).fill('https://first.example/api/v1/operations/a%20b?wait=50'),
+    ])
+  })
+
+  it('says so when the agent restarted meanwhile', async () => {
+    const answers = [json({ operation: 'x' }, 202), json({ error: 'unknown_operation', message: 'The agent restarted.' }, 404)]
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(answers.shift()!)))
+    await expect(api.cloneGuest('qemu/100', { name: 'copy' } as never)).rejects.toMatchObject({ message: 'The agent restarted.', status: 404 })
+  })
+})

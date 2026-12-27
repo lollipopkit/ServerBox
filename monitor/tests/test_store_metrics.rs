@@ -1,8 +1,13 @@
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
 use anyhow::Result;
 use chrono::Utc;
 use server_box_monitor::monitoring::{
     timeseries::CpuCoreTime, DiskMetrics, MemoryMetrics, NetworkMetrics,
-    SwapMetrics, SystemMetrics,
+    SampleLog, SwapMetrics, SystemMetrics,
 };
 use sqlx::{Row, SqlitePool};
 
@@ -61,14 +66,19 @@ fn sbm_parser_types_diskio(dev: &str, read: i64, write: i64) -> sbm_parser::type
     sbm_parser::types::DiskIoPiece { dev: dev.to_string(), sectors_read: read, sectors_write: write }
 }
 
+/// One sample, written at once.
+async fn store(pool: &SqlitePool, metrics: &SystemMetrics, prev: Option<&SystemMetrics>) -> Result<()> {
+    Ok(Arc::new(SampleLog::new(pool.clone())).record(metrics, prev, Duration::ZERO).await?)
+}
+
 /// diskio_read_bytes/diskio_write_bytes should be the SUM across all
 /// devices (sectors * 512).
 #[tokio::test]
-async fn store_metrics_writes_diskio_columns() -> Result<()> {
+async fn a_sample_has_its_diskio_columns() -> Result<()> {
     let pool = setup_test_db().await?;
     let metrics = sample_metrics();
 
-    server_box_monitor::monitoring::store_metrics(&pool, &metrics, None).await?;
+    store(&pool, &metrics, None).await?;
 
     let row = sqlx::query("SELECT diskio_read_bytes, diskio_write_bytes, battery_percent FROM system_metrics")
         .fetch_one(&pool)
@@ -113,7 +123,7 @@ async fn a_detail_reading_that_does_not_move_is_one_row() -> Result<()> {
     for i in 0..10 {
         metrics.timestamp = start + Duration::minutes(i);
         let prev_ref = prev.as_ref();
-        server_box_monitor::monitoring::store_metrics(&pool, &metrics, prev_ref).await?;
+        store(&pool, &metrics, prev_ref).await?;
         prev = Some(metrics.clone());
     }
 
@@ -133,7 +143,7 @@ async fn a_detail_reading_that_does_not_move_is_one_row() -> Result<()> {
     metrics.timestamp = start + Duration::minutes(10);
     metrics.disk_details[0].used = 90;
     let prev_ref = prev.as_ref();
-    server_box_monitor::monitoring::store_metrics(&pool, &metrics, prev_ref).await?;
+    store(&pool, &metrics, prev_ref).await?;
     let (count,): (i64,) = sqlx::query_as("SELECT count(*) FROM metrics_disk_usage")
         .fetch_one(&pool)
         .await?;
@@ -182,19 +192,19 @@ async fn duplicate_mounts_do_not_fail_and_young_ifaces_blend() -> Result<()> {
         rx_bytes: 0,
         tx_bytes: 0,
     }];
-    server_box_monitor::monitoring::store_metrics(&pool, &m0, None).await?;
+    store(&pool, &m0, None).await?;
 
     // Cycle 1 (+7s): just above IFACE_FLOOR (~11 KB/s) -> opens [start, start+7s].
     let mut m1 = m0.clone();
     m1.timestamp = start + Duration::seconds(7);
     m1.ifaces[0].rx_bytes = 77_000;
-    server_box_monitor::monitoring::store_metrics(&pool, &m1, Some(&m0)).await?;
+    store(&pool, &m1, Some(&m0)).await?;
 
     // Cycle 2 (+14s): ramps to 1 MB/s within MIN_SEGMENT -> blends rather than freezing 11 KB/s.
     let mut m2 = m1.clone();
     m2.timestamp = start + Duration::seconds(14);
     m2.ifaces[0].rx_bytes = 77_000 + 7_000_000;
-    server_box_monitor::monitoring::store_metrics(&pool, &m2, Some(&m1)).await?;
+    store(&pool, &m2, Some(&m1)).await?;
 
     let (disk_count,): (i64,) = sqlx::query_as("SELECT count(*) FROM metrics_disk_usage")
         .fetch_one(&pool)
@@ -239,32 +249,32 @@ async fn temps_and_disk_boundaries_store_cleanly() -> Result<()> {
         device: "coretemp".into(),
         value: 40.0,
     }];
-    server_box_monitor::monitoring::store_metrics(&pool, &m0, None).await?;
+    store(&pool, &m0, None).await?;
 
     // +10s (within MIN_SEGMENT): disk jumps 100 -> 500, temp 40 -> 50.
     let mut m1 = m0.clone();
     m1.timestamp = start + Duration::seconds(10);
     m1.disk_details[0].used = 500;
     m1.temps[0].value = 50.0;
-    server_box_monitor::monitoring::store_metrics(&pool, &m1, Some(&m0)).await?;
+    store(&pool, &m1, Some(&m0)).await?;
 
     // Same timestamp (at <= end) must be skipped without primary key failure.
-    server_box_monitor::monitoring::store_metrics(&pool, &m1, Some(&m0)).await?;
+    store(&pool, &m1, Some(&m0)).await?;
 
     // +3610s (>= MAX_SEGMENT): cuts even if unchanged.
     let mut m2 = m1.clone();
     m2.timestamp = start + Duration::seconds(3610);
-    server_box_monitor::monitoring::store_metrics(&pool, &m2, Some(&m1)).await?;
+    store(&pool, &m2, Some(&m1)).await?;
 
     // Device missing for one cycle, then returns at same value -> new stretch, gap left open.
     let mut m3 = m2.clone();
     m3.timestamp = start + Duration::seconds(3620);
     m3.temps.clear();
-    server_box_monitor::monitoring::store_metrics(&pool, &m3, Some(&m2)).await?;
+    store(&pool, &m3, Some(&m2)).await?;
 
     let mut m4 = m2.clone();
     m4.timestamp = start + Duration::seconds(3630);
-    server_box_monitor::monitoring::store_metrics(&pool, &m4, Some(&m3)).await?;
+    store(&pool, &m4, Some(&m3)).await?;
 
     let (disk_rows,): (i64,) = sqlx::query_as("SELECT count(*) FROM metrics_disk_usage")
         .fetch_one(&pool)
@@ -304,9 +314,79 @@ async fn a_sample_is_kept_without_the_detail_that_fails() -> Result<()> {
     metrics.temps = vec![server_box_monitor::monitoring::TempReading { device: "cpu".into(), value: 45.0 }];
     sqlx::query("DROP TABLE metrics_temp").execute(&pool).await?;
 
-    assert!(server_box_monitor::monitoring::store_metrics(&pool, &metrics, None).await.is_err());
+    assert!(store(&pool, &metrics, None).await.is_err());
     let samples: i64 = sqlx::query_scalar("SELECT count(*) FROM system_metrics").fetch_one(&pool).await?;
     let disks: i64 = sqlx::query_scalar("SELECT count(*) FROM metrics_disk_usage").fetch_one(&pool).await?;
     assert_eq!((samples, disks), (1, 0));
     Ok(())
+}
+
+async fn count(pool: &SqlitePool) -> Result<i64> {
+    Ok(sqlx::query_scalar("SELECT count(*) FROM system_metrics").fetch_one(pool).await?)
+}
+
+/// Seven seconds apart, as the monitor takes them.
+fn samples(n: i64) -> Vec<SystemMetrics> {
+    let mut first = sample_metrics();
+    first.temps = vec![server_box_monitor::monitoring::TempReading { device: "cpu".into(), value: 45.0 }];
+    let start = first.timestamp;
+    (0..n)
+        .map(|i| SystemMetrics { timestamp: start + chrono::Duration::seconds(7 * i), ..first.clone() })
+        .collect()
+}
+
+#[tokio::test]
+async fn samples_go_in_together() -> Result<()> {
+    let pool = setup_test_db().await?;
+    let log = Arc::new(SampleLog::new(pool.clone()));
+    let samples = samples(5);
+    let mut prev = None;
+    for sample in &samples[..4] {
+        log.record(sample, prev, Duration::from_secs(7)).await?;
+        prev = Some(sample);
+    }
+    assert_eq!(count(&pool).await?, 1, "the first one does not wait");
+
+    log.flush().await?;
+    log.flush().await?;
+    assert_eq!(count(&pool).await?, 4);
+    // Each was told apart from the one before it all the same.
+    let stretches: Vec<(chrono::DateTime<Utc>, chrono::DateTime<Utc>)> =
+        sqlx::query_as("SELECT start, end FROM metrics_temp").fetch_all(&pool).await?;
+    assert_eq!(stretches, [(samples[0].timestamp, samples[3].timestamp)]);
+
+    // The next one comes too late to be waited for, and an extreme interval
+    // must saturate instead of panicking on Duration addition overflow.
+    log.record(&samples[4], prev, Duration::MAX).await?;
+    assert_eq!(count(&pool).await?, 5);
+    Ok(())
+}
+
+#[tokio::test]
+async fn samples_wait_for_a_database_that_refuses_them() -> Result<()> {
+    let pool = setup_test_db().await?;
+    let log = Arc::new(SampleLog::new(pool.clone()));
+    let samples = samples(2);
+    sqlx::query("ALTER TABLE system_metrics RENAME TO away").execute(&pool).await?;
+    assert!(log.record(&samples[0], None, Duration::from_secs(7)).await.is_err());
+    assert!(log.flush().await.is_err());
+    sqlx::query("ALTER TABLE away RENAME TO system_metrics").execute(&pool).await?;
+    log.record(&samples[1], Some(&samples[0]), Duration::from_secs(7)).await?;
+    assert_eq!(count(&pool).await?, 2);
+    Ok(())
+}
+
+#[ntex::test]
+async fn the_history_has_the_samples_that_wait() {
+    let (srv, state) = common::machine::server_with(Default::default()).await;
+    let samples = samples(3);
+    let mut prev = None;
+    for sample in &samples {
+        state.samples.record(sample, prev, Duration::from_secs(7)).await.unwrap();
+        prev = Some(sample);
+    }
+    assert_eq!(count(&state.db).await.unwrap(), 1);
+    let path = format!("/api/v1/metrics/history?from={}&to={}", samples[0].timestamp.timestamp() - 1, samples[2].timestamp.timestamp() + 1);
+    let (status, points) = common::machine::call(&srv, true, ntex::http::Method::GET, &path, None).await;
+    assert_eq!((status, points.as_array().unwrap().len()), (200, 3));
 }

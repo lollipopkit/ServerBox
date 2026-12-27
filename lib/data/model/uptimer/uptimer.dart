@@ -584,8 +584,6 @@ final class UptimerIncident {
     this.updates = const [],
   });
 
-  bool affectsMonitor(int monitorId) => monitorIds.contains(monitorId);
-
   factory UptimerIncident.fromJson(Map<String, dynamic> json) {
     final rawUpdates = json['updates'];
     return UptimerIncident(
@@ -625,8 +623,6 @@ final class UptimerMaintenanceWindow {
     required this.endsAt,
     this.monitorIds = const [],
   });
-
-  bool affectsMonitor(int monitorId) => monitorIds.contains(monitorId);
 
   factory UptimerMaintenanceWindow.fromJson(Map<String, dynamic> json) =>
       UptimerMaintenanceWindow(

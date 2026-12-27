@@ -113,20 +113,6 @@ abstract final class ProxyCommandTrust {
     return snapshot != null && snapshot[nodeId] == expected;
   }
 
-  /// Whether any [CommandNode] in [nodes] lacks approval on this device.
-  static bool hasUnapproved(
-    Iterable<Node> nodes, {
-    Map<String, String>? snapshot,
-  }) {
-    for (final node in nodes) {
-      if (node is CommandNode &&
-          !isApproved(node.id, node.command, snapshot: snapshot)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   /// Records device-local approval for [nodeId] running [command].
   static Future<void> approve(String nodeId, String command) {
     final trimmed = command.trim();

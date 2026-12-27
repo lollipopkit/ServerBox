@@ -89,6 +89,9 @@ final class StructuredParseResult {
   final StructuredHtmlPreview? html;
   final String? prettyText;
   final bool truncated;
+
+  /// Why there is no tree or table. The source is then in [prettyText], where
+  /// it could be read.
   final String? error;
 }
 
@@ -139,8 +142,23 @@ StructuredParseResult parseStructuredText(
       StructuredFormat.html => _parseHtml(text),
     };
   } catch (e) {
-    return StructuredParseResult(format: format, error: '$e');
+    return _unparsed(format, text, '$e');
   }
+}
+
+/// [text] as it is: what this cannot read, a person still can.
+StructuredParseResult _unparsed(
+  StructuredFormat format,
+  String text,
+  String error,
+) {
+  final budget = _NodeBudget(0);
+  return StructuredParseResult(
+    format: format,
+    prettyText: _capPretty(text, budget),
+    truncated: budget.truncated,
+    error: error,
+  );
 }
 
 String _capPretty(String text, _NodeBudget budget) {
@@ -175,7 +193,15 @@ StructuredParseResult _parseJsonl(String text) {
       break;
     }
     lineNo++;
-    final decoded = jsonDecode(trimmed);
+    Object? decoded;
+    var valid = true;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException {
+      // One still being written, or cut off: the others are what they are.
+      decoded = trimmed;
+      valid = false;
+    }
     if (budget.take()) {
       roots.add(
         _buildDynamicNode('[$lineNo]', decoded, budget, Set<Object>.identity(), 0),
@@ -183,7 +209,11 @@ StructuredParseResult _parseJsonl(String text) {
     }
     if (!writer.isFull) {
       if (writer.isNotEmpty) writer.writeln();
-      _writeBoundedJson(decoded, writer, budget, depth: 0);
+      if (valid) {
+        _writeBoundedJson(decoded, writer, budget, depth: 0);
+      } else {
+        writer.write(trimmed);
+      }
     } else {
       budget.truncated = true;
     }
@@ -199,19 +229,26 @@ StructuredParseResult _parseJsonl(String text) {
 const _kMaxYamlParserEvents = 100000;
 
 StructuredParseResult _parseYaml(String text) {
-  // Inspect the libyaml event stream linearly before `loadYaml` constructs
+  // Inspect the libyaml event stream linearly before `loadYamlStream` constructs
   // `YamlMap`s so collection-valued (or collection-alias) mapping keys cannot
   // trigger exponential `deepHashCode` expansion before `_NodeBudget` applies.
   final rejection = _validateYamlForPreview(text);
   if (rejection != null) {
-    return StructuredParseResult(format: StructuredFormat.yaml, error: rejection);
+    return _unparsed(StructuredFormat.yaml, text, rejection);
   }
   // Traverse `YamlMap` / `YamlList` directly under `_NodeBudget` and cycle
   // detection instead of deep-copying first, preventing YAML alias bombs
   // (Billion Laughs) and cyclic anchors from causing OOM or StackOverflow.
-  final doc = loadYaml(text);
+  final docs = loadYamlStream(text);
   final budget = _NodeBudget(kStructuredMaxTreeNodes);
-  final roots = _buildDynamicRoots(doc, budget);
+  final roots = docs.length == 1
+      ? _buildDynamicRoots(docs.single, budget)
+      : [
+          // As a file of Kubernetes manifests has them.
+          for (final (i, doc) in docs.indexed)
+            if (budget.take())
+              _buildDynamicNode('[${i + 1}]', doc, budget, Set<Object>.identity(), 0),
+        ];
   return StructuredParseResult(
     format: StructuredFormat.yaml,
     roots: roots,

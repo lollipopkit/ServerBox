@@ -358,7 +358,8 @@ class _VirtPoolViewState extends ConsumerState<VirtPoolView>
     );
     if (!res.confirmed || !mounted) return;
     if (await managePool(VirtPoolDelete(pool, deleteStorage: res.deleteStorage))) {
-      widget.onDeleted?.call();
+      // Another pool may be the one shown by now.
+      if (mounted) widget.onDeleted?.call();
     }
   }
 

@@ -462,11 +462,60 @@ async fn a_check_waits_for_no_channel_and_every_rule_is_told() {
     assert_eq!(asked.load(Ordering::SeqCst), 1, "one request waits, no other is added to it");
 }
 
-/// Concurrent `push_all` calls cannot burst past `push_rate` via a check/acquire race.
+/// An alert raised once is not lost to the rate limit: it is sent when there is
+/// room, in its turn, and before a rule, which is raised again anyway.
 #[ntex::test]
-async fn concurrent_push_all_respects_push_rate() {
+async fn an_alert_raised_once_waits_for_room() {
     use server_box_monitor::api::desk::Level;
-    use server_box_monitor::monitoring::push::{Alert, push_all};
+    use server_box_monitor::monitoring::push::{Alert, push_all, send_waiting};
+
+    ensure_crypto_provider();
+    let (answering, mut told) = answering_server().await;
+    let mut config = Config {
+        jwt_secret: Some(SECRET.to_string()),
+        push: Some(vec![webhook("answering", &answering)]),
+        ..Default::default()
+    };
+    config.monitoring.get_or_insert_default().push_rate = Some("1/2s".into());
+    let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    sqlx::migrate!("./migrations").run(&db).await.unwrap();
+    let state = AppState::new(Arc::new(config), db);
+    tokio::spawn(send_waiting(state.clone()));
+
+    // A rule that takes every slot it finds.
+    let firing = [fired("disk")];
+    push_firing(&state, &firing);
+    let mut heard = vec![told.recv().await.unwrap()];
+    let once = |message, thread| Alert { message, level: Level::Warning, thread };
+    push_all(&state, once("raid degraded", "storage:md0"));
+    push_all(&state, once("backup failing", "backup.failed"));
+    // About the same thing: only the newer is worth sending.
+    push_all(&state, once("backup failed", "backup.failed"));
+
+    let end = tokio::time::Instant::now() + Duration::from_secs(20);
+    while heard.len() < 4 {
+        assert!(tokio::time::Instant::now() < end, "{heard:?}");
+        push_firing(&state, &firing);
+        if let Ok(Some(message)) = tokio::time::timeout(Duration::from_millis(50), told.recv()).await {
+            heard.push(message);
+        }
+    }
+    assert_eq!(
+        heard,
+        [
+            r#"{"text":"Alert: disk"}"#,
+            r#"{"text":"raid degraded"}"#,
+            r#"{"text":"backup failed"}"#,
+            r#"{"text":"Alert: disk"}"#
+        ]
+    );
+}
+
+/// Alerts raised at once cannot burst past `push_rate`.
+#[ntex::test]
+async fn alerts_raised_at_once_respect_push_rate() {
+    use server_box_monitor::api::desk::Level;
+    use server_box_monitor::monitoring::push::{Alert, push_all, send_waiting};
 
     ensure_crypto_provider();
     let (answering, mut told) = answering_server().await;
@@ -483,15 +532,14 @@ async fn concurrent_push_all_respects_push_rate() {
     let a1 = Alert { message: "one", level: Level::Warning, thread: "t1" };
     let a2 = Alert { message: "two", level: Level::Warning, thread: "t2" };
     let a3 = Alert { message: "three", level: Level::Warning, thread: "t3" };
-    futures::join!(
-        push_all(&state, a1),
-        push_all(&state, a2),
-        push_all(&state, a3),
-    );
+    tokio::spawn(send_waiting(state.clone()));
+    for alert in [a1, a2, a3] {
+        push_all(&state, alert);
+    }
     let first = tokio::time::timeout(Duration::from_secs(2), told.recv()).await.unwrap().unwrap();
     assert!(!first.is_empty());
     assert!(
         tokio::time::timeout(Duration::from_millis(300), told.recv()).await.is_err(),
-        "second concurrent push bypassed 1/10s rate limit"
+        "a second push bypassed the 1/10s rate limit"
     );
 }

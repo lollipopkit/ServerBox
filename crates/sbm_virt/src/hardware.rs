@@ -819,7 +819,8 @@ pub fn issue(hw: &Hardware, change: &Change, host: HostKind, list: Listing<'_>) 
             if hw.boot.is_none() {
                 return Some(Issue::Unsupported);
             }
-            if order.iter().any(|k| hw.disk(k).is_none() && hw.nic(k).is_none()) {
+            // A passed-through device (`hostpci0`, `usb0`) boots too.
+            if order.iter().any(|k| hw.disk(k).is_none() && hw.nic(k).is_none() && !hw.devices.iter().any(|d| &d.key == k)) {
                 return Some(Issue::NotFound);
             }
         }

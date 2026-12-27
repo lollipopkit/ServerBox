@@ -158,8 +158,6 @@ const it: Translation = {
     title: 'Un unico flusso di lavoro nativo.',
     subtitle:
       'Basta passare continuamente tra client SSH, tool SFTP e dashboard di monitoraggio.',
-    installIosPrompt: '# iOS',
-    installReleasePrompt: '# Android, Linux e Windows',
   },
   monitor: {
     metaTitle: 'ServerBox Monitor — Il compagno lato server di ServerBox',
@@ -298,8 +296,6 @@ const it: Translation = {
     title: 'Gratuito e open source sotto AGPLv3.',
     subtitle:
       'Esplora il codice su GitHub o scarica l’ultima versione per il tuo dispositivo.',
-    appStoreAction: 'App Store',
-    githubAction: 'GitHub Releases',
   },
   pride: {
     badge: 'LGBTQ+ Friendly',

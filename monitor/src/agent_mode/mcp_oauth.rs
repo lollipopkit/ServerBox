@@ -110,15 +110,36 @@ async fn get_json(fetch: &dyn Fetch, url: &str) -> Result<Value, String> {
     serde_json::from_slice(&body).map_err(|e| format!("{url}: not JSON: {e}"))
 }
 
+/// A POST that brought nothing: what to say of it, and whether it is the
+/// server's answer to what was asked, which asking again does not change.
+struct Refused {
+    why: String,
+    final_: bool,
+}
+
+impl From<Refused> for String {
+    fn from(r: Refused) -> Self {
+        r.why
+    }
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Self { why, final_: false }
+    }
+}
+
 /// POSTs [body] (form or JSON by [content_type]); the answer as JSON, or the
 /// server's `error_description`/`error`.
-async fn post(fetch: &dyn Fetch, url: &str, content_type: &str, body: Vec<u8>) -> Result<Value, String> {
+async fn post(fetch: &dyn Fetch, url: &str, content_type: &str, body: Vec<u8>) -> Result<Value, Refused> {
     let headers = vec![("content-type".into(), content_type.into()), ("accept".into(), "application/json".into())];
     let (status, _, body) = read_body(fetch, FetchRequest { url: url.into(), method: "POST".into(), headers, body: Some(body) }).await?;
     let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     if !(200..300).contains(&status) {
         let why = value["error_description"].as_str().or(value["error"].as_str()).unwrap_or("refused");
-        return Err(format!("{url}: HTTP {status} {}", fl_pi_llm::mcp::cap(why, 200)));
+        // RFC 6749 section 5.2: a token that is no longer good is a 400, a
+        // client that is not a 401.
+        return Err(Refused { why: format!("{url}: HTTP {status} {}", fl_pi_llm::mcp::cap(why, 200)), final_: matches!(status, 400 | 401) });
     }
     Ok(value)
 }
@@ -240,7 +261,7 @@ fn tokens(v: &Value, kept_refresh: Option<&str>) -> Result<Tokens, String> {
     Ok(Tokens { access: access.into(), refresh: v["refresh_token"].as_str().or(kept_refresh).map(String::from), expires_at_ms })
 }
 
-async fn token_request(fetch: &dyn Fetch, token_endpoint: &str, client: &Client, mut pairs: Vec<(&str, &str)>) -> Result<Value, String> {
+async fn token_request(fetch: &dyn Fetch, token_endpoint: &str, client: &Client, mut pairs: Vec<(&str, &str)>) -> Result<Value, Refused> {
     pairs.push(("client_id", &client.id));
     if let Some(secret) = &client.secret {
         pairs.push(("client_secret", secret));
@@ -360,11 +381,74 @@ pub async fn forget(db: &SqlitePool, server_id: &str) -> sqlx::Result<()> {
 
 type Row = (String, String, String, Option<String>, String, String, Option<String>, Option<i64>);
 
+/// Per-server refresh locks: a server that rotates refresh tokens takes the
+/// old one a second time for a stolen one, while unrelated MCP servers must
+/// not stall behind a slow token endpoint.
+fn refresh_lock(server_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>> =
+        std::sync::LazyLock::new(Default::default);
+    let mut map = LOCKS.locked();
+    map.retain(|_, w| w.strong_count() > 0);
+    if let Some(existing) = map.get(server_id).and_then(std::sync::Weak::upgrade) {
+        return existing;
+    }
+    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    map.insert(server_id.to_owned(), Arc::downgrade(&lock));
+    lock
+}
+
 /// `Authorization` for server [server_id] when signed in to it: its access
-/// token, refreshed first when it is about to run out. A refresh refused
-/// forgets the sign-in, so the server asks for one again, as does one the
-/// credentials key no longer opens.
+/// token, refreshed first when it is about to run out. A refresh the server
+/// refuses forgets the sign-in, so the server asks for one again, as does one
+/// the credentials key no longer opens. One that did not get through is tried
+/// again the next time.
 pub async fn bearer(db: &SqlitePool, sealer: &Sealer, fetch: &Arc<dyn Fetch>, server_id: &str) -> Option<String> {
+    if let Known::Token(token) = known(db, sealer, server_id).await? {
+        return Some(token);
+    }
+    let lock = refresh_lock(server_id);
+    let _refreshing = lock.lock().await;
+    // Another one may have done it meanwhile.
+    let stale = match known(db, sealer, server_id).await? {
+        Known::Token(token) => return Some(token),
+        Known::Stale(stale) => stale,
+    };
+    let Stale { url, token_endpoint, client, resource, refresh } = *stale;
+    let pairs = vec![("grant_type", "refresh_token"), ("refresh_token", refresh.as_str()), ("resource", resource.as_str())];
+    match token_request(fetch.as_ref(), &token_endpoint, &client, pairs).await.and_then(|v| Ok(tokens(&v, Some(&refresh))?)) {
+        Ok(t) => {
+            let kept = Kept { server_id, url: &url, token_endpoint: &token_endpoint, client: &client, resource: &resource };
+            if let Err(e) = store(db, sealer, &kept, &t).await {
+                tracing::error!("MCP server {server_id}: keeping its refreshed sign-in: {e}");
+            }
+            Some(format!("Bearer {}", t.access))
+        }
+        Err(Refused { why, final_ }) => {
+            tracing::warn!("MCP server {server_id}: refreshing its sign-in: {why}");
+            if final_ {
+                let _ = forget(db, server_id).await;
+            }
+            None
+        }
+    }
+}
+
+/// What is kept of a sign-in: its `Authorization`, or what gets a new one.
+enum Known {
+    Token(String),
+    Stale(Box<Stale>),
+}
+
+struct Stale {
+    url: String,
+    token_endpoint: String,
+    client: Client,
+    resource: String,
+    refresh: String,
+}
+
+/// None when not signed in, or no longer.
+async fn known(db: &SqlitePool, sealer: &Sealer, server_id: &str) -> Option<Known> {
     let row: Row = sqlx::query_as(
         "SELECT url, token_endpoint, client_id, client_secret, resource, access_token, refresh_token, expires_at \
          FROM mcp_oauth WHERE server_id = ?",
@@ -396,31 +480,87 @@ pub async fn bearer(db: &SqlitePool, sealer: &Sealer, fetch: &Arc<dyn Fetch>, se
     };
     let fresh = expires_at.is_none_or(|at| at - chrono::Utc::now().timestamp_millis() > REFRESH_AHEAD_MS);
     if fresh {
-        return Some(format!("Bearer {access}"));
+        return Some(Known::Token(format!("Bearer {access}")));
     }
     let client = Client { id: client_id, secret: client_secret };
     let Some(refresh) = refresh else {
         let _ = forget(db, server_id).await;
         return None;
     };
-    let pairs = vec![("grant_type", "refresh_token"), ("refresh_token", refresh.as_str()), ("resource", resource.as_str())];
-    match token_request(fetch.as_ref(), &token_endpoint, &client, pairs).await.and_then(|v| tokens(&v, Some(&refresh))) {
-        Ok(t) => {
-            let kept = Kept { server_id, url: &url, token_endpoint: &token_endpoint, client: &client, resource: &resource };
-            let _ = store(db, sealer, &kept, &t).await;
-            Some(format!("Bearer {}", t.access))
-        }
-        Err(e) => {
-            tracing::warn!("MCP server {server_id}: refreshing its sign-in: {e}");
-            let _ = forget(db, server_id).await;
-            None
-        }
-    }
+    Some(Known::Stale(Box::new(Stale { url, token_endpoint, client, resource, refresh })))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use futures::future::BoxFuture;
+    use fl_pi_llm::host::FetchResponse;
+
+    /// A token endpoint that gives a new refresh token with each access token,
+    /// and refuses one used before.
+    #[derive(Default)]
+    struct Rotating {
+        /// Answered instead of what it would: a status, or no answer.
+        fails: std::sync::Mutex<Option<Option<u16>>>,
+        used: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl Fetch for Rotating {
+        fn fetch(&self, req: FetchRequest) -> BoxFuture<'_, Result<FetchResponse, String>> {
+            Box::pin(async move {
+                // Long enough for another to ask meanwhile.
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                let sent: HashMap<String, String> = url::form_urlencoded::parse(&req.body.unwrap()).into_owned().collect();
+                let token = sent["refresh_token"].clone();
+                let fails = *self.fails.locked();
+                let mut used = self.used.locked();
+                let (status, body) = match fails {
+                    Some(None) => return Err("no route to host".into()),
+                    Some(Some(status)) => (status, json!({ "error": "temporarily_unavailable" })),
+                    None if used.contains(&token) => (400, json!({ "error": "invalid_grant" })),
+                    None => {
+                        used.push(token);
+                        let n = used.len();
+                        (200, json!({ "access_token": format!("a{n}"), "refresh_token": format!("r{n}"), "expires_in": 3600 }))
+                    }
+                };
+                let (tx, rx) = tokio::sync::mpsc::channel(1);
+                tx.try_send(Ok(body.to_string().into_bytes())).unwrap();
+                Ok(FetchResponse { status, status_text: String::new(), headers: vec![], body: rx })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_is_forgotten_only_when_the_server_refuses_it() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let sealer = Sealer::temporary();
+        let client = Client { id: "c".into(), secret: None };
+        let kept = Kept { server_id: "s", url: "https://h/mcp", token_endpoint: "https://h/token", client: &client, resource: "https://h/mcp" };
+        let expired = Tokens { access: "a0".into(), refresh: Some("r0".into()), expires_at_ms: Some(0) };
+        store(&db, &sealer, &kept, &expired).await.unwrap();
+        let server = Arc::new(Rotating::default());
+        let fetch: Arc<dyn Fetch> = server.clone();
+        let ask = || bearer(&db, &sealer, &fetch, "s");
+
+        // Lost on the way, or a server that is being updated: kept.
+        for fails in [None, Some(503), Some(429)] {
+            *server.fails.locked() = Some(fails);
+            assert_eq!(ask().await, None);
+            assert_eq!(signed_in(&db).await, ["s"]);
+        }
+        *server.fails.locked() = None;
+        // Two at once: one refresh, and both have its token.
+        let (one, two) = tokio::join!(ask(), ask());
+        assert_eq!((one.as_deref(), two.as_deref()), (Some("Bearer a1"), Some("Bearer a1")));
+        assert_eq!(server.used.locked().len(), 1);
+
+        store(&db, &sealer, &kept, &expired).await.unwrap();
+        assert_eq!(ask().await, None);
+        assert!(signed_in(&db).await.is_empty());
+    }
 
     #[test]
     fn the_challenge_names_the_resource_metadata() {

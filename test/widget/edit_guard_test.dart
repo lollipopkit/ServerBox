@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/core/route.dart';
 import 'package:server_box/data/model/bmc/bmc_credential.dart';
+import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/port_forward.dart';
@@ -18,11 +19,14 @@ import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
+import 'package:server_box/view/page/bmc/common.dart';
 import 'package:server_box/view/page/bmc/credential/list.dart';
+import 'package:server_box/view/page/bmc/edit.dart';
 import 'package:server_box/view/page/port_forward.dart';
 import 'package:server_box/view/page/private_key/list.dart';
 import 'package:server_box/view/page/route/credentials_page.dart';
 import 'package:server_box/view/page/route/nodes_page.dart';
+import 'package:server_box/view/page/server/edit/edit.dart';
 import 'package:server_box/view/page/setting/entry.dart';
 import 'package:server_box/view/page/tailscale/list.dart';
 
@@ -274,5 +278,83 @@ void main() {
     await frames(tester);
     expect(field('dirty-key'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the entry shown first is chosen by a tap, and stays', (
+    tester,
+  ) async {
+    pages['private keys']!.$2();
+    await open(tester, const PrivateKeysListPage());
+    // Searched for, so it is the first match and shown without being chosen.
+    final search = find.byType(TextField).first;
+    await tester.enterText(search, 'beta');
+    await frames(tester);
+    expect(field('beta'), findsNWidgets(2), reason: 'searched, and shown');
+    // The search field's own text comes before the row's.
+    await tester.tap(find.text('beta').at(1));
+    await frames(tester);
+    await tester.enterText(search, '');
+    await frames(tester);
+    expect(field('beta'), findsOneWidget);
+    expect(field('alpha'), findsNothing);
+  });
+
+  group('an editor that is a page of its own', () {
+    Future<void> asksOnce(WidgetTester tester, Widget page, String typed) async {
+      final navigator = await open(tester, page);
+      // Filled in, and opened on a server that says nothing else: no edit.
+      unawaited(navigator.maybePop());
+      await frames(tester);
+      expect(asks(app_locale.l10n.discardUnsaved), findsNothing);
+      expect(find.text('below'), findsOneWidget);
+
+      unawaited(navigator.push(AppPageRoute<void>(builder: (_) => page)));
+      await frames(tester);
+      await tester.enterText(field(typed), 'renamed');
+      await tester.pump();
+      unawaited(navigator.maybePop());
+      await frames(tester);
+      await answer(tester, libL10n.cancel);
+      expect(field('renamed'), findsOneWidget);
+
+      // Typed back, there is nothing to ask about.
+      await tester.enterText(field('renamed'), typed);
+      await tester.pump();
+      unawaited(navigator.maybePop());
+      await frames(tester);
+      expect(find.text('below'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+
+    testWidgets('a server', (tester) async {
+      final spi = seedSshServer(
+        id: 'srv',
+        name: 'alpha',
+        host: '192.0.2.10',
+        user: 'root',
+      );
+      await asksOnce(
+        tester,
+        ServerEditPage(args: ServerEditArgs(spi)),
+        'alpha',
+      );
+    });
+
+    testWidgets('a BMC', (tester) async {
+      await asksOnce(
+        tester,
+        const BmcTargetEditPage(
+          args: BmcTargetEditArgs(
+            target: BmcTarget(
+              id: 'bmc',
+              name: 'alpha',
+              addr: 'https://192.0.2.20',
+              credId: 'cred',
+            ),
+          ),
+        ),
+        'alpha',
+      );
+    });
   });
 }

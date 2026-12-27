@@ -36,7 +36,7 @@ use sbm_virt::resource::{Change, Listing, Network, Pool, Volume};
 
 use super::machine;
 use super::server::AppState;
-use super::virt::{Backend, PowerResponse, answer, backend, run_libvirt};
+use super::virt::{Backend, PowerResponse, Script, answer, backend, run_libvirt};
 use super::ws::audit::{Action, Event, Kind, Outcome};
 
 #[derive(Deserialize, Default)]
@@ -222,7 +222,7 @@ async fn live_net(state: &AppState) -> Option<LiveNet> {
 // ---------------------------------------------------------------------------
 
 pub(crate) async fn libvirt_storage(state: &AppState, password: Option<&str>) -> Result<libvirt::VirtStorage, VirtError> {
-    run_libvirt(state, &libvirt::storage_script(), password, false, libvirt::parse_storage).await
+    run_libvirt(state, &libvirt::storage_script(), password, Script::Read, libvirt::parse_storage).await
 }
 
 /// `pool`'s volumes as `storage` lists them, and whether one of them did not
@@ -240,7 +240,7 @@ pub(crate) async fn read_volumes(
         return Ok((Vec::new(), false));
     }
     let names: Vec<String> = listed.iter().map(|v| v.name.clone()).collect();
-    let read = run_libvirt(state, &libvirt::volumes_script(pool, &names), password, false, libvirt::parse_volumes).await?;
+    let read = run_libvirt(state, &libvirt::volumes_script(pool, &names), password, Script::Read, libvirt::parse_volumes).await?;
     let volumes: Vec<Volume> = read.iter().map(|v| lv::volume_of(v, pool, &storage.disks)).collect();
     let missing = volumes.len() < listed.len();
     Ok((volumes, missing))
@@ -282,7 +282,7 @@ pub(crate) async fn libvirt_volumes_with_storage(
     if missing && active {
         let refresh = libvirt::manage::VirtResourceOp::PoolRefresh { name: pool.to_owned() };
         let script = libvirt::manage::resource_script(&refresh).map_err(|e| lv::error_of(&e, true))?;
-        run_libvirt(state, &script, password, true, libvirt::manage::parse_resource).await?;
+        run_libvirt(state, &script, password, Script::Change, libvirt::manage::parse_resource).await?;
         storage = libvirt_storage(state, password).await?;
         read = read_volumes(state, password, &storage, pool).await?.0;
     }
@@ -305,7 +305,7 @@ pub(crate) async fn libvirt_volumes_with_storage(
 }
 
 pub(crate) async fn libvirt_networks(state: &AppState, password: Option<&str>) -> Result<Vec<Network>, VirtError> {
-    let all = run_libvirt(state, &libvirt::networks_script(), password, false, libvirt::parse_networks).await?;
+    let all = run_libvirt(state, &libvirt::networks_script(), password, Script::Read, libvirt::parse_networks).await?;
     Ok(all.networks.iter().map(|n| lv::network_of(n, &all)).collect())
 }
 
@@ -337,6 +337,7 @@ async fn libvirt_manage(state: &AppState, password: Option<&str>, change: &Chang
     let networks = if change.is_network() { libvirt_networks(state, password).await? } else { Vec::new() };
     let script = lv::resource_script(change, Listing { pools: &pools, networks: &networks, volumes: &volumes })?;
     let text = script.script().map_err(|e| lv::error_of(&e, true))?;
-    run_libvirt(state, &text, password, true, |raw| script.parse(raw)).await?;
+    let does = if matches!(change, Change::VolumeCreate { .. } | Change::VolumeClone { .. }) { Script::Copy } else { Script::Change };
+    run_libvirt(state, &text, password, does, |raw| script.parse(raw)).await?;
     Ok(())
 }

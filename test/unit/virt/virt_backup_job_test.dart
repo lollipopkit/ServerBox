@@ -5,6 +5,7 @@ import 'package:server_box/data/model/virt/virt_backup_schedule.dart';
 import 'package:server_box/data/model/virt/virt_create.dart';
 import 'package:server_box/data/model/virt/virt_resources.dart';
 import 'package:server_box/src/rust/api/virt_model.dart' show BackupIssue;
+import 'package:server_box/view/page/virt/backup_jobs.dart';
 
 import '../../helpers/rust_lib_helper.dart';
 
@@ -16,7 +17,46 @@ const _pool = VirtStoragePool(
   content: ['backup', 'iso', 'images'],
 );
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(initRustLibForTest);
+
+  group('the job form', () {
+    VirtBackupJobEdit edit(VirtBackupJobForm form, {bool isNew = false}) =>
+        form.edit(
+          id: isNew ? null : 'a',
+          isNew: isNew,
+          node: null,
+          storage: 'local',
+          vmids: const [911],
+        );
+
+    test('saves what a job leaves out as left out', () {
+      // PVE leaves `compress` out for none, and a job with no
+      // `mailnotification` is mailed about always.
+      final form = VirtBackupJobForm(() {})
+        ..fill(const VirtBackupJob(id: 'a', vmids: [911]));
+      addTearDown(form.dispose);
+      final saved = edit(form);
+      expect((saved.compress, saved.mailNotification), ('0', null));
+    });
+
+    test('keeps what a job says, and starts a new one with a compression', () {
+      final form = VirtBackupJobForm(() {});
+      addTearDown(form.dispose);
+      final made = edit(form, isNew: true);
+      expect((made.compress, made.mailNotification), ('zstd', 'failure'));
+      form.fill(
+        const VirtBackupJob(
+          id: 'a',
+          vmids: [911],
+          compress: 'gzip',
+          mailNotification: 'always',
+        ),
+      );
+      final saved = edit(form);
+      expect((saved.compress, saved.mailNotification), ('gzip', 'always'));
+    });
+  });
 
   // Reading `/cluster/backup` and the schedule's rules are
   // `sbm_virt::backup`'s (crates/sbm_virt/tests/backup.rs and

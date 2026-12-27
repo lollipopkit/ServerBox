@@ -72,4 +72,29 @@ describe('push channels', () => {
     await waitFor(() => expect(mocked.updatePush).toHaveBeenCalledTimes(1))
     expect(mocked.updatePush.mock.calls[0][0].pushes[0].config).toEqual({ key: null, server: 'https://api.day.app', volume: 5 })
   })
+
+  it('offers a webhook the headers and body it lost, and leaves them out while blank', async () => {
+    const webhook = { ...listed, pushes: [{ name: 'hook', push_type: 'webhook', config: { url: 'https://h/' }, editable: true, from_index: 0 }] }
+    mocked.getPush.mockResolvedValue(structuredClone(webhook))
+    mocked.updatePush.mockResolvedValue(structuredClone(webhook))
+    render(PushChannels)
+    const body = await screen.findByLabelText('body_template')
+    expect(screen.getByRole('button', { name: (n) => n.includes(ll.pushAddHeader()) })).toBeInTheDocument()
+    const save = () => fireEvent.click(screen.getByRole('button', { name: (n) => n.includes(ll.save()) }))
+    await save()
+    await waitFor(() => expect(mocked.updatePush).toHaveBeenCalledTimes(1))
+    expect(mocked.updatePush.mock.calls[0][0].pushes[0].config).toEqual({ url: 'https://h/' })
+
+    await fireEvent.input(body, { target: { value: '{"text": "{{message}}"}' } })
+    await save()
+    await waitFor(() => expect(mocked.updatePush).toHaveBeenCalledTimes(2))
+    expect(mocked.updatePush.mock.calls[1][0].pushes[0].config).toEqual({ url: 'https://h/', body_template: { text: '{{message}}' } })
+  })
+
+  it('keeps the lines of a message', async () => {
+    const lines = { ...listed, pushes: [{ name: 'phone', push_type: 'bark', config: { body: '{{name}}\n{{message}}' }, editable: true, from_index: 0 }] }
+    mocked.getPush.mockResolvedValue(structuredClone(lines))
+    render(PushChannels)
+    expect(await screen.findByLabelText('body')).toHaveValue('{{name}}\n{{message}}')
+  })
 })

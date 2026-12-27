@@ -169,7 +169,7 @@ class BmcSummaryNotifier extends _$BmcSummaryNotifier {
       onResume: () {
         if (_paused && ref.mounted && _generation == buildGen) {
           _paused = false;
-          unawaited(refresh());
+          _poll();
         }
       },
     );
@@ -184,12 +184,18 @@ class BmcSummaryNotifier extends _$BmcSummaryNotifier {
       );
     }
     _timer = Timer.periodic(_summaryPollInterval, (_) {
-      if (!_paused && ref.mounted && _generation == buildGen) {
-        unawaited(refresh());
-      }
+      if (!_paused && ref.mounted && _generation == buildGen) _poll();
     });
 
     return BmcSummaryState(isBusy: !_paused, isPowering: _powering);
+  }
+
+  /// Reads again unasked, except where the account was refused: BMCs lock one
+  /// after a few wrong passwords, for whoever else uses it too. A changed
+  /// credential rebuilds this, and a refresh the user asks for still tries.
+  void _poll() {
+    if (state.failure == RedfishFailure.unauthorized) return;
+    unawaited(refresh());
   }
 
   /// Runs one short-lived summary read through [BmcPollBudget].

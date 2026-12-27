@@ -4,6 +4,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
+import 'package:server_box/view/page/server/detail/window_gaps.dart';
 
 /// What a reading's history is drawn as, wherever it is drawn.
 ///
@@ -158,8 +159,9 @@ class MetricChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final activeSeries = <HistorySeries>[];
     final activeSpots = <List<FlSpot>>[];
+    final breaks = sampleBreaks(spec.times);
     for (final s in spec.series) {
-      final spots = s.spotsAgainst(spec.times);
+      final spots = s.spotsAgainst(spec.times, breaks: breaks);
       if (spots.isEmpty) continue;
       activeSeries.add(s);
       activeSpots.add(spots);
@@ -167,6 +169,7 @@ class MetricChart extends StatelessWidget {
     if (activeSeries.isEmpty) return UIs.placeholder;
 
     final singleSeries = activeSeries.length == 1;
+    final alone = [for (final spots in activeSpots) _aloneIn(spots)];
     final bars = <LineChartBarData>[
       for (var i = 0; i < activeSeries.length; i++)
         LineChartBarData(
@@ -183,12 +186,12 @@ class MetricChart extends StatelessWidget {
           // between: with the dots off, the first poll's worth of a machine
           // was a plot with nothing in it, for as long as the second took to
           // arrive. From two on it is the line, and a dot per sample on it
-          // would be what is read instead.
+          // would be what is read instead. The same between two breaks.
           dotData: FlDotData(
-            show: activeSpots[i].length == 1 || spec.showEndDot,
+            show: alone[i].isNotEmpty || spec.showEndDot,
             checkToShowDot: (spot, barData) =>
-                barData.spots.length == 1 ||
-                identical(spot, barData.spots.last),
+                alone[i].contains(spot) ||
+                (spec.showEndDot && identical(spot, barData.spots.last)),
             getDotPainter: (_, _, _, _) => FlDotCirclePainter(
               radius: spec.showEndDot ? 2.6 : 2,
               color: activeSeries[i].color,
@@ -249,7 +252,10 @@ class MetricChart extends StatelessWidget {
                 window: spec.window,
                 bands: spec.bands,
                 axis: spec.axis.clamp(0.0, 1.0),
-                animate: spec.animate && !deferAnim,
+                // Between two lists of points fl_chart moves each to the one
+                // at its index, and a break to where a point was: the line
+                // would close over it for as long as that takes.
+                animate: spec.animate && !deferAnim && breaks.isEmpty,
               ),
             );
             return spec.fill
@@ -296,6 +302,15 @@ class MetricChart extends StatelessWidget {
 }
 
 
+/// The points of [spots] with a break, or an end, on both sides.
+Set<FlSpot> _aloneIn(List<FlSpot> spots) => {
+  for (var i = 0; i < spots.length; i++)
+    if (spots[i].isNotNull() &&
+        (i == 0 || spots[i - 1].isNull()) &&
+        (i == spots.length - 1 || spots[i + 1].isNull()))
+      spots[i],
+};
+
 /// One line. Reads straight off a [StatusHistory] ring buffer, whose gaps are
 /// `null` for "not measured at that sample" — those points are skipped rather
 /// than plotted as 0, so an interface that only just appeared doesn't drag the
@@ -317,14 +332,29 @@ class HistorySeries {
   /// A sample with no instant is dropped rather than placed at 0: the two
   /// lists are built together and a mismatch means the buffer moved under the
   /// build, not that the reading happened at the epoch.
-  List<FlSpot> spotsAgainst(List<int> times) => [
-    for (var i = 0; i < values.length; i++)
-      if (values[i] case final v? when v.isFinite)
-        if (times.isEmpty)
-          FlSpot(i.toDouble(), v)
-        else if (i < times.length)
-          FlSpot(times[i].toDouble(), v),
-  ];
+  ///
+  /// The line stops before each of [breaks] ([sampleBreaks]) and starts again
+  /// there. It goes on over a sample without this reading: an agent leaves an
+  /// idle interface out of the samples between two zeros.
+  List<FlSpot> spotsAgainst(
+    List<int> times, {
+    Set<int> breaks = const {},
+  }) {
+    final spots = <FlSpot>[];
+    var broken = false;
+    final length = times.isEmpty
+        ? values.length
+        : math.min(values.length, times.length);
+    for (var i = 0; i < length; i++) {
+      broken = broken || breaks.contains(i);
+      final v = values[i];
+      if (v == null || !v.isFinite) continue;
+      if (broken && spots.isNotEmpty) spots.add(FlSpot.nullSpot);
+      broken = false;
+      spots.add(FlSpot(times.isEmpty ? i.toDouble() : times[i].toDouble(), v));
+    }
+    return spots;
+  }
 
   double? get latest {
     for (var i = values.length - 1; i >= 0; i--) {
@@ -541,6 +571,7 @@ Widget buildHistoryLineChart(
   var allSameX = true;
   for (final bar in bars) {
     for (final spot in bar.spots) {
+      if (spot.isNull()) continue;
       if (spot.y > peak) peak = spot.y;
       if (spot.y < trough) trough = spot.y;
       if (firstX == null) {

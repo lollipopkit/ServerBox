@@ -15,6 +15,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/ssh/local_tunnel.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
@@ -201,6 +202,42 @@ void main() {
     expect(hosts, ['old.lan', 'new.lan']);
   });
 
+  test('a task is waited for over a tunnel that is gone', () async {
+    final task = 'GET /nodes/pve/tasks/${Uri.encodeComponent(_Api.upid)}/status';
+    final api = _Api()..resources = _resources;
+    addTearDown(api.close);
+    final tunnels = <SshLocalTunnel>[];
+    Future<SshLocalTunnel> open(String _, int _) async {
+      final tunnel = await loopbackTo(await api._serve());
+      tunnels.add(tunnel);
+      return tunnel;
+    }
+
+    var polls = 0;
+    api.routes[task] = (_) {
+      // The network the phone was on: with it goes every connection.
+      if (++polls == 2) unawaited(tunnels.last.close());
+      return polls < 4 ? {'status': 'running'} : {'status': 'stopped', 'exitstatus': 'OK'};
+    };
+    final pve = PveBackend(
+      serverId: 'srv',
+      config: PveConfig(addr: 'https://pve.lan:8006', certSha256: _leafFingerprint()),
+      user: 'root',
+      sshPassword: 'sshpw',
+      tunnel: open,
+      connect: (_, _) => throw UnimplementedError(),
+      taskPoll: const Duration(milliseconds: 20),
+      tunnelCheck: const Duration(milliseconds: 50),
+    );
+    addTearDown(pve.close);
+    final guest = (await pve.load()).guests.firstWhere((g) => g.id == 'qemu/102');
+    await pve.power(guest, VirtPowerAction.suspend);
+    expect(polls, 4);
+    expect(tunnels, hasLength(2));
+    // With the ticket it had: another login may need another code.
+    expect(api.paths.where((p) => p == 'POST /access/ticket'), hasLength(1));
+  });
+
   group('create and delete', () {
     const token = PveConfig(
       addr: 'https://pve.lan:8006',
@@ -296,7 +333,10 @@ void main() {
     });
 
     test('delete: as the host has it now, purged', () async {
-      final api = host()..routes['DELETE /nodes/pve/qemu/101'] = (_) => _Api.upid;
+      final api = host()
+        ..routes['GET /nodes/pve/qemu/100/config'] = ((_) => {'scsi0': 'local-lvm:vm-100-disk-0,size=8G'})
+        ..routes['GET /nodes/pve/qemu/101/config'] = ((_) => {'scsi0': 'local-lvm:vm-101-disk-0,size=8G'})
+        ..routes['DELETE /nodes/pve/qemu/101'] = ((_) => _Api.upid);
       final pve = api.backend(token);
       final guests = (await pve.load()).guests;
       await pve.delete(guests.firstWhere((g) => g.id == 'qemu/101'));

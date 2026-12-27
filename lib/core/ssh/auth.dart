@@ -37,6 +37,11 @@ typedef SSHKeyboardInteractiveHandler =
 /// locked account. The server does not say which of the answers of a round was
 /// wrong, so it stays right as long as something else was asked with it: a
 /// mistyped code is no reason to ask for the password.
+///
+/// SSH's `password` method has no place for a code, and a server that wants one
+/// refuses the right password there as well. It says nothing about the
+/// password, which is still filled in once where the code can be asked for: a
+/// wrong one is sent twice, once by each method.
 final class StoredPasswordFill {
   StoredPasswordFill(this._password);
 
@@ -44,6 +49,11 @@ final class StoredPasswordFill {
   static const _maxFills = 3;
 
   final String? _password;
+
+  /// Sent by the `password` method.
+  var _sent = false;
+
+  /// Prompts it was filled in for.
   var _fills = 0;
   var _otherAsked = false;
 
@@ -54,14 +64,13 @@ final class StoredPasswordFill {
   /// The password for SSH `password` authentication, or null when none is
   /// stored or it has already been tried.
   String? takePassword() {
-    if (_password == null || _refused) return null;
-    if (_fills == 0) {
-      _fills++;
-      _otherAsked = false;
-      return _password;
+    if (_password == null || _refused || _sent) return null;
+    if (_fills > 0) {
+      _refused = true;
+      return null;
     }
-    _refused = true;
-    return null;
+    _sent = true;
+    return _password;
   }
 
   /// The password for the prompt of [request] that asks for it, or null when
@@ -101,6 +110,13 @@ abstract final class KeyboardInteractiveAuth {
       _passwordOverrideKey: password,
     },
   );
+
+  /// What [withPasswordOverride] bound around the caller, for a question that is
+  /// answered in another isolate, where its zone is not.
+  static ({String? password})? get passwordOverride =>
+      Zone.current[_passwordOverrideSentinel] == true
+      ? (password: Zone.current[_passwordOverrideKey] as String?)
+      : null;
 
   static final _dialogQueue = Queue<_QueuedKeyboardInteractiveRequest>();
   static bool _isDrainingQueue = false;
@@ -217,10 +233,10 @@ abstract final class KeyboardInteractiveAuth {
     final responses = List<String?>.filled(request.prompts.length, null);
     final pendingIndexes = <int>[];
     final pendingPrompts = <SSHUserInfoPrompt>[];
-    final hasOverride = Zone.current[_passwordOverrideSentinel] == true;
-    final password = hasOverride
-        ? Zone.current[_passwordOverrideKey] as String?
-        : SpiRouteQuery.primarySshCredentialOf(spi)?.pwd;
+    final password = switch (passwordOverride) {
+      (:final password) => password,
+      null => SpiRouteQuery.primarySshCredentialOf(spi)?.pwd,
+    };
     var usedStoredPassword = false;
 
     for (var i = 0; i < request.prompts.length; i++) {

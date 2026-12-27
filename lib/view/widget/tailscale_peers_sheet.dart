@@ -11,12 +11,6 @@ import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 
-typedef PickedTailscalePeer = ({
-  TailscalePeer peer,
-  String address,
-  TailscalePeerAddressKind kind,
-});
-
 /// Action returned by [showTailscalePeersSheet] when the caller should navigate
 /// or launch a follow-up sheet after closing the peer browser.
 sealed class TailscalePeerSheetAction {
@@ -37,25 +31,6 @@ final class BatchImportTailscalePeersAction extends TailscalePeerSheetAction {
   const BatchImportTailscalePeersAction();
 }
 
-/// Prompts the user to pick one peer from [account]'s live tailnet status.
-///
-/// Mobile (`iOS`/`android`) peers are hidden by default and can be toggled on.
-Future<PickedTailscalePeer?> pickTailscalePeer(
-  BuildContext context, {
-  required TailscaleAccount account,
-  TailscaleTailnetStatus? initialStatus,
-  bool allowUnsaved = false,
-}) {
-  return showResizableSheet<PickedTailscalePeer>(
-    context,
-    builder: (_) => _TailscalePeersSheet.pick(
-      account: account,
-      initialStatus: initialStatus,
-      allowUnsaved: allowUnsaved,
-    ),
-  );
-}
-
 /// Shows all peers of [account]'s tailnet for browsing, copying addresses,
 /// creating one server, or starting batch discovery.
 Future<TailscalePeerSheetAction?> showTailscalePeersSheet(
@@ -66,7 +41,7 @@ Future<TailscalePeerSheetAction?> showTailscalePeersSheet(
 }) {
   return showResizableSheet<TailscalePeerSheetAction>(
     context,
-    builder: (_) => _TailscalePeersSheet.browse(
+    builder: (_) => _TailscalePeersSheet(
       account: account,
       initialStatus: initialStatus,
       allowUnsaved: allowUnsaved,
@@ -151,22 +126,15 @@ class TailscalePeerTile extends StatelessWidget {
 }
 
 class _TailscalePeersSheet extends ConsumerStatefulWidget {
-  const _TailscalePeersSheet.pick({
+  const _TailscalePeersSheet({
     required this.account,
     this.initialStatus,
     this.allowUnsaved = false,
-  }) : _picking = true;
-
-  const _TailscalePeersSheet.browse({
-    required this.account,
-    this.initialStatus,
-    this.allowUnsaved = false,
-  }) : _picking = false;
+  });
 
   final TailscaleAccount account;
   final TailscaleTailnetStatus? initialStatus;
   final bool allowUnsaved;
-  final bool _picking;
 
   @override
   ConsumerState<_TailscalePeersSheet> createState() =>
@@ -186,7 +154,6 @@ class _TailscalePeersSheetState extends ConsumerState<_TailscalePeersSheet> {
   int _loadGen = 0;
   String _query = '';
   TailscalePeerAddressKind _addressKind = TailscalePeerAddressKind.ip;
-  late bool _showMobile = !widget._picking;
 
   TailscaleAccount? _readSavedAccount() => ref
       .read(tailscaleAccountProvider)
@@ -351,14 +318,10 @@ class _TailscalePeersSheetState extends ConsumerState<_TailscalePeersSheet> {
         ? _addressKind
         : TailscalePeerAddressKind.ip;
     final peers = status?.peers ?? const <TailscalePeer>[];
-    final mobileCount = peers.where((p) => p.isMobile).length;
-    final nonMobileCount = peers.length - mobileCount;
-    final basePeers = widget._picking && !_showMobile
-        ? peers.where((p) => !p.isMobile)
-        : peers;
+    final canImport = peers.any((p) => !p.isMobile);
     final shown = _query.isEmpty
-        ? basePeers.toList()
-        : basePeers.where((p) => p.matchesQuery(_query)).toList();
+        ? peers
+        : peers.where((p) => p.matchesQuery(_query)).toList();
 
     final subtitleParts = <String>[
       _account.name,
@@ -367,10 +330,7 @@ class _TailscalePeersSheetState extends ConsumerState<_TailscalePeersSheet> {
     ];
 
     final showControls =
-        status != null &&
-        (status.canToggleMagicDns ||
-            (widget._picking && mobileCount > 0) ||
-            (!widget._picking && nonMobileCount > 0));
+        status != null && (status.canToggleMagicDns || canImport);
 
     return SheetScaffold(
       title: Row(
@@ -445,16 +405,7 @@ class _TailscalePeersSheetState extends ConsumerState<_TailscalePeersSheet> {
                             ],
                             onSelected: (v) => setState(() => _addressKind = v),
                           ),
-                        if (widget._picking && mobileCount > 0)
-                          FilterChip(
-                            label: Text(
-                              l10n.tailscaleShowMobileDevices(mobileCount),
-                            ),
-                            selected: _showMobile,
-                            onSelected: (v) => setState(() => _showMobile = v),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                        if (!widget._picking && nonMobileCount > 0)
+                        if (canImport)
                           Btn.row(
                             onTap: () {
                               const TailscalePeerSheetAction action =
@@ -484,7 +435,6 @@ class _TailscalePeersSheetState extends ConsumerState<_TailscalePeersSheet> {
               context,
               status: status,
               shown: shown,
-              mobileCount: mobileCount,
               effectiveKind: effectiveKind,
             ),
           ),
@@ -497,7 +447,6 @@ class _TailscalePeersSheetState extends ConsumerState<_TailscalePeersSheet> {
     BuildContext context, {
     required TailscaleTailnetStatus? status,
     required List<TailscalePeer> shown,
-    required int mobileCount,
     required TailscalePeerAddressKind effectiveKind,
   }) {
     final scheme = Theme.of(context).colorScheme;
@@ -555,16 +504,7 @@ class _TailscalePeersSheetState extends ConsumerState<_TailscalePeersSheet> {
                 style: UIs.textGrey,
                 textAlign: TextAlign.center,
               ),
-              if (widget._picking &&
-                  !_showMobile &&
-                  mobileCount > 0 &&
-                  _query.isEmpty) ...[
-                UIs.height7,
-                Btn.text(
-                  text: l10n.tailscaleShowMobileDevices(mobileCount),
-                  onTap: () => setState(() => _showMobile = true),
-                ),
-              ] else if (_query.isNotEmpty) ...[
+              if (_query.isNotEmpty) ...[
                 UIs.height7,
                 Btn.text(text: libL10n.reset, onTap: _resetSearch),
               ],
@@ -588,21 +528,6 @@ class _TailscalePeersSheetState extends ConsumerState<_TailscalePeersSheet> {
         itemBuilder: (context, index) {
           final peer = shown[index];
           final addr = peer.addressFor(effectiveKind) ?? '';
-          if (widget._picking) {
-            return TailscalePeerTile(
-              peer: peer,
-              addressKind: effectiveKind,
-              trailing: const Icon(Icons.chevron_right, size: 18),
-              onTap: () {
-                final PickedTailscalePeer picked = (
-                  peer: peer,
-                  address: addr,
-                  kind: effectiveKind,
-                );
-                context.popSheet(picked);
-              },
-            );
-          }
           return TailscalePeerTile(
             peer: peer,
             addressKind: effectiveKind,

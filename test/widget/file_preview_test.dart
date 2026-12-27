@@ -82,6 +82,74 @@ void main() {
     expect(editTapped, isTrue);
   });
 
+  testWidgets('FilePreviewPage shows comment-only YAML text instead of Empty', (
+    tester,
+  ) async {
+    final file = File('${dir.path}/comments.yaml');
+    await tester.runAsync(
+      () => file.writeAsString('# configuration comment\n# second line\n'),
+    );
+    final loadGate = Completer<StructuredParseResult>();
+
+    await tester.pumpWidget(
+      wrap(
+        FilePreviewPage(
+          args: FilePreviewArgs(
+            title: 'comments.yaml',
+            nativePath: file.path,
+            kind: FilePreviewKind.structured,
+            fileSize: file.lengthSync(),
+            structuredLoader: (req) {
+              final res = parseStructuredFile(req);
+              if (!loadGate.isCompleted) loadGate.complete(res);
+              return Future.value(res);
+            },
+          ),
+        ),
+      ),
+    );
+    await loadGate.future;
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('# configuration comment'), findsOneWidget);
+    expect(find.text(libL10n.empty), findsNothing);
+  });
+
+  testWidgets('FilePreviewPage keeps editor action when structured parse fails with fallback text', (
+    tester,
+  ) async {
+    final file = File('${dir.path}/broken.json');
+    await tester.runAsync(() => file.writeAsString('{"broken": '));
+    final loadGate = Completer<StructuredParseResult>();
+    var editTapped = false;
+
+    await tester.pumpWidget(
+      wrap(
+        FilePreviewPage(
+          args: FilePreviewArgs(
+            title: 'broken.json',
+            nativePath: file.path,
+            kind: FilePreviewKind.structured,
+            fileSize: file.lengthSync(),
+            onOpenEditor: (_) async => editTapped = true,
+            structuredLoader: (req) {
+              final res = parseStructuredFile(req);
+              if (!loadGate.isCompleted) loadGate.complete(res);
+              return Future.value(res);
+            },
+          ),
+        ),
+      ),
+    );
+    await loadGate.future;
+    await tester.pumpAndSettle();
+
+    expect(find.text('{"broken": '), findsOneWidget);
+    await tester.tap(find.text(libL10n.edit));
+    await tester.pump();
+    expect(editTapped, isTrue);
+  });
+
   testWidgets('FilePreviewPage browses zip archive directories', (tester) async {
     final archive = Archive()
       ..addFile(ArchiveFile('etc/hosts', 9, utf8.encode('127.0.0.1')));

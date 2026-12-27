@@ -82,7 +82,7 @@ describe('the BMC helpers', () => {
 describe('the BMC page', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    getBmc.mockResolvedValue({ targets: [rack], editable: true })
+    getBmc.mockResolvedValue({ targets: [rack] })
     bmcStatus.mockResolvedValue(status)
   })
   afterEach(() => vi.useRealTimers())
@@ -107,7 +107,7 @@ describe('the BMC page', () => {
   })
 
   it('reads the target selected while another is still being asked', async () => {
-    getBmc.mockResolvedValue({ targets: [rack, { ...rack, id: 't2', name: 'rack-2' }], editable: true })
+    getBmc.mockResolvedValue({ targets: [rack, { ...rack, id: 't2', name: 'rack-2' }] })
     // rack-1 never answers.
     let first: AbortSignal | undefined
     bmcStatus.mockImplementation((id, signal) => {
@@ -137,13 +137,37 @@ describe('the BMC page', () => {
     expect(bmcStatus.mock.calls.length).toBe(asked + 1)
   })
 
+  it('adds a target, to none as well', async () => {
+    getBmc.mockResolvedValue({ targets: [] })
+    render(Bmc)
+    expect(await screen.findByText(ll.bmcEmptyState())).toBeInTheDocument()
+    await fireEvent.click(screen.getByRole('button', { name: ll.bmcAdd() }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('does not send a refused password again until asked to', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    bmcStatus.mockRejectedValue(new ApiError('bmc', 502, undefined, { error: 'bmc', failure: 'unauthorized' }))
+    render(Bmc)
+    expect(await screen.findByText(ll.bmcUnauthorized())).toBeInTheDocument()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(bmcStatus).toHaveBeenCalledTimes(1)
+
+    // One that is only out of reach is asked again.
+    bmcStatus.mockRejectedValue(new ApiError('bmc', 502, undefined, { error: 'bmc', failure: 'unreachable' }))
+    const refresh = screen.getAllByRole('button', { name: ll.refresh() })
+    await fireEvent.click(refresh[refresh.length - 1])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(bmcStatus).toHaveBeenCalledTimes(4)
+  })
+
   it('removes a target by sending the set without it, passwords kept', async () => {
-    updateBmc.mockResolvedValue({ targets: [], editable: true })
+    updateBmc.mockResolvedValue({ targets: [] })
     render(Bmc)
     await screen.findByText('R740')
     await fireEvent.click(screen.getByRole('button', { name: ll.bmcRemove() }))
     const confirm = screen.getAllByRole('button', { name: ll.bmcRemove() })
     await fireEvent.click(confirm[confirm.length - 1])
-    await waitFor(() => expect(updateBmc).toHaveBeenCalledWith([]))
+    await waitFor(() => expect(updateBmc).toHaveBeenCalledWith([], undefined, expect.anything()))
   })
 })

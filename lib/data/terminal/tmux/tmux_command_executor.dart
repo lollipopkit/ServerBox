@@ -18,7 +18,7 @@ final class TmuxCommandExecutor {
   }
 
   final void Function(String command) _writeCommand;
-  final _pending = Queue<Completer<TmuxControlCommandResult>>();
+  final _pending = Queue<_Pending>();
   final _startupCompleter = Completer<TmuxControlCommandResult>();
   bool _closed = false;
 
@@ -27,19 +27,61 @@ final class TmuxCommandExecutor {
   Future<TmuxControlCommandResult> get startup => _startupCompleter.future;
 
   /// Enqueues a command and writes it to the transport.
-  Future<TmuxControlCommandResult> run(String command) {
+  Future<TmuxControlCommandResult> run(String command) =>
+      _run([command], const []);
+
+  /// Enqueues [first] and [then] in one write, so that tmux runs the two with
+  /// nothing between them.
+  ///
+  /// [onResults] is called with their answers as the second is read, before
+  /// anything after it in the stream: a future's listener runs once the whole
+  /// chunk has been handled.
+  Future<void> runTogether(
+    String first,
+    String then, {
+    required void Function(
+      TmuxControlCommandResult first,
+      TmuxControlCommandResult then,
+    )
+    onResults,
+  }) {
+    late final TmuxControlCommandResult firstResult;
+    return _run(
+      [first, then],
+      [(result) => firstResult = result, (result) => onResults(firstResult, result)],
+    );
+  }
+
+  Future<TmuxControlCommandResult> _run(
+    List<String> commands,
+    List<void Function(TmuxControlCommandResult result)> onResult,
+  ) {
     if (_closed) {
       return Future.error(StateError('tmux command executor is closed'));
     }
-    final completer = Completer<TmuxControlCommandResult>();
-    _pending.add(completer);
+    for (final cmd in commands) {
+      if (cmd.contains('\n') || cmd.contains('\r')) {
+        return Future.error(
+          ArgumentError.value(cmd, 'commands', 'tmux control command must not contain line breaks'),
+        );
+      }
+    }
+    final pending = [
+      for (var i = 0; i < commands.length; i++)
+        _Pending(onResult.elementAtOrNull(i)),
+    ];
+    _pending.addAll(pending);
     try {
-      _writeCommand(command);
+      _writeCommand(commands.join('\n'));
     } catch (error, stackTrace) {
-      _pending.remove(completer);
+      pending.forEach(_pending.remove);
       return Future.error(error, stackTrace);
     }
-    return completer.future;
+    // The last one's says how they all went.
+    for (final earlier in pending.take(pending.length - 1)) {
+      earlier.completer.future.ignore();
+    }
+    return pending.last.completer.future;
   }
 
   /// Completes the startup command, then commands in FIFO order.
@@ -50,7 +92,13 @@ final class TmuxCommandExecutor {
       return;
     }
     if (_pending.isEmpty) return;
-    _pending.removeFirst().complete(result);
+    final pending = _pending.removeFirst();
+    try {
+      pending.onResult?.call(result);
+      pending.completer.complete(result);
+    } catch (error, stackTrace) {
+      pending.completer.completeError(error, stackTrace);
+    }
   }
 
   /// Fails the startup command and every pending command.
@@ -60,7 +108,7 @@ final class TmuxCommandExecutor {
       _startupCompleter.completeError(error, stackTrace);
     }
     while (_pending.isNotEmpty) {
-      _pending.removeFirst().completeError(error, stackTrace);
+      _pending.removeFirst().completer.completeError(error, stackTrace);
     }
   }
 
@@ -72,8 +120,15 @@ final class TmuxCommandExecutor {
       _startupCompleter.completeError(error);
     }
     while (_pending.isNotEmpty) {
-      _pending.removeFirst().completeError(error);
+      _pending.removeFirst().completer.completeError(error);
     }
     _closed = true;
   }
+}
+
+final class _Pending {
+  _Pending(this.onResult);
+
+  final void Function(TmuxControlCommandResult result)? onResult;
+  final completer = Completer<TmuxControlCommandResult>();
 }

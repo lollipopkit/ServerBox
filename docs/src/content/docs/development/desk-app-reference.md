@@ -23,12 +23,15 @@ origin. The Monitor serves an installed bundle with
 `Content-Security-Policy: sandbox allow-scripts allow-forms; default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'`,
 so the bundle stays sandboxed even when it is opened directly.
 
+The app's frame is inside a page of the Monitor's, whose `frame-src 'self'`
+keeps it on that Monitor: a navigation to any other address is blocked. The
+bridge is reached only over a `MessagePort`, handed to the frame's first page;
+when the frame loads another page, the desk closes the bridge and removes the
+frame.
+
 The sandbox does not stop an app from sending out what it has read:
-`connect-src 'none'` blocks its requests, but a frame can navigate itself to
-any URL, and WebRTC is outside `connect-src` in Chromium. The bridge is
-therefore reached only over a `MessagePort` the desk hands the frame's first
-page; when the frame loads another page, the desk closes the bridge and removes
-the frame, so a page the app navigates to never acts as the app. **An approved
+`connect-src 'none'` blocks its requests, but WebRTC is outside `connect-src`
+in Chromium, and `openUrl` opens an address of the app's choosing. **An approved
 app is trusted with whatever its permissions let it read**, and the approval
 dialog says so.
 

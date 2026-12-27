@@ -395,8 +395,6 @@ abstract class EntityStore<T extends Object> {
     return null;
   }
 
-  bool have(T item) => fetchOneRaw(idOf(item)) != null;
-
   List<String> keys() => (_cache ??= readAll()).map(idOf).toList();
 
   /// Writes [item], as one transaction with its child rows.
@@ -497,13 +495,6 @@ abstract class EntityStore<T extends Object> {
     });
     invalidate();
     return true;
-  }
-
-  /// Bumps the parent after a child row changed, so an edit to a tag or an env
-  /// is a change to the server that owns it.
-  void touch(String id) {
-    runStoreTransaction(() => synced.stamp(id));
-    invalidate();
   }
 
   int get lastModTime => synced.lastModTime;

@@ -126,12 +126,4 @@ class SnippetNotifier extends _$SnippetNotifier {
     );
     state = state.copyWith(snippets: next, tags: _computeTags(next));
   }
-
-  /// One `UPDATE` over the tag rows, rather than rewriting every snippet that
-  /// carries the tag.
-  void renameTag(String old, String newOne) {
-    if (old == newOne) return;
-    Stores.snippet.renameTag(old, newOne);
-    state = _load();
-  }
 }

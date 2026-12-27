@@ -337,13 +337,13 @@ pub fn options(value: &str) -> Vec<(&str, &str)> {
     value.split(',').map(|part| part.split_once('=').unwrap_or(("", part))).collect()
 }
 
-/// A disk value's volume: its first bare word, or `file=`.
+/// A disk value's volume: its first bare word, `file=`, or LXC `volume=`.
 pub fn volume_of(raw: &str) -> Option<String> {
     let opts = options(raw);
     if opts[0].0.is_empty() {
         return Some(opts[0].1.to_owned());
     }
-    opts.iter().find(|(k, _)| *k == "file").map(|(_, v)| (*v).to_owned())
+    opts.iter().find(|(k, _)| matches!(*k, "file" | "volume")).map(|(_, v)| (*v).to_owned())
 }
 
 /// A disk value's `size=`, in bytes.
@@ -622,6 +622,93 @@ pub fn owned_by(volumes: &mut [crate::resource::Volume], guests: &[Guest]) {
             None => false,
         });
     }
+}
+
+/// The base template volume a linked-clone volume depends on, if any:
+/// - Block storages: `local-lvm:base-900-disk-0/vm-101-disk-0` → `local-lvm:base-900-disk-0`
+/// - File storages: `local:900/base-900-disk-0.qcow2/101/vm-101-disk-0.qcow2` → `local:900/base-900-disk-0.qcow2`
+pub fn backing_volume(volid: &str) -> Option<String> {
+    let (storage, path) = volid.split_once(':')?;
+    let is_base = |s: &str| s.starts_with("base-") || s.starts_with("basevol-");
+    let parts: Vec<&str> = path.split('/').collect();
+    match parts.as_slice() {
+        [base, _child] if is_base(base) => Some(format!("{storage}:{base}")),
+        [base_dir, base, _child_dir, _child] if is_base(base) => Some(format!("{storage}:{base_dir}/{base}")),
+        _ => None,
+    }
+}
+
+/// Whether a disk value's volume string names a PVE storage volume (as opposed
+/// to an empty drive `"none"`, host `"cdrom"`, or a host bind-mount path like
+/// `"/mnt/shared"`).
+fn is_storage_volid(vol: &str) -> bool {
+    !vol.is_empty() && !vol.starts_with('/') && vol.contains(':') && !matches!(vol, "none" | "cdrom")
+}
+
+/// Whether a disk config string represents removable CD-ROM media (`media=cdrom`)
+/// other than a per-VM cloud-init drive (which PVE owns and deletes with the VM).
+fn is_removable_cdrom(raw: &str, vol: &str) -> bool {
+    options(raw).iter().any(|(k, v)| *k == "media" && *v == "cdrom")
+        && (vol.contains(":iso/") || !vol.contains("cloudinit"))
+}
+
+/// Direct PVE storage volumes in `guest`'s own configuration that PVE would
+/// destroy when deleting `guest` (attached disks, cloud-init drives, and
+/// `unusedN` entries). Excludes empty drives, removable ISO/CD-ROM media, host
+/// bind mounts, and linked-clone backing bases (deleting a linked clone only
+/// removes its child delta, not the template's base volume).
+pub fn direct_storage_volumes(guest: &Guest, config: &serde_json::Map<String, Value>) -> Vec<String> {
+    let mut out = Vec::new();
+    for (key, value) in config {
+        let disk = if guest.kind == GuestKind::Lxc { lxc_disk(key) } else { qemu_disk_bus(key).is_some() };
+        let Some(raw) = value.as_str().filter(|_| disk) else { continue };
+        let Some(volume) = volume_of(raw) else { continue };
+        if !is_storage_volid(&volume) || is_removable_cdrom(raw, &volume) {
+            continue;
+        }
+        out.push(volume);
+    }
+    out
+}
+
+/// The volumes a guest's configuration names, with the disk each is. What a
+/// volume is called says whose it was made for, not who has it: PVE attaches
+/// one to any guest, and a linked clone depends on its template's base volume.
+pub fn volume_users(guest: &Guest, config: &serde_json::Map<String, Value>) -> BTreeMap<String, Vec<crate::resource::GuestRef>> {
+    let mut out: BTreeMap<String, Vec<crate::resource::GuestRef>> = BTreeMap::new();
+    for (key, value) in config {
+        let disk = if guest.kind == GuestKind::Lxc { lxc_disk(key) } else { qemu_disk_bus(key).is_some() };
+        let Some(raw) = value.as_str().filter(|_| disk) else { continue };
+        let Some(volume) = volume_of(raw) else { continue };
+        if !is_storage_volid(&volume) || is_removable_cdrom(raw, &volume) {
+            continue;
+        }
+        let guest_ref = crate::resource::GuestRef {
+            guest_id: Some(guest.id.clone()),
+            vmid: guest.vmid,
+            device: Some(key.clone()),
+            ..Default::default()
+        };
+        if let Some(base) = backing_volume(&volume) {
+            out.entry(base).or_default().push(guest_ref.clone());
+        }
+        out.entry(volume).or_default().push(guest_ref);
+    }
+    out
+}
+
+/// The VMID a volume is PVE's to delete with: the directory it is in on a
+/// storage of files (`local:100/vm-100-disk-0.qcow2`), else the one in its
+/// name (`vm-100-disk-0`, `base-…`, `subvol-…`, `basevol-…`).
+pub fn volume_owner(volid: &str) -> Option<u32> {
+    let (_, path) = volid.split_once(':')?;
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let dir = dir.rsplit('/').next().unwrap_or_default();
+    let in_name = || {
+        let rest = ["vm-", "base-", "subvol-", "basevol-"].iter().find_map(|p| name.strip_prefix(p))?;
+        rest.split_once('-')?.0.parse().ok()
+    };
+    dir.parse().ok().or_else(in_name)
 }
 
 /// `GET /nodes/{node}/network`, with `users` by bridge name. An interface in

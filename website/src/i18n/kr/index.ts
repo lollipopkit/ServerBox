@@ -158,8 +158,6 @@ const kr: Translation = {
     title: '모든 도구를 하나의 흐름으로.',
     subtitle:
       '터미널, SFTP 클라이언트, 모니터링 대시보드를 따로 오갈 필요가 없습니다.',
-    installIosPrompt: '# iOS',
-    installReleasePrompt: '# Android, Linux, Windows',
   },
   monitor: {
     metaTitle: 'ServerBox Monitor — 브라우저 데스크톱과 서버 모니터링 엔진',
@@ -296,8 +294,6 @@ const kr: Translation = {
     title: 'AGPLv3 기반 무료 오픈소스.',
     subtitle:
       'GitHub에서 코드를 확인하고 기여하거나 지금 바로 최신 버전을 다운로드하세요.',
-    appStoreAction: 'App Store',
-    githubAction: 'GitHub Releases',
   },
   pride: {
     badge: 'LGBTQ+ 프렌들리',

@@ -40,6 +40,9 @@ final class TmuxControlShellSession implements ShellSession, RedrawingShell {
   bool _closed = false;
   TmuxPaneId? _normalizedPaneId;
 
+  /// The pane whose screen was put on the terminal last.
+  TmuxPaneId? _replayedPaneId;
+
   /// A pane's program status report, progress bar or shell integration mark.
   void Function(TmuxPaneId pane, TerminalStatusEvent event)? onPaneStatus;
 
@@ -112,15 +115,16 @@ final class TmuxControlShellSession implements ShellSession, RedrawingShell {
 
     // A partial escape from the previous pane has no meaning at this boundary,
     // nor before a capture written over the screen.
-    final switched = _normalizedPaneId != event.paneId;
-    if (switched || event.redraw) {
+    if (_normalizedPaneId != event.paneId || event.redraw) {
       _normalizedPaneId = event.paneId;
       _normalizeOutput.reset();
     }
+    final switched = event.redraw && _replayedPaneId != event.paneId;
+    if (event.redraw) _replayedPaneId = event.paneId;
     final normalized = _normalizeOutput(event.data);
     if (normalized.isEmpty) return;
     _outputController.add(
-      ShellOutput(normalized, redraw: event.redraw, switched: switched && event.redraw),
+      ShellOutput(normalized, redraw: event.redraw, switched: switched),
     );
   }
 

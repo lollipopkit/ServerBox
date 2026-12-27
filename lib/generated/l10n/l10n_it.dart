@@ -383,10 +383,6 @@ class AppLocalizationsIt extends AppLocalizations {
   String get startMinimized => 'Avvia ridotto a icona nell’area di notifica';
 
   @override
-  String get bgRunNeedsNotification =>
-      'Restare in esecuzione in background richiede una notifica permanente, e questa app non ha il permesso per le notifiche. Tocca per concederlo.';
-
-  @override
   String get clearAllStatsContent =>
       'Sei sicuro di voler cancellare tutte le statistiche di connessione del server? Questa azione non può essere annullata.';
 
@@ -4686,11 +4682,6 @@ class AppLocalizationsIt extends AppLocalizations {
   String get inRange => 'nel periodo';
 
   @override
-  String threadsFmt(int count) {
-    return '$count thread';
-  }
-
-  @override
   String get workspace => 'Area di lavoro';
 
   @override
@@ -6459,11 +6450,6 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String tailscaleViewAllPeers(int count) {
     return 'Mostra tutti ($count)';
-  }
-
-  @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'Mostra mobili ($count)';
   }
 
   @override

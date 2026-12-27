@@ -274,6 +274,52 @@ void main() {
     expect(reads, greaterThanOrEqualTo(2));
   });
 
+  testWidgets('a refused account is not tried again by the timer', (tester) async {
+    var reads = 0;
+    BmcSummaryNotifier.testReadSummary = (_, _) async {
+      reads++;
+      throw BmcError(
+        failure: reads == 1
+            ? RedfishFailure.unreachable
+            : RedfishFailure.unauthorized,
+      );
+    };
+    const target = BmcTarget(
+      id: 'bmc-refused',
+      name: 'refused',
+      addr: 'https://10.0.0.31',
+      credId: 'c1',
+    );
+    final targets = _FakeTargets([target]);
+    final container = ProviderContainer(
+      overrides: [
+        bmcCredentialProvider.overrideWith(_FakeCreds.new),
+        bmcTargetsProvider.overrideWith(() => targets),
+      ],
+    );
+    final provider = bmcSummaryProvider(target.id);
+    final sub = container.listen(provider, (_, _) {});
+
+    await tester.pump();
+    expect((reads, sub.read().failure), (1, RedfishFailure.unreachable));
+    await tester.pump(const Duration(seconds: 90));
+    expect((reads, sub.read().failure), (2, RedfishFailure.unauthorized));
+    await tester.pump(const Duration(minutes: 10));
+    expect(reads, 2);
+
+    // Asked for by hand, or with another address to ask.
+    await container.read(provider.notifier).refresh(force: true);
+    expect(reads, 3);
+    targets.replace(target.copyWith(addr: 'https://10.0.0.32'));
+    expect(sub.read().failure, isNull);
+    await tester.pump();
+    expect(reads, 4);
+
+    sub.close();
+    container.dispose();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   test('ServerSortOrder.applyItems sorts mixed servers and BMCs coherently', () {
     const srvZ = Spi(id: 's-z', name: 'zeta');
     const srvA = Spi(id: 's-a', name: 'alpha');

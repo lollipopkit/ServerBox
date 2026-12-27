@@ -404,26 +404,6 @@ bool isPublicCloudflareProbeHost(String raw) {
   return _isPublicDomainHost(norm);
 }
 
-/// Whether Simple-mode SSH host input [raw] is a custom public domain eligible
-/// for the opt-in Cloudflare Access `Probe` button.
-bool isCloudflareProbeCandidate(
-  String raw, {
-  ({String host, String authDomain})? verifiedCloudflare,
-  bool tailcatAvailable = true,
-  bool Function(String address)? verifyTailcatAddress,
-}) {
-  if (detectSshHostHint(
-        raw,
-        verifiedCloudflare: verifiedCloudflare,
-        tailcatAvailable: tailcatAvailable,
-        verifyTailcatAddress: verifyTailcatAddress,
-      ) !=
-      null) {
-    return false;
-  }
-  return isPublicCloudflareProbeHost(raw);
-}
-
 bool _isValidTailnetTarget(String norm) {
   if (norm.isEmpty || norm == 'ts.net') return false;
   if (!isTailnetHost(norm)) return false;

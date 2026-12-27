@@ -11,12 +11,8 @@ import 'package:flutter/widgets.dart';
 abstract final class ServerCardSizes {
   /// Inside the card, around everything.
   static const pad = 13.0;
-  static const openPad = 17.0;
-
   /// Between the blocks of one card: the title, the chart, the rows.
   static const gap = 9.0;
-  static const openGap = 13.0;
-
   /// Tall enough to read a shape in on a card, and the detail page's focus
   /// chart at the other end — the movement ends where the page begins, so the
   /// page draws its chart at these same numbers rather than its own.
@@ -143,11 +139,6 @@ abstract final class ServerCardSizes {
   /// One value for both ends of a movement that starts inside a card: two
   /// numbers that drifted apart would land the page shifted.
   static const focusPad = EdgeInsets.fromLTRB(17, 13, 17, 13);
-
-  /// The column the row labels line up in, which is what lets the numbers on
-  /// the right of six cards be compared down a page.
-  static const label = 58.0;
-  static const openLabel = 84.0;
 
   /// One line per machine, and one tile per machine.
   ///

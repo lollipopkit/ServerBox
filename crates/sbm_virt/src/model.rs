@@ -75,7 +75,9 @@ impl GuestState {
         }
     }
 
-    /// Something is running: the guest holds CPU and memory on the host.
+    /// Something is running: the guest holds CPU and memory on the host. Not
+    /// said of [`GuestState::Backup`], which says nothing either way
+    /// ([`Guest::runs`]).
     pub fn is_active(self) -> bool {
         use GuestState::*;
         matches!(self, Running | Paused | Starting | Stopping | Rebooting | Migrating)
@@ -217,6 +219,14 @@ pub struct Guest {
     pub autostart: Option<bool>,
     /// The power actions this guest offers now.
     pub actions: BTreeSet<PowerAction>,
+}
+
+impl Guest {
+    /// Whether it runs. A backup is taken of a guest that runs, which goes on
+    /// running, and of one that is off: its uptime says which.
+    pub fn runs(&self) -> bool {
+        self.state.is_active() || (self.state == GuestState::Backup && self.uptime.is_some())
+    }
 }
 
 /// One reading of a guest's usage. Throughputs are rates, bytes per second.

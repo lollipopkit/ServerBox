@@ -166,21 +166,6 @@ final class DialTrace {
   final String platform;
   final String osVersion;
   final List<DialAttemptTrace> attempts;
-
-  DialTrace mapText(String Function(String) transform) => DialTrace(
-    serverId: serverId,
-    timestamp: timestamp,
-    mode: mode,
-    totalDurationMs: totalDurationMs,
-    succeeded: succeeded,
-    networks: networks,
-    appVersion: appVersion,
-    platform: platform,
-    osVersion: transform(osVersion),
-    attempts: List.unmodifiable([
-      for (final a in attempts) a.mapErrors(transform),
-    ]),
-  );
 }
 
 /// Callback invoked by transport dialers when a hop finishes or fails.

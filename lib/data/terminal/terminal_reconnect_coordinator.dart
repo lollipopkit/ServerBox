@@ -180,11 +180,6 @@ final class TerminalReconnectCoordinator {
     if (!isHealthTimerActive) startHealthTimer();
   }
 
-  void stopHealthTimer() {
-    _discontinuityTimer?.cancel();
-    _discontinuityTimer = null;
-  }
-
   /// Asks the far side whether it is still there.
   ///
   /// [immediate] means "answer now" — a resume, or the page becoming visible —

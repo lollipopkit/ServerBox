@@ -50,7 +50,7 @@ pub async fn put(
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     let body = body.into_inner();
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     match monitor_backup::set_settings(&state, body.settings).await {
         Ok(view) => {
             let host = view.url.as_deref().and_then(|u| url::Url::parse(u).ok()).and_then(|u| u.host_str().map(String::from)).unwrap_or_default();
@@ -73,7 +73,7 @@ pub async fn remove(
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     let body = body.map(|b| b.into_inner()).unwrap_or_default();
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     match monitor_backup::remove_settings(&state).await {
         Ok(()) => {
             audit(&req, &state, Action::Write, "monitor backup off".into()).await;
@@ -108,7 +108,7 @@ pub async fn put_key(
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     let body = body.into_inner();
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     match monitor_backup::set_key(&state, &body.passphrase).await {
         Ok(view) => {
             audit(&req, &state, Action::Write, format!("monitor backup key {}", view.key_id.as_deref().unwrap_or(""))).await;
@@ -154,7 +154,7 @@ pub async fn restore(
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     let body = body.into_inner();
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     match monitor_backup::restore(&state, &body.name, &body.passphrase).await {
         Ok((restored, restart)) => {
             audit(&req, &state, Action::Write, format!("monitor settings restored from {}", body.name)).await;

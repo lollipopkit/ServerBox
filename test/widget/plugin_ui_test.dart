@@ -255,9 +255,6 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
     if (hit == null) throw StateError('asset not found: $pluginId/$path');
     return hit;
   }
-
-  @override
-  String validateUiJson(String jsonStr) => jsonStr;
 }
 
 final class _EmptyServersNotifier extends ServersNotifier {
@@ -4470,9 +4467,6 @@ final class _FakePluginMetricsBackend implements PluginMetricsBackend {
     List<(String, String)> labels = const [],
     int windowSecs = 0,
   }) => List.of(series[(targetId, key)] ?? const []);
-
-  @override
-  int revision(String targetId) => revs[targetId] ?? 0;
 
   @override
   ({int revision, Map<String, int> byPlugin}) revisionsSnapshot(

@@ -195,6 +195,42 @@ class _StructuredPreviewViewState extends ConsumerState<StructuredPreviewView> {
     final st = ref.watch(_structuredPreviewProvider(_stateKey));
     if (st.loading) return const Center(child: SizedLoading.medium);
     final res = st.result;
+    if (res case StructuredParseResult(:final error?, :final prettyText?)) {
+      return Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  size: 17,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                UIs.width7,
+                Expanded(
+                  child: Text(
+                    error,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: UIs.text13Grey,
+                  ),
+                ),
+                if (widget.onOpenEditor != null) ...[
+                  UIs.width7,
+                  FilledButton.tonalIcon(
+                    onPressed: widget.onOpenEditor,
+                    icon: const Icon(Icons.edit_outlined, size: 16),
+                    label: Text(libL10n.edit),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          Expanded(child: _VirtualizedMonospaceView(text: prettyText)),
+        ],
+      );
+    }
     if (res == null || res.error != null) {
       return Center(
         child: Padding(
@@ -310,6 +346,9 @@ class _StructuredPreviewViewState extends ConsumerState<StructuredPreviewView> {
       );
     }
     if (res.roots.isEmpty) {
+      if (res.prettyText case final text? when text.trim().isNotEmpty) {
+        return _VirtualizedMonospaceView(text: text);
+      }
       return Center(child: Text(libL10n.empty));
     }
     final rows = _flattenTree(res.roots, st.expanded);

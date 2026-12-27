@@ -481,6 +481,31 @@ async fn bytes_travel_both_ways_through_the_tls_session() {
     assert_eq!(next_bytes(&io, &codec).await, b"rdp-bytes");
 }
 
+/// More frames at once than the queue towards the server holds: each one
+/// arrives, in its order. The ones that came while another waited for room
+/// were dropped, or went ahead of it, and either ends an RDP stream.
+#[ntex::test]
+async fn a_burst_of_input_arrives_whole() {
+    const FRAMES: u32 = 4000;
+    let (target, _) = fake_rdp(connection_confirm(&neg_rsp(2)), None).await;
+    let state = app_state().await;
+    let ticket = state.tickets.issue(Purpose::Rdp).unwrap();
+    let srv = test_server(state).await;
+    let (io, codec) = open_rdp(&srv).await;
+    send(&io, &codec, request_pdu(&target, &ticket)).await;
+    assert!(matches!(next_pdu(&io, &codec).await, RDCleanPath::Response { .. }));
+
+    let sent: Vec<u8> = (0..FRAMES).flat_map(u32::to_be_bytes).collect();
+    for frame in sent.chunks(4) {
+        io.encode(ws::Message::Binary(Bytes::copy_from_slice(frame)), &codec).unwrap();
+    }
+    let mut echoed = Vec::new();
+    while echoed.len() < sent.len() {
+        echoed.extend(next_bytes(&io, &codec).await);
+    }
+    assert!(echoed == sent, "the bytes came back changed");
+}
+
 #[ntex::test]
 async fn bytes_sent_alongside_the_request_are_forwarded_and_not_lost() {
     // The wasm client may write its first RDP bytes without waiting for a reply

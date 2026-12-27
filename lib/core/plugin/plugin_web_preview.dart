@@ -62,10 +62,6 @@ final class PluginWebPreviewServer {
   Object? _pendingOwner;
   int _lifecycleSeq = 0;
 
-  bool get isRunning => _server != null;
-
-
-
   static String _mimeForPath(String path) =>
       _mimeByExt[p.extension(path).toLowerCase()] ?? 'application/octet-stream';
 

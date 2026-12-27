@@ -65,6 +65,22 @@ async fn a_client_too_old_is_told_so() {
     assert_eq!(status, 426, "the ticket before an upgrade is where a WebSocket is checked");
 }
 
+/// Unread, the body would have ntex end the connection, under a client that
+/// may still be sending it.
+#[ntex::test]
+async fn a_refusal_reads_the_body_and_keeps_the_connection() {
+    let (srv, _) = server().await;
+    for _ in 0..3 {
+        let res = srv
+            .request(Method::POST, srv.url("/api/v1/login"))
+            .header(HEADER, too_old())
+            .send_body(vec![b'x'; 32 << 10])
+            .await
+            .unwrap();
+        assert_eq!((res.status().as_u16(), res.headers().get("connection")), (426, None));
+    }
+}
+
 #[ntex::test]
 async fn health_preflights_and_upgrades_are_not_checked() {
     let (srv, _) = server().await;

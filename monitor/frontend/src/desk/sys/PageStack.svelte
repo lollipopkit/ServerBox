@@ -75,10 +75,21 @@
   // ---- what the app left: a still copy and where it was scrolled ---------
 
   const KEEP = 10
+  /// A page of more elements is not copied, only where it was scrolled: ten of
+  /// them would hold more than everything else in the window, for a picture
+  /// under a swipe.
+  const COPIED = 6000
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- DOM bookkeeping, never rendered from
-  const copies = new Map<string, { node: HTMLElement; scroll: number }>()
+  const copies = new Map<string, { node: HTMLElement | null; scroll: number }>()
 
   function remember(k: string, page: HTMLElement, scroll: number) {
+    copies.delete(k)
+    const large = page.getElementsByTagName('*').length > COPIED
+    copies.set(k, { node: large ? null : copyOf(page), scroll })
+    if (copies.size > KEEP) copies.delete(copies.keys().next().value!)
+  }
+
+  function copyOf(page: HTMLElement): HTMLElement {
     const node = page.cloneNode(true) as HTMLElement
     // A copy of a canvas is blank and a field's copy has its first value.
     const from = page.querySelectorAll('canvas')
@@ -100,9 +111,7 @@
     node.classList.add('page--copy')
     node.inert = true
     node.setAttribute('aria-hidden', 'true')
-    copies.delete(k)
-    copies.set(k, { node, scroll })
-    if (copies.size > KEEP) copies.delete(copies.keys().next().value!)
+    return node
   }
 
   // ---- the stack as the window's scrolling body ---------------------------
@@ -355,9 +364,10 @@
     if (!root || !live || swapping) return false
     const kept = copies.get(step.key)
     let copy: HTMLElement
-    if (kept) copy = kept.node
+    if (kept?.node) copy = kept.node
     else {
-      // Never seen (a window restored deep): the page's ground alone.
+      // Never seen (a window restored deep), or too large to copy: the page's
+      // ground alone.
       copy = document.createElement('div')
       copy.className = 'page page--copy'
     }

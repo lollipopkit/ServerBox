@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { monthGrid } from '../desk/calendar'
 import type { DeskIcon, SessionSave, StoredSession } from '../desk/deskApi'
 import { CELL, placeIcons } from '../desk/iconGrid'
-import { SAVE_DELAY_MS, SessionSync } from '../desk/session.svelte'
+import { SAVE_DELAY_MS, SAVE_WITHIN_MS, SessionSync } from '../desk/session.svelte'
 import { BrowserStorage, type DeskStorage } from '../desk/storage'
 import { WindowManager, type WindowPolicy } from '../desk/windows.svelte'
 
@@ -58,6 +58,18 @@ describe('SessionSync', () => {
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS + 10)
     expect(f.saves).toEqual([1])
     expect(f.stored.windows.map((w) => w.app_id).sort()).toEqual(['serverbox.files', 'serverbox.terminal'])
+  })
+
+  it('saves changes that never stop coming', async () => {
+    const f = fakeStorage()
+    const sync = new SessionSync(manager(), f.storage, 'dev', 'local', () => true)
+    await sync.load()
+    for (let at = 0; at < SAVE_WITHIN_MS * 2; at += SAVE_DELAY_MS / 2) {
+      sync.schedule()
+      await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS / 2)
+    }
+    expect(f.saves.length).toBeGreaterThanOrEqual(1)
+    expect(f.saves.length).toBeLessThanOrEqual(2)
   })
 
   it('the tab in use wins a conflict', async () => {

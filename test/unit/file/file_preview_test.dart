@@ -171,6 +171,31 @@ void main() {
       expect(jsonl.error, isNull);
       expect(jsonl.roots, hasLength(2));
 
+      // The last line of a log that is still being written.
+      const cut = '{"k":1}\nnot json\n{"k":2}\n{"k":';
+      final log = parseStructuredText(cut, StructuredFormat.jsonl);
+      expect(log.error, isNull);
+      expect(log.roots, hasLength(4));
+      expect(log.roots[1].value, contains('not json'));
+      expect(log.prettyText, contains('{"k":'));
+
+      // As Kubernetes manifests come.
+      const manifests = '---\nkind: Service\n---\nkind: Deployment\nspec:\n  replicas: 2\n';
+      final docs = parseStructuredText(manifests, StructuredFormat.yaml);
+      expect(docs.error, isNull);
+      expect(docs.roots, hasLength(2));
+      expect(docs.roots[1].children.map((n) => n.label), ['kind', 'spec']);
+
+      // What has no tree here is still a text to read.
+      for (final (format, text) in const [
+        (StructuredFormat.yaml, 'ports: [80\nname: web\n'),
+        (StructuredFormat.json, '{\n  // a comment\n  "a": 1\n}\n'),
+      ]) {
+        final unread = parseStructuredText(text, format);
+        expect(unread.error, isNotNull);
+        expect(unread.prettyText, text);
+      }
+
       final yaml = parseStructuredText('server:\n  host: 127.0.0.1\n  port: 22\n', StructuredFormat.yaml);
       expect(yaml.error, isNull);
       expect(yaml.roots.single.label, 'server');

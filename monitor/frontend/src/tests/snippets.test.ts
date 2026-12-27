@@ -32,7 +32,7 @@ describe('Snippets page', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     open.mockReturnValue('term-1')
-    getSnippets.mockResolvedValue({ snippets: [disk, login] })
+    getSnippets.mockResolvedValue({ snippets: [disk, login], revision: 'r1' })
   })
 
   it('offers no new one until the library was read, which a save replaces whole', async () => {
@@ -112,7 +112,23 @@ describe('Snippets page', () => {
     const confirm = screen.getAllByRole('button', { name: ll.snippetDelete() })
     await fireEvent.click(confirm[confirm.length - 1])
 
-    await waitFor(() => expect(updateSnippets).toHaveBeenCalledWith([login]))
+    await waitFor(() => expect(updateSnippets).toHaveBeenCalledWith([login], 'r1', expect.anything()))
+  })
+
+  it('keeps what another browser saved since the library was read', async () => {
+    const added: Snippet = { id: 'c', name: 'Added', script: 'uptime', note: '', tags: [] }
+    render(Snippets)
+    await fireEvent.click(await screen.findByRole('button', { name: /Disk/ }))
+    await fireEvent.click(screen.getByRole('button', { name: ll.snippetDelete() }))
+
+    updateSnippets.mockRejectedValueOnce(new ApiError('changed', 409, 'changed_elsewhere'))
+    getSnippets.mockResolvedValue({ snippets: [disk, login, added], revision: 'r2' })
+    updateSnippets.mockResolvedValue({ snippets: [login, added], revision: 'r3' })
+    const confirm = screen.getAllByRole('button', { name: ll.snippetDelete() })
+    await fireEvent.click(confirm[confirm.length - 1])
+
+    await waitFor(() => expect(updateSnippets).toHaveBeenLastCalledWith([login, added], 'r2', expect.anything()))
+    expect(await screen.findByRole('button', { name: /Added/ })).toBeInTheDocument()
   })
 
   it('phrases a refused save in the viewer’s language', async () => {

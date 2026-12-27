@@ -382,10 +382,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get startMinimized => 'Start minimized to tray';
 
   @override
-  String get bgRunNeedsNotification =>
-      'Running in the background needs an ongoing notification, and this app has no notification permission. Tap to allow notifications.';
-
-  @override
   String get clearAllStatsContent =>
       'Are you sure you want to clear all server connection statistics? This action cannot be undone.';
 
@@ -4642,11 +4638,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get inRange => 'in range';
 
   @override
-  String threadsFmt(int count) {
-    return '$count threads';
-  }
-
-  @override
   String get workspace => 'Workspace';
 
   @override
@@ -6403,11 +6394,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String tailscaleViewAllPeers(int count) {
     return 'View all ($count)';
-  }
-
-  @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'Show mobile ($count)';
   }
 
   @override

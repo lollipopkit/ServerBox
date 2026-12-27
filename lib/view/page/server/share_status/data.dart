@@ -562,13 +562,13 @@ PosterBlock? _net(
       w.netTx.every((v) => v == null)) {
     return null;
   }
-  final rx = cumulativeBytes(w.times, w.netRx).lastWhereOrNull((v) => v != null);
-  final tx = cumulativeBytes(w.times, w.netTx).lastWhereOrNull((v) => v != null);
+  final rx = w.moved(w.netRx).lastWhereOrNull((v) => v != null);
+  final tx = w.moved(w.netTx).lastWhereOrNull((v) => v != null);
   final rxPeak = _peak(w.netRx);
   final txPeak = _peak(w.netTx);
   final ifaces = live
       ? ns.realIfaces
-      : _storedRealIfaces(w);
+      : _storedRealIfaces(w, ns.counted);
   final netSeries = [
     HistorySeries('↓', pal.netRx, w.netRx),
     HistorySeries('↑', pal.netTx, w.netTx),
@@ -595,11 +595,12 @@ PosterBlock? _net(
   );
 }
 
-List<String> _storedRealIfaces(MetricWindow w) {
+List<String> _storedRealIfaces(MetricWindow w, String? counted) {
   final all = {
     ...w.netRxByDevice.keys,
     ...w.netTxByDevice.keys,
   }.where((d) => !NetSpeed.isLoopback(d)).toList();
+  if (counted != null && all.contains(counted)) return [counted];
   final real = all
       .where((d) => NetSpeed.realIfacePrefixs.any((p) => d.startsWith(p)))
       .toList();

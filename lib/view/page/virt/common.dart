@@ -32,18 +32,6 @@ extension VirtGuestStateUi on VirtGuestState {
     VirtGuestState.migrating ||
     VirtGuestState.backup => StatePalette.warn,
   };
-
-  IconData get icon => switch (this) {
-    VirtGuestState.running => Icons.play_circle_outline,
-    VirtGuestState.paused => Icons.pause_circle_outline,
-    VirtGuestState.stopped => Icons.stop_circle_outlined,
-    VirtGuestState.migrating => Icons.sync_alt,
-    VirtGuestState.starting ||
-    VirtGuestState.stopping ||
-    VirtGuestState.rebooting ||
-    VirtGuestState.backup => Icons.pending_outlined,
-    VirtGuestState.unknown => Icons.help_outline,
-  };
 }
 
 /// What a power action is called and drawn as.

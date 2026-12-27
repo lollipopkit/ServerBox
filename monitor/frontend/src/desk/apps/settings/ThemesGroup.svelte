@@ -40,9 +40,7 @@
     error = ''
     busy = true
     try {
-      const installed = await themes.install(file)
-      const first = installed.package.themes[0]
-      if (first) themes.select(installed.installationId, first)
+      await themes.install(file)
     } catch (e) {
       error = $LL.settingsThemeRefused({ reason: errorText(e) })
     } finally {

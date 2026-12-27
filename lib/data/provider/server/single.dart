@@ -661,7 +661,8 @@ class ServerNotifier extends _$ServerNotifier
       mem: source.mem,
       disk: source.disk.toList(),
       tcp: source.tcp,
-      netSpeed: NetSpeed.copy(source.netSpeed),
+      netSpeed: NetSpeed.copy(source.netSpeed)
+        ..counted = state.spi.custom?.netDev,
       swap: source.swap,
       temps: Temperatures.copy(source.temps),
       system: system ?? source.system,
@@ -750,7 +751,12 @@ class ServerNotifier extends _$ServerNotifier
     if (spi.customSystemType != old.customSystemType) _systemDetected = false;
 
     if (!reconnect) {
-      state = state.copyWith(spi: spi);
+      if (spi.custom?.netDev != old.custom?.netDev) {
+        state.status.history.recountNetwork(spi.custom?.netDev);
+        state = state.copyWith(spi: spi, status: _copyStatus(state.status));
+      } else {
+        state = state.copyWith(spi: spi);
+      }
       // Installed now, not eventually. Clearing the flag is enough while the
       // server is between connections — the next one writes the script on its
       // way up — but on a connection that is staying open nothing else asks:
@@ -1705,6 +1711,4 @@ class ServerNotifier extends _$ServerNotifier
 
 extension IndividualServerStateExtension on ServerState {
   bool get canViewDetails => conn == ServerConn.finished;
-
-  String get id => spi.id;
 }

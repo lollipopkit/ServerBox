@@ -46,10 +46,6 @@ enum ServerListDensity {
   static const cardBmc = 144.0;
   static const cardBmcFailed = 128.0;
 
-  /// Minimum fraction of items that must fit completely inside the viewport
-  /// (`bottom <= viewportHeight`) for [auto] to keep [cards] or [rows].
-  static const minVisibleRatio = 0.9;
-
   String get label => switch (this) {
     auto => libL10n.auto,
     cards => l10n.densityCards,

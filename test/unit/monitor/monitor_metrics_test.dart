@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/server/dist.dart';
 import 'package:server_box/data/model/server/monitor/monitor_metrics.dart';
 import 'package:server_box/data/model/server/monitor/monitor_metrics_mapper.dart';
+import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/res/status.dart';
 
 import '../../helpers/rust_lib_helper.dart';
@@ -222,6 +223,26 @@ void main() {
       expect(status.osId, 'gentoo');
       expect(status.osIdLike, isEmpty);
     });
+  });
+
+  test('a rate is over the time between two samples, to the millisecond', () {
+    ServerStatus sample(ServerStatus prev, String at, int rx) =>
+        applyMonitorMetrics(
+          prev,
+          MonitorMetrics.fromJson({
+            'timestamp': at,
+            'server_name': 'test-server',
+            'cpu_usage': 0.0,
+            'memory': const {'total': 1, 'used': 0, 'free': 1, 'usage_percent': 0.0},
+            'swap': const {'total': 0, 'used': 0, 'usage_percent': 0.0},
+            'disk': const {'total': 1, 'used': 0, 'free': 1, 'usage_percent': 0.0},
+            'network': {'rx_bytes': rx, 'tx_bytes': 0},
+          }),
+        );
+    // 7.05 s, over which the seconds moved by 8.
+    var status = sample(InitStatus.status, '2026-08-22T00:00:00.960Z', 0);
+    status = sample(status, '2026-08-22T00:00:08.010Z', 70500);
+    expect(status.netSpeed.speedInBytesOf(), closeTo(10000, 1));
   });
 
   group('a payload from an agent older than this build', () {

@@ -69,6 +69,7 @@ import 'package:server_box/view/page/server/edit/route_editor.dart';
 import 'package:server_box/view/page/server/edit/route_switch_sheet.dart';
 import 'package:server_box/view/page/server/edit/sections.dart';
 import 'package:server_box/view/widget/cert_sheet.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
 import 'package:server_box/view/widget/proxy_command_sheet.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
@@ -280,6 +281,7 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
   final _systemType = ValueNotifier<SystemType?>(null);
   final _disabledCmdTypes = <String>{}.vn;
   final _hasStoredSudoPassword = ValueNotifier<bool?>(null);
+  final _sudoPasswordRev = ValueNotifier<int>(0);
   String? _pendingSudoPassword;
 
   final _storedSecrets = <TextEditingController>{};
@@ -298,6 +300,66 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
   final _dismissedMonHintKey = ValueNotifier<String?>(null);
   int _cfProbeSeq = 0;
   String? _cfProbingHost;
+
+  /// What the user can change, the route draft and the sudo password aside:
+  /// neither is a value to compare.
+  late final List<Listenable> _fields = [
+    _nameController,
+    _ipController,
+    _portController,
+    _usernameController,
+    _passwordController,
+    ..._pve.fields,
+    ..._monitor.fields,
+    ..._bmc.fields,
+    ..._wol.fields,
+    _preferTempDevCtrl,
+    _logoUrlCtrl,
+    _netDevCtrl,
+    _scriptDirCtrl,
+    _geoCtrl,
+    _useKeyAuth,
+    _keyIds,
+    _keyPath,
+    _useAgent,
+    _forwardAgent,
+    _identityAgentCtrl,
+    _autoConnect,
+    _useSsh,
+    _useMonitorHttp,
+    _preferMonitorHttp,
+    _local,
+    _fileTransport,
+    _moshEnabled,
+    _moshPrediction,
+    _moshPortCtrl,
+    _moshServerPathCtrl,
+    _tempIsCelsius,
+    _diskCountsNetwork,
+    _env,
+    _tags,
+    _systemType,
+    _disabledCmdTypes,
+  ];
+  late final _fieldChanges = Listenable.merge([
+    ..._fields,
+    _routeDraft,
+    _hasStoredSudoPassword,
+    _sudoPasswordRev,
+  ]);
+  late final _baseline = EditBaseline(() {
+    final draft = _routeDraft.value;
+    return [
+      ...fieldValues(_fields),
+      draft.routes,
+      draft.ownedNodes,
+      draft.ownedCredentials,
+      draft.pendingTailscaleNodes,
+      draft.authoredProxyCommands,
+      draft.dialMode,
+      _sudoPasswordDirty,
+    ];
+  });
 
   @override
   void initState() {
@@ -398,6 +460,7 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
     _systemType.dispose();
     _disabledCmdTypes.dispose();
     _hasStoredSudoPassword.dispose();
+    _sudoPasswordRev.dispose();
     _cfProbing.dispose();
     _cfVerifiedApp.dispose();
     _dismissedSshHintKey.dispose();
@@ -425,11 +488,15 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
       _buildSaveBtn(),
     ];
 
-    return Scaffold(
-      appBar: CustomAppBar(title: Text(libL10n.edit), actions: actions),
-      body: GestureDetector(
-        onTap: () => _focusScope.unfocus(),
-        child: _buildForm(),
+    return EditGuard(
+      listenable: _fieldChanges,
+      isDirty: () => _baseline.isDirty,
+      child: Scaffold(
+        appBar: CustomAppBar(title: Text(libL10n.edit), actions: actions),
+        body: GestureDetector(
+          onTap: () => _focusScope.unfocus(),
+          child: _buildForm(),
+        ),
       ),
     );
   }
@@ -540,6 +607,11 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
 
   @override
   void afterFirstLayout(BuildContext context) {
+    _fillIn(context);
+    _baseline.mark();
+  }
+
+  void _fillIn(BuildContext context) {
     if (spi != null) {
       _initWithSpi(spi!);
       if (widget.args?.section case final section?) {

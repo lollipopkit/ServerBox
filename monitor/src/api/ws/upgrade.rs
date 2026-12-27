@@ -16,6 +16,8 @@
 //! `ntex::web::ws::start`.
 
 use crate::api::WebError;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::{fmt, rc::Rc};
 
 use ntex::codec::{Decoder, Encoder};
@@ -30,7 +32,7 @@ use ntex::ws::{self, error::HandshakeError, error::WsError, handshake};
 use ntex::{SharedCfg, rt};
 
 use tokio::sync::mpsc;
-
+use tokio::sync::mpsc::error::{SendError, TrySendError};
 
 /// The largest frame a client may send: well past what any client of the
 /// agent sends at once (the app's relay writes 64 KiB, a terminal paste a
@@ -180,30 +182,185 @@ impl Decoder for WsSink {
 /// an uploaded ISO to disk — left a call per frame waiting on the full queue,
 /// each holding its frame, and nothing held the client back. ntex keeps a
 /// ready answer until told otherwise, so a send that fills the queue says so.
+///
+/// Where there is room and nobody is waiting, `try_send` pushes immediately.
+/// Once any frame hits a full queue, `ready` is notified before awaiting and
+/// subsequent frames queue behind the FIFO `order` lock so later frames (such
+/// as `Input::Eof`) can never overtake an earlier waiting frame.
 #[derive(Default)]
-pub struct QueueGate(ReadyNotifier);
+pub struct QueueGate {
+    ready: ReadyNotifier,
+    waiting: Cell<usize>,
+    drained: tokio::sync::Notify,
+    order: tokio::sync::Mutex<()>,
+}
+
+struct WaiterGuard<'a> {
+    waiting: &'a Cell<usize>,
+    drained: &'a tokio::sync::Notify,
+}
+
+impl Drop for WaiterGuard<'_> {
+    fn drop(&mut self) {
+        let left = self.waiting.get().saturating_sub(1);
+        self.waiting.set(left);
+        if left == 0 {
+            self.drained.notify_waiters();
+        }
+    }
+}
 
 impl QueueGate {
     /// For the service's `bind`.
     pub fn bind(&self, ctx: BindCtx<'_>) {
-        ctx.subscribe(&self.0);
+        ctx.subscribe(&self.ready);
     }
 
-    /// For the service's `ready`: waits for room in [sender]'s queue. A
-    /// closed queue is the call's to report.
+    /// For the service's `ready`: waits for any queued backpressure to drain
+    /// and for room in [sender]'s queue. A closed queue is the call's to report.
     pub async fn ready<T>(&self, sender: Option<mpsc::Sender<T>>) {
-        if let Some(sender) = sender {
+        while self.waiting.get() > 0 {
+            self.drained.notified().await;
+        }
+        if let Some(sender) = sender
+            && sender.capacity() == 0
+        {
             drop(sender.reserve().await);
         }
     }
 
-    /// Sends [item]; a queue left full has readiness checked again.
-    pub async fn send<T>(&self, sender: &mpsc::Sender<T>, item: T) -> Result<(), mpsc::error::SendError<T>> {
-        sender.send(item).await?;
-        if sender.capacity() == 0 {
-            self.0.notify();
+    /// Sends [item] in strict FIFO order; a full queue notifies readiness
+    /// immediately before waiting so the dispatcher pauses socket reads.
+    pub async fn send<T>(&self, sender: &mpsc::Sender<T>, item: T) -> Result<(), SendError<T>> {
+        let item = if self.waiting.get() == 0 {
+            match sender.try_send(item) {
+                Ok(()) => {
+                    if sender.capacity() == 0 {
+                        self.ready.notify();
+                    }
+                    return Ok(());
+                }
+                Err(TrySendError::Full(item)) => item,
+                Err(TrySendError::Closed(item)) => return Err(SendError(item)),
+            }
+        } else {
+            item
+        };
+
+        self.waiting.set(self.waiting.get().saturating_add(1));
+        let _guard = WaiterGuard { waiting: &self.waiting, drained: &self.drained };
+        self.ready.notify();
+        let _turn = self.order.lock().await;
+        let res = sender.send(item).await;
+        if res.is_ok() && sender.capacity() == 0 {
+            self.ready.notify();
         }
-        Ok(())
+        res
+    }
+}
+
+/// Default cap on queued items waiting inside [`InOrder`].
+const MAX_IN_ORDER_ITEMS: usize = 512;
+
+/// Frames to a queue in the order they came, for a service that takes the next
+/// one while the last still waits (a terminal's: its close must get through
+/// while the shell reads nothing). Calls that wait for room side by side are not
+/// woken in their order.
+///
+/// Bounded in both item count and queued bytes so a stalled consumer cannot
+/// grow the backlog without bound, and cancel-safe via an RAII mover guard.
+pub struct InOrder<T> {
+    waiting: RefCell<VecDeque<(T, usize)>>,
+    waiting_bytes: Cell<usize>,
+    max_items: usize,
+    max_bytes: usize,
+    /// A call is sending them.
+    moving: Cell<bool>,
+}
+
+struct MovingGuard<'a>(&'a Cell<bool>);
+
+impl Drop for MovingGuard<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
+impl<T> Default for InOrder<T> {
+    fn default() -> Self {
+        Self::with_limits(MAX_IN_ORDER_ITEMS, MAX_FRAME)
+    }
+}
+
+impl<T> InOrder<T> {
+    pub fn with_limits(max_items: usize, max_bytes: usize) -> Self {
+        Self {
+            waiting: RefCell::default(),
+            waiting_bytes: Cell::new(0),
+            max_items,
+            max_bytes,
+            moving: Cell::new(false),
+        }
+    }
+
+    /// Sends [item] once those before it are, or leaves it to the call that is
+    /// sending them. Returns `false` if the backlog is full.
+    pub async fn send(&self, sender: &mpsc::Sender<T>, item: T) -> bool {
+        self.send_sized(sender, item, 0).await
+    }
+
+    /// As [`send`], accounting for [bytes] against the backlog byte cap.
+    pub async fn send_sized(&self, sender: &mpsc::Sender<T>, item: T, bytes: usize) -> bool {
+        // If no mover is active (e.g. after a cancelled mover), opportunistically
+        // drain whatever the channel can take now so a full backlog cannot wedge.
+        if !self.moving.get() {
+            loop {
+                let Some((front, b)) = self.waiting.borrow_mut().pop_front() else { break };
+                match sender.try_send(front) {
+                    Ok(()) => {
+                        self.waiting_bytes.set(self.waiting_bytes.get().saturating_sub(b));
+                    }
+                    Err(TrySendError::Full(front)) => {
+                        self.waiting.borrow_mut().push_front((front, b));
+                        break;
+                    }
+                    Err(TrySendError::Closed(_)) => {
+                        self.waiting.borrow_mut().clear();
+                        self.waiting_bytes.set(0);
+                        return true;
+                    }
+                }
+            }
+        }
+        {
+            let mut q = self.waiting.borrow_mut();
+            if q.len() >= self.max_items || self.waiting_bytes.get().saturating_add(bytes) > self.max_bytes {
+                return false;
+            }
+            q.push_back((item, bytes));
+            self.waiting_bytes.set(self.waiting_bytes.get().saturating_add(bytes));
+        }
+        if self.moving.replace(true) {
+            return true;
+        }
+        let _moving = MovingGuard(&self.moving);
+        loop {
+            let next = {
+                let mut q = self.waiting.borrow_mut();
+                let popped = q.pop_front();
+                if let Some((_, b)) = &popped {
+                    self.waiting_bytes.set(self.waiting_bytes.get().saturating_sub(*b));
+                }
+                popped
+            };
+            let Some((next, _)) = next else { break };
+            if sender.send(next).await.is_err() {
+                self.waiting.borrow_mut().clear();
+                self.waiting_bytes.set(0);
+                break;
+            }
+        }
+        true
     }
 }
 
@@ -271,5 +428,122 @@ where
             }
             _ => result,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::{Future, poll_fn};
+    use std::task::Poll;
+    use tokio::task::{LocalSet, spawn_local};
+
+    const FRAMES: u32 = 1000;
+
+    /// Makes the calls as ntex's dispatcher does: each polled where it is made,
+    /// the first one that waits kept and polled there again, and those that
+    /// wait besides it run as tasks. What [queue] was given, in its order.
+    async fn dispatched<F>(mut queue: mpsc::Receiver<u32>, call: impl Fn(u32) -> F) -> Vec<u32>
+    where
+        F: Future<Output = ()> + 'static,
+    {
+        LocalSet::new()
+            .run_until(async {
+                let took = spawn_local(async move {
+                    let mut took = Vec::new();
+                    while took.len() < FRAMES as usize {
+                        took.push(queue.recv().await.unwrap());
+                    }
+                    took
+                });
+                let mut kept = None;
+                for n in 0..FRAMES {
+                    let mut call = Box::pin(call(n));
+                    if poll_fn(|cx| Poll::Ready(call.as_mut().poll(cx).is_pending())).await {
+                        if kept.is_none() {
+                            kept = Some(call);
+                        } else {
+                            spawn_local(call);
+                        }
+                    }
+                }
+                if let Some(kept) = kept {
+                    kept.await;
+                }
+                took.await.unwrap()
+            })
+            .await
+    }
+
+    #[tokio::test]
+    async fn frames_there_is_room_for_keep_their_order() {
+        let (tx, rx) = mpsc::channel(FRAMES as usize);
+        let gate = Rc::new(QueueGate::default());
+        let took = dispatched(rx, |n| {
+            let (tx, gate) = (tx.clone(), gate.clone());
+            async move {
+                gate.ready(Some(tx.clone())).await;
+                gate.send(&tx, n).await.unwrap();
+            }
+        })
+        .await;
+        assert!(took.is_sorted());
+    }
+
+    #[tokio::test]
+    async fn frames_that_wait_for_room_keep_their_order() {
+        let (tx, rx) = mpsc::channel(4);
+        let typed = Rc::new(InOrder::with_limits(FRAMES as usize + 1, MAX_FRAME));
+        let took = dispatched(rx, |n| {
+            let (tx, typed) = (tx.clone(), typed.clone());
+            async move {
+                assert!(typed.send(&tx, n).await);
+            }
+        })
+        .await;
+        assert!(took.is_sorted());
+    }
+
+    #[tokio::test]
+    async fn queue_gate_preserves_order_under_backpressure() {
+        let (tx, rx) = mpsc::channel(4);
+        let gate = Rc::new(QueueGate::default());
+        let took = dispatched(rx, |n| {
+            let (tx, gate) = (tx.clone(), gate.clone());
+            async move {
+                gate.send(&tx, n).await.unwrap();
+            }
+        })
+        .await;
+        assert_eq!(took, (0..FRAMES).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn in_order_recovers_after_cancelled_mover_and_caps_backlog() {
+        LocalSet::new()
+            .run_until(async {
+                let (tx, mut rx) = mpsc::channel(1);
+                let typed = Rc::new(InOrder::with_limits(2, 16));
+                // Fill the channel so the mover parks inside `sender.send`.
+                tx.try_send(0u32).unwrap();
+
+                let mut stalled = Box::pin(typed.send_sized(&tx, 1, 8));
+                assert!(poll_fn(|cx| Poll::Ready(stalled.as_mut().poll(cx).is_pending())).await);
+                // Queue up to the byte/item cap while the mover is parked.
+                assert!(typed.send_sized(&tx, 2, 8).await);
+                assert!(typed.send_sized(&tx, 3, 8).await);
+                assert!(!typed.send_sized(&tx, 4, 8).await, "item cap must reject overflow");
+
+                // Cancel the stalled mover: Drop guard must release `moving` so
+                // subsequent sends resume draining rather than deadlocking.
+                drop(stalled);
+                assert_eq!(rx.recv().await, Some(0));
+                let reader = spawn_local(async move {
+                    vec![rx.recv().await, rx.recv().await, rx.recv().await]
+                });
+                assert!(typed.send_sized(&tx, 5, 4).await);
+                assert_eq!(reader.await.unwrap(), vec![Some(2), Some(3), Some(5)]);
+            })
+            .await;
     }
 }

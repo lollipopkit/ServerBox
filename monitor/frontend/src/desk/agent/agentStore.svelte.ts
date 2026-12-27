@@ -6,6 +6,7 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 import { sessionOf, type ServerEntry } from '../../lib/servers.svelte'
 import { errorText } from '../../lib/errorText'
+import { rewrite } from '../../lib/rewrite'
 import { Draft } from './attachments.svelte'
 import { agentApi, type Answer, type Entry, type Flow, type FlowDetail, type FlowStatus, type LiveOutput, type OutLine, type Pending, type PermissionMode, type Choices, type TaskChoice } from '../../lib/agentApi'
 
@@ -33,6 +34,16 @@ export interface AgentRequest {
   /// When it was asked: a view mounted by the ask still takes it.
   at: number
 }
+
+/// The events of a task that came while it was being read.
+interface Meanwhile {
+  id: string
+  events: Record<string, unknown>[]
+}
+
+/// The events [`AgentStore.#follow`] takes. The output's lines are not among
+/// them: they are added to what is there, and the answer has those it had.
+const FOLLOWED = new Set<unknown>(['flow', 'pending', 'event'])
 
 export class AgentStore {
   readonly entry: ServerEntry
@@ -78,6 +89,7 @@ export class AgentStore {
   #retry = RETRY_MIN_MS
   #noticeTimer: ReturnType<typeof setTimeout> | null = null
   #detailSeq = 0
+  #meanwhile: Meanwhile | null = null
   /// The default mode being saved: one at a time, and a task started
   /// meanwhile waits for it, so it starts in the mode shown.
   #modeSave: Promise<void> = Promise.resolve()
@@ -217,6 +229,9 @@ export class AgentStore {
 
   async #loadDetail(id: string): Promise<void> {
     const seq = ++this.#detailSeq
+    const meanwhile: Meanwhile = { id, events: [] }
+    this.#meanwhile = meanwhile
+    const streaming = this.streaming
     try {
       const d = await agentApi.detail(this.entry, id)
       // A later open, or a close, wins.
@@ -228,8 +243,14 @@ export class AgentStore {
         this.#tailMeta.delete(id)
       }
       this.#upsert(d.flow)
+      // The answer is from somewhere in between, so the events are gone
+      // through again on it: they end at the latest whatever it had already.
+      this.streaming = streaming
+      for (const e of meanwhile.events) this.#follow(e)
     } catch (e) {
       if (seq === this.#detailSeq) this.error = errorText(e)
+    } finally {
+      if (this.#meanwhile === meanwhile) this.#meanwhile = null
     }
   }
 
@@ -240,8 +261,11 @@ export class AgentStore {
       const prev = this.defaultMode
       this.defaultMode = mode
       try {
-        const v = await agentApi.permissions(this.entry)
-        this.defaultMode = (await agentApi.savePermissions(this.entry, { ...v.permissions, defaultMode: mode })).permissions.defaultMode
+        const read = () => agentApi.permissions(this.entry)
+        const saved = await rewrite(await read(), read, (now) =>
+          agentApi.savePermissions(this.entry, { ...now.permissions, defaultMode: mode }, now.revision),
+        )
+        this.defaultMode = saved.permissions.defaultMode
       } catch (e) {
         this.defaultMode = prev
         throw e
@@ -297,11 +321,12 @@ export class AgentStore {
     if (this.detail?.flow.id === f.id) this.detail.flow = f
   }
 
-  #onEvent(e: Record<string, unknown>): void {
+  /// What says how a task stands rather than what was added to it: the same
+  /// after it is gone through twice.
+  #follow(e: Record<string, unknown>): void {
     switch (e.type) {
       case 'flow': {
         const f = e.flow as Flow
-        const before = this.flows.find((x) => x.id === f.id)?.status
         if (f.status !== 'running' && f.status !== 'queued' && f.status !== 'waiting') {
           this.#tailMeta.delete(f.id)
           if (this.detail?.flow.id === f.id) {
@@ -310,17 +335,37 @@ export class AgentStore {
           }
         }
         this.#upsert(f)
+        break
+      }
+      case 'pending':
+        if (this.detail && this.detail.flow.id === e.id) this.detail.pending = (e.pending as Pending | null) ?? null
+        break
+      case 'event':
+        if (this.detail?.flow.id === e.id) this.#piEvent(e.event as Record<string, unknown>)
+        break
+    }
+  }
+
+  #onEvent(e: Record<string, unknown>): void {
+    const read = this.#meanwhile
+    if (read && read.id === (e.type === 'flow' ? (e.flow as Flow).id : e.id) && FOLLOWED.has(e.type)) read.events.push(e)
+    switch (e.type) {
+      case 'flow': {
+        const f = e.flow as Flow
+        const before = this.flows.find((x) => x.id === f.id)?.status
+        this.#follow(e)
         if (before !== f.status) this.#maybeNotify(f)
         break
       }
+      case 'pending':
+      case 'event':
+        this.#follow(e)
+        break
       case 'removed':
         this.flows = this.flows.filter((f) => f.id !== e.id)
         if (this.openId === e.id) this.close()
         this.#dropDraft(String(e.id))
         this.#tailMeta.delete(String(e.id))
-        break
-      case 'pending':
-        if (this.detail && this.detail.flow.id === e.id) this.detail.pending = (e.pending as Pending | null) ?? null
         break
       case 'output':
         this.#output(
@@ -329,9 +374,6 @@ export class AgentStore {
           e.lines as OutLine[],
           typeof e.attempt === 'number' ? e.attempt : undefined,
         )
-        break
-      case 'event':
-        if (this.detail?.flow.id === e.id) this.#piEvent(e.event as Record<string, unknown>)
         break
       case 'resync':
         void this.refresh()
@@ -375,8 +417,8 @@ export class AgentStore {
     switch (e.type) {
       case 'entry_added': {
         const entry = e.entry as Entry | undefined
-        if (!entry || d.entries.some((x) => x.id === entry.id)) return
-        d.entries = [...d.entries, entry].sort((a, b) => a.seq - b.seq)
+        if (!entry) return
+        if (!d.entries.some((x) => x.id === entry.id)) d.entries = [...d.entries, entry].sort((a, b) => a.seq - b.seq)
         if (entry.message?.role === 'assistant') this.streaming = ''
         if (entry.message?.role === 'toolResult' && d.output?.toolCallId === entry.message.toolCallId) d.output = null
         break

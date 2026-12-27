@@ -17,7 +17,9 @@ import {
   displayChange,
   displayDraft,
   gibBytes,
+  hardwareDrafts,
   hwIssueText,
+  keepEdits,
   memoryChange,
   memoryDraft,
   moveItem,
@@ -226,6 +228,36 @@ describe('hardware and settings: the helpers', () => {
     expect(displayChange(h, { ...displayDraft(h), gpu: 'qxl' })).toEqual({ op: 'set_display', protocol: null, listen: null, gpu: 'qxl' })
   })
 
+  it('keeps the edits a sent change did not carry, on a guest read anew', () => {
+    const was = hardware()
+    const e = hardwareDrafts(was)
+    e.memory.gib = '4'
+    e.disks.scsi0.grow = '20'
+    e.disks.scsi0.bus = 'sata'
+    e.nics.net0.network = 'vmbr1'
+    e.nics.net0.mac = 'BC:24:11:00:00:02'
+    e.firmware.uefi = true
+    e.boot = [{ key: 'net0', on: true }, { key: 'ide2', on: true }, { key: 'scsi0', on: true }]
+
+    const moved = hardware({ nics: [{ ...was.nics[0], source: 'vmbr1' }] })
+    const next = keepEdits(e, was, moved, { op: 'update_nic', key: 'net0', network: 'vmbr1', link_up: true, firewall: null })
+    // Sent, so as the host has it; the MAC beside it was not.
+    expect(next.nics.net0).toEqual({ ...nicDraft(moved.nics[0]), mac: 'BC:24:11:00:00:02' })
+    expect([next.memory, next.disks.scsi0, next.firmware, next.boot]).toEqual([e.memory, e.disks.scsi0, e.firmware, e.boot])
+    // What nobody edited is what was read.
+    expect(keepEdits(next, moved, hardware({ cpu: { ...was.cpu, cores: 8 } }), null).cpu.cores).toBe('8')
+
+    // Grown: the size is the host's, the bus still to be saved.
+    const grown = hardware({ disks: [{ ...was.disks[0], size: 21 * 1024 ** 3 }, was.disks[1]] })
+    expect(keepEdits(e, was, grown, { op: 'grow_disk', key: 'scsi0', bytes: 20 * 1024 ** 3 }).disks.scsi0).toMatchObject({ grow: '21', bus: 'sata' })
+
+    // One disk gone, another in its place in the list.
+    const swapped = hardware({ disks: [was.disks[0], { ...was.disks[0], key: 'scsi1' }], boot: ['scsi0'] })
+    const after = keepEdits(e, was, swapped, { op: 'remove_disk', key: 'ide2', delete_volume: false })
+    expect(after.boot).toEqual([{ key: 'net0', on: true }, { key: 'scsi0', on: true }, { key: 'scsi1', on: false }])
+    expect(after.disks).toEqual({ scsi0: e.disks.scsi0, scsi1: hardwareDrafts(swapped).disks.scsi1 })
+  })
+
   it('builds a cloud-init edit from the read: a new password, or the one set kept or removed', () => {
     const state: VirtCloudInitState = {
       user: 'ubuntu',
@@ -284,6 +316,21 @@ describe('the hardware view', () => {
     expect(await screen.findByText(ll.virtHwLiveError({ why: 'CPU hotplug is off' }))).toBeInTheDocument()
     expect(virtHardware).toHaveBeenCalledTimes(2)
     expect(onchanged).toHaveBeenCalled()
+  })
+
+  it('leaves the other groups as they are being edited', async () => {
+    virtHardwareChange.mockResolvedValue({ outcome: null, error: null })
+    show()
+    const cores = await screen.findByLabelText(ll.virtCores())
+    await fireEvent.input(cores, { target: { value: '4' } })
+    await fireEvent.input(screen.getByLabelText(ll.virtMemoryGib()), { target: { value: '6' } })
+    virtHardware.mockResolvedValue({ hardware: hardware({ revision: 'd2', cpu: { ...hardware().cpu, cores: 4 } }), error: null })
+    await fireEvent.click(screen.getAllByRole('button', { name: ll.save() })[0])
+    await waitFor(() => expect(screen.getAllByRole('button', { name: ll.save() })[0]).toBeDisabled())
+    expect(cores).toHaveValue(4)
+    expect(screen.getByLabelText(ll.virtMemoryGib())).toHaveValue(6)
+    await fireEvent.click(screen.getAllByRole('button', { name: ll.save() })[1])
+    await waitFor(() => expect(virtHardwareChange).toHaveBeenLastCalledWith('qemu/100', 'd2', { op: 'set_memory', mib: 6144, min_mib: 1024, swap_mib: null }, undefined))
   })
 
   it('shows why the host refused, and reads again on a stale read', async () => {

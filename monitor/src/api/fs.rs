@@ -17,7 +17,8 @@ use sbm_fs::cap_dir::{CapDir, EntryKind, EntryMeta};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use futures::StreamExt;
 use ntex::util::Bytes;
@@ -27,6 +28,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use super::server::AppState;
 use super::ws::audit::{Action, Event, Kind, Outcome, peer_ip};
+use crate::utils::secrets::random_hex;
 use crate::core::fs_roots::{EntryStat, FsDenied, FsOpError, FsRoots, ResolvedParent};
 
 /// How much of a file is read per chunk. The same 32 KiB the SFTP path uses,
@@ -193,10 +195,14 @@ fn visible_roots(roots: &FsRoots) -> Vec<String> {
         .or_else(|| std::env::var_os("USERPROFILE"))
         .and_then(|home| std::fs::canonicalize(home).ok())
         .filter(|home| !roots.hides(home));
-    home.iter()
-        .chain(roots.as_slice())
-        .map(|p| exposed_path(p))
-        .collect()
+    // Once each: an account without a home of its own has `/` for one.
+    let mut shown: Vec<String> = Vec::new();
+    for path in home.iter().chain(roots.as_slice()).map(|p| exposed_path(p)) {
+        if !shown.contains(&path) {
+            shown.push(path);
+        }
+    }
+    shown
 }
 
 /// Where a file browser starts: the account's home directory, then the
@@ -222,19 +228,19 @@ pub async fn roots(
 /// thread.
 fn list_entry_views(roots: &FsRoots, raw_path: &str) -> Result<Vec<EntryView>, FsOpError> {
     let (dir, dir_path) = roots.open_dir(raw_path)?;
-    let dir_is_procfs = FsRoots::is_procfs_dir(&dir);
+    let listed = FsRoots::listed(&dir);
     let names = dir.list_names().map_err(FsOpError::Io)?;
     let mut entries = Vec::with_capacity(names.len());
     for entry in names {
-        let name_str = entry.name.to_string_lossy();
-        if is_staging_name(&name_str) {
-            continue;
-        }
         let entry_path = dir_path.join(&entry.name);
-        if roots.hides_in_dir(dir_is_procfs, &entry.name, &entry_path) {
+        let meta = dir.stat_nofollow(&entry.name).ok();
+        if is_staging_name(&entry.name.to_string_lossy()) && !abandoned(meta.as_ref()) {
             continue;
         }
-        entries.push(view_from_cap(&dir, &entry.name));
+        if roots.hides_in_dir(&listed, &entry.name, &entry_path, meta.as_ref()) {
+            continue;
+        }
+        entries.push(view_from_cap(&dir, &entry.name, meta.as_ref()));
     }
     Ok(entries)
 }
@@ -700,11 +706,11 @@ fn view_from_stat(stat: EntryStat) -> EntryView {
     view_from_meta(stat.name, &stat.meta, link_target)
 }
 
-/// One entry, described directly from its parent [`CapDir`] without following
-/// symlinks.
-fn view_from_cap(dir: &CapDir, name: &OsStr) -> EntryView {
+/// One entry, described by the [meta] read from its parent [`CapDir`] without
+/// following symlinks.
+fn view_from_cap(dir: &CapDir, name: &OsStr, meta: Option<&EntryMeta>) -> EntryView {
     let display = name.to_string_lossy().into_owned();
-    let Ok(meta) = dir.stat_nofollow(name) else {
+    let Some(meta) = meta else {
         return EntryView {
             name: display,
             kind: "other",
@@ -720,7 +726,7 @@ fn view_from_cap(dir: &CapDir, name: &OsStr) -> EntryView {
     } else {
         None
     };
-    view_from_meta(display, &meta, link_target)
+    view_from_meta(display, meta, link_target)
 }
 
 /// This exact state of a non-symlink entry, as an opaque token: modification
@@ -774,6 +780,17 @@ fn is_staging_name(name: &str) -> bool {
     name.contains(STAGING_MARK)
 }
 
+/// How long nothing was added to a staged copy before it is one that a killed
+/// agent left: it is listed then, so that it can be seen and removed.
+const ABANDONED: Duration = Duration::from_secs(24 * 60 * 60);
+
+fn abandoned(staged: Option<&EntryMeta>) -> bool {
+    staged
+        .and_then(|meta| meta.modified)
+        .and_then(|at| at.elapsed().ok())
+        .is_some_and(|quiet| quiet > ABANDONED)
+}
+
 /// A staged file pinned to its parent [`CapDir`] that is unlinked when this is
 /// dropped, unless [`Self::keep`] was called after it was renamed into place.
 struct Staged {
@@ -808,11 +825,16 @@ impl Drop for Staged {
 
 /// A short sibling name inside the destination's parent directory where a
 /// write parks its bytes until renamed into place.
+///
+/// Partly random: in a container the agent is process 1 every time, and a copy
+/// that a killed one left would have the first name of the next.
 fn staging_file_name() -> OsString {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
+    static RUN: OnceLock<String> = OnceLock::new();
+    let run = RUN.get_or_init(|| random_hex(4).unwrap_or_else(|_| std::process::id().to_string()));
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
-    OsString::from(format!("{STAGING_MARK}{}-{n}", std::process::id()))
+    OsString::from(format!("{STAGING_MARK}{run}-{n}"))
 }
 
 /// Shared filesystem operations for the MCP tools (`api::mcp`), under the
@@ -1190,7 +1212,7 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
 
         let cap = CapDir::open_root(&root).unwrap();
-        let listed = view_from_cap(&cap, OsStr::new("link.txt"));
+        let listed = view_from_cap(&cap, OsStr::new("link.txt"), cap.stat_nofollow(OsStr::new("link.txt")).ok().as_ref());
         assert_eq!(listed.kind, "link");
         assert_eq!(listed.version, None);
 
@@ -1206,5 +1228,22 @@ mod tests {
         let staged = staging_file_name();
         assert!(is_staging_name(&staged.to_string_lossy()));
         assert!(!is_staging_name("note.txt"));
+    }
+
+    #[test]
+    fn a_staged_copy_is_listed_once_nobody_writes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = std::fs::canonicalize(dir.path()).unwrap();
+        let staged = folder.join(staging_file_name());
+        let file = std::fs::File::create(&staged).unwrap();
+        let roots = FsRoots::from_canonical(vec![folder.clone()]);
+        let names = || {
+            let views = list_entry_views(&roots, folder.to_str().unwrap()).unwrap();
+            views.into_iter().map(|v| v.name).collect::<Vec<_>>()
+        };
+        assert!(names().is_empty(), "being written");
+
+        file.set_modified(std::time::SystemTime::now() - ABANDONED - Duration::from_secs(60)).unwrap();
+        assert_eq!(names(), [staged.file_name().unwrap().to_str().unwrap()], "left by a killed agent");
     }
 }

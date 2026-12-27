@@ -94,16 +94,6 @@ abstract class VirtBackupJob with _$VirtBackupJob {
     String? prune,
   }) = _VirtBackupJob;
 
-  /// What the design's Plan group shows as the guest selection: `All`, the
-  /// VMIDs, or the pool.
-  String get selectionLabel => pool != null
-      ? 'pool:$pool'
-      : all
-      ? 'all'
-      : vmids.isEmpty
-      ? '—'
-      : vmids.join(',');
-
   /// Whether this job takes [vmid] and no other guest: a list of exactly
   /// that VMID, not `all`, not a pool. Such a job is the guest's own plan,
   /// which its Plan group edits; any other job is the datacenter's.

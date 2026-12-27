@@ -14,9 +14,6 @@ class MonitorMcpCommandPolicy {
   final List<String> allow;
   final List<String> deny;
 
-  bool get isDefault =>
-      mode == modeAllowAll && allow.isEmpty && deny.isEmpty;
-
   Map<String, dynamic> toJson() => {
     'mode': mode,
     'allow': allow,

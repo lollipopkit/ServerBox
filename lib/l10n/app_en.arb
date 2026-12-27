@@ -459,10 +459,6 @@
   "@startMinimized": {
     "description": "Setting switch to start the desktop app hidden in the system tray."
   },
-  "bgRunNeedsNotification": "Running in the background needs an ongoing notification, and this app has no notification permission. Tap to allow notifications.",
-  "@bgRunNeedsNotification": {
-    "description": "User-facing label or message for bg run needs notification."
-  },
   "clearAllStatsContent": "Are you sure you want to clear all server connection statistics? This action cannot be undone.",
   "@clearAllStatsContent": {
     "description": "Action label for clear all stats content."
@@ -5987,15 +5983,6 @@
   "@inRange": {
     "description": "Prefix for the traffic moved within the chart's selected time range, followed by an arrow for the direction."
   },
-  "threadsFmt": "{count} threads",
-  "@threadsFmt": {
-    "description": "Button under the CPU chart that shows or hides one usage bar per logical processor.",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "workspace": "Workspace",
   "@workspace": {
     "description": "Name of the workspace tab: panes of several servers' views side by side."
@@ -7916,14 +7903,6 @@
   },
   "tailscaleViewAllPeers": "View all ({count})",
   "@tailscaleViewAllPeers": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "tailscaleShowMobileDevices": "Show mobile ({count})",
-  "@tailscaleShowMobileDevices": {
     "placeholders": {
       "count": {
         "type": "int"

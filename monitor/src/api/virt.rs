@@ -32,6 +32,7 @@ use crate::api::WebError;
 use crate::db::sealed::{self, Sealer};
 use crate::utils::lock::LockExt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ntex::http::StatusCode;
 use ntex::web::{self, HttpRequest, HttpResponse};
@@ -72,7 +73,7 @@ pub struct VirtState {
 
 /// How long a resolved console waits for its websocket: the ticket's own
 /// lifetime.
-const CONSOLE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+const CONSOLE_TTL: Duration = Duration::from_secs(30);
 
 pub(crate) struct PendingConsole {
     pub(crate) target: ConsoleTarget,
@@ -414,7 +415,7 @@ pub(crate) async fn guest_of(state: &AppState, backend: &Backend, id: &str, pass
     match backend {
         Backend::Pve(client) => client.load().await?.guests.into_iter().find(|g| g.id == id).ok_or_else(missing),
         Backend::Libvirt => {
-            let overview = run_libvirt(state, &libvirt::overview_script(), password, false, libvirt::parse_overview).await?;
+            let overview = run_libvirt(state, &libvirt::overview_script(), password, Script::Read, libvirt::parse_overview).await?;
             overview.domains.iter().find(|d| d.uuid == id).map(lv::guest_of).ok_or_else(missing)
         }
     }
@@ -440,7 +441,7 @@ pub async fn detail(
             Err(e) => Err(e),
         },
         Backend::Libvirt => {
-            run_libvirt(&state, &libvirt::domain_detail_script(&request.guest), password, false, libvirt::parse_domain_detail)
+            run_libvirt(&state, &libvirt::domain_detail_script(&request.guest), password, Script::Read, libvirt::parse_domain_detail)
                 .await
                 .map(|d| lv::detail_of(&d))
         }
@@ -523,7 +524,7 @@ pub async fn console(
         }
         Backend::Libvirt => {
             let script = libvirt::vnc_console_script(&request.guest);
-            match run_libvirt(&state, &script, password, false, libvirt::parse_vnc_console).await {
+            match run_libvirt(&state, &script, password, Script::Read, libvirt::parse_vnc_console).await {
                 Ok(info) => lv::vnc_target(&info, &request.guest)
                     .map(|t| (ConsoleTarget::Tcp { host: t.host, port: t.port }, t.password, t.password_known)),
                 Err(e) => Err(e),
@@ -663,7 +664,7 @@ pub(crate) async fn libvirt_snapshots(
     guest: &Guest,
     password: Option<&str>,
 ) -> Result<(Vec<sbm_virt::snapshot::Snapshot>, sbm_virt::snapshot::Chain), VirtError> {
-    let list: Vec<_> = run_libvirt(state, &libvirt::snapshots_script(&guest.id), password, false, libvirt::parse_snapshots)
+    let list: Vec<_> = run_libvirt(state, &libvirt::snapshots_script(&guest.id), password, Script::Read, libvirt::parse_snapshots)
         .await?
         .iter()
         .map(lv::snapshot_of)
@@ -671,7 +672,7 @@ pub(crate) async fn libvirt_snapshots(
     let raw = libvirt_chain(state, guest, password).await?;
     // Where an overlay can go; a host whose pools cannot be read just has
     // none to offer.
-    let pools = run_libvirt(state, &libvirt::storage_script(), password, false, libvirt::parse_storage)
+    let pools = run_libvirt(state, &libvirt::storage_script(), password, Script::Read, libvirt::parse_storage)
         .await
         .map(|s| s.pools)
         .unwrap_or_default();
@@ -684,7 +685,7 @@ pub(crate) async fn libvirt_chain(
     guest: &Guest,
     password: Option<&str>,
 ) -> Result<libvirt::snapshot::VirtSnapChain, VirtError> {
-    run_libvirt(state, &libvirt::snapshot::snap_chain_script(&guest.id), password, false, libvirt::snapshot::parse_snap_chain).await
+    run_libvirt(state, &libvirt::snapshot::snap_chain_script(&guest.id), password, Script::Read, libvirt::snapshot::parse_snap_chain).await
 }
 
 pub async fn snapshot(
@@ -743,7 +744,7 @@ async fn pve_snapshot(client: &Client, guest: &Guest, op: &SnapshotOp) -> Result
 }
 
 async fn libvirt_snapshot(state: &AppState, guest: &Guest, op: &SnapshotOp, password: Option<&str>) -> Result<(), VirtError> {
-    let action = |script: String| async move { run_libvirt(state, &script, password, true, libvirt::parse_action).await };
+    let action = |script: String| async move { run_libvirt(state, &script, password, Script::Copy, libvirt::parse_action).await };
     match op {
         SnapshotOp::Create { name, description, external, pool, .. } => {
             if !sbm_virt::snapshot::valid_name(name) {
@@ -758,7 +759,7 @@ async fn libvirt_snapshot(state: &AppState, guest: &Guest, op: &SnapshotOp, pass
             }
             let dir = match pool {
                 Some(pool) => {
-                    let storage = run_libvirt(state, &libvirt::storage_script(), password, false, libvirt::parse_storage).await?;
+                    let storage = run_libvirt(state, &libvirt::storage_script(), password, Script::Read, libvirt::parse_storage).await?;
                     let found = storage.pools.iter().find(|p| &p.name == pool).filter(|p| lv::pool_holds_files(p));
                     match found.and_then(|p| p.target.clone()) {
                         Some(dir) => Some(dir),
@@ -777,14 +778,14 @@ async fn libvirt_snapshot(state: &AppState, guest: &Guest, op: &SnapshotOp, pass
         }
         SnapshotOp::Revert { name, start } => {
             let check = libvirt::snapshot::snap_check_script(&guest.id, name);
-            if let Some(why) = run_libvirt(state, &check, password, false, libvirt::snapshot::snap_revert_refusal).await? {
+            if let Some(why) = run_libvirt(state, &check, password, Script::Read, libvirt::snapshot::snap_revert_refusal).await? {
                 return Err(VirtError::msg(ErrorKind::Unsupported, why));
             }
             action(libvirt::snapshot_revert_script(&guest.id, name, *start)).await
         }
         SnapshotOp::Delete { name } => {
             let check = libvirt::snapshot::snap_check_script(&guest.id, name);
-            let (refusal, leftovers) = run_libvirt(state, &check, password, false, |raw| {
+            let (refusal, leftovers) = run_libvirt(state, &check, password, Script::Read, |raw| {
                 Ok((libvirt::snapshot::snap_delete_refusal(raw)?, libvirt::snapshot::snap_delete_leftovers(raw)?))
             })
             .await?;
@@ -795,7 +796,7 @@ async fn libvirt_snapshot(state: &AppState, guest: &Guest, op: &SnapshotOp, pass
             let pools: Vec<String> = if leftovers.is_empty() {
                 Vec::new()
             } else {
-                let storage = run_libvirt(state, &libvirt::storage_script(), password, false, libvirt::parse_storage).await?;
+                let storage = run_libvirt(state, &libvirt::storage_script(), password, Script::Read, libvirt::parse_storage).await?;
                 let mut names: Vec<String> =
                     leftovers.iter().filter_map(|f| lv::pool_of_file(&storage.pools, f)).map(|p| p.name.clone()).collect();
                 names.sort();
@@ -803,7 +804,7 @@ async fn libvirt_snapshot(state: &AppState, guest: &Guest, op: &SnapshotOp, pass
                 names
             };
             let script = libvirt::snapshot_delete_script(&guest.id, name, &pools, &leftovers).map_err(|e| lv::error_of(&e, true))?;
-            run_libvirt(state, &script, password, true, libvirt::parse_snapshot_delete).await
+            run_libvirt(state, &script, password, Script::Copy, libvirt::parse_snapshot_delete).await
         }
     }
 }
@@ -830,7 +831,7 @@ pub async fn snapshot_diff(
         },
         Backend::Libvirt => {
             let script = libvirt::snapshot::snap_diff_script(&request.guest, &request.name);
-            run_libvirt(&state, &script, password, false, libvirt::snapshot::parse_snap_diff).await.map(|list| {
+            run_libvirt(&state, &script, password, Script::Read, libvirt::snapshot::parse_snap_diff).await.map(|list| {
                 list.into_iter()
                     .map(|d| sbm_virt::snapshot::Diff {
                         group: sbm_virt::snapshot::DiffGroup::of_libvirt(&d.group),
@@ -860,7 +861,7 @@ async fn pve_power(client: &Client, id: &str, action: PowerAction) -> Result<(),
 }
 
 async fn libvirt_power(state: &AppState, id: &str, action: PowerAction, password: Option<&str>) -> Result<(), VirtError> {
-    let overview = run_libvirt(state, &libvirt::overview_script(), password, false, libvirt::parse_overview).await?;
+    let overview = run_libvirt(state, &libvirt::overview_script(), password, Script::Read, libvirt::parse_overview).await?;
     let domain = overview
         .domains
         .iter()
@@ -879,17 +880,17 @@ async fn libvirt_power(state: &AppState, id: &str, action: PowerAction, password
             Err(libvirt::VirtError::InvalidState { .. }) if gone_is_fine => Ok(()),
             other => other,
         };
-        run_libvirt(state, &libvirt::action_script(step, &domain.uuid), password, true, parse).await?;
+        run_libvirt(state, &libvirt::action_script(step, &domain.uuid), password, Script::Change, parse).await?;
     }
     Ok(())
 }
 
 async fn libvirt_view(state: &AppState, password: Option<&str>) -> Result<HostView, VirtError> {
-    let overview = run_libvirt(state, &libvirt::overview_script(), password, false, libvirt::parse_overview).await?;
+    let overview = run_libvirt(state, &libvirt::overview_script(), password, Script::Read, libvirt::parse_overview).await?;
     let read = state.virt.libvirt.lock().await.pool_types.is_some();
     if !read {
         // Best effort: where it cannot be said, every type is offered.
-        let types = run_libvirt(state, &libvirt::pool_types_script(), password, false, |raw| {
+        let types = run_libvirt(state, &libvirt::pool_types_script(), password, Script::Read, |raw| {
             Ok(libvirt::parse_pool_types(raw))
         })
         .await
@@ -904,28 +905,83 @@ async fn libvirt_view(state: &AppState, password: Option<&str>) -> Result<HostVi
     Ok(lv::view_of(&overview, &mut lv_state.rates, at, pool_types.as_deref(), false))
 }
 
+/// What a libvirt script does, which is how long it may take. One ended before
+/// that stops half way, its clean-up with it, while libvirt goes on with what
+/// it was asked: `[remote_access.exec]`'s limit holds for reading alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Script {
+    Read,
+    /// A start that reads a saved guest's memory, a pool read again.
+    Change,
+    /// The disk of a copy, a snapshot's memory and a merged overlay go through
+    /// one `virsh` call, so this is a disk's time: 2 TB at 100 MB/s.
+    Copy,
+}
+
+impl Script {
+    fn limit(self) -> Duration {
+        match self {
+            Script::Read => Duration::ZERO,
+            Script::Change => Duration::from_secs(600),
+            Script::Copy => Duration::from_secs(6 * 3600),
+        }
+    }
+}
+
 /// Runs a libvirt script and parses it: as this account, and through sudo
 /// once libvirt has refused it (from then on, every time).
+///
+/// A definition holds the passwords of its consoles, and a seed the hash of
+/// its user's: through sudo the script is a private file.
 pub(crate) async fn run_libvirt<T>(
     state: &AppState,
     script: &str,
     password: Option<&str>,
-    action: bool,
+    does: Script,
     parse: impl Fn(&str) -> Result<T, libvirt::VirtError>,
 ) -> Result<T, VirtError> {
-    let limits = &state.remote_access.exec;
+    let action = does != Script::Read;
+    let mut limits = state.remote_access.exec.clone();
+    limits.timeout = limits.timeout.max(does.limit());
+    let late = || {
+        let kind = if action { ErrorKind::ActionFailed } else { ErrorKind::Unreachable };
+        VirtError::msg(kind, format!("virsh did not answer in {} s", limits.timeout.as_secs()))
+    };
     let mut refused = None;
     if !state.virt.libvirt.lock().await.via_sudo {
-        let out = machine::as_self(script, limits).await.map_err(unreachable)?;
+        let out = machine::as_self(script, &limits).await.map_err(unreachable)?;
+        if out.timed_out {
+            return Err(late());
+        }
         match parse(&combined(&out)) {
             Err(libvirt::VirtError::PermissionDenied { message }) => {
+                // Only cache `via_sudo = true` when libvirt daemon/socket/ACL
+                // refused the connection (or on read probes), not for one-off
+                // file/NVRAM permission checks under `/var/lib/libvirt/...`.
+                let lower = message.to_ascii_lowercase();
+                let is_daemon_refusal = does == Script::Read
+                    || lower.contains("failed to connect to the hypervisor")
+                    || lower.contains("failed to connect socket")
+                    || lower.contains("polkit")
+                    || lower.contains("authentication unavailable")
+                    || lower.contains("authentication failed")
+                    || lower.contains("not authorized")
+                    || lower.lines().any(|l| {
+                        let l = l.trim();
+                        l.starts_with("error: access denied") || l.starts_with("access denied:")
+                    });
+                if is_daemon_refusal {
+                    state.virt.libvirt.lock().await.via_sudo = true;
+                }
                 refused = Some(message);
-                state.virt.libvirt.lock().await.via_sudo = true;
             }
             other => return other.map_err(|e| lv::error_of(&e, action)),
         }
     }
-    let out = machine::as_root(script, password, limits).await.map_err(unreachable)?;
+    let out = machine::as_root_private(script, password, &limits).await.map_err(unreachable)?;
+    if out.timed_out {
+        return Err(late());
+    }
     if let Some(e) = lv::sudo_refusal(&out.stderr, password.is_some()) {
         return Err(e);
     }

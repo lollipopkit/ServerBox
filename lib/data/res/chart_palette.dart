@@ -101,25 +101,11 @@ abstract final class ChartPalette {
   /// this under [cpu], so the two are a lightness step apart as well as 60°.
   static Color get mem => _series.mem;
 
-  /// Never drawn beside the network, so it can have its colour.
-  static Color get swap => _series.netRx;
-
-  /// Disk *usage*, which is never drawn beside the two rates below.
-  static Color get disk => _series.diskWrite;
-
   static Color get diskRead => _series.diskRead;
   static Color get diskWrite => _series.diskWrite;
 
   static Color get netRx => _series.netRx;
   static Color get netTx => _series.netTx;
-
-  static Color get gpu => _series.diskRead;
-  static Color get temp => _series.netTx;
-  static Color get battery => _series.netRx;
-
-  /// What a reading over `kServerAlertPercent` is drawn in — see
-  /// [StatePalette.warn], which is the same amber for the same reason.
-  static const warn = StatePalette.warn;
 }
 
 /// What a thing that is either working or not is drawn in.

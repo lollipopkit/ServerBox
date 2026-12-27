@@ -482,7 +482,7 @@ impl Default for HttpFetch {
     fn default() -> Self {
         crate::utils::http::install_crypto();
         Self {
-            client: reqwest::Client::builder()
+            client: crate::utils::http::through_env_proxy(reqwest::Client::builder())
                 .connect_timeout(Duration::from_secs(15))
                 .timeout(Duration::from_secs(90))
                 // GitHub's API refuses a request without one (`api::update`).

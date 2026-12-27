@@ -175,6 +175,5 @@ TmuxLaunchPlan buildChosenTmuxLaunchPlan(
       ),
       sessionName: sessionName,
     ),
-    _ => const TmuxLaunchPlan.none(),
   };
 }

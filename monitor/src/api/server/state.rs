@@ -11,7 +11,7 @@ use crate::{
     core::config::Config,
     core::remote_access::RemoteAccess,
     core::trusted_proxies::TrustedProxies,
-    monitoring::{LiveSettings, SystemMetrics},
+    monitoring::{LiveSettings, SampleLog, SystemMetrics},
     monitoring::velocity::VelocityManager,
     utils::error::{MonitorError, Result},
 };
@@ -94,6 +94,8 @@ pub type WebError = ntex::web::WebError<Agent>;
 pub struct AppState {
     pub config: Arc<Config>,
     pub db: SqlitePool,
+    /// The samples not yet in the database — see `monitoring::SampleLog`.
+    pub samples: Arc<SampleLog>,
     pub current_metrics: Arc<RwLock<Option<SystemMetrics>>>,
     pub velocity_manager: Arc<RwLock<VelocityManager>>,
     /// Settings that apply immediately on save — see `LiveSettings` doc
@@ -163,6 +165,9 @@ pub struct AppState {
     /// The PVE session and the libvirt rate history kept between the
     /// Virtualization page's requests — see `api::virt`.
     pub virt: Arc<crate::api::virt::VirtState>,
+    /// Changes that outlasted the request they came with — see
+    /// `api::operations`.
+    pub operations: Arc<crate::api::operations::Operations>,
     /// Serialises every read-modify-write of `config.toml`.
     ///
     /// `config_file::write` is atomic, so no reader ever sees a half-written
@@ -299,6 +304,7 @@ impl AppState {
             remote_access.terminal.detached_timeout,
         ));
         Arc::new(Self {
+            samples: Arc::new(SampleLog::new(db.clone())),
             remote_access: Arc::new(remote_access),
             tls_active,
             trusted_proxies,
@@ -330,6 +336,7 @@ impl AppState {
             )),
             apps: Arc::new(crate::apps::Apps::new(sqlite_file_of(&db).as_deref())),
             virt: Arc::new(crate::api::virt::VirtState::default()),
+            operations: Arc::default(),
             config,
             db,
             current_metrics: Arc::new(RwLock::new(None)),

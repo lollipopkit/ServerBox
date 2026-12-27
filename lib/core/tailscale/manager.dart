@@ -608,13 +608,6 @@ final class TailscaleManager {
     }
   }
 
-  /// Cached peer addresses (IPv4, IPv6, DNS names) per account ID from recent
-  /// [fetchStatus] calls, formatted for `RoutePlanner.tailscalePeersByAccountId`.
-  Map<String, Set<String>> cachedPeerAddressesByAccountId() => {
-    for (final entry in _cachedStatus.entries)
-      entry.key: _peerAddressesOf(entry.value),
-  };
-
   /// Best-effort peer address lookup for save-time validation warnings.
   ///
   /// Uses fresh cached peers when available and queries already-running

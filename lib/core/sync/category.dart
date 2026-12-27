@@ -1,6 +1,5 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show LlmStores;
-import 'package:flutter/foundation.dart';
 import 'package:server_box/data/store/picked_files.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -71,9 +70,6 @@ enum SyncCategory {
 
   /// Whether this device syncs it now.
   bool get on => group.on;
-
-  /// The switches that decide [on], to listen to.
-  Listenable get changes => group.changes;
 
   /// The category of a record of collection [c] (see `SyncRecorder`); null
   /// for one every sync carries.

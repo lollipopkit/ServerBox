@@ -78,6 +78,8 @@ struct Api {
     routes: HashMap<String, Route>,
     task_states: Vec<&'static str>,
     task_exit: String,
+    /// How many questions about a task are lost with their connection.
+    tasks_lost: usize,
     /// `GET .../status/current`; None answers 404.
     current: Option<Value>,
     current_first: Vec<Value>,
@@ -110,6 +112,7 @@ impl Default for Api {
             routes: HashMap::new(),
             task_states: vec!["stopped"],
             task_exit: "OK".into(),
+            tasks_lost: 0,
             current: None,
             current_first: Vec::new(),
             ticket_gate: None,
@@ -193,6 +196,10 @@ impl Http for FakeHttp {
                 a.headers.push(req.headers.iter().cloned().collect());
                 if let Some(route) = a.routes.get(&key) {
                     return Ok(ok(route(&body)));
+                }
+                if key.contains("/tasks/") && a.tasks_lost > 0 {
+                    a.tasks_lost -= 1;
+                    return Err(TransportError::Unreachable("connection reset".into()));
                 }
                 if key != "POST /access/ticket" {
                     None
@@ -367,6 +374,9 @@ fn parses_nodes_and_guests_skipping_storage_and_sdn() {
 
     let locked = &r.guests[3];
     assert_eq!(locked.state, GuestState::Backup);
+    // Which of the two it was taken of is the uptime's to say.
+    assert!(Guest { uptime: Some(60), ..locked.clone() }.runs());
+    assert!(!Guest { uptime: None, ..locked.clone() }.runs());
     assert_eq!(locked.state_reason.as_deref(), Some("backup"));
     // PVE lets a VM under backup be paused, and nothing else.
     assert_eq!(locked.actions, actions(&[Suspend]));
@@ -875,6 +885,27 @@ async fn power_waits_for_the_upid_task_to_stop() {
     let polls: Vec<&String> = a.paths.iter().filter(|p| p.contains("/tasks/")).collect();
     assert_eq!(polls.len(), 3);
     assert!(polls[0].contains("UPID%3Apve%3A0001"), "{}", polls[0]);
+}
+
+#[tokio::test]
+async fn a_task_is_waited_for_over_a_lost_connection_with_the_same_ticket() {
+    let api = Fake::with(|a| {
+        a.resources = resources_fixture();
+        a.task_states = vec!["running", "stopped"];
+        a.tasks_lost = 5;
+    });
+    let pve = api.client(password("pw"));
+    let view = pve.load().await.unwrap();
+    pve.power(&view.guests[2], PowerAction::Suspend).await.unwrap();
+    // No other login: one with a second factor would need another code.
+    assert_eq!(api.count("POST /access/ticket"), 1);
+    assert_eq!(api.api().paths.iter().filter(|p| p.contains("/tasks/")).count(), 7);
+
+    // A host that stays away ends it, with where to look for the task.
+    api.api().tasks_lost = usize::MAX;
+    let pve = api.client_with(password("pw"), Arc::new(TickingClock::default()), Duration::from_millis(20));
+    let e = pve.power(&view.guests[2], PowerAction::Suspend).await.unwrap_err();
+    assert!(matches!(e.detail.as_deref(), Some(Detail::TaskStillRunning { .. })), "{e:?}");
 }
 
 #[tokio::test]

@@ -72,7 +72,18 @@ export function fmtTime(ts: string, opts: { withDate?: boolean } = {}): string {
 /// through here, so the clock setting reaches all of them.
 export function fmtDate(at: Date | number, options: Intl.DateTimeFormatOptions, locale?: string): string {
   const withClock = options.hour !== undefined || options.timeStyle !== undefined
-  return new Intl.DateTimeFormat(locale, withClock ? { ...options, hourCycle: displayPrefs.time === '12' ? 'h12' : 'h23' } : options).format(at)
+  return formatter(locale, withClock ? { ...options, hourCycle: displayPrefs.time === '12' ? 'h12' : 'h23' } : options).format(at)
+}
+
+/// Kept: making one takes some fifty times as long as using it, and a list of
+/// files asks for the same one on every row.
+const formatters = new Map<string, Intl.DateTimeFormat>()
+
+function formatter(locale: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${locale ?? ''} ${JSON.stringify(options)}`
+  let made = formatters.get(key)
+  if (!made) formatters.set(key, (made = new Intl.DateTimeFormat(locale, options)))
+  return made
 }
 
 /// A date and time in full, for a moment that may be any day.

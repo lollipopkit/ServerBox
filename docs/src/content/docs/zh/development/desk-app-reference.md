@@ -19,7 +19,9 @@ description: Desk 应用与 Monitor 面板 Desk 之间的约定，包括沙箱�
 `Content-Security-Policy: sandbox allow-scripts allow-forms; default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'`，
 因此即使直接打开软件包，也仍处于沙箱中。
 
-沙箱不能阻止应用发送它读取到的内容：`connect-src 'none'` 会阻止请求，但 frame 可以导航到任意 URL；在 Chromium 中，WebRTC 也不受 `connect-src` 限制。因此，Desk 只通过交给 frame 首个页面的 `MessagePort` 与应用通信；frame 加载其他页面时，Desk 会关闭 bridge 并移除 frame，因此应用导航到的页面不能再以应用身份操作。**获准的应用可以读取其权限允许的所有内容**，批准对话框会说明这一点。
+应用的 frame 位于 Monitor 提供的页面中，该页面的 `frame-src 'self'` 使 frame 只能停留在这个 Monitor 上，导航到其他地址会被阻止。Desk 只通过交给 frame 首个页面的 `MessagePort` 与应用通信；frame 加载其他页面时，Desk 会关闭 bridge 并移除 frame。
+
+沙箱不能阻止应用发送它读取到的内容：`connect-src 'none'` 会阻止请求，但在 Chromium 中 WebRTC 不受 `connect-src` 限制，`openUrl` 也可以打开由应用指定的地址。**获准的应用可以读取其权限允许的所有内容**，批准对话框会说明这一点。
 
 ## Manifest
 

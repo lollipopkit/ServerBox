@@ -222,8 +222,11 @@ export class TerminalSession {
   /// forgotten: `connect` sends `attach` whenever a handle is stored, and
   /// reusing a dropped shell for a container or a tmux session would show
   /// something other than what was asked for. Passing `null` — Resume — keeps
-  /// attaching, and that is the way back to the old session. The agent is not
-  /// told to close it: it is not this tab's to end, and it times out.
+  /// attaching, and that is the way back to the old session.
+  ///
+  /// The shell this session has on screen ends with it: nothing here can rejoin
+  /// it once its handle is forgotten, and the agent has a slot for few. One it
+  /// only holds the handle of is not this tab's to end, and times out.
   async start(
     renderer: Renderer,
     credential: Credential | null,
@@ -239,6 +242,7 @@ export class TerminalSession {
     this.target = target
     this.finished = false
     if (credential) {
+      if (this.phase === 'running') this.send({ type: 'close' })
       this.clearStored()
       this.handle = null
       this.rendered = 0
@@ -283,6 +287,12 @@ export class TerminalSession {
 
   private async connect() {
     const generation = ++this.connectionGeneration
+    // One connection at a time. Its events are no longer listened to, and to
+    // the agent an open one is a shell somebody is using.
+    this.clearHeartbeat()
+    const previous = this.socket
+    this.socket = null
+    previous?.close()
     const entry = servers.list.find((s) => s.id === servers.currentId)
     if (!entry) {
       this.fail('No server selected')

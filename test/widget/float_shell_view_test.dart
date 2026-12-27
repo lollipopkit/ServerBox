@@ -1,13 +1,17 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/data/model/app/float_shell.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
 import 'package:server_box/data/provider/ai/agent_shell.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/agent/shell.dart';
 import 'package:server_box/view/page/agent/view.dart';
+import 'package:server_box/view/widget/float_shell.dart';
 
 import '../helpers/test_db.dart';
 
@@ -155,5 +159,58 @@ void main() {
 
     await settle(tester);
     expect(sheet, findsNothing);
+  });
+
+  testWidgets('every move between two frames counts', (tester) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final geometry = agentShellGeometry;
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: ResponsivePoints.builder,
+        home: Scaffold(
+          body: Stack(
+            children: [
+              FloatShell(
+                area: const Size(1600, 1000),
+                visible: true,
+                mode: FloatShellMode.expanded,
+                geometry: geometry,
+                title: 'title',
+                icon: Icons.abc,
+                onExpand: () {},
+                onCollapse: () {},
+                onHide: () {},
+                builder: (_) => const SizedBox.expand(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+
+    // A mouse that reports more often than the screen is drawn.
+    final title = find.text('title');
+    Future<void> drag(Offset step) async {
+      final mouse = await tester.startGesture(tester.getCenter(title), kind: PointerDeviceKind.mouse);
+      for (var i = 0; i < 10; i++) {
+        await mouse.moveBy(step);
+      }
+      await mouse.up();
+      await settle(tester);
+    }
+
+    final from = tester.getTopLeft(title);
+    await drag(const Offset(-10, -5));
+    final moved = tester.getTopLeft(title) - from;
+    // The first few pixels are what makes it a drag.
+    expect(moved.dx, inInclusiveRange(-100, -80));
+    expect(moved.dy, inInclusiveRange(-50, -40));
+
+    // Thrown past the corner: kept where it is shown, which is inside.
+    await drag(const Offset(-400, -400));
+    expect(geometry.offset, const Offset(FloatShellGeometry.margin, FloatShellGeometry.margin));
   });
 }

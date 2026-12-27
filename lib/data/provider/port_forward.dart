@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart';
@@ -937,7 +936,7 @@ class _RemoteForwardEntry extends _ForwardEntry {
   final SSHRemoteForward forward;
   final String remoteHost;
   final int remotePort;
-  final List<_ActiveConnection> _connections = [];
+  final List<SshTunnelBridge> _connections = [];
   StreamSubscription<SSHForwardChannel>? _subscription;
   Future<void>? _localClose;
   Future<void>? _remoteClose;
@@ -953,35 +952,27 @@ class _RemoteForwardEntry extends _ForwardEntry {
   void start() {
     _subscription = forward.connections.listen((channel) async {
       if (_closed) {
-        unawaited(channel.close().catchError((_) {}));
+        channel.destroy();
         return;
       }
       try {
         final socket = await connectTcpSocket(remoteHost, remotePort);
         if (_closed) {
           socket.destroy();
-          unawaited(channel.close().catchError((_) {}));
+          channel.destroy();
           return;
         }
-        final conn = _ActiveConnection(socket: socket, forward: channel);
+        final conn = SshTunnelBridge(socket, DartSshTunnelChannel(channel));
         _connections.add(conn);
-        final pipe1 = channel.stream
-            .cast<List<int>>()
-            .pipe(socket)
-            .catchError((_) {});
-        final pipe2 = socket
-            .cast<List<int>>()
-            .pipe(channel.sink)
-            .catchError((_) {});
         unawaited(
-          Future.wait([pipe1, pipe2]).whenComplete(() {
+          conn.pipe().whenComplete(() {
             _connections.remove(conn);
             return conn.close();
           }),
         );
       } catch (e, s) {
         Loggers.app.warning('Remote forward connection failed', e, s);
-        unawaited(channel.close().catchError((_) {}));
+        channel.destroy();
       }
     });
   }
@@ -1014,22 +1005,6 @@ class _RemoteForwardEntry extends _ForwardEntry {
       // Cancel removed the handle from the client, so close only its stream.
       forward.close();
     }
-  }
-}
-
-class _ActiveConnection {
-  final Socket socket;
-  final SSHForwardChannel forward;
-
-  _ActiveConnection({required this.socket, required this.forward});
-
-  Future<void> close() async {
-    try {
-      socket.destroy();
-    } catch (_) {}
-    try {
-      await forward.close();
-    } catch (_) {}
   }
 }
 

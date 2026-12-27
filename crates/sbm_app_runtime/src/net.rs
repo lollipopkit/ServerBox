@@ -16,7 +16,7 @@
 //! allowlisted.
 
 use std::collections::BTreeSet;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use url::{Host, Url};
 
@@ -566,41 +566,6 @@ impl HttpPolicy {
             return Err(format!("host `{norm_host}` ({canon}) is not in manifest httpAllow"));
         }
         Ok(())
-    }
-
-    /// Resolves [url] via the system DNS resolver and checks every returned IP.
-    pub async fn resolve_and_check(&self, url: &Url) -> Result<Vec<SocketAddr>, String> {
-        let Some(host) = url.host() else {
-            return Err("URL is missing a host".into());
-        };
-        let Some(port) = url.port_or_known_default() else {
-            return Err("URL is missing a port".into());
-        };
-        match host {
-            Host::Ipv4(v4) => {
-                let ip = IpAddr::V4(v4);
-                self.check_resolved_ip(&v4.to_string(), port, ip)?;
-                Ok(vec![SocketAddr::new(ip, port)])
-            }
-            Host::Ipv6(v6) => {
-                let ip = IpAddr::V6(v6);
-                self.check_resolved_ip(&v6.to_string(), port, ip)?;
-                Ok(vec![SocketAddr::new(ip, port)])
-            }
-            Host::Domain(domain) => {
-                let addrs: Vec<SocketAddr> = tokio::net::lookup_host((domain, port))
-                    .await
-                    .map_err(|e| format!("DNS resolution failed for `{domain}`: {e}"))?
-                    .collect();
-                if addrs.is_empty() {
-                    return Err(format!("DNS returned no addresses for `{domain}`"));
-                }
-                for addr in &addrs {
-                    self.check_resolved_ip(domain, port, addr.ip())?;
-                }
-                Ok(addrs)
-            }
-        }
     }
 }
 

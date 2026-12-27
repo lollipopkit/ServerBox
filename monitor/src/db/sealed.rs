@@ -320,7 +320,8 @@ fn load_or_create(path: &Path) -> std::io::Result<Zeroizing<[u8; KEY_LEN]>> {
         // Whole on the disk before it has a name, and given one only if
         // there is none: two processes starting at once both end with the
         // key that won.
-        let tmp = path.with_extension(format!("tmp-{}-{}", std::process::id(), crate::utils::secrets::random_hex(4).map_err(std::io::Error::other)?));
+        let suffix = format!(".tmp-{}-{}", std::process::id(), crate::utils::secrets::random_hex(4).map_err(std::io::Error::other)?);
+        let tmp = crate::core::config_file::beside(path, &suffix);
         let text = Zeroizing::new(hex::encode(&key[..]) + "\n");
         let linked = crate::core::config_file::write_private_new(&tmp, text.as_bytes()).and_then(|()| std::fs::hard_link(&tmp, path));
         let _ = std::fs::remove_file(&tmp);

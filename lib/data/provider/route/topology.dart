@@ -7,7 +7,7 @@ import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/provider/server/all.dart';
-import 'package:server_box/data/provider/server/single.dart';
+import 'package:server_box/data/provider/server/reconnect.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
 import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -48,16 +48,6 @@ class RouteCredentialsNotifier extends Notifier<List<Credential>> {
   void delete(String id) {
     Stores.credential.deleteById(id);
     state = Stores.credential.fetch();
-  }
-
-  /// Promotes an owned credential to shared in place.
-  Credential promote(String credId, {String? name}) {
-    final promoted = Stores.credential.promoteToShared(credId, name: name);
-    state = Stores.credential.fetch();
-    unawaited(
-      ref.read(serversProvider.notifier).reloadRoutes(refreshConnections: false),
-    );
-    return promoted;
   }
 }
 
@@ -322,6 +312,9 @@ class RouteNodesNotifier extends Notifier<List<Node>> {
 
 void _refreshTopologyAffectedServers(Ref ref, Set<String> serverIds) {
   if (serverIds.isEmpty) return;
+  // What stopped them before is what has changed.
+  serverIds.forEach(TryLimiter.reset);
+  final kept = serversKeptConnected(ref.read, serverIds);
   unawaited(() async {
     try {
       await ref
@@ -331,14 +324,6 @@ void _refreshTopologyAffectedServers(Ref ref, Set<String> serverIds) {
       Loggers.app.warning('Reload routes after topology change', e, s);
     }
     if (!ref.mounted) return;
-    final serversState = ref.read(serversProvider);
-    for (final sid in serverIds) {
-      if (!serversState.servers.containsKey(sid)) continue;
-      if (serversState.manualDisconnectedIds.contains(sid)) continue;
-      TryLimiter.reset(sid);
-      final notifier = ref.read(serverProvider(sid).notifier);
-      notifier.closeConnection();
-      unawaited(notifier.refresh());
-    }
+    reconnectServers(ref.read, kept, why: 'topology change');
   }());
 }

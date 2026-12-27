@@ -50,8 +50,9 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use super::server::AppState;
 use super::authz;
+use super::revision;
 use super::ws::audit::{Action, Event, Kind, Outcome, peer_ip};
-use crate::core::config::{PushConfig, validate_push_rate};
+use crate::core::config::{Config, PushConfig, validate_push_rate};
 use crate::core::config_file;
 use crate::monitoring::push::{PushRateLimiter, Secret, canonical_type, literal, secrets, send_notification, validate};
 
@@ -213,12 +214,18 @@ pub async fn list(
         Err(e) => return Ok(super::respond::config_unreadable(&e)),
     };
 
-    Ok(HttpResponse::Ok().json(&ListResponse {
+    Ok(answer(&config))
+}
+
+/// The channels of [config], as `GET` and `PUT /push` answer them.
+fn answer(config: &Config) -> HttpResponse {
+    let shown = ListResponse {
         pushes: config.get_push().iter().map(view).collect(),
         push_rate: config.get_monitoring().push_rate,
         push_types: OFFERED_TYPES,
         applies_on_restart: true,
-    }))
+    };
+    revision::answer(&shown, &(&shown.pushes, &shown.push_rate))
 }
 
 pub async fn replace(
@@ -250,6 +257,10 @@ pub async fn replace(
         Err(e) => return Ok(super::respond::config_unreadable(&e)),
     };
     let existing = config.get_push();
+    let shown: Vec<PushView> = existing.iter().map(view).collect();
+    if let Some(refused) = revision::moved(&req, &(&shown, &config.get_monitoring().push_rate)) {
+        return Ok(refused);
+    }
 
     let resolved = match resolve_all(pushes, &existing) {
         Ok(resolved) => resolved,
@@ -295,12 +306,7 @@ pub async fn replace(
     // Read back rather than echoing what was sent: the response has to carry
     // the `from_index` positions the editor will send next time, and after a
     // reorder those are the new ones.
-    Ok(HttpResponse::Ok().json(&ListResponse {
-        pushes: config.get_push().iter().map(view).collect(),
-        push_rate,
-        push_types: OFFERED_TYPES,
-        applies_on_restart: true,
-    }))
+    Ok(answer(&config))
 }
 
 pub async fn test(

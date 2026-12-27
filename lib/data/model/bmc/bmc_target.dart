@@ -41,9 +41,6 @@ abstract class BmcTarget with _$BmcTarget {
   /// Parsed HTTPS URI matching `sbm_redfish::client::parse_base`, or null.
   Uri? get uri => BmcCfg.parseUri(addr);
 
-  /// Port to connect to (443 by default), or null when [addr] is invalid.
-  int? get port => uri?.port;
-
   /// Ready to dial: valid HTTPS URL and a credential id.
   bool get isComplete => uri != null && credId?.isNotEmpty == true;
 

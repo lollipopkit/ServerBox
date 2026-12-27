@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm/fl_pi_llm.dart' show LlmPermissionMode;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/core/utils/app_foreground.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/monitor/agent_endpoint.dart';
@@ -20,6 +22,9 @@ import 'package:server_box/data/provider/server/single.dart';
 
 /// A task of a monitor agent: which server, which task.
 typedef RemoteTaskRef = ({String serverId, String flowId});
+
+/// Tasks an agent found, and the endpoint identities of that agent.
+typedef RemoteTaskHits = ({List<MonitorAgentFlow> flows, Set<String>? agentEndpoints});
 
 /// The Agent mode tasks of every server whose monitor agent runs them for
 /// this account, listed in the Agent's history beside the device's own
@@ -87,6 +92,9 @@ abstract final class RemoteAgentTasks {
 
   static final _links = <String, _Link>{};
   static int _followers = 0;
+
+  /// No stream is held open for an app that is not on screen.
+  static AppLifecycleListener? _lifecycle;
   static ProviderSubscription<ServersState>? _serversSub;
   static final _serverSubs = <String, ProviderSubscription<bool>>{};
 
@@ -290,6 +298,7 @@ abstract final class RemoteAgentTasks {
     final container = AppContainer.maybeContainer;
     if (container == null) return;
     _serversSub = container.listen(serversProvider, (_, _) => _sync(), fireImmediately: false);
+    _lifecycle = AppLifecycleListener(onShow: _sync, onHide: _pause);
     _sync();
   }
 
@@ -298,10 +307,16 @@ abstract final class RemoteAgentTasks {
     _followers = 0;
     _serversSub?.close();
     _serversSub = null;
+    _lifecycle?.dispose();
+    _lifecycle = null;
     for (final s in _serverSubs.values) {
       s.close();
     }
     _serverSubs.clear();
+    _pause();
+  }
+
+  static void _pause() {
     for (final l in _links.values) {
       l.stop();
     }
@@ -330,7 +345,7 @@ abstract final class RemoteAgentTasks {
     }
     for (final id in offering) {
       if (_link(id) case final link?) {
-        link.start();
+        if (isAppForeground()) link.start();
         if (!tasks.value.containsKey(id)) unawaited(_load(id));
       }
     }
@@ -443,22 +458,13 @@ abstract final class RemoteAgentTasks {
 
   static bool loadingMore(String serverId) => _loadingMore.contains(serverId);
 
-  /// Tasks whose title or last line has [needle], per server, as each agent
-  /// finds them: the whole list, not only the pages read.
-  /// Searches every server's remote tasks and returns each server's matching
-  /// flows paired with the answering Monitor agent's endpoint identities.
-  static Future<
-    Map<
-      String,
-      ({List<MonitorAgentFlow> flows, Set<String>? agentEndpoints})
-    >
-  >
-  searchWithAgents(String needle) async {
-    final out =
-        <
-          String,
-          ({List<MonitorAgentFlow> flows, Set<String>? agentEndpoints})
-        >{};
+  /// Tasks whose title or last line has [needle], as each server's agent finds
+  /// them: the whole list, not only the pages read. [onAnswer] is told of each
+  /// server's when it has answered; one that fails has none.
+  static Future<void> search(
+    String needle, {
+    required void Function(String serverId, RemoteTaskHits hits) onAnswer,
+  }) async {
     Future<void> one(String id, _Link link) async {
       try {
         Set<String>? answeredEndpoints;
@@ -467,7 +473,7 @@ abstract final class RemoteAgentTasks {
           onAgentEndpoints: (eps) => answeredEndpoints = eps,
         );
         if (answeredEndpoints != null) {
-          out[id] = (flows: page.flows, agentEndpoints: answeredEndpoints);
+          onAnswer(id, (flows: page.flows, agentEndpoints: answeredEndpoints));
         }
       } catch (e) {
         Loggers.app.warning('Agent task search on $id', e);
@@ -478,14 +484,6 @@ abstract final class RemoteAgentTasks {
       for (final s in servers())
         if (_link(s.id) case final link?) one(s.id, link),
     ]);
-    return out;
-  }
-
-  static Future<Map<String, List<MonitorAgentFlow>>> search(
-    String needle,
-  ) async {
-    final found = await searchWithAgents(needle);
-    return {for (final entry in found.entries) entry.key: entry.value.flows};
   }
 
   static void _onEvent(String serverId, MonitorAgentEvent e) {
@@ -563,6 +561,8 @@ abstract final class RemoteAgentTasks {
     _followers = 0;
     _serversSub?.close();
     _serversSub = null;
+    _lifecycle?.dispose();
+    _lifecycle = null;
     for (final s in _serverSubs.values) {
       s.close();
     }
@@ -784,6 +784,8 @@ final class _Link {
             !RemoteAgentTasks._loadTokens.containsKey(serverId))) {
       unawaited(RemoteAgentTasks._load(serverId));
     }
+    // The open task as well: its messages, its output, what it waits on.
+    if ((_connected || switchedAgent) && !events.isClosed) events.add(const MonitorAgentResyncEvent());
     _connected = true;
   }
 
@@ -795,7 +797,13 @@ final class _Link {
     _backoff = next > const Duration(seconds: 30) ? const Duration(seconds: 30) : next;
   }
 
-  void stop() => unawaited(_stop());
+  /// Ends the stream, and lets go of the connection it had: an SSH hop would
+  /// be kept open by it.
+  void stop() => unawaited(
+    _stop().whenComplete(() {
+      if (!_running) _holder.dropLease();
+    }),
+  );
 
   Future<void> _stop() async {
     _running = false;

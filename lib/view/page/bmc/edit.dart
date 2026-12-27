@@ -16,6 +16,7 @@ import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/src/rust/api/bmc.dart';
 import 'package:server_box/view/page/bmc/common.dart';
 import 'package:server_box/view/page/bmc/credential/edit.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
 import 'package:server_box/view/widget/marked_title.dart';
 import 'package:server_box/view/widget/server_picker.dart';
@@ -140,6 +141,16 @@ final class _BmcTargetEditPageState extends ConsumerState<BmcTargetEditPage> {
   final _tags = ValueNotifier<Set<String>>({});
   Set<String> _baselineTags = const {};
   late final _BmcTargetEditKey _stateKey;
+  late final _fieldChanges = Listenable.merge([_nameCtrl, _addrCtrl, _tags]);
+  late final _baseline = EditBaseline(() {
+    final s = _editState;
+    return [
+      ...fieldValues([_nameCtrl, _addrCtrl, _tags]),
+      s.credId,
+      s.effectiveCertSha256,
+      s.serverId,
+    ];
+  });
 
   BmcClient? _testClient;
   int _testGen = 0;
@@ -172,6 +183,7 @@ final class _BmcTargetEditPageState extends ConsumerState<BmcTargetEditPage> {
         _BmcTargetEditState(serverId: widget.args?.serverId),
       );
     }
+    _baseline.mark();
   }
 
   void _cancelTest({bool updateState = true}) {
@@ -201,7 +213,9 @@ final class _BmcTargetEditPageState extends ConsumerState<BmcTargetEditPage> {
     final creds = ref.watch(bmcCredentialProvider).creds;
     final servers = ref.watch(serversProvider).servers;
     ref.listen(tagRegistryProvider(TagScope.server), (prev, next) {
-      syncTagSelectionOnRegistryChange(_tags, prev, next);
+      _baseline.unlessEdited(
+        () => syncTagSelectionOnRegistryChange(_tags, prev, next),
+      );
       _baselineTags = applyTagRegistryChangeToSet(_baselineTags, prev, next);
     });
     final tagRegistry = ref.watch(tagRegistryProvider(TagScope.server));
@@ -385,65 +399,69 @@ final class _BmcTargetEditPageState extends ConsumerState<BmcTargetEditPage> {
       ],
     );
 
-    return Scaffold(
-      appBar: CustomAppBar(
-        title: MarkedTitle(
-          _existing == null ? '${libL10n.add} BMC' : '${libL10n.edit} BMC',
-          mark: Feature.bmc.mark(),
-        ),
-        actions: [
-          if (_existing != null)
-            Btn.icon(
-              text: libL10n.delete,
-              icon: const Icon(Icons.delete_outline),
-              onTap: _onDelete,
-            ),
-          Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 10, 0),
-            child: FilledButton(
-              onPressed: _onSave,
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 17),
-                visualDensity: VisualDensity.compact,
-              ),
-              child: Text(libL10n.save),
-            ),
+    return EditGuard(
+      listenable: _fieldChanges,
+      isDirty: () => _baseline.isDirty,
+      child: Scaffold(
+        appBar: CustomAppBar(
+          title: MarkedTitle(
+            _existing == null ? '${libL10n.add} BMC' : '${libL10n.edit} BMC',
+            mark: Feature.bmc.mark(),
           ),
-        ],
-      ),
-      body: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onTap: () => FocusScope.of(context).unfocus(),
-        child: LayoutBuilder(
-          builder: (context, cons) {
-            final wide = cons.maxWidth >= 860;
-            return SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(
-                wide ? 20 : 15,
-                10,
-                wide ? 20 : 15,
-                34,
+          actions: [
+            if (_existing != null)
+              Btn.icon(
+                text: libL10n.delete,
+                icon: const Icon(Icons.delete_outline),
+                onTap: _onDelete,
               ),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: wide ? 1080 : 640),
-                  child: wide
-                      ? Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(child: connColumn),
-                            const SizedBox(width: 20),
-                            Expanded(child: linkColumn),
-                          ],
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [connColumn, linkColumn],
-                        ),
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 10, 0),
+              child: FilledButton(
+                onPressed: _onSave,
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 17),
+                  visualDensity: VisualDensity.compact,
                 ),
+                child: Text(libL10n.save),
               ),
-            );
-          },
+            ),
+          ],
+        ),
+        body: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: () => FocusScope.of(context).unfocus(),
+          child: LayoutBuilder(
+            builder: (context, cons) {
+              final wide = cons.maxWidth >= 860;
+              return SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  wide ? 20 : 15,
+                  10,
+                  wide ? 20 : 15,
+                  34,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: wide ? 1080 : 640),
+                    child: wide
+                        ? Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: connColumn),
+                              const SizedBox(width: 20),
+                              Expanded(child: linkColumn),
+                            ],
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [connColumn, linkColumn],
+                          ),
+                  ),
+                ),
+              );
+            },
+          ),
         ),
       ),
     );

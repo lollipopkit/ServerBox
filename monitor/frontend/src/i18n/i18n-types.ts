@@ -40,10 +40,6 @@ type RootTranslation = {
 	 */
 	signIn: string
 	/**
-	 * A​d​d​ ​s​e​r​v​e​r
-	 */
-	addServer: string
-	/**
 	 * R​e​m​o​v​e​ ​s​e​r​v​e​r
 	 */
 	removeServer: string
@@ -115,18 +111,6 @@ type RootTranslation = {
 	 * T​e​m​p​e​r​a​t​u​r​e​:
 	 */
 	temperature: string
-	/**
-	 * S​y​s​t​e​m​ ​t​h​e​m​e
-	 */
-	themeSystem: string
-	/**
-	 * L​i​g​h​t​ ​t​h​e​m​e
-	 */
-	themeLight: string
-	/**
-	 * D​a​r​k​ ​t​h​e​m​e
-	 */
-	themeDark: string
 	/**
 	 * L​a​n​g​u​a​g​e
 	 */
@@ -208,10 +192,6 @@ type RootTranslation = {
 	 * o​p​t​i​o​n​a​l
 	 */
 	optional: string
-	/**
-	 * T​e​s​t​ ​c​o​n​n​e​c​t​i​o​n
-	 */
-	testConnection: string
 	/**
 	 * S​a​v​e
 	 */
@@ -523,10 +503,6 @@ type RootTranslation = {
 	 */
 	containerUnusedTagged: string
 	/**
-	 * i​p​e​r​f
-	 */
-	iperf: string
-	/**
 	 * E​x​i​t​ ​s​t​a​t​u​s​:​ ​{​c​o​d​e​}
 	 * @param {unknown} code
 	 */
@@ -589,45 +565,9 @@ type RootTranslation = {
 	 */
 	write: string
 	/**
-	 * B​a​t​t​e​r​y
-	 */
-	battery: string
-	/**
 	 * S​e​n​s​o​r​s
 	 */
 	sensors: string
-	/**
-	 * S​.​M​.​A​.​R​.​T​.
-	 */
-	smart: string
-	/**
-	 * P​e​r​m​i​s​s​i​o​n​ ​r​e​q​u​i​r​e​d
-	 */
-	smartNoPerm: string
-	/**
-	 * T​h​e​ ​m​o​n​i​t​o​r​ ​a​c​c​o​u​n​t​ ​c​a​n​n​o​t​ ​r​e​a​d​ ​b​l​o​c​k​ ​d​e​v​i​c​e​s​ ​f​o​r​ ​s​m​a​r​t​c​t​l​.​ ​R​e​p​l​a​c​e​ ​<​u​s​e​r​>​ ​w​i​t​h​ ​t​h​e​ ​a​g​e​n​t​ ​a​c​c​o​u​n​t​ ​a​n​d​ ​a​d​d​ ​i​t​ ​t​o​ ​t​h​e​ ​d​i​s​k​ ​g​r​o​u​p​ ​(​S​A​T​A​/​S​C​S​I​ ​o​n​l​y​;​ ​N​V​M​e​ ​a​d​m​i​n​ ​i​o​c​t​l​s​ ​r​e​q​u​i​r​e​ ​N​O​P​A​S​S​W​D​:​ ​/​u​s​r​/​s​b​i​n​/​s​m​a​r​t​c​t​l​ ​a​n​d​ ​S​B​M​_​S​M​A​R​T​C​T​L​_​S​U​D​O​=​1​)​,​ ​t​h​e​n​ ​r​e​s​t​a​r​t​ ​t​h​e​ ​m​o​n​i​t​o​r​ ​s​e​r​v​i​c​e​.
-	 */
-	smartNoPermTip: string
-	/**
-	 * d​i​s​k​ ​g​r​o​u​p
-	 */
-	smartPermTabDisk: string
-	/**
-	 * C​o​p​y
-	 */
-	smartCopy: string
-	/**
-	 * U​n​a​b​l​e​ ​t​o​ ​c​o​p​y​ ​t​o​ ​c​l​i​p​b​o​a​r​d​.​ ​C​o​p​y​ ​t​h​e​ ​t​e​x​t​ ​m​a​n​u​a​l​l​y​.
-	 */
-	smartCopyFailed: string
-	/**
-	 * R​e​p​l​a​c​e​ ​<​u​s​e​r​>​ ​w​i​t​h​ ​t​h​e​ ​M​o​n​i​t​o​r​ ​s​e​r​v​i​c​e​ ​a​c​c​o​u​n​t​ ​b​e​f​o​r​e​ ​r​u​n​n​i​n​g​,​ ​t​h​e​n​ ​s​e​t​ ​S​B​M​_​S​M​A​R​T​C​T​L​_​S​U​D​O​=​1​ ​o​n​ ​t​h​e​ ​M​o​n​i​t​o​r​ ​s​e​r​v​i​c​e​ ​a​n​d​ ​r​e​s​t​a​r​t​ ​i​t​.
-	 */
-	smartSudoStep: string
-	/**
-	 * H​e​a​l​t​h​y
-	 */
-	healthy: string
 	/**
 	 * U​n​h​e​a​l​t​h​y
 	 */
@@ -640,18 +580,6 @@ type RootTranslation = {
 	 * S​e​r​i​a​l
 	 */
 	serial: string
-	/**
-	 * P​o​w​e​r​-​o​n​ ​h​o​u​r​s
-	 */
-	powerOnHours: string
-	/**
-	 * P​o​w​e​r​ ​c​y​c​l​e​s
-	 */
-	powerCycleCount: string
-	/**
-	 * C​h​a​n​g​e​s​ ​t​o​ ​t​h​e​ ​c​o​l​l​e​c​t​i​o​n​ ​i​n​t​e​r​v​a​l​,​ ​r​u​l​e​s​,​ ​a​n​d​ ​C​O​R​S​ ​o​r​i​g​i​n​s​ ​t​a​k​e​ ​e​f​f​e​c​t​ ​a​f​t​e​r​ ​r​e​s​t​a​r​t​i​n​g​ ​t​h​e​ ​M​o​n​i​t​o​r​.​ ​I​d​l​e​-​p​a​u​s​e​ ​s​e​t​t​i​n​g​s​ ​t​a​k​e​ ​e​f​f​e​c​t​ ​a​s​ ​s​o​o​n​ ​a​s​ ​t​h​e​y​ ​a​r​e​ ​s​a​v​e​d​.
-	 */
-	settingsIntro: string
 	/**
 	 * S​i​g​n​ ​i​n​ ​t​o​ ​a​ ​s​e​r​v​e​r​ ​t​o​ ​e​d​i​t​ ​i​t​s​ ​s​e​t​t​i​n​g​s​.
 	 */
@@ -813,10 +741,6 @@ type RootTranslation = {
 	 */
 	ruleMatcherPlaceholder: string
 	/**
-	 * A​p​p​e​a​r​a​n​c​e
-	 */
-	appearance: string
-	/**
 	 * T​h​e​m​e
 	 */
 	theme: string
@@ -828,10 +752,6 @@ type RootTranslation = {
 	 * S​e​r​v​e​r​ ​S​e​t​t​i​n​g​s
 	 */
 	serverSettings: string
-	/**
-	 * U​n​l​i​m​i​t​e​d
-	 */
-	unlimited: string
 	/**
 	 * U​s​e​d
 	 */
@@ -872,14 +792,6 @@ type RootTranslation = {
 	 * D​i​s​m​i​s​s
 	 */
 	terminalProgramDismiss: string
-	/**
-	 * C​o​n​n​e​c​t
-	 */
-	terminalConnect: string
-	/**
-	 * R​e​j​o​i​n​ ​p​r​e​v​i​o​u​s​ ​s​e​s​s​i​o​n
-	 */
-	terminalResume: string
 	/**
 	 * S​c​r​e​e​n​ ​r​e​a​d​e​r​ ​m​o​d​e
 	 */
@@ -2471,6 +2383,10 @@ type RootTranslation = {
 	 * @param {unknown} name
 	 */
 	virtPoolDeleteConfirm: RequiredParams<'name'>
+	/**
+	 * T​h​i​s​ ​a​p​p​l​i​e​s​ ​t​o​ ​e​v​e​r​y​ ​n​o​d​e​ ​o​f​ ​t​h​e​ ​c​l​u​s​t​e​r​ ​t​h​a​t​ ​h​a​s​ ​t​h​i​s​ ​s​t​o​r​a​g​e​.
+	 */
+	virtPoolClusterWide: string
 	/**
 	 * A​l​s​o​ ​d​e​l​e​t​e​ ​i​t​s​ ​d​i​r​e​c​t​o​r​y​ ​(​o​n​l​y​ ​i​f​ ​e​m​p​t​y​)
 	 */
@@ -4402,14 +4318,6 @@ type RootTranslation = {
 	 */
 	deskCleanUpIcons: string
 	/**
-	 * C​o​n​n​e​c​t​…
-	 */
-	deskConnectServer: string
-	/**
-	 * C​o​n​n​e​c​t
-	 */
-	deskConnect: string
-	/**
 	 * U​n​l​o​c​k
 	 */
 	deskUnlock: string
@@ -4842,17 +4750,9 @@ type RootTranslation = {
 	 */
 	deskResumeRefresh: string
 	/**
-	 * E​d​i​t
-	 */
-	deskMenuEdit: string
-	/**
 	 * V​i​e​w
 	 */
 	deskMenuView: string
-	/**
-	 * F​i​n​d​…
-	 */
-	deskFind: string
 	/**
 	 * L​i​g​h​t
 	 */
@@ -4977,10 +4877,6 @@ type RootTranslation = {
 	 * N​o​t​i​f​i​c​a​t​i​o​n​s​ ​g​o​ ​t​o​ ​t​h​e​ ​n​o​t​i​f​i​c​a​t​i​o​n​ ​c​e​n​t​r​e​ ​w​i​t​h​o​u​t​ ​a​ ​b​a​n​n​e​r
 	 */
 	settingsDndHint: string
-	/**
-	 * A​p​p​s​ ​i​n​ ​t​h​e​ ​d​o​c​k
-	 */
-	settingsDockApps: string
 	/**
 	 * O​n​l​y​ ​t​h​i​s​ ​b​r​o​w​s​e​r​:​ ​k​e​p​t​ ​h​e​r​e​,​ ​n​e​v​e​r​ ​s​e​n​t​ ​t​o​ ​t​h​e​ ​s​e​r​v​e​r​.
 	 */
@@ -5502,10 +5398,6 @@ type RootTranslation = {
 	 */
 	deskAgentPastedMeta: RequiredParams<'lines' | 'size'>
 	/**
-	 * R​e​m​o​v​e
-	 */
-	deskAgentRemove: string
-	/**
 	 * I​n​ ​p​r​o​g​r​e​s​s
 	 */
 	deskAgentStatusRunning: string
@@ -5623,10 +5515,6 @@ type RootTranslation = {
 	 * A​n​s​w​e​r
 	 */
 	deskAgentAnswer: string
-	/**
-	 * N​e​x​t​ ​s​t​e​p
-	 */
-	deskAgentNext: string
 	/**
 	 * R​u​n​n​i​n​g
 	 */
@@ -5920,10 +5808,6 @@ type RootTranslation = {
 	 */
 	deskAgentQueuedNote: string
 	/**
-	 * N​o​t​ ​r​u​n
-	 */
-	deskAgentDeclined: string
-	/**
 	 * C​h​o​s​e​:​ ​{​a​n​s​w​e​r​}
 	 * @param {unknown} answer
 	 */
@@ -6213,14 +6097,6 @@ type RootTranslation = {
 	 * D​e​l​e​t​e
 	 */
 	deskAgentDelete: string
-	/**
-	 * C​o​u​l​d​ ​n​o​t​ ​l​o​a​d​ ​t​h​e​ ​t​a​s​k​s
-	 */
-	deskAgentFailedToLoad: string
-	/**
-	 * W​h​a​t​ ​w​o​u​l​d​ ​b​e​ ​l​o​s​t
-	 */
-	deskAgentDangerReason: string
 	/**
 	 * A​g​e​n​t
 	 */
@@ -7225,14 +7101,6 @@ type RootTranslation = {
 	 */
 	deskReload: string
 	/**
-	 * U​n​n​a​m​e​d​ ​p​r​o​c​e​s​s
-	 */
-	gpuProcessUnnamed: string
-	/**
-	 * T​h​e​ ​d​r​i​v​e​r​ ​l​i​s​t​s​ ​n​o​ ​p​r​o​c​e​s​s​ ​u​s​i​n​g​ ​t​h​i​s​ ​G​P​U​.​ ​U​n​d​e​r​ ​W​S​L​ ​o​r​ ​i​n​ ​a​ ​c​o​n​t​a​i​n​e​r​,​ ​p​r​o​g​r​a​m​s​ ​o​u​t​s​i​d​e​ ​i​t​ ​a​r​e​ ​n​o​t​ ​v​i​s​i​b​l​e​;​ ​o​n​ ​W​i​n​d​o​w​s​,​ ​r​e​a​d​i​n​g​ ​o​t​h​e​r​ ​a​c​c​o​u​n​t​s​'​ ​p​r​o​g​r​a​m​s​ ​n​e​e​d​s​ ​a​d​m​i​n​i​s​t​r​a​t​o​r​ ​r​i​g​h​t​s​.
-	 */
-	gpuNoProcesses: string
-	/**
 	 * T​h​e​ ​p​a​n​e​l​ ​w​a​s​ ​u​p​d​a​t​e​d
 	 */
 	deskPanelUpdated: string
@@ -7602,10 +7470,6 @@ type RootTranslation = {
 	 */
 	storageSudoUnavailable: string
 	/**
-	 * A​n​o​t​h​e​r​ ​c​h​a​n​g​e​ ​t​o​ ​t​h​e​ ​d​i​s​k​s​ ​i​s​ ​r​u​n​n​i​n​g​.
-	 */
-	storageBusy: string
-	/**
 	 * S​c​r​u​b​ ​p​o​o​l​s​ ​a​n​d​ ​c​h​e​c​k​ ​a​r​r​a​y​s
 	 */
 	storageTaskScrub: string
@@ -7826,6 +7690,10 @@ type RootTranslation = {
 	 */
 	agentUnreachable: string
 	/**
+	 * T​h​i​s​ ​c​h​a​n​g​e​d​ ​i​n​ ​a​n​o​t​h​e​r​ ​w​i​n​d​o​w​ ​o​r​ ​o​n​ ​a​n​o​t​h​e​r​ ​d​e​v​i​c​e​ ​a​f​t​e​r​ ​i​t​ ​w​a​s​ ​l​o​a​d​e​d​.​ ​R​e​f​r​e​s​h​ ​t​o​ ​s​e​e​ ​i​t​,​ ​t​h​e​n​ ​m​a​k​e​ ​y​o​u​r​ ​c​h​a​n​g​e​s​ ​a​g​a​i​n​.
+	 */
+	changedElsewhere: string
+	/**
 	 * T​h​e​ ​M​o​n​i​t​o​r​ ​a​n​s​w​e​r​e​d​ ​{​s​t​a​t​u​s​}​.
 	 * @param {number} status
 	 */
@@ -7933,17 +7801,9 @@ type RootTranslation = {
 	 */
 	kernel: string
 	/**
-	 * U​b​u​n​t​u​ ​P​r​o
-	 */
-	ubuntuPro: string
-	/**
 	 * C​l​e​a​n​u​p
 	 */
 	cleanup: string
-	/**
-	 * S​k​i​p​ ​t​o​ ​c​o​n​t​e​n​t
-	 */
-	skipToContent: string
 	/**
 	 * R​e​a​r​r​a​n​g​e​ ​c​a​r​d​s
 	 */
@@ -7965,10 +7825,6 @@ type RootTranslation = {
 	 * @param {number} total
 	 */
 	cardMoved: RequiredParams<'name' | 'position' | 'total'>
-	/**
-	 * H​i​s​t​o​r​y​ ​r​a​n​g​e
-	 */
-	historyRange: string
 	/**
 	 * S​h​o​w​ ​d​a​t​a
 	 */
@@ -8503,10 +8359,6 @@ export type TranslationFunctions = {
 	 */
 	signIn: () => LocalizedString
 	/**
-	 * Add server
-	 */
-	addServer: () => LocalizedString
-	/**
 	 * Remove server
 	 */
 	removeServer: () => LocalizedString
@@ -8578,18 +8430,6 @@ export type TranslationFunctions = {
 	 * Temperature:
 	 */
 	temperature: () => LocalizedString
-	/**
-	 * System theme
-	 */
-	themeSystem: () => LocalizedString
-	/**
-	 * Light theme
-	 */
-	themeLight: () => LocalizedString
-	/**
-	 * Dark theme
-	 */
-	themeDark: () => LocalizedString
 	/**
 	 * Language
 	 */
@@ -8670,10 +8510,6 @@ export type TranslationFunctions = {
 	 * optional
 	 */
 	optional: () => LocalizedString
-	/**
-	 * Test connection
-	 */
-	testConnection: () => LocalizedString
 	/**
 	 * Save
 	 */
@@ -8975,10 +8811,6 @@ export type TranslationFunctions = {
 	 */
 	containerUnusedTagged: () => LocalizedString
 	/**
-	 * iperf
-	 */
-	iperf: () => LocalizedString
-	/**
 	 * Exit status: {code}
 	 */
 	targetExitStatus: (arg: { code: unknown }) => LocalizedString
@@ -9039,45 +8871,9 @@ export type TranslationFunctions = {
 	 */
 	write: () => LocalizedString
 	/**
-	 * Battery
-	 */
-	battery: () => LocalizedString
-	/**
 	 * Sensors
 	 */
 	sensors: () => LocalizedString
-	/**
-	 * S.M.A.R.T.
-	 */
-	smart: () => LocalizedString
-	/**
-	 * Permission required
-	 */
-	smartNoPerm: () => LocalizedString
-	/**
-	 * The monitor account cannot read block devices for smartctl. Replace <user> with the agent account and add it to the disk group (SATA/SCSI only; NVMe admin ioctls require NOPASSWD: /usr/sbin/smartctl and SBM_SMARTCTL_SUDO=1), then restart the monitor service.
-	 */
-	smartNoPermTip: () => LocalizedString
-	/**
-	 * disk group
-	 */
-	smartPermTabDisk: () => LocalizedString
-	/**
-	 * Copy
-	 */
-	smartCopy: () => LocalizedString
-	/**
-	 * Unable to copy to clipboard. Copy the text manually.
-	 */
-	smartCopyFailed: () => LocalizedString
-	/**
-	 * Replace <user> with the Monitor service account before running, then set SBM_SMARTCTL_SUDO=1 on the Monitor service and restart it.
-	 */
-	smartSudoStep: () => LocalizedString
-	/**
-	 * Healthy
-	 */
-	healthy: () => LocalizedString
 	/**
 	 * Unhealthy
 	 */
@@ -9090,18 +8886,6 @@ export type TranslationFunctions = {
 	 * Serial
 	 */
 	serial: () => LocalizedString
-	/**
-	 * Power-on hours
-	 */
-	powerOnHours: () => LocalizedString
-	/**
-	 * Power cycles
-	 */
-	powerCycleCount: () => LocalizedString
-	/**
-	 * Changes to the collection interval, rules, and CORS origins take effect after restarting the Monitor. Idle-pause settings take effect as soon as they are saved.
-	 */
-	settingsIntro: () => LocalizedString
 	/**
 	 * Sign in to a server to edit its settings.
 	 */
@@ -9263,10 +9047,6 @@ export type TranslationFunctions = {
 	 */
 	ruleMatcherPlaceholder: () => LocalizedString
 	/**
-	 * Appearance
-	 */
-	appearance: () => LocalizedString
-	/**
 	 * Theme
 	 */
 	theme: () => LocalizedString
@@ -9278,10 +9058,6 @@ export type TranslationFunctions = {
 	 * Server Settings
 	 */
 	serverSettings: () => LocalizedString
-	/**
-	 * Unlimited
-	 */
-	unlimited: () => LocalizedString
 	/**
 	 * Used
 	 */
@@ -9322,14 +9098,6 @@ export type TranslationFunctions = {
 	 * Dismiss
 	 */
 	terminalProgramDismiss: () => LocalizedString
-	/**
-	 * Connect
-	 */
-	terminalConnect: () => LocalizedString
-	/**
-	 * Rejoin previous session
-	 */
-	terminalResume: () => LocalizedString
 	/**
 	 * Screen reader mode
 	 */
@@ -10881,6 +10649,10 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Remove {name}? Its volumes will remain in place.
 	 */
 	virtPoolDeleteConfirm: (arg: { name: unknown }) => LocalizedString
+	/**
+	 * This applies to every node of the cluster that has this storage.
+	 */
+	virtPoolClusterWide: () => LocalizedString
 	/**
 	 * Also delete its directory (only if empty)
 	 */
@@ -12759,14 +12531,6 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 */
 	deskCleanUpIcons: () => LocalizedString
 	/**
-	 * Connect…
-	 */
-	deskConnectServer: () => LocalizedString
-	/**
-	 * Connect
-	 */
-	deskConnect: () => LocalizedString
-	/**
 	 * Unlock
 	 */
 	deskUnlock: () => LocalizedString
@@ -13191,17 +12955,9 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 */
 	deskResumeRefresh: () => LocalizedString
 	/**
-	 * Edit
-	 */
-	deskMenuEdit: () => LocalizedString
-	/**
 	 * View
 	 */
 	deskMenuView: () => LocalizedString
-	/**
-	 * Find…
-	 */
-	deskFind: () => LocalizedString
 	/**
 	 * Light
 	 */
@@ -13326,10 +13082,6 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Notifications go to the notification centre without a banner
 	 */
 	settingsDndHint: () => LocalizedString
-	/**
-	 * Apps in the dock
-	 */
-	settingsDockApps: () => LocalizedString
 	/**
 	 * Only this browser: kept here, never sent to the server.
 	 */
@@ -13823,10 +13575,6 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 */
 	deskAgentPastedMeta: (arg: { lines: unknown, size: unknown }) => LocalizedString
 	/**
-	 * Remove
-	 */
-	deskAgentRemove: () => LocalizedString
-	/**
 	 * In progress
 	 */
 	deskAgentStatusRunning: () => LocalizedString
@@ -13934,10 +13682,6 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Answer
 	 */
 	deskAgentAnswer: () => LocalizedString
-	/**
-	 * Next step
-	 */
-	deskAgentNext: () => LocalizedString
 	/**
 	 * Running
 	 */
@@ -14219,10 +13963,6 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 */
 	deskAgentQueuedNote: () => LocalizedString
 	/**
-	 * Not run
-	 */
-	deskAgentDeclined: () => LocalizedString
-	/**
 	 * Chose: {answer}
 	 */
 	deskAgentChose: (arg: { answer: unknown }) => LocalizedString
@@ -14498,14 +14238,6 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Delete
 	 */
 	deskAgentDelete: () => LocalizedString
-	/**
-	 * Could not load the tasks
-	 */
-	deskAgentFailedToLoad: () => LocalizedString
-	/**
-	 * What would be lost
-	 */
-	deskAgentDangerReason: () => LocalizedString
 	/**
 	 * Agent
 	 */
@@ -15471,14 +15203,6 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 */
 	deskReload: () => LocalizedString
 	/**
-	 * Unnamed process
-	 */
-	gpuProcessUnnamed: () => LocalizedString
-	/**
-	 * The driver lists no process using this GPU. Under WSL or in a container, programs outside it are not visible; on Windows, reading other accounts' programs needs administrator rights.
-	 */
-	gpuNoProcesses: () => LocalizedString
-	/**
 	 * The panel was updated
 	 */
 	deskPanelUpdated: () => LocalizedString
@@ -15827,10 +15551,6 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 */
 	storageSudoUnavailable: () => LocalizedString
 	/**
-	 * Another change to the disks is running.
-	 */
-	storageBusy: () => LocalizedString
-	/**
 	 * Scrub pools and check arrays
 	 */
 	storageTaskScrub: () => LocalizedString
@@ -16035,6 +15755,10 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 */
 	agentUnreachable: () => LocalizedString
 	/**
+	 * This changed in another window or on another device after it was loaded. Refresh to see it, then make your changes again.
+	 */
+	changedElsewhere: () => LocalizedString
+	/**
 	 * The Monitor answered {status}.
 	 */
 	agentAnswered: (arg: { status: number }) => LocalizedString
@@ -16139,17 +15863,9 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 */
 	kernel: () => LocalizedString
 	/**
-	 * Ubuntu Pro
-	 */
-	ubuntuPro: () => LocalizedString
-	/**
 	 * Cleanup
 	 */
 	cleanup: () => LocalizedString
-	/**
-	 * Skip to content
-	 */
-	skipToContent: () => LocalizedString
 	/**
 	 * Rearrange cards
 	 */
@@ -16166,10 +15882,6 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * {name} moved to position {position} of {total}
 	 */
 	cardMoved: (arg: { name: string, position: number, total: number }) => LocalizedString
-	/**
-	 * History range
-	 */
-	historyRange: () => LocalizedString
 	/**
 	 * Show data
 	 */

@@ -6,6 +6,7 @@
   import { Badge, Button, Checkbox, Group, IconButton, Input, Row, Spinner, Textarea } from '../../lk'
   import { afterTypeChange, defaultThreshold } from './ruleDefaults'
   import { errorText } from '../../../lib/errorText'
+  import { changedElsewhere } from '../../../lib/rewrite'
   import { numberOf, type NumberField } from '../../../lib/numberField'
   import SettingsPage from './SettingsPage.svelte'
   import PowerModal from '../../../components/PowerModal.svelte'
@@ -35,6 +36,9 @@
   let saving = $state(false)
   let saveError = $state<string | null>(null)
   let saveOk = $state(false)
+  /// Refused because another browser saved since: read again on request, for
+  /// what is typed here goes with that.
+  let saveStale = $state(false)
 
   const serverLabel = $derived(serverNames.byServer[servers.currentId] ?? (servers.current ? displayName(servers.current) : ''))
   const canPower = $derived(machineAccess(capabilitiesStore.byServer[servers.currentId], 'power'))
@@ -82,7 +86,12 @@
   let customCmdsEditable = $state(false)
   let customCmdsSaving = $state(false)
   let customCmdsError = $state<string | null>(null)
+  /// The set on screen, as the agent named it. The settings carry theirs.
+  let customCmdsRevision: string | undefined
   let customCmdsOk = $state(false)
+  /// Refused because another browser saved since: read again, on request, for
+  /// what is typed here goes with that.
+  let customCmdsStale = $state(false)
 
   function applyLoaded(v: SettingsView) {
     settings = v
@@ -132,14 +141,28 @@
     }
   }
 
+  /// The settings as stored now, in place: a spinner here would take the push
+  /// channels down with an edit in them.
+  async function refreshSettings() {
+    try {
+      applyLoaded(await api.getSettings())
+      saveError = null
+      saveStale = false
+    } catch (e) {
+      saveError = errorText(e)
+    }
+  }
+
   /// Separate from the settings load and deliberately not fatal to it: an
   /// agent whose home directory is unreadable still has settings worth
   /// showing.
   async function loadCustomCmds() {
     customCmdsError = null
+    customCmdsStale = false
     try {
       const view = await api.getCustomCmds()
       customCmds = view.commands.map((c) => ({ ...c }))
+      customCmdsRevision = view.revision
       customCmdsEditable = view.editable
     } catch (e) {
       customCmdsError = errorText(e)
@@ -202,13 +225,16 @@
   async function saveCustomCmds() {
     customCmdsSaving = true
     customCmdsError = null
+    customCmdsStale = false
     customCmdsOk = false
     try {
-      const view = await api.updateCustomCmds(customCmds.map((c) => ({ ...c, name: c.name.trim() })))
+      const view = await api.updateCustomCmds(customCmds.map((c) => ({ ...c, name: c.name.trim() })), customCmdsRevision)
       customCmds = view.commands.map((c) => ({ ...c }))
+      customCmdsRevision = view.revision
       customCmdsOk = true
     } catch (e) {
       customCmdsError = errorText(e)
+      customCmdsStale = changedElsewhere(e)
     } finally {
       customCmdsSaving = false
     }
@@ -249,6 +275,7 @@
 
     saving = true
     saveError = null
+    saveStale = false
     saveOk = false
     const payload: SettingsPayload = {
       interval_seconds: numberOf(intervalSeconds) || settings.interval_seconds,
@@ -261,7 +288,7 @@
       ...(diskCountsNetwork === undefined ? {} : { disk_counts_network: diskCountsNetwork }),
     }
     try {
-      await api.updateSettings(payload)
+      await api.updateSettings(payload, settings.revision)
       saveOk = true
       // As stored now, under what is drawn: the push channels and the commands
       // are saved by buttons of their own, and may be halfway through an edit.
@@ -269,6 +296,7 @@
       if (stored) applyLoaded(stored)
     } catch (e) {
       saveError = errorText(e)
+      saveStale = changedElsewhere(e)
     } finally {
       saving = false
     }
@@ -490,11 +518,13 @@
         </div>
       {/if}
       {#if customCmdsError}<p class="py-[7px] text-[13px] text-(--color-danger)" role="alert">{customCmdsError}</p>{/if}
+      {#if customCmdsStale}<Button size="sm" onclick={() => void loadCustomCmds()}>{$LL.refresh()}</Button>{/if}
       {#if customCmdsOk}<p class="py-[7px] text-[13px] text-(--color-success)">{$LL.settingsSaved()}</p>{/if}
     </Group>
 
     {#if saveError}
-      <p class="text-sm text-(--color-danger)">{saveError}</p>
+      <p class="text-sm text-(--color-danger)" role="alert">{saveError}</p>
+      {#if saveStale}<Button size="sm" onclick={() => void refreshSettings()}>{$LL.refresh()}</Button>{/if}
     {/if}
     {#if saveOk}
       <p class="text-sm text-(--color-success)">{$LL.settingsSaved()}</p>

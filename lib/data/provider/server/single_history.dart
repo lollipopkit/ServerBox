@@ -36,7 +36,9 @@ mixin _History on _MonitorStatus {
       );
       if (!_isRefreshCurrent(generation, spi)) return;
       if (samples.isEmpty) return;
-      state.status.history.seed(samples);
+      state.status.history.seed(
+        StatusHistorySample.counting(samples, spi.custom?.netDev),
+      );
       // history is mutated in place, so hand out a fresh ServerStatus to make
       // the watchers rebuild
       updateStatus(_copyStatus(state.status));
@@ -62,11 +64,12 @@ mixin _History on _MonitorStatus {
     final spi = state.spi;
     if (!SpiRouteQuery.hasEnabledKind(spi, NodeKind.monitor)) return const [];
     final source = await _ensureMonitorSource(spi);
-    return source.fetchHistory(
+    final samples = await source.fetchHistory(
       minutes: minutes,
       maxPoints: maxPoints,
       from: from,
       to: to,
     );
+    return StatusHistorySample.counting(samples, spi.custom?.netDev);
   }
 }

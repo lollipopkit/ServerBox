@@ -52,13 +52,6 @@ export const releaseCurve = cubic(0.2, 0.8, 0.2, 1)
 
 export const pageCurve = threePointCubic([0.056, 0.024], [0.108, 0.3085], [0.198, 0.541], [0.3655, 1.0], [0.5465, 0.989])
 
-/// [curve] as a CSS `linear()` easing, for the Web Animations API.
-export function cssEasing(curve: (t: number) => number, steps = 40): string {
-  const points: string[] = []
-  for (let i = 0; i <= steps; i++) points.push(curve(i / steps).toFixed(4))
-  return `linear(${points.join(', ')})`
-}
-
 /// Where the two pages are at [a] (0 at rest on the lower page, 1 at rest on
 /// the upper one), as fractions of the width.
 export function slide(a: number): { upper: number; lower: number } {

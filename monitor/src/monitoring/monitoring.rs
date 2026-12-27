@@ -2,12 +2,11 @@ use crate::monitoring::push::push_firing;
 use crate::{
     api::server::AppState,
     core::config::Config,
-    utils::error::{MonitorError, Result},
+    utils::error::Result,
 };
 use sbm_app_runtime::metrics::{MAX_LABEL_LEN, MetricSample, MetricStore, MetricValue};
 use sbm_parser::types::CpuCore;
 use sbm_parser::{ServerStatus, SystemType};
-use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::time::{Duration, sleep};
@@ -86,11 +85,9 @@ pub async fn run_monitoring_loop(app_state: Arc<AppState>) -> Result<()> {
         .await
         {
             Ok(metrics) => {
-                // Store metrics in database. The cycle before it is what the
-                // per-device rates are taken against; the aggregate row does
-                // not need it.
-                if let Err(e) = store_metrics(&app_state.db, &metrics, prev_metrics.as_ref()).await
-                {
+                // The cycle before it is what the per-device rates are taken
+                // against; the aggregate row does not need it.
+                if let Err(e) = app_state.samples.record(&metrics, prev_metrics.as_ref(), interval).await {
                     error!("Failed to store metrics: {}", e);
                 }
 
@@ -138,6 +135,9 @@ pub async fn run_monitoring_loop(app_state: Arc<AppState>) -> Result<()> {
             }
             Err(e) => {
                 error!("Failed to collect metrics: {}", e);
+                if let Err(fe) = app_state.samples.flush_if_due(interval).await {
+                    error!("Failed to flush buffered metrics: {}", fe);
+                }
                 crate::apps::hooks::spawn_sampled(app_state.clone(), false);
             }
         }
@@ -614,90 +614,6 @@ pub(super) fn custom_cmd_outputs(segments: &[(String, String)]) -> Vec<CustomCmd
             })
         })
         .collect()
-}
-
-/// Store the aggregate trend row used by history queries. Per-core samples
-/// stay in the current in-memory snapshot; no database consumer queried them.
-pub async fn store_metrics(
-    db: &SqlitePool,
-    metrics: &SystemMetrics,
-    prev: Option<&SystemMetrics>,
-) -> Result<()> {
-    let checked = |name: &str, value: u64| {
-        i64::try_from(value)
-            .map_err(|_| MonitorError::Monitoring(format!("{name} exceeds SQLite INTEGER range")))
-    };
-    let memory_total = checked("memory_total", metrics.memory.total)?;
-    let memory_used = checked("memory_used", metrics.memory.used)?;
-    let memory_free = checked("memory_free", metrics.memory.free)?;
-    let swap_total = checked("swap_total", metrics.swap.total)?;
-    let swap_used = checked("swap_used", metrics.swap.used)?;
-    let disk_total = checked("disk_total", metrics.disk.total)?;
-    let disk_used = checked("disk_used", metrics.disk.used)?;
-    let disk_free = checked("disk_free", metrics.disk.free)?;
-    let network_rx_bytes = checked("network_rx_bytes", metrics.network.rx_bytes)?;
-    let network_tx_bytes = checked("network_tx_bytes", metrics.network.tx_bytes)?;
-    // Summed across all devices — same "one aggregate trend line" shape as
-    // network_rx_bytes/network_tx_bytes, not per-device (diskio's per-device
-    // detail is snapshot-only, matching disk_details/ifaces)
-    let diskio_bytes = |read: bool| {
-        metrics.diskio.iter().try_fold(0i64, |sum, disk| {
-            let sectors = if read {
-                disk.sectors_read
-            } else {
-                disk.sectors_write
-            }
-            .max(0);
-            let bytes = sectors
-                .checked_mul(512)
-                .ok_or_else(|| MonitorError::Monitoring("disk I/O counter overflow".to_string()))?;
-            sum.checked_add(bytes)
-                .ok_or_else(|| MonitorError::Monitoring("disk I/O aggregate overflow".to_string()))
-        })
-    };
-    let diskio_read_bytes = diskio_bytes(true)?;
-    let diskio_write_bytes = diskio_bytes(false)?;
-    // TODO: drop legacy `battery_percent` column once migration cleanup removes it;
-    // battery telemetry now lives in the `serverbox.battery` plugin's isolated store.
-    let battery_percent: Option<f64> = None;
-
-    // One commit for the sample: each is a sync of the disk, every few seconds
-    // for as long as the agent runs.
-    let mut tx = db.begin().await?;
-    sqlx::query!(
-        r#"
-        INSERT INTO system_metrics (
-            timestamp, server_name, cpu_usage, memory_total, memory_used, memory_free,
-            swap_total, swap_used, disk_total, disk_used, disk_free,
-            network_rx_bytes, network_tx_bytes, temperature,
-            diskio_read_bytes, diskio_write_bytes, battery_percent
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        "#,
-        metrics.timestamp,
-        metrics.server_name,
-        metrics.cpu_usage,
-        memory_total,
-        memory_used,
-        memory_free,
-        swap_total,
-        swap_used,
-        disk_total,
-        disk_used,
-        disk_free,
-        network_rx_bytes,
-        network_tx_bytes,
-        metrics.temperature,
-        diskio_read_bytes,
-        diskio_write_bytes,
-        battery_percent
-    )
-    .execute(&mut *tx)
-    .await?;
-
-    // A detail that cannot be written does not take the sample with it.
-    let detail = super::detail::store(&mut tx, metrics, &super::detail::detail_of(metrics, prev)).await;
-    tx.commit().await?;
-    detail
 }
 
 #[cfg(test)]

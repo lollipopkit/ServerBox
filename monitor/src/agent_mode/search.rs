@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use fl_pi_llm::host::{BoxFuture, Cancel, OpenSession, Tool, ToolCall, ToolDef, ToolResult};
 use fl_pi_llm::permissions::risk::{self as command_risk, CommandRisk};
-use fl_pi_llm::permissions::rules::RuleVerdict;
+use fl_pi_llm::permissions::rules::{RuleVerdict, Shell};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -323,14 +323,14 @@ impl Tool for ReadCommand {
             }
             // The operator's deny and ask rules hold here too; a search never asks.
             let perms = super::permissions::load(&run.state.db).await.map_err(|e| format!("reading the permissions: {e}"))?;
-            match perms.rules.verdict(&command) {
+            match perms.rules.verdict(&command, Shell::HOST) {
                 RuleVerdict::Deny(rule) => return Err(format!("Refused: this machine's rule `{rule}` forbids it.")),
                 RuleVerdict::Ask(rule) => {
                     return Err(format!("Refused: this machine's rule `{rule}` asks the person first, and a search does not ask."));
                 }
                 _ => {}
             }
-            if command_risk::classify(&command) != CommandRisk::ReadOnly {
+            if command_risk::classify(&command, Shell::HOST) != CommandRisk::ReadOnly {
                 return Err("Search only reads, and this command is not known to only read. Leave it out; if it is needed, \
                     it belongs in the plan the person confirms in Agent mode."
                     .into());
@@ -531,7 +531,7 @@ impl Tool for DraftPlan {
                     let command = s["command"].as_str().map(|c| first_line(c, 2000)).filter(|c| !c.is_empty());
                     // The higher of the model's word and the command's shape.
                     let claimed = s["effect"].as_str().unwrap_or("change");
-                    let shape = command.as_deref().map(command_risk::classify);
+                    let shape = command.as_deref().map(|c| command_risk::classify(c, Shell::HOST));
                     let effect = match (claimed, shape) {
                         (_, Some(CommandRisk::Destructive)) | ("danger", _) => "danger",
                         ("read", Some(CommandRisk::ReadOnly)) | ("read", None) => "read",

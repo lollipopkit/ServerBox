@@ -31,9 +31,6 @@ final class UptimerState {
 
   bool get signedIn => userId != null;
 
-  List<UptimerMonitorCard> get monitorList =>
-      monitors.values.toList(growable: false);
-
   Set<String> get tags => sortedGroupNames.toSet();
 
   List<UptimerIncident> incidentsFor(int monitorId) =>

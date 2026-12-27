@@ -8,7 +8,7 @@ The panel is a macOS-style desktop: a lock screen to choose a server, then that 
 - `sys/`: **the app framework, the only way an app reaches the desk**: `defineApp`, `useWindow()` (state, title, open, notify, storage), `useMenus()`, `useLifecycle()`, `useIntents()`, `AppToolbar`, `SplitView`, `WindowFooter`, `PageStack`. ESLint enforces it: an app imports `sys`, `lk` and code outside `desk/`, never the shell or another app (Settings alone may use `useDeskPrefs()`, `prefs.svelte`, `themes.svelte`, `shell/Wallpaper`).
 - `apps/<name>/`: **its `manifest.ts` (`defineApp`) is the app's only registration**; adding an app is adding its directory. Ids are `<publisher>.<name>` (the panel's own `serverbox.<name>`).
 - `deskState.svelte.ts` (`Desk`, `useDesk()` for the shell only), `windows.svelte.ts` + `geometry.ts` (pure, `tests/deskWindows.test.ts`), `window/Window.svelte` (the chrome), `session.svelte.ts` (revision CAS), `prefs.svelte.ts` (per account), `shellPrefs.svelte.ts` (per browser), `storage.ts`, `deskApi.ts`.
-- `shell/`: menubar, dock, Apps, Control Centre, notifications, Spotlight, context menu. `webapps/`: installed apps in sandboxed iframes and their bridge. `agent/`: Agent mode, a desk mode rather than an app. `guide/`: the first-run guide.
+- `shell/`: menubar, dock, Apps, Control Centre, notifications, Spotlight, context menu. `webapps/`: installed apps in sandboxed iframes and their bridge; the frame holds the agent's `FRAME_PAGE` (`src/api/apps.rs`), whose `frame-src` keeps the app's own page on the agent. `agent/`: Agent mode, a desk mode rather than an app. `guide/`: the first-run guide.
 - `lk/`: the design system; the whole page is drawn in it. `desk.css`: window placement and animation.
 
 ## Design system: lollipopkit (`lk/`)

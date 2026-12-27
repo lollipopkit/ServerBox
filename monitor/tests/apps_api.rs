@@ -189,8 +189,20 @@ async fn an_app_is_served_only_once_approved_and_only_with_a_ticket() {
 
     let r = call(&srv, true, Method::GET, "/api/v1/apps/acme.notes/launch", None).await;
     assert_eq!(r.status, 200);
-    let url = r.json["url"].as_str().unwrap().to_string();
-    assert!(url.ends_with("/index.html"));
+    // The agent's own page, which keeps the app's frame on this agent: a page
+    // elsewhere would be given the desk's message bridge.
+    let framed = r.json["url"].as_str().unwrap().to_string();
+    let r = call(&srv, false, Method::GET, &framed, None).await;
+    assert_eq!(r.status, 200);
+    let csp = r.headers.get("content-security-policy").unwrap().to_str().unwrap();
+    assert!(csp.starts_with("sandbox allow-scripts allow-forms; default-src 'none'"), "{csp}");
+    assert!(csp.contains("; frame-src 'self';"), "{csp}");
+    let page = String::from_utf8_lossy(&r.bytes).into_owned();
+    let script = page.split_once("<script>").unwrap().1.split_once("</script>").unwrap().0;
+    let hash = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, <sha2::Sha256 as sha2::Digest>::digest(script));
+    assert!(csp.contains(&format!("script-src 'sha256-{hash}'")), "{csp}");
+    let url = framed.replace(".frame.html", "index.html");
+    assert_ne!(url, framed);
 
     // The UI: no bearer needed, the ticket is the key; sandboxed, no network.
     let r = call(&srv, false, Method::GET, &url, None).await;
@@ -208,6 +220,7 @@ async fn an_app_is_served_only_once_approved_and_only_with_a_ticket() {
     let expiry = ticket.split('.').next().unwrap();
     let forged = url.replace(ticket, &format!("{expiry}.{}", "0".repeat(64)));
     assert_eq!(call(&srv, false, Method::GET, &forged, None).await.status, 403);
+    assert_eq!(call(&srv, false, Method::GET, &forged.replace("index.html", ".frame.html"), None).await.status, 403);
     for path in ["../manifest.json", "%2e%2e/manifest.json", "missing.js"] {
         let r = call(&srv, false, Method::GET, &url.replace("index.html", path), None).await;
         assert_eq!(r.status, 404, "{path}");

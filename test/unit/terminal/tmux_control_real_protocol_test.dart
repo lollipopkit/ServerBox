@@ -239,6 +239,54 @@ void main() {
     });
   }
 
+  test('every window has the terminal\'s size, and nothing printed is lost', () async {
+    if (!_hasTmux(atLeast: 303)) return;
+    final tempDir = await Directory.systemTemp.createTemp('server-box-tmux-cc-');
+    final socketName = 'sbz${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}';
+    final shell = _PtyShellSession(await _startTmuxControlProcess(socketName, tempDir.path));
+    final client = TmuxControlClient(shell);
+    final session = TmuxControlShellSession(client, shell);
+    final terminal = Terminal(maxLines: 5000)..resize(120, 45);
+    final subscription = session.output.listen((chunk) => terminal.write(utf8.decode(chunk.data, allowMalformed: true)));
+    try {
+      await client.initialize(captureActivePane: false);
+      // Somebody else's, larger than this terminal.
+      await client.runRequired('new-session -d -s other -x 200 -y 50 cat');
+      session.resizeTerminal(120, 45);
+      await client.refreshState(captureActivePane: true);
+
+      Future<Set<String>> sizes() async => (await client.runRequired(
+        "list-windows -F '#{window_width}x#{window_height}'",
+      )).lines.toSet();
+      await client.newWindow();
+      expect(await sizes(), {'120x45'});
+      final other = client.snapshot!.sessions.firstWhere((s) => s.name == 'other');
+      await client.switchSession(other.id);
+      expect(await sizes(), {'120x45'});
+
+      // Captured over and over while it prints.
+      await client.runRequired(
+        "respawn-pane -k -t '${client.snapshot!.activePaneId}' "
+        "'i=0; while [ \$i -lt 400 ]; do i=\$((i+1)); echo line\$i; sleep 0.002; done; cat'",
+      );
+      while (!terminal.buffer.getText().contains('line400')) {
+        await client.refreshState(captureActivePane: true);
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      }
+      final shown = RegExp(r'line(\d+)').allMatches(terminal.buffer.getText()).map((m) => int.parse(m[1]!)).toList();
+      expect(shown, [for (var i = 1; i <= 400; i++) i]);
+    } finally {
+      await subscription.cancel();
+      session.close();
+      await Process.run('tmux', ['-L', socketName, 'kill-server'], environment: {'TMUX_TMPDIR': tempDir.path});
+      try {
+        await tempDir.delete(recursive: true);
+      } on FileSystemException {
+        // tmux can remove its socket directory concurrently with the test.
+      }
+    }
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
   test('closing the last window exits the control client cleanly', () async {
     if (Platform.isWindows) {
       markTestSkipped('the real-PTY tmux harness is POSIX-only');
@@ -686,4 +734,17 @@ final class _PtyShellSession implements ShellSession {
 
   @override
   void close() => _process.kill();
+}
+
+/// Whether there is a tmux of [atLeast] (`major * 100 + minor`) to run; the
+/// test is marked skipped otherwise.
+bool _hasTmux({required int atLeast}) {
+  var version = 0;
+  if (!Platform.isWindows) {
+    try {
+      version = parseTmuxVersion('${Process.runSync('tmux', ['-V']).stdout}');
+    } on ProcessException catch (_) {}
+  }
+  if (version < atLeast) markTestSkipped('no tmux ${atLeast ~/ 100}.${atLeast % 100}');
+  return version >= atLeast;
 }

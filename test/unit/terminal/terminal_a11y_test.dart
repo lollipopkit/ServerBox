@@ -319,6 +319,20 @@ void main() {
       }
     });
 
+    test('a wrapped line is one, over all its rows and as they leave', () {
+      final terminal = _terminal(rows: 2, maxLines: 4);
+      final held = terminal.buffer.lines.maxLength;
+      final transcript = TerminalTranscript(terminal.buffer);
+      final width = terminal.viewWidth;
+      final long = [for (var i = 0; i < width * (held + 3); i++) '${i % 10}'].join();
+      terminal.write('first\r\n$long');
+      transcript.sync();
+      expect(transcript.lines, ['first', long]);
+      terminal.write('\r\nlast');
+      transcript.sync();
+      expect(transcript.lines, ['first', long, 'last']);
+    });
+
     test('lets go of the oldest lines past its limit, and says how many', () {
       final terminal = _terminal(rows: 2, maxLines: 2);
       final held = terminal.buffer.lines.maxLength;

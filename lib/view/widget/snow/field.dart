@@ -35,7 +35,6 @@ final class SnowField {
   static const _slope = 2.4;
 
   double _width = 0, _height = 0;
-  double get width => _width;
   double get height => _height;
 
   /// Where the pile rests, or null where flakes fall out of the bottom.

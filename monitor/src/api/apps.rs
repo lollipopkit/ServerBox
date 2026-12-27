@@ -10,14 +10,16 @@
 //! - `GET /apps/{id}/launch`: where the panel loads the app's UI from: a
 //!   ticketed path, since an iframe sends no bearer header.
 //! - `GET /apps/{id}/ui/{ticket}/{path}`: the bundle's files, sandboxed by
-//!   their CSP so they run in an opaque origin even when opened directly.
+//!   their CSP so they run in an opaque origin even when opened directly; and
+//!   [`FRAME_PAGE`], the page that holds the app's own.
 //!
 //! # Trust
 //!
 //! An app's code never runs in the panel's own origin (it could read the
 //! session token there): the panel frames it with `sandbox="allow-scripts"`
 //! and the files carry `Content-Security-Policy: sandbox …; connect-src
-//! 'none'`, so the bundle reaches nothing but the desk's message bridge.
+//! 'none'`, so the bundle reaches nothing but the desk's message bridge, which
+//! [`FRAME_PAGE`] hands on.
 //! Approving one asks for the password again. The files live in the
 //! database, which the file API never reaches (`fs_roots::Protected`), so
 //! it cannot rewrite approved code.
@@ -32,9 +34,11 @@ use crate::api::WebError;
 use crate::api::json::{Body, Max};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use aws_lc_rs::hmac;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use ntex::http::StatusCode;
 use ntex::web::{self, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
@@ -44,7 +48,7 @@ use sbm_app_runtime::revocation::Revocations;
 use sha2::{Digest, Sha256};
 
 use crate::apps::Apps;
-use crate::apps::catalog::{DeskCatalog, Offered, replaces};
+use crate::apps::catalog::{DeskCatalog, Listing, Offered, replaces};
 use crate::apps::hooks;
 use crate::apps::sign::{Signer, same_publisher_key, verify};
 use crate::core::app_id;
@@ -378,6 +382,68 @@ const UI_CSP: &str = "sandbox allow-scripts allow-forms; default-src 'self'; scr
 style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; \
 connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'";
 
+/// What `launch` points the panel at: a page of the agent's that frames the
+/// app's `index.html`. No package has a file of this name
+/// ([`valid_entry_path`]).
+///
+/// A page's CSP says what it may load, not where it may go: an app framed by
+/// the panel itself could leave for any address, taking what it knows with it,
+/// and one that left before it had loaded was given the desk's message bridge
+/// there. `frame-src` binds the frames of the page that carries it, so the
+/// app's frame stays on this agent.
+const FRAME_PAGE: &str = ".frame.html";
+
+/// Hands the bridge's port the panel gives this page to the app's once. An app
+/// that navigates to another page is torn down immediately and replaced with
+/// `about:blank`, which triggers the panel's second-load guard without running
+/// the app a second time.
+const FRAME_SCRIPT: &str = "\
+const app = document.createElement('iframe')
+let loads = 0
+let handed = false
+app.onload = () => {
+  if (++loads > 1) {
+    handed = true
+    app.remove()
+    location.replace('about:blank')
+  }
+}
+addEventListener('message', (e) => {
+  if (!handed && loads <= 1 && e.source === parent && e.ports[0] && app.contentWindow) {
+    handed = true
+    app.contentWindow.postMessage(e.data, '*', [e.ports[0]])
+  }
+})
+app.title = document.title
+app.referrerPolicy = 'no-referrer'
+app.setAttribute('sandbox', 'allow-scripts allow-forms')
+app.src = 'index.html'
+document.body.append(app)
+";
+
+fn frame_page(id: &str) -> HttpResponse {
+    static CSP: LazyLock<String> = LazyLock::new(|| {
+        let script = STANDARD.encode(Sha256::digest(FRAME_SCRIPT));
+        format!(
+            "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'sha256-{script}'; \
+             style-src 'unsafe-inline'; frame-src 'self'; form-action 'none'; base-uri 'none'"
+        )
+    });
+    // The id is an installed app's: letters, digits, dots and dashes.
+    let page = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{id}</title>\
+         <style>html,body{{height:100%;margin:0}}iframe{{display:block;width:100%;height:100%;border:0}}</style></head>\
+         <body><script>{FRAME_SCRIPT}</script></body></html>"
+    );
+    HttpResponse::Ok()
+        .content_type("text/html; charset=utf-8")
+        .header("content-security-policy", CSP.as_str())
+        .header("x-content-type-options", "nosniff")
+        .header("referrer-policy", "no-referrer")
+        .header("cache-control", "no-store")
+        .body(page)
+}
+
 // -----------------------------------------------------------------------------
 // Launch tickets
 // -----------------------------------------------------------------------------
@@ -684,7 +750,7 @@ async fn store(
                     old.approved_permissions.is_some(),
                     old.signed_by.as_deref(),
                     old.rolled_back_from.as_deref(),
-                    package,
+                    (&package.manifest, &package.sha256, package.signed_by),
                 )
             }));
     if agent_blocked {
@@ -1379,14 +1445,14 @@ fn is_first_party_auto_install(offered: &crate::apps::catalog::Offered) -> bool 
 /// - Same trust class or one-way trust upgrade (`unsigned -> signed`, or
 ///   retired first-party key -> active first-party key) is permitted;
 ///   downgrading from signed to unsigned or switching keys is rejected.
-fn should_auto_upgrade(installed: &Installed, package: &Package) -> bool {
+fn should_auto_upgrade(installed: &Installed, package: &Listing) -> bool {
     should_auto_upgrade_fields(
         &installed.version,
         &installed.sha256,
         installed.approved_permissions.is_some(),
         installed.signed_by.as_deref(),
         installed.rolled_back_from.as_deref(),
-        package,
+        (&package.manifest, &package.sha256, package.signed_by),
     )
 }
 
@@ -1396,28 +1462,28 @@ fn should_auto_upgrade_fields(
     is_approved: bool,
     installed_signed_by: Option<&str>,
     rolled_back_from: Option<&str>,
-    package: &Package,
+    (manifest, sha256, signed_by): (&Manifest, &str, Option<&str>),
 ) -> bool {
     if !is_approved {
         return false;
     }
-    if !crate::apps::catalog::replaces(installed_signed_by, package.signed_by) {
+    if !crate::apps::catalog::replaces(installed_signed_by, signed_by) {
         return false;
     }
-    if installed_sha256 == package.sha256 || rolled_back_from == Some(package.manifest.version.as_str()) {
+    if installed_sha256 == sha256 || rolled_back_from == Some(manifest.version.as_str()) {
         return false;
     }
     let trust_upgrade = (installed_signed_by.is_none()
         || installed_signed_by.is_some_and(crate::apps::sign::is_retired_first_party_key))
-        && package.signed_by.is_some_and(crate::apps::sign::is_first_party_key);
+        && signed_by.is_some_and(crate::apps::sign::is_first_party_key);
     let same_version = match (
-        semver::Version::parse(&package.manifest.version),
+        semver::Version::parse(&manifest.version),
         semver::Version::parse(installed_version),
     ) {
         (Ok(a), Ok(b)) => a == b,
-        _ => package.manifest.version == installed_version,
+        _ => manifest.version == installed_version,
     };
-    later(&package.manifest.version, installed_version) || (trust_upgrade && same_version)
+    later(&manifest.version, installed_version) || (trust_upgrade && same_version)
 }
 
 /// Selects the first-party auto-install candidate for [id], falling back to
@@ -1433,6 +1499,23 @@ fn select_first_party_offer(
             catalog.bundled(id).filter(|b| replaces(installed_signer, b.package.signed_by))
         }
         other => other,
+    }
+}
+
+/// [offered] whole, off the async workers: it is inflated and its signature
+/// checked again.
+async fn unpacked(offered: Arc<Offered>) -> Result<Package, Refusal> {
+    tokio::task::spawn_blocking(move || offered.unpack()).await.unwrap_or_else(|e| {
+        tracing::error!("unpacking an app: {e}");
+        Err(refused("internal"))
+    })
+}
+
+fn unpack_error_response(e: &Refusal) -> HttpResponse {
+    if e.error == "internal" {
+        HttpResponse::InternalServerError().json(e)
+    } else {
+        HttpResponse::BadRequest().json(e)
     }
 }
 
@@ -1488,7 +1571,14 @@ pub async fn keep_first_party(state: &Arc<AppState>) {
         if !wanted {
             continue;
         }
-        match put(state, package, Install::Agent).await {
+        let package = match unpacked(offered).await {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::error!("desk app {id}: {}", e.error);
+                continue;
+            }
+        };
+        match put(state, &package, Install::Agent).await {
             Ok(Some((stored, epoch))) => {
                 let StoredApp { app, previous_approved_version, unchanged_approved } = stored;
                 tracing::info!("desk app {id} {} installed", app.version);
@@ -1632,7 +1722,7 @@ pub async fn add_catalog_source(
     state: Arc<AppState>,
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     let Some(url) = validate_catalog_source_url(&body.url) else {
         return Ok(HttpResponse::BadRequest().json(&refused("invalidUrl")));
     };
@@ -1710,7 +1800,7 @@ pub async fn remove_catalog_source(
     state: Arc<AppState>,
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     let Some(url) = validate_catalog_source_url(&body.url) else {
         return Ok(HttpResponse::BadRequest().json(&refused("invalidUrl")));
     };
@@ -1822,16 +1912,21 @@ pub async fn install_offered(
         return Ok(HttpResponse::Conflict().json(&refused("notForThisSystem")));
     }
     let Some(body) = body.map(|b| b.into_inner()) else {
-        // Read and checked when the catalog took it.
-        return install_package(&req, &state, offered.package.clone(), Install::Upload).await;
+        return match unpacked(offered).await {
+            Ok(package) => install_package(&req, &state, package, Install::Upload).await,
+            Err(e) => Ok(unpack_error_response(&e)),
+        };
     };
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     let asked: BTreeSet<&String> = offered.package.manifest.permissions.iter().collect();
     let given: BTreeSet<&String> = body.permissions.iter().collect();
     if body.sha256 != offered.package.sha256 || asked != given || body.permissions.len() != given.len() {
         return Ok(HttpResponse::Conflict().json(&refused("permissionsChanged")));
     }
-    install_package(&req, &state, offered.package.clone(), Install::Approved).await
+    match unpacked(offered).await {
+        Ok(package) => install_package(&req, &state, package, Install::Approved).await,
+        Err(e) => Ok(unpack_error_response(&e)),
+    }
 }
 
 pub async fn approve(
@@ -1842,7 +1937,7 @@ pub async fn approve(
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     let body = body.into_inner();
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     let app = match load(&state.db, &id).await {
         Ok(Some(app)) => app,
         Ok(None) => return Ok(not_found()),
@@ -1948,7 +2043,7 @@ pub async fn rollback(
     state: Arc<AppState>,
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     let (app, before, now) = match roll_back(&state, &id, body.expected_version.as_deref()).await {
         Ok(Some(res)) => res,
         Ok(None) => return Ok(not_found()),
@@ -1999,7 +2094,7 @@ pub async fn remove(
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     let password = body.and_then(|b| b.into_inner().current_password);
-    require!(reauth(&req, &state, password.as_deref()).await);
+    require!(reauth(&state, password.as_deref()).await);
     let _removing = state.apps.lock_removing(&id).await;
     // Capture epoch BEFORE loading so a replacement landing between `load` and
     // hook delivery invalidates this `PluginDisabling` instead of delivering
@@ -2121,7 +2216,7 @@ pub async fn launch(
     }
     let ticket = mint_ticket(&state, &app.id, &app.sha256, caller.since, chrono::Utc::now().timestamp());
     Ok(HttpResponse::Ok().json(&serde_json::json!({
-        "url": format!("/api/v1/apps/{}/ui/{ticket}/index.html", app.id),
+        "url": format!("/api/v1/apps/{}/ui/{ticket}/{FRAME_PAGE}", app.id),
         // The desk's design system, which the app's frame loads to look like
         // the desk without carrying any of it (`api::assets::desk_app`).
         "stylesheet": "/desk-app/desk.css",
@@ -2153,6 +2248,9 @@ pub async fn ui(
     }
     if state.apps.revoked(&id).is_some() {
         return Ok(HttpResponse::Forbidden().json(&refused("appRevoked")));
+    }
+    if file == FRAME_PAGE {
+        return Ok(frame_page(&id));
     }
     let file = format!("ui/{file}");
     if !valid_entry_path(&file) {
@@ -2401,10 +2499,9 @@ mod tests {
             let mut m = manifest();
             m.publisher = publisher.into();
             Offered {
-                bytes: Vec::new(),
-                package: Package {
+                bytes: Vec::new().into(),
+                package: Listing {
                     manifest: m,
-                    files: BTreeMap::new(),
                     sha256: "0".repeat(64),
                     signed_by,
                     publisher_key: None,
@@ -2442,9 +2539,8 @@ mod tests {
             m.publisher = "serverbox".into();
             m.name = "gpu".into();
             m.version = version.into();
-            Package {
+            Listing {
                 manifest: m,
-                files: BTreeMap::new(),
                 sha256: "b".repeat(64),
                 signed_by,
                 publisher_key: None,
@@ -2520,8 +2616,8 @@ mod tests {
             package.manifest.version = version.into();
             package.signed_by = signed_by;
             Arc::new(Offered {
-                bytes: bytes.to_vec(),
-                package,
+                bytes: bytes[..].into(),
+                package: package.into(),
                 source,
                 repo: repo.map(str::to_string),
             })

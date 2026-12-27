@@ -50,8 +50,6 @@ part 'global_agent_files.dart';
 part 'global_agent_server.dart';
 part 'global_agent_shell.dart';
 
-const globalAgentConversationScope = '__global_agent__';
-
 @immutable
 class GlobalAgentServerContext {
   const GlobalAgentServerContext({
@@ -228,13 +226,6 @@ class AgentToolExecutionResult {
     'truncated': truncated,
     'local_failure': localFailure,
   });
-
-  String get displayData {
-    final value = data;
-    if (value == null) return '';
-    if (value is String) return value;
-    return const JsonEncoder.withIndent('  ').convert(value);
-  }
 }
 
 final globalAgentToolServiceProvider = Provider<GlobalAgentToolService>((ref) {

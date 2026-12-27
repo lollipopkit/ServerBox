@@ -130,6 +130,23 @@ describe('LineChart', () => {
     expect(slider).toHaveAttribute('aria-valuenow', '0')
   })
 
+  it('puts points where their times are, and draws nothing over time without any', async () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 9, 17, 10, minute)).toISOString()
+    // Stopped from 10:02 to 10:08.
+    const labels = [0, 1, 2, 8, 9, 10].map(at)
+    render(LineChart, { ...props, labels, series: [{ ...props.series[0], values: [1, 2, 3, 4, 5, 6] }] })
+    const svg = document.querySelector('svg')!
+    const lines = [...svg.querySelectorAll('polyline')].map((l) => l.getAttribute('points')!.split(' ').map((p) => Number(p.split(',')[0])))
+    // 266 units from 46: a tenth of them a minute.
+    expect(lines).toEqual([
+      [46, 72.6, 99.2],
+      [258.8, 285.4, 312],
+    ])
+    svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: 220 }) as DOMRect
+    await fireEvent.pointerMove(svg, { clientX: 46 + 26.6 * 6 })
+    expect(screen.getByRole('slider', { name: 'Usage' })).toHaveAttribute('aria-valuenow', '3')
+  })
+
   it('lists every point in a table, built only once opened', async () => {
     const { container } = render(LineChart, props)
     expect(container.querySelector('table')).toBeNull()

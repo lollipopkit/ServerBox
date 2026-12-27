@@ -1,5 +1,4 @@
 import 'package:server_box/data/model/virt/virt.dart';
-import 'package:server_box/data/model/virt/virt_detail.dart';
 
 /// What opening a console needs, fetched by `VirtBackend.console`.
 ///
@@ -7,8 +6,6 @@ import 'package:server_box/data/model/virt/virt_detail.dart';
 /// one use, so fetch it right before connecting.
 sealed class VirtConsole {
   const VirtConsole();
-
-  VirtConsoleKind get kind;
 }
 
 /// A PVE console: `termproxy` or `vncproxy`, reached through the node's
@@ -53,9 +50,6 @@ final class PveTermConsole extends PveConsole {
     required super.ticket,
     required super.user,
   });
-
-  @override
-  VirtConsoleKind get kind => VirtConsoleKind.text;
 }
 
 /// PVE `vncproxy`: RFB over the websocket, one binary frame per slice of
@@ -81,9 +75,6 @@ final class PveVncConsole extends PveConsole {
   /// 8 authenticates exactly as the whole ticket would.
   String get rfbPassword =>
       password.length <= 8 ? password : password.substring(0, 8);
-
-  @override
-  VirtConsoleKind get kind => VirtConsoleKind.vnc;
 }
 
 /// libvirt serial console: [command] run in a terminal session on the server
@@ -98,9 +89,6 @@ final class LibvirtSerialConsole extends VirtConsole {
   /// This account reaches the daemon only through sudo: run it as
   /// `sudo <command>`, where the terminal can ask for the password.
   final bool needsRoot;
-
-  @override
-  VirtConsoleKind get kind => VirtConsoleKind.text;
 }
 
 /// libvirt graphical console: a VNC server on the hypervisor. Dial [host]:
@@ -126,9 +114,6 @@ final class LibvirtVncConsole extends VirtConsole {
   /// Never logged, never stored.
   final String? password;
   final bool passwordKnown;
-
-  @override
-  VirtConsoleKind get kind => VirtConsoleKind.vnc;
 
   @override
   String toString() =>

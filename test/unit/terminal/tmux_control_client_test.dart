@@ -53,16 +53,8 @@ void main() {
         ),
       );
       expect(shell.writes, contains("capture-pane -p -e -S -1000 -t '%0'"));
-      final pauseAt = shell.writes.indexOf("refresh-client -A '%0:pause'");
-      final captureAt = shell.writes.indexOf(
-        "capture-pane -p -e -S -1000 -t '%0'",
-      );
-      final continueAt = shell.writes.indexOf(
-        "refresh-client -A '%0:continue'",
-      );
-      expect(pauseAt, greaterThanOrEqualTo(0));
-      expect(captureAt, greaterThan(pauseAt));
-      expect(continueAt, greaterThan(captureAt));
+      // A paused pane's output is lost, not kept.
+      expect(shell.writes, everyElement(isNot(contains('pause'))));
 
       expect(output, isNotEmpty);
       final captured = utf8.decode(output.last);
@@ -231,9 +223,10 @@ void main() {
 
       shell.releaseAnswers();
       await _pumpEventQueue();
+      // The pane's state and its screen, as one: nothing it prints falls between.
       final capture = shell.writes.skip(writesBefore + 6).toList();
       expect(capture, [
-        "refresh-client -A '%0:pause'",
+        startsWith("display-message -p -t '%0' "),
         "capture-pane -p -e -S -1000 -t '%0'",
       ]);
 
@@ -411,8 +404,108 @@ void main() {
       terminalSession.resizeTerminal(44, 15);
       await _pumpEventQueue();
 
-      expect(shell.writes, contains('refresh-client -C @0:44x15'));
+      // The client too: the windows shown from now on take their size from it.
+      expect(shell.writes, containsAllInOrder(['refresh-client -C 44x15', 'refresh-client -C @0:44x15']));
+
+      // One window is sized once, before it is captured.
+      shell.writes.clear();
+      await client.selectWindow(TmuxWindowId('@1'));
+      await client.refreshState(captureActivePane: true);
+      expect(
+        shell.writes.where((c) => c.startsWith('refresh-client') || c.startsWith('capture-pane')),
+        ['refresh-client -C @1:44x15', "capture-pane -p -e -S -1000 -t '%3'", "capture-pane -p -e -S -1000 -t '%3'"],
+      );
       terminalSession.close();
+    });
+
+    test('what a pane prints around its capture is shown, in order', () async {
+      final shell = _FakeTmuxShell()
+        ..captureOutput = 'one\ntwo'
+        ..cursor = '3\t1'
+        // In the same chunk as the answer.
+        ..printedAfterCapture = r'%output %0 \015\012three' '\n';
+      final client = TmuxControlClient(shell);
+      final session = TmuxControlShellSession(client, shell);
+      final terminal = Terminal();
+      var switches = 0;
+      session.output.listen((chunk) {
+        if (chunk.switched) switches++;
+        terminal.write(utf8.decode(chunk.data));
+      });
+      final initialized = client.initialize();
+      shell.emit('\x1bP1000p%begin 1 100 1\n%end 1 100 1\n');
+      await initialized;
+      await _pumpEventQueue();
+
+      String row(int i) => terminal.buffer.lines[i].getText().trimRight();
+      expect([row(0), row(1), row(2)], ['%0 one', 'two', 'three']);
+      expect(switches, 1);
+
+      // Printed before the screen it is on is there: still a switch.
+      shell.printedAfterCapture = '';
+      shell.holdAnswers = true;
+      final selected = client.selectWindow(TmuxWindowId('@1'));
+      shell.releaseAnswers();
+      await _pumpEventQueue();
+      shell.emit('%output %3 early\n');
+      shell.holdAnswers = false;
+      shell.releaseAnswers();
+      await selected;
+      await _pumpEventQueue();
+      expect(switches, 2);
+      expect(row(0), '%3 one');
+      session.close();
+    });
+
+    test('a capture too long to keep loses its oldest lines alone', () async {
+      final line = '\x1b[38;5;1m─' * 400;
+      final shell = _FakeTmuxShell()
+        ..captureOutput = [for (var i = 0; i < 400; i++) '$i $line', 'prompt'].join('\n');
+      expect(shell.captureOutput.length, greaterThan(1024 * 1024));
+      final client = TmuxControlClient(shell);
+      bool? cleanExit;
+      client.onClosed = (clean) => cleanExit = clean;
+      final output = <TmuxControlPaneOutput>[];
+      final subscription = client.paneOutput.listen(output.add);
+      final initialized = client.initialize();
+      shell.emit('\x1bP1000p%begin 1 100 1\n%end 1 100 1\n');
+      await initialized;
+      await _pumpEventQueue();
+      expect(cleanExit, isNull);
+      expect(utf8.decode(output.single.data), contains('prompt'));
+      await subscription.cancel();
+      await client.dispose();
+    });
+
+    test('a truncated capture with fewer lines than pane height keeps bottom rows aligned', () async {
+      // Zero-width SGR sequences inflate byte length without wrapping across
+      // columns: ~46 KiB per line fills the 1 MiB retained window with ~22
+      // lines (< paneHeight 24), exercising top-row padding on truncation.
+      final bigLine = '\x1b[0m' * (12 * 1024);
+      final shell = _FakeTmuxShell()
+        ..paneHeight = 24
+        ..cursor = '6\t23'
+        ..captureOutput = [
+          for (var i = 0; i < 30; i++) '$i:$bigLine',
+          'bottom',
+        ].join('\n');
+      final client = TmuxControlClient(shell);
+      final output = <TmuxControlPaneOutput>[];
+      final subscription = client.paneOutput.listen(output.add);
+      final initialized = client.initialize();
+      shell.emit('\x1bP1000p%begin 1 100 1\n%end 1 100 1\n');
+      await initialized;
+      await _pumpEventQueue();
+
+      final terminal = Terminal()..resize(80, 24);
+      terminal.write(utf8.decode(output.single.data));
+      expect(terminal.buffer.lines[23].getText().trimRight(), 'bottom');
+      expect(terminal.buffer.cursorY, 23);
+      expect(terminal.buffer.cursorX, 6);
+
+      await subscription.cancel();
+      await client.dispose();
+      shell.close();
     });
 
     test('resize before tmux 3.3 sizes the client, not a window', () async {
@@ -427,26 +520,10 @@ void main() {
       terminalSession.resizeTerminal(44, 15);
       await _pumpEventQueue();
 
+      await client.selectWindow(TmuxWindowId('@1'));
       expect(shell.writes, contains('refresh-client -C 44x15'));
-      expect(shell.writes, isNot(contains('refresh-client -C @0:44x15')));
+      expect(shell.writes, everyElement(isNot(contains('refresh-client -C @'))));
       terminalSession.close();
-    });
-
-    test('tmux before 3.2 captures without pausing pane output', () async {
-      final shell = _FakeTmuxShell()..version = '3.0a';
-      final client = TmuxControlClient(shell);
-      final initialized = client.initialize();
-      shell.emit('\x1bP1000p%begin 1 100 1\n%end 1 100 1\n');
-      await initialized;
-      await _pumpEventQueue();
-
-      expect(shell.writes, contains("capture-pane -p -e -S -1000 -t '%0'"));
-      expect(
-        shell.writes.where((command) => command.startsWith('refresh-client -A')),
-        isEmpty,
-      );
-      await client.dispose();
-      shell.close();
     });
 
     test('a refresh requested during another waits for its own', () async {
@@ -1009,6 +1086,9 @@ void main() {
       expect(unescapeTmuxField(r'has\ space'), 'has space');
       expect(unescapeTmuxField(r"quote\'name"), "quote'name");
       expect(unescapeTmuxField(r'unicode\344\275\240'), 'unicode你');
+      // The escape is the blank's; what follows is the name's own.
+      expect(unescapeTmuxField(r'work\ 10'), 'work 10');
+      expect(unescapeTmuxField(r'a\+17\-07'), 'a+17-07');
     });
   });
 }
@@ -1042,6 +1122,10 @@ final class _FakeTmuxShell implements ShellSession {
   final _held = <String>[];
   String captureOutput = 'main prompt';
   int paneHeight = 24;
+
+  /// Of the active pane when it is captured, and what it prints right after.
+  String cursor = '5\t2';
+  String printedAfterCapture = '';
   String pane0Path = '/home/ops/proj';
   String paneModeOutput =
       '0\t0\t0\t1\t0\tdefault\t0\t0\t0\t1\t0\t0\t0'
@@ -1062,8 +1146,12 @@ final class _FakeTmuxShell implements ShellSession {
 
   @override
   void write(List<int> data) {
-    final command = utf8.decode(data).trim();
-    if (command.isEmpty) return;
+    for (final command in utf8.decode(data).split('\n')) {
+      if (command.trim().isNotEmpty) _run(command.trim());
+    }
+  }
+
+  void _run(String command) {
     writes.add(command);
     if (errorNextCommand) {
       errorNextCommand = false;
@@ -1119,6 +1207,10 @@ final class _FakeTmuxShell implements ShellSession {
         _result(version);
         return;
       }
+      if (command.contains('#{pane_height}')) {
+        _result('$cursor\t$paneHeight\t$paneModeOutput');
+        return;
+      }
       if (command.contains('alternate_on')) {
         _result(paneModeOutput);
         return;
@@ -1164,7 +1256,7 @@ final class _FakeTmuxShell implements ShellSession {
     }
     if (command.startsWith('capture-pane')) {
       final pane = command.contains('%3') ? '%3' : '%0';
-      _result('$pane $captureOutput');
+      _result('$pane $captureOutput', then: printedAfterCapture);
       return;
     }
     if (command.startsWith('new-window')) {
@@ -1222,9 +1314,9 @@ final class _FakeTmuxShell implements ShellSession {
     _result('');
   }
 
-  void _result(String output) {
+  void _result(String output, {String then = ''}) {
     final id = writes.length;
     final lines = output.isEmpty ? '' : '$output\n';
-    emit('%begin 2 $id 1\n$lines%end 2 $id 1\n');
+    emit('%begin 2 $id 1\n$lines%end 2 $id 1\n$then');
   }
 }

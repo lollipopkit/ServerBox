@@ -9,6 +9,7 @@ import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/view/page/server/chart.dart';
+import 'package:server_box/view/page/server/detail/window_gaps.dart';
 
 /// How far back the chart looks.
 ///
@@ -206,6 +207,7 @@ class MetricWindow {
     this.netRxByDevice = const {},
     this.netTxByDevice = const {},
     this.mounts = const [],
+    this.breaks = const {},
   });
 
   /// What this app has seen, which is every series it can measure.
@@ -267,6 +269,7 @@ class MetricWindow {
     netRxByDevice: _deviceSeriesOf(samples, (s) => s.netRxs),
     netTxByDevice: _deviceSeriesOf(samples, (s) => s.netTxs),
     mounts: _aggregateMounts(samples),
+    breaks: sampleBreaks([for (final s in samples) s.timeMs]),
   );
 
   /// When each sample was taken, index-aligned with every series.
@@ -288,6 +291,14 @@ class MetricWindow {
   final Map<String, List<double?>> netRxByDevice;
   final Map<String, List<double?>> netTxByDevice;
   final List<StoredMountSample> mounts;
+
+  /// Where a stored window has no samples before it ([sampleBreaks]). Empty in
+  /// a live one, whose first rate after a pause is the average over it.
+  final Set<int> breaks;
+
+  /// What [rates], one of this window's series, moved: [cumulativeBytes].
+  List<double?> moved(List<double?> rates) =>
+      cumulativeBytes(times, rates, breaks: breaks);
 }
 
 Map<String, List<double?>> _deviceSeriesOf(
@@ -575,8 +586,8 @@ List<DetailMetric> serverDetailMetrics(
       // Since boot, which is what the counters are: the one figure here that
       // does not depend on how long this app has been watching. The chart is
       // the window's own, added up from the rates.
-      final rxWindow = cumulativeBytes(w.times, w.netRx);
-      final txWindow = cumulativeBytes(w.times, w.netTx);
+      final rxWindow = w.moved(w.netRx);
+      final txWindow = w.moved(w.netTx);
       views.add(
         DetailMetric.fromMetric(
           trafficMetric,

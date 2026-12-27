@@ -1,11 +1,12 @@
 <script lang="ts">
   import { Badge, Button, Group, IconButton, Input, Row, Select, Spinner, Textarea } from '../../lk'
   import { errorText } from '../../../lib/errorText'
+  import { changedElsewhere } from '../../../lib/rewrite'
   import type { NumberField } from '../../../lib/numberField'
   import { LL } from '../../../i18n/i18n-svelte'
   import { api } from '../../../lib/api'
   import { servers } from '../../../lib/servers.svelte'
-  import type { PushEntry, PushView } from '../../../types'
+  import type { PushEntry, PushListView, PushView } from '../../../types'
   import Disclosure from '../../../components/Disclosure.svelte'
   import Markdown from '../../../components/Markdown.svelte'
 
@@ -23,6 +24,9 @@
     /// setting left out before can still be filled in. Left blank, or off for
     /// a switch, it stays absent and the agent's default applies.
     optional: boolean
+    /// The alert's text, which may have several lines: a field of one line
+    /// drops the line breaks of what it holds.
+    message: boolean
   }
 
   interface HeaderRow {
@@ -32,7 +36,8 @@
   }
 
   /// A nested table other than `headers` — a webhook's `body_template`. Edited
-  /// as JSON text because its shape is whatever the receiving service wants.
+  /// as JSON text because its shape is whatever the receiving service wants;
+  /// blank while the channel has none.
   interface JsonRow {
     key: string
     text: string
@@ -169,6 +174,11 @@
   let saving = $state(false)
   let saveError = $state<string | null>(null)
   let saveOk = $state(false)
+  /// Refused because another browser saved since: read again on request, for
+  /// what is typed here goes with that.
+  let saveStale = $state(false)
+  /// The channels on screen, as the agent named them.
+  let revision: string | undefined
 
   let drafts = $state<Draft[]>([])
   let pushRate = $state('')
@@ -185,6 +195,12 @@
       testing: false,
       testResult: null,
     }
+  }
+
+  /// Whether [key] holds the alert's text, by what a new channel has in it.
+  function isMessage(template: Template | undefined, key: string): boolean {
+    const value = template?.values[key]
+    return typeof value === 'string' && value.includes('{{message}}')
   }
 
   /// Splits a channel's free-form config into the three things this editor can
@@ -204,11 +220,18 @@
           withheld: header === null,
         }))
       } else if (value === null) {
-        fields.push({ key, value: '', kind: 'string', withheld: true, optional: false })
+        fields.push({ key, value: '', kind: 'string', withheld: true, optional: false, message: false })
       } else if (typeof value === 'object') {
         json.push({ key, text: JSON.stringify(value, null, 2) })
       } else {
-        fields.push({ key, value: String(value), kind: kindOf(value) ?? 'string', withheld: false, optional: false })
+        fields.push({
+          key,
+          value: String(value),
+          kind: kindOf(value) ?? 'string',
+          withheld: false,
+          optional: false,
+          message: String(value).includes('\n') || isMessage(template, key),
+        })
       }
     }
 
@@ -217,8 +240,10 @@
       ...Object.entries(template?.more ?? {}),
     ]
     for (const [key, kind] of offered) {
-      if (kind === null || key in config) continue
-      fields.push({ key, value: kind === 'boolean' ? 'false' : '', kind, withheld: false, optional: true })
+      if (key in config) continue
+      if (kind !== null) fields.push({ key, value: kind === 'boolean' ? 'false' : '', kind, withheld: false, optional: true, message: isMessage(template, key) })
+      else if (key === 'headers') headers = []
+      else json.push({ key, text: '' })
     }
     return { fields, headers, json }
   }
@@ -265,6 +290,7 @@
     }
 
     for (const row of draft.json) {
+      if (!row.text.trim()) continue
       try {
         config[row.key] = JSON.parse(row.text)
       } catch {
@@ -288,7 +314,8 @@
     }
   }
 
-  function applyLoaded(view: { pushes: PushView[]; push_rate: string | null; push_types: string[]; applies_on_restart: boolean }) {
+  function applyLoaded(view: PushListView) {
+    revision = view.revision
     drafts = view.pushes.map(toDraft)
     pushRate = view.push_rate ?? ''
     pushTypes = view.push_types
@@ -305,6 +332,14 @@
     } finally {
       loading = false
     }
+  }
+
+  /// The channels as stored now, after a save was refused for them.
+  async function refresh() {
+    await load()
+    if (loadError) return
+    saveError = null
+    saveStale = false
   }
 
   $effect(() => {
@@ -370,16 +405,18 @@
   async function save() {
     saving = true
     saveError = null
+    saveStale = false
     saveOk = false
     try {
       const payload = {
         pushes: drafts.map(toEntry),
         push_rate: pushRate.trim() === '' ? null : pushRate.trim(),
       }
-      applyLoaded(await api.updatePush(payload))
+      applyLoaded(await api.updatePush(payload, revision))
       saveOk = true
     } catch (e) {
       saveError = errorText(e)
+      saveStale = changedElsewhere(e)
     } finally {
       saving = false
     }
@@ -469,6 +506,8 @@
                   {#if field.withheld}<Badge tone="success">{$LL.pushSecretSet()}</Badge>{/if}
                   <Select class="w-[170px]" bind:value={() => String(field.value), (v) => (field.value = v)} options={[{ value: 'true', label: 'true' }, { value: 'false', label: 'false' }]} />
                 </Row>
+              {:else if field.message}
+                <Textarea label={field.key} rows={2} mono bind:value={() => String(field.value ?? ''), (v) => (field.value = v)} />
               {:else}
                 <Input
                   label={field.key}
@@ -515,7 +554,8 @@
       <Button variant="tinted" size="sm" icon="add" onclick={addChannel}>{$LL.addPush()}</Button>
       {#if saving}<Spinner size={16} />{/if}
     </div>
-    {#if saveError}<p class="py-[7px] text-[13px] text-(--color-danger)">{saveError}</p>{/if}
+    {#if saveError}<p class="py-[7px] text-[13px] text-(--color-danger)" role="alert">{saveError}</p>{/if}
+    {#if saveStale}<Button size="sm" onclick={() => void refresh()}>{$LL.refresh()}</Button>{/if}
     {#if saveOk}<p class="py-[7px] text-[13px] text-(--color-success)">{$LL.settingsSaved()}</p>{/if}
   {/if}
 </Group>

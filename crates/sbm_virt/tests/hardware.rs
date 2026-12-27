@@ -379,6 +379,10 @@ fn a_boot_order_needs_a_device_this_guest_has() {
     assert_eq!(check(&hw, boot(&["vda"])), None);
     assert_eq!(check(&hw, boot(&["hdc", "vda", "n"])), None);
     assert_eq!(check(&hw, boot(&["vdz"])), Some(Issue::NotFound));
+    // A card passed through to it is one it may boot from.
+    assert_eq!(check(&hw, boot(&["hostpci0", "vda"])), Some(Issue::NotFound));
+    let card = HwDevice { key: "hostpci0".into(), kind: DeviceKind::Pci, detail: None, mapping: false };
+    assert_eq!(check(&Hardware { devices: vec![card], ..vm() }, boot(&["hostpci0", "vda"])), None);
     // A container has no order to set.
     let ct = Hardware { boot: None, ..ct() };
     assert_eq!(check(&ct, boot(&["vda"])), Some(Issue::Unsupported));

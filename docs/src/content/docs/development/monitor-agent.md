@@ -128,9 +128,17 @@ In an answer, a stretch appears in **every bucket it overlaps**, with the
 value it held: a six-hour stretch is six points in a one-hour-bucket answer,
 not a spike at its start and a gap after. When multiple stretches of the same
 device overlap a single bucket, they are merged into one duration-weighted
-entry per device so every point lists each device at most once. Interface
-figures are rates (`rx_bytes_per_sec`, `tx_bytes_per_sec`), so a client does
-not derive them again from counters it may only hold part of.
+entry per device so every point lists each device at most once.
+
+Interface figures are rates (`rx_bytes_per_sec`, `tx_bytes_per_sec`), so a
+client does not derive them again from counters it may only hold part of. A
+rate is what the interface moved since the point before, over **all** of that
+time, idle time included, as `net_rx_speed` is: times the distance to the point
+before, it is the bytes moved. An interface that moved anything in the window
+is listed at zero at the window's first and last point and on both sides of
+where it was busy, and left out of the idle points between, so a client that
+joins the points it finds draws the line that was. Traffic below the 10 KB/s
+floor counts as none.
 
 ## Access model
 
@@ -163,11 +171,14 @@ refused, is an audit row (`login`, the address, and `device known`,
 `new device`, `wrong password` or `throttled`); it never holds the password or
 a token.
 
-Sign-ins are throttled per source address and per caller: a known device (its
-token is kept as a SHA-256 for 180 days since last use, the newest 64) on its
-own counter, every other client on one shared counter, and a signed-in caller
-entering the password again on a counter only such callers share. Failures
-from unknown clients therefore cannot lock out a device that signed in before.
+Sign-ins are throttled per caller: a known device (its token is kept as a
+SHA-256 for 180 days since last use, the newest 64) on its own counter, a
+signed-in caller entering the password again on a counter only such callers
+share, and every other client on two, one per source address and one shared by
+all of them. Failures from unknown clients therefore cannot lock out a device
+that signed in before. The source address is the last one in `X-Forwarded-For`
+or `Forwarded` that is not a proxy, when the request comes from a proxy on this
+machine or in `[server] trusted_proxies`; otherwise the connection's own.
 Three failures pass per address and per device, twenty on the shared counter;
 then the delay doubles from 1 s up to 5 min. A password change forgets every
 device.
@@ -324,6 +335,15 @@ directories cannot be renamed, removed, or chmod-ed.
 `PUT /fs/write` (query) and `POST /fs/rename` (body) take `no_replace`: a
 destination that exists when the write or rename lands is refused with
 `409 exists` instead of replaced (feature `fs_no_replace`).
+
+### Lists saved whole
+
+`/snippets`, `/desktops`, `/bmc`, `/custom-cmds`, `/push`, `/settings`,
+`/agent/settings`, `/agent/mcp` and `/agent/permissions` are read whole and
+replaced whole. Their `GET` answers a `revision` naming what was read. A
+`PUT …?revision=<revision>` is refused with `409 changed_elsewhere` when the
+stored list is another by then; read it again and make the change in that. A
+`PUT` without one replaces whatever is stored.
 
 ### Terminal endpoint
 

@@ -48,6 +48,7 @@ use serde::Deserialize;
 use tokio::sync::broadcast;
 
 use super::authz::{self, Caller};
+use super::revision;
 use super::server::AppState;
 use super::ws::audit::{Action, Event, Kind, Outcome, peer_ip};
 use crate::agent_mode::files::{self, FileError};
@@ -245,6 +246,7 @@ pub async fn answer(req: HttpRequest, id: web::types::Path<String>, body: web::t
         let Some(rule) = state.agent.pending_rule(user, &id, &answer.id) else {
             return Ok(refused(FlowError::Stale));
         };
+        let _turn = revision::turn().await;
         let mut perms = match permissions::load(&state.db).await {
             Ok(p) => p,
             Err(e) => return Ok(refused(e.into())),
@@ -342,15 +344,19 @@ pub async fn events(req: HttpRequest, state: Arc<AppState>) -> Result<HttpRespon
 
 pub async fn get_settings(req: HttpRequest, state: Arc<AppState>) -> Result<HttpResponse, WebError> {
     require!(shell(&req, &state).await);
+    Ok(settings_answer(&state).await)
+}
+
+async fn settings_answer(state: &AppState) -> HttpResponse {
     match config::load_shown(&state.db, &state.sealer).await {
         Ok(settings) => {
             let mut v = serde_json::to_value(&settings).unwrap_or_default();
             // The model servers on this machine, offered on their own
             // (`inference::providers`): shown, not edited.
             v["appProviders"] = serde_json::to_value(state.agent.app_providers()).unwrap_or_default();
-            Ok(HttpResponse::Ok().json(&v))
+            revision::answer(&v, &settings)
         }
-        Err(e) => Ok(refused(e.into())),
+        Err(e) => refused(e.into()),
     }
 }
 
@@ -370,7 +376,7 @@ async fn mcp_answer(state: &AppState) -> HttpResponse {
             let status = state.agent.mcp.refresh(state).await;
             let apps = crate::agent_mode::mcp::app_servers(state).await;
             let signed_in = crate::agent_mode::mcp_oauth::signed_in(&state.db).await;
-            HttpResponse::Ok().json(&serde_json::json!({ "servers": servers, "apps": apps, "status": status, "signedIn": signed_in }))
+            revision::answer(&serde_json::json!({ "servers": servers, "apps": apps, "status": status, "signedIn": signed_in }), &servers)
         }
         Err(e) => refused(e.into()),
     }
@@ -391,9 +397,19 @@ pub async fn put_mcp(
     if let Err(why) = w.check() {
         return Ok(HttpResponse::BadRequest().json(&serde_json::json!({ "error": "invalid", "reason": why })));
     }
+    let turn = revision::turn().await;
+    match crate::agent_mode::mcp::load(&state.db, &state.sealer).await {
+        Ok(now) => {
+            if let Some(refused) = revision::moved(&req, &now) {
+                return Ok(refused);
+            }
+        }
+        Err(e) => return Ok(refused(e.into())),
+    }
     if let Err(e) = crate::agent_mode::mcp::store(&state.db, &state.sealer, &w).await {
         return Ok(refused(e.into()));
     }
+    drop(turn);
     // Where they are, never a header's value.
     Event::new(Kind::Agent, Action::Write, Outcome::Ok)
         .remote_ip(peer_ip(&req))
@@ -679,11 +695,21 @@ pub async fn put_settings(req: HttpRequest, body: web::types::Json<config::Setti
     if let Err(code) = config::check(&w) {
         return Ok(bad(code));
     }
+    let turn = revision::turn().await;
+    match config::load_shown(&state.db, &state.sealer).await {
+        Ok(now) => {
+            if let Some(refused) = revision::moved(&req, &now) {
+                return Ok(refused);
+            }
+        }
+        Err(e) => return Ok(refused(e.into())),
+    }
     match config::store(&state.db, &state.sealer, &w).await {
         Ok(Ok(())) => {}
         Ok(Err(code)) => return Ok(bad(code)),
         Err(e) => return Ok(refused(e.into())),
     }
+    drop(turn);
     if let Err(e) = state.agent.reconfigure().await {
         tracing::warn!("agent mode: applying the configuration: {e:#}");
     }
@@ -697,10 +723,7 @@ pub async fn put_settings(req: HttpRequest, body: web::types::Json<config::Setti
         ))
         .record(&state.db)
         .await;
-    match config::load_shown(&state.db, &state.sealer).await {
-        Ok(s) => Ok(HttpResponse::Ok().json(&s)),
-        Err(e) => Ok(refused(e.into())),
-    }
+    Ok(settings_answer(&state).await)
 }
 
 pub async fn models(req: HttpRequest, state: Arc<AppState>) -> Result<HttpResponse, WebError> {
@@ -916,12 +939,13 @@ pub async fn adopt_search(req: HttpRequest, id: web::types::Path<String>, body: 
 pub async fn get_permissions(req: HttpRequest, state: Arc<AppState>) -> Result<HttpResponse, WebError> {
     let _ = require!(shell(&req, &state).await);
     match crate::agent_mode::permissions::load(&state.db).await {
-        Ok(p) => Ok(HttpResponse::Ok().json(&serde_json::json!({
-            "permissions": p,
-            "defaults": state.agent.auto_defaults(),
-        }))),
+        Ok(p) => Ok(permissions_answer(&state, &p)),
         Err(e) => Ok(refused(e.into())),
     }
+}
+
+fn permissions_answer(state: &AppState, p: &permissions::Permissions) -> HttpResponse {
+    revision::answer(&serde_json::json!({ "permissions": p, "defaults": state.agent.auto_defaults() }), p)
 }
 
 pub async fn put_permissions(
@@ -934,9 +958,19 @@ pub async fn put_permissions(
     if let Err(reason) = p.check() {
         return Ok(HttpResponse::BadRequest().json(&serde_json::json!({ "error": "invalidPermissions", "reason": reason })));
     }
+    let turn = revision::turn().await;
+    match crate::agent_mode::permissions::load(&state.db).await {
+        Ok(now) => {
+            if let Some(refused) = revision::moved(&req, &now) {
+                return Ok(refused);
+            }
+        }
+        Err(e) => return Ok(refused(e.into())),
+    }
     if let Err(e) = crate::agent_mode::permissions::store(&state.db, &p).await {
         return Ok(refused(e.into()));
     }
+    drop(turn);
     Event::new(Kind::Agent, Action::Write, Outcome::Ok)
         .remote_ip(peer_ip(&req))
         .detail(format!(
@@ -949,5 +983,5 @@ pub async fn put_permissions(
         ))
         .record(&state.db)
         .await;
-    Ok(HttpResponse::Ok().json(&serde_json::json!({ "permissions": p, "defaults": state.agent.auto_defaults() })))
+    Ok(permissions_answer(&state, &p))
 }

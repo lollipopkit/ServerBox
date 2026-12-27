@@ -64,11 +64,12 @@ extension _Keyboard on SSHPageState {
           return true;
         }
       }
-      if (event.logicalKey == LogicalKeyboardKey.escape) {
-        // Consume Escape locally after forwarding it to the terminal.
-        _handleEscKeyOrBackButton();
-        return true;
-      }
+      // Escape is deliberately *not* here either: when the terminal has
+      // focus, `TerminalView` already sends it through the keytab, and this
+      // handler runs in addition to the focus tree rather than instead of it.
+      // Forwarding it here as well sent `\x1b` twice, which TUIs read as
+      // Alt+Escape. The system back button still reaches
+      // `_handleEscKeyOrBackButton` through the page's `PopScope`.
       if (event.logicalKey == LogicalKeyboardKey.shiftLeft ||
           event.logicalKey == LogicalKeyboardKey.shiftRight) {
         _terminal.keyInput(TerminalKey.shift);

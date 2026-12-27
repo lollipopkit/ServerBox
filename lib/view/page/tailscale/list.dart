@@ -95,7 +95,10 @@ class _TailscaleAccountsListPageState
   /// Opens [target] in the editor's place, asked first when that has unsaved
   /// edits.
   Future<void> _openEditor(Object target) async {
-    if (target == _editorTarget || !await EditGuard.mayReplace(_editorKey.currentContext)) return;
+    // Shown already, as the first of the list or of what was searched for:
+    // chosen now, so that it stays when the list changes.
+    if (target == _editorTarget) return _uiNotifier.selectTarget(target);
+    if (!await EditGuard.mayReplace(_editorKey.currentContext)) return;
     if (mounted) _selectTarget(target);
   }
 

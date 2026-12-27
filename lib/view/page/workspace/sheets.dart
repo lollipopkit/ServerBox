@@ -59,7 +59,7 @@ extension _Sheets on _WorkspaceTabState {
                   if (state.all.length > 1)
                     _closeButton(
                       '${libL10n.close} ${state.all[i].name}',
-                      () => then(() => _ws.close(i)),
+                      () => then(() => _closeWorkspace(state.all[i])),
                     ),
                 ],
               ),

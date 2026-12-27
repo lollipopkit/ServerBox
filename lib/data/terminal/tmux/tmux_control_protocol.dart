@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -19,7 +20,14 @@ final class TmuxControlCommandResult {
   final List<String> lines;
   final bool error;
 
-  const TmuxControlCommandResult({required this.lines, required this.error});
+  /// Its first lines are missing: there were more than are kept.
+  final bool truncated;
+
+  const TmuxControlCommandResult({
+    required this.lines,
+    required this.error,
+    this.truncated = false,
+  });
 
   String get output => lines.join('\n');
 
@@ -62,9 +70,40 @@ final class _CommandBlock {
   final String time;
   final String number;
   final String flags;
-  final List<String> lines = [];
+
+  /// The last ones, as much as [_maxBytes] holds: of a pane's history they are
+  /// what is shown, and an end is read as well as a start.
+  final _lines = Queue<(String line, int bytes)>();
+  int _bytes = 0;
+  int _totalConsumed = 0;
+  bool _truncated = false;
+
+  static const _maxBytes = 1024 * 1024;
+  static const _maxConsumedBytes = 16 * 1024 * 1024;
 
   _CommandBlock(this.time, this.number, this.flags);
+
+  /// [bytes] with the line feed: a block of empty lines holds an entry for
+  /// each, and would otherwise never reach the limit.
+  void add(String line, int bytes) {
+    _totalConsumed += bytes;
+    if (_totalConsumed > _maxConsumedBytes) {
+      throw const TmuxControlProtocolOverflow('command block', _maxConsumedBytes);
+    }
+    _lines.add((line, bytes));
+    _bytes += bytes;
+    while (_bytes > _maxBytes) {
+      _bytes -= _lines.removeFirst().$2;
+      _truncated = true;
+    }
+  }
+
+  TmuxControlCommandResult result({required bool error}) =>
+      TmuxControlCommandResult(
+        lines: [for (final (line, _) in _lines) line],
+        error: error,
+        truncated: _truncated,
+      );
 }
 
 /// Incremental parser for tmux control mode.
@@ -76,11 +115,9 @@ final class TmuxControlProtocolParser {
   static const _handshake = [0x1b, 0x50, 0x31, 0x30, 0x30, 0x30, 0x70];
   static const _terminator = [0x1b, 0x5c];
   static const _maxLineBytes = 64 * 1024;
-  static const _maxBlockBytes = 1024 * 1024;
 
   final List<int> _line = [];
   int _handshakeIndex = 0;
-  int _blockBytes = 0;
   bool _handshakeSeen = false;
   bool _escaped = false;
   bool _terminated = false;
@@ -137,16 +174,6 @@ final class TmuxControlProtocolParser {
     return events;
   }
 
-  /// Finishes a stream which ended without tmux's terminating ST sequence.
-  List<TmuxControlProtocolEvent> close() {
-    if (_handshakeSeen && !_terminated && _line.isNotEmpty) {
-      final events = <TmuxControlProtocolEvent>[];
-      _flushLine(events);
-      return events;
-    }
-    return const [];
-  }
-
   bool _consumeHandshakeByte(int byte) {
     if (byte == _handshake[_handshakeIndex]) {
       _handshakeIndex++;
@@ -175,30 +202,18 @@ final class TmuxControlProtocolParser {
   }
 
   void _flushLine(List<TmuxControlProtocolEvent> events) {
-    final lineLength = _line.length;
     var bytes = Uint8List.fromList(_line);
     _line.clear();
-    if (_block != null) {
-      // The line feed counts too: a block of empty lines holds one list entry
-      // per line, and would otherwise never reach the limit.
-      if (_blockBytes + lineLength + 1 > _maxBlockBytes) {
-        throw const TmuxControlProtocolOverflow(
-          'command block',
-          _maxBlockBytes,
-        );
-      }
-      _blockBytes += lineLength + 1;
-    }
     if (bytes.isEmpty) {
       // An empty CRLF line inside a command block is capture output, not a
       // blank protocol separator; keep it so blank pane rows survive.
-      if (_block != null) _block!.lines.add('');
+      _block?.add('', 1);
       return;
     }
     if (bytes.last == 0x0d) {
       bytes = bytes.sublist(0, bytes.length - 1);
       if (bytes.isEmpty) {
-        if (_block != null) _block!.lines.add('');
+        _block?.add('', 1);
         return;
       }
     }
@@ -214,32 +229,25 @@ final class TmuxControlProtocolParser {
       final guard = _parseGuard(line, '%end');
       if (_isGuardFor(guard, block)) {
         events.add(
-          TmuxControlProtocolCommandResult(
-            TmuxControlCommandResult(lines: block.lines, error: false),
-          ),
+          TmuxControlProtocolCommandResult(block.result(error: false)),
         );
         _block = null;
-        _blockBytes = 0;
         return;
       }
       final errorGuard = _parseGuard(line, '%error');
       if (_isGuardFor(errorGuard, block)) {
         events.add(
-          TmuxControlProtocolCommandResult(
-            TmuxControlCommandResult(lines: block.lines, error: true),
-          ),
+          TmuxControlProtocolCommandResult(block.result(error: true)),
         );
         _block = null;
-        _blockBytes = 0;
         return;
       }
-      block.lines.add(utf8.decode(bytes, allowMalformed: true));
+      block.add(utf8.decode(bytes, allowMalformed: true), bytes.length + 1);
       return;
     }
 
     if (_parseGuard(line, '%begin') case final begin?) {
       _block = _CommandBlock(begin[0], begin[1], begin[2]);
-      _blockBytes = 0;
       return;
     }
     if (line.isEmpty || !line.startsWith('%')) return;

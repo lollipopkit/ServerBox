@@ -1,8 +1,8 @@
 //! `GET/PUT /settings` and the dashboard's card order.
 
 use crate::{
-    api::authz,
-    core::config_file,
+    api::{authz, revision},
+    core::{config::Config, config_file},
     monitoring::{LiveSettings, rules},
     utils::error::Result,
 };
@@ -65,23 +65,28 @@ pub(super) async fn get_settings(req: HttpRequest, app_state: Arc<AppState>) -> 
         Ok(c) => c,
         Err(e) => return Ok(crate::api::respond::config_unreadable(&e)),
     };
-    let monitoring = file_config.get_monitoring();
-    let live = app_state.live_settings.read().await.clone();
-
-    Ok(HttpResponse::Ok().json(&SettingsView {
-        settings: SettingsPayload {
-            interval_seconds: monitoring.interval_seconds,
-            extended_interval_secs: monitoring.extended.interval_secs,
-            idle_pause_enabled: live.idle_pause_enabled,
-            idle_pause_threshold_secs: monitoring.extended.idle_pause.threshold_secs,
-            rules: monitoring.rules,
-            data_retention: monitoring.data_retention,
-            cors_allowed_origins: file_config.get_server().cors_allowed_origins,
-            disk_counts_network: Some(live.disk_counts_network),
-        },
+    let view = SettingsView {
+        settings: shown(&file_config, &app_state).await,
         live_fields: SETTINGS_LIVE_FIELDS,
         data_retention_defaults: crate::core::config::DataRetentionConfig::default(),
-    }))
+    };
+    Ok(revision::answer(&view, &view.settings))
+}
+
+/// The settings as a client reads and writes them.
+async fn shown(file_config: &Config, app_state: &AppState) -> SettingsPayload {
+    let monitoring = file_config.get_monitoring();
+    let live = app_state.live_settings.read().await.clone();
+    SettingsPayload {
+        interval_seconds: monitoring.interval_seconds,
+        extended_interval_secs: monitoring.extended.interval_secs,
+        idle_pause_enabled: live.idle_pause_enabled,
+        idle_pause_threshold_secs: monitoring.extended.idle_pause.threshold_secs,
+        rules: monitoring.rules,
+        data_retention: monitoring.data_retention,
+        cors_allowed_origins: file_config.get_server().cors_allowed_origins,
+        disk_counts_network: Some(live.disk_counts_network),
+    }
 }
 
 pub(super) async fn update_settings(
@@ -109,6 +114,10 @@ pub(super) async fn update_settings(
         Ok(c) => c,
         Err(e) => return Ok(crate::api::respond::config_unreadable(&e)),
     };
+
+    if let Some(refused) = revision::moved(&req, &shown(&config, &app_state).await) {
+        return Ok(refused);
+    }
 
     let mut monitoring = config.get_monitoring();
     // One kept as it is does not stand in the way of the rest: `config.toml` may
@@ -148,7 +157,7 @@ pub(super) async fn update_settings(
     *app_state.live_settings.write().await = LiveSettings::from_config(&monitoring);
 
     tracing::info!("Settings saved via PUT /api/v1/settings");
-    Ok(HttpResponse::Ok().json(&serde_json::json!({ "status": "ok" })))
+    Ok(revision::answer(&serde_json::json!({ "status": "ok" }), &shown(&config, &app_state).await))
 }
 
 /// Home-grid card order — split out from `SettingsPayload`/`PUT /settings`

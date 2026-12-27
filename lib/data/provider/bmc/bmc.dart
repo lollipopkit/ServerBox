@@ -208,6 +208,10 @@ class BmcNotifier extends _$BmcNotifier {
     );
     _timer = Timer.periodic(_pollInterval, (_) {
       if (!isAppForeground()) return;
+      // BMCs lock an account after a few wrong passwords, for whoever else
+      // uses it too. A changed credential rebuilds this, and a refresh the
+      // user asks for still tries.
+      if (state.failure == RedfishFailure.unauthorized) return;
       unawaited(refresh());
     });
 

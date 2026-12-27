@@ -512,4 +512,48 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text(l10n.pushPermissionDenied), findsNothing);
   });
+
+  testWidgets('a webhook is offered the headers and the body it has not', (
+    tester,
+  ) async {
+    const bare = MonitorPushEntry(
+      name: 'hook',
+      pushType: 'webhook',
+      config: {'url': 'https://example.com', 'method': 'POST'},
+      fromIndex: 0,
+    );
+    final result = await openEdit(tester, initial: bare);
+    expect(find.text(l10n.pushHeaders), findsOneWidget);
+    await tester.tap(find.byTooltip(libL10n.add));
+    await tester.pump();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Authorization'),
+      'X-Key',
+    );
+    await tester.enterText(find.byType(TextField).at(4), 'k');
+    await tester.enterText(field('body_template'), '{"text": "{{message}}"}');
+    await tester.tap(find.byIcon(Icons.save));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect((await result)!.config, {
+      ...bare.config,
+      'headers': {'X-Key': 'k'},
+      'body_template': {'text': '{{message}}'},
+    });
+  });
+
+  testWidgets('a message keeps its lines when it is edited', (tester) async {
+    final result = await openEdit(
+      tester,
+      initial: const MonitorPushEntry(
+        name: 'mail',
+        pushType: 'smtp',
+        config: {'host': 'mail.example.com', 'body': 'Hello\n{{message}}\nBye'},
+        fromIndex: 0,
+      ),
+    );
+    await tester.enterText(field('body'), 'Hello!\n{{message}}\nBye');
+    await tester.tap(find.byIcon(Icons.save));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect((await result)!.config['body'], 'Hello!\n{{message}}\nBye');
+  });
 }

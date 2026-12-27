@@ -211,17 +211,6 @@ pub trait HttpLineStream: Send + 'static {
     async fn next_line(&mut self) -> Result<Option<String>, AppError>;
 }
 
-struct VecHttpLineStream {
-    lines: std::vec::IntoIter<String>,
-}
-
-#[async_trait]
-impl HttpLineStream for VecHttpLineStream {
-    async fn next_line(&mut self) -> Result<Option<String>, AppError> {
-        Ok(self.lines.next())
-    }
-}
-
 /// Opaque streaming line reader backing `sbm:monitor/http.lines`.
 pub struct HttpLines {
     stream: Box<dyn HttpLineStream>,
@@ -230,10 +219,6 @@ pub struct HttpLines {
 impl HttpLines {
     pub fn new(stream: impl HttpLineStream) -> Self {
         Self { stream: Box::new(stream) }
-    }
-
-    pub fn from_vec(lines: Vec<String>) -> Self {
-        Self::new(VecHttpLineStream { lines: lines.into_iter() })
     }
 }
 
@@ -1683,10 +1668,6 @@ impl ComponentBackend {
                 .methods
                 .get(&(ExportKind::Probe, "parse".into()))
                 .is_some_and(|m| m.params.len() == 1)
-    }
-
-    pub fn has_method(&self, kind: ExportKind, name: &str) -> bool {
-        self.methods.contains_key(&(kind, name.to_string()))
     }
 
     /// Queries the component's declared probe list (`probes.spec()`) directly

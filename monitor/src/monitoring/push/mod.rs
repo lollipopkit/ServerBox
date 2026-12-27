@@ -6,17 +6,22 @@ use crate::{core::config::{Config, PushConfig}, utils::error::Result};
 use futures::StreamExt;
 use futures::future::join_all;
 use crate::utils::http::Clients;
-use reqwest::Client;
+use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE, LOCATION, TRANSFER_ENCODING};
+use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::sync::{Mutex as AsyncMutex, Semaphore};
+use tokio::sync::{Mutex as AsyncMutex, Notify, Semaphore};
 use toml::Value as TomlValue;
 use tracing::{debug, info, warn};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// For all of one send: a mail server may stop answering at any step, and
+/// lettre bounds none of them but the connecting.
+const SEND_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_REDIRECTS: usize = 5;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const MAX_CONCURRENT_PUSHES: usize = 4;
 
@@ -27,6 +32,8 @@ fn http_client() -> &'static Clients {
             Client::builder()
                 .connect_timeout(CONNECT_TIMEOUT)
                 .timeout(REQUEST_TIMEOUT)
+                // [`send_request`] follows them.
+                .redirect(reqwest::redirect::Policy::none())
                 .pool_idle_timeout(Duration::from_secs(60))
         })
         .expect("valid push HTTP client configuration")
@@ -347,6 +354,23 @@ pub struct PushState {
     lkc: Arc<Record>,
 }
 
+/// An [`Alert`] put aside until its outlet takes it.
+#[derive(Debug, Clone)]
+struct Waiting {
+    message: String,
+    level: Level,
+    thread: String,
+    /// How often sending it has failed.
+    failed: u32,
+}
+
+/// How many alerts wait for one outlet; past it the oldest is given up.
+const MAX_WAITING: usize = 32;
+/// How often one is tried. A channel that refuses it would hold up the others.
+const MAX_TRIES: u32 = 5;
+/// How long between two looks at whether an outlet has room.
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
+
 /// Where an alert goes.
 #[derive(Clone)]
 enum Outlet {
@@ -447,6 +471,10 @@ struct Record {
     /// answer has one request waiting.
     round: Arc<AsyncMutex<()>>,
     past: Mutex<Past>,
+    /// Alerts said once, in the order they came.
+    later: Mutex<VecDeque<Waiting>>,
+    /// One was put in [`Self::later`].
+    added: Notify,
 }
 
 #[derive(Default)]
@@ -472,8 +500,33 @@ impl Record {
         past.retry_at = None;
     }
 
+    /// Puts [alert] aside, for one before it about the same thing, which it
+    /// replaces on a device as well.
+    fn put_aside(&self, outlet: &str, alert: Waiting) {
+        let mut later = self.later.locked();
+        later.retain(|w| w.thread != alert.thread);
+        if later.len() >= MAX_WAITING
+            && let Some(dropped) = later.pop_front()
+        {
+            warn!("Push '{outlet}' has too many alerts waiting; giving up on {}", dropped.thread);
+        }
+        later.push_back(alert);
+        self.added.notify_one();
+    }
+
+    /// Whether an alert waits for room, which is then not the rules' to take:
+    /// they are raised again at the next check. One that failed waits for the
+    /// outlet, and holds nobody up.
+    fn is_wanted(&self) -> bool {
+        self.later.locked().front().is_some_and(|w| w.failed == 0)
+    }
+
     fn waits(&self, now: Instant) -> bool {
         self.past.locked().retry_at.is_some_and(|at| now < at)
+    }
+
+    fn wait_duration(&self, now: Instant) -> Option<Duration> {
+        self.past.locked().retry_at.and_then(|at| at.checked_duration_since(now)).filter(|d| !d.is_zero())
     }
 
     /// [firing] with the rules tried longest ago first: the rate limit may have
@@ -501,16 +554,67 @@ fn rule_key(fired: &Firing) -> RuleKey {
     )
 }
 
-/// Sends [alert] through every configured channel, each within its rate
-/// limit, and to the LK Cloud account's devices when this agent is signed in.
-pub async fn push_all(state: &AppState, alert: Alert<'_>) {
-    let sends = Outlet::all(&state.config).into_iter().map(|outlet| async move {
-        let record = outlet.record(&state.push_state);
-        if outlet.send(state, &record, alert).await == Sent::Limited {
-            warn!("Push '{}' rate limit reached, skipping", outlet.name());
+/// Has [alert], which is raised once, sent through every configured channel,
+/// each within its rate limit, and to the LK Cloud account's devices when this
+/// agent is signed in. [`send_waiting`] does it: whoever raises one does not
+/// wait for a channel that does not answer.
+pub fn push_all(state: &AppState, alert: Alert<'_>) {
+    let Alert { message, level, thread } = alert;
+    for outlet in Outlet::all(&state.config) {
+        let alert = Waiting { message: message.into(), level, thread: thread.into(), failed: 0 };
+        outlet.record(&state.push_state).put_aside(outlet.name(), alert);
+    }
+}
+
+/// Sends what [`push_all`] was given, each outlet's as soon as it takes it,
+/// until the agent stops.
+pub async fn send_waiting(state: Arc<AppState>) {
+    let outlets = Outlet::all(&state.config).into_iter().map(|outlet| {
+        let state = &state;
+        async move {
+            let record = outlet.record(&state.push_state);
+            loop {
+                if let Some(delay) = send_next(state, &outlet, &record).await {
+                    tokio::select! {
+                        _ = tokio::time::sleep(delay) => {}
+                        _ = record.added.notified() => {}
+                    }
+                } else {
+                    record.added.notified().await;
+                }
+            }
         }
     });
-    join_all(sends).await;
+    join_all(outlets).await;
+}
+
+/// Offers [outlet] the first alert waiting for it. Returns how long to wait
+/// before trying again when alerts remain, or `None` when the queue is empty.
+async fn send_next(state: &AppState, outlet: &Outlet, record: &Record) -> Option<Duration> {
+    let _round = record.round.lock().await;
+    let next = record.later.locked().front().cloned()?;
+    if let Some(delay) = record.wait_duration(Instant::now()) {
+        return Some(delay);
+    }
+    let sent = outlet.send(state, record, Alert { message: &next.message, level: next.level, thread: &next.thread }).await;
+    let mut later = record.later.locked();
+    // Replaced by a newer one meanwhile: that one is still to be sent.
+    let first = later.front_mut().filter(|w| w.thread == next.thread && w.message == next.message);
+    match (sent, first) {
+        (Sent::Limited, _) | (_, None) => {}
+        (Sent::Failed, Some(w)) if w.failed + 1 < MAX_TRIES => w.failed += 1,
+        (sent, Some(w)) => {
+            if sent == Sent::Failed {
+                warn!("Push '{}' failed {MAX_TRIES} times; giving up on {}", outlet.name(), w.thread);
+            }
+            later.pop_front();
+        }
+    }
+    if later.is_empty() {
+        return None;
+    }
+    drop(later);
+    Some(record.wait_duration(Instant::now()).unwrap_or(LOOK_AGAIN))
 }
 
 /// Sends the alerts of the rules [firing] at one check like [`push_all`],
@@ -525,7 +629,7 @@ pub fn push_firing(state: &Arc<AppState>, firing: &[Firing]) {
     for outlet in Outlet::all(&state.config) {
         let record = outlet.record(&state.push_state);
         let Ok(round) = record.round.clone().try_lock_owned() else { continue };
-        if record.waits(Instant::now()) {
+        if record.waits(Instant::now()) || record.is_wanted() {
             continue;
         }
         let (state, firing) = (state.clone(), firing.clone());
@@ -558,6 +662,12 @@ pub async fn send_notification(config: &Config, push: &PushConfig, message: &str
         .await
         .map_err(|_| crate::utils::error::MonitorError::Push("Push queue is unavailable".to_string()))?;
     let push = &resolve(push).map_err(push_error)?;
+    tokio::time::timeout(SEND_TIMEOUT, send_through(config, push, message))
+        .await
+        .map_err(|_| push_error(format!("no answer within {} s", SEND_TIMEOUT.as_secs())))?
+}
+
+async fn send_through(config: &Config, push: &PushConfig, message: &str) -> Result<()> {
     match push.push_type.as_str() {
         "webhook" => send_webhook_notification(config, push, message).await,
         "serverchan" => send_serverchan_notification(config, push, message).await,
@@ -651,10 +761,59 @@ fn list(push: &PushConfig, key: &str) -> Vec<String> {
     }
 }
 
+/// Sends [request], which is an error where the server names another address: a
+/// client that follows that asks there without the message, and takes the page
+/// it gets for a success, or hands the message and its credentials to whoever
+/// was named. What is all in its address (a `GET`) is asked for there instead.
+/// So is the answer of a webhook ([answers_elsewhere]) that took the message and
+/// has it at another address (`303`, or `302` as every client reads it).
+async fn send_request(request: RequestBuilder, answers_elsewhere: bool) -> Result<Response> {
+    let (client, request) = request.build_split();
+    let request = request?;
+    let mut follow = request.method() == Method::GET;
+    let mut headers = request.headers().clone();
+    headers.remove(CONTENT_TYPE);
+    headers.remove(CONTENT_LENGTH);
+    headers.remove(TRANSFER_ENCODING);
+    let mut response = client.execute(request).await?;
+    for _ in 0..MAX_REDIRECTS {
+        let from = response.url();
+        let location = response.headers().get(LOCATION).filter(|_| response.status().is_redirection());
+        let Some(to) = location.and_then(|to| from.join(to.to_str().ok()?).ok()) else {
+            return Ok(response);
+        };
+        let same_host = to.host_str() == from.host_str();
+        let same_origin = same_host
+            && to.scheme() == from.scheme()
+            && to.port_or_known_default() == from.port_or_known_default();
+        let same_path = to.path().trim_end_matches('/') == from.path().trim_end_matches('/');
+        let taken = matches!(response.status(), StatusCode::FOUND | StatusCode::SEE_OTHER)
+            && !(same_host && same_path);
+        if !follow && !(answers_elsewhere && taken) {
+            return Err(push_error(format!("not sent: the server is at {} now", to.origin().ascii_serialization())));
+        }
+        follow = true;
+        // Once redirected cross-origin (host, port, or scheme change), drop
+        // original headers permanently so subsequent hops never receive them.
+        if !same_origin {
+            headers.clear();
+        }
+        let mut next = http_client().get(&to);
+        if !headers.is_empty() {
+            next = next.headers(headers.clone());
+        }
+        response = next.send().await?;
+    }
+    if response.status().is_redirection() && response.headers().contains_key(LOCATION) {
+        return Err(push_error(format!("too many redirects (>{MAX_REDIRECTS})")));
+    }
+    Ok(response)
+}
+
 /// Sends a request and reads at most [`MAX_RESPONSE_BYTES`] of the answer,
 /// checked against the channel's expected status and `body_regex`.
-async fn deliver(push: &PushConfig, request: reqwest::RequestBuilder) -> Result<String> {
-    let response = request.send().await?;
+async fn deliver(push: &PushConfig, request: RequestBuilder) -> Result<String> {
+    let response = send_request(request, false).await?;
     let status = response.status();
     let body = response_text_limited(response).await?;
     validate_response(push, status.as_u16(), &body)?;
@@ -711,7 +870,7 @@ async fn send_webhook_notification(config: &Config, push: &PushConfig, message: 
         request = request.json(&body_value);
     }
     
-    let response = request.send().await?;
+    let response = send_request(request, true).await?;
     let status = response.status();
     let response_text = response_text_limited(response).await?;
     
@@ -801,27 +960,17 @@ async fn send_serverchan_to_url(config: &Config, push: &PushConfig, message: &st
     let title = replace_template_string(title, message, &config.get_server_name());
     let desp = replace_template_string(desp, message, &config.get_server_name());
     let legacy = is_legacy_go_push(push);
-    let response = if legacy {
+    let request = if legacy {
         let url = format!(
             "{url}?title={}&desp={}",
             go_url_encode(&title),
             go_url_encode(&desp),
         );
-        client
-            .get(&url)
-            .send()
-            .await?
+        client.get(&url)
     } else {
-        client
-            .post(url)
-            .json(&serde_json::json!({ "title": title, "desp": desp }))
-            .send()
-            .await?
+        client.post(url).json(&serde_json::json!({ "title": title, "desp": desp }))
     };
-    
-    let status = response.status();
-    let response_text = response_text_limited(response).await?;
-    validate_response(push, status.as_u16(), &response_text)?;
+    let response_text = deliver(push, request).await?;
     
     // The Go endpoint contract was configured status/regex only. The current
     // ServerChan implementation additionally understands its JSON `{code:0}`
@@ -876,13 +1025,12 @@ async fn send_ios_notification(config: &Config, push: &PushConfig, message: &str
         "content": replace_template_string(content, message, &config.get_server_name())
     });
     
-    let response = client.post("https://push.lolli.tech/v1/ios")
+    let request = client.post("https://push.lolli.tech/v1/ios")
         .json(&body)
         .header("AppID", "com.lollipopkit.toolbox")
         .header("Content-Type", "application/json")
-        .header("Env", "prod")
-        .send()
-        .await?;
+        .header("Env", "prod");
+    let response = send_request(request, false).await?;
     
     let status_code = response.status();
     let response_text = response_text_limited(response).await?;
@@ -1100,6 +1248,24 @@ mod tests {
     }
 
     #[test]
+    fn what_waits_is_bounded_and_one_a_thread() {
+        let record = Record::default();
+        let waiting = |thread: String, failed| Waiting { message: "m".into(), level: Level::Warning, thread, failed };
+        for i in 0..MAX_WAITING + 3 {
+            record.put_aside("ch", waiting(format!("t{i}"), 0));
+        }
+        record.put_aside("ch", waiting("t9".into(), 0));
+        let threads: Vec<String> = record.later.locked().iter().map(|w| w.thread.clone()).collect();
+        assert_eq!(threads.len(), MAX_WAITING);
+        assert_eq!((threads[0].as_str(), threads.last().unwrap().as_str()), ("t3", "t9"));
+        assert!(record.is_wanted());
+        // One that failed waits for the outlet, and the rules do not for it.
+        let failed = Record::default();
+        failed.put_aside("ch", waiting("t".into(), 1));
+        assert!(!failed.is_wanted());
+    }
+
+    #[test]
     fn channels_named_alike_are_kept_apart() {
         let push_state = PushState::default();
         let push = PushConfig { name: "same".into(), push_type: "webhook".into(), config: toml::Table::new() };
@@ -1164,40 +1330,43 @@ mod tests {
 
     pub(super) async fn local_server(status: u16, body: Vec<u8>) -> (String, tokio::task::JoinHandle<Vec<u8>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let request = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut buffer = [0_u8; 1024];
-            loop {
-                let read = socket.read(&mut buffer).await.unwrap();
-                if read == 0 {
-                    break;
-                }
-                request.extend_from_slice(&buffer[..read]);
-                let Some(head_end) = request.windows(4).position(|window| window == b"\r\n\r\n") else {
-                    continue;
-                };
-                let headers = String::from_utf8_lossy(&request[..head_end]);
-                let content_length = headers
-                    .lines()
-                    .find_map(|line| line.strip_prefix("Content-Length: "))
-                    .and_then(|value| value.parse::<usize>().ok())
-                    .unwrap_or(0);
-                if request.len() >= head_end + 4 + content_length {
-                    break;
-                }
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        (url, tokio::spawn(async move { answer(&listener, status, "", &body).await }))
+    }
+
+    /// Answers one request with [status], the header lines [extra] and [body].
+    /// The request as it came.
+    async fn answer(listener: &TcpListener, status: u16, extra: &str, body: &[u8]) -> Vec<u8> {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0_u8; 1024];
+        loop {
+            let read = socket.read(&mut buffer).await.unwrap();
+            if read == 0 {
+                break;
             }
-            let reason = if status == 200 { "OK" } else { "Error" };
-            let head = format!(
-                "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            socket.write_all(head.as_bytes()).await.unwrap();
-            socket.write_all(&body).await.unwrap();
-            request
-        });
-        (format!("http://{addr}"), request)
+            request.extend_from_slice(&buffer[..read]);
+            let Some(head_end) = request.windows(4).position(|window| window == b"\r\n\r\n") else {
+                continue;
+            };
+            let headers = String::from_utf8_lossy(&request[..head_end]);
+            let content_length = headers
+                .lines()
+                .find_map(|line| line.strip_prefix("Content-Length: "))
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(0);
+            if request.len() >= head_end + 4 + content_length {
+                break;
+            }
+        }
+        let reason = if status == 200 { "OK" } else { "Error" };
+        let head = format!(
+            "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n",
+            body.len()
+        );
+        socket.write_all(head.as_bytes()).await.unwrap();
+        socket.write_all(body).await.unwrap();
+        request
     }
 
     /// A captured request's head and its JSON body.
@@ -1254,6 +1423,69 @@ mod tests {
         let push = webhook(local_response(500, b"failed".to_vec()).await);
         let error = send_notification(&config("test-server"), &push, "Test Message").await.unwrap_err();
         assert!(error.to_string().contains("500"));
+    }
+
+    /// Answers the requests that come with a status and a `Location`, in turn.
+    async fn redirecting(answers: Vec<(u16, &'static str)>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let requests = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for (status, location) in answers {
+                let extra = if location.is_empty() { String::new() } else { format!("Location: {location}\r\n") };
+                requests.push(String::from_utf8(answer(&listener, status, &extra, b"").await).unwrap());
+            }
+            requests
+        });
+        (url, requests)
+    }
+
+    #[tokio::test]
+    async fn a_message_is_not_sent_to_where_its_server_moved() {
+        for (status, location, webhook) in [
+            (301, "https://ntfy.example.invalid/", true),
+            (307, "https://ntfy.example.invalid/", true),
+            (302, "https://ntfy.example.invalid/", false),
+            // The same place, on another scheme or port.
+            (302, "http://127.0.0.1:1/hook", true),
+        ] {
+            let (url, _requests) = redirecting(vec![(status, location)]).await;
+            let request = http_client().post(format!("{url}/hook")).json("m");
+            let error = send_request(request, webhook).await.unwrap_err().to_string();
+            let origin = url::Url::parse(location).unwrap().origin().ascii_serialization();
+            assert!(error.contains(&origin), "{status} {location}: {error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_elsewhere_is_read_there() {
+        // Google's Apps Script takes the message and answers at another path.
+        let (url, requests) = redirecting(vec![(302, "/echo?id=1"), (200, "")]).await;
+        send_webhook_notification(&config("h"), &webhook(format!("{url}/exec")), "m").await.unwrap();
+        let requests = requests.await.unwrap();
+        assert!(requests[0].starts_with("POST /exec "), "{requests:?}");
+        assert!(requests[1].starts_with("GET /echo?id=1 "), "{requests:?}");
+
+        // A message in the address goes where the server is now.
+        let (url, requests) = redirecting(vec![(301, "/new?m=1"), (200, "")]).await;
+        let mut push = webhook(format!("{url}/old?m=1"));
+        push.config.insert("method".into(), "GET".into());
+        push.config.insert("headers".into(), toml::Value::Table(toml::toml! { X-Key = "k" }));
+        send_webhook_notification(&config("h"), &push, "m").await.unwrap();
+        let requests = requests.await.unwrap();
+        assert!(requests[1].starts_with("GET /new?m=1 ") && requests[1].to_lowercase().contains("x-key: k"), "{requests:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_mail_server_that_stops_answering_is_given_up() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut mail = PushConfig {
+            name: "mail".into(),
+            push_type: "smtp".into(),
+            config: toml::toml! { host = "127.0.0.1" security = "none" from = "a@example.invalid" to = "b@example.invalid" },
+        };
+        mail.config.insert("port".into(), i64::from(listener.local_addr().unwrap().port()).into());
+        assert!(send_notification(&config("h"), &mail, "m").await.is_err());
     }
 
     #[tokio::test]
@@ -1508,5 +1740,54 @@ mod tests {
         let p2 = limiter.try_reserve("ch", 1, window).expect("slot freed after rollback");
         p2.commit();
         assert!(limiter.try_reserve("ch", 1, window).is_none(), "committed slot consumes quota");
+    }
+
+    #[tokio::test]
+    async fn multi_hop_cross_origin_redirect_permanently_drops_credentials() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        // Server B: first hop redirects to `/final` on the SAME origin B,
+        // second hop records the request headers received at `/final`.
+        let b = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let b_addr = b.local_addr().unwrap();
+        let b_task = tokio::spawn(async move {
+            let (mut s1, _) = b.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let n1 = s1.read(&mut buf).await.unwrap();
+            let req1 = String::from_utf8_lossy(&buf[..n1]).into_owned();
+            let resp1 = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{b_addr}/final\r\nContent-Length: 0\r\n\r\n"
+            );
+            s1.write_all(resp1.as_bytes()).await.unwrap();
+            drop(s1);
+
+            let (mut s2, _) = b.accept().await.unwrap();
+            let n2 = s2.read(&mut buf).await.unwrap();
+            let req2 = String::from_utf8_lossy(&buf[..n2]).into_owned();
+            s2.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await.unwrap();
+            (req1, req2)
+        });
+
+        // Server A (different port = different origin) redirects to Server B.
+        let a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a_addr = a.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = a.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = s.read(&mut buf).await;
+            let resp = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{b_addr}/step1\r\nContent-Length: 0\r\n\r\n"
+            );
+            let _ = s.write_all(resp.as_bytes()).await;
+        });
+
+        let req = http_client()
+            .get(format!("http://{a_addr}/start"))
+            .header("authorization", "Bearer super-secret-token");
+        let resp = send_request(req, true).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let (req1, req2) = b_task.await.unwrap();
+        assert!(!req1.to_ascii_lowercase().contains("super-secret-token"), "hop 1 leaked token: {req1}");
+        assert!(!req2.to_ascii_lowercase().contains("super-secret-token"), "hop 2 leaked token: {req2}");
     }
 }

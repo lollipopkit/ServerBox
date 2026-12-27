@@ -362,6 +362,64 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
   });
 
+  testWidgets('a tab with unsaved edits asks before anything closes it', (
+    tester,
+  ) async {
+    save([_three()]);
+    await pump(tester, const Size(1200, 800));
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(WorkspaceTabPage)),
+    );
+    container
+        .read(workspacesProvider.notifier)
+        .addTab('p1', WorkspaceView.status, 'srv-1');
+    await tester.pump(const Duration(milliseconds: 600));
+
+    // The one tab opened just now has a navigator; the restored ones wait to
+    // be connected.
+    final navigator = tester.state<NavigatorState>(
+      find.descendant(
+        of: find.byType(WorkspaceTabPage),
+        matching: find.byType(Navigator),
+      ),
+    );
+    var leave = false;
+    var asked = 0;
+    unawaited(
+      navigator.push(
+        AppPageRoute<void>(
+          builder: (_) => PopGuard(
+            enabled: true,
+            confirm: () async {
+              asked++;
+              return leave;
+            },
+            child: const Text('editing'),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('editing'), findsOneWidget);
+    final before = saved().first.panes['p1']!.tabs.length;
+
+    // The first pane's tabs come first; the new one is its last.
+    final close = find.byIcon(Icons.close).at(before - 1);
+    await tester.tap(close);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(asked, 1);
+    expect(find.text('editing'), findsOneWidget);
+    expect(saved().first.panes['p1']!.tabs, hasLength(before));
+
+    leave = true;
+    await tester.tap(close);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(asked, 2);
+    expect(find.text('editing'), findsNothing);
+    expect(saved().first.panes['p1']!.tabs, hasLength(before - 1));
+    await tester.pump(const Duration(seconds: 6));
+  });
+
   testWidgets('a middle click closes its tab, and two only their tabs', (
     tester,
   ) async {

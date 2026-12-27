@@ -131,8 +131,4 @@ final class RouteDialResult {
 
   final Connection connection;
   final List<RouteAttemptFailure> priorFailures;
-
-  ServerRoute get winningRoute => connection.route;
-
-  bool get failedOver => priorFailures.isNotEmpty;
 }

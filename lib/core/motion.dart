@@ -1,5 +1,4 @@
 import 'package:fl_lib/fl_lib.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:server_box/data/model/app/motion.dart';
@@ -22,9 +21,6 @@ import 'package:server_box/data/store/stores.dart';
 ///   answers it over its own channel.
 abstract final class AppMotion {
   static final _system = ValueNotifier(_platformReduces());
-
-  /// What the device asks for, before the app's preference.
-  static ValueListenable<bool> get system => _system;
 
   /// The app's preference, cached for [AppBinding], which is asked on every
   /// animation start and has to answer before the settings are open.

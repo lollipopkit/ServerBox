@@ -234,9 +234,9 @@ impl Client {
         } else {
             f.push(("archive".to_owned(), found.id.clone()));
         }
-        if over {
-            f.push(("force".to_owned(), "1".to_owned()));
-        }
+        // A new guest beside the one it is a copy of needs MAC addresses of
+        // its own, which PVE gives it only when asked.
+        f.push((if over { "force" } else { "unique" }.to_owned(), "1".to_owned()));
         if let Some(s) = storage {
             f.push(("storage".to_owned(), s.to_owned()));
         }

@@ -118,10 +118,10 @@ impl Client {
     }
 
     /// The volume `r` names, from its pool's listing; None where either is
-    /// gone.
+    /// gone. Its users are the guest it is named for alone.
     pub(super) async fn volume_at(&self, pools: &[Pool], r: &create::VolumeRef) -> Result<Option<Volume>> {
         let Some(pool) = pools.iter().find(|p| p.id == r.pool) else { return Ok(None) };
-        Ok(self.volumes(pool).await?.into_iter().find(|v| v.id == r.volume))
+        Ok(self.volumes_listed(pool).await?.0.into_iter().find(|v| v.id == r.volume))
     }
 
     /// What a form offers a new `kind` guest on `node`.
@@ -131,7 +131,7 @@ impl Client {
         let options = self.create_options();
         let mut volumes = Vec::new();
         for pool in create::form_pools(&pools, HostKind::Pve, kind, Some(node), &options) {
-            volumes.push((pool.id.clone(), self.volumes(pool).await?));
+            volumes.push((pool.id.clone(), self.volumes_listed(pool).await?.0));
         }
         let next_vmid = self.next_vmid().await.ok();
         Ok(create::create_form(kind, HostKind::Pve, Some(node), options, next_vmid, &pools, &networks, &volumes))
@@ -223,16 +223,36 @@ impl Client {
     }
 
     /// `DELETE` with `purge=1` (out of backup jobs, replication and HA) and
-    /// `destroy-unreferenced-disks=1` (volumes of its VMID no configuration
-    /// names). PVE deletes a guest's own disks whatever is asked: they
+    /// `destroy-unreferenced-disks=1` (volumes of its VMID its configuration
+    /// does not name). PVE deletes a guest's own disks whatever is asked: they
     /// cannot be kept here ([`crate::model::Capabilities::delete_keeps_disks`]).
+    ///
+    /// The second only once every other guest's configuration says that none
+    /// has such a volume: PVE does not ask, and would take it from under one.
+    /// What is left over then shows as unused on its storage.
     pub async fn delete(&self, guest: &Guest) -> Result<()> {
-        let (guest, _, _) = self.fresh(guest).await?;
+        let (guest, guests, _) = self.fresh(guest).await?;
         let guest = &guest;
         if let Some(issue) = create::delete_issue(guest) {
             return Err(create::refusal(issue));
         }
-        let path = format!("{}?purge=1&destroy-unreferenced-disks=1", guest_path(guest)?);
+        let others = guests.iter().filter(|g| g.id != guest.id);
+        let (users, unread) = self.volumes_of(others).await?;
+        // PVE deletes direct storage volumes referenced in the guest's own
+        // config (and unusedN) even with `destroy-unreferenced-disks=0`. Read
+        // the guest's config (failing closed on error) and refuse if another
+        // guest references any of those direct volumes (e.g. shared disk or a
+        // template's base volume used by a linked clone).
+        let base_path = guest_path(guest)?;
+        let Value::Object(own_config) = self.call(Method::Get, &format!("{base_path}/config"), None, false).await? else {
+            return Err(Error::detail(ErrorKind::InvalidResponse, Detail::InvalidData));
+        };
+        let own_volumes = resources::direct_storage_volumes(guest, &own_config);
+        if own_volumes.iter().any(|v| users.contains_key(v)) {
+            return Err(crate::resource::refusal(crate::resource::Issue::InUse));
+        }
+        let given_away = unread.is_some() || users.keys().any(|v| resources::volume_owner(v) == guest.vmid);
+        let path = format!("{base_path}?purge=1&destroy-unreferenced-disks={}", u8::from(!given_away));
         self.task(guest, Method::Delete, &path, None).await.map_err(|e| self.manage_err(e))
     }
 

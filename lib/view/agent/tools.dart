@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,10 +7,15 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/ai/agent_command.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/model/server/system.dart';
+import 'package:server_box/data/provider/ai/adhoc_ssh.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
 import 'package:server_box/data/provider/ai/global_agent_tools.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/server/metric.dart';
+import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/view/agent/app_tools.dart';
 import 'package:server_box/view/agent/plugin_tools.dart';
@@ -45,15 +51,21 @@ abstract final class AgentTools {
     ...PluginAgentTools.all,
   ];
 
+  static bool isLocalServerId(String id) {
+    final trimmed = id.trim();
+    if (trimmed.isEmpty) return false;
+    if (trimmed == LocalDevice.id) return true;
+    final container = AppContainer.maybeContainer;
+    if (container == null) return false;
+    final spi = container.read(serversProvider).servers[trimmed];
+    return spi != null && SpiRouteQuery.isLocalServer(spi);
+  }
+
   static bool _isConfiguredLocal(Map<String, Object?> args) {
     final raw = args['server_id'];
     if (raw is! String) return false;
     final id = raw.trim();
-    if (id.isEmpty || id == LocalDevice.id) return false;
-    final container = AppContainer.maybeContainer;
-    if (container == null) return false;
-    final spi = container.read(serversProvider).servers[id];
-    return spi != null && SpiRouteQuery.isLocalServer(spi);
+    return id.isNotEmpty && id != LocalDevice.id && isLocalServerId(id);
   }
 
   static AgentCommand commandFor(
@@ -63,7 +75,97 @@ abstract final class AgentTools {
     kind: kind,
     args: args,
     targetIsLocal: _isConfiguredLocal(args),
+    targetShell: _targetShell(args),
   );
+
+  /// [serverShell] of the machine a call names; [LlmShell.any] for an ad-hoc
+  /// connection whose system is unknown.
+  static LlmShell _targetShell(Map<String, Object?> args) =>
+      switch (args['server_id']) {
+        final String id when id.trim().isNotEmpty => serverShell(id.trim()),
+        _ => LlmShell.any,
+      };
+
+  /// The shell server [id] reads its commands with. Unknown or unsampled
+  /// targets resolve to [LlmShell.any] (fail-closed against both POSIX and
+  /// Windows readings).
+  static LlmShell serverShell(String id) {
+    final hostShell = Platform.isWindows ? LlmShell.windows : LlmShell.posix;
+    if (id == LocalDevice.id) return hostShell;
+    final container = AppContainer.maybeContainer;
+    final spi = container?.read(serversProvider).servers[id];
+    if (container == null || spi == null) return LlmShell.any;
+    if (SpiRouteQuery.isLocalServer(spi)) return hostShell;
+    final state = container.read(serverProvider(id));
+    final system =
+        spi.customSystemType ??
+        (serverNeverSampled(state) ? null : state.status.system);
+    return switch (system) {
+      SystemType.windows => LlmShell.windows,
+      SystemType.linux || SystemType.bsd => LlmShell.posix,
+      null => LlmShell.any,
+    };
+  }
+
+  /// Strips C0/C1 control characters and Unicode BiDi overrides from
+  /// model-supplied or stored labels before displaying them in approval cards.
+  static String sanitizeDisplayLabel(String raw) => raw
+      .replaceAll(
+        RegExp(r'[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+'),
+        ' ',
+      )
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
+  /// Human-readable server name for [id], disambiguated with its id when
+  /// multiple configured servers share the same display name.
+  static String serverDisplayName(String id) {
+    if (id == LocalDevice.id) return l10n.agentThisDevice;
+    final servers = AppContainer.maybeContainer?.read(serversProvider).servers;
+    final label = sanitizeDisplayLabel(_serverName(servers, id));
+    return label.isNotEmpty ? label : sanitizeDisplayLabel(id);
+  }
+
+  /// The machine [command] is for, as the user knows it. What the model sent
+  /// is an id, right or wrong, and says nothing to them. Null for a call that
+  /// names none.
+  static String? targetOf(AgentCommand command) {
+    final container = AppContainer.maybeContainer;
+    final action = command.argumentString('action');
+    final useSession = switch (command.kind) {
+      AgentToolKind.serverbox => action == 'add_server',
+      AgentToolKind.sshDisconnect => true,
+      AgentToolKind.sshConnect => false,
+      _ => true,
+    };
+    final useServer = switch (command.kind) {
+      AgentToolKind.serverbox => switch (action) {
+        'get_status' || 'connect' || 'refresh' || 'disconnect' || 'open_server' => true,
+        _ => false,
+      },
+      AgentToolKind.sshDisconnect || AgentToolKind.sshConnect => false,
+      _ => true,
+    };
+    final target = <String>[
+      if (useSession)
+        if (command.sessionId case final id?) () {
+          final raw = container?.read(adHocSshSessionsProvider)[id]?.label;
+          final label = raw == null ? '' : sanitizeDisplayLabel(raw);
+          return label.isNotEmpty ? label : sanitizeDisplayLabel(id);
+        }(),
+      if (useServer)
+        if (command.serverId case final id?) serverDisplayName(id),
+    ].where((s) => s.isNotEmpty).toList();
+    return target.isEmpty ? null : target.join(' · ');
+  }
+
+  /// With its id where another has the same name, or there is none with it.
+  static String _serverName(Map<String, Spi>? servers, String id) {
+    final name = servers?[id]?.name;
+    if (name == null) return id;
+    final shared = servers!.values.where((spi) => spi.name == name).length > 1;
+    return shared ? '$name ($id)' : name;
+  }
 
   /// Ends the call when the user stops the reply, not when [run] does: a
   /// command the server will not let go of would otherwise hold the reply
@@ -134,7 +236,10 @@ abstract base class ServerAgentTool extends ToolFunc {
       AgentTools.commandFor(kind, args);
 
   @override
-  String summary(Map<String, Object?> args) => commandOf(args).displayValue;
+  String summary(Map<String, Object?> args) {
+    final command = commandOf(args);
+    return [?AgentTools.targetOf(command), command.displayValue].join(' · ');
+  }
 
   @override
   LlmEffect effect(Map<String, Object?> args) => commandOf(args).claimedEffect;
@@ -144,7 +249,13 @@ abstract base class ServerAgentTool extends ToolFunc {
     BuildContext context,
     Map<String, Object?> args,
     String chatId,
-  ) => AgentToolPreview(command: commandOf(args));
+  ) {
+    final command = commandOf(args);
+    return AgentToolPreview(
+      command: command,
+      target: AgentTools.targetOf(command),
+    );
+  }
 
   @override
   Future<LlmToolResult> run(Map<String, Object?> args, ToolCtx ctx) {
@@ -231,17 +342,37 @@ final class TerminalRunTool extends ToolFunc {
   @override
   String summary(Map<String, Object?> args) => '${args['command'] ?? ''}';
 
-  AgentCommand _command(Map<String, Object?> args) => AgentCommand.forTool(
-    kind: AgentToolKind.shell,
-    id: name,
-    args: args,
-  );
+  AgentCommand _command(Map<String, Object?> args, [String? chatId]) {
+    final serverId = chatId == null
+        ? null
+        : AgentScope.terminalServerOf(LlmStores.chat.fetch(chatId));
+    return AgentCommand.forTool(
+      kind: AgentToolKind.shell,
+      id: name,
+      args: args,
+      targetIsLocal: serverId != null && AgentTools.isLocalServerId(serverId),
+      targetShell: serverId == null
+          ? LlmShell.any
+          : AgentTools.serverShell(serverId),
+    );
+  }
 
   @override
   LlmEffect effect(Map<String, Object?> args) => _command(args).claimedEffect;
 
   @override
+  LlmEffect effectFor(Map<String, Object?> args, String chatId) =>
+      _command(args, chatId).claimedEffect;
+
+  @override
   String? shellCommand(Map<String, Object?> args) => '${args['command'] ?? ''}';
+
+  @override
+  LlmShell targetShell(Map<String, Object?> args, String chatId) =>
+      switch (AgentScope.terminalServerOf(LlmStores.chat.fetch(chatId))) {
+        final id? => AgentTools.serverShell(id),
+        null => LlmShell.any,
+      };
 
   @override
   Widget preview(
@@ -249,7 +380,7 @@ final class TerminalRunTool extends ToolFunc {
     Map<String, Object?> args,
     String chatId,
   ) => AgentToolPreview(
-    command: _command(args),
+    command: _command(args, chatId),
     // Put in the terminal instead, to edit and run there. The model is
     // told so, rather than that it was refused.
     onInsert: switch (TerminalHosts.forChat(chatId)) {
@@ -277,7 +408,10 @@ final class TerminalRunTool extends ToolFunc {
       );
     }
     return AgentTools.cancellable(ctx.cancel, () async {
-      final r = await host.run(_command(args), cancel: ctx.cancel.whenCancelled);
+      final r = await host.run(
+        _command(args, ctx.chatId),
+        cancel: ctx.cancel.whenCancelled,
+      );
       return LlmToolResult.text(
         r.toToolMessage(),
         details: {'status': r.succeeded ? 'ok' : 'exit ${r.exitCode ?? '?'}'},

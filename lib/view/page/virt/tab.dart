@@ -4,6 +4,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/virt/virt.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
@@ -40,11 +41,27 @@ enum VirtSection { guests, storage, network, backup }
 /// the other hosts are behind the switcher at its head. The Storage and
 /// Network sections swap the list for the host's pools or networks, the same
 /// way.
-class VirtTabPage extends ConsumerStatefulWidget {
+class VirtTabPage extends ConsumerWidget {
   const VirtTabPage({super.key});
 
   @override
-  ConsumerState<VirtTabPage> createState() => _VirtTabPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Kept alive behind the other home tabs, where it is still built. With its
+    // tickers off, its widgets pause what they watch, and a host that nothing
+    // on screen shows is not read on a timer (`VirtHostNotifier`). Null until
+    // the home page has said where it is.
+    final onScreen = ref.watch(
+      currentHomeTabProvider.select((t) => t == null || t == AppTab.virt),
+    );
+    return TickerMode(enabled: onScreen, child: const _VirtTabView());
+  }
+}
+
+class _VirtTabView extends ConsumerStatefulWidget {
+  const _VirtTabView();
+
+  @override
+  ConsumerState<_VirtTabView> createState() => _VirtTabPageState();
 }
 
 const _tabUnset = Object();
@@ -216,7 +233,7 @@ final class _VirtTabNotifier extends Notifier<_VirtTabState> {
   }
 }
 
-class _VirtTabPageState extends ConsumerState<VirtTabPage>
+class _VirtTabPageState extends ConsumerState<_VirtTabView>
     with AutomaticKeepAliveClientMixin {
   final _stateKey = Object();
   final _search = InlineSearchController();
@@ -279,7 +296,9 @@ class _VirtTabPageState extends ConsumerState<VirtTabPage>
         : ref.watch(
             virtHostProvider(hostId).select((s) => s.data?.capabilities),
           );
-    if (hostId != null) {
+    // Off screen it would keep the host read: only a watch is paused there,
+    // and a listener goes on. The host's answer on the way back is followed.
+    if (hostId != null && TickerMode.valuesOf(context).enabled) {
       ref.listen(
         virtHostProvider(hostId).select((s) => s.data?.capabilities),
         (_, nextCaps) {

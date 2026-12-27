@@ -46,6 +46,7 @@
   const level = (l: string) =>
     ({
       off: $LL.settingsAgentThinkingOff(),
+      minimal: $LL.settingsAgentThinkingMinimal(),
       low: $LL.settingsAgentThinkingLow(),
       medium: $LL.settingsAgentThinkingMedium(),
       high: $LL.settingsAgentThinkingHigh(),

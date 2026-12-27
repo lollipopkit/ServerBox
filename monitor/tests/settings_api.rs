@@ -143,6 +143,37 @@ async fn the_network_disk_switch_is_live_and_kept_by_an_editor_that_never_saw_it
 /// A threshold saved is one the rules read: the parser decides, with the unit
 /// its metric is measured in.
 #[ntex::test]
+async fn settings_changed_since_they_were_read_are_not_replaced() {
+    let _dir = workspace().await;
+    std::fs::write(
+        "config.toml",
+        "[server]\nhost = \"127.0.0.1\"\nport = 3770\n\n[monitoring]\ninterval_seconds = 60\n",
+    )
+    .unwrap();
+    let srv = test_server().await;
+    let view = get(&srv).await;
+    let revision = view["revision"].as_str().unwrap().to_string();
+    let put_from = async |revision: &str, interval: u64| {
+        let mut body = payload_from(&view, None);
+        body["interval_seconds"] = interval.into();
+        srv.put(format!("/api/v1/settings?revision={revision}"))
+            .header(sbm_parser::protocol::HEADER, sbm_parser::protocol::PROTOCOL.to_string())
+            .header("Authorization", bearer())
+            .send_json(&body)
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    let interval = view["interval_seconds"].as_u64().unwrap();
+    assert_eq!(put_from(&revision, interval + 1).await, 200);
+    assert_eq!(put_from(&revision, interval + 2).await, 409);
+    let now = get(&srv).await;
+    assert_eq!(now["interval_seconds"], json!(interval + 1));
+    assert_eq!(put_from(now["revision"].as_str().unwrap(), interval).await, 200);
+}
+
+#[ntex::test]
 async fn a_rule_is_saved_when_its_threshold_can_fire() {
     let _dir = workspace().await;
     std::fs::write(

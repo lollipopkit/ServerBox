@@ -327,13 +327,6 @@ class Workspaces extends _$Workspaces {
 
   void restore() => edit((ws) => ws.copyWith(maxId: () => null));
 
-  /// Returns whether sync is now on.
-  bool toggleSync() {
-    final on = !state.current.sync;
-    setSync(on);
-    return on;
-  }
-
   void setSync(bool on) => edit((ws) => ws.sync == on ? ws : ws.copyWith(sync: on));
 
   void setRatio(WsPath path, double ratio, {bool persist = true}) => edit(

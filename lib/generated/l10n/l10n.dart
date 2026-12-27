@@ -790,12 +790,6 @@ abstract class AppLocalizations {
   /// **'Start minimized to tray'**
   String get startMinimized;
 
-  /// User-facing label or message for bg run needs notification.
-  ///
-  /// In en, this message translates to:
-  /// **'Running in the background needs an ongoing notification, and this app has no notification permission. Tap to allow notifications.'**
-  String get bgRunNeedsNotification;
-
   /// Action label for clear all stats content.
   ///
   /// In en, this message translates to:
@@ -7994,12 +7988,6 @@ abstract class AppLocalizations {
   /// **'in range'**
   String get inRange;
 
-  /// Button under the CPU chart that shows or hides one usage bar per logical processor.
-  ///
-  /// In en, this message translates to:
-  /// **'{count} threads'**
-  String threadsFmt(int count);
-
   /// Name of the workspace tab: panes of several servers' views side by side.
   ///
   /// In en, this message translates to:
@@ -10999,12 +10987,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'View all ({count})'**
   String tailscaleViewAllPeers(int count);
-
-  /// No description provided for @tailscaleShowMobileDevices.
-  ///
-  /// In en, this message translates to:
-  /// **'Show mobile ({count})'**
-  String tailscaleShowMobileDevices(int count);
 
   /// No description provided for @tailscaleBatchImport.
   ///

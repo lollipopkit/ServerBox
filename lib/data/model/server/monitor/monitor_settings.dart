@@ -39,18 +39,6 @@ class MonitorRule {
     'threshold': threshold,
     'matcher': matcher,
   };
-
-  MonitorRule copyWith({
-    String? name,
-    String? monitorType,
-    String? threshold,
-    String? matcher,
-  }) => MonitorRule(
-    name: name ?? this.name,
-    monitorType: monitorType ?? this.monitorType,
-    threshold: threshold ?? this.threshold,
-    matcher: matcher ?? this.matcher,
-  );
 }
 
 /// How long the agent keeps what it has collected.

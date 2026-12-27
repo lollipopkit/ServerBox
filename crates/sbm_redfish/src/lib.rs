@@ -79,7 +79,8 @@ impl Transport for Client {
     }
 }
 
-/// Reads the service root and the first system and chassis under it.
+/// Reads the service root and the first system under it, with the chassis it
+/// is in and the manager that manages it.
 ///
 /// Every path here comes from the previous response. Nothing is built by
 /// concatenation: `Systems/1`, `Systems/System.Embedded.1` and
@@ -92,37 +93,27 @@ pub async fn discover<T: Transport>(client: &T) -> Result<Topology, Error> {
 
     // Independent GETs against a device where one takes seconds, so they are
     // not made to wait for each other.
-    let (systems, chassis_paths, manager_paths) = tokio::join!(
-        members(client, root.systems.as_deref()),
-        members(client, root.chassis.as_deref()),
-        members(client, root.managers.as_deref()),
-    );
-    let Some(system_path) = systems.first().cloned() else {
-        return Err(Error::new(Failure::NoSystem));
-    };
-    let chassis_path = chassis_paths.first().cloned();
-
-    let manager_path = manager_paths.first().cloned();
-
+    //
     // A chassis that cannot be read costs the sensor half and nothing else, so
     // it is not allowed to take the power half down with it; nor is a manager,
     // whose logs and virtual media are optional.
-    let (system, chassis, manager) = tokio::join!(
-        system_at(client, &system_path),
+    let (system, (chassis_path, chassis), (manager_path, manager)) = tokio::join!(
         async {
-            match &chassis_path {
-                Some(path) => client.get(path).await.ok().map(|c| RedfishChassis::from_json(&c)),
-                None => None,
-            }
+            let systems = members(client, root.systems.as_deref()).await?;
+            let path = systems.first().cloned().ok_or_else(|| Error::new(Failure::NoSystem))?;
+            let (system, links) = linked_system_at(client, &path).await?;
+            Ok::<_, Error>((path, system, links, systems.len() > 1))
         },
-        async {
-            match &manager_path {
-                Some(path) => client.get(path).await.ok().map(|m| RedfishManager::from_json(&m)),
-                None => None,
-            }
-        },
+        first_of(client, root.chassis.as_deref(), None, RedfishChassis::from_json),
+        first_of(client, root.managers.as_deref(), None, RedfishManager::from_json),
     );
-    let system = system?;
+    let (system_path, system, links, has_multiple_systems) = system?;
+    // The first of the list, read above, is the one on all but the machines
+    // with several: an enclosure, a disk shelf, a GPU board.
+    let ((chassis_path, chassis), (manager_path, manager)) = tokio::join!(
+        its_own(client, links.chassis, (chassis_path, chassis), RedfishChassis::from_json),
+        its_own(client, links.manager, (manager_path, manager), RedfishManager::from_json),
+    );
 
     Ok(Topology {
         root,
@@ -132,22 +123,60 @@ pub async fn discover<T: Transport>(client: &T) -> Result<Topology, Error> {
         system: Some(system),
         chassis,
         manager,
-        has_multiple_systems: systems.len() > 1,
+        has_multiple_systems,
     })
 }
 
-/// Every member of a collection, or empty when it cannot be read.
+/// The path of a collection's first member and what is there, as far as each
+/// could be read. The path is [known] when an earlier read had it.
+async fn first_of<T: Transport, R>(
+    client: &T,
+    collection: Option<&str>,
+    known: Option<&str>,
+    read: fn(&Value) -> R,
+) -> (Option<String>, Option<R>) {
+    let path = match known {
+        Some(path) => Some(path.to_owned()),
+        None => members(client, collection).await.unwrap_or_default().into_iter().next(),
+    };
+    let member = match &path {
+        Some(path) => client.get(path).await.ok().map(|json| read(&json)),
+        None => None,
+    };
+    (path, member)
+}
+
+/// What a system says it belongs to.
+#[derive(Default)]
+struct SystemLinks {
+    chassis: Option<String>,
+    manager: Option<String>,
+}
+
+/// The `linked` resource where the `first` of its collection is another one,
+/// and that one where the link leads nowhere.
+async fn its_own<T: Transport, R>(
+    client: &T,
+    linked: Option<String>,
+    first: (Option<String>, Option<R>),
+    read: fn(&Value) -> R,
+) -> (Option<String>, Option<R>) {
+    let same = |path: &str| first.0.as_deref().is_some_and(|f| f.trim_end_matches('/') == path.trim_end_matches('/'));
+    let Some(path) = linked.filter(|path| !same(path)) else { return first };
+    match client.get(&path).await {
+        Ok(json) => (Some(path), Some(read(&json))),
+        Err(_) => first,
+    }
+}
+
+/// Every member of a collection; empty where the service names none.
 ///
 /// The whole list rather than the first of it, because how many there are is
 /// itself an answer: a blade chassis publishes one system per node.
-async fn members<T: Transport>(client: &T, collection: Option<&str>) -> Vec<String> {
+async fn members<T: Transport>(client: &T, collection: Option<&str>) -> Result<Vec<String>, Error> {
     match collection {
-        Some(path) => client
-            .get(path)
-            .await
-            .map(|json| collection_members(&json))
-            .unwrap_or_default(),
-        None => Vec::new(),
+        Some(path) => Ok(collection_members(&client.get(path).await?)),
+        None => Ok(Vec::new()),
     }
 }
 
@@ -176,39 +205,30 @@ async fn resolve_topology<T: Transport>(client: &T, known: Option<&Topology>) ->
     match known {
         Some(known) => {
             // A chassis or manager that could not be read at discovery is
-            // tried again so sensors, watts, logs, and virtual media recover
-            // once the BMC responds.
-            let chassis_retry = known
-                .chassis
-                .is_none()
-                .then_some(known.chassis_path.as_deref())
-                .flatten();
-            let manager_retry = known
-                .manager
-                .is_none()
-                .then_some(known.manager_path.as_deref())
-                .flatten();
+            // tried again, from the list on when that was what failed, so
+            // sensors, watts, logs, and virtual media recover once the BMC
+            // responds.
             let (system, chassis, manager) = tokio::join!(
                 read_system(client, known),
                 async {
-                    match chassis_retry {
-                        Some(path) => client.get(path).await.ok().map(|c| RedfishChassis::from_json(&c)),
-                        None => None,
+                    match known.chassis {
+                        Some(_) => None,
+                        None => Some(first_of(client, known.root.chassis.as_deref(), known.chassis_path.as_deref(), RedfishChassis::from_json).await),
                     }
                 },
                 async {
-                    match manager_retry {
-                        Some(path) => client.get(path).await.ok().map(|m| RedfishManager::from_json(&m)),
-                        None => None,
+                    match known.manager {
+                        Some(_) => None,
+                        None => Some(first_of(client, known.root.managers.as_deref(), known.manager_path.as_deref(), RedfishManager::from_json).await),
                     }
                 },
             );
             let mut topology = known.with_system(system?);
-            if let Some(chassis) = chassis {
-                topology.chassis = Some(chassis);
+            if let Some((path, chassis)) = chassis {
+                (topology.chassis_path, topology.chassis) = (path, chassis);
             }
-            if let Some(manager) = manager {
-                topology.manager = Some(manager);
+            if let Some((path, manager)) = manager {
+                (topology.manager_path, topology.manager) = (path, manager);
             }
             Ok(topology)
         }
@@ -251,14 +271,14 @@ pub async fn read_system<T: Transport>(client: &T, topology: &Topology) -> Resul
         .system_path
         .as_deref()
         .ok_or_else(|| Error::new(Failure::NoSystem))?;
-    system_at(client, path).await
+    Ok(linked_system_at(client, path).await?.0)
 }
 
-/// The system at `path`, with its reset types read from the action's
+/// The system at `path` and what it links to, with its reset types read from the action's
 /// `ActionInfo` when the action lists none inline. An `ActionInfo` that cannot
 /// be read leaves the list empty — no power action offered — rather than
 /// failing the read, whose power state is still worth having.
-async fn system_at<T: Transport>(client: &T, path: &str) -> Result<RedfishSystem, Error> {
+async fn linked_system_at<T: Transport>(client: &T, path: &str) -> Result<(RedfishSystem, SystemLinks), Error> {
     let json = client.get(path).await?;
     let mut system = RedfishSystem::from_json(&json);
     if system.reset_types.is_empty()
@@ -267,7 +287,11 @@ async fn system_at<T: Transport>(client: &T, path: &str) -> Result<RedfishSystem
     {
         system.reset_types = model::action_info_allowable(&info, "ResetType");
     }
-    Ok(system)
+    let link = |key: &str| {
+        let first = json.get("Links")?.get(key)?.as_array()?.first()?;
+        model::odata_id(first).map(str::to_owned)
+    };
+    Ok((system, SystemLinks { chassis: link("Chassis"), manager: link("ManagedBy") }))
 }
 
 /// Asks the machine to change state.

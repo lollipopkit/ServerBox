@@ -179,18 +179,6 @@ export function stateTone(state: VirtGuestState): 'success' | 'warning' | 'neutr
   }
 }
 
-/// The dot before a row: `bg-*` utility per tone.
-export function stateDot(state: VirtGuestState): string {
-  switch (stateTone(state)) {
-    case 'success':
-      return 'bg-(--color-success)'
-    case 'warning':
-      return 'bg-(--color-warning)'
-    default:
-      return 'bg-(--text-tertiary)'
-  }
-}
-
 export function actionText(action: VirtPowerAction): string {
   const ll = get(LL)
   switch (action) {

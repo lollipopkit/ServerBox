@@ -808,6 +808,20 @@ fn live_xml_as_a_definition() {
             .all(|n| n.attribute("index").is_none())
     );
 
+    // On a network that hands out a host bridge, a running NIC is printed as
+    // on that bridge: tied to it once written into the definition.
+    const SOURCE: &str = "<source network='sbxe2e-net' portid='4389a02e-f220-4af5-a9d6-5724ab5bf337' bridge='virbr1'/>";
+    assert!(live.contains(SOURCE) && expected.contains(SOURCE));
+    let bridged = live
+        .replacen("<interface type='network'>", "<interface type='bridge'>", 1)
+        .replacen(SOURCE, &SOURCE.replace(" portid", " portgroup='lab' portid"), 1);
+    let made = virt::definition_of_live_xml(&bridged, &expected).unwrap();
+    assert_eq!(made.trim_end(), expected.trim_end().replacen(SOURCE, "<source network='sbxe2e-net' portgroup='lab'/>", 1));
+    // One that is on the host's bridge itself stays there.
+    let own = "<interface type='bridge'><mac address='52:54:00:00:00:77'/><source bridge='br0'/></interface></devices>";
+    let made = virt::definition_of_live_xml(&live.replacen("</devices>", own, 1), &expected).unwrap();
+    assert!(made.contains("<interface type='bridge'><mac address='52:54:00:00:00:77'/><source bridge='br0'/>"), "{made}");
+
     // What the definition has that the running XML says otherwise: its own
     // <nvram> path, a host-model CPU (printed running as `custom` with the
     // host's model and features), a CPU feature of the user's, a domain
@@ -1238,8 +1252,8 @@ fn create_start_failure_and_leftover_volume() {
     }
     // Refused as this user: kept as such, so the caller retries with sudo.
     let raw = [
-        fail(virt::KEY_DEFINE, "error: Permission denied"),
-        fail(virt::KEY_ROLLBACK, "error: Permission denied"),
+        fail(virt::KEY_DEFINE, &fixture("error_permission.txt")),
+        fail(virt::KEY_ROLLBACK, &fixture("error_permission.txt")),
     ]
     .concat();
     assert!(matches!(
@@ -2125,6 +2139,17 @@ fn firmware_change_deletes_the_dropped_variables_file() {
     assert!(vars.exists());
     std::fs::remove_file(d.join("fail_define")).unwrap();
 
+    // A folder this account may not delete in: said before anything changes,
+    // as what sudo is for. (Root may.)
+    let mode = |m: &str| assert!(Command::new("chmod").arg(m).arg(&nvram).status().unwrap().success());
+    mode("555");
+    if std::fs::write(nvram.join("probe"), "").is_err() {
+        let _ = std::fs::remove_file(d.join("given_define.xml"));
+        assert!(matches!(run(), Err(VirtError::PermissionDenied { .. })));
+        assert!(!d.join("given_define.xml").exists() && vars.exists());
+    }
+    mode("755");
+
     // Defined: gone, and nothing else with it.
     std::fs::write(nvram.join("other_VARS.fd"), "other").unwrap();
     assert_eq!(run(), Ok(Default::default()));
@@ -2145,6 +2170,13 @@ fn display_and_device_edits() {
     assert_eq!(hw.video.as_deref(), Some("vga"));
     // What the console had besides stays: its password among it.
     assert!(xml.contains("passwd='x&amp;y'"), "{xml}");
+
+    // And what is set inside it, unless the protocol is another.
+    let hardened = base.replacen("<graphics type='vnc'", "<graphics type='spice'><clipboard copypaste='no'/><gl enable='no'/></graphics><graphics type='vnc'", 1);
+    let xml = virt::edit_display_xml(&hardened, None, Some("0.0.0.0"), None).unwrap();
+    assert!(xml.contains("<listen type='address' address='0.0.0.0'/><clipboard copypaste='no'/><gl enable='no'/></graphics>"), "{xml}");
+    let xml = virt::edit_display_xml(&hardened, Some("vnc"), None, None).unwrap();
+    assert!(!xml.contains("<clipboard"), "{xml}");
 
     let added = virt::VirtHwNewDevice::Pci { address: "0000:01:00.0".into() }.xml();
     let with = base.replacen("</devices>", &format!("{added}</devices>"), 1);
@@ -3815,6 +3847,17 @@ mod resources {
         assert_eq!(iso[0].name, "my disk.qcow2");
         let tiny = iso.iter().find(|v| v.name == "tiny.iso").unwrap();
         assert_eq!(tiny.users, [GuestRef { guest_id: Some(ODD.into()), device: Some("hdc".into()), ..Default::default() }]);
+    }
+
+    #[test]
+    fn a_guest_running_on_a_network_of_a_host_bridge_is_its_user() {
+        // `domiflist` of `<interface type='bridge'><source network='sbx-bridge' bridge='br-sbx'/>`.
+        let mut all = virt::parse_networks(&super::fixture("script_networks.txt")).unwrap();
+        all.ifaces = virt::parse_iflist("vm", " vnet3   bridge   sbx-bridge   virtio   52:54:00:00:00:01\n vnet4   bridge   default   virtio   52:54:00:00:00:02\n");
+        let on = |name: &str| network_of(all.networks.iter().find(|n| n.name == name).unwrap(), &all).users.len();
+        assert_eq!(on("sbx-bridge"), 1);
+        // A host bridge that happens to have a NAT network's name.
+        assert_eq!(on("default"), 0);
     }
 
     #[test]

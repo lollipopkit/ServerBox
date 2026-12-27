@@ -118,7 +118,7 @@ pub async fn restore(
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     let body = body.map(|b| b.into_inner()).unwrap_or_default();
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     match container_backups::restore(&state, &id).await {
         Ok(job) => Ok(HttpResponse::Accepted().json(&job.view(0))),
         Err(r) => Ok(refused(r)),
@@ -208,7 +208,7 @@ pub async fn remove(
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     let body = body.map(|b| b.into_inner()).unwrap_or_default();
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     match container_backups::remove(&state, &id).await {
         Ok(()) => {
             Event::new(Kind::Machine, Action::Write, Outcome::Ok)

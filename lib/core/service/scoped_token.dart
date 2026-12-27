@@ -242,33 +242,6 @@ Map<ScopedEndpointSlotKey, ScopedToken> reusableEndpointTokens({
   return reusable;
 }
 
-/// Which of [serverIds] already hold a token that can be handed over again,
-/// and which have to be issued a fresh one.
-///
-/// Pure, and separate from the issuing, because every interesting case here is
-/// a decision rather than a request: an address that changed, an expiry that
-/// crept up, a server that lost its monitor configuration between two pushes.
-/// The IO around it is one `POST` per id this does not return.
-Map<String, ScopedToken> reusableScopedTokens({
-  required List<String> serverIds,
-  required Spi? Function(String id) lookup,
-  required Map<String, ScopedToken> existing,
-  required DateTime now,
-  Set<String> invalidatedIds = const {},
-}) {
-  final reusable = <String, ScopedToken>{};
-  for (final id in serverIds) {
-    if (invalidatedIds.contains(id)) continue;
-    final spi = lookup(id);
-    if (spi == null) continue;
-    final endpoints = SpiRouteQuery.directMonitorEndpointsOf(spi);
-    final held = existing[id];
-    if (endpoints.isEmpty || held == null) continue;
-    if (held.servesEndpoint(endpoints.first.endpoint, now)) reusable[id] = held;
-  }
-  return reusable;
-}
-
 /// Computes the direct Monitor endpoints that [old] had and [next] no longer
 /// uses (removed, disabled, moved behind a `via` hop, changed URL, or server
 /// renamed).

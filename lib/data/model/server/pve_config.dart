@@ -91,10 +91,6 @@ abstract class PveConfig with _$PveConfig {
     r'^[^\s:/@!]+@[A-Za-z][A-Za-z0-9._-]*![A-Za-z][A-Za-z0-9._-]*$',
   );
 
-  /// Whether the token is complete enough to log in with.
-  bool get hasToken =>
-      (tokenId?.isNotEmpty ?? false) && (tokenSecret?.isNotEmpty ?? false);
-
   /// Whether [pwd] is the one a password login sends: only when the SSH
   /// login uses a stored key ([sshKeyId]), which leaves no SSH password to
   /// reuse. The rule every earlier build applied, and the one the editor shows

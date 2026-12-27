@@ -406,11 +406,6 @@ class NodeStore extends EntityStore<Node> {
     bool includeHeld = false,
   }) => nodeDependants(db, seedNodeIds, includeHeld: includeHeld);
 
-  /// Active (non-held) downstream node IDs depending on [nodeId] via `node.via`
-  /// (excluding [nodeId] itself).
-  Set<String> referencingNodeIds(String nodeId) =>
-      transitiveDependantNodes([nodeId])..remove(nodeId);
-
   /// Active (non-held) server IDs with at least one route traversing [nodeId].
   Set<String> dependantsOf(String nodeId) {
     final closure = transitiveDependantNodes([nodeId]);

@@ -74,6 +74,7 @@ class PveBackend implements VirtBackend {
     this._onClose,
     this.taskPoll = const Duration(seconds: 1),
     this.taskTimeout = const Duration(minutes: 10),
+    this._tunnelCheck = const Duration(seconds: 5),
   }) : _openTunnel = tunnel,
        _openUnattendedTunnel = unattendedTunnel;
 
@@ -120,8 +121,6 @@ class PveBackend implements VirtBackend {
   }
 
   static const connectTimeout = Duration(seconds: 15);
-  static const requestTimeout = Duration(seconds: 30);
-
   @override
   final String serverId;
 
@@ -842,13 +841,30 @@ class PveBackend implements VirtBackend {
     }
   }
 
+  /// How often a call under way looks whether it still has a tunnel.
+  final Duration _tunnelCheck;
+
   /// Runs [call] in the session; a failure is a [VirtErr]. A transport
   /// failure lets the tunnel go, so the next call opens another.
+  ///
+  /// One that waits for a task on the host goes on over a lost connection
+  /// (`sbm_virt`'s `wait_task`), which only this can give it again: no other
+  /// call may come while the tab is out of sight.
   Future<T> _rust<T>(
     Future<T> Function(PveSession s) call, {
     bool unattended = false,
   }) async {
     final session = await _ensure(unattended: unattended);
+    final check = Timer.periodic(_tunnelCheck, (_) {
+      final lost = _tunnel?.isClosed ?? true;
+      if (!lost || _closed || _opening != null || !identical(_session, session)) return;
+      unawaited(
+        _ensure(unattended: true).then<void>(
+          (_) {},
+          onError: (Object e) => Loggers.app.info('PVE tunnel of $serverId, for a call under way: $e'),
+        ),
+      );
+    });
     try {
       return await call(session);
     } on PveError catch (e) {
@@ -858,6 +874,8 @@ class PveBackend implements VirtBackend {
         unawaited(tunnel?.close());
       }
       throw _fromRust(e);
+    } finally {
+      check.cancel();
     }
   }
 

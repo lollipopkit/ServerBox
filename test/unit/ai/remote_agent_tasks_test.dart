@@ -8,9 +8,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_pi_llm/fl_pi_llm.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
+import 'package:server_box/data/model/server/monitor/monitor_agent.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -140,6 +142,7 @@ class _Server extends ServerNotifier {
 class _RealHttp extends HttpOverrides {}
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late ProviderContainer container;
   late _Agent agent;
 
@@ -300,6 +303,34 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     expect(agent.openEvents, 0, reason: 'the request ended with the stream');
+  });
+
+  test('no stream is held for an app that is not on screen', () async {
+    agent.count = 1;
+    serve(['a'], offering: {'a'});
+    final heard = <MonitorAgentEvent>[];
+    RemoteAgentTasks.follow();
+    addTearDown(RemoteAgentTasks.unfollow);
+    final sub = RemoteAgentTasks.events('a').listen(heard.add);
+    addTearDown(sub.cancel);
+    Future<void> until(int open) async {
+      for (var i = 0; i < 100 && agent.openEvents != open; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(agent.openEvents, open);
+    }
+
+    void lifecycle(List<AppLifecycleState> states) =>
+        states.forEach(TestWidgetsFlutterBinding.instance.handleAppLifecycleStateChanged);
+
+    await until(1);
+    lifecycle([AppLifecycleState.inactive, AppLifecycleState.hidden]);
+    await until(0);
+    expect(heard, isEmpty);
+    lifecycle([AppLifecycleState.inactive, AppLifecycleState.resumed]);
+    await until(1);
+    // What came meanwhile is to be read.
+    expect(heard, [isA<MonitorAgentResyncEvent>()]);
   });
 
   test('reset leaves nothing to the next test', () async {

@@ -1,9 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:fl_lib/fl_lib.dart';
+import 'package:server_box/core/monitor/detached_run.dart';
 import 'package:server_box/core/monitor/http.dart';
+import 'package:server_box/core/route/route_dial_service.dart' show RouteMonitorHolder;
 import 'package:server_box/data/model/server/monitor/monitor_exec_output.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
+import 'package:server_box/src/rust/api/exec_session.dart' show SudoEntry;
 
 /// [CommandExec] over a `monitor` agent's HTTP API.
 ///
@@ -23,10 +27,53 @@ import 'package:server_box/data/model/server/server_exec.dart';
 /// own timeout and kills it there. A cancelled call therefore returns nothing
 /// rather than a partial result — nothing had arrived yet.
 class MonitorExec implements CommandExec {
-  const MonitorExec(this.client, {this.onError});
+  const MonitorExec(this.client, {this.onError, this.newRoute});
 
   final MonitorHttpClient client;
   final void Function(Object error)? onError;
+
+  /// A connection of its own for [runLong], which may outlive [client].
+  final RouteMonitorHolder Function({String? onlyNodeId})? newRoute;
+
+  /// Runs [script] for as long as it takes, where [run] is ended by the agent
+  /// after a minute: see [MonitorDetachedRun.run], whose errors these are.
+  /// What it prints on either stream goes to [onOutput].
+  Future<int?> runLong(
+    String script, {
+    required SudoEntry entry,
+    String? password,
+    OnExecOutput? onOutput,
+    Future<void>? cancel,
+  }) async {
+    final route = newRoute;
+    if (route == null) throw const DetachedRunUnavailable();
+    final text = StringBuffer();
+    final decoder = const Utf8Decoder(
+      allowMalformed: true,
+    ).startChunkedConversion(StringConversionSink.fromStringSink(text));
+    void tell() {
+      final printed = text.toString();
+      text.clear();
+      if (printed.isNotEmpty) onOutput?.call(printed);
+    }
+
+    final code = await MonitorDetachedRun(
+      route(),
+      forNode: (nodeId) => route(onlyNodeId: nodeId),
+    ).run(
+      script,
+      entry: entry,
+      password: password,
+      onOutput: (bytes) {
+        decoder.add(bytes);
+        tell();
+      },
+      cancel: cancel ?? Completer<void>().future,
+    );
+    decoder.close();
+    tell();
+    return code;
+  }
 
   @override
   Future<ExecResult> run(

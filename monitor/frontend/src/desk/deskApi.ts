@@ -73,9 +73,6 @@ export interface DeskPreferences {
   theme?: string | null
 }
 
-/// A color as a theme writes one: ARGB, or a palette role.
-export type ThemeColor = number | string
-
 /// One theme of an installed package (`fl_theme::Theme`): the package, or
 /// one of its variants.
 export interface PackageTheme {

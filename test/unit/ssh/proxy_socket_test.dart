@@ -39,66 +39,8 @@ Future<String> _readBanner(Stream<Uint8List> stream, String expected) async {
 }
 
 void main() {
-  group('SshProxy.tryParseUri', () {
-    test('parses socks5, socks5h and http URIs with optional credentials and IPv6', () {
-      final s5 = SshProxy.tryParseUri('socks5://alice:s%3Acret@proxy.example.com:1081');
-      expect(s5, isNotNull);
-      expect(s5!.type, SshProxyType.socks5);
-      expect(s5.host, 'proxy.example.com');
-      expect(s5.port, 1081);
-      expect(s5.user, 'alice');
-      expect(s5.pwd, 's:cret');
-
-      final s5h = SshProxy.tryParseUri('socks5h://[::1]');
-      expect(s5h, isNotNull);
-      expect(s5h!.type, SshProxyType.socks5);
-      expect(s5h.host, '::1');
-      expect(s5h.port, 1080);
-      expect(s5h.user, isNull);
-      expect(s5h.pwd, isNull);
-
-      final scopedS5 = SshProxy.tryParseUri('socks5://[fe80::1%25En0]:1080');
-      expect(scopedS5, isNotNull);
-      expect(scopedS5!.type, SshProxyType.socks5);
-      expect(scopedS5.host, 'fe80::1%En0');
-      expect(scopedS5.port, 1080);
-
-      final scopedPct = SshProxy.tryParseUri('socks5://[fe80::1%25Vlan%41]:1080');
-      expect(scopedPct, isNotNull);
-      expect(scopedPct!.host, 'fe80::1%VlanA');
-
-      final scopedHttp = SshProxy.tryParseUri('http://[fe80::1%25eth0]');
-      expect(scopedHttp, isNotNull);
-      expect(scopedHttp!.type, SshProxyType.http);
-      expect(scopedHttp.host, 'fe80::1%eth0');
-      expect(scopedHttp.port, 8080);
-
-      final unscopedUpper = SshProxy.tryParseUri('socks5://[2001:DB8::1]:1080');
-      expect(unscopedUpper, isNotNull);
-      expect(unscopedUpper!.host, '2001:db8::1');
-
-      expect(SshProxy.tryParseUri('socks5://[fe80::1%25]:1080'), isNull);
-      expect(SshProxy.tryParseUri('socks5://[fe80::1%25En0%20]:1080'), isNull);
-      expect(SshProxy.tryParseUri('socks5://[fe80::1%25En0%0D%0A]:1080'), isNull);
-
-      final http = SshProxy.tryParseUri('http://10.0.0.2');
-      expect(http, isNotNull);
-      expect(http!.type, SshProxyType.http);
-      expect(http.host, '10.0.0.2');
-      expect(http.port, 8080);
-
-      expect(SshProxy.tryParseUri('ftp://10.0.0.2:21'), isNull);
-      expect(SshProxy.tryParseUri('127.0.0.1:1080'), isNull);
-      expect(
-        SshProxy.tryParseUri('socks5://alice:100%@127.0.0.1:1080')?.pwd,
-        '100%',
-      );
-      expect(
-        SshProxy.tryParseUri('socks5://alice:%ZZ@127.0.0.1:1080')?.pwd,
-        '%ZZ',
-      );
-      expect(SshProxy.tryParseUri('socks5://127.0.0.1:70000'), isNull);
-
+  group('SshProxy.isValidHost', () {
+    test('accepts IPv4, IPv6, bracketed IPv6, and hostnames while rejecting ports and injection', () {
       expect(SshProxy.isValidHost('127.0.0.1'), isTrue);
       expect(SshProxy.isValidHost('::1'), isTrue);
       expect(SshProxy.isValidHost('[2001:db8::1]'), isTrue);
@@ -678,55 +620,6 @@ void main() {
       expect(req, contains('Host: [fe80::1]:22\r\n'));
       expect(req, isNot(contains('%en0')));
     });
-
-    test(
-      'SshProxy.tryParseUri preserves explicit ports (including :80 and rejects :0) and malformed UTF-8 credentials',
-      () {
-        final explicitHttp80 = SshProxy.tryParseUri('http://proxy.example.com:80');
-        expect(explicitHttp80, isNotNull);
-        expect(explicitHttp80!.port, 80);
-
-        final explicitIpv6Http80 = SshProxy.tryParseUri('http://[::1]:80');
-        expect(explicitIpv6Http80, isNotNull);
-        expect(explicitIpv6Http80!.port, 80);
-
-        final omittedHttpPort = SshProxy.tryParseUri('http://proxy.example.com');
-        expect(omittedHttpPort, isNotNull);
-        expect(omittedHttpPort!.port, 8080);
-
-        // Authority scan stops at backslash just like Uri.tryParse.
-        final backslashOmitted = SshProxy.tryParseUri(
-          r'http://proxy.example.com\path:9999',
-        );
-        expect(backslashOmitted, isNotNull);
-        expect(backslashOmitted!.host, 'proxy.example.com');
-        expect(backslashOmitted.port, 8080);
-
-        final backslashExplicit80 = SshProxy.tryParseUri(
-          r'http://proxy.example.com:80\path:9999',
-        );
-        expect(backslashExplicit80, isNotNull);
-        expect(backslashExplicit80!.host, 'proxy.example.com');
-        expect(backslashExplicit80.port, 80);
-
-        expect(SshProxy.tryParseUri('socks5://proxy.example.com:0'), isNull);
-        expect(SshProxy.tryParseUri('http://proxy.example.com:0'), isNull);
-        expect(SshProxy.tryParseUri('socks5://[::1]:0'), isNull);
-        expect(SshProxy.tryParseUri('http://proxy.example.com:'), isNull);
-
-        // Malformed UTF-8 percent-encoding throws FormatException from decodeComponent.
-        expect(SshProxy.tryParseUri('socks5://%FF:pass@proxy.example.com:1080'), isNull);
-        expect(SshProxy.tryParseUri('socks5://user:%C3%28@proxy.example.com:1080'), isNull);
-
-        // Valid UTF-8 percent-encoded credentials still parse.
-        final validUtf8 = SshProxy.tryParseUri(
-          'socks5://%E7%94%A8%E6%88%B7:p%40ss@proxy.example.com:1080',
-        );
-        expect(validUtf8, isNotNull);
-        expect(validUtf8!.user, '用户');
-        expect(validUtf8.pwd, 'p@ss');
-      },
-    );
 
     test(
       'SOCKS5 rejects partial credentials before dialing while allowing both absent',

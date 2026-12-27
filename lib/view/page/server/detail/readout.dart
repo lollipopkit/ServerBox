@@ -506,51 +506,11 @@ class ServerDetailReadoutRow extends StatelessWidget {
   }
 }
 
-/// The cards laid out in as many columns as there is room for.
-///
-/// Round-robin rather than shortest-column-first: a card's height is not
-/// known before it is laid out, and the balanced version moves a card to the
-/// other column when the machine it describes grows a row — which on a page
-/// that refreshes every few seconds is a card that will not stay still.
-class ServerDetailCardGrid extends StatelessWidget {
-  const ServerDetailCardGrid({super.key, required this.cards});
-
-  final List<Widget> cards;
-
-  @override
-  Widget build(BuildContext context) {
-    if (cards.isEmpty) return UIs.placeholder;
-    return LayoutBuilder(
-      builder: (_, cons) {
-        final columns = (cons.maxWidth / _kCardColumnWidth).floor().clamp(1, 2);
-        if (columns == 1) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: cards,
-          );
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var col = 0; col < columns; col++)
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var i = col; i < cards.length; i += columns) cards[i],
-                  ],
-                ),
-              ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-/// Sliver counterpart of [ServerDetailCardGrid] that lazily virtualizes
-/// single-column card lists on mobile via [SliverList.builder] while keeping
-/// the balanced 2-column layout on wide viewports.
+/// The cards in as many columns as there is room for: a lazily built list for
+/// one, and round-robin for two rather than shortest-column-first. A card's
+/// height is not known before it is laid out, and the balanced version moves a
+/// card to the other column when the machine it describes grows a row, which on
+/// a page that refreshes every few seconds is a card that will not stay still.
 class SliverServerDetailCardGrid extends StatelessWidget {
   const SliverServerDetailCardGrid({super.key, required this.cards});
 

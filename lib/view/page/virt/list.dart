@@ -405,7 +405,7 @@ class _Allocation extends StatelessWidget {
     final guests = [for (final g in data.guests) if (!g.template) g];
     final active = [
       for (final g in guests)
-        if (st.displayState(g).isActive) g,
+        if (g.runsAs(st.displayState(g))) g,
     ];
     final running = guests
         .where((g) => st.displayState(g) == VirtGuestState.running)

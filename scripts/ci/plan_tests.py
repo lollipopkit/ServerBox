@@ -169,6 +169,41 @@ def dart_packages(directory: str) -> set[str]:
     }
 
 
+def declared_assets() -> set[str]:
+    """Asset paths declared under `flutter.assets` in `pubspec.yaml`."""
+    pubspec = (ROOT / "pubspec.yaml").read_text(encoding="utf-8")
+    in_flutter = False
+    in_assets = False
+    assets: set[str] = set()
+    for raw in pubspec.splitlines():
+        line = raw.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        stripped = line.strip()
+        if indent == 0:
+            in_flutter = stripped == "flutter:"
+            in_assets = False
+            continue
+        if not in_flutter:
+            continue
+        if indent == 2 and not stripped.startswith("- "):
+            in_assets = stripped == "assets:"
+            continue
+        if in_assets and stripped.startswith("- "):
+            item = stripped[2:].strip()
+            if item.startswith("path:"):
+                item = item.removeprefix("path:").strip()
+            entry = item.strip("'\"")
+            if entry:
+                assets.add(entry.rstrip("/"))
+    return assets
+
+
+def is_declared_asset(path: str, asset_entries: set[str]) -> bool:
+    return under(path, "assets") or any(under(path, entry) for entry in asset_entries)
+
+
 def plan_dart(changed: str | None, timings_file: str | None) -> dict:
     tests = [
         t for t in git_files("test/*_test.dart")
@@ -475,6 +510,7 @@ def select_dart(tests: list[str], changed: list[str] | None) -> tuple[list[str],
     }
     ts_tests = _reach(tests, test_graph, ts_direct)
     native_map: dict | None = None
+    asset_entries: set[str] | None = None
     direct_tests: set[str] = set()
     touched: set[str] = set()
     for path in changed:
@@ -504,10 +540,31 @@ def select_dart(tests: list[str], changed: list[str] | None) -> tuple[list[str],
             direct_tests |= _native_tests_for(
                 path, tests, sources, graph_no_gen, all_api_tests, ts_tests, native_map
             )
+            # Non-code files under native trees (e.g. shared golden fixtures)
+            # may be read directly by Dart tests that do not import sbm_ffi.
+            if not path.endswith((".rs", ".dart", ".go", ".c", ".h", ".toml", ".lock")):
+                touched |= {
+                    f for f, text in sources.items()
+                    if f.startswith("test/") and names(text, path)
+                }
             # Some unit tests import `hook/*.dart` directly without touching
             # `lib/src/rust/api/*` or Tailscale bindings.
             if under(path, "hook") and path.endswith(".dart"):
                 touched.add(path)
+        elif under(path, "scripts") and path.endswith(".dart"):
+            # Dart scripts live outside `lib/` and `test/`, so they are absent
+            # from `sources`, yet tests may either import them via relative path
+            # (present in `graph`) or execute them by path.
+            script_importers = _reach(tests, graph, {path})
+            path_pat = r"""['"/]""" + re.escape(path) + r"""['"/]"""
+            script_namers = {
+                f for f, text in sources.items()
+                if f.startswith("test/") and re.search(path_pat, text)
+            }
+            if not script_importers and not script_namers:
+                return tests, f"nothing names {path}"
+            direct_tests |= script_importers
+            touched |= script_namers
         elif path.endswith(".dart"):
             if path not in sources:
                 return tests, f"{path} not in tracked sources"
@@ -541,9 +598,20 @@ def select_dart(tests: list[str], changed: list[str] | None) -> tuple[list[str],
                     path, tests, sources, graph_no_gen, all_api_tests, ts_tests, native_map
                 )
         else:
-            naming = {f for f, text in sources.items() if names(text, path)}
+            if asset_entries is None:
+                asset_entries = declared_assets()
+            is_asset = is_declared_asset(path, asset_entries)
+            # The app's own code reads nothing of the repository but its
+            # declared Flutter assets: `'monitor'` or `'linux'` in `lib/` is a
+            # key or a platform, not a repo path.
+            naming = {
+                f for f, text in sources.items()
+                if (f.startswith("test/") or is_asset) and names(text, path)
+            }
             if not naming:
                 return tests, f"nothing names {path}"
+            if is_asset and "test/unit/app/bundled_assets_test.dart" in sources:
+                naming.add("test/unit/app/bundled_assets_test.dart")
             touched |= naming
 
     selected = sorted(direct_tests | _reach(tests, graph, touched))

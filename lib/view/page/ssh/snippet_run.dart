@@ -19,6 +19,7 @@ import 'package:server_box/data/res/terminal.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/view/page/ssh/widget/mosh_status_banner.dart';
+import 'package:server_box/view/page/ssh/widget/terminal_header.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/terminal_look_scope.dart';
@@ -1519,6 +1520,16 @@ class _SnippetRunViewState extends State<_SnippetRunView> {
                           .currentState
                           ?.laidOutRenderTerminal
                           ?.selectAll(),
+                      onPaste: () => unawaited(
+                        pasteIntoTerminal(
+                          termKey: _termKey,
+                          isLocal: isLocalHostTerminalSource(_sess.source),
+                          shellPath: resolveTerminalFallbackShellPath(
+                            _sess.source,
+                            session: _sess,
+                          ),
+                        ),
+                      ),
                       onKeyEvent: (focusNode, event) => _ctrlACShortcuts.handle(
                         focusNode: focusNode,
                         event: event,

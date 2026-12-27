@@ -3,6 +3,7 @@ import 'package:server_box/core/monitor/exec.dart';
 import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/route/connection.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/monitor/monitor_metrics_mapper.dart';
 import 'package:server_box/data/model/server/server.dart';
@@ -49,6 +50,15 @@ class MonitorHttpDataSource implements ServerDataSource {
   late final CommandExec exec = MonitorExec(
     _client,
     onError: _onTransportError,
+    newRoute: ({String? onlyNodeId}) => RouteMonitorHolder(
+      (cancel) => RouteDialService.acquireMonitor(
+        spi,
+        preferNodeId: onlyNodeId ?? _routeLease.route.nodeId,
+        onlyNodeId: onlyNodeId,
+        cancel: cancel,
+        unattended: NonInteractiveSsh(),
+      ),
+    ),
   );
 
   void _onTransportError(Object error) {

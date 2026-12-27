@@ -357,7 +357,7 @@
 
 {#if deletingPool}
   {@const p = deletingPool}
-  <Dialog open title={$LL.virtPoolDelete()} message={$LL.virtPoolDeleteConfirm({ name: p.name })} onclose={() => (deletingPool = null)}>
+  <Dialog open title={$LL.virtPoolDelete()} message={[$LL.virtPoolDeleteConfirm({ name: p.name }), pve && $LL.virtPoolClusterWide()].filter(Boolean).join(' ')} onclose={() => (deletingPool = null)}>
     {#snippet icon()}<Icon name="delete" size={52} weight={300} />{/snippet}
     {#if caps.pool_delete_storage && rules[p.id]?.directory && !p.volume_count}
       <Checkbox bind:checked={deleteStorage} label={$LL.virtPoolDeleteStorage()} />

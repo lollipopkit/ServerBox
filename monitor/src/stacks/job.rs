@@ -7,7 +7,7 @@
 
 use crate::utils::lock::LockExt;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -109,7 +109,9 @@ pub struct Job {
     cancel: Cancel,
 }
 
-static IDS: AtomicU64 = AtomicU64::new(1);
+/// Counted from the time this run began: a page still asking about a job of the
+/// run before must not take one of this run for it.
+static IDS: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new(chrono::Utc::now().timestamp_millis().max(1) as u64));
 
 /// A page's one job at a time: the one running, or the last.
 #[derive(Default)]
@@ -224,37 +226,6 @@ impl Job {
             Ok(f) if f.timed_out => Err("timed out".into()),
             Ok(f) if f.exit_code != Some(0) => Err(format!("exited with {}", f.exit_code.map_or("a signal".into(), |c| c.to_string()))),
             Ok(_) => Ok(()),
-        }
-    }
-
-    /// Runs [script] as root as [`Job::run_root`] does, but keeps what it
-    /// prints on standard output for the caller (a scan's findings) instead
-    /// of making them lines; what it says on standard error is.
-    pub async fn capture_root(&self, script: &str, password: &str) -> Result<String, String> {
-        if self.cancel.is_cancelled() {
-            return Err("cancelled".into());
-        }
-        let (tx, mut rx) = mpsc::unbounded_channel::<(Stream, String)>();
-        let run = command::run(Spec { command: script, sudo_password: Some(password), stdin: None, timeout: STEP_TIMEOUT }, tx, &self.cancel);
-        let mut out = String::new();
-        let drain = async {
-            while let Some((stream, line)) = rx.recv().await {
-                match stream {
-                    Stream::Out => {
-                        out.push_str(&line);
-                        out.push('\n');
-                    }
-                    Stream::Err => self.push(line),
-                }
-            }
-        };
-        let (finished, ()) = tokio::join!(run, drain);
-        match finished {
-            Err(e) => Err(e.to_string()),
-            Ok(f) if f.cancelled => Err("cancelled".into()),
-            Ok(f) if f.timed_out => Err("timed out".into()),
-            Ok(f) if f.exit_code != Some(0) => Err(format!("exited with {}", f.exit_code.map_or("a signal".into(), |c| c.to_string()))),
-            Ok(_) => Ok(out),
         }
     }
 

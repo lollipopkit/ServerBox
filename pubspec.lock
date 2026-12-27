@@ -2224,10 +2224,11 @@ packages:
   xterm_plus:
     dependency: "direct main"
     description:
-      name: xterm_plus
-      sha256: e81851abe3b43a38bead326e92a87ef4bdf3d71351b03ad539b0bc29ff623906
-      url: "https://pub.dev"
-    source: hosted
+      path: "."
+      ref: e53fa13dd8cb6f0b82328aec71a5117b78a3bf16
+      resolved-ref: e53fa13dd8cb6f0b82328aec71a5117b78a3bf16
+      url: "https://github.com/lollipopkit/xterm.dart.git"
+    source: git
     version: "4.2.0"
   yaml:
     dependency: "direct main"

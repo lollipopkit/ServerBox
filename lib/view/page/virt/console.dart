@@ -85,7 +85,7 @@ class VirtConsoleView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!state.isActive) {
+    if (!guest.runsAs(state)) {
       return EmptyPane(
         icon: Icons.desktop_access_disabled_outlined,
         title: state.label,

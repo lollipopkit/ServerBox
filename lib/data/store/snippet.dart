@@ -131,12 +131,6 @@ class SnippetStore extends EntityStore<Snippet> {
     return existing == null ? incoming : incoming.copyWith(id: existing.id);
   }
 
-  /// Every tag in use, for the filter bar.
-  List<String> allTags() => db
-      .select('SELECT DISTINCT tag FROM snippet_tag ORDER BY tag;')
-      .map((r) => r['tag'] as String)
-      .toList();
-
   /// Renames a tag across every snippet carrying it, in one statement.
   ///
   /// The parents are stamped so the change is one the sync can see.

@@ -125,47 +125,6 @@ void main() {
     });
   });
 
-  group('formatMonitorUrlForPeer', () {
-    test('formats defaults and preserves scheme, port, and path', () {
-      expect(formatMonitorUrlForPeer('100.64.0.5'), 'https://100.64.0.5:3770');
-      expect(formatMonitorUrlForPeer('fd7a::5'), 'https://[fd7a::5]:3770');
-      expect(formatMonitorUrlForPeer('[fd7a::5]'), 'https://[fd7a::5]:3770');
-      expect(
-        formatMonitorUrlForPeer('nas.example.ts.net'),
-        'https://nas.example.ts.net:3770',
-      );
-      expect(
-        formatMonitorUrlForPeer(
-          '100.64.0.5',
-          existingUrl: 'http://100.64.0.1:8080',
-        ),
-        'http://100.64.0.5:8080',
-      );
-      expect(
-        formatMonitorUrlForPeer(
-          '100.64.0.5',
-          existingUrl: 'https://100.64.0.1:8443/agent',
-        ),
-        'https://100.64.0.5:8443/agent',
-      );
-      expect(
-        formatMonitorUrlForPeer(
-          '100.64.0.5',
-          existingUrl: 'https://old.example.com',
-        ),
-        'https://100.64.0.5',
-      );
-      expect(
-        formatMonitorUrlForPeer('100.64.0.5', existingUrl: 'http://'),
-        'http://100.64.0.5:3770',
-      );
-      expect(
-        formatMonitorUrlForPeer('100.64.0.5', existingUrl: 'not a url'),
-        'https://100.64.0.5:3770',
-      );
-    });
-  });
-
   group('TailscaleManager.fetchStatus and UserspaceTailscaleDiscovery.auto', () {
     late TailscaleManager previousManager;
 

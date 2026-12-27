@@ -308,17 +308,6 @@ class CredentialStore extends EntityStore<Credential> {
     return (referencingNodeIds: nodes, affectedServerIds: servers);
   }
 
-  /// How many active (non-held) nodes reference [credId].
-  int nodesUsing(String credId) =>
-      db.select(
-            'SELECT COUNT(*) AS n FROM node n '
-            'LEFT JOIN server s ON s.id = n.owner_server_id '
-            'WHERE n.credential_id = ? AND n.held = 0 '
-            '  AND (s.id IS NULL OR s.held = 0);',
-            [credId],
-          ).single['n']
-          as int;
-
   @override
   void deleteById(String id, {bool notify = true}) {
     final existing = fetchOneRaw(id);

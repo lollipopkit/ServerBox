@@ -91,18 +91,12 @@ final class WsSyncSnapshot {
       )
       .length;
 
-  bool get allConnected => total > 0 && syncedConnected == total;
-
   WsSyncTarget? targetOf(String tabId) {
     for (final t in targets) {
       if (t.tab.id == tabId) return t;
     }
     return null;
   }
-
-  WsTermSyncState? stateOf(String tabId) => targetOf(tabId)?.state;
-
-  bool isSynced(String tabId) => targetOf(tabId)?.synced ?? false;
 
   bool sameAs(WsSyncSnapshot other) {
     if (targets.length != other.targets.length) return false;

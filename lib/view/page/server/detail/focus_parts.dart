@@ -206,40 +206,6 @@ class ServerDetailFacts extends StatelessWidget {
   }
 }
 
-/// What [ServerDetailFacts] says, where there is room to set each number over
-/// its name.
-class ServerDetailStats extends StatelessWidget {
-  const ServerDetailStats({super.key, required this.stats});
-
-  final List<MetricStat> stats;
-
-  @override
-  Widget build(BuildContext context) {
-    if (stats.isEmpty) return UIs.placeholder;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final (i, s) in stats.indexed) ...[
-          if (i > 0) const SizedBox(width: 17),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                s.v,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-              ),
-              Text(s.k, style: UIs.text11Grey),
-            ],
-          ),
-        ],
-      ],
-    );
-  }
-}
-
 /// The control in the focus card's header that says how many devices a
 /// metric has, and opens them.
 class ServerDetailDeviceButton extends StatelessWidget {

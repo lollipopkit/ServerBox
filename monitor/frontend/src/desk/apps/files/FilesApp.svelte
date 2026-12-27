@@ -29,6 +29,7 @@
   } from '../../lk'
   import { AppToolbar, OPEN, type OpenPath, PageStack, SplitView, systemPrefs, useIntents, useMenus, useWindow, WindowFooter } from '../../sys'
   import FileEditor from './FileEditor.svelte'
+  import More from '../../lk/More.svelte'
   import { DEFAULT_PREFS, loadPrefs, PREFS_KEY, type FilesPrefs } from './prefs'
   import { LL } from '../../../i18n/i18n-svelte'
   import { filesAccess, whyText } from '../../../lib/access'
@@ -369,7 +370,8 @@
       }
       let text: string
       try {
-        text = new TextDecoder('utf-8', { fatal: true }).decode(await blob.arrayBuffer())
+        // With its byte order mark, which the editor puts back.
+        text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await blob.arrayBuffer())
       } catch {
         if (!stale(serverId)) error = $LL.filesEditorNotText()
         return
@@ -482,6 +484,9 @@
 
   const parent = $derived(cwd === null ? null : parentOf(cwd, roots))
 
+  /// One collator for the whole sort: `localeCompare` looks one up per call.
+  const byName = new Intl.Collator()
+
   /// The list's order: by a column, folders first either way.
   let sortBy = $state<TableSort>({ key: 'name', dir: 1 })
   const sorted = $derived.by(() => {
@@ -494,10 +499,23 @@
           ? (a.size ?? 0) - (b.size ?? 0)
           : key === 'modified'
             ? (a.modified ?? 0) - (b.modified ?? 0)
-            : a.name.replace(/^\./, '').localeCompare(b.name.replace(/^\./, ''))
+            : byName.compare(a.name.replace(/^\./, ''), b.name.replace(/^\./, ''))
       return by * dir
     })
   })
+
+  /// The tiles drawn, as a `DataTable` draws its rows.
+  const TILES = 300
+  let tileLimit = $state(TILES)
+  $effect(() => {
+    void servers.currentId
+    void cwd
+    tileLimit = TILES
+  })
+  $effect(() => {
+    if (sorted.length <= TILES) tileLimit = TILES
+  })
+  const tiles = $derived(sorted.length > tileLimit ? sorted.slice(0, tileLimit) : sorted)
 
   function glyph(entry: FsEntry): string {
     if (entry.kind === 'dir') return 'folder'
@@ -765,7 +783,7 @@
   <SplitView>
     {#snippet sidebar()}
       <SidebarSection title={$LL.filesRoots()}>
-        {#each roots as root (root)}
+        {#each new Set(roots) as root (root)}
           <SidebarItem
             label={rootLabel(root)}
             icon={root === '/' ? 'storage' : 'folder'}
@@ -820,6 +838,7 @@
         <DataTable
           density={systemPrefs.value.density}
           label={$LL.files()}
+          resetKey={`${servers.currentId}:${cwd}`}
           columns={columns}
           rows={lines}
           rowKey="name"
@@ -834,7 +853,7 @@
       {:else if cwd}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="grid min-h-full content-start grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-[5px] px-[13px] py-[9px]" onclick={() => (selected = null)}>
-          {#each sorted as entry (entry.name)}
+          {#each tiles as entry (entry.name)}
             {@const on = selected === entry.name}
             <button
               type="button"
@@ -859,6 +878,7 @@
               >
             </button>
           {/each}
+          {#if tiles.length < sorted.length}<More total={sorted.length} shown={tiles.length} ongrow={(n) => (tileLimit = n)} />{/if}
         </div>
       {/if}
 

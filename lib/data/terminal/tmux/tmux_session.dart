@@ -24,19 +24,12 @@ final class TmuxAttachExisting extends TmuxAttachChoice {
     this.sessionId,
     this.windowIndex,
   });
-
-  String get target => sessionId?.value ?? sessionName;
 }
 
 /// Creates a tmux session named [sessionName].
 final class TmuxAttachNew extends TmuxAttachChoice {
   final String sessionName;
   const TmuxAttachNew({required this.sessionName});
-}
-
-/// Opens the raw shell without tmux.
-final class TmuxAttachSkip extends TmuxAttachChoice {
-  const TmuxAttachSkip();
 }
 
 /// Manages tmux session discovery while a terminal is being opened.

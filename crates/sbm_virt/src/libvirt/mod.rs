@@ -242,7 +242,8 @@ pub enum VirtError {
     /// `virsh` is not on `PATH`
     NotInstalled,
     /// The daemon refused this user: socket permissions, polkit, or libvirt's
-    /// ACL. Retrying as root (sudo) is the fix.
+    /// ACL. Retrying as root (sudo) is the fix, which it is not for a file
+    /// the hypervisor may not open: the daemon is root already.
     PermissionDenied { message: String },
     /// The daemon could not be reached: not running, socket missing
     ConnectFailed { message: String },
@@ -290,7 +291,9 @@ impl VirtError {
 ///
 /// Permission is checked first: a refused connection prints
 /// `failed to connect to the hypervisor` *and* the reason on the next line,
-/// and the reason is what decides whether sudo helps.
+/// and the reason is what decides whether sudo helps. Once connected, only
+/// the daemon's own refusal of the account is one: a `Permission denied` in
+/// what an operation ran into is the image's or the NFS server's.
 pub fn classify_error(text: &str) -> VirtError {
     let errors: Vec<&str> = text
         .lines()
@@ -306,15 +309,22 @@ pub fn classify_error(text: &str) -> VirtError {
     let lower = message.to_ascii_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| lower.contains(n));
 
-    if has(&[
-        "permission denied",
-        "authentication unavailable",
-        "authentication failed",
-        "access denied",
-        "not authorized",
-        "operation not permitted",
-        "polkit",
-    ]) {
+    let connected = !errors.is_empty() && !has(&["failed to connect to the hypervisor", "failed to connect socket"]);
+    let refused = if connected {
+        has(&["authentication unavailable", "authentication failed", "not authorized", "polkit"])
+            || lower.lines().any(|l| l.starts_with("access denied"))
+    } else {
+        has(&[
+            "permission denied",
+            "authentication unavailable",
+            "authentication failed",
+            "access denied",
+            "not authorized",
+            "operation not permitted",
+            "polkit",
+        ])
+    };
+    if refused {
         VirtError::PermissionDenied { message }
     } else if has(&[
         "failed to connect",
@@ -2677,6 +2687,18 @@ fn target_prefix(bus: &str) -> &'static str {
     }
 }
 
+/// The bus a CD-ROM drive goes on, by the machine: SATA on q35, IDE on the
+/// older PC, and SCSI on one that has neither (`virt` on ARM, `pseries`).
+pub(crate) fn cdrom_bus(machine: &str) -> &'static str {
+    if machine.contains("q35") {
+        "sata"
+    } else if machine.is_empty() || machine == "pc" || machine.starts_with("pc-") {
+        "ide"
+    } else {
+        "scsi"
+    }
+}
+
 /// The domain XML for `spec`.
 ///
 /// Disks by path (see [`VirtCreateSpec`]); `undefine --storage` still finds
@@ -2697,8 +2719,7 @@ pub fn domain_xml(spec: &VirtCreateSpec) -> String {
     let cdrom_bus = match (spec.seed_path.is_some(), q35) {
         (true, _) if bus == "scsi" => "scsi",
         (true, false) => "scsi",
-        (_, true) => "sata",
-        (false, false) => "ide",
+        _ => cdrom_bus(&spec.host.machine),
     };
     let disk_target = format!("{}a", target_prefix(bus));
     let cdrom_target = match (target_prefix(cdrom_bus), target_prefix(bus)) {
@@ -3143,12 +3164,6 @@ impl VirtCloneSpec {
             return bad("target pool");
         }
         Ok(())
-    }
-
-    /// Whether the copies land in a pool other than the one each source is
-    /// in, which is what makes [`clone_volumes_script`] ask for the pool.
-    pub fn cross_pool(&self) -> bool {
-        self.target_pool.is_some()
     }
 
     /// The new volume for disk `i`: the domain's name, a number after the
@@ -5321,6 +5336,9 @@ pub fn is_libvirt_nvram(path: &str) -> bool {
 ///   `custom` with the host's model and features, a `check`), which written
 ///   into a definition would pin today's host CPU. The topology is the one
 ///   part of it a pending change moves.
+/// - A NIC on a network that hands out a host bridge or device is printed as
+///   being on that itself (`type='bridge'`, the network named in its
+///   `<source>`): it is on the network again.
 /// - A disk's runtime `index` and a `<backingStore/>` (a statement about the
 ///   chain, written by QEMU when it opened the file) go.
 /// - A device's runtime `<address type='pci' …/>` is kept: libvirt writes
@@ -5388,6 +5406,11 @@ pub fn definition_of_live_xml(live_xml: &str, definition_xml: &str) -> Result<St
             && !n.ancestors().any(|a| a.has_tag_name("backingStore"))
     }) {
         edits.push((start_tag_range(src), start_tag_less(src, &["index"])));
+    }
+    for nic in root.descendants().filter(|n| n.has_tag_name("interface") && n.attribute("type") != Some("network")) {
+        let Some(src) = child(nic, "source").filter(|s| s.attribute("network").is_some()) else { continue };
+        edits.push((start_tag_range(nic), start_tag(nic, &["type"], &[("type", "network".into())])));
+        edits.push((start_tag_range(src), start_tag_less(src, &["portid", "bridge", "dev", "mode"])));
     }
     // The CPU: the definition's, with the running topology.
     let live_topology = child(root, "cpu")
@@ -5569,7 +5592,8 @@ pub fn edit_firmware_xml(
 
 /// `base_xml` with the console's protocol and listen address, and the
 /// primary video card, changed. The `<graphics>` keeps what it had besides
-/// (a VNC password, a keymap); its port goes back to automatic.
+/// (a VNC password, a keymap, and what is set inside it where the protocol
+/// stays: a clipboard turned off, OpenGL); its port goes back to automatic.
 pub fn edit_display_xml(
     base_xml: &str,
     graphics: Option<&str>,
@@ -5596,12 +5620,19 @@ pub fn edit_display_xml(
             })
             .unwrap_or_else(|| "127.0.0.1".into());
         let skip = ["type", "port", "autoport", "listen", "tlsPort", "websocket"];
-        let extra = [("type", kind), ("autoport", "yes".to_string()), ("listen", address.clone())];
+        let extra = [("type", kind.clone()), ("autoport", "yes".to_string()), ("listen", address.clone())];
         let attrs = match g {
             Some(g) => attrs_xml(g, &skip, &extra),
             None => extra.iter().map(|(k, v)| format!(" {k}='{}'", xml_escape(v))).collect(),
         };
-        let element = format!("<graphics{attrs}><listen type='address' address='{}'/></graphics>", xml_escape(&address));
+        let inner: String = g
+            .filter(|g| g.attribute("type") == Some(kind.as_str()))
+            .into_iter()
+            .flat_map(|g| g.children())
+            .filter(|n| n.is_element() && !n.has_tag_name("listen"))
+            .map(|n| &xml[n.range()])
+            .collect();
+        let element = format!("<graphics{attrs}><listen type='address' address='{}'/>{inner}</graphics>", xml_escape(&address));
         match g {
             Some(g) => edits.push((g.range(), element)),
             None => edits.push((end..end, element)),
@@ -5936,6 +5967,17 @@ pub fn hardware_change_script(
             let base = base()?;
             let edit = edit_firmware_xml(base, *efi, *secure_boot)?;
             s.push_str(&hw_guard(domain, base));
+            // Asked before the definition changes: an account that may define
+            // but not delete there would leave the new definition on the old
+            // file, and the retry through sudo a conflict with itself.
+            if let Some(dir) = edit.drop_vars.as_deref().and_then(|p| p.rsplit_once('/')).map(|(dir, _)| dir) {
+                s.push_str(&format!(
+                    "if [ \"$(id -u)\" != 0 ] && ! [ -w {} ]; then echo '{}'\nprintf '%s\\n{RC_PREFIX}1\\n' {}; exit 0; fi\n",
+                    q(dir),
+                    script::cmd_marker(KEY_HW_STEP),
+                    q(&format!("{dir}: Permission denied")),
+                ));
+            }
             define(&mut s, &edit.xml);
             // After the definition stopped naming its old contents: a failed
             // define (the step exits) keeps the file it still uses.
@@ -6109,6 +6151,20 @@ mod tests {
         assert!(matches!(classify_error(polkit), VirtError::PermissionDenied { .. }));
         let acl = "error: access denied: 'domain' operation";
         assert!(matches!(classify_error(acl), VirtError::PermissionDenied { .. }));
+        // The daemon of the storage pools, with the hypervisor's reached.
+        let storage = "error: Failed to connect socket to '/var/run/libvirt/virtstoraged-sock': Permission denied";
+        assert!(matches!(classify_error(storage), VirtError::PermissionDenied { .. }));
+        // Another program of a script's, run as this account.
+        let rm = "rm: cannot remove '/var/lib/libvirt/qemu/nvram/a_VARS.fd': Permission denied";
+        assert!(matches!(classify_error(rm), VirtError::PermissionDenied { .. }));
+        // Refused to the hypervisor or by a server, which sudo changes nothing of.
+        for theirs in [
+            "error: Failed to start domain 'a'\nerror: Cannot access storage file '/home/me/vm.qcow2' (as uid:64055, gid:108): Permission denied",
+            "error: Failed to start pool nas\nerror: internal error: Child process (/usr/bin/mount nas:/a /mnt) unexpected exit status 32: mount.nfs: access denied by server while mounting nas:/a",
+            "error: Failed to start domain 'a'\nerror: internal error: unable to set affinity: Operation not permitted",
+        ] {
+            assert!(matches!(classify_error(theirs), VirtError::Command { .. }), "{theirs}");
+        }
         let down = "error: failed to connect to the hypervisor\n\
                     error: Failed to connect socket to '/var/run/libvirt/libvirt-sock': No such file or directory";
         match classify_error(down) {

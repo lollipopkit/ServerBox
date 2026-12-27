@@ -5,11 +5,21 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/ai/agent_command.dart';
 
 /// A tool call waiting for the user, in the approval card: how much harm it
-/// can do, what the model says it is for, and the call itself.
+/// can do, on which machine, what the model says it is for, and the call
+/// itself.
 class AgentToolPreview extends StatelessWidget {
-  const AgentToolPreview({super.key, required this.command, this.onInsert});
+  const AgentToolPreview({
+    super.key,
+    required this.command,
+    this.target,
+    this.onInsert,
+  });
 
   final AgentCommand command;
+
+  /// The machine it is for, by the name the app has for it and not by what the
+  /// model says.
+  final String? target;
 
   /// Puts the command in the terminal instead of running it, where there is a
   /// terminal to put it in.
@@ -39,6 +49,21 @@ class AgentToolPreview extends StatelessWidget {
               Btn.text(text: context.l10n.askAiInsertTerminal, onTap: insert),
           ],
         ),
+        if (target case final target?)
+          Row(
+            children: [
+              Icon(Icons.dns_outlined, size: 17, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  target,
+                  style: UIs.text13Bold,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
         if (command.description.isNotEmpty)
           Text(command.description, style: UIs.text13Grey),
         Container(

@@ -382,10 +382,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get startMinimized => 'Tepsiye küçültülmüş olarak başlat';
 
   @override
-  String get bgRunNeedsNotification =>
-      'Arka planda çalışmak kalıcı bir bildirim gerektirir ve bu uygulamanın bildirim izni yok. İzin vermek için dokunun.';
-
-  @override
   String get clearAllStatsContent =>
       'Tüm sunucu bağlantı istatistiklerini temizlemek istediğinizden emin misiniz? Bu işlem geri alınamaz.';
 
@@ -4630,11 +4626,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get inRange => 'aralıkta';
 
   @override
-  String threadsFmt(int count) {
-    return '$count iş parçacığı';
-  }
-
-  @override
   String get workspace => 'Çalışma alanı';
 
   @override
@@ -6384,11 +6375,6 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String tailscaleViewAllPeers(int count) {
     return 'Tümünü gör ($count)';
-  }
-
-  @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'Mobilleri göster ($count)';
   }
 
   @override

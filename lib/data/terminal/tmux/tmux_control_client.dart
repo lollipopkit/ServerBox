@@ -58,9 +58,13 @@ final class TmuxControlClient {
   /// The current session's `history-limit`, refreshed with session identity.
   int _historyLimit = 2000;
 
-  /// The local terminal's rows, from the last resize. A capture can arrive
+  /// The local terminal's size, from the last resize. A capture can arrive
   /// before tmux has the pane at this size, and is replayed to fit it.
+  int? _viewWidth;
   int? _viewHeight;
+
+  /// The window last given that size.
+  TmuxWindowId? _sizedWindow;
 
   /// Called for fire-and-forget commands (notably keyboard input) which fail.
   void Function(String command, Object error)? onCommandError;
@@ -103,10 +107,19 @@ final class TmuxControlClient {
   Future<TmuxControlCommandResult> run(String command) =>
       _commands.run(command);
 
-  Future<TmuxControlCommandResult> runRequired(String command) async {
-    final result = await run(command);
+  Future<TmuxControlCommandResult> runRequired(String command) async =>
+      _required(command, await run(command));
+
+  TmuxControlCommandResult _required(
+    String command,
+    TmuxControlCommandResult result, {
+    bool whole = true,
+  }) {
     if (result.error) {
       throw TmuxControlCommandException(command, result.output);
+    }
+    if (whole && result.truncated) {
+      throw TmuxControlCommandException(command, 'the answer is too long');
     }
     return result;
   }
@@ -160,17 +173,24 @@ final class TmuxControlClient {
     return _refreshNow(captureActivePane: capture);
   }
 
-  /// Sizes the attached CC client and its active window.
-  ///
-  /// `refresh-client -C WxH` alone does not necessarily resize an existing
-  /// window when another, larger client is attached and `window-size` is
-  /// `latest`. tmux's explicit `<window-id>:WxH` form does, from tmux 3.3;
-  /// older servers answer it with "bad size argument".
+  /// Sizes the attached CC client, which the windows shown from now on take
+  /// theirs from, and its active window.
   void resizeWindow(int width, int height) {
+    _viewWidth = width;
     _viewHeight = height;
-    final windowId = _snapshot?.activeWindowId;
-    final target = windowId == null || _tmuxVersion < 303 ? '' : '$windowId:';
-    send('refresh-client -C $target${width}x$height');
+    send('refresh-client -C ${width}x$height');
+    _sizedWindow = null;
+    if (_snapshot case final snapshot?) _sizeWindow(snapshot.activeWindowId);
+  }
+
+  /// Sizes the window [id] itself. The client's size does not reach a window
+  /// that another, larger client has open when `window-size` is `latest`;
+  /// tmux's explicit `<window-id>:WxH` form does, from tmux 3.3. Older servers
+  /// answer it with "bad size argument".
+  void _sizeWindow(TmuxWindowId id) {
+    if (_viewWidth == null || _tmuxVersion < 303 || id == _sizedWindow) return;
+    _sizedWindow = id;
+    send('refresh-client -C $id:${_viewWidth}x$_viewHeight');
   }
 
   Future<void> selectWindow(TmuxWindowId windowId) async {
@@ -559,6 +579,9 @@ final class TmuxControlClient {
       paneWindows: paneWindows,
     );
     _stateController.add(_snapshot!);
+    // One shown for the first time. Its panes are redrawn at the new size, and
+    // the change of layout has them captured once more.
+    _sizeWindow(activeWindow.id);
     if (captureActivePane) await _captureActivePane();
   }
 
@@ -566,51 +589,78 @@ final class TmuxControlClient {
     final paneId = _snapshot?.activePaneId;
     if (paneId == null) return;
 
-    // Freeze pane delivery around the capture. Without this boundary, output
-    // can arrive between the capture and its control-mode result and then be
-    // erased when the older captured screen is replayed. tmux before 3.2 has
-    // no pause, and takes that race.
-    final pause = _tmuxVersion >= 302;
-    final mode = _snapshot?.mode ?? const TmuxPaneModeSnapshot();
-    final activePane = _snapshot?.activeWindow?.panes
-        .where((pane) => pane.id == paneId)
-        .firstOrNull;
-    final paneHeight = activePane?.height ?? 24;
-    final effectiveHistoryLimit = math.min(_historyLimit, maxScrollbackLines);
+    final alternate = _snapshot?.mode.alternateScreen ?? false;
+    final historyLimit = math.min(_historyLimit, maxScrollbackLines);
     // Alternate-screen applications own their screen and have no scrollback in
     // xterm, so replaying tmux history there would only throw lines away.
-    final captureHistory = !mode.alternateScreen && effectiveHistoryLimit > 0;
-    final command = captureHistory
-        ? "capture-pane -p -e -S -$effectiveHistoryLimit -t '$paneId'"
+    final captureHistory = !alternate && historyLimit > 0;
+    // The pane goes on printing, before the capture is taken and after it.
+    // Its place in the stream says which: what comes before is on the captured
+    // screen, what comes after goes on from it. So the screen is replayed as
+    // its answer is read, and the cursor and modes are asked for with it, not
+    // taken from a state read a round trip earlier.
+    final state =
+        "display-message -p -t '$paneId' '#{cursor_x}\t#{cursor_y}"
+        "\t#{pane_height}\t${TmuxPaneModeSnapshot.queryFormat}'";
+    final capture = captureHistory
+        ? "capture-pane -p -e -S -$historyLimit -t '$paneId'"
         : "capture-pane -p -e -t '$paneId'";
-    final TmuxControlCommandResult result;
-    try {
-      // Sent together: tmux pauses the pane before it runs the capture.
-      result = (await Future.wait([
-        if (pause) runRequired("refresh-client -A '$paneId:pause'"),
-        runRequired(command),
-      ])).last;
-    } catch (error) {
-      if (pause) _resumePaneOutput(paneId);
-      rethrow;
-    }
+    await _commands.runTogether(
+      state,
+      capture,
+      onResults: (paneState, screen) {
+        final captured = _required(capture, screen, whole: false);
+        _replay(
+          paneId,
+          _required(state, paneState).output,
+          // A history that is too much to keep is without its oldest lines.
+          captured.lines,
+          captureHistory: captureHistory,
+          truncated: captured.truncated,
+        );
+      },
+    );
+  }
+
+  /// Puts what was captured of [paneId] on the terminal: [lines], with the
+  /// cursor and the modes that [state] says.
+  void _replay(
+    TmuxPaneId paneId,
+    String state,
+    List<String> lines, {
+    required bool captureHistory,
+    bool truncated = false,
+  }) {
+    if (_paneOutputController.isClosed) return;
+    final fields = state.split('\t');
+    int field(int i, int otherwise) =>
+        fields.length > i ? int.tryParse(fields[i]) ?? otherwise : otherwise;
+    final cursorX = math.max(0, field(0, 0));
+    final cursorY = math.max(0, field(1, 0));
+    final paneHeight = math.max(1, field(2, 24));
+    final mode = TmuxPaneModeSnapshot.parse(fields.skip(3).join('\t'));
+
+    // When a very dense screen was truncated into the visible rows themselves,
+    // the kept lines are the bottom of the pane; pad the dropped top rows so
+    // row coordinates stay aligned with [cursorY].
+    final aligned = truncated && lines.length < paneHeight
+        ? [...List.filled(paneHeight - lines.length, ''), ...lines]
+        : lines;
 
     // A pane taller than the terminal, which tmux has not resized yet, keeps
     // the rows around the cursor: the ones above it scroll off as history, the
     // ones below are dropped, as the terminal's own shrink does.
     final viewHeight = _viewHeight ?? paneHeight;
-    final historyCount = captureHistory && result.lines.length > paneHeight
-        ? result.lines.length - paneHeight
+    final historyCount = captureHistory && aligned.length > paneHeight
+        ? aligned.length - paneHeight
         : 0;
-    final screenCount = result.lines.length - historyCount;
-    final cursorX = activePane?.cursorX ?? 0;
-    final cursorY = activePane?.cursorY ?? 0;
+    final screenCount = aligned.length - historyCount;
     final shift = math.max(
       0,
       math.min(screenCount - viewHeight, cursorY),
     );
     final screenStart = historyCount + shift;
-    final screenEnd = math.min(result.lines.length, screenStart + viewHeight);
+    final screenEnd = math.min(aligned.length, screenStart + viewHeight);
     // The alternate screen has no scrollback to keep the shifted rows in.
     final scrolledOff = mode.alternateScreen ? historyCount : screenStart;
 
@@ -621,7 +671,7 @@ final class TmuxControlClient {
     // leaving blank lines between history and the live screen.
     final captured = StringBuffer();
     for (var at = 0; at < scrolledOff; at += viewHeight) {
-      final chunk = result.lines.sublist(
+      final chunk = aligned.sublist(
         at,
         math.min(at + viewHeight, scrolledOff),
       );
@@ -642,7 +692,7 @@ final class TmuxControlClient {
     for (var row = screenStart; row < screenEnd; row++) {
       captured
         ..write('\x1b[${row - screenStart + 1};1H')
-        ..write(result.lines[row]);
+        ..write(aligned[row]);
     }
 
     final restoreCursor = '\x1b[${cursorY - shift + 1};${cursorX + 1}H';
@@ -651,19 +701,6 @@ final class TmuxControlClient {
     );
     _paneOutputController.add(
       TmuxControlPaneOutput(paneId, bytes, redraw: true),
-    );
-    if (pause) _resumePaneOutput(paneId);
-  }
-
-  void _resumePaneOutput(TmuxPaneId paneId) {
-    if (_commands.isClosed) return;
-    unawaited(
-      runRequired("refresh-client -A '$paneId:continue'").catchError((
-        Object error,
-      ) {
-        onCommandError?.call('refresh-client', error);
-        return TmuxControlCommandResult(lines: const [], error: false);
-      }),
     );
   }
 

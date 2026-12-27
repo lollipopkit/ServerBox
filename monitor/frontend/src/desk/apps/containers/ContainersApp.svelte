@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import Spinner from '../../lk/Spinner.svelte'
   import { errorText } from '../../../lib/errorText'
   import { AppToolbar, type MenuEntry, SplitView, systemPrefs, useMenus, WindowFooter } from '../../sys'
@@ -175,21 +176,41 @@
   /// The disk usage is a second request because it is a second question, and
   /// one the page can draw without. A failure here blanks the line rather than
   /// replacing the list with an error about a number nobody asked for.
+  ///
+  /// One at a time: the runtime goes through every image and volume for it. One
+  /// asked for meanwhile is asked when that one has answered, for what changed.
+  let usageReading: string | null = null
+  let usageAgain = false
   async function loadUsage(serverId = servers.currentId) {
-    try {
-      const next = await api.getContainers('usage')
-      if (stale(serverId)) return
-      usage = next
-    } catch {
-      if (!stale(serverId)) usage = null
+    if (usageReading === serverId) {
+      usageAgain = true
+      return
     }
+    usageReading = serverId
+    do {
+      usageAgain = false
+      try {
+        const next = await api.getContainers('usage')
+        if (stale(serverId)) break
+        usage = next
+      } catch {
+        if (stale(serverId)) break
+        usage = null
+      }
+    } while (usageAgain)
+    if (usageReading === serverId) usageReading = null
   }
 
   $effect(() => {
     // `tab` is read here, so switching tabs re-runs this; the button below only
     // sets the state. Calling `load` from both would fetch the same part twice.
     void load(tab)
-    void loadUsage()
+  })
+
+  $effect(() => {
+    // Whichever tab is on screen: it is the machine's.
+    const serverId = servers.currentId
+    untrack(() => void loadUsage(serverId))
   })
 
   /// The listing on screen is stale if it answers for a server the sidebar has

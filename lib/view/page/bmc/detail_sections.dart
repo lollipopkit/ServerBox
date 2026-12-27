@@ -360,17 +360,6 @@ final class BmcPowerBar extends ConsumerWidget {
     return BmcPowerActions.availableIntents(notifier);
   }
 
-  static bool hasContent(
-    WidgetRef ref,
-    BmcTarget target,
-    BmcState bmc, {
-    required bool needsCert,
-  }) {
-    if (needsCert) return true;
-    final planned = planIntents(ref, target, bmc, needsCert: false);
-    return planned != null && planned.isNotEmpty;
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (needsCert) {

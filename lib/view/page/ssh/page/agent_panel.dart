@@ -38,19 +38,17 @@ extension _SshAgentPanel on SSHPageState {
     // A terminal on this device has no server to scope a chat to. The
     // app-wide Agent is what reaches it, through `LocalTarget`.
     if (spi == null) return;
-    _releaseAgentHost = TerminalHosts.register(
-      spi.id,
-      TerminalHost(
-        serverName: spi.name,
-        run: _runAiCommand,
-        insert: _insertAiCommand,
-        // Read per call, not captured: by the next turn the screen has moved
-        // on.
-        screen: () => _sess.screenText,
-        programStatus: () =>
-            _sess.status.describeForAgent(paneLabel: tmuxPaneLabel),
-      ),
+    final host = _agentHost = TerminalHost(
+      serverName: spi.name,
+      run: _runAiCommand,
+      insert: _insertAiCommand,
+      // Read per call, not captured: by the next turn the screen has moved
+      // on.
+      screen: () => _sess.screenText,
+      programStatus: () =>
+          _sess.status.describeForAgent(paneLabel: tmuxPaneLabel),
     );
+    _releaseAgentHost = TerminalHosts.register(spi.id, host);
   }
 
   /// Opens the Agent for this terminal's server.
@@ -75,6 +73,7 @@ extension _SshAgentPanel on SSHPageState {
     // `LocalTarget`, and this per-server panel is not that.
     final spi = widget.args.spi;
     if (spi == null) return;
+    if (_agentHost case final host?) TerminalHosts.use(spi.id, host);
 
     final scope = AgentScope.terminal(spi.id);
     if (selection != null && selection.isNotEmpty) {

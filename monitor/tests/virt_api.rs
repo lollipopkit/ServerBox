@@ -35,6 +35,8 @@ struct Seen {
     paths: Vec<String>,
     /// Every Authorization header.
     auth: Vec<String>,
+    /// Tasks run until this is false.
+    hold: bool,
 }
 
 /// A PVE API with one running VM, answering a token.
@@ -137,6 +139,7 @@ fn handle(seen: &Mutex<Seen>, method: &str, path: &str, auth: Option<String>) ->
             ]),
         ),
         ("POST", "/nodes/pve/qemu/100/status/shutdown") => respond(200, json!(UPID)),
+        ("GET", p) if p.starts_with("/nodes/pve/tasks/") && seen.hold => respond(200, json!({"status": "running"})),
         ("GET", p) if p.starts_with("/nodes/pve/tasks/") => respond(200, json!({"status": "stopped", "exitstatus": "OK"})),
         ("GET", "/nodes/pve/qemu/100/status/current") => respond(200, json!({"status": "stopped", "qmpstatus": "stopped"})),
         ("POST", "/nodes/pve/qemu/100/vncproxy") => {
@@ -602,6 +605,38 @@ async fn hardware_is_read_changed_from_its_revision_and_recorded() {
 }
 
 #[ntex::test]
+async fn a_change_that_outlasts_its_request_is_asked_about() {
+    let pve = FakePve::start().await;
+    let (srv, _) = server().await;
+    let pin = pinned(&pve).await;
+    call(&srv, true, Method::PUT, "/api/v1/virt/pve", Some(token_config(&pve.url(), Some(&pin)))).await;
+    let shutdown = Some(json!({"guest": "qemu/100", "action": "shutdown"}));
+
+    pve.seen.lock().unwrap().hold = true;
+    let (status, body) = call(&srv, true, Method::POST, "/api/v1/virt/power?wait=1", shutdown).await;
+    assert_eq!(status, 202, "{body}");
+    let at = format!("/api/v1/operations/{}?wait=1", body["operation"].as_str().unwrap());
+    assert_eq!(call(&srv, true, Method::GET, &at, None).await.0, 202);
+    assert_eq!(call(&srv, false, Method::GET, &at, None).await.0, 401);
+    pve.seen.lock().unwrap().hold = false;
+    let ended = loop {
+        let answer = call(&srv, true, Method::GET, &at, None).await;
+        if answer.0 != 202 {
+            break answer;
+        }
+    };
+    // As the change itself answers, and again for one who lost it.
+    assert_eq!(ended, (200, json!({"error": null})));
+    assert_eq!(call(&srv, true, Method::GET, &at, None).await, ended);
+
+    // One that ends in time, and an id of an agent that restarted since.
+    let backup = Some(json!({"guest": "qemu/100", "request": {"storage": "local"}}));
+    assert_eq!(call(&srv, true, Method::POST, "/api/v1/virt/backup?wait=30", backup).await, (200, json!({"error": null})));
+    let (status, body) = call(&srv, true, Method::GET, "/api/v1/operations/gone", None).await;
+    assert_eq!((status, body["error"].as_str()), (404, Some("unknown_operation")));
+}
+
+#[ntex::test]
 async fn backups_and_jobs_are_listed_checked_first_and_recorded() {
     let pve = FakePve::start().await;
     let (srv, db) = server().await;
@@ -621,9 +656,18 @@ async fn backups_and_jobs_are_listed_checked_first_and_recorded() {
     let (_, body) = call(&srv, true, Method::POST, "/api/v1/virt/backup", Some(json!({"guest": "qemu/100", "request": {"storage": "nas"}}))).await;
     assert_eq!(body["error"]["detail"], json!({"code": "backup_refused", "issue": "storage"}), "{body}");
     // Over a running guest: refused before anything is sent.
-    let restore = json!({"guest": "qemu/100", "backup": "local:backup/vzdump-qemu-100-2026_10_01-02_00_00.vma.zst"});
-    let (_, body) = call(&srv, true, Method::POST, "/api/v1/virt/backup/restore", Some(restore)).await;
+    let mut restore = json!({"guest": "qemu/100", "backup": "local:backup/vzdump-qemu-100-2026_10_01-02_00_00.vma.zst", "over": true});
+    let (_, body) = call(&srv, true, Method::POST, "/api/v1/virt/backup/restore", Some(restore.clone())).await;
     assert_eq!(body["error"]["detail"]["issue"], "not_stopped", "{body}");
+    assert!(!pve.seen.lock().unwrap().paths.iter().any(|p| p == "POST /api2/json/nodes/pve/qemu"));
+    // Neither over it nor a VMID, as an older panel asks for either of them.
+    restore.as_object_mut().unwrap().remove("over");
+    let (_, body) = call(&srv, true, Method::POST, "/api/v1/virt/backup/restore", Some(restore.clone())).await;
+    assert_eq!(body["error"]["detail"], json!({"code": "create_refused", "issue": "vmid_invalid"}), "{body}");
+    assert!(!pve.seen.lock().unwrap().paths.iter().any(|p| p == "POST /api2/json/nodes/pve/qemu"));
+    restore["vmid"] = json!(101);
+    let (_, body) = call(&srv, true, Method::POST, "/api/v1/virt/backup/restore", Some(restore)).await;
+    assert_eq!(body["error"], Value::Null, "{body}");
 
     let (_, body) = call(&srv, true, Method::POST, "/api/v1/virt/backup-jobs", Some(json!({}))).await;
     assert_eq!(body["jobs"][0]["schedule"], "02:00", "{body}");
@@ -638,10 +682,11 @@ async fn backups_and_jobs_are_listed_checked_first_and_recorded() {
     let paths = pve.seen.lock().unwrap().paths.clone();
     assert_eq!(paths.iter().filter(|p| *p == "POST /api2/json/nodes/pve/vzdump").count(), 1, "{paths:?}");
     assert_eq!(paths.iter().filter(|p| *p == "PUT /api2/json/cluster/backup/nightly").count(), 1, "{paths:?}");
-    assert!(!paths.iter().any(|p| p == "POST /api2/json/nodes/pve/qemu"), "{paths:?}");
+    assert_eq!(paths.iter().filter(|p| *p == "POST /api2/json/nodes/pve/qemu").count(), 1, "{paths:?}");
 
     let details: Vec<_> = audit(&db).await.into_iter().filter_map(|r| r.3).collect();
     assert!(details.contains(&"virt backup qemu/100 to local".to_owned()), "{details:?}");
+    assert!(details.iter().any(|d| d.ends_with(".vma.zst as 101")), "{details:?}");
     assert!(details.contains(&"virt backup job edit nightly".to_owned()), "{details:?}");
     assert!(details.contains(&"virt backup job edit nightly: Unsupported".to_owned()), "{details:?}");
 

@@ -258,7 +258,14 @@ class VirtHosts extends _$VirtHosts {
       await backend.close();
     }
     if (!ref.mounted) return;
-    _probes[serverId] = result;
+    // Out of reach is no answer to whether it is a host. One found before
+    // stays in the list, where it says what is wrong and offers another try.
+    final before = _probes[serverId];
+    _probes[serverId] =
+        result.status == VirtProbeStatus.failed &&
+            before?.status == VirtProbeStatus.found
+        ? before!.copyWith(error: result.error)
+        : result;
     _publish();
   }
 
@@ -567,17 +574,32 @@ class VirtHostNotifier extends _$VirtHostNotifier {
     ref.onDispose(() {
       _timer?.cancel();
       _timer = null;
-      // An upload nobody watches any more is stopped, and what it wrote
-      // deleted, rather than left running with no way to cancel it.
+      // What is still uploaded here goes through the backend closed below: a
+      // host nobody watches is kept until its uploads end ([_held]), so this
+      // is a server edited or removed, or the app's own end.
       for (final c in _uploadCancels.values) {
         if (!c.isCompleted) c.complete();
       }
       unawaited(backend.close());
     });
-    final interval = serverStatusRefreshInterval();
-    if (interval != null) {
-      _timer = Timer.periodic(interval, (_) => refresh(auto: true));
-    }
+    // Read on a timer only while something shows it: a page behind another
+    // tab pauses what it watches (`TickerMode`), and an operation may keep
+    // the host with nobody watching at all ([_held]).
+    ref.onCancel(() {
+      _timer?.cancel();
+      _timer = null;
+    });
+    ref.onResume(() {
+      // At once, for what changed meanwhile — but from the event loop: a
+      // single read of a host nobody watches resumes it too, and cancels it
+      // again before this runs.
+      _timer?.cancel();
+      _timer = Timer(Duration.zero, () {
+        _poll();
+        unawaited(refresh(auto: true));
+      });
+    });
+    _poll();
     _firstLoad = Future<void>.microtask(refresh);
     return VirtHostState(
       serverId: serverId,
@@ -585,6 +607,28 @@ class VirtHostNotifier extends _$VirtHostNotifier {
       endpoint: _endpoint,
       loading: true,
     );
+  }
+
+  void _poll() {
+    final interval = serverStatusRefreshInterval();
+    _timer = interval == null
+        ? null
+        : Timer.periodic(interval, (_) => refresh(auto: true));
+  }
+
+  /// Runs [op] with this host kept until it ends, whoever still watches it.
+  ///
+  /// Choosing another host, or leaving the page, ends the last subscription,
+  /// and the provider would be disposed with the operation half done: a guest
+  /// shut down to apply its changes and never started again, a session closed
+  /// under a clone.
+  Future<T> _held<T>(Future<T> Function() op) async {
+    final link = ref.keepAlive();
+    try {
+      return await op();
+    } finally {
+      link.close();
+    }
   }
 
   /// Whether an operation started in build [generation] may still write the
@@ -700,7 +744,10 @@ class VirtHostNotifier extends _$VirtHostNotifier {
   ///
   /// One action per guest at a time: a second while one is in flight throws
   /// [VirtErrType.unsupported].
-  Future<void> power(String guestId, VirtPowerAction action) async {
+  Future<void> power(String guestId, VirtPowerAction action) =>
+      _held(() => _power(guestId, action));
+
+  Future<void> _power(String guestId, VirtPowerAction action) async {
     final guest = _guest(guestId);
     final seq = _claimPower(guest, action);
     final generation = _generation;
@@ -760,9 +807,12 @@ class VirtHostNotifier extends _$VirtHostNotifier {
   /// rebooting: nothing else may start on it on its way down. A force stop
   /// taking over (as it may from a reboot), or a rebuild onto another
   /// backend, ends the sequence instead of the guest being started under it.
-  Future<void> restartToApply(String guestId) async {
+  Future<void> restartToApply(String guestId) =>
+      _held(() => _restartToApply(guestId));
+
+  Future<void> _restartToApply(String guestId) async {
     if (state.kind == VirtHostKind.pve) {
-      return power(guestId, VirtPowerAction.reboot);
+      return _power(guestId, VirtPowerAction.reboot);
     }
     final guest = _guest(guestId);
     final seq = _claimPower(guest, VirtPowerAction.reboot);
@@ -868,7 +918,7 @@ class VirtHostNotifier extends _$VirtHostNotifier {
     required VirtHostState Function(VirtHostState state) clearBusy,
     required Future<T> Function(VirtGuest guest) run,
     FutureOr<void> Function()? after,
-  }) async {
+  }) => _held(() async {
     final guest = _guest(guestId);
     if (state.isBusy(guestId)) {
       throw VirtErr(
@@ -886,7 +936,7 @@ class VirtHostNotifier extends _$VirtHostNotifier {
         await after?.call();
       }
     }
-  }
+  });
 
   Future<void> _snapshotOp(
     String guestId,
@@ -978,11 +1028,11 @@ class VirtHostNotifier extends _$VirtHostNotifier {
 
   /// Creates [spec] and loads the host again, so the new guest is in
   /// [VirtHostState.data] when this returns. Throws [VirtErr].
-  Future<VirtCreated> create(VirtCreateSpec spec) async {
+  Future<VirtCreated> create(VirtCreateSpec spec) => _held(() async {
     final created = await _backend.create(spec);
     if (ref.mounted) await refresh();
     return created;
-  }
+  });
 
   /// Deletes the stopped guest [guestId], then refreshes. One operation per
   /// guest, as [power]. Throws [VirtErr].
@@ -1028,21 +1078,22 @@ class VirtHostNotifier extends _$VirtHostNotifier {
 
   /// See [VirtBackend.editBackupJob]: makes or edits a scheduled job, then
   /// has the list read again.
-  Future<void> editBackupJob(VirtBackupJobEdit edit) async {
+  Future<void> editBackupJob(VirtBackupJobEdit edit) => _held(() async {
     await _backend.editBackupJob(edit);
     if (ref.mounted) _bump(VirtRevision.backupJobs);
-  }
+  });
 
   /// See [VirtBackend.deleteBackupJob], then has the list read again.
-  Future<void> deleteBackupJob(VirtBackupJob job) async {
+  Future<void> deleteBackupJob(VirtBackupJob job) => _held(() async {
     await _backend.deleteBackupJob(job);
     if (ref.mounted) _bump(VirtRevision.backupJobs);
-  }
+  });
 
   /// See [VirtBackend.runBackupJob]. The guest reads as backing up meanwhile,
   /// as a backup of it does: [`VirtHostState.copyOps`] has no entry for a job
   /// that takes several guests, so nothing is marked busy.
-  Future<void> runBackupJob(VirtBackupJob job) => _backend.runBackupJob(job);
+  Future<void> runBackupJob(VirtBackupJob job) =>
+      _held(() => _backend.runBackupJob(job));
 
   /// See [VirtBackend.checkSchedule].
   Future<VirtScheduleCheck> checkSchedule(String schedule) =>
@@ -1075,10 +1126,10 @@ class VirtHostNotifier extends _$VirtHostNotifier {
 
   /// Writes [edit] to [backup] — its notes and its protection.
   Future<void> editBackup(VirtBackup backup, VirtBackupEdit edit) =>
-      _backend.editBackup(backup, edit);
+      _held(() => _backend.editBackup(backup, edit));
 
   Future<void> deleteBackup(String guestId, VirtBackup backup) =>
-      _backend.deleteBackup(_guest(guestId), backup);
+      _held(() => _backend.deleteBackup(_guest(guestId), backup));
 
   /// One operation per guest at a time, as the others.
   Future<T> _copyOp<T>(
@@ -1101,7 +1152,10 @@ class VirtHostNotifier extends _$VirtHostNotifier {
   /// again. One change per pool or network at a time, one per PVE node's
   /// networks, and none to a pool while something is uploaded into it
   /// ([upload]). Throws [VirtErr].
-  Future<void> manage(VirtResourceChange change) async {
+  Future<void> manage(VirtResourceChange change) =>
+      _held(() => _manage(change));
+
+  Future<void> _manage(VirtResourceChange change) async {
     final scope = change.scope;
     // A PVE network change holds its node's networks too
     // ([VirtResourceChange.nodeScope]).
@@ -1167,8 +1221,12 @@ class VirtHostNotifier extends _$VirtHostNotifier {
   /// Uploads [upload] into its pool, with its progress in
   /// [VirtHostState.uploads] meanwhile; one upload per pool, and none while
   /// the pool itself is being changed ([manage]). True once the host has it;
-  /// false when [cancelUpload] stopped it. Throws [VirtErr].
-  Future<bool> upload(VirtUpload upload) async {
+  /// false when [cancelUpload] stopped it. Goes on while another host is
+  /// shown: back on this one, its progress and its way to stop it are where
+  /// they were. Throws [VirtErr].
+  Future<bool> upload(VirtUpload upload) => _held(() => _upload(upload));
+
+  Future<bool> _upload(VirtUpload upload) async {
     final pool = upload.pool.id;
     if (state.uploads.containsKey(pool) ||
         state.resourceOps.contains(_poolScope(pool))) {

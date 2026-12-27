@@ -48,8 +48,6 @@ final class Oklch {
     return Oklch(lightness, math.sqrt(a * a + b * b), hue);
   }
 
-  Oklch withChroma(double c) => Oklch(l, c, h);
-
   /// The same lightness and hue at the most chroma sRGB can actually show.
   ///
   /// Only ever reduces. A colour asked for outside the gamut is brought back

@@ -105,8 +105,8 @@ class MonitorHttpClient {
   // Uploads stream up to gigabytes; do not cap total send time, instead abort
   // only when body streaming stalls for this long, and allow staging/fsync/
   // rename headroom before the final JSON response.
-  static const _fsWriteIdleTimeout = Duration(seconds: 30);
-  static const _fsWriteReceiveTimeout = Duration(minutes: 10);
+  static const _uploadIdleTimeout = Duration(seconds: 30);
+  static const _uploadReceiveTimeout = Duration(minutes: 10);
 
   final MonitorNode node;
 
@@ -610,6 +610,23 @@ class MonitorHttpClient {
     });
   }
 
+  /// Whether the agent still takes [token], one of [issueWatchToken]'s: asked
+  /// with it alone, no sign-in. Null when the answer does not say.
+  Future<bool?> takesWatchToken(String token) async {
+    final resp = await _session().get<dynamic>(
+      '/api/v1/status',
+      options: Options(
+        headers: {'Authorization': 'Bearer $token'},
+        validateStatus: (_) => true,
+      ),
+    );
+    return switch (resp.statusCode) {
+      200 => true,
+      401 => false,
+      _ => null,
+    };
+  }
+
   /// [maxPoints] is how many points to come back with; the agent averages the
   /// window into that many buckets rather than answering with its own default
   /// of 300 for the caller to throw most of away.
@@ -1051,7 +1068,36 @@ class MonitorHttpClient {
     CancelToken? cancel,
     @visibleForTesting Duration? idleTimeout,
   }) => _authed(() async {
-    final effectiveIdleTimeout = idleTimeout ?? _fsWriteIdleTimeout;
+    final answer = await _upload(
+      'PUT',
+      '/api/v1/fs/write',
+      open(),
+      query: {
+        'path': path,
+        'if_version': ?ifVersion,
+        if (noReplace) 'no_replace': true,
+      },
+      size: size,
+      cancel: cancel,
+      idleTimeout: idleTimeout,
+    );
+    return answer is Map ? answer['version'] as String? : null;
+  });
+
+  /// Sends [body] for as long as it takes, given up only when nothing of it
+  /// has gone for [idleTimeout]: how long it may take is up to its size and the
+  /// link. Answers what the agent said.
+  Future<Object?> _upload(
+    String method,
+    String path,
+    Stream<List<int>> body, {
+    Map<String, Object?>? query,
+    int? size,
+    String type = 'application/octet-stream',
+    CancelToken? cancel,
+    Duration? idleTimeout,
+  }) async {
+    final effectiveIdleTimeout = idleTimeout ?? _uploadIdleTimeout;
     final internalCancel = CancelToken();
     var stalled = false;
     var finished = false;
@@ -1066,7 +1112,7 @@ class MonitorHttpClient {
       });
     }
     _forwardCancel(cancel, internalCancel);
-    final trackedStream = open().transform(
+    final trackedStream = body.transform(
       StreamTransformer<List<int>, List<int>>.fromHandlers(
         handleData: (chunk, sink) {
           if (chunk.isNotEmpty) armIdleTimer();
@@ -1082,29 +1128,25 @@ class MonitorHttpClient {
     );
     armIdleTimer();
     try {
-      final resp = await _session().put<dynamic>(
-        '/api/v1/fs/write',
-        queryParameters: {
-          'path': path,
-          'if_version': ?ifVersion,
-          if (noReplace) 'no_replace': true,
-        },
+      final resp = await _session().request<dynamic>(
+        path,
+        queryParameters: query,
         data: trackedStream,
         cancelToken: internalCancel,
         options: Options(
+          method: method,
           sendTimeout: Duration.zero,
-          receiveTimeout: _fsWriteReceiveTimeout,
+          receiveTimeout: _uploadReceiveTimeout,
           // Dio will not set one for a stream, and the agent needs to know
           // where the body ends. Null sends it chunked, which the agent reads
           // to completion either way.
           headers: {
-            'content-type': 'application/octet-stream',
-            'content-length': ?size,
+            Headers.contentTypeHeader: type,
+            Headers.contentLengthHeader: ?size,
           },
         ),
       );
-      final answer = resp.data;
-      return answer is Map ? answer['version'] as String? : null;
+      return resp.data;
     } on DioException {
       if (stalled) {
         throw MonitorHttpErr(
@@ -1117,7 +1159,7 @@ class MonitorHttpClient {
       finished = true;
       idleTimer?.cancel();
     }
-  });
+  }
 
   Future<void> fsMkdir(String path) =>
       _fsAct('/api/v1/fs/mkdir', {'path': path});
@@ -1497,18 +1539,15 @@ class MonitorHttpClient {
     // An image goes to the model as one only under its own type.
     final type = mime ?? await file.mimeType ?? 'application/octet-stream';
     return _authed(() async {
-      final resp = await _session().post<dynamic>(
+      final answer = await _upload(
+        'POST',
         '/api/v1/agent/files',
-        queryParameters: {'name': name},
-        data: file.openRead(),
-        options: Options(
-          headers: {
-            Headers.contentLengthHeader: size,
-            Headers.contentTypeHeader: type,
-          },
-        ),
+        file.openRead(),
+        query: {'name': name},
+        size: size,
+        type: type,
       );
-      final id = resp.data is Map ? resp.data['id'] : null;
+      final id = answer is Map ? answer['id'] : null;
       if (id is! String) {
         throw const MonitorHttpErr(type: MonitorHttpErrType.invalidResponse, message: 'No id in /api/v1/agent/files response');
       }

@@ -158,8 +158,6 @@ const ja: Translation = {
     title: 'すべての運用ツールを、ひとつに。',
     subtitle:
       'ターミナル、SFTP クライアント、監視ダッシュボードを行き来する必要はもうありません。',
-    installIosPrompt: '# iOS',
-    installReleasePrompt: '# Android、Linux、Windows',
   },
   monitor: {
     metaTitle: 'ServerBox Monitor — ブラウザデスクトップと監視エンジンをサーバーに',
@@ -296,8 +294,6 @@ const ja: Translation = {
     title: 'AGPLv3 の無料オープンソース。',
     subtitle:
       'コードの閲覧やコントリビュートは GitHub から。今すぐ最新リリースをお試しください。',
-    appStoreAction: 'App Store',
-    githubAction: 'GitHub Releases',
   },
   pride: {
     badge: 'LGBTQ+ フレンドリー',

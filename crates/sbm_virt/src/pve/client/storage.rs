@@ -12,13 +12,14 @@
 //! interface with an address is protected.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use futures_util::StreamExt;
 use serde_json::Value;
 
 use super::{Client, guest_path};
 use crate::error::{Detail, Error, ErrorKind, Result};
-use crate::model::HostKind;
+use crate::model::{Guest, HostKind};
 use crate::pve::http::{Body, Method};
 use crate::pve::net::{self, LiveNet};
 use crate::pve::{form, resources, seg};
@@ -28,21 +29,43 @@ use crate::resource::{self, Change, GuestRef, Issue, Listing, Network, NetworkCh
 /// configurations read for their NICs.
 const CONCURRENCY: usize = 4;
 
+/// What guests' configurations say of who uses what, by its name.
+pub(super) type Users = BTreeMap<String, Vec<GuestRef>>;
+
+/// Something read, and the first refusal by a guest whose configuration this
+/// account may not read, whose node does not answer, or that PVE answered
+/// oddly. A listing leaves such a guest out. Nothing is taken away on the
+/// strength of a list with one left out: it might be from under that guest.
+pub(super) type Unsure<T> = (T, Option<Error>);
+
+fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl Client {
+    /// `(online, offline)` cluster nodes, sorted by name.
+    pub(super) async fn cluster_nodes(&self) -> Result<(Vec<String>, Vec<String>)> {
+        let data = self.call(Method::Get, "/nodes", None, false).await?;
+        let mut online = Vec::new();
+        let mut offline = Vec::new();
+        if let Some(list) = data.as_array() {
+            for n in list {
+                let Some(name) = resources::str_of(n.get("node")) else { continue };
+                if n.get("status").and_then(Value::as_str) == Some("online") {
+                    online.push(name);
+                } else {
+                    offline.push(name);
+                }
+            }
+        }
+        online.sort();
+        offline.sort();
+        Ok((online, offline))
+    }
+
     /// The online nodes, by name.
     pub(super) async fn online_nodes(&self) -> Result<Vec<String>> {
-        let data = self.call(Method::Get, "/nodes", None, false).await?;
-        let mut nodes: Vec<String> = data
-            .as_array()
-            .map(|list| {
-                list.iter()
-                    .filter(|n| n.get("status").and_then(Value::as_str) == Some("online"))
-                    .filter_map(|n| resources::str_of(n.get("node")))
-                    .collect()
-            })
-            .unwrap_or_default();
-        nodes.sort();
-        Ok(nodes)
+        Ok(self.cluster_nodes().await?.0)
     }
 
     /// Every online node's storages. Where each is comes from the cluster's
@@ -70,8 +93,31 @@ impl Client {
     /// ([`resources::image_size_unknown`]) — what a new disk made from it
     /// must hold at least. One PVE will not size stays unknown.
     pub async fn volumes(&self, pool: &Pool) -> Result<Vec<Volume>> {
+        Ok(self.volumes_read(pool, |_| true).await?.0)
+    }
+
+    /// [`Self::volumes`], and who has each volume `asked` is true of read
+    /// from the guests' configurations where no guest it is named for is
+    /// there: a request for each guest that reaches `pool`.
+    async fn volumes_read(&self, pool: &Pool, asked: impl Fn(&Volume) -> bool) -> Result<Unsure<Vec<Volume>>> {
+        let (mut volumes, guests) = self.volumes_listed(pool).await?;
+        let orphan = |v: &Volume| v.users.is_empty() && matches!(v.content.as_deref(), Some("images" | "rootdir")) && asked(v);
+        let mut unread = None;
+        if volumes.iter().any(orphan) {
+            let mut users;
+            (users, unread) = self.volume_users(pool, &guests).await?;
+            for v in volumes.iter_mut().filter(|v| orphan(v)) {
+                v.users = users.remove(&v.id).unwrap_or_default();
+            }
+        }
+        Ok((volumes, unread))
+    }
+
+    /// The volumes on `pool`, each with the guest it is named for where that
+    /// guest exists, and the cluster's guests.
+    pub(super) async fn volumes_listed(&self, pool: &Pool) -> Result<(Vec<Volume>, Vec<Guest>)> {
         if !pool.active {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
         let path = storage_path(pool)?;
         let Value::Array(list) = self.call(Method::Get, &format!("{path}/content"), None, false).await? else {
@@ -79,13 +125,14 @@ impl Client {
         };
         let mut volumes = resources::parse_content(&list);
         // The listing names each volume's owner by VMID, whether or not that
-        // guest still exists: one that does not is an orphan, used by
-        // nothing, and deleting it is how it goes.
+        // guest still exists: one that does not is an orphan, and deleting it
+        // is how it goes.
         // Not a list is not "no guests": every volume would read as unused.
         let Value::Array(list) = self.call(Method::Get, "/cluster/resources?type=vm", None, false).await? else {
             return Err(Error::detail(ErrorKind::InvalidResponse, Detail::InvalidData));
         };
-        resources::owned_by(&mut volumes, &resources::parse(&list, self.now()).guests);
+        let guests = resources::parse(&list, self.now()).guests;
+        resources::owned_by(&mut volumes, &guests);
         let node = pool.node.clone().unwrap_or_default();
         let todo: Vec<usize> = (0..volumes.len())
             .filter(|&i| resources::image_size_unknown(volumes[i].content.as_deref(), volumes[i].format.as_deref()))
@@ -109,7 +156,7 @@ impl Client {
                 volumes[i].capacity = size;
             }
         }
-        Ok(volumes)
+        Ok((volumes, guests))
     }
 
     /// Every online node's interfaces, with the guests whose NICs are on
@@ -117,53 +164,87 @@ impl Client {
     /// changed at all. `live` is what the node this client is reached
     /// through says it is using; it describes that node only.
     pub async fn networks(&self, live: Option<&LiveNet>) -> Result<Vec<Network>> {
-        self.networks_read(live, false).await
+        Ok(self.networks_read(live).await?.0)
     }
 
-    /// `strict`: a guest whose configuration this account may not read, or
-    /// that PVE answers oddly, is the refusal itself, not a guest left out —
-    /// a bridge deleted on the strength of the list would be taken from
-    /// under it. Only a guest deleted since it was listed is passed over.
-    async fn networks_read(&self, live: Option<&LiveNet>, strict: bool) -> Result<Vec<Network>> {
+    async fn networks_read(&self, live: Option<&LiveNet>) -> Result<Unsure<Vec<Network>>> {
+        let mut unread = None;
         let guests = match self.call(Method::Get, "/cluster/resources?type=vm", None, false).await? {
             Value::Array(list) => resources::parse(&list, self.now()).guests,
-            _ if strict => return Err(Error::detail(ErrorKind::InvalidResponse, Detail::InvalidData)),
-            _ => Vec::new(),
+            _ => {
+                unread = Some(Error::detail(ErrorKind::InvalidResponse, Detail::InvalidData));
+                Vec::new()
+            }
         };
         let mut out = Vec::new();
         for node in self.online_nodes().await? {
             let Value::Array(raw) = self.call(Method::Get, &format!("/nodes/{}/network", seg(&node)), None, false).await? else {
                 continue;
             };
-            let on_node: Vec<_> = guests.iter().filter(|g| g.node.as_deref() == Some(&node)).collect();
-            let users = self.bridge_users(&on_node, strict).await?;
+            let on_node = guests.iter().filter(|g| g.node.as_deref() == Some(&node));
+            let (users, left_out) = self.config_users(on_node, resources::bridge_users).await?;
+            unread = unread.or(left_out);
             let management = management(&node, &raw, live, &BTreeSet::new());
             out.extend(resources::parse_networks(&node, &raw, &users, &management));
         }
-        Ok(out)
+        Ok((out, unread))
     }
 
-    async fn bridge_users(&self, guests: &[&crate::model::Guest], strict: bool) -> Result<BTreeMap<String, Vec<GuestRef>>> {
+    /// Which of `guests` has each volume of `pool`, by their configurations:
+    /// those on its node, as a storage that is not shared has volumes of the
+    /// same names on another.
+    pub(super) async fn volume_users(&self, pool: &Pool, guests: &[Guest]) -> Result<Unsure<Users>> {
+        let reach = guests.iter().filter(|g| pool.shared == Some(true) || g.node == pool.node);
+        self.volumes_of(reach).await
+    }
+
+    /// The volumes in each of `guests`' configurations. Not asked for those on
+    /// a node that is off, which has PVE wait for it: they count as unread.
+    pub(super) async fn volumes_of(&self, guests: impl Iterator<Item = &Guest>) -> Result<Unsure<Users>> {
+        let online = self.online_nodes().await?;
+        let (on, off): (Vec<&Guest>, Vec<&Guest>) = guests.partition(|g| g.node.as_ref().is_none_or(|n| online.contains(n)));
+        let (users, unread) = self.config_users(on.into_iter(), resources::volume_users).await?;
+        let left_out = || {
+            let node = off.first()?.node.as_deref()?;
+            Some(Error::msg(ErrorKind::ActionFailed, format!("node {node} is not online: which disks its guests have cannot be read")))
+        };
+        Ok((users, unread.or_else(left_out)))
+    }
+
+    /// What `read` finds in each guest's configuration. A guest deleted since
+    /// it was listed is passed over.
+    pub(super) async fn config_users(
+        &self,
+        guests: impl Iterator<Item = &Guest>,
+        read: fn(&Guest, &serde_json::Map<String, Value>) -> Users,
+    ) -> Result<Unsure<Users>> {
         // Owned: a stream of futures borrowing a `&Guest` each is not `Send`
         // (rust-lang/rust#102211), and the caller's future must be.
-        let owned: Vec<crate::model::Guest> = guests.iter().map(|g| (*g).clone()).collect();
-        let read: Vec<Result<BTreeMap<String, Vec<GuestRef>>>> = futures_util::stream::iter(owned)
+        let owned: Vec<Guest> = guests.cloned().collect();
+        // The nodes that did not answer: each request to one lasts until it is
+        // given up, so the rest of its guests are not asked.
+        let silent = &Mutex::new(BTreeSet::new());
+        let found: Vec<Result<Unsure<Users>>> = futures_util::stream::iter(owned)
             .map(|guest| async move {
                 let guest = &guest;
                 let path = guest_path(guest)?;
+                if locked(silent).contains(&guest.node) {
+                    return Ok((Users::new(), None));
+                }
                 match self.call(Method::Get, &format!("{path}/config"), None, false).await {
-                    Ok(Value::Object(config)) => Ok(resources::bridge_users(guest, &config)),
-                    Ok(_) if strict => Err(Error::detail(ErrorKind::InvalidResponse, Detail::InvalidData)),
-                    Ok(_) => Ok(BTreeMap::new()),
+                    Ok(Value::Object(config)) => Ok((read(guest, &config), None)),
+                    Ok(_) => Ok((Users::new(), Some(Error::detail(ErrorKind::InvalidResponse, Detail::InvalidData)))),
                     // One deleted since it was listed ("Configuration file
-                    // ... does not exist") has no NIC on anything.
+                    // ... does not exist") uses nothing.
                     Err(e) if e.kind == ErrorKind::InvalidResponse && e.message.as_deref().is_some_and(|m| m.contains("does not exist")) => {
-                        Ok(BTreeMap::new())
+                        Ok((Users::new(), None))
                     }
-                    // One this account may not read, or one PVE answered
-                    // oddly, is left out of a listing — not out of a check.
-                    Err(e) if !strict && matches!(e.kind, ErrorKind::AuthFailed | ErrorKind::InvalidResponse) && e.status != Some(401) => {
-                        Ok(BTreeMap::new())
+                    Err(e) if e.kind == ErrorKind::Unreachable || e.status == Some(595) => {
+                        locked(silent).insert(guest.node.clone());
+                        Ok((Users::new(), Some(e)))
+                    }
+                    Err(e) if matches!(e.kind, ErrorKind::AuthFailed | ErrorKind::InvalidResponse) && e.status != Some(401) => {
+                        Ok((Users::new(), Some(e)))
                     }
                     Err(e) => Err(e),
                 }
@@ -171,16 +252,19 @@ impl Client {
             .buffer_unordered(CONCURRENCY)
             .collect()
             .await;
-        let mut users: BTreeMap<String, Vec<GuestRef>> = BTreeMap::new();
-        for of in read {
-            for (bridge, refs) in of? {
-                users.entry(bridge).or_default().extend(refs);
+        let mut users = Users::new();
+        let mut unread = None;
+        for of in found {
+            let (of, refused) = of?;
+            unread = unread.or(refused);
+            for (name, refs) in of {
+                users.entry(name).or_default().extend(refs);
             }
         }
         for list in users.values_mut() {
             list.sort_by_key(|r| r.vmid.unwrap_or(0));
         }
-        Ok(users)
+        Ok((users, unread))
     }
 
     /// Each online node's pending network configuration: the `changes` PVE
@@ -230,19 +314,74 @@ impl Client {
     async fn manage_now(&self, change: &Change, live: Option<&LiveNet>) -> Result<()> {
         let pools = if change.is_network() { Vec::new() } else { self.storage_pools().await? };
         let pool = change.pool().and_then(|id| pools.iter().find(|p| p.id == id));
+        // What a refusal to say who uses it would be, for a change that takes
+        // something away.
+        let mut unread = None;
         let volumes = match (change, pool) {
-            (Change::PoolSetActive { .. } | Change::PoolDelete { .. } | Change::VolumeCreate { .. } | Change::VolumeDelete { .. }, Some(p)) => {
-                self.volumes(p).await?
+            // A storage is the cluster's: turned off or removed, it is so on
+            // every node, with what the guests there have on it. Offline nodes
+            // cannot be verified so fail closed; for an inactive/disabled pool
+            // on an online node, still check guest configs in `/etc/pve` so
+            // unused disabled pools can be deleted while in-use ones stay safe.
+            (Change::PoolSetActive { active: false, .. } | Change::PoolDelete { .. }, Some(p)) => {
+                let (_, offline) = self.cluster_nodes().await?;
+                if let Some(node) = offline.first() {
+                    unread = unread.or_else(|| {
+                        Some(Error::msg(
+                            ErrorKind::ActionFailed,
+                            format!("node {node} is not online: storage usage on it cannot be verified"),
+                        ))
+                    });
+                }
+                let shared = p.shared == Some(true);
+                let mut all = Vec::new();
+                let mut cluster_guests: Option<Vec<Guest>> = None;
+                for o in pools.iter().filter(|o| if shared { o.id == p.id } else { o.name == p.name }) {
+                    if !o.active {
+                        if cluster_guests.is_none() {
+                            let Value::Array(list) = self.call(Method::Get, "/cluster/resources?type=vm", None, false).await? else {
+                                return Err(Error::detail(ErrorKind::InvalidResponse, Detail::InvalidData));
+                            };
+                            cluster_guests = Some(resources::parse(&list, self.now()).guests);
+                        }
+                        let prefix = format!("{}:", o.name);
+                        let (users, left_out) = self.volume_users(o, cluster_guests.as_deref().unwrap_or(&[])).await?;
+                        unread = unread.or(left_out);
+                        for (volid, refs) in users {
+                            if volid.starts_with(&prefix) && !refs.is_empty() {
+                                all.push(Volume { id: volid, users: refs, ..Default::default() });
+                            }
+                        }
+                        continue;
+                    }
+                    let (volumes, left_out) = self.volumes_read(o, |_| true).await?;
+                    all.extend(volumes);
+                    unread = unread.or(left_out);
+                }
+                all
+            }
+            (Change::VolumeCreate { .. }, Some(p)) => self.volumes_listed(p).await?.0,
+            (Change::VolumeDelete { volume, .. }, Some(p)) => {
+                let volumes;
+                (volumes, unread) = self.volumes_read(p, |v| v.id == *volume).await?;
+                volumes
             }
             _ => Vec::new(),
         };
         let networks = match change {
             Change::NetworkCreate { .. } | Change::NetworkEditBridge { .. } => self.networks(live).await?,
-            Change::NetworkDelete { .. } => self.networks_read(live, true).await?,
+            Change::NetworkDelete { .. } => {
+                let networks;
+                (networks, unread) = self.networks_read(live).await?;
+                networks
+            }
             _ => Vec::new(),
         };
         if let Some(issue) = resource::issue(change, HostKind::Pve, Listing { pools: &pools, networks: &networks, volumes: &volumes }) {
             return Err(resource::refusal(issue));
+        }
+        if let Some(e) = unread {
+            return Err(e);
         }
         let network = change.network().and_then(|id| networks.iter().find(|n| n.id == id));
         match change {

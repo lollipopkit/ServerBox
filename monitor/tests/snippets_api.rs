@@ -17,7 +17,7 @@ const PLAN: &str = "/api/v1/snippets/plan";
 async fn a_library_is_read_back_as_it_was_written() {
     let (srv, db) = server().await;
     let (status, body) = call(&srv, true, Method::GET, PATH, None).await;
-    assert_eq!((status, body), (200, json!({"snippets": []})));
+    assert_eq!((status, &body["snippets"]), (200, &json!([])));
 
     let library = json!([
         {"id": "b", "name": "Disk", "script": "df -h", "note": "", "tags": ["ops", "disk"]},

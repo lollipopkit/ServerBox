@@ -34,4 +34,21 @@ void main() {
     expect(TerminalHosts.of('srv2'), same(b));
     removeB();
   });
+
+  test('the one the Agent was opened from answers, until it closes', () {
+    final a = _host('a'), b = _host('b');
+    final removeA = TerminalHosts.register('srv3', a);
+    final removeB = TerminalHosts.register('srv3', b);
+
+    TerminalHosts.use('srv3', a);
+    expect(TerminalHosts.of('srv3'), same(a));
+    TerminalHosts.use('srv3', _host('closed'));
+    expect(TerminalHosts.of('srv3'), same(a), reason: 'not one of them');
+
+    removeA();
+    expect(TerminalHosts.of('srv3'), same(b));
+    removeB();
+    TerminalHosts.use('srv3', b);
+    expect(TerminalHosts.of('srv3'), isNull);
+  });
 }

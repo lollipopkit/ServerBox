@@ -20,6 +20,7 @@ use ntex::web::{HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
 
 use super::authz::{self, Caller};
+use super::revision;
 use super::server::AppState;
 use super::ws::audit::{Action, Event, Kind, Outcome};
 use crate::monitoring::custom_cmds::{self, CustomCmd, Error};
@@ -61,9 +62,14 @@ pub async fn list(
     let editable = may_edit(&caller, &req, &app_state);
 
     match tokio::task::spawn_blocking(custom_cmds::list).await.unwrap_or_else(|e| Err(Error::Io(std::io::Error::other(e)))) {
-        Ok(commands) => Ok(HttpResponse::Ok().json(&ListResponse { commands, editable })),
+        Ok(commands) => Ok(answer(commands, editable)),
         Err(e) => Ok(error_response(e)),
     }
+}
+
+fn answer(commands: Vec<CustomCmd>, editable: bool) -> HttpResponse {
+    let view = ListResponse { commands, editable };
+    revision::answer(&view, &view.commands)
 }
 
 pub async fn replace(
@@ -77,6 +83,15 @@ pub async fn replace(
     // Names, never bodies: a command's text is what the user typed and may
     // hold anything, including something they would not want in a log.
     let subject = commands.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+    let _turn = revision::turn().await;
+    match tokio::task::spawn_blocking(custom_cmds::list).await.unwrap_or_else(|e| Err(Error::Io(std::io::Error::other(e)))) {
+        Ok(now) => {
+            if let Some(refused) = revision::moved(&req, &now) {
+                return Ok(refused);
+            }
+        }
+        Err(e) => return Ok(error_response(e)),
+    }
     // A file lock and directory renames: off the async workers.
     let replaced = {
         let commands = commands.clone();
@@ -91,7 +106,7 @@ pub async fn replace(
                 .subject(subject)
                 .record(&app_state.db)
                 .await;
-            Ok(HttpResponse::Ok().json(&ListResponse { commands, editable: true }))
+            Ok(answer(commands, true))
         }
         Err(e) => {
             Event::new(Kind::CustomCmd, Action::Close, Outcome::Error)

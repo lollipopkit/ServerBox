@@ -20,6 +20,7 @@ import 'package:server_box/view/page/uptimer/detail_sections.dart';
 import 'package:server_box/view/page/uptimer/edit_http_section.dart';
 import 'package:server_box/view/page/uptimer/edit_sections.dart';
 import 'package:server_box/view/page/uptimer/edit_validator.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/tag_manager_sheet.dart';
 
 /// Create / edit page for an Uptimer monitor, following [ServerEditPage]'s
@@ -286,6 +287,26 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
   late final Listenable _summaryListenable;
   late final List<TextEditingController> _probeInputs;
   late final _UptimerEditKey _stateKey;
+  late final _fieldChanges = Listenable.merge(_ctrls.all);
+  late final _baseline = EditBaseline(() {
+    final s = _editState;
+    return [
+      ...fieldValues(_ctrls.all),
+      s.type,
+      s.groupName,
+      s.customInterval,
+      s.httpMethod,
+      s.unknown.httpMethod,
+      s.followRedirects,
+      s.headers,
+      s.keywordMode,
+      s.unknown.keywordMode,
+      s.forbiddenKeywordMode,
+      s.unknown.forbiddenKeywordMode,
+      s.showOnStatusPage,
+      s.isActive,
+    ];
+  });
 
   bool _applyingConfig = false;
   int _probeGen = 0;
@@ -367,6 +388,7 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
     for (final ctrl in _probeInputs) {
       ctrl.addListener(_onProbeInputChanged);
     }
+    _baseline.mark();
     Future.microtask(_loadInitial);
   }
 
@@ -386,6 +408,7 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
               ref.read(uptimerProvider).quota?.minIntervalSec ?? 60;
           final next = _buildConfigState(_editState, cfg, minInterval: minInterval);
           _notifier.applyLoadedConfig(next);
+          _baseline.mark();
         } else {
           _notifier.setLoadError(StateError('Monitor #$id not found'));
         }
@@ -506,10 +529,12 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
       if (nextMin == null || _isEditing || _editState.intervalTouched) return;
       final current = int.tryParse(_ctrls.interval.text.trim()) ?? 0;
       if (current < nextMin) {
-        _ctrls.interval.text = '$nextMin';
-        _notifier.applyQuotaMinInterval(
-          !kUptimerIntervalPresets.contains(nextMin),
-        );
+        _baseline.unlessEdited(() {
+          _ctrls.interval.text = '$nextMin';
+          _notifier.applyQuotaMinInterval(
+            !kUptimerIntervalPresets.contains(nextMin),
+          );
+        });
       }
     });
     ref.listen(tagRegistryProvider(TagScope.server), (prev, next) {
@@ -521,37 +546,41 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
         next,
       );
       if (nextGroup != groupName) {
-        _notifier.setGroupName(nextGroup);
+        _baseline.unlessEdited(() => _notifier.setGroupName(nextGroup));
       }
     });
     final quota = ref.watch(uptimerProvider.select((s) => s.quota));
     final minInterval = quota?.minIntervalSec ?? 60;
 
-    return Scaffold(
-      appBar: CustomAppBar(
-        title: Text(
-          _isEditing
-              ? '${libL10n.edit} ${l10n.uptimer}'
-              : '${libL10n.add} ${l10n.uptimer}',
-        ),
-        actions: [
-          if (_isEditing)
-            Btn.icon(
-              text: libL10n.delete,
-              onTap: (s.saving || s.loadingConfig) ? null : _onDelete,
-              icon: Icon(
-                Icons.delete,
-                color: (s.saving || s.loadingConfig)
-                    ? Theme.of(context).disabledColor
-                    : null,
+    return EditGuard(
+      listenable: _fieldChanges,
+      isDirty: () => !_editState.saving && _baseline.isDirty,
+      child: Scaffold(
+        appBar: CustomAppBar(
+          title: Text(
+            _isEditing
+                ? '${libL10n.edit} ${l10n.uptimer}'
+                : '${libL10n.add} ${l10n.uptimer}',
+          ),
+          actions: [
+            if (_isEditing)
+              Btn.icon(
+                text: libL10n.delete,
+                onTap: (s.saving || s.loadingConfig) ? null : _onDelete,
+                icon: Icon(
+                  Icons.delete,
+                  color: (s.saving || s.loadingConfig)
+                      ? Theme.of(context).disabledColor
+                      : null,
+                ),
               ),
-            ),
-          _buildSaveBtn(s, minInterval),
-        ],
-      ),
-      body: GestureDetector(
-        onTap: () => FocusScope.of(context).unfocus(),
-        child: _buildBody(context, s, minInterval),
+            _buildSaveBtn(s, minInterval),
+          ],
+        ),
+        body: GestureDetector(
+          onTap: () => FocusScope.of(context).unfocus(),
+          child: _buildBody(context, s, minInterval),
+        ),
       ),
     );
   }
@@ -1528,7 +1557,10 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
           if (committedGroup.isNotEmpty) {
             tagRegistryNotifier.ensureRegistered([committedGroup]);
           }
-          if (mounted) _notifier.setSaving(false);
+          if (mounted) {
+            _baseline.mark();
+            _notifier.setSaving(false);
+          }
           await showPushUrl(mutation.monitor.name, mutation.pushToken);
           if (mounted) Navigator.of(context).pop(UptimerEditResult.saved);
         }

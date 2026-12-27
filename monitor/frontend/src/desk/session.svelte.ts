@@ -11,6 +11,8 @@ import type { DeskStorage } from './storage'
 import type { WindowManager } from './windows.svelte'
 
 export const SAVE_DELAY_MS = 400
+/// The longest a change waits, however soon the next one follows it.
+export const SAVE_WITHIN_MS = 5000
 
 export class SessionSync {
   /// `loading` until the first load answers; `failed` keeps the desk usable,
@@ -23,6 +25,8 @@ export class SessionSync {
   #serverId: string | null
   #revision = 0
   #timer: ReturnType<typeof setTimeout> | null = null
+  /// When the first change not saved yet was made.
+  #since = 0
   #saving = false
   #again = false
   #closed = false
@@ -60,14 +64,19 @@ export class SessionSync {
     }
   }
 
-  /// A change worth saving happened; saved after [SAVE_DELAY_MS] of quiet.
+  /// A change worth saving happened; saved after [SAVE_DELAY_MS] of quiet, or
+  /// [SAVE_WITHIN_MS] when there is none (an app that keeps its state as it
+  /// plays).
   schedule() {
     if (this.#closed || this.status !== 'ready') return
+    const now = Date.now()
     if (this.#timer) clearTimeout(this.#timer)
+    else this.#since = now
+    const left = Math.max(0, this.#since + SAVE_WITHIN_MS - now)
     this.#timer = setTimeout(() => {
       this.#timer = null
       void this.flush()
-    }, SAVE_DELAY_MS)
+    }, Math.min(SAVE_DELAY_MS, left))
   }
 
   /// Saves now. One save at a time; a change made during one is saved after.

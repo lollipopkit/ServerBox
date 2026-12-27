@@ -12,8 +12,6 @@ final class PendingOps {
   /// Whether at least one operation is currently running.
   ValueListenable<bool> get loading => _loading;
 
-  bool get isBusy => _active.isNotEmpty;
-
   bool isRunning(Object key) => _active.contains(key);
 
   /// Runs [fn] under [key], returning `null` without calling [fn] if [key] is

@@ -69,7 +69,7 @@
       bind:value={query}
       bind:ref={search}
       onkeydown={(e) => {
-        if (e.key === 'Enter' && shown.length > 0) desk.open(shown[0].id)
+        if (e.key === 'Enter' && !e.isComposing && shown.length > 0) desk.open(shown[0].id)
       }}
     />
   </div>

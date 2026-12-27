@@ -127,4 +127,51 @@ void main() {
       reason: 'a newest older than the oldest is not a window with two gaps',
     );
   });
+
+  group('breaks between samples', () {
+    List<int> every(int step, int from, int count) => [
+      for (var i = 0; i < count; i++) from + i * step,
+    ];
+
+    test('hours without samples, between two runs of them', () {
+      final times = [
+        ...every(minute, 0, 10),
+        ...every(minute, 6 * hour, 10),
+      ];
+      expect(sampleBreaks(times), {10});
+    });
+
+    test('two of them, with one sample in between', () {
+      final times = [...every(minute, 0, 6), hour, ...every(minute, 2 * hour, 6)];
+      expect(sampleBreaks(times), {6, 7});
+    });
+
+    test('a poll or two late is not one', () {
+      expect(sampleBreaks([0, 3000, 6000, 15000, 18000, 21000]), isEmpty);
+    });
+
+    test('nor are stored buckets before the polls of this app', () {
+      final times = [
+        ...every(5 * minute, 0, 12),
+        ...every(3000, 55 * minute + 2 * minute, 200),
+      ];
+      expect(sampleBreaks(times), isEmpty);
+    });
+
+    test('short coarse prefixes and mirrored suffixes stay unbroken', () {
+      expect(
+        sampleBreaks([0, 300000, 600000, 603000, 606000, 609000, 612000, 615000]),
+        isEmpty,
+      );
+      expect(
+        sampleBreaks([0, 3000, 6000, 9000, 12000, 15000, 315000, 615000]),
+        isEmpty,
+      );
+    });
+
+    test('nothing says what is usual between two samples', () {
+      expect(sampleBreaks([0, hour]), isEmpty);
+      expect(sampleBreaks([0, 0, 0, 0]), isEmpty);
+    });
+  });
 }

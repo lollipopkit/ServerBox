@@ -16,6 +16,7 @@ use base64::Engine as _;
 use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use sbm_redfish::cert::fetch_server_cert;
 use sbm_redfish::client::{Auth, Client, ClientConfig, MAX_BODY, Outcome};
 use sbm_redfish::model::TaskState;
@@ -56,6 +57,10 @@ struct State {
     sessions_link: Option<String>,
     /// Answer a login's `Location` as an absolute URL of this origin.
     absolute_location: bool,
+    /// Answer it as an absolute URL of this one instead.
+    location_origin: Option<&'static str>,
+    /// A login's body does not say where its session is.
+    omit_session_id: bool,
     /// The root names `SessionService` and no `Links.Sessions` (Supermicro).
     session_service_only: bool,
     /// A login answers 201 and `Location`, without `X-Auth-Token`.
@@ -72,17 +77,24 @@ struct FakeBmc {
 
 impl FakeBmc {
     async fn start() -> Self {
-        let certs = CertificateDer::pem_file_iter(fixture("redfish_test_cert.pem"))
+        Self::start_with("redfish_test_cert.pem").await
+    }
+
+    async fn start_with(cert: &str) -> Self {
+        let certs = CertificateDer::pem_file_iter(fixture(cert))
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
         let key = PrivateKeyDer::from_pem_file(fixture("redfish_test_key.pem")).unwrap();
-        let config = rustls::ServerConfig::builder_with_provider(Arc::new(default_provider()))
+        let provider = Arc::new(default_provider());
+        let key = provider.key_provider.load_private_key(key).unwrap();
+        // Not `with_single_cert`, which serves version 3 only.
+        let certified = Arc::new(SingleCertAndKey::from(CertifiedKey::new(certs, key)));
+        let config = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()
-            .with_single_cert(certs, key)
-            .unwrap();
+            .with_cert_resolver(certified);
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -261,15 +273,18 @@ async fn handle(state: &Arc<Mutex<State>>, req: Request) -> Vec<u8> {
         s.sessions_created.push(id.clone());
         let token = format!("token-for-{id}");
         s.live_tokens.insert(token.clone());
-        let location = if s.absolute_location {
+        let location = if let Some(origin) = s.location_origin {
+            format!("{origin}{id}")
+        } else if s.absolute_location {
             format!("https://127.0.0.1:{}{id}", s.port)
         } else {
             id.clone()
         };
+        let session = if s.omit_session_id { json!({}) } else { json!({"@odata.id": id}) };
         if s.omit_token {
-            return json_response(201, &[("location", location)], json!({"@odata.id": id}));
+            return json_response(201, &[("location", location)], session);
         }
-        return json_response(201, &[("x-auth-token", token), ("location", location)], json!({"@odata.id": id}));
+        return json_response(201, &[("x-auth-token", token), ("location", location)], session);
     }
 
     let mut s = state.lock().unwrap();
@@ -460,6 +475,19 @@ async fn a_certificate_that_is_not_the_pinned_one_is_refused() {
 }
 
 #[tokio::test]
+async fn a_version_1_certificate_is_accepted_once_reviewed() {
+    // What `openssl req -x509` makes without extensions, and some BMCs have.
+    let bmc = FakeBmc::start_with("redfish_test_cert_v1.pem").await;
+    let c = bmc.client().await;
+    assert_eq!(c.get("/redfish/v1/Systems/1").await.unwrap()["Model"], "Fake 1U");
+    c.close().await;
+
+    let other = FakeBmc::start().await.fingerprint().await;
+    let c = bmc.client_with(|c| c.pinned_sha256 = Some(other));
+    assert_eq!(failure(c.get("/redfish/v1/Systems/1").await), Failure::CertificateRejected);
+}
+
+#[tokio::test]
 async fn the_reviewed_certificate_is_accepted_in_any_spelling() {
     let bmc = FakeBmc::start().await;
     let c = bmc.client().await;
@@ -528,6 +556,27 @@ async fn an_absolute_same_origin_location_is_followed_to_close() {
     c.close().await;
     let s = bmc.state();
     assert_eq!(s.sessions_deleted, s.sessions_created);
+}
+
+#[tokio::test]
+async fn a_service_that_names_itself_otherwise_gets_its_session_back_too() {
+    // Reached through a forwarded port, or by its address, it answers with the
+    // name it has for itself.
+    for (omit_session_id, omit_token) in [(false, false), (true, false), (true, true)] {
+        let bmc = FakeBmc::start().await;
+        {
+            let mut s = bmc.state();
+            s.location_origin = Some("https://bmc.example");
+            s.omit_session_id = omit_session_id;
+            s.omit_token = omit_token;
+        }
+        let c = bmc.client().await;
+        assert_eq!(c.get("/redfish/v1/Systems/1").await.is_err(), omit_token);
+        c.close().await;
+        let s = bmc.state();
+        assert_eq!(s.sessions_created.len(), 1);
+        assert_eq!(s.sessions_deleted, s.sessions_created);
+    }
 }
 
 #[tokio::test]

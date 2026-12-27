@@ -146,6 +146,35 @@ describe('monitor backup', () => {
     await vi.waitFor(() => expect(mocked.setMonitorBackupKey).toHaveBeenCalledWith('a long enough passphrase', 'pw'))
   })
 
+  it('keeps the folder being edited when the passphrase is changed', async () => {
+    mocked.setMonitorBackupKey.mockResolvedValue({ ...view, key_id: '99999999' })
+    render(MonitorBackupSection)
+    await fireEvent.input(await screen.findByDisplayValue('https://dav.example.com/box/'), { target: { value: 'https://dav.example.com/new/' } })
+    await fireEvent.click(screen.getByRole('button', { name: ll.monitorBackupKeyChange() }))
+    const [first, again] = [...document.querySelectorAll('input[autocomplete=new-password]')].slice(-2) as HTMLInputElement[]
+    await fireEvent.input(first, { target: { value: 'a long enough passphrase' } })
+    await fireEvent.input(again, { target: { value: 'a long enough passphrase' } })
+    await fireEvent.submit(first.form!)
+    await submitPassword('pw')
+    expect(await screen.findByText(ll.monitorBackupKeyPqHint({ id: '99999999' }))).toBeInTheDocument()
+    expect(screen.getByDisplayValue('https://dav.example.com/new/')).toBeInTheDocument()
+  })
+
+  it('follows a backup past an answer that is lost', async () => {
+    vi.useFakeTimers()
+    try {
+      mocked.getMonitorBackup.mockResolvedValueOnce({ ...view, running: true })
+      mocked.getMonitorBackup.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      render(MonitorBackupSection)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(screen.getByText(ll.monitorBackupRunning())).toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(screen.queryByText(ll.monitorBackupRunning())).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('restores with the passphrase and the password, and asks the passphrase again when it is wrong', async () => {
     mocked.restoreMonitorBackup.mockRejectedValueOnce(errorFromBody(400, { error: 'wrongPassphrase' }))
     mocked.restoreMonitorBackup.mockResolvedValueOnce({ restored: { tables: [], blobs: 0, config: true }, restart: true })

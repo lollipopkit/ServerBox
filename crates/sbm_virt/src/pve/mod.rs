@@ -61,9 +61,6 @@ impl std::fmt::Debug for Config {
 }
 
 impl Config {
-    /// The API on the server itself, through whichever stream reaches it.
-    pub const LOCAL_ADDR: &str = "https://127.0.0.1:8006";
-
     /// [`Config::addr`] as a URI with no path: scheme and authority.
     pub fn base_uri(&self) -> Result<hyper::Uri, Error> {
         let addr = self.addr.trim().trim_end_matches('/');

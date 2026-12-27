@@ -18,10 +18,13 @@ import 'package:server_box/core/ssh/exec.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
+import 'package:server_box/data/model/route/credential.dart';
+import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
+import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/connections.dart';
 import 'package:server_box/data/provider/server/lifecycle.dart';
@@ -617,7 +620,7 @@ void main() {
               }) async {
                 await onKeyboardInteractive?.call(
                   spi,
-                  SSHUserInfoRequest('2FA', '', const []),
+                  SSHUserInfoRequest('2FA', '', [SSHUserInfoPrompt('Verification code:', false)]),
                   DialCancel(),
                 );
                 throw authErr;
@@ -1255,7 +1258,7 @@ void main() {
                 }) async {
                   await onKeyboardInteractive?.call(
                     spi,
-                    SSHUserInfoRequest('2FA', '', const []),
+                    SSHUserInfoRequest('2FA', '', [SSHUserInfoPrompt('Verification code:', false)]),
                     DialCancel(),
                   );
                   throw SSHAuthFailError('2FA required');
@@ -1277,6 +1280,65 @@ void main() {
         expect(TryLimiter.canTry(spi.id), isTrue);
       },
     );
+  });
+
+  group('a keyboard-interactive question with nobody there', () {
+    Future<(ServerNotifier, List<List<String>?>)> poll(
+      List<String> prompts, {
+      String? pwd = 'secret',
+    }) async {
+      final spi = seedSshServer(name: 'pam', id: 'pam', host: '10.0.0.9', pwd: pwd);
+      final answers = <List<String>?>[];
+      final container = ProviderContainer(
+        overrides: [
+          serverProvider(spi.id).overrideWith(
+            () => ServerNotifier(
+              sshClientFactory: (
+                spi, {
+                required timeout,
+                onKeyboardInteractive,
+                unattended,
+              }) async {
+                answers.add(
+                  await onKeyboardInteractive!(
+                    spi,
+                    SSHUserInfoRequest('', '', [
+                      for (final p in prompts) SSHUserInfoPrompt(p, false),
+                    ]),
+                    DialCancel(),
+                  ),
+                );
+                throw SSHAuthFailError('no');
+              },
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(serverProvider(spi.id).notifier);
+      await notifier.refresh(interactive: false);
+      return (notifier, answers);
+    }
+
+    test('is answered by the stored password', () async {
+      final (server, answers) = await poll(['Password: ']);
+      expect(answers, [
+        ['secret'],
+      ]);
+      // The server's refusal, and not a person missing.
+      expect((server.state.status.err as SSHErr).type, isNot(SSHErrType.interactiveAuth));
+    });
+
+    test('waits for a person when it asks for more', () async {
+      for (final (prompts, pwd) in [
+        (['Password: ', 'Verification code: '], 'secret'),
+        (['Password: '], null),
+      ]) {
+        final (server, answers) = await poll(prompts, pwd: pwd);
+        expect(answers, [null]);
+        expect((server.state.status.err as SSHErr).type, SSHErrType.interactiveAuth);
+      }
+    });
   });
 
   group('ServerConnections', () {
@@ -1401,6 +1463,51 @@ void main() {
       container.read(tailscaleAccountProvider.notifier).refreshAffectedServers(account.id);
       await pumpEventQueue();
       expect(calls.map((e) => e.$1), unorderedEquals(['ts-auto', 'ts-noauto-open']));
+    });
+
+    test('an edited shared node or credential connects no server that is to stay off', () async {
+      final jump = SshNode(
+        id: 'jump',
+        name: 'jump',
+        host: '10.0.0.1',
+        port: 22,
+        credentialId: 'cred',
+      );
+      Stores.credential.put(const SshCredential(id: 'cred', name: 'cred', user: 'root', pwd: 'old'));
+      Stores.node.put(jump);
+      void server(String id, {bool autoConnect = true}) =>
+          seedSshServer(name: id, id: id, host: '10.0.0.9', via: jump.id, autoConnect: autoConnect);
+      server('auto');
+      server('manual');
+      server('noauto', autoConnect: false);
+      server('noauto-open', autoConnect: false);
+
+      final calls = <(String, bool)>[];
+      final notifiers = <String, _RecordingServerNotifier>{};
+      final container = ProviderContainer(
+        overrides: [
+          for (final id in ['auto', 'manual', 'noauto', 'noauto-open'])
+            serverProvider(id).overrideWith(
+              () => notifiers[id] = _RecordingServerNotifier(id, calls),
+            ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(serversProvider.notifier).markManualDisconnected('manual');
+      container.read(serverProvider('noauto-open'));
+      notifiers['noauto-open']!.seed(conn: ServerConn.finished);
+
+      container
+          .read(routeCredentialsProvider.notifier)
+          .save(const SshCredential(id: 'cred', name: 'cred', user: 'root', pwd: 'new'));
+      await pumpEventQueue();
+      expect(calls.map((e) => e.$1), unorderedEquals(['auto', 'noauto-open']));
+
+      calls.clear();
+      notifiers['noauto-open']!.seed(conn: ServerConn.finished);
+      container.read(routeNodesProvider.notifier).save(jump.copyWith(host: '10.0.0.2'));
+      await pumpEventQueue();
+      expect(calls.map((e) => e.$1), unorderedEquals(['auto', 'noauto-open']));
     });
 
     test('startAutoRefresh and stopAutoRefresh honour timer generation guards', () {

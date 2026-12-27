@@ -22,6 +22,7 @@ VirtGuest _guest({
   String id = 'qemu/100',
   String name = 'web-01',
   VirtGuestState state = VirtGuestState.running,
+  Duration? uptime,
 }) => VirtGuest(
   id: id,
   name: name,
@@ -29,6 +30,7 @@ VirtGuest _guest({
   state: state,
   vmid: 100,
   node: 'pve',
+  uptime: uptime,
 );
 
 class _FakeVirtHost extends VirtHostNotifier {
@@ -155,6 +157,25 @@ void main() {
     );
 
     expect(find.byType(SizedLoading), findsOneWidget);
+  });
+
+  testWidgets('a guest that runs keeps its console while it is backed up', (
+    tester,
+  ) async {
+    Future<void> pumpBackup({Duration? uptime}) => pumpConsole(
+      tester,
+      guest: _guest(state: VirtGuestState.backup, uptime: uptime),
+      state: VirtGuestState.backup,
+      detail: Completer<VirtGuestDetail>().future,
+    );
+
+    await pumpBackup(uptime: const Duration(minutes: 10));
+    expect(find.byIcon(Icons.desktop_access_disabled_outlined), findsNothing);
+    expect(find.byType(SizedLoading), findsOneWidget);
+
+    // One that is off has none.
+    await pumpBackup();
+    expect(find.byIcon(Icons.desktop_access_disabled_outlined), findsOneWidget);
   });
 
   testWidgets('shows error pane with retry action when detail future fails', (

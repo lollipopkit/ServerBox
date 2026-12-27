@@ -34,8 +34,6 @@ final class ContainerImg {
   String get repository => _item.repository;
   String? get tag => _item.tag;
   String? get id => _item.id;
-  String? get digest => _item.digest;
-
   /// The runtime's own size text, or one rendered from Podman's byte count.
   String? get size => _item.size;
 

@@ -71,11 +71,7 @@ final class _AgentHistorySearchState {
   /// Per server, its tasks that match what was typed paired with the answering
   /// agent's endpoint identities, as the agents last answered; null while
   /// nothing is typed or before they have.
-  final Map<
-    String,
-    ({List<MonitorAgentFlow> flows, Set<String>? agentEndpoints})
-  >?
-  remoteFound;
+  final Map<String, RemoteTaskHits>? remoteFound;
 
   /// The servers are being searched for what was typed.
   final bool searching;
@@ -88,11 +84,7 @@ final class _AgentHistorySearchState {
     found: identical(found, _unset) ? this.found : found as Set<String>?,
     remoteFound: identical(remoteFound, _unset)
         ? this.remoteFound
-        : remoteFound
-              as Map<
-                String,
-                ({List<MonitorAgentFlow> flows, Set<String>? agentEndpoints})
-              >?,
+        : remoteFound as Map<String, RemoteTaskHits>?,
     searching: searching ?? this.searching,
   );
 }
@@ -103,6 +95,8 @@ final class _AgentHistorySearchNotifier
 
   final Object key;
   var _query = 0;
+
+  static const _typingPause = Duration(milliseconds: 300);
 
   @override
   _AgentHistorySearchState build() => const _AgentHistorySearchState();
@@ -115,32 +109,30 @@ final class _AgentHistorySearchNotifier
       state = const _AgentHistorySearchState();
       return;
     }
-    final withRemote = scope == null;
-    if (withRemote) state = state.copyWith(searching: true);
+    bool current() => ref.mounted && query == _query;
+    // Until a server answers, its tasks are matched by their titles.
+    state = state.copyWith(remoteFound: null, searching: scope == null);
+    if (scope == null) unawaited(_searchRemote(needle, current));
     try {
-      final (hits, remote) = await (
-        _searchLocal(needle, scope),
-        withRemote
-            ? RemoteAgentTasks.searchWithAgents(needle)
-            : Future.value(
-                <
-                  String,
-                  ({List<MonitorAgentFlow> flows, Set<String>? agentEndpoints})
-                >{},
-              ),
-      ).wait;
-      if (!ref.mounted || query != _query) return;
-      state = _AgentHistorySearchState(
-        found: {for (final m in hits) m.id},
-        remoteFound: remote,
-        searching: false,
-      );
+      final hits = await _searchLocal(needle, scope);
+      if (current()) state = state.copyWith(found: {for (final m in hits) m.id});
     } catch (e, s) {
       Loggers.app.warning('Search Agent chats', e, s);
-      if (ref.mounted && query == _query) {
-        state = state.copyWith(searching: false);
-      }
     }
+  }
+
+  /// Asks each server once the typing has paused, and shows what each finds as
+  /// it answers: one that is off takes as long as its connection may.
+  Future<void> _searchRemote(String needle, bool Function() current) async {
+    await Future<void>.delayed(_typingPause);
+    if (!current()) return;
+    await RemoteAgentTasks.search(
+      needle,
+      onAnswer: (serverId, hits) {
+        if (current()) state = state.copyWith(remoteFound: {...?state.remoteFound, serverId: hits});
+      },
+    );
+    if (current()) state = state.copyWith(searching: false);
   }
 
   /// Every local scope the list is showing, with one session scan across all

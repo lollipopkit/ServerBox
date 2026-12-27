@@ -1413,14 +1413,6 @@ final class PluginUiSpec {
     this.fab,
   }) : derivedById = {for (final d in derived) d.id: d};
 
-  static PluginUiSpec parseJson(String raw) {
-    final decoded = jsonDecode(raw);
-    if (decoded is! Map<String, Object?>) {
-      throw const FormatException('UI spec must be a JSON object');
-    }
-    return fromMap(decoded);
-  }
-
   static PluginUiSpec fromMap(Map<String, Object?> map) {
     final sheetsRaw = _optMap(map, 'sheets');
     final sheets = <String, PluginUiSheetSpec>{};
@@ -1551,14 +1543,6 @@ final class PluginUiActionResult {
     this.patch = const {},
     this.effects = const [],
   });
-
-  static PluginUiActionResult parseJson(String raw) {
-    final decoded = jsonDecode(raw);
-    if (decoded is! Map<String, Object?>) {
-      throw const FormatException('UI action result must be a JSON object');
-    }
-    return fromMap(decoded);
-  }
 
   static PluginUiActionResult fromMap(Map<String, Object?> map) =>
       PluginUiActionResult(

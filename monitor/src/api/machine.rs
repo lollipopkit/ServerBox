@@ -287,7 +287,8 @@ pub(crate) async fn as_self(text: &str, limits: &Limits) -> std::io::Result<Exec
 /// line to the script whenever sudo does not ask for it — root already, or
 /// `NOPASSWD` — and the shell would run the password as a command and print
 /// it back in its error. The password stays off every command line; the
-/// script, which holds no secret, does not.
+/// script does not, nor out of sudo's log: one that holds a secret is
+/// [`as_root_private`]'s.
 ///
 /// Without a password, `sudo -n`: a machine that wants one answers with a
 /// failure that names the reason, rather than waiting on a read.
@@ -298,6 +299,23 @@ pub(crate) async fn as_root(
 ) -> std::io::Result<ExecResponse> {
     let (entry, stdin, env) = root_invocation(text, password);
     run(&entry, stdin.as_deref(), Some(&env), limits).await
+}
+
+/// [`as_root`] for a script that holds a secret: root's shell reads it from a
+/// file of this account's, and the command line is that file's name.
+pub(crate) async fn as_root_private(
+    text: &str,
+    password: Option<&str>,
+    limits: &Limits,
+) -> std::io::Result<ExecResponse> {
+    #[cfg(unix)]
+    {
+        let script = PrivateScript::write(text)?;
+        let (entry, stdin) = root_command(&script.command(), password);
+        run(&entry, stdin.as_deref(), None, limits).await
+    }
+    #[cfg(not(unix))]
+    as_root(text, password, limits).await
 }
 
 /// A file readable by this process's user alone (and root), removed on
@@ -312,6 +330,11 @@ pub(crate) struct PrivateScript {
 impl PrivateScript {
     pub(crate) fn path(&self) -> &std::path::Path {
         &self.path
+    }
+
+    /// The command that runs it.
+    pub(crate) fn command(&self) -> String {
+        format!("sh {}", sbm_parser::script::shell_quote_unix(&self.path.to_string_lossy()))
     }
 
     pub(crate) fn write(text: &str) -> std::io::Result<Self> {
@@ -352,10 +375,15 @@ fn root_invocation(
     password: Option<&str>,
 ) -> (String, Option<String>, HashMap<String, String>) {
     let env = HashMap::from([(ROOT_SCRIPT_VAR.to_owned(), text.to_owned())]);
-    let body = format!(r#"sh -c "${ROOT_SCRIPT_VAR}""#);
+    let (entry, stdin) = root_command(&format!(r#"sh -c "${ROOT_SCRIPT_VAR}""#), password);
+    (entry, stdin, env)
+}
+
+/// [body], a command line, through sudo, and what goes on its stdin.
+fn root_command(body: &str, password: Option<&str>) -> (String, Option<String>) {
     match password {
-        Some(password) => (SudoEntry::SudoPassword.wrap(&body), Some(format!("{password}\n")), env),
-        None => (SudoEntry::SudoNoPassword.wrap(&body), None, env),
+        Some(password) => (SudoEntry::SudoPassword.wrap(body), Some(format!("{password}\n"))),
+        None => (SudoEntry::SudoNoPassword.wrap(body), None),
     }
 }
 
@@ -405,7 +433,7 @@ mod tests {
             max_output_bytes: 4096,
             max_request_bytes: 4096,
         };
-        let command = format!("sh '{}'", script.path.to_string_lossy());
+        let command = script.command();
         assert!(!command.contains("echo ran"));
         let out = run(&command, None, None, &limits).await.unwrap();
         assert_eq!(out.stdout, "ran\n");

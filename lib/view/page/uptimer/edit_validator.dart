@@ -129,6 +129,20 @@ final class UptimerEditControllers {
   final keyword = TextEditingController();
   final forbiddenKeyword = TextEditingController();
 
+  late final all = [
+    name,
+    target,
+    displayUrl,
+    interval,
+    timeout,
+    grace,
+    expectedStatus,
+    forbiddenStatus,
+    body,
+    keyword,
+    forbiddenKeyword,
+  ];
+
   void applyConfig(UptimerMonitorConfig cfg) {
     name.text = cfg.name;
     target.text = cfg.target;

@@ -35,7 +35,15 @@ enum ServerMetricKind {
 /// the gap it covers — including a long one, which is a poll that ran late and
 /// whose rate is the average over that whole gap. A rate after a missing one
 /// has no known start, and adds nothing; a missing rate is a gap in the line.
-List<double?> cumulativeBytes(List<int> times, List<double?> rates) {
+///
+/// Nor does one at [breaks] (`sampleBreaks`) add anything: what an agent stored first after a
+/// time it was not running is the rate of its own bucket, and weighed by the
+/// hours before it, it would be most of the sum.
+List<double?> cumulativeBytes(
+  List<int> times,
+  List<double?> rates, {
+  Set<int> breaks = const {},
+}) {
   final out = <double?>[];
   var sum = 0.0;
   for (var i = 0; i < rates.length && i < times.length; i++) {
@@ -44,7 +52,7 @@ List<double?> cumulativeBytes(List<int> times, List<double?> rates) {
       out.add(null);
       continue;
     }
-    if (i > 0 && rates[i - 1] != null) {
+    if (i > 0 && rates[i - 1] != null && !breaks.contains(i)) {
       sum += rate * (times[i] - times[i - 1]) / 1000;
     }
     out.add(sum);
@@ -481,81 +489,6 @@ Color serverStateDot(ServerState srv, {ServerCardReadings? readings}) =>
       ServerConn.loading => StatePalette.warn,
       ServerConn.disconnected => StatePalette.idle,
     };
-
-/// One stretch of a tile's pressure bar: how much of the bar it takes, which
-/// reading it is, and whether that reading is over its line.
-typedef ServerPressureSegment = ({
-  double share,
-  ServerMetricKind kind,
-  bool over,
-});
-
-/// How much of the bar memory and disk are allowed, against the CPU's whole.
-///
-/// Not a judgement about which matters — it is that the three do not vary
-/// alike. A working machine sits at 60% memory and 70% disk all day while its
-/// CPU moves between 2% and 90%, so at equal weight every tile on a screen
-/// would be two thirds full before anything happened, and the one thing that
-/// changes would be the hardest part of the bar to see.
-const kPressureShare = 0.5;
-
-/// Which readings the bar is made of, in the order they are laid end to end,
-/// and how much of it each is allowed.
-const _kPressureWeights = {
-  ServerMetricKind.cpu: 1.0,
-  ServerMetricKind.mem: kPressureShare,
-  ServerMetricKind.disk: kPressureShare,
-};
-
-/// The readings [serverPressure] draws, in its order.
-///
-/// For a line in the list, which has room to name them and give their numbers
-/// beside the bar: it has to name the same ones, in the same order.
-Iterable<ServerMetricKind> get serverPressureKinds => _kPressureWeights.keys;
-
-/// Everything a machine is carrying, as stretches of one bar.
-///
-/// A tile is 44 points and has room for one bar, so the question is which
-/// reading gets it — and the answer is that none of them does. What a wall of
-/// a hundred tiles is read for is which machine is under load, and one reading
-/// cannot say that: a box at 4% CPU with a full disk is not idle.
-///
-/// The shares add up to how busy the machine is and may pass 1, which is a
-/// machine carrying everything at once; the bar clips there. That is the
-/// reading it deserves — full is full, and a view whose question is "which one
-/// is under load" does not owe a distinction between loaded and more loaded.
-///
-/// A reading the machine does not report, or reports as a rate rather than a
-/// share, takes no room: only a reading with a full to be a share *of* can be
-/// a length here.
-List<ServerPressureSegment> serverPressure(ServerCardReadings? readings) =>
-    pressureOf(
-      (kind) => readings?.all.firstWhereOrNull((m) => m.kind == kind)?.percent,
-    );
-
-/// The same bar from shares that are not one machine's readings: what a whole
-/// list adds up to, for the strip over it.
-///
-/// [share] answers 0 to 1 for each of [serverPressureKinds], or null for one
-/// there is nothing to say about. One definition of the weights, the order
-/// and the line a reading is over, so a bar over the list and the bars in it
-/// are the same reading at two scales.
-List<ServerPressureSegment> pressureOf(
-  double? Function(ServerMetricKind kind) share,
-) {
-  final out = <ServerPressureSegment>[];
-  for (final MapEntry(key: kind, value: weight) in _kPressureWeights.entries) {
-    final percent = share(kind);
-    if (percent == null || percent <= 0) continue;
-    out.add((
-      share: percent.clamp(0.0, 1.0) * weight,
-      kind: kind,
-      // [ServerMetric.over], which is this same comparison.
-      over: percent * 100 >= kServerAlertPercent,
-    ));
-  }
-  return out;
-}
 
 /// The one slot that is not the same on every card.
 ///

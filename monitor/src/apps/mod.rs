@@ -175,6 +175,16 @@ impl EpochState {
     }
 }
 
+/// The folder of an agent whose database is in memory: it is of no use to the
+/// next one, and goes with this. The tests start thousands.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 pub struct Apps {
     /// `<database dir>/apps/cache`: compiled components (a protected tree).
     cache: PathBuf,
@@ -237,6 +247,9 @@ pub struct Apps {
     /// removals cannot double-fire `PluginDisabling` or delete the app while an
     /// earlier request is still running its last-call hook.
     removing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Dropped last so SQLite stores and wasm caches release all file handles
+    /// before removing the temporary test directory (critical on Windows).
+    _scratch: Option<Scratch>,
 }
 
 /// RAII guard holding a per-app removal lock and pruning the map entry once idle.
@@ -271,6 +284,7 @@ impl Apps {
             }
         };
         Self {
+            _scratch: db_file.is_none().then(|| Scratch(dir.clone())),
             cache: dir.join("cache"),
             data: dir.join("data"),
             backends: Mutex::default(),

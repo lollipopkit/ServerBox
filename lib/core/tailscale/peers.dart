@@ -37,8 +37,6 @@ final class TailscalePeer {
     TailscalePeerAddressKind.magicDns => dnsName ?? primaryIp,
   };
 
-  String? get displayAddress => primaryIp ?? dnsName;
-
   bool matchesQuery(String query) {
     final normalized = query.trim().toLowerCase();
     if (normalized.isEmpty) return true;
@@ -179,35 +177,3 @@ final class TailscaleTailnetStatus {
   );
 }
 
-/// Formats a Monitor HTTP base URL for a selected peer [host], preserving an
-/// explicit scheme, port, and non-root path already typed in [existingUrl].
-String formatMonitorUrlForPeer(String host, {String? existingUrl}) {
-  final trimmedHost = host.trim();
-  if (trimmedHost.isEmpty) return existingUrl ?? '';
-  final bareHost = trimmedHost.startsWith('[') && trimmedHost.endsWith(']')
-      ? trimmedHost.substring(1, trimmedHost.length - 1)
-      : trimmedHost;
-  final formattedHost = bareHost.contains(':') ? '[$bareHost]' : bareHost;
-
-  var scheme = 'https';
-  int? port = 3770;
-  var path = '';
-
-  final trimmedExisting = existingUrl?.trim();
-  if (trimmedExisting != null && trimmedExisting.isNotEmpty) {
-    final uri = Uri.tryParse(trimmedExisting);
-    if (uri != null && (uri.isScheme('http') || uri.isScheme('https'))) {
-      scheme = uri.scheme.toLowerCase();
-      if (uri.hasPort && uri.port > 0) {
-        port = uri.port;
-      } else if (uri.host.isNotEmpty) {
-        port = null;
-      }
-      if (uri.path.isNotEmpty && uri.path != '/') {
-        path = uri.path;
-      }
-    }
-  }
-
-  return '$scheme://$formattedHost${port != null ? ':$port' : ''}$path';
-}

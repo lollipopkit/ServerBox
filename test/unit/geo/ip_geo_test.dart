@@ -530,6 +530,20 @@ void main() {
       expect(geo.geoHostsOf(monitorDisabled), ['192.168.1.50']);
     });
 
+    test('a name behind another node is that one\'s to resolve', () {
+      seedSshServer(id: 'hop', name: 'hop', host: '5.6.7.8');
+      Spi behind(String id, String host) =>
+          seedSshServer(id: id, name: id, host: host, via: 'hop:ssh');
+      expect(geo.geoHostsOf(behind('named', 'db.internal.example')), isEmpty);
+      expect(geo.geoHostsOf(behind('literal', '8.8.8.8')), ['8.8.8.8']);
+    });
+
+    test('without data to place it by, no name is looked up', () async {
+      await removeGeoVectors(data: data);
+      lookup = (host) => fail('asked for $host');
+      expect((await geo.locateHost('www.example.com')).miss, GeoMiss.noData);
+    });
+
     test('Tailcat servers skip SshNode.host and fall back to monitor host if present', () {
       Spi seedTailcat({
         required String id,

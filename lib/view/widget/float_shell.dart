@@ -269,12 +269,13 @@ class _DesktopShellState extends State<_DesktopShell> {
 
   FloatShell get _shell => widget.shell;
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final collapsed = _shell.mode == FloatShellMode.collapsed;
+  /// Where the panel goes and how large it is, kept inside the window. Asked
+  /// for at each move of a drag, not as last built: a mouse reports several in
+  /// a frame. And not as stored: a panel that was pushed back inside the window
+  /// by a resize carries on from where it actually is.
+  Rect _rect(bool collapsed) {
     final padding = MediaQuery.paddingOf(context);
-    Rect rectFor(bool collapsed) => FloatShellGeometry.desktopRect(
+    return FloatShellGeometry.desktopRect(
       area: _shell.area,
       topInset: padding.top,
       bottomInset: padding.bottom,
@@ -283,13 +284,18 @@ class _DesktopShellState extends State<_DesktopShell> {
       collapsed: collapsed,
       corner: _shell.geometry.defaultCorner,
     );
+  }
 
-    final rect = rectFor(collapsed);
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final collapsed = _shell.mode == FloatShellMode.collapsed;
+    final rect = _rect(collapsed);
     // The content is laid out at its open height even while the box is
     // shrinking past it, so collapsing clips it rather than re-flowing it into
     // a bar-sized column — which would overflow, and would make expanding
     // again a re-layout instead of a reveal.
-    final contentHeight = rectFor(false).height - FloatShellGeometry.barHeight;
+    final contentHeight = _rect(false).height - FloatShellGeometry.barHeight;
 
     return AnimatedPositioned(
       duration: _dragging ? Duration.zero : context.motion(Durations.medium2),
@@ -315,7 +321,7 @@ class _DesktopShellState extends State<_DesktopShell> {
             children: [
               Column(
                 children: [
-                  _buildTitleBar(context, theme, collapsed, rect.topLeft),
+                  _buildTitleBar(context, theme, collapsed),
                   Expanded(
                     child: ClipRect(
                       child: OverflowBox(
@@ -332,7 +338,7 @@ class _DesktopShellState extends State<_DesktopShell> {
                 Positioned(
                   right: 0,
                   bottom: 0,
-                  child: _buildResizeHandle(theme, rect.size),
+                  child: _buildResizeHandle(theme),
                 ),
             ],
           ),
@@ -345,23 +351,19 @@ class _DesktopShellState extends State<_DesktopShell> {
     BuildContext context,
     ThemeData theme,
     bool collapsed,
-    Offset origin,
   ) {
     return MouseRegion(
       cursor: SystemMouseCursors.move,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        // Against the clamped position this frame, not the stored one, so a
-        // panel that was pushed back inside the window by a resize carries on
-        // from where it actually is.
         onPanUpdate: (details) => setState(() {
           _dragging = true;
-          _offset = origin + details.delta;
+          _offset = _rect(collapsed).topLeft + details.delta;
         }),
         // Saved where the drag ends rather than continuously: this writes to
         // the store, and a pointer move is not an event worth a write each.
         onPanEnd: (_) {
-          _shell.geometry.saveOffset(origin);
+          _shell.geometry.saveOffset(_rect(collapsed).topLeft);
           setState(() => _dragging = false);
         },
         onPanCancel: () => setState(() => _dragging = false),
@@ -382,20 +384,17 @@ class _DesktopShellState extends State<_DesktopShell> {
     );
   }
 
-  Widget _buildResizeHandle(ThemeData theme, Size current) {
+  Widget _buildResizeHandle(ThemeData theme) {
     return MouseRegion(
       cursor: SystemMouseCursors.resizeDownRight,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onPanUpdate: (details) => setState(() {
           _dragging = true;
-          _size = Size(
-            current.width + details.delta.dx,
-            current.height + details.delta.dy,
-          );
+          _size = _rect(false).size + details.delta;
         }),
         onPanEnd: (_) {
-          _shell.geometry.saveSize(current);
+          _shell.geometry.saveSize(_rect(false).size);
           setState(() => _dragging = false);
         },
         onPanCancel: () => setState(() => _dragging = false),

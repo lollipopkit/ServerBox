@@ -502,6 +502,8 @@ class _NewOnState extends State<_NewOn> {
         throwOnAgentSwitch: true,
       );
       if (flow == null) return false;
+      // Another chat was opened while its files went up: that one stays.
+      if (!mounted) return true;
       AgentChats.engaged.value = true;
       RemoteAgentTasks.select(
         (serverId: serverId, flowId: flow.id),
@@ -584,6 +586,7 @@ class _NewOnState extends State<_NewOn> {
                   ?target,
                   RemoteComposer(
                     key: ValueKey('new:${on.id}'),
+                    draft: 'new:${on.id}',
                     serverId: on.id,
                     hint: context.l10n.agentRemoteNewHint(on.name),
                     onSend: (m) => _start(on.id, m),

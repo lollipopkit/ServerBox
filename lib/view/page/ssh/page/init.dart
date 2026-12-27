@@ -473,7 +473,13 @@ extension _Init on SSHPageState {
       case ReconnectAskLeave():
         if (mounted) unawaited(_showDisconnectDialog());
       case ReconnectLeaveRequested():
-        _closeOwnRoute();
+        // A page shown in a tab is its navigator's first route: the tab is
+        // what closes.
+        if (widget.args.notFromTab) {
+          _closeOwnRoute();
+        } else {
+          widget.args.onSessionEnd?.call();
+        }
       case ReconnectFallbackToSsh():
         _fallbackToSshFromMosh();
     }

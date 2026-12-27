@@ -22,6 +22,7 @@
   import JobLog from '$common/JobLog.svelte'
   import { Pages } from '$common/pages.svelte'
   import { JobRun } from '$common/job.svelte'
+  import { createSerialLoader, useVisiblePoll } from '$common/poll.svelte'
   import { dictionaries } from './locales'
   import { type Draft, type Peer, type Status, changes, draftOf } from './model'
 
@@ -58,7 +59,7 @@
     return own[e.detail ?? ''] ? t(own[e.detail!]) : e.detail || e.message
   }
 
-  async function load() {
+  const loader = createSerialLoader(async () => {
     try {
       const v = await desk.call<Status>('view')
       view = v
@@ -71,14 +72,14 @@
     } catch (e) {
       error = said(e)
     }
-  }
-
-  // A sign-in waiting on its URL: read again until it is opened.
-  $effect(() => {
-    if (!job.running || view?.state === 'Running') return
-    const timer = setInterval(() => void load(), 2000)
-    return () => clearInterval(timer)
   })
+
+  const load = (fresh = true) => loader.run(fresh)
+
+  const polling = $derived(job.running && view?.state !== 'Running')
+
+  // A sign-in waiting on its URL: read again while looked at, one read at a time.
+  useVisiblePoll(() => polling, () => load(false), 2000)
 
   const signedIn = $derived(!!view?.state && !['NeedsLogin', 'NoState'].includes(view.state))
   const exitNodes = $derived(view?.peers.filter((p) => p.exitNodeOption) ?? [])

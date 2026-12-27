@@ -280,6 +280,9 @@ final class TerminalTranscript {
   final Buffer buffer;
   final int maxKept;
 
+  /// How long a line that has left the buffer may get.
+  static const _maxLineLength = 64 * 1024;
+
   /// Lines no longer in [buffer], oldest first, a wrapped row already joined
   /// to the one it continues.
   final _gone = <String>[];
@@ -295,7 +298,8 @@ final class TerminalTranscript {
   void _onEvict(BufferLine line) {
     final text = line.getText();
     if (line.isWrapped && _gone.isNotEmpty) {
-      _gone.last += text;
+      // One without an end is cut: each row that leaves copies all of it.
+      if (_gone.last.length < _maxLineLength) _gone.last += text;
     } else {
       _gone.add(text);
     }
@@ -313,27 +317,39 @@ final class TerminalTranscript {
   void sync() {
     final rows = buffer.lines;
     final live = <String>[];
-    // The first row may continue the last line that left.
+    // The first rows may continue the last line that left.
     String? continued;
+    // The rows of one line, joined once it has ended.
+    final line = StringBuffer();
+    var continues = false;
+    void end() {
+      if (continues) {
+        continued = line.toString();
+      } else {
+        live.add(line.toString());
+      }
+      line.clear();
+    }
+
     for (var i = 0; i < buffer.height; i++) {
       final row = rows[i];
-      final text = row.getText();
-      if (!row.isWrapped) {
-        live.add(text);
-      } else if (live.isNotEmpty) {
-        live.last += text;
-      } else if (_gone.isNotEmpty) {
-        continued = text;
-      } else {
-        live.add(text);
+      if (i > 0 && !row.isWrapped) end();
+      if (i == 0) {
+        continues = row.isWrapped && _gone.isNotEmpty;
+      } else if (!row.isWrapped) {
+        continues = false;
       }
+      line.write(row.getText());
     }
+    if (buffer.height > 0) end();
     while (live.isNotEmpty && live.last.trim().isEmpty) {
       live.removeLast();
     }
+    // A local: `end` writes the other, so it is not promoted.
+    final rest = continued;
     _lines = [
-      ..._gone.take(continued == null ? _gone.length : _gone.length - 1),
-      if (continued != null) _gone.last + continued,
+      ..._gone.take(rest == null ? _gone.length : _gone.length - 1),
+      if (rest != null) _gone.last + rest,
       ...live,
     ];
   }

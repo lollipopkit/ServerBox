@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:server_box/core/monitor/detached_run.dart';
 import 'package:server_box/core/monitor/ws_frames.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
@@ -110,20 +111,51 @@ class MonitorShellBackend implements ShellBackend {
   /// `receiveTimeout`, so a slow remote command (e.g. a 5s probe against a slow
   /// `.bashrc`) times out cleanly without evicting the server's healthy shared
   /// Monitor connection pool.
+  ///
+  /// Output past what the agent keeps is an error, unless [keepTruncated].
   Future<PersistentShellCommandResult> runExec(
     String command, {
     Duration? timeout,
+    bool keepTruncated = false,
   }) {
     final holder = _ensureExecHolder();
     return _runExecOnHolder(
       holder,
       command,
       timeout: timeout,
+      keepTruncated: keepTruncated,
       onLease: (lease) {
         _preferredNodeId ??= lease.route.nodeId;
       },
     );
   }
+
+  /// Runs [script] for as long as it takes, which [runExec] does not: see
+  /// [MonitorDetachedRun.run]. A connection of its own, so that closing this
+  /// terminal does not keep it from stopping the script.
+  Future<int?> runScript(
+    String script, {
+    required void Function(Uint8List output) onOutput,
+    required Future<void> cancel,
+  }) => MonitorDetachedRun(
+    RouteMonitorHolder(
+      (dial) => RouteDialService.acquireMonitor(
+        _spi,
+        graph: _routeGraph,
+        preferNodeId: _preferredNodeId ?? _preferNodeId?.call(),
+        onlyNodeId: _onlyNodeId,
+        cancel: dial,
+      ),
+    ),
+    forNode: (nodeId) => RouteMonitorHolder(
+      (dial) => RouteDialService.acquireMonitor(
+        _spi,
+        graph: _routeGraph,
+        onlyNodeId: nodeId,
+        cancel: dial,
+      ),
+    ),
+  ).run(script, onOutput: onOutput, cancel: cancel);
 
   /// Creates a per-discovery [TmuxSession] whose commands (`find`,
   /// `list-sessions`, `list-windows`) stay pinned to the first Monitor node
@@ -162,6 +194,7 @@ class MonitorShellBackend implements ShellBackend {
     RouteMonitorHolder holder,
     String command, {
     Duration? timeout,
+    bool keepTruncated = false,
     void Function(RouteMonitorLease lease)? onLease,
   }) async {
     if (_closed) {
@@ -190,7 +223,7 @@ class MonitorShellBackend implements ShellBackend {
         timeout,
       );
     }
-    if (out.truncated) {
+    if (out.truncated && !keepTruncated) {
       throw const MonitorHttpErr(
         type: MonitorHttpErrType.invalidResponse,
         message: 'Monitor command output was truncated',

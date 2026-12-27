@@ -248,6 +248,9 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
 
     expect(host.calls, contains('revert:base:start=true'));
+    await tester.pump();
+    // The guest is another now: what differed before says nothing.
+    expect(find.text('cores'), findsNothing);
 
     // Delete opens confirmation sheet and calls deleteSnapshot
     await tester.tap(find.byKey(const ValueKey('snapshot:delete:base')));

@@ -7,6 +7,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/monitor/detached_run.dart';
 import 'package:server_box/core/monitor/terminal.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
@@ -26,6 +27,7 @@ import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';
 import 'package:server_box/view/page/ssh/snippet_run.dart';
 import 'package:server_box/view/page/ssh/widget/mosh_status_banner.dart';
+import 'package:server_box/view/page/ssh/widget/terminal_header.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
 import 'package:server_box/view/widget/server_picker.dart';
 import 'package:server_box/view/widget/terminal_look_scope.dart';
@@ -1129,21 +1131,58 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
         return (outcome: BatchStepOutcome.failed, exitCode: null);
       }
 
+      // What a step prints, on the terminal and in the preview, as it comes.
+      ({void Function(List<int> bytes) add, void Function() close}) outputWriter() {
+        final text = StringBuffer();
+        final decoder = const Utf8Decoder(
+          allowMalformed: true,
+        ).startChunkedConversion(StringConversionSink.fromStringSink(text));
+        void write() {
+          final printed = text.toString();
+          text.clear();
+          if (printed.isEmpty || !isActive()) return;
+          _writeNormalizedToTerminal(session, printed);
+          _updatePreviewLine(run, printed, secretPwd);
+        }
+
+        return (
+          add: (bytes) {
+            decoder.add(bytes);
+            write();
+          },
+          close: () {
+            decoder.close();
+            write();
+          },
+        );
+      }
+
       if (session.backend case final MonitorShellBackend monitor) {
         // Dispatch exactly once: never re-run a Monitor exec across transports
         // once the request has been sent to the agent.
-        final outcome = await Future.any<PersistentShellCommandResult?>([
-          monitor.runExec(expanded),
-          cancelled.future.then((_) => null),
-        ]);
-        if (outcome == null || !isActive()) {
+        final output = outputWriter();
+        int? code;
+        try {
+          code = await Future.any([
+            monitor.runScript(expanded, onOutput: output.add, cancel: cancelled.future),
+            cancelled.future.then((_) => null),
+          ]);
+          output.close();
+        } on DetachedRunUnavailable {
+          // A machine without `sh`: one command, as long as its agent lets it.
+          final outcome = await Future.any<PersistentShellCommandResult?>([
+            monitor.runExec(expanded, keepTruncated: true),
+            cancelled.future.then((_) => null),
+          ]);
+          if (outcome != null && outcome.output.isNotEmpty && isActive()) {
+            _writeNormalizedToTerminal(session, '${outcome.output}\n');
+            _updatePreviewLine(run, outcome.output, secretPwd);
+          }
+          code = outcome?.exitCode;
+        }
+        if (cancelled.isCompleted || !isActive()) {
           return (outcome: BatchStepOutcome.failed, exitCode: null);
         }
-        if (outcome.output.isNotEmpty) {
-          _writeNormalizedToTerminal(session, '${outcome.output}\n');
-          _updatePreviewLine(run, outcome.output, secretPwd);
-        }
-        final code = outcome.exitCode;
         return (
           outcome: code == 0 ? BatchStepOutcome.ok : BatchStepOutcome.failed,
           exitCode: code,
@@ -1167,29 +1206,12 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
         if (stream == null) return;
         final drained = Completer<void>();
         streamDrains.add(drained.future);
-        final outBuf = StringBuffer();
-        final decoder = const Utf8Decoder(
-          allowMalformed: true,
-        ).startChunkedConversion(StringConversionSink.fromStringSink(outBuf));
+        final output = outputWriter();
         subs.add(
           stream.listen(
-            (bytes) {
-              if (!isActive()) return;
-              decoder.add(bytes);
-              final text = outBuf.toString();
-              outBuf.clear();
-              if (text.isEmpty) return;
-              _writeNormalizedToTerminal(session, text);
-              _updatePreviewLine(run, text, secretPwd);
-            },
+            output.add,
             onDone: () {
-              decoder.close();
-              final tail = outBuf.toString();
-              outBuf.clear();
-              if (tail.isNotEmpty && isActive()) {
-                _writeNormalizedToTerminal(session, tail);
-                _updatePreviewLine(run, tail, secretPwd);
-              }
+              output.close();
               if (!drained.isCompleted) drained.complete();
             },
             onError: (Object e, StackTrace st) {
@@ -1989,6 +2011,18 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
                                   .currentState
                                   ?.laidOutRenderTerminal
                                   ?.selectAll(),
+                              onPaste: () => unawaited(
+                                pasteIntoTerminal(
+                                  termKey: termKey,
+                                  isLocal: isLocalHostTerminalSource(
+                                    session.source,
+                                  ),
+                                  shellPath: resolveTerminalFallbackShellPath(
+                                    session.source,
+                                    session: session,
+                                  ),
+                                ),
+                              ),
                               onKeyEvent: (node, event) => ctrlAC.handle(
                                 focusNode: node,
                                 event: event,

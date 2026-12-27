@@ -7,6 +7,7 @@ import 'package:server_box/core/chan.dart';
 import 'package:server_box/core/route/node_dialers.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/service/scoped_token.dart';
+import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/core/utils/coalesced.dart';
 import 'package:server_box/core/utils/secure_token.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
@@ -37,6 +38,10 @@ typedef _UpgradedSlotMeta = ({
   String endpoint,
   int expiresAt,
   String? installationId,
+
+  /// What it was issued to ([WidgetSync._loginDigest]); null for one of an
+  /// older build.
+  String? login,
 });
 
 typedef _PendingLegacyKey = (String serverId, String clientId);
@@ -221,6 +226,32 @@ final class WidgetSync {
     return _pushes();
   }
 
+  DateTime? _lookedForMissing;
+
+  /// For when the app is opened again. A widget whose credential its agent
+  /// refused has dropped it and asks for just this: [push], if one is missing.
+  Future<void> pushIfMissing() async {
+    if (!_supported || _disposed) return;
+    final now = DateTime.now();
+    if (_lookedForMissing case final last? when now.difference(last) < const Duration(minutes: 1)) return;
+    _lookedForMissing = now;
+    final servers = monitorServers();
+    if (servers.isEmpty) return;
+    final held = await _heldTokens();
+    if (_disposed || !held.readOk) return;
+    final missing = servers.any(
+      (spi) => _widgetEndpointsOf(spi).any(
+        (ep) => !held.endpoints.containsKey((spi.id, ep.nodeId)) && !held.legacy.containsKey(spi.id),
+      ),
+    );
+    if (missing) await push();
+  }
+
+  /// Tells one password of an agent's from another. Kept in `sync_state`,
+  /// which is encrypted, as the password itself is.
+  static String _loginDigest(DirectMonitorEndpoint ep) =>
+      blake3HexDart(utf8.encode('${ep.endpoint}\x00${ep.pwd ?? ''}')).substring(0, 32);
+
   Timer? _tokenStateRetryTimer;
   var _tokenStateRetryAttempts = 0;
   Timer? _publishRetryTimer;
@@ -264,6 +295,7 @@ final class WidgetSync {
     _deletedDuringPush.clear();
     final mintedAt = <ScopedEndpointSlotKey, int>{};
     final mintedInstallIds = <ScopedEndpointSlotKey, String>{};
+    final mintedLogins = <ScopedEndpointSlotKey, String>{};
     final legacyRevokesAfterPublish =
         <({
           Spi spi,
@@ -296,23 +328,33 @@ final class WidgetSync {
     _tokenStateRetryAttempts = 0;
     _tokenStateRetryTimer?.cancel();
     _tokenStateRetryTimer = null;
+    // An agent drops every token with a change of its password: one issued to
+    // another password is asked for again.
+    final issuedTo = _readUpgradedMeta();
+    final otherLogin = <ScopedEndpointSlotKey>{
+      for (final spi in servers)
+        for (final ep in _widgetEndpointsOf(spi))
+          if (issuedTo[spi.id] case final meta?
+              when meta.nodeId == ep.nodeId && meta.login != null && meta.login != _loginDigest(ep))
+            (spi.id, ep.nodeId),
+    };
     final tokens = reusableEndpointTokens(
       serverIds: servers.map((e) => e.id).toList(),
       lookup: Stores.server.fetchOneRaw,
       existing: endpoints,
       legacyExisting: legacy,
       now: DateTime.now(),
-      invalidatedSlots: _invalidatedSlots,
+      invalidatedSlots: {..._invalidatedSlots, ...otherLogin},
       invalidatedServerIds: _invalidatedServers,
       endpointsOf: _widgetEndpointsOf,
     );
 
-    for (final spi in servers) {
+    Future<void> issueFor(Spi spi) async {
       if (!_canPublishServer(spi)) {
         if (_deletionGuards.containsKey(spi.id)) {
           _guardedDuringPush.add(spi.id);
         }
-        continue;
+        return;
       }
       final directEndpoints = _widgetEndpointsOf(spi);
       for (final ep in directEndpoints) {
@@ -350,6 +392,7 @@ final class WidgetSync {
           tokens[slotKey] = issued;
           mintedAt[slotKey] = gen;
           mintedInstallIds[slotKey] = mintInstallId;
+          mintedLogins[slotKey] = _loginDigest(ep);
           if (legacyEndpointToRevoke != null &&
               legacyClientIdToRevoke != mintClientId &&
               !isSharedLegacyWidgetClientId(legacyClientIdToRevoke)) {
@@ -382,6 +425,7 @@ final class WidgetSync {
               _movedSince(spi, ep.nodeId, ep.endpoint)) {
             tokens.remove(slotKey);
             mintedInstallIds.remove(slotKey);
+            mintedLogins.remove(slotKey);
             await _revokeEndpoint(
               spi,
               ep,
@@ -392,11 +436,16 @@ final class WidgetSync {
       }
     }
 
+    // All at once: one that cannot be reached holds up nobody else's.
+    await Future.wait(servers.map(issueFor));
+
     final stale = <ScopedEndpointSlotKey>{
       for (final MapEntry(:key, :value) in mintedAt.entries)
         if ((_editGens[key] ?? 0) != value) key,
     };
     stale.forEach(tokens.remove);
+    stale.forEach(mintedInstallIds.remove);
+    stale.forEach(mintedLogins.remove);
 
     // Re-read current server/endpoint state and revalidate every token against
     // the exact address about to be published, omitting any mismatched token
@@ -420,6 +469,8 @@ final class WidgetSync {
       final tok = tokens[slotKey];
       if (tok != null && !tok.isEmpty && tok.endpoint != ep.endpoint) {
         tokens.remove(slotKey);
+        mintedInstallIds.remove(slotKey);
+        mintedLogins.remove(slotKey);
         stale.add(slotKey);
         needsRefreshPass = true;
       } else if (priorPrimaryNodeId != null &&
@@ -802,6 +853,7 @@ final class WidgetSync {
                 existing?.expiresAt ??
                 0,
             installationId: slotInstallId,
+            login: mintedLogins[slotKey] ?? existing?.login ?? _loginDigest(ep),
           );
         } else if (existing != null &&
             (!persisted ||
@@ -1085,6 +1137,7 @@ final class WidgetSync {
         final endpoint = m['endpoint'];
         if (nodeId is! String || endpoint is! String) continue;
         final installId = m['installationId'];
+        final login = m['login'];
         out[e.key as String] = (
           nodeId: nodeId,
           endpoint: normalizeAgentEndpoint(endpoint),
@@ -1095,6 +1148,7 @@ final class WidgetSync {
           installationId: installId is String && installId.isNotEmpty
               ? installId
               : null,
+          login: login is String && login.isNotEmpty ? login : null,
         );
       }
       return out;
@@ -1120,6 +1174,7 @@ final class WidgetSync {
                 'endpoint': e.value.endpoint,
                 'expiresAt': e.value.expiresAt,
                 'installationId': ?e.value.installationId,
+                'login': ?e.value.login,
               },
           }),
         ],

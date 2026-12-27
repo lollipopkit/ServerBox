@@ -15,6 +15,7 @@ void main() {
   Future<void> pumpPreview(
     WidgetTester tester, {
     required AgentCommand command,
+    String? target,
     VoidCallback? onInsert,
   }) async {
     await tester.pumpWidget(
@@ -29,7 +30,7 @@ void main() {
             return Scaffold(
               body: Padding(
                 padding: const EdgeInsets.all(16),
-                child: AgentToolPreview(command: command, onInsert: onInsert),
+                child: AgentToolPreview(command: command, target: target, onInsert: onInsert),
               ),
             );
           },
@@ -118,8 +119,9 @@ void main() {
       modelDestructive: true,
     );
 
-    await pumpPreview(tester, command: cmd);
+    await pumpPreview(tester, command: cmd, target: 'prod');
 
+    expect(find.text('prod'), findsOneWidget);
     expect(find.text(app_locale.l10n.askAiInsertTerminal), findsNothing);
     expect(find.text(app_locale.l10n.askAiRiskDestructive), findsOneWidget);
     expect(find.byIcon(Icons.dangerous_outlined), findsOneWidget);

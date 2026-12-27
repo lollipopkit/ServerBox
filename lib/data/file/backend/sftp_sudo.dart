@@ -110,19 +110,6 @@ final class SftpSudoHelper {
     return parseShellSudoStat(output);
   }
 
-  Future<String> resolvePath(
-    String remotePath, {
-    String? password,
-    void Function(String password)? onPasswordAccepted,
-  }) async {
-    final output = await _runAndRead(
-      files.filesResolvePathCommand(path: remotePath),
-      password: password,
-      onPasswordAccepted: onPasswordAccepted,
-    );
-    return parseShellResolvedPath(output);
-  }
-
   /// Framed binary-safe read as root bounded by [maxBytes], staged onto
   /// [localPath] without decoding through UTF-8 so non-text files are caught by
   /// the editor rather than corrupted with replacement characters.
@@ -198,37 +185,6 @@ final class SftpSudoHelper {
       Loggers.app.warning('Sudo upload stat parse failed for $remotePath', e, s);
       return null;
     }
-  }
-
-  Future<void> rename(
-    String oldPath,
-    String newPath, {
-    String? password,
-    bool replace = true,
-  }) async {
-    // Refusing a destination that is a directory, as every other rename in
-    // the browser does: a plain `mv` filed the source away inside it.
-    await _runAndRead(
-      files.filesRenameCommand(from: oldPath, to: newPath, replace: replace),
-      password: password,
-    );
-  }
-
-  Future<void> delete(
-    String remotePath, {
-    required bool isDir,
-    required bool recursive,
-    String? password,
-  }) async {
-    await _runAndRead(
-      files.filesRemoveCommand(
-        path: remotePath,
-        isDir: isDir,
-        recursive: recursive,
-        force: false,
-      ),
-      password: password,
-    );
   }
 
   /// Creates a private (`0700`) remote staging directory under `$TMPDIR` or

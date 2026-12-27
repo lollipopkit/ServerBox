@@ -443,16 +443,36 @@ class _WorkspaceTabState extends ConsumerState<WorkspaceTabPage>
     });
   }
 
-  void _closeTab(String paneId, WsTab tab) {
+  /// Whether the pages open on [tabs] may go. One with unsaved edits asks; what
+  /// is closed by itself, a shell that ended, does not come here.
+  Future<bool> _mayLeave(Iterable<WsTab> tabs) async {
+    final ok = await WsTabRuntime.confirmLeaveAll([
+      for (final tab in [...tabs]) _runtimes[tab.id]?.navigator.currentState,
+    ]);
+    return ok && mounted;
+  }
+
+  Future<void> _closeTab(String paneId, WsTab tab) async {
+    if (!await _mayLeave([tab])) return;
     final spi = ref.read(serversProvider).servers[tab.serverId];
     _ws.closeTab(paneId, tab.id);
     _offerUndo(l10n.workspaceClosed(wsTabTitle(tab, spi)));
   }
 
-  void _closePane(String paneId) {
+  Future<void> _closePane(String paneId) async {
+    if (!await _mayLeave(_state.current.panes[paneId]?.tabs ?? const [])) {
+      return;
+    }
     final at = _state.current.order.indexOf(paneId);
+    if (at < 0) return;
     _ws.closePane(paneId);
     _offerUndo(l10n.workspaceClosed(l10n.workspacePane(at + 1)));
+  }
+
+  Future<void> _closeWorkspace(Workspace ws) async {
+    if (!await _mayLeave(ws.tabs)) return;
+    // Its place now: another may have been closed while this one asked.
+    _ws.close(_state.all.indexWhere((w) => w.id == ws.id));
   }
 
   void _offerUndo(String message) {

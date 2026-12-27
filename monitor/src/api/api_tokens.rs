@@ -150,7 +150,7 @@ pub async fn create(
     body: web::types::Json<CreateRequest>,
 ) -> Result<HttpResponse> {
     require!(authz::acting_caller(&req, &state).await);
-    let since = require!(admin::reauth_since(&req, &state, Some(body.password.as_str())).await);
+    let since = require!(admin::reauth_since(&state, Some(body.password.as_str())).await);
     let name = check_name(&body.name)?;
     let scopes = match &body.scopes {
         Some(asked) => parse_checked_scopes(asked, false)?,
@@ -205,7 +205,7 @@ pub async fn update(
     body: web::types::Json<UpdateRequest>,
 ) -> Result<HttpResponse> {
     require!(authz::acting_caller(&req, &state).await);
-    let since = require!(admin::reauth_since(&req, &state, body.current_password.as_deref()).await);
+    let since = require!(admin::reauth_since(&state, body.current_password.as_deref()).await);
     let id = path.into_inner().0;
     let name = check_name(&body.name)?;
     let scopes = parse_checked_scopes(&body.scopes, false)?;
@@ -294,7 +294,7 @@ pub async fn put_policy(
 ) -> Result<HttpResponse> {
     require!(authz::acting_caller(&req, &state).await);
     let body = body.into_inner();
-    let since = require!(admin::reauth_since(&req, &state, body.current_password.as_deref()).await);
+    let since = require!(admin::reauth_since(&state, body.current_password.as_deref()).await);
     let scopes = parse_checked_scopes(&body.scopes, true)?;
     body.commands.validate().map_err(MonitorError::Parse)?;
     let policy = McpPolicy {

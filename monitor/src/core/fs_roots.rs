@@ -658,6 +658,15 @@ fn settled(path: &Path) -> PathBuf {
     }
 }
 
+/// See [`FsRoots::listed`].
+pub struct ListedDir {
+    #[cfg(unix)]
+    procfs: bool,
+    /// The device it is on, when that is known to be no virtual file system.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    plain_dev: Option<u64>,
+}
+
 impl FsRoots {
     /// Every root the filesystem has: `/`, or each drive on Windows.
     pub fn whole_filesystem() -> Self {
@@ -711,18 +720,44 @@ impl FsRoots {
         }
     }
 
-    /// Whether a listing of an already-opened directory should omit an entry.
+    /// What a listing of [dir] asks once for all of its entries.
+    pub fn listed(dir: &CapDir) -> ListedDir {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            let kind = dir.fs_magic().ok().map(classify_fs_magic);
+            ListedDir {
+                procfs: kind == Some(VirtualFsKind::Procfs),
+                plain_dev: (kind == Some(VirtualFsKind::Other)).then(|| dir.stat_self().ok()?.dev).flatten(),
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            let _ = dir;
+            ListedDir {
+                #[cfg(unix)]
+                procfs: false,
+            }
+        }
+    }
+
+    /// Whether a listing of the already opened [dir] should omit an entry, of
+    /// which [meta] was read there.
     ///
-    /// When `dir_is_procfs` is true (checked once on the open directory FD),
-    /// skips per-entry `statfs` calls and enforces [`PROC_SAFE_FILES`] +
-    /// [`Protected`] directly.
-    pub fn hides_in_dir(&self, dir_is_procfs: bool, entry_name: &OsStr, entry_path: &Path) -> bool {
+    /// On `procfs` by [`PROC_SAFE_FILES`] alone. Elsewhere an entry on the
+    /// directory's own device is on its file system, and only what is mounted
+    /// over an entry is asked about: `statfs` is a round trip each on a
+    /// network one.
+    pub fn hides_in_dir(&self, dir: &ListedDir, entry_name: &OsStr, entry_path: &Path, meta: Option<&EntryMeta>) -> bool {
         #[cfg(unix)]
-        if dir_is_procfs {
+        if dir.procfs {
             return self.protected.covers(entry_path) || !is_proc_safe_name(entry_name);
         }
-        #[cfg(not(unix))]
-        let _ = (dir_is_procfs, entry_name);
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        if dir.plain_dev.is_some() && meta.and_then(|m| m.dev) == dir.plain_dev {
+            return self.protected.covers(entry_path) || is_static_sensitive_virtual_path(entry_path);
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let _ = (dir, entry_name, meta);
         self.hides(entry_path)
     }
 
@@ -1792,6 +1827,37 @@ mod tests {
         assert_eq!(roots.verify_opened_file(&f_secret, &ok_file), Err(FsDenied::OutsideRoots));
         let f_outside = std::fs::File::open(&outside_file).unwrap();
         assert_eq!(roots.verify_opened_file(&f_outside, &ok_file), Err(FsDenied::OutsideRoots));
+    }
+
+    /// Asking once for the folder hides exactly what asking about each entry
+    /// does, mounts of virtual file systems among them.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn a_listing_hides_what_each_entry_by_itself_would() {
+        let roots = FsRoots::whole_filesystem();
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("a"), "a").unwrap();
+        std::os::unix::fs::symlink("/proc/self/mem", tmp.path().join("link")).unwrap();
+        let tmp = std::fs::canonicalize(tmp.path()).unwrap();
+        for dir in [Path::new("/"), Path::new("/sys"), Path::new("/sys/kernel"), Path::new("/dev"), &tmp] {
+            let Ok((open, path)) = roots.open_dir(dir.to_str().unwrap()) else { continue };
+            let listed = FsRoots::listed(&open);
+            for entry in open.list_names().unwrap() {
+                let entry_path = path.join(&entry.name);
+                let meta = open.stat_nofollow(&entry.name).ok();
+                assert_eq!(
+                    roots.hides_in_dir(&listed, &entry.name, &entry_path, meta.as_ref()),
+                    roots.hides(&entry_path),
+                    "{}",
+                    entry_path.display()
+                );
+            }
+        }
+        // What is on another device is asked about.
+        let (open, path) = roots.open_dir(tmp.to_str().unwrap()).unwrap();
+        let mut elsewhere = open.stat_nofollow(OsStr::new("a")).unwrap();
+        elsewhere.dev = elsewhere.dev.map(|d| d + 1);
+        assert!(!roots.hides_in_dir(&FsRoots::listed(&open), OsStr::new("a"), &path.join("a"), Some(&elsewhere)));
     }
 
     #[cfg(unix)]

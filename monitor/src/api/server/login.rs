@@ -4,7 +4,7 @@ use crate::{
     api::auth,
     api::authz,
     api::ratelimit::Who,
-    api::ws::audit::{self, Action, Event, Kind, Outcome},
+    api::ws::audit::{Action, Event, Kind, Outcome},
     utils::error::{MonitorError, Result},
 };
 use ntex::http::header::RETRY_AFTER;
@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::sync::Arc;
+
+use crate::core::trusted_proxies::client_ip;
 use super::*;
 
 pub(super) const WATCH_TOKEN_LIFETIME: chrono::Duration = chrono::Duration::days(90);
@@ -78,7 +80,7 @@ pub(super) async fn login(
     req: web::types::Json<LoginRequest>,
     app_state: Arc<AppState>,
 ) -> Result<HttpResponse> {
-    let peer_ip = http_req.peer_addr().map(|addr| addr.ip());
+    let client_ip = client_ip(http_req.peer_addr().map(|addr| addr.ip()), http_req.headers(), &app_state.trusted_proxies);
 
     // A device that signed in before is throttled on its own, out of reach
     // of failures anywhere else; anything else shares the account's counter.
@@ -99,11 +101,11 @@ pub(super) async fn login(
 
     // Reserve under the throttle lock before touching bcrypt, so concurrent
     // guesses cannot all pass the same pre-failure snapshot.
-    let attempt = match app_state.login_throttle.begin(peer_ip, who) {
+    let attempt = match app_state.login_throttle.begin(client_ip, who) {
         Ok(attempt) => attempt,
         Err(wait) => {
             let seconds = wait.as_secs().max(1);
-            login_event(&http_req, Action::Denied, Outcome::Denied, "throttled")
+            login_event(client_ip, Action::Denied, Outcome::Denied, "throttled")
                 .record(&app_state.db)
                 .await;
             return Ok(HttpResponse::TooManyRequests()
@@ -149,7 +151,7 @@ pub(super) async fn login(
         app_state.login_throttle.record_success(attempt);
         crate::db::accounts::record_login(&app_state.db, owner.id).await?;
         let seen = if known_device.is_some() { "device known" } else { "new device" };
-        login_event(&http_req, Action::Open, Outcome::Ok, seen).record(&app_state.db).await;
+        login_event(client_ip, Action::Open, Outcome::Ok, seen).record(&app_state.db).await;
         let (device_hash, device) = match known_device {
             Some(hash) => (hash, None),
             None => {
@@ -158,13 +160,13 @@ pub(super) async fn login(
             }
         };
         let label = device_label(req.name.as_deref(), &http_req);
-        let ip = peer_ip.map(|ip| ip.to_string());
+        let ip = client_ip.map(|ip| ip.to_string());
         crate::db::accounts::remember_device(&app_state.db, &device_hash, now, &label, ip.as_deref()).await?;
         return Ok(HttpResponse::Ok().json(&LoginResponse { token, device }));
     }
 
     app_state.login_throttle.record_failure(attempt);
-    login_event(&http_req, Action::Denied, Outcome::Denied, "wrong password")
+    login_event(client_ip, Action::Denied, Outcome::Denied, "wrong password")
         .record(&app_state.db)
         .await;
 
@@ -191,9 +193,9 @@ pub(super) async fn renew(req: HttpRequest, app_state: Arc<AppState>) -> Result<
 
 /// A sign-in for the audit log: where from and what became of it, never the
 /// password or the device token.
-pub(super) fn login_event(req: &HttpRequest, action: Action, outcome: Outcome, detail: &str) -> Event {
+pub(super) fn login_event(remote_ip: Option<std::net::IpAddr>, action: Action, outcome: Outcome, detail: &str) -> Event {
     Event::new(Kind::Login, action, outcome)
-        .remote_ip(audit::peer_ip(req))
+        .remote_ip(remote_ip.map(|ip| ip.to_string()))
         .detail(detail)
 }
 

@@ -64,12 +64,13 @@ impl Client {
             .unwrap_or_default();
         cpu_types.sort();
         let limits = Limits { host_cpus: figure("cpuinfo", "cpus").map(|c| c as u32), host_memory_bytes: figure("memory", "total") };
-        Ok(parse_hardware(&config, &pending, guest.kind, guest.state.is_active(), limits, cpu_types))
+        Ok(parse_hardware(&config, &pending, guest.kind, guest.runs(), limits, cpu_types))
     }
 
     /// What a change to `guest` on its node is checked against: the node's
-    /// storages and bridges, and the volumes `change` names.
-    async fn hw_listing(&self, guest: &Guest, change: &Change) -> Result<(Vec<Pool>, Vec<crate::resource::Network>, Vec<Volume>)> {
+    /// storages and bridges, and the volumes `change` names. `guests` are all
+    /// there are.
+    async fn hw_listing(&self, guest: &Guest, guests: &[Guest], change: &Change) -> Result<(Vec<Pool>, Vec<crate::resource::Network>, Vec<Volume>)> {
         let node = guest.node.clone().unwrap_or_default();
         let pools: Vec<Pool> = self.storage_pools().await?.into_iter().filter(|p| p.node.as_deref() == Some(node.as_str())).collect();
         let networks = match change {
@@ -91,6 +92,20 @@ impl Client {
         for v in &mut volumes {
             v.users.retain(|r| r.guest_id.as_deref() != Some(guest.id.as_str()));
         }
+        // Nor is another guest's name on it needed for that guest to have it:
+        // two writing to one disk destroy what is on it, so a configuration
+        // that cannot be read is a refusal here.
+        if let Change::AttachVolume { volume, .. } = change
+            && let Some(pool) = pools.iter().find(|p| p.id == volume.pool)
+            && let Some(v) = volumes.first_mut().filter(|v| v.users.is_empty())
+        {
+            let (mut users, unread) = self.volume_users(pool, guests).await?;
+            v.users = users.remove(&v.id).unwrap_or_default();
+            v.users.retain(|r| r.guest_id.as_deref() != Some(guest.id.as_str()));
+            if let Some(e) = unread.filter(|_| v.users.is_empty()) {
+                return Err(e);
+            }
+        }
         Ok((pools, networks, volumes))
     }
 
@@ -98,17 +113,17 @@ impl Client {
     /// checked first against the guest and its node as they are now
     /// ([`hardware::issue`]).
     pub async fn change_hardware(&self, guest: &Guest, revision: Option<&str>, change: &Change) -> Result<Outcome> {
-        let (guest, _, _) = self.fresh(guest).await?;
+        let (guest, guests, _) = self.fresh(guest).await?;
         let base = self.hardware_of(&guest).await?;
-        let (pools, networks, volumes) = self.hw_listing(&guest, change).await?;
+        let (pools, networks, volumes) = self.hw_listing(&guest, &guests, change).await?;
         let list = Listing { pools: &pools, networks: &networks, volumes: &volumes };
         if let Some(issue) = hardware::issue(&base, change, HostKind::Pve, list) {
             return Err(hardware::refusal(issue));
         }
-        self.change_now(&guest, &base, revision, change, list).await.map_err(|e| self.manage_err(e))
+        self.change_now(&guest, &guests, &base, revision, change, list).await.map_err(|e| self.manage_err(e))
     }
 
-    async fn change_now(&self, guest: &Guest, base: &Hardware, digest: Option<&str>, change: &Change, list: Listing<'_>) -> Result<Outcome> {
+    async fn change_now(&self, guest: &Guest, guests: &[Guest], base: &Hardware, digest: Option<&str>, change: &Change, list: Listing<'_>) -> Result<Outcome> {
         let path = guest_path(guest)?;
         let lxc = guest.kind == GuestKind::Lxc;
         let config = self.config_map(&path).await?;
@@ -184,8 +199,25 @@ impl Client {
                 let media = base.disk(key).is_some_and(|d| d.kind == DiskKind::Cdrom);
                 if !delete_volume || media {
                     set(Vec::new(), vec![key.clone()]).await?;
-                } else if self.drop_volume(guest, key, digest).await? {
-                    return Ok(Outcome { volume_kept: true, ..Outcome::default() });
+                } else {
+                    // Never destroy a volume that another guest still references
+                    // (or when another guest's config could not be read).
+                    let volume = raw(key).as_deref().and_then(volume_of);
+                    let shared = if let Some(vol) = volume.as_deref().filter(|v| *v != "none")
+                        && guests.iter().any(|g| g.id != guest.id)
+                    {
+                        let (users, unread) = self.volumes_of(guests.iter().filter(|g| g.id != guest.id)).await?;
+                        unread.is_some() || users.contains_key(vol)
+                    } else {
+                        false
+                    };
+                    if shared {
+                        set(Vec::new(), vec![key.clone()]).await?;
+                        return Ok(Outcome { volume_kept: true, ..Outcome::default() });
+                    }
+                    if self.drop_volume(guest, key, digest).await? {
+                        return Ok(Outcome { volume_kept: true, ..Outcome::default() });
+                    }
                 }
             }
             Change::AddCdrom { media } => {
@@ -273,7 +305,9 @@ impl Client {
                     } else {
                         // Keys are enrolled when the variables disk is made:
                         // turning Secure Boot on or off is a new one, and the
-                        // old one goes.
+                        // old one goes once it is there. Until then it is only
+                        // detached, and back in its place should the new one
+                        // be refused: the boot entries are in it.
                         let on = match storage {
                             Some(id) => list.pool(id).expect("checked").name.clone(),
                             None => efi
@@ -283,15 +317,27 @@ impl Client {
                                 .ok_or_else(|| hardware::refusal(Issue::StorageMissing))?,
                         };
                         let mut at = digest;
+                        let mut kept = None;
                         if efi.is_some() {
-                            self.drop_volume(guest, "efidisk0", at).await?;
+                            kept = self.detach(guest, "efidisk0", at).await?.unused;
                             at = None;
                         }
                         let f = vec![
                             ("bios".to_owned(), "ovmf".to_owned()),
                             ("efidisk0".to_owned(), format!("{on}:1,efitype=4m,pre-enrolled-keys={}", u8::from(*secure_boot))),
                         ];
-                        self.set_config(guest, f, Vec::new(), at).await?;
+                        if let Err(e) = self.set_config(guest, f, Vec::new(), at).await {
+                            if let Some(efi) = efi {
+                                let _ = self.set_config(guest, vec![("efidisk0".to_owned(), efi)], Vec::new(), None).await;
+                            }
+                            return Err(e);
+                        }
+                        if let Some(volume) = kept {
+                            // Post-commit cleanup: the firmware switch already
+                            // succeeded, so a failure deleting the old EFI disk
+                            // must not fail the whole operation.
+                            let _ = self.delete_unused(guest, &volume).await;
+                        }
                     }
                 }
             }
@@ -371,25 +417,35 @@ impl Client {
         self.task(guest, method, &path, Some(Body::form(form(&pairs)))).await
     }
 
-    /// Detaches `key` and deletes its volume: detached it is `unusedN`, and
-    /// deleting that entry deletes it. True when the volume was kept: a
-    /// running guest that cannot let go of it until it stops keeps it
+    /// Detaches `key` and deletes its volume. True when the volume was kept:
+    /// a running guest that cannot let go of it until it stops keeps it
     /// attached, and nothing is deleted.
-    ///
-    /// The entry is deleted with the digest of the configuration it was
-    /// found in: another administrator reattaching the volume in between
-    /// may reuse the slot for another volume, which is then refused.
     async fn drop_volume(&self, guest: &Guest, key: &str, digest: Option<&str>) -> Result<bool> {
+        match self.detach(guest, key, digest).await? {
+            Detached { volume: false, .. } => Ok(false),
+            Detached { unused: None, .. } => Ok(true),
+            Detached { unused: Some(volume), .. } => self.delete_unused(guest, &volume).await.map(|_| false),
+        }
+    }
+
+    async fn detach(&self, guest: &Guest, key: &str, digest: Option<&str>) -> Result<Detached> {
         let path = guest_path(guest)?;
         let volume = self.config_map(&path).await?.get(key).and_then(Value::as_str).and_then(volume_of);
         self.set_config(guest, Vec::new(), vec![key.to_owned()], digest).await?;
-        let Some(volume) = volume.filter(|v| v != "none") else { return Ok(false) };
+        let Some(volume) = volume.filter(|v| v != "none") else { return Ok(Detached::default()) };
         let after = self.config_map(&path).await?;
-        let unused = after.iter().find(|(k, v)| k.starts_with("unused") && v.as_str().and_then(volume_of).as_deref() == Some(volume.as_str()));
-        let Some((unused, _)) = unused else { return Ok(true) };
-        let at = after.get("digest").and_then(Value::as_str);
-        self.set_config(guest, Vec::new(), vec![unused.clone()], at).await?;
-        Ok(false)
+        Ok(Detached { volume: true, unused: unused_entry(&after, &volume).map(|_| volume) })
+    }
+
+    /// Deletes a detached volume: it is `unusedN`, and deleting that entry
+    /// deletes it. With the digest of the configuration the entry was found
+    /// in: another administrator reattaching the volume in between may reuse
+    /// the slot for another volume, which is then refused.
+    async fn delete_unused(&self, guest: &Guest, volume: &str) -> Result<()> {
+        let config = self.config_map(&guest_path(guest)?).await?;
+        let Some(entry) = unused_entry(&config, volume) else { return Ok(()) };
+        let at = config.get("digest").and_then(Value::as_str);
+        self.set_config(guest, Vec::new(), vec![entry.to_owned()], at).await
     }
 
     /// A VM's cloud-init options.
@@ -444,6 +500,22 @@ impl Client {
         let usb = if root { list(format!("/nodes/{n}/hardware/usb")).await } else { Vec::new() };
         Ok(host_devices(&node, &usb_maps, &pci_maps, &pci, &usb, root))
     }
+}
+
+/// What a detached key leaves: whether it had a `volume`, and that volume
+/// where it is `unused` now, rather than held by the running guest.
+#[derive(Default)]
+struct Detached {
+    volume: bool,
+    unused: Option<String>,
+}
+
+/// The `unusedN` that holds `volume`.
+fn unused_entry<'a>(config: &'a Map<String, Value>, volume: &str) -> Option<&'a str> {
+    config
+        .iter()
+        .find(|(k, v)| k.starts_with("unused") && v.as_str().and_then(volume_of).as_deref() == Some(volume))
+        .map(|(k, _)| k.as_str())
 }
 
 /// A CD-ROM option holding `media`, or none.

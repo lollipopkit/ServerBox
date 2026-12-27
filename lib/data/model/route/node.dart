@@ -60,19 +60,9 @@ enum ProxyType {
   socks5,
   http;
 
-  int get defaultPort => switch (this) {
-    socks5 => 1080,
-    http => 8080,
-  };
-
   String get scheme => switch (this) {
     socks5 => 'socks5',
     http => 'http',
-  };
-
-  String get label => switch (this) {
-    socks5 => 'SOCKS5',
-    http => 'HTTP',
   };
 
   SshProxyType toLegacy() => switch (this) {
@@ -123,8 +113,6 @@ sealed class Node {
 
   bool get isOwned => ownerServerId != null && name == null;
   bool get isShared => name != null && ownerServerId == null;
-  bool get isDestination => kind.isDestination;
-
   /// Derived display label when [name] is null (owned node).
   String derivedLabel({
     String? sshUser,
@@ -586,138 +574,6 @@ final class ProxyNode extends Node {
     }
     if (InternetAddress.tryParse(host) != null) return true;
     return !_invalidHostnameChars.hasMatch(host);
-  }
-
-  static final _digitsOnly = RegExp(r'^\d+$');
-
-  static ({String? bracketedHost, bool present, int? port}) _extractAuthority(
-    String raw,
-    int authorityStart,
-  ) {
-    var authorityEnd = raw.length;
-    for (var i = authorityStart; i < raw.length; i++) {
-      final ch = raw.codeUnitAt(i);
-      if (ch == 0x2F /* / */ ||
-          ch == 0x5C /* \ */ ||
-          ch == 0x3F /* ? */ ||
-          ch == 0x23 /* # */) {
-        authorityEnd = i;
-        break;
-      }
-    }
-    final authority = raw.substring(authorityStart, authorityEnd);
-    final atIdx = authority.lastIndexOf('@');
-    final hostPort = atIdx == -1 ? authority : authority.substring(atIdx + 1);
-    String? bracketedHost;
-    final String portStr;
-    if (hostPort.startsWith('[')) {
-      final closeBracket = hostPort.indexOf(']');
-      if (closeBracket == -1) {
-        return (bracketedHost: null, present: true, port: null);
-      }
-      bracketedHost = hostPort.substring(1, closeBracket);
-      final rest = hostPort.substring(closeBracket + 1);
-      if (rest.isEmpty) {
-        return (bracketedHost: bracketedHost, present: false, port: null);
-      }
-      if (!rest.startsWith(':')) {
-        return (bracketedHost: bracketedHost, present: true, port: null);
-      }
-      portStr = rest.substring(1);
-    } else {
-      final colon = hostPort.indexOf(':');
-      if (colon == -1) {
-        return (bracketedHost: null, present: false, port: null);
-      }
-      portStr = hostPort.substring(colon + 1);
-    }
-    if (!_digitsOnly.hasMatch(portStr)) {
-      return (bracketedHost: bracketedHost, present: true, port: null);
-    }
-    return (
-      bracketedHost: bracketedHost,
-      present: true,
-      port: int.tryParse(portStr),
-    );
-  }
-
-  /// Parses `socks5://[user[:pass]@]host[:port]` or `http://...` into fields.
-  ///
-  /// Returns null if [raw] is not a supported proxy URI.
-  static ({
-    ProxyType type,
-    String host,
-    int port,
-    String? user,
-    String? pwd,
-  })?
-  tryParseUri(String raw) {
-    final trimmed = raw.trim();
-    final schemeEnd = trimmed.indexOf('://');
-    if (schemeEnd <= 0) return null;
-    final uri = Uri.tryParse(trimmed);
-    if (uri == null || uri.host.isEmpty) return null;
-    final type = switch (uri.scheme.toLowerCase()) {
-      'socks5' || 'socks5h' => ProxyType.socks5,
-      'http' => ProxyType.http,
-      _ => null,
-    };
-    if (type == null) return null;
-    final authority = _extractAuthority(trimmed, schemeEnd + 3);
-    final int port;
-    if (authority.present) {
-      final parsed = authority.port;
-      if (parsed == null) return null;
-      port = parsed;
-    } else {
-      port = type.defaultPort;
-    }
-    if (port < 1 || port > 65535) return null;
-    String? user;
-    String? pwd;
-    if (uri.userInfo.isNotEmpty) {
-      try {
-        final colon = uri.userInfo.indexOf(':');
-        if (colon == -1) {
-          user = Uri.decodeComponent(uri.userInfo);
-        } else {
-          user = Uri.decodeComponent(uri.userInfo.substring(0, colon));
-          pwd = Uri.decodeComponent(uri.userInfo.substring(colon + 1));
-        }
-      } on ArgumentError {
-        return null;
-      } on FormatException {
-        return null;
-      }
-      if (user.isEmpty) user = null;
-      if (pwd != null && pwd.isEmpty) pwd = null;
-    }
-    var host = stripBrackets(uri.host);
-    if (authority.bracketedHost case final rawBracketed?) {
-      final encodedZone = rawBracketed.indexOf('%25');
-      if (encodedZone != -1 &&
-          rawBracketed.substring(0, encodedZone).contains(':')) {
-        final rawZone = rawBracketed.substring(encodedZone + 3);
-        final String decodedZone;
-        try {
-          decodedZone = Uri.decodeComponent(rawZone);
-        } on ArgumentError {
-          return null;
-        } on FormatException {
-          return null;
-        }
-        if (decodedZone.isEmpty || !_validZoneId.hasMatch(decodedZone)) {
-          return null;
-        }
-        final normalizedZoneIdx = host.indexOf('%25');
-        final addrPart = normalizedZoneIdx != -1
-            ? host.substring(0, normalizedZoneIdx)
-            : rawBracketed.substring(0, encodedZone).toLowerCase();
-        host = '$addrPart%$decodedZone';
-      }
-    }
-    if (!isValidHost(host)) return null;
-    return (type: type, host: host, port: port, user: user, pwd: pwd);
   }
 }
 

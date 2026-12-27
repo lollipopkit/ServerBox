@@ -20,6 +20,7 @@ import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/virtual_key_support.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';
 import 'package:server_box/view/page/ssh/widget/mosh_status_banner.dart';
+import 'package:server_box/view/page/ssh/widget/terminal_header.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
 import 'package:server_box/view/page/ssh/widget/virtual_key_semantics.dart';
 import 'package:server_box/view/widget/float_shell.dart';
@@ -140,10 +141,11 @@ class _FloatTerminalState extends ConsumerState<_FloatTerminal> {
                             .currentState
                             ?.laidOutRenderTerminal
                             ?.selectAll(),
-                        shortcuts: {
-                          ...defaultTerminalShortcuts,
-                          ...appShortcuts,
-                        },
+                        onPaste: () => unawaited(_paste()),
+                        shortcuts: mergeTerminalShortcuts(
+                          context,
+                          appShortcuts,
+                        ),
                         onKeyEvent: (focusNode, event) =>
                             _ctrlACShortcuts.handle(
                               focusNode: focusNode,
@@ -347,7 +349,14 @@ extension _Actions on _FloatTerminalState {
     if (mounted) _controller.clearSelection();
   }
 
-  Future<void> _paste() => pasteClipboard(_terminal, _controller);
+  Future<void> _paste() => pasteIntoTerminal(
+    termKey: _termKey,
+    isLocal: isLocalHostTerminalSource(widget.session.source),
+    shellPath: resolveTerminalFallbackShellPath(
+      widget.session.source,
+      session: widget.session,
+    ),
+  );
 
   Future<void> _clipboardAction() async {
     if (_controller.selection != null) {

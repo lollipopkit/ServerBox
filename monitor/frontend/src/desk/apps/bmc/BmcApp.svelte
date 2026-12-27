@@ -3,7 +3,8 @@
   import { AppToolbar, SplitView, useLifecycle } from '../../sys'
   import BmcForm from './BmcForm.svelte'
   import { api } from '../../../lib/api'
-  import { bmcErrorText, intentText, keepPasswords, powerStateText } from '../../../lib/bmc'
+  import { rewrite } from '../../../lib/rewrite'
+  import { bmcErrorText, intentText, isBmcLoginRefused, keepPasswords, powerStateText } from '../../../lib/bmc'
   import { servers } from '../../../lib/servers.svelte'
   import { useScope } from '../../../lib/scope.svelte'
   import { onDestroy, untrack } from 'svelte'
@@ -25,6 +26,9 @@
   let selected = $state<string | null>(null)
   let status = $state<BmcStatus | null>(null)
   let statusError = $state('')
+  /// The BMC refuses the password. It is not sent again by itself: many lock
+  /// an account after a few.
+  let refused = false
   let reading = $state(false)
   /// `undefined` = no form; `null` = a new target.
   let editing = $state<BmcTarget | null | undefined>(undefined)
@@ -42,6 +46,8 @@
 
   async function load(serverId = servers.currentId) {
     loading = true
+    busy = false
+    list = null
     error = ''
     try {
       const next = await api.getBmc()
@@ -79,12 +85,13 @@
     selected = id
     status = null
     statusError = ''
+    refused = false
     // A save that returns after the window closed would start a poll
     // nothing stops.
     if (id === null || !scope.alive) return
     void read(id)
     timer = setInterval(() => {
-      if (life.state !== 'background' && life.state !== 'suspended') void read(id)
+      if (!refused && life.state !== 'background' && life.state !== 'suspended') void read(id)
     }, POLL_MS)
   }
 
@@ -98,9 +105,11 @@
       if (stale(serverId) || pending !== own) return
       status = next
       statusError = ''
+      refused = false
     } catch (e) {
       if (stale(serverId) || pending !== own) return
       statusError = bmcErrorText(e)
+      refused = isBmcLoginRefused(e)
     } finally {
       if (pending === own) {
         pending = null
@@ -109,38 +118,49 @@
     }
   }
 
-  async function save(targets: BmcTargetInput[], done: string) {
+  async function save(change: (now: BmcTargetInput[]) => BmcTargetInput[], done: string) {
+    const entry = servers.current
+    // Not read yet: what would be sent is a set of the change alone.
+    if (!list || !entry) return false
+    const serverId = entry.id
     busy = true
     error = ''
     notice = ''
     try {
-      list = await api.updateBmc(targets)
+      const saved = await rewrite(
+        list,
+        () => api.getBmc(entry),
+        (now) => api.updateBmc(change(keepPasswords(now.targets)), now.revision, entry),
+        (latest) => {
+          if (!stale(serverId)) list = latest
+        },
+      )
+      if (stale(serverId)) return false
+      list = saved
       notice = done
       return true
     } catch (e) {
+      if (stale(serverId)) return false
       error = bmcErrorText(e)
       return false
     } finally {
-      busy = false
+      if (!stale(serverId)) busy = false
     }
   }
 
   async function submit(target: BmcTargetInput) {
-    const current = keepPasswords(list?.targets ?? [])
-    const next = current.some((t) => t.id === target.id)
-      ? current.map((t) => (t.id === target.id ? target : t))
-      : [...current, target]
-    if (await save(next, $LL.bmcSaved({ name: target.name }))) {
+    const put = (now: BmcTargetInput[]) =>
+      now.some((t) => t.id === target.id) ? now.map((t) => (t.id === target.id ? target : t)) : [...now, target]
+    if (await save(put, $LL.bmcSaved({ name: target.name }))) {
       editing = undefined
       select(target.id)
     }
   }
 
   async function remove(target: BmcTarget) {
-    const next = keepPasswords(list?.targets ?? []).filter((t) => t.id !== target.id)
-    if (await save(next, $LL.bmcRemoved({ name: target.name }))) {
+    if (await save((now) => now.filter((t) => t.id !== target.id), $LL.bmcRemoved({ name: target.name }))) {
       removing = null
-      if (selected === target.id) select(next[0]?.id ?? null)
+      if (selected === target.id) select(list?.targets[0]?.id ?? null)
     }
   }
 
@@ -183,7 +203,7 @@
 
 <AppToolbar subtitle={list ? $LL.bmcSubtitle({ count: targets.length }) : undefined}>
   {#snippet actions()}
-    {#if list?.editable}<Button size="sm" variant="tinted" icon="add" onclick={() => (editing = null)}>{$LL.bmcAdd()}</Button>{/if}
+    {#if list}<Button size="sm" variant="tinted" icon="add" onclick={() => (editing = null)}>{$LL.bmcAdd()}</Button>{/if}
     <IconButton icon="refresh" label={$LL.refresh()} disabled={loading} onclick={() => void load()} />
   {/snippet}
 </AppToolbar>
@@ -208,7 +228,7 @@
         <div class="flex flex-col items-center gap-[9px] py-[34px] text-(--text-tertiary)">
           <Icon name="dns" size={48} weight={300} />
           <span class="text-[13px]">{$LL.bmcEmptyState()}</span>
-          {#if list.editable}<p class="max-w-md text-center text-[12px]">{$LL.bmcEmptyAdmin()}</p>{/if}
+          <p class="max-w-md text-center text-[12px]">{$LL.bmcEmptyAdmin()}</p>
         </div>
       {/if}
 
@@ -222,10 +242,8 @@
             </div>
             {#if reading}<Spinner size="sm" />{/if}
             <IconButton icon="refresh" label={$LL.refresh()} disabled={reading} onclick={() => void read(target.id)} />
-            {#if list.editable}
-              <IconButton icon="edit" label={$LL.bmcEdit()} onclick={() => (editing = target)} />
-              <IconButton icon="delete" label={$LL.bmcRemove()} onclick={() => (removing = target)} />
-            {/if}
+            <IconButton icon="edit" label={$LL.bmcEdit()} onclick={() => (editing = target)} />
+            <IconButton icon="delete" label={$LL.bmcRemove()} onclick={() => (removing = target)} />
           </div>
 
           {#if statusError}<p class="mt-[9px] whitespace-pre-wrap break-all text-[13px] text-(--color-danger)">{statusError}</p>

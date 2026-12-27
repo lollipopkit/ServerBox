@@ -49,6 +49,7 @@ fn host() -> Fake {
     fake.route("GET /nodes/pve/storage/local/content/local%3Aimport%2Fdebian-13.qcow2", |_| ok(json!({"size": 3u64 << 30})));
     fake.route("GET /nodes/pve/storage/local/content/local%3Aimport%2Fx.raw", |_| ok(json!({})));
     fake.route("GET /nodes/pve/network", |_| ok(json!([{"iface": "vmbr0", "type": "bridge", "active": 1}])));
+    fake.route("GET /nodes/pve/qemu/100/config", |_| ok(json!({"scsi0": "local-lvm:vm-100-disk-0,size=20G"})));
     fake
 }
 
@@ -404,6 +405,7 @@ fn guest(id: &str, name: &str, kind: GuestKind, state: GuestState) -> Guest {
 #[tokio::test]
 async fn delete_stopped_only_purged_unreferenced_disks_too() {
     let fake = host();
+    fake.route("GET /nodes/pve/qemu/101/config", |_| ok(json!({"scsi0": "local-lvm:vm-101-disk-0,size=8G"})));
     fake.route("DELETE /nodes/pve/qemu/101", |_| ok(json!(UPID)));
     let client = fake.client();
     let off = guest("qemu/101", "off", GuestKind::Qemu, GuestState::Stopped);
@@ -419,6 +421,62 @@ async fn delete_stopped_only_purged_unreferenced_disks_too() {
     assert_eq!(refused(&e), Some(Issue::NotStopped));
     listing(&fake, vec![]);
     assert_eq!(refused(&client.delete(&off).await.unwrap_err()), Some(Issue::NotFound));
+}
+
+#[tokio::test]
+async fn a_volume_of_its_vmid_that_another_guest_has_outlives_it() {
+    let fake = host();
+    fake.route("GET /nodes/pve/qemu/101/config", |_| {
+        ok(json!({
+            "scsi0": "local-lvm:vm-101-disk-0,size=8G",
+            "ide2": "none,media=cdrom",
+            "ide3": "local:iso/ubuntu.iso,media=cdrom",
+        }))
+    });
+    fake.route("DELETE /nodes/pve/qemu/101", |_| ok(json!(UPID)));
+    let client = fake.client();
+    let off = guest("qemu/101", "off", GuestKind::Qemu, GuestState::Stopped);
+    let other = guest("lxc/102", "ct", GuestKind::Lxc, GuestState::Running);
+    listing(&fake, vec![listed(&off), listed(&other)]);
+    for (config, query) in [
+        (ok(json!({"mp0": "local-lvm:vm-101-disk-1,mp=/srv"})), "purge=1&destroy-unreferenced-disks=0"),
+        (ok(json!({"mp0": "volume=local-lvm:vm-101-disk-1,mp=/srv"})), "purge=1&destroy-unreferenced-disks=0"),
+        (ok(json!({"mp0": "local:101/subvol-101-disk-1.subvol,mp=/srv"})), "purge=1&destroy-unreferenced-disks=0"),
+        // Linked clone referencing a base volume owned by 101 also protects 101's disks.
+        (ok(json!({"rootfs": "local-lvm:base-101-disk-0/vm-102-disk-0,size=4G"})), "purge=1&destroy-unreferenced-disks=0"),
+        // Whether it has one is what this account may not read.
+        (status(403, "Permission check failed (/vms/102, VM.Audit)"), "purge=1&destroy-unreferenced-disks=0"),
+        // Shared empty CD-ROM / ISO / bind mount do not block deleting `off`.
+        (ok(json!({"rootfs": "local-lvm:vm-102-disk-0,size=4G", "mp0": "/mnt/shared,mp=/data"})), "purge=1&destroy-unreferenced-disks=1"),
+    ] {
+        fake.route("GET /nodes/pve/lxc/102/config", move |_| config.clone());
+        client.delete(&off).await.unwrap();
+        let i = fake.paths().iter().rposition(|p| p == "DELETE /nodes/pve/qemu/101").unwrap();
+        assert_eq!(fake.0.lock().unwrap().queries[i], query);
+    }
+
+    // Deleting a linked clone succeeds even while the template and another clone exist.
+    let sibling = guest("qemu/103", "vm3", GuestKind::Qemu, GuestState::Running);
+    listing(&fake, vec![listed(&off), listed(&sibling)]);
+    fake.route("GET /nodes/pve/qemu/101/config", |_| {
+        ok(json!({"scsi0": "local-lvm:base-900-disk-0/vm-101-disk-0,size=8G", "ide2": "none,media=cdrom"}))
+    });
+    fake.route("GET /nodes/pve/qemu/103/config", |_| {
+        ok(json!({"scsi0": "local-lvm:base-900-disk-0/vm-103-disk-0,size=8G", "ide2": "none,media=cdrom"}))
+    });
+    client.delete(&off).await.unwrap();
+
+    // If the deleted guest's own config references a disk that another guest
+    // also mounts (or a template base volume used by a linked clone), refuse.
+    listing(&fake, vec![listed(&off), listed(&other)]);
+    fake.route("GET /nodes/pve/qemu/101/config", |_| ok(json!({"scsi0": "local-lvm:vm-101-disk-0,size=8G"})));
+    fake.route("GET /nodes/pve/lxc/102/config", |_| ok(json!({"mp0": "volume=local-lvm:vm-101-disk-0,mp=/srv"})));
+    let e = client.delete(&off).await.unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Unsupported);
+
+    // Reading the guest's own config fails closed rather than bypassing the check.
+    fake.route("GET /nodes/pve/qemu/101/config", |_| status(500, "config unreadable"));
+    assert!(client.delete(&off).await.is_err());
 }
 
 #[tokio::test]

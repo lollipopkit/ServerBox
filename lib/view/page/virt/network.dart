@@ -434,7 +434,10 @@ class _VirtNetworkViewState extends ConsumerState<VirtNetworkView>
 
   Future<void> _delete(VirtNetwork net, VirtCapabilities caps) async {
     if (!await showVirtNetDeleteSheet(context, net, caps) || !mounted) return;
-    if (await manageNet(VirtNetworkDelete(net))) widget.onDeleted?.call();
+    // Another network may be the one shown by the time it is gone.
+    if (await manageNet(VirtNetworkDelete(net)) && mounted) {
+      widget.onDeleted?.call();
+    }
   }
 
   Future<void> _pick(

@@ -573,7 +573,8 @@ class _VirtBackupJobViewState extends ConsumerState<VirtBackupJobView>
     try {
       await _notifier.deleteBackupJob(job);
       Toast.success(l10n.virtBackupJobDeleted);
-      widget.onDeleted?.call();
+      // Another job may be the one shown by now.
+      if (mounted) widget.onDeleted?.call();
     } catch (e, s) {
       toastVirtError(e, s, 'Virtualization backup job delete');
     } finally {
@@ -641,7 +642,9 @@ final class VirtBackupJobForm {
   String? storage;
   VirtBackupMode mode = VirtBackupMode.snapshot;
   String compress = 'zstd';
-  String mail = 'failure';
+
+  /// Null for a job that does not say, which is saved without it.
+  String? mail = 'failure';
   var enabled = true;
 
   /// What the host made of the schedule last asked about, and which value it
@@ -667,8 +670,9 @@ final class VirtBackupJobForm {
     comment.text = job.comment ?? '';
     storage = job.storage;
     mode = job.mode ?? VirtBackupMode.snapshot;
-    compress = job.compress ?? 'zstd';
-    mail = job.mailNotification ?? 'failure';
+    // PVE leaves it out for none, which is not what a new job starts with.
+    compress = job.compress ?? '0';
+    mail = job.mailNotification;
     enabled = job.enabled;
   }
 

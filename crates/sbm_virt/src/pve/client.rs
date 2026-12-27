@@ -63,6 +63,10 @@ pub const FRESH_STATUS_FOR_MS: i64 = 30 * 1000;
 /// ended, before that is believed.
 pub const REBOOT_RESTART_TIMEOUT_MS: i64 = 30 * 1000;
 
+/// How long a task's host may stay out of reach before the wait for it ends,
+/// where its own deadline has passed.
+const TASK_RECONNECT_MS: i64 = 60 * 1000;
+
 /// The first release whose `status/stop` takes `overrule-shutdown`. Sent only
 /// to a release known to have it: an older one refuses the request for a
 /// parameter it does not know.
@@ -617,11 +621,28 @@ impl Client {
     /// A task still running at the deadline is neither: it goes on on the
     /// host. It is not reported as done, so nothing that needs its result runs
     /// against a guest it still locks.
+    ///
+    /// Nor does a request that cannot reach the host say anything of the task,
+    /// which goes on too: it is asked about again, past the deadline as long
+    /// as [`TASK_RECONNECT_MS`] takes (a phone waking up hours later).
     pub async fn wait_task(&self, node: &str, upid: &str) -> Result<()> {
-        let deadline = self.now() + self.opts.task_timeout.as_millis() as i64;
+        let mut deadline = self.now() + self.opts.task_timeout.as_millis() as i64;
+        let mut lost = false;
         let path = format!("/nodes/{}/tasks/{}/status", seg(node), seg(upid));
         loop {
-            let data = self.call(Method::Get, &path, None, true).await?;
+            let data = match self.call(Method::Get, &path, None, true).await {
+                Err(e) if e.kind == ErrorKind::Unreachable => {
+                    if !lost {
+                        lost = true;
+                        deadline = deadline.max(self.now() + TASK_RECONNECT_MS);
+                    }
+                    Value::Null
+                }
+                answer => {
+                    lost = false;
+                    answer?
+                }
+            };
             if data.get("status").and_then(Value::as_str) == Some("stopped") {
                 let exit = match data.get("exitstatus") {
                     Some(Value::String(s)) => s.clone(),
@@ -978,15 +999,19 @@ impl Client {
         }
     }
 
-    /// One request with the session's headers. A transport failure or a 401
-    /// ends the session.
+    /// One request with the session's headers. A 401 ends the session, and a
+    /// certificate that is not the confirmed one. A connection that is lost
+    /// does not: PVE's ticket is good on the next one, where a login would ask
+    /// an account with a second factor for another code.
     async fn send_raw(&self, session: &Arc<Session>, mut req: Request) -> Result<Response> {
         req.headers.extend(session.headers());
         let resp = match session.http.send(req).await {
             Ok(resp) => resp,
             Err(e) => {
                 let err = self.transport_err(e);
-                self.drop_session(session);
+                if err.kind != ErrorKind::Unreachable {
+                    self.drop_session(session);
+                }
                 return Err(err);
             }
         };

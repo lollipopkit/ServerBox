@@ -12,6 +12,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/monitor/detached_run.dart';
+import 'package:server_box/core/monitor/exec.dart';
+import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/virt/virt.dart';
@@ -22,6 +25,7 @@ import 'package:server_box/data/model/virt/virt_hardware.dart';
 import 'package:server_box/data/model/virt/virt_manage.dart';
 import 'package:server_box/data/model/virt/virt_resources.dart';
 import 'package:server_box/data/provider/virt/libvirt_backend.dart';
+import 'package:server_box/src/rust/api/exec_session.dart' show SudoEntry;
 import 'package:server_box/src/rust/api/script.dart' as script;
 import 'package:server_box/src/rust/api/virt.dart'
     show virtUploadGoLine, virtUploadReadyMarker;
@@ -1426,6 +1430,43 @@ void main() {
       expect(change.script, contains('attach-disk'));
     });
 
+    test('through a Monitor: read in one command, changed in the background', () async {
+      ExecResult answer(_Call call) {
+        if (call.script == 'true') {
+          return call.stdin == 'right\n' || call.entry!.contains('sudo -n') ? _ok('') : _fail('');
+        }
+        if (_storageAnswer(call) case final r?) return r;
+        if (call.script.contains('attach-disk')) {
+          return _ok(_fixture('script_hw_add_disk.txt'));
+        }
+        return _ok(_fixture('script_hardware_running.txt'));
+      }
+
+      const change = VirtHwAddDisk(
+        storage: VirtStoragePool(id: 'images', name: 'images', type: 'dir'),
+        gib: 1,
+      );
+      final exec = _MonitorExec(answer);
+      final virt = LibvirtBackend(serverId: 's', exec: () async => exec);
+      await virt.changeHardware(guest, await virt.hardware(guest), change);
+      expect(exec.long.single.script, contains('attach-disk'));
+      expect(exec.long.single.entry, SudoEntry.direct);
+      expect(exec.calls.any((c) => c.script.contains('attach-disk')), isFalse);
+
+      // The same through sudo, once the password is known to be right.
+      final sudo = _MonitorExec(answer);
+      final root = LibvirtBackend(serverId: 's', exec: () async => sudo)
+        ..provideSudoPassword('right');
+      await root.changeHardware(guest, await root.hardware(guest), change);
+      expect((sudo.long.single.entry, sudo.long.single.password), (SudoEntry.sudoPassword, 'right'));
+
+      // An agent that cannot: as one command.
+      final old = _MonitorExec(answer, canRunLong: false);
+      final one = LibvirtBackend(serverId: 's', exec: () async => old);
+      await one.changeHardware(guest, await one.hardware(guest), change);
+      expect(old.calls.last.script, contains('attach-disk'));
+    });
+
     test('a disk the running guest keeps: its volume is kept too', () async {
       final (:virt, exec: _) = backend(
         (_) => _ok(_fixture('script_hw_remove_disk_kept.txt')),
@@ -1437,6 +1478,26 @@ void main() {
         const VirtHwRemoveDisk(key: 'vda', deleteVolume: true),
       );
       expect(out.volumeKept, isTrue);
+    });
+
+    test('a base image is not attached: what is made on it is in another listing',
+        () async {
+      final (:virt, :exec) = backend((_) => fail('no change'));
+      final hw = await virt.hardware(guest);
+      const pool = VirtStoragePool(id: 'images', name: 'images', type: 'dir');
+      final e = await _err(
+        virt.changeHardware(
+          guest,
+          hw,
+          const VirtHwAttachVolume(
+            storage: pool,
+            volume: VirtVolume(id: 'cirros.img', name: 'cirros.img'),
+          ),
+        ),
+      );
+      expect(e.type, VirtErrType.unsupported);
+      expect(e.message, l10n.virtVolInUse);
+      expect(exec.calls.any((c) => c.script.contains('attach-disk')), isFalse);
     });
 
     test('a volume another guest has is not deleted with the disk', () async {
@@ -1800,6 +1861,49 @@ class _ReadySession extends _SilentSession {
     }
   }
 }
+
+/// A Monitor whose `/exec` is a function, and which keeps what was run in the
+/// background.
+class _MonitorExec extends MonitorExec {
+  _MonitorExec(this.answer, {this.canRunLong = true}) : super(_NoClient());
+
+  final ExecResult Function(_Call call) answer;
+  final bool canRunLong;
+  final calls = <_Call>[];
+  final long = <({String script, SudoEntry entry, String? password})>[];
+
+  @override
+  Future<ExecResult> run(
+    String script, {
+    String? entry,
+    Map<String, String>? env,
+    String? stdin,
+    OnExecOutput? onStdout,
+    OnExecOutput? onStderr,
+    Future<void>? cancel,
+  }) async {
+    final call = (script: script, entry: entry, stdin: stdin);
+    calls.add(call);
+    return answer(call);
+  }
+
+  @override
+  Future<int?> runLong(
+    String script, {
+    required SudoEntry entry,
+    String? password,
+    OnExecOutput? onOutput,
+    Future<void>? cancel,
+  }) async {
+    if (!canRunLong) throw const DetachedRunUnavailable();
+    long.add((script: script, entry: entry, password: password));
+    final result = answer((script: script, entry: null, stdin: null));
+    onOutput?.call(result.stdout);
+    return result.exitCode;
+  }
+}
+
+class _NoClient extends Fake implements MonitorHttpClient {}
 
 class _Exec implements CommandExec {
   _Exec(this.answer);

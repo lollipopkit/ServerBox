@@ -32,6 +32,9 @@ pub struct EntryMeta {
     pub mode: Option<u32>,
     /// Unix inode number when available.
     pub ino: Option<u64>,
+    /// The device it is on, when available: another one than its directory's
+    /// means something is mounted there.
+    pub dev: Option<u64>,
     /// Unix owner and group when available.
     pub uid: Option<u32>,
     pub gid: Option<u32>,
@@ -694,6 +697,7 @@ mod imp {
             modified,
             mode: Some(st.st_mode as u32),
             ino: Some(st.st_ino as u64),
+            dev: Some(st.st_dev as u64),
             uid: Some(st.st_uid),
             gid: Some(st.st_gid),
         }
@@ -900,6 +904,7 @@ mod imp {
             modified: m.modified().ok(),
             mode: None,
             ino: None,
+            dev: None,
             uid: None,
             gid: None,
         }

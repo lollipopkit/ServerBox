@@ -1,6 +1,6 @@
 <script lang="ts">
   import { LL, locale } from '../../i18n/i18n-svelte'
-  import { api } from '../../lib/api'
+  import { recentMetrics } from '../../lib/metrics'
   import { fmtBytes, fmtDate, fmtPercent } from '../../lib/format'
   import { Poller } from '../../lib/poller.svelte'
   import { serverNames } from '../../lib/serverNames.svelte'
@@ -38,9 +38,10 @@
 
   /// The machine's CPU in the bar, read while the desk is in sight. An
   /// account that may not read metrics simply has no reading.
-  const metrics = new Poller(api.getMetrics, systemPrefs.refreshMs)
+  const every = () => Math.max(2000, systemPrefs.refreshMs)
+  const metrics = new Poller((signal) => recentMetrics(every(), signal), every())
   $effect(() => {
-    metrics.interval = Math.max(2000, systemPrefs.refreshMs)
+    metrics.interval = every()
   })
   $effect(() => {
     if (desk.locked || desk.hidden) return

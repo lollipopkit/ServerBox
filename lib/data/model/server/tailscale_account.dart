@@ -126,9 +126,6 @@ class TailscaleAccount {
     return true;
   }
 
-  bool get isCustomControlServer =>
-      controlUrl != null && controlUrl!.trim().isNotEmpty;
-
   bool get hasAuthKey => authKey != null && authKey!.trim().isNotEmpty;
 
   /// Hostname of the control server without credentials, for subtitles/logs.

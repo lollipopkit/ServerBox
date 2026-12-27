@@ -5,6 +5,7 @@ import '@testing-library/jest-dom/vitest'
 import StackProgress from '../components/stack/StackProgress.svelte'
 import { LL } from '../i18n/i18n-svelte'
 import { servers } from '../lib/servers.svelte'
+import { ApiError } from '../lib/api'
 import type { StackJob } from '../types'
 
 const ll = get(LL)
@@ -34,6 +35,18 @@ describe('StackProgress', () => {
     await new Promise((r) => setTimeout(r, 600))
     expect(read).toHaveBeenCalledWith(0)
     expect(getByLabelText(ll.stackLog()).textContent).toBe(all.map((l) => l.text).join('\n'))
+  })
+
+  it.each([
+    ['no longer knows it', async () => Promise.reject(new ApiError('notFound', 404))],
+    ['runs another one', async () => ({ id: 5, kind: 'backup', state: 'running', error: null, lines: [], next: 0 }) as StackJob],
+  ])('ends a job when the agent %s', async (_, read) => {
+    const running: StackJob = { id: 4, kind: 'backup', state: 'running', error: null, lines: [], next: 0 }
+    const ondone = vi.fn()
+    render(StackProgress, { job: running, title: 'Working', read, stop: null, ondone })
+    await new Promise((r) => setTimeout(r, 1500))
+    expect(ondone).toHaveBeenCalledTimes(1)
+    expect(ondone.mock.calls[0][0]).toMatchObject({ id: 4, state: 'failed' })
   })
 
   it('shows the job error when a job finishes failed', async () => {

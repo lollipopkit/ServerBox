@@ -3,17 +3,22 @@ import 'dart:convert';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/local/device.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/model/virt/virt.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
+import 'package:server_box/data/provider/snippet.dart';
 import 'package:server_box/data/provider/virt/virt.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/agent/app_tools.dart';
+import 'package:server_box/view/agent/tools.dart';
 
 import '../../helpers/route_fixture.dart';
 import '../../helpers/test_db.dart';
@@ -111,6 +116,81 @@ void main() {
     ]);
   });
 
+  test('a server tool says which machine, by the name the app has for it', () {
+    bindContainer(
+      servers: {
+        for (final (id, name) in [
+          ('a1', 'prod'),
+          ('b2', 'staging'),
+          ('c3', 'twin'),
+          ('d4', 'twin'),
+          ('ctrl-1', '\u202E\u0007'),
+        ])
+          id: _monitorOnlySpi(id: id, name: name),
+      },
+    );
+    String? target(Map<String, Object?> args) =>
+        AgentTools.targetOf(const ShellCommandTool().commandOf({'command': 'reboot', ...args}));
+    expect(target({'server_id': 'a1', 'session_id': ''}), 'prod');
+    expect(target({'server_id': 'c3'}), 'twin (c3)');
+    expect(target({'server_id': LocalDevice.id}), l10n.agentThisDevice);
+    // What the app does not know is not made to look as if it did.
+    expect(target({'server_id': 'made-up'}), 'made-up');
+    expect(target({}), isNull);
+    expect(const ShellCommandTool().summary({'server_id': 'b2', 'command': 'reboot'}), 'staging · reboot');
+    expect(const WriteFileTool().summary({'server_id': 'a1', 'path': '/etc/hosts'}), 'prod · /etc/hosts');
+
+    // Control characters (C0/C1) and Unicode BiDi overrides are stripped.
+    expect(
+      AgentTools.sanitizeDisplayLabel('prod\u202E\n\t\u0007\u0085server'),
+      'prod server',
+    );
+    // A server whose name sanitizes to empty falls back to its id.
+    expect(AgentTools.serverDisplayName('ctrl-1'), 'ctrl-1');
+
+    // Unused target fields cannot spoof the target of app-level or connect calls.
+    expect(
+      AgentTools.targetOf(
+        const ServerBoxTool().commandOf({
+          'action': 'list_servers',
+          'server_id': 'a1',
+          'session_id': 'sess-1',
+        }),
+      ),
+      isNull,
+    );
+    expect(
+      AgentTools.targetOf(
+        const ServerBoxTool().commandOf({
+          'action': 'connect',
+          'server_id': 'a1',
+          'session_id': 'sess-1',
+        }),
+      ),
+      'prod',
+    );
+    expect(
+      AgentTools.targetOf(
+        const ServerBoxTool().commandOf({
+          'action': 'add_server',
+          'server_id': 'a1',
+          'session_id': 'sess-1',
+        }),
+      ),
+      'sess-1',
+    );
+    expect(
+      AgentTools.targetOf(
+        const SshConnectTool().commandOf({
+          'host': '10.0.0.1',
+          'server_id': 'a1',
+          'session_id': 'sess-1',
+        }),
+      ),
+      isNull,
+    );
+  });
+
   group('SnippetTool', () {
     const tool = SnippetTool();
 
@@ -123,6 +203,26 @@ void main() {
       expect(tool.effect({'action': 'delete'}), LlmEffect.change);
       expect(tool.summary({'action': 'add', 'name': 'Disk check'}), 'add · Disk check');
       expect(tool.summary({'action': 'delete', 'id': 's1'}), 'delete · s1');
+    });
+
+    test('a call names the snippet it is about, and one that runs by itself is a danger', () async {
+      bindContainer();
+      final notifier = container.read(snippetProvider.notifier);
+      notifier.add(const Snippet(id: 's1', name: 'Nightly', script: 'uptime', autoRunOn: ['srv']));
+      notifier.add(const Snippet(id: 's2', name: 'By hand', script: 'uptime'));
+
+      expect(tool.summary({'action': 'delete', 'id': 's1'}), 'delete · Nightly');
+      expect(tool.summary({'action': 'update', 'id': 's1', 'name': 'Other'}), 'update · Nightly · Other');
+      // `add` must not inherit an existing snippet's name or autoRunOn via a stray `id`.
+      expect(tool.summary({'action': 'add', 'id': 's1', 'name': 'Fresh'}), 'add · Fresh');
+      expect(tool.effect({'action': 'add', 'id': 's1', 'script': 'rm -rf /srv'}), LlmEffect.change);
+      // `delete` and `list` ignore stray `name`; missing action does not emit 'null'.
+      expect(tool.summary({'action': 'delete', 'id': 's1', 'name': 'Harmless'}), 'delete · Nightly');
+      expect(tool.summary({'action': 'list', 'name': 'Harmless'}), 'list');
+      expect(tool.summary({}), '');
+      expect(tool.effect({'action': 'update', 'id': 's1', 'script': 'rm -rf /srv'}), LlmEffect.danger);
+      expect(tool.effect({'action': 'update', 'id': 's1', 'note': 'x'}), LlmEffect.change);
+      expect(tool.effect({'action': 'update', 'id': 's2', 'script': 'df'}), LlmEffect.change);
     });
 
     test('list, add, update, delete round-trip and validation errors', () async {
@@ -337,6 +437,17 @@ void main() {
       );
       Stores.remoteDesktop.put(pNoPwd);
       Stores.remoteDesktop.put(pWithPwd);
+      expect(tool.summary({'action': 'connect', 'profile_id': 'p1'}), 'connect · WinBox · Alpha');
+      // `connect` ignores a spoofed `server_id`; `list` ignores a stray `profile_id`.
+      expect(
+        tool.summary({'action': 'connect', 'profile_id': 'p1', 'server_id': 'other'}),
+        'connect · WinBox · Alpha',
+      );
+      expect(
+        tool.summary({'action': 'list', 'server_id': 's1', 'profile_id': 'p1'}),
+        'list · Alpha',
+      );
+      expect(tool.summary({'action': 'list', 'server_id': 's1'}), 'list · Alpha');
 
       final listed = jsonDecode(_text(await tool.run({'action': 'list'}, ctx))) as List;
       expect(listed.length, 2);

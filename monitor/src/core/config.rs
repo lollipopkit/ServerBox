@@ -501,6 +501,31 @@ pub fn env_var(name: &str) -> Option<String> {
         .or_else(|| LOADED_DOTENV.get().and_then(|d| d.vars.get(name).cloned()))
 }
 
+/// What `.env` says about [name], whatever the process environment does.
+pub fn dotenv_var(name: &str) -> Option<&'static str> {
+    LOADED_DOTENV.get()?.vars.get(name).map(String::as_str)
+}
+
+/// What libraries and child processes read from the environment alone, and no
+/// secret. A proxy's address can hold a password: `utils::http` takes that one.
+pub const AMBIENT: &[&str] = &["SSL_CERT_FILE", "SSL_CERT_DIR", "DOCKER_HOST", "CONTAINER_HOST"];
+
+/// Puts `.env`'s [`AMBIENT`] variables into the process environment, where one
+/// is not set already.
+///
+/// # Safety
+/// No other thread may be running: call it first thing in `main`.
+pub unsafe fn export_ambient() {
+    for name in AMBIENT {
+        if env::var_os(name).is_none()
+            && let Some(value) = dotenv_var(name).filter(|v| !v.is_empty())
+        {
+            // SAFETY: the caller's.
+            unsafe { env::set_var(name, value) };
+        }
+    }
+}
+
 /// Keys loaded from `.env`, so child-process environment sanitizers can strip
 /// any matching variables inherited from the outer runtime as well.
 pub fn loaded_dotenv_keys() -> &'static [String] {

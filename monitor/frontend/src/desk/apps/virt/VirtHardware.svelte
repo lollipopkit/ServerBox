@@ -3,18 +3,17 @@
   import { api } from '../../../lib/api'
   import { fmtBytes } from '../../../lib/format'
   import {
-    bootDraft,
     bootOrder,
     cpuChange,
     cpuDraft,
     diskUpdate,
     displayChange,
-    displayDraft,
     gibBytes,
+    hardwareDrafts,
+    keepEdits,
     memoryChange,
     memoryDraft,
     moveItem,
-    nicDraft,
     nicHardware,
     nicUpdate,
     num,
@@ -24,10 +23,7 @@
     sameChange,
     virtErrorText,
     virtRequestText,
-    type CpuDraft,
-    type DisplayDraft,
-    type MemoryDraft,
-    type NicDraft,
+    type HardwareDrafts,
   } from '../../../lib/virt'
   import { untrack } from 'svelte'
   import { LL } from '../../../i18n/i18n-svelte'
@@ -79,13 +75,8 @@
   let adding = $state<'disk' | 'nic' | 'device' | null>(null)
   let generation = 0
 
-  let cpu = $state<CpuDraft>({ sockets: '', cores: '', online: '', type: '' })
-  let mem = $state<MemoryDraft>({ gib: '', minGib: '', swapMib: '' })
-  let disks = $state<Record<string, { grow: string; bus: string; cache: string; media: string }>>({})
-  let nics = $state<Record<string, NicDraft>>({})
-  let display = $state<DisplayDraft>({ protocol: '', listen: '', gpu: '' })
-  let boot = $state<{ key: string; on: boolean }[]>([])
-  let firmware = $state({ uefi: false, secureBoot: false, storage: '' })
+  /// The groups as edited, from the read shown; set with it.
+  let drafts = $state<HardwareDrafts | null>(null)
   let newDisk = $state({ existing: false, pool: '', gib: '32', mountPoint: '', volPool: '', volume: '' })
   let volumes = $state<VirtVolume[] | null>(null)
   let newNic = $state({ network: '', model: '' })
@@ -115,12 +106,14 @@
       open = {}
       adding = null
       hostDevices = null
-      void read(guest.id)
+      void read(guest.id, null)
       void readForm(guest)
     })
   })
 
-  async function read(id: string) {
+  /// Reads the guest, after [sent] when a change was; what else was being
+  /// edited stays.
+  async function read(id: string, sent: VirtHwChange | null) {
     const mine = ++generation
     try {
       const answer = await api.virtHardware(id, sudoPassword ?? undefined)
@@ -130,8 +123,9 @@
         return
       }
       readError = ''
-      if (answer.hardware) reset(answer.hardware)
-      hw = answer.hardware
+      const now = answer.hardware
+      drafts = now && (hw && drafts ? keepEdits($state.snapshot(drafts), hw, now, sent) : hardwareDrafts(now))
+      hw = now
     } catch (e) {
       if (mine === generation) readError = virtRequestText(e)
     }
@@ -154,19 +148,6 @@
     }
   }
 
-  /// Every draft from what was read.
-  function reset(h: VirtHardware) {
-    cpu = cpuDraft(h)
-    mem = memoryDraft(h)
-    disks = Object.fromEntries(
-      h.disks.map((d) => [d.key, { grow: d.size !== null ? String(Math.ceil(d.size / 1024 ** 3)) : '', bus: d.bus ?? '', cache: d.cache ?? 'default', media: '' }]),
-    )
-    nics = Object.fromEntries(h.nics.map((n) => [n.key, nicDraft(n)]))
-    display = displayDraft(h)
-    boot = bootDraft(h)
-    firmware = { uefi: h.firmware?.uefi ?? false, secureBoot: h.firmware?.secure_boot ?? false, storage: '' }
-  }
-
   /// Sends `change` made from the read shown, then reads the guest again. A
   /// read the guest has moved on from is read again, with a notice.
   async function apply(change: VirtHwChange): Promise<boolean> {
@@ -182,13 +163,13 @@
       if (err) {
         if (err.kind === 'conflict') {
           notice = $LL.virtHwConflict()
-          await read(id)
+          await read(id, null)
         } else error = virtErrorText(err)
         return false
       }
       notice = outcomeText(outcome)
       adding = null
-      await read(id)
+      await read(id, change)
       onchanged()
       return true
     } catch (e) {
@@ -217,7 +198,8 @@
         if (err.kind === 'conflict') notice = $LL.virtHwConflict()
         else error = virtErrorText(err)
       }
-      await read(id)
+      if (guest.id !== id) return
+      await read(id, null)
       if (!err) onchanged()
     } catch (e) {
       error = virtRequestText(e)
@@ -415,8 +397,10 @@
   <Card><Spinner class="h-5 w-5" /></Card>
 {/if}
 
-{#if hw}
+{#if hw && drafts}
   {@const h = hw}
+  {@const edit = drafts}
+  {@const { cpu, memory: mem, disks, nics, display, boot, firmware } = edit}
   {@const s = h.support}
 
   {#if h.pending.length > 0}
@@ -864,8 +848,8 @@
               <Checkbox aria-label={$LL.virtHwBootOn({ name: b.key })} bind:checked={b.on} />
               <Badge tone={i === 0 && b.on ? 'accent' : 'neutral'}>{i + 1}</Badge>
               <span class="min-w-0 flex-1 truncate lk-mono text-[13px] {b.on ? 'text-(--text-primary)' : 'text-(--text-tertiary)'}">{bootLabel(b.key)}</span>
-              <IconButton icon="arrow_upward" label={$LL.virtHwUp()} disabled={i === 0} onclick={() => (boot = moveItem(boot, i, -1))} />
-              <IconButton icon="arrow_downward" label={$LL.virtHwDown()} disabled={i === boot.length - 1} onclick={() => (boot = moveItem(boot, i, 1))} />
+              <IconButton icon="arrow_upward" label={$LL.virtHwUp()} disabled={i === 0} onclick={() => (edit.boot = moveItem(boot, i, -1))} />
+              <IconButton icon="arrow_downward" label={$LL.virtHwDown()} disabled={i === boot.length - 1} onclick={() => (edit.boot = moveItem(boot, i, 1))} />
             </li>
           {/each}
         </ul>

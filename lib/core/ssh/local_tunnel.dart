@@ -26,10 +26,9 @@ abstract interface class SshTunnelChannel {
 /// A local TCP listener whose accepted sockets are carried by SSH
 /// direct-tcpip channels.
 ///
-/// [loopback] is the remote-desktop entry point: it always asks the OS for an
-/// ephemeral IPv4 loopback port. [bind] also serves the existing configurable
-/// port-forward feature, which may intentionally expose a chosen interface and
-/// port.
+/// [bindWithDialer] serves the remote desktop, on an ephemeral loopback port,
+/// and the configurable port forwards, which may intentionally expose a chosen
+/// interface and port.
 ///
 /// **A SOCKS tunnel** ([bindSocks]) is a dynamic port forward: each connection
 /// is a SOCKS5 client naming where it wants to go, and that address is dialled
@@ -89,39 +88,13 @@ class SshLocalTunnel {
   bool get isClosed => _closed;
   Future<void> get done => _done.future;
 
-  /// Opens the loopback-only ephemeral listener used by RDP and VNC sessions.
-  static Future<SshLocalTunnel> loopback({
-    required SSHClient client,
-    required String remoteHost,
-    required int remotePort,
-  }) => bind(
-    client: client,
-    remoteHost: remoteHost,
-    remotePort: remotePort,
-    bindHost: InternetAddress.loopbackIPv4.address,
-  );
-
-  /// Opens a configurable local forward while sharing the same lifecycle.
-  static Future<SshLocalTunnel> bind({
-    required SSHClient client,
-    required String remoteHost,
-    required int remotePort,
-    required String bindHost,
-    int bindPort = 0,
-  }) => bindWithDialer(
-    bindHost: bindHost,
-    bindPort: bindPort,
-    sshDone: client.done,
-    dialer: () => forward(client, remoteHost, remotePort),
-  );
-
   /// A direct-tcpip channel on [client] to [remoteHost]:[remotePort].
   static Future<SshTunnelChannel> forward(
     SSHClient client,
     String remoteHost,
     int remotePort,
   ) async =>
-      _DartSshTunnelChannel(await client.forwardLocal(remoteHost, remotePort));
+      DartSshTunnelChannel(await client.forwardLocal(remoteHost, remotePort));
 
   /// The lifecycle seam used by tests and alternative SSH transports.
   ///
@@ -380,19 +353,38 @@ class SshLocalTunnel {
   }
 }
 
-class _DartSshTunnelChannel implements SshTunnelChannel {
-  const _DartSshTunnelChannel(this._channel);
+/// A `dartssh2` forward channel as a tunnel's.
+class DartSshTunnelChannel implements SshTunnelChannel {
+  DartSshTunnelChannel(this._channel);
 
   final SSHForwardChannel _channel;
 
+  /// The server has sent all it had to.
+  var _ended = false;
+
   @override
-  Stream<List<int>> get stream => _channel.stream.cast<List<int>>();
+  late final Stream<List<int>> stream = _channel.stream
+      .cast<List<int>>()
+      .transform(
+        StreamTransformer.fromHandlers(
+          handleDone: (sink) {
+            _ended = true;
+            sink.close();
+          },
+        ),
+      );
 
   @override
   StreamSink<List<int>> get sink => _channel.sink;
 
+  /// Before the server is done, both ways at once: an end of file alone tells
+  /// it that nothing more comes, and it sends the rest of a download that
+  /// nobody reads. After, once what was written has gone out.
   @override
-  Future<void> close() => _channel.close();
+  Future<void> close() async {
+    if (_ended) return _channel.close();
+    _channel.destroy();
+  }
 }
 
 /// Carries bytes between a local [socket] and a tunnel [channel], both ways,

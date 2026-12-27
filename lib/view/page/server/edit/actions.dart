@@ -16,7 +16,9 @@ extension _Tags on _ServerEditPageState {
   }
 
   void _onTagRegistryChanged(TagRegistryState? prev, TagRegistryState next) {
-    syncTagSelectionOnRegistryChange(_tags, prev, next);
+    _baseline.unlessEdited(
+      () => syncTagSelectionOnRegistryChange(_tags, prev, next),
+    );
     final baseline = spi;
     if (baseline == null) return;
     final expectedTags = applyTagRegistryChangeToList(
@@ -472,6 +474,9 @@ extension _Actions on _ServerEditPageState {
     _pendingSudoPassword = value;
     _sudoPasswordDirty = true;
     _hasStoredSudoPassword.value = value != null && value.isNotEmpty;
+    // Always notify EditGuard even when replacing an already-stored password
+    // (`true -> true`), which does not trigger `_hasStoredSudoPassword`.
+    _sudoPasswordRev.value++;
   }
 
   bool get _hasAnySshConfigured {
@@ -1458,19 +1463,14 @@ extension _Actions on _ServerEditPageState {
     context.popSheet();
   }
 
-  void _setCmdTypeDisabled(
-    String display,
-    bool disabled, {
-    bool notify = true,
-  }) {
+  void _setCmdTypeDisabled(String display, bool disabled) {
+    final next = {..._disabledCmdTypes.value};
     if (disabled) {
-      _disabledCmdTypes.value.add(display);
+      next.add(display);
     } else {
-      _disabledCmdTypes.value.remove(display);
+      next.remove(display);
     }
-    if (notify) {
-      _disabledCmdTypes.notify();
-    }
+    _disabledCmdTypes.value = next;
   }
 
   bool _isCmdGroupDisabled(Iterable<ShellCmdType> cmdTypes) {
@@ -1479,10 +1479,15 @@ extension _Actions on _ServerEditPageState {
   }
 
   void _setCmdGroupDisabled(Iterable<ShellCmdType> cmdTypes, bool disabled) {
+    final next = {..._disabledCmdTypes.value};
     for (final cmdType in cmdTypes) {
-      _setCmdTypeDisabled(cmdType.displayName, disabled, notify: false);
+      if (disabled) {
+        next.add(cmdType.displayName);
+      } else {
+        next.remove(cmdType.displayName);
+      }
     }
-    _disabledCmdTypes.notify();
+    _disabledCmdTypes.value = next;
   }
 
   String _cmdTypeTitle(ShellCmdType cmdType) {

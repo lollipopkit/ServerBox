@@ -30,6 +30,7 @@ use sqlx::SqlitePool;
 use sbm_parser::desktop::{self, ProfileInput};
 
 use super::machine;
+use super::revision;
 use super::server::AppState;
 use super::ws::audit::{Action, Event, Kind, Outcome};
 
@@ -110,7 +111,7 @@ pub async fn list(
         return Ok(refused);
     }
     match load(&state.db).await {
-        Ok(desktops) => Ok(HttpResponse::Ok().json(&response(desktops))),
+        Ok(desktops) => Ok(answer(desktops)),
         Err(e) => Ok(super::respond::internal(&e)),
     }
 }
@@ -135,6 +136,15 @@ pub async fn replace(
         .collect::<Vec<_>>()
         .join(", ");
     let what = format!("desktops replace: {names}");
+    let _turn = revision::turn().await;
+    match load(&state.db).await {
+        Ok(now) => {
+            if let Some(refused) = revision::moved(&req, &now) {
+                return Ok(refused);
+            }
+        }
+        Err(e) => return Ok(super::respond::internal(&e)),
+    }
     match store(&state.db, &desktops).await {
         Ok(()) => {
             Event::new(Kind::Machine, Action::Open, Outcome::Ok)
@@ -142,7 +152,7 @@ pub async fn replace(
                 .detail(&what)
                 .record(&state.db)
                 .await;
-            Ok(HttpResponse::Ok().json(&response(desktops)))
+            Ok(answer(desktops))
         }
         Err(e) => {
             Event::new(Kind::Machine, Action::Close, Outcome::Error)
@@ -153,6 +163,11 @@ pub async fn replace(
             Ok(super::respond::internal(&e))
         }
     }
+}
+
+fn answer(desktops: Vec<Desktop>) -> HttpResponse {
+    let view = response(desktops);
+    revision::answer(&view, &view.desktops)
 }
 
 fn response(desktops: Vec<Desktop>) -> ListResponse {

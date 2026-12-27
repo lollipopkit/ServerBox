@@ -9,6 +9,7 @@
   } from './SnippetForm.svelte'
   import { LL } from '../../../i18n/i18n-svelte'
   import { api } from '../../../lib/api'
+  import { rewrite } from '../../../lib/rewrite'
   import { servers } from '../../../lib/servers.svelte'
   import { useScope } from '../../../lib/scope.svelte'
   import { snippetPlanRefusalText, snippetRefusalText } from '../../../lib/snippetRefusal'
@@ -52,6 +53,8 @@
 
   async function load(serverId = servers.currentId) {
     loading = true
+    busy = false
+    view = null
     error = ''
     try {
       const next = await api.getSnippets()
@@ -81,42 +84,53 @@
   /// takes: the order is part of what is stored, so there is no smaller
   /// expression for a move, and an add, a change and a removal are the same
   /// request with a different list.
-  async function save(snippets: Snippet[], done: string) {
+  async function save(change: (now: Snippet[]) => Snippet[], done: string) {
+    const entry = servers.current
+    // Not read yet: what would be sent is a library of the change alone.
+    if (!view || !entry) return false
+    const serverId = entry.id
     busy = true
     notice = ''
     actionError = ''
     try {
-      view = await api.updateSnippets(snippets)
+      const saved = await rewrite(
+        view,
+        () => api.getSnippets(entry),
+        (now) => api.updateSnippets(change(now.snippets), now.revision, entry),
+        (latest) => {
+          if (!stale(serverId)) view = latest
+        },
+      )
+      if (stale(serverId)) return false
+      view = saved
       notice = done
       return true
     } catch (e) {
+      if (stale(serverId)) return false
       // A refusal made before anything was stored, as its own code.
       actionError = snippetRefusalText(e)
       return false
     } finally {
-      busy = false
+      if (!stale(serverId)) busy = false
     }
   }
 
   async function submit(snippet: Snippet, original: Snippet | null) {
-    // Not read yet: what would be sent is a library of this one alone.
-    if (!view) return
-    const snippets = view.snippets
     // Matched by id, which is a snippet's identity: matching by position would
     // replace whichever snippet a rename had pushed out of the way.
-    const next = original
-      ? snippets.map((entry) => (entry.id === original.id ? snippet : entry))
-      : [...snippets, snippet]
+    const put = (now: Snippet[]) =>
+      now.some((entry) => entry.id === original?.id)
+        ? now.map((entry) => (entry.id === original?.id ? snippet : entry))
+        : [...now, snippet]
     // The dialog stays open on a refusal so the field that caused it is still
     // there to be corrected.
-    if (await save(next, $LL.snippetDoneSaved({ name: snippet.name }))) editing = undefined
+    if (await save(put, $LL.snippetDoneSaved({ name: snippet.name }))) editing = undefined
   }
 
   async function remove() {
     const snippet = opened
-    if (!snippet || !view) return
-    const next = view.snippets.filter((entry) => entry.id !== snippet.id)
-    if (await save(next, $LL.snippetDoneDeleted({ name: snippet.name }))) {
+    if (!snippet) return
+    if (await save((now) => now.filter((entry) => entry.id !== snippet.id), $LL.snippetDoneDeleted({ name: snippet.name }))) {
       opened = null
       removing = false
     }

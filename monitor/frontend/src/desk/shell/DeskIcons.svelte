@@ -119,6 +119,8 @@
       ondblclick={() => open(icon)}
       oncontextmenu={(e) => menu(e, icon)}
       onkeydown={(e) => {
+        // Typed into the name being edited, which is inside.
+        if (e.target !== e.currentTarget) return
         if (e.key === 'Enter') open(icon)
         if (e.key === 'F2') void startRename(icon)
       }}
@@ -136,6 +138,8 @@
           maxlength="64"
           onpointerdown={(e) => e.stopPropagation()}
           onkeydown={(e) => {
+            // The keys that end an input method's composition are its own.
+            if (e.isComposing) return
             if (e.key === 'Enter') commitRename()
             if (e.key === 'Escape') renaming = null
           }}

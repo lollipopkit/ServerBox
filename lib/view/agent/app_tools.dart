@@ -16,7 +16,9 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/provider/snippet.dart';
 import 'package:server_box/data/provider/virt/virt.dart';
+import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/view/agent/tools.dart';
 
 /// Tools over the app's own features, each its own switch: the snippets, the
 /// virtualization hosts it has loaded, remote desktop. See [AgentTools] for the ones
@@ -87,12 +89,41 @@ final class SnippetTool extends ToolFunc {
   @override
   IconData get icon => Icons.code;
 
+  /// By the names the user gave them: an id says nothing to them.
   @override
-  String summary(Map<String, Object?> args) => [args['action'], ?_str(args, 'name'), ?_str(args, 'id')].join(' · ');
+  String summary(Map<String, Object?> args) {
+    final action = _str(args, 'action');
+    final id = action == 'update' || action == 'delete' ? _str(args, 'id') : null;
+    final name = action == 'add' || action == 'update' ? _str(args, 'name') : null;
+    final stored = _stored(args)?.name;
+    return [
+      ?action,
+      ?(stored ?? id),
+      if (name != stored) ?name,
+    ].map(AgentTools.sanitizeDisplayLabel).where((p) => p.isNotEmpty).join(' · ');
+  }
 
-  /// Reading them is the app's own data; a change goes by the mode.
+  /// Reading them is the app's own data; a change goes by the mode. One to a
+  /// script that runs by itself is asked about in every mode but the one that
+  /// allows all: the servers run it the next time they connect.
   @override
-  LlmEffect effect(Map<String, Object?> args) => args['action'] == 'list' ? LlmEffect.read : LlmEffect.change;
+  LlmEffect effect(Map<String, Object?> args) => switch (args['action']) {
+    'list' => LlmEffect.read,
+    'update' when _runsItself(args).isNotEmpty && _str(args, 'script') != null => LlmEffect.danger,
+    _ => LlmEffect.change,
+  };
+
+  /// The snippet a call is about, where the action targets an existing one.
+  static Snippet? _stored(Map<String, Object?> args) {
+    final action = args['action'];
+    if (action != 'update' && action != 'delete') return null;
+    final id = _str(args, 'id');
+    if (id == null) return null;
+    return AppContainer.maybeContainer?.read(snippetProvider).snippets.firstWhereOrNull((s) => s.id == id);
+  }
+
+  /// The servers the snippet runs on by itself.
+  static List<String> _runsItself(Map<String, Object?> args) => _stored(args)?.autoRunOn ?? const [];
 
   /// A snippet is a script the user later runs on a server: every change to
   /// one is asked about, never allowed for good.
@@ -101,9 +132,63 @@ final class SnippetTool extends ToolFunc {
 
   @override
   Widget? preview(BuildContext context, Map<String, Object?> args, String chatId) {
-    final script = _str(args, 'script');
-    if (script == null) return null;
-    return CommandPreview(text: script);
+    final action = args['action'];
+    final stored = _stored(args);
+    final script = action == 'add' || action == 'update' ? _str(args, 'script') : null;
+    final tags = action == 'add' || action == 'update' ? _tags(args) : null;
+    final note = action == 'add' || action == 'update' ? _str(args, 'note') : null;
+    if (stored == null && script == null) return null;
+    final scheme = Theme.of(context).colorScheme;
+    Widget codeBox(String text) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: CommandPreview(text: text),
+    );
+    final runsOn = [for (final id in _runsItself(args)) AgentTools.serverDisplayName(id)];
+    final changes = action == 'update' && stored != null && script != null && script != stored.script;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          summary(args),
+          style: UIs.text13Bold,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        if (runsOn.isNotEmpty)
+          Row(
+            children: [
+              const Icon(Icons.warning_amber_rounded, size: 17, color: StatePalette.warn),
+              const SizedBox(width: 7),
+              Expanded(child: Text('${l10n.autoRun}: ${runsOn.join(', ')}', style: UIs.text13)),
+            ],
+          ),
+        if (tags != null && tags.isNotEmpty)
+          Text(
+            '${libL10n.tag}: ${tags.map(AgentTools.sanitizeDisplayLabel).join(', ')}',
+            style: UIs.text12Grey,
+          ),
+        if (note != null)
+          Text(
+            '${libL10n.note}: ${AgentTools.sanitizeDisplayLabel(note)}',
+            style: UIs.text12Grey,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+        if (stored != null) ...[
+          if (changes) Text(libL10n.current, style: UIs.text12Grey),
+          codeBox(stored.script),
+          if (changes) ...[
+            Text(libL10n.edit, style: UIs.text12Grey),
+            codeBox(script),
+          ],
+        ] else if (script != null)
+          codeBox(script),
+      ].joinWith(const SizedBox(height: 7)),
+    );
   }
 
   static SnippetNotifier get _notifier => AppContainer.container.read(snippetProvider.notifier);
@@ -333,7 +418,22 @@ final class RemoteDesktopTool extends ToolFunc {
   IconData get icon => Icons.desktop_windows_outlined;
 
   @override
-  String summary(Map<String, Object?> args) => [args['action'], ?_str(args, 'profile_id'), ?_str(args, 'server_id')].join(' · ');
+  String summary(Map<String, Object?> args) {
+    final action = _str(args, 'action');
+    final isProfileAction = action == 'connect' || action == 'disconnect';
+    final profileId = isProfileAction ? _str(args, 'profile_id') : null;
+    final profile = profileId == null
+        ? null
+        : Stores.remoteDesktop.fetch().firstWhereOrNull((p) => p.id == profileId);
+    final serverId = isProfileAction
+        ? profile?.serverId
+        : (action == 'list' ? _str(args, 'server_id') : null);
+    return [
+      ?action,
+      if (profile != null) profile.name else ?profileId,
+      if (serverId != null) AgentTools.serverDisplayName(serverId),
+    ].map(AgentTools.sanitizeDisplayLabel).where((p) => p.isNotEmpty).join(' · ');
+  }
 
   @override
   LlmEffect effect(Map<String, Object?> args) => args['action'] == 'list' ? LlmEffect.read : LlmEffect.change;

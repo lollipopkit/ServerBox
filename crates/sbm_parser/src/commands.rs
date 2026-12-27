@@ -65,7 +65,12 @@ impl CommandSpec {
 /// Linux(App `StatusCmdType`)
 pub const LINUX: &[CommandSpec] = &[
     CommandSpec { key: ECHO, cmd: "echo __linux" },
-    CommandSpec { key: TIME, cmd: "date +%s" },
+    CommandSpec {
+        key: TIME,
+        // The second line is what rates are taken over: hundredths, where the
+        // first has whole seconds, and no jump when the clock is set.
+        cmd: r#"date +%s; { read -r up _ < /proc/uptime; } 2>/dev/null && echo "$up" || true"#,
+    },
     CommandSpec {
         key: NET,
         // `read` rather than `$(cat …)`, here and for the sensors: a process
@@ -233,7 +238,7 @@ pub const BSD: &[CommandSpec] = &[
 /// Windows PowerShell(App `WindowsStatusCmdType`)
 pub const WINDOWS: &[CommandSpec] = &[
     CommandSpec { key: ECHO, cmd: "echo __windows" },
-    CommandSpec { key: TIME, cmd: "[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()" },
+    CommandSpec { key: TIME, cmd: "[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()" },
     CommandSpec {
         key: NET,
         cmd: r#"$s1 = @(Get-WmiObject Win32_PerfRawData_Tcpip_NetworkInterface | Select-Object Name, BytesReceivedPersec, BytesSentPersec, Timestamp_Sys100NS); Start-Sleep -Seconds 1; $s2 = @(Get-WmiObject Win32_PerfRawData_Tcpip_NetworkInterface | Select-Object Name, BytesReceivedPersec, BytesSentPersec, Timestamp_Sys100NS); @($s1, $s2) | ConvertTo-Json -Depth 5"#,

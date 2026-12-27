@@ -13,7 +13,7 @@ import 'package:server_box/data/provider/file_transfer.dart';
 import 'package:server_box/data/provider/private_key.dart';
 import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
-import 'package:server_box/data/provider/server/single.dart';
+import 'package:server_box/data/provider/server/reconnect.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
 import 'package:server_box/data/store/pending_ref.dart';
@@ -221,18 +221,18 @@ void _reload(
       final broadRefresh =
           (reloadServers && serverRecordsRewritten) || topologyDiffUnknown;
       if (reloadRouteTopology) {
+        final kept = broadRefresh
+            ? const <String>[]
+            : serversKeptConnected(providers.read, affectedTopologyServers);
         await notifier.reloadRoutes(refreshConnections: broadRefresh);
         if (!broadRefresh &&
-            affectedTopologyServers.isNotEmpty &&
+            kept.isNotEmpty &&
             identical(AppContainer.maybeContainer, providers)) {
-          final serversState = providers.read(serversProvider);
-          for (final sid in affectedTopologyServers) {
-            if (!serversState.servers.containsKey(sid)) continue;
-            if (serversState.manualDisconnectedIds.contains(sid)) continue;
-            final srvNotifier = providers.read(serverProvider(sid).notifier);
-            srvNotifier.closeConnection();
-            unawaited(srvNotifier.refresh());
-          }
+          reconnectServers(
+            providers.read,
+            kept,
+            why: 'topology reload',
+          );
         }
         return;
       }

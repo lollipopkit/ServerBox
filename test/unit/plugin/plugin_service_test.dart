@@ -272,9 +272,6 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   @override
   Future<ffi.PluginAsset> readAsset(String pluginId, String path) async =>
       throw UnimplementedError();
-
-  @override
-  String validateUiJson(String jsonStr) => jsonStr;
 }
 
 void main() {
@@ -3009,9 +3006,6 @@ final class _StubProbeMetricsBackend implements PluginMetricsBackend {
     List<(String, String)> labels = const [],
     int windowSecs = 0,
   }) => const [];
-
-  @override
-  int revision(String targetId) => _revs[targetId] ?? 0;
 
   @override
   ({int revision, Map<String, int> byPlugin}) revisionsSnapshot(

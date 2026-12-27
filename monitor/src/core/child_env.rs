@@ -123,7 +123,7 @@ pub fn is_sensitive_env_key(key: &str) -> bool {
     if SENSITIVE_SUFFIXES.iter().any(|s| upper.ends_with(s)) {
         return true;
     }
-    if is_basic_runtime_var(key) {
+    if is_basic_runtime_var(key) || crate::core::config::AMBIENT.contains(&upper.as_str()) {
         return false;
     }
     crate::core::config::loaded_dotenv_keys()

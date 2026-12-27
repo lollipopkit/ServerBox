@@ -140,7 +140,7 @@ class MonitorOverviewNotifier extends _$MonitorOverviewNotifier {
       ),
     );
     // A disposed notifier answers nothing more: what was asked before it went
-    // finds no client (see [_run], [checkUpdate]).
+    // finds no client (see [_run]).
     ref.onDispose(() {
       _poll?.dispose();
       _poll = null;
@@ -214,28 +214,6 @@ class MonitorOverviewNotifier extends _$MonitorOverviewNotifier {
       _run((c) => c.audit(before: before, kind: kind, result: result));
 
   Future<MonitorLive> live() => _run((c) => c.live());
-
-  /// Has the agent read its releases again (at most once a minute).
-  Future<void> checkUpdate() async {
-    final holder = _holder;
-    if (holder == null) throw StateError('No monitor agent for $serverId');
-    String? answeringNodeId;
-    RouteGraph? answeringGraph;
-    final update = await holder.run(
-      (c) => c.update(check: true),
-      onLease: (lease) {
-        answeringNodeId = lease.route.nodeId;
-        answeringGraph = lease.connection.dialedGraph;
-      },
-    );
-    if (ref.mounted && identical(holder, _holder)) {
-      state = state.copyWith(
-        update: update,
-        updateNodeId: answeringNodeId,
-        updateGraph: answeringGraph,
-      );
-    }
-  }
 
   Future<void> endSession(String id) => _run((c) => c.endSession(id));
 

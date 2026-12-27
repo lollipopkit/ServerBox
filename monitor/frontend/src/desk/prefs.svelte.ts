@@ -8,9 +8,6 @@ import type { DeskStorage } from './storage'
 export const WALLPAPERS = ['bloom', 'dusk', 'nightfall', 'graphite'] as const
 export type WallpaperPreset = (typeof WALLPAPERS)[number]
 
-/// The first is the default (stored as `null`): ClawBox's berry.
-export const ACCENTS = ['#8b2252', '#2563eb', '#7c3aed', '#dc2626', '#ea580c', '#ca8a04', '#16a34a', '#0891b2', '#525252']
-
 export function defaults(): DeskPreferences {
   return {
     accent: null,
@@ -53,6 +50,7 @@ export class DeskPrefs {
   #saves = 0
   #saving: Promise<void> = Promise.resolve()
   #loadSeq = 0
+  #wallpaperSeq = 0
   #closed = false
 
   constructor(storage: DeskStorage) {
@@ -99,19 +97,29 @@ export class DeskPrefs {
       this.onboarded = onboarded
       // A preference newer than what was stored takes its default.
       this.value = this.#unsaved.reduce<DeskPreferences>((now, change) => ({ ...now, ...change(now) }), { ...defaults(), ...preferences })
-      if (wallpaperSha !== this.#wallpaperSha) {
-        const nextUrl = wallpaperSha ? await this.#storage.wallpaperUrl() : null
-        if (this.#closed || seq !== this.#loadSeq) {
-          if (nextUrl) URL.revokeObjectURL(nextUrl)
-          return
-        }
-        this.#setWallpaperUrl(nextUrl)
-        this.#wallpaperSha = wallpaperSha
-      }
+      // Beside the rest: the desk does not wait for a picture.
+      if (wallpaperSha !== this.#wallpaperSha) void this.#readWallpaper(wallpaperSha, seq)
     } catch {
       // What is shown stands: the defaults, or what was read last.
     }
     if (!this.#closed && seq === this.#loadSeq) this.loaded = true
+  }
+
+  async #readWallpaper(sha: string | null, seq: number) {
+    const wpSeq = ++this.#wallpaperSeq
+    let url: string | null
+    try {
+      url = sha ? await this.#storage.wallpaperUrl() : null
+    } catch {
+      // The next load asks again.
+      return
+    }
+    if (this.#closed || seq !== this.#loadSeq || wpSeq !== this.#wallpaperSeq) {
+      if (url) URL.revokeObjectURL(url)
+      return
+    }
+    this.#setWallpaperUrl(url)
+    this.#wallpaperSha = sha
   }
 
   /// [patch] as a function where it is made from what the preferences are.
@@ -222,7 +230,9 @@ export class DeskPrefs {
   }
 
   async removeCustomWallpaper() {
+    this.#wallpaperSeq++
     await this.#storage.deleteWallpaper()
+    this.#wallpaperSeq++
     this.#setWallpaperUrl(null)
     this.#wallpaperSha = null
     if (this.value.wallpaper === 'custom') this.update({ wallpaper: 'preset:bloom' })

@@ -52,7 +52,7 @@ use std::time::Duration;
 
 use ironrdp_rdcleanpath::{DetectionResult, RDCleanPath, RDCleanPathPdu};
 use ntex::rt::spawn;
-use ntex::service::fn_service;
+use ntex::service::{BindCtx, Ctx, Service};
 use ntex::util::Bytes;
 use ntex::web::ws::{CloseCode, Frame, Message};
 use ntex::web::{HttpRequest, HttpResponse};
@@ -67,7 +67,7 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
 use super::audit::{self, Action, Event, Kind, Outcome};
-use super::upgrade::WsSink;
+use super::upgrade::{QueueGate, WsSink};
 use super::live::{Ending, LiveKind};
 use super::ticket::Purpose;
 use crate::api::authz;
@@ -213,50 +213,85 @@ fn handler(
         });
     }
 
-    fn_service(move |frame: Frame| {
-        let ctx = ctx.clone();
-        let sink = sink.clone();
-        let phase = phase.clone();
-        async move {
-            match frame {
-                Frame::Binary(data) => Ok(on_input(&ctx, &sink, &phase, data.to_vec()).await),
-                Frame::Continuation(
-                    Item::FirstBinary(data) | Item::Continue(data) | Item::Last(data),
-                ) => Ok(on_input(&ctx, &sink, &phase, data.to_vec()).await),
-                Frame::Ping(payload) => Ok(Some(Message::Pong(payload))),
-                Frame::Pong(_) => Ok(None),
-                // Nothing here is text: the wrong endpoint, not a bad message.
-                Frame::Text(_) | Frame::Continuation(Item::FirstText(_)) => {
-                    *phase.borrow_mut() = Phase::Done;
-                    Ok(Some(Message::Close(Some(CloseCode::Unsupported.into()))))
-                }
-                Frame::Close(_) => {
-                    *phase.borrow_mut() = Phase::Done;
-                    Ok(Some(Message::Close(Some(CloseCode::Normal.into()))))
-                }
+    Relay { ctx, sink, phase, gate: QueueGate::default() }
+}
+
+/// One socket's frames: the request, then bytes for the server.
+struct Relay {
+    ctx: Rc<ConnCtx>,
+    sink: WsSink,
+    phase: Rc<RefCell<Phase>>,
+    gate: QueueGate,
+}
+
+impl Service<WsSink, Frame> for Relay {
+    type Res = Option<Message>;
+    type Error = WebError;
+
+    fn bind(&self, ctx: BindCtx<'_>) {
+        self.gate.bind(ctx);
+    }
+
+    /// Not ready while the queue towards the server is full.
+    async fn ready(&self, _: Ctx<'_, Self, WsSink>) -> Result<(), Self::Error> {
+        self.gate.ready(running(&self.phase)).await;
+        Ok(())
+    }
+
+    async fn call(
+        &self,
+        frame: Frame,
+        _: Ctx<'_, Self, WsSink>,
+    ) -> Result<Self::Res, Self::Error> {
+        let phase = &self.phase;
+        match frame {
+            Frame::Binary(data)
+            | Frame::Continuation(
+                Item::FirstBinary(data) | Item::Continue(data) | Item::Last(data),
+            ) => Ok(on_input(&self.ctx, &self.sink, &self.gate, phase, data.to_vec()).await),
+            Frame::Ping(payload) => Ok(Some(Message::Pong(payload))),
+            Frame::Pong(_) => Ok(None),
+            // Nothing here is text: the wrong endpoint, not a bad message.
+            Frame::Text(_) | Frame::Continuation(Item::FirstText(_)) => {
+                *phase.borrow_mut() = Phase::Done;
+                Ok(Some(Message::Close(Some(CloseCode::Unsupported.into()))))
+            }
+            Frame::Close(_) => {
+                *phase.borrow_mut() = Phase::Done;
+                Ok(Some(Message::Close(Some(CloseCode::Normal.into()))))
             }
         }
-    })
+    }
+}
+
+/// The queue towards the server, while the session runs.
+fn running(phase: &RefCell<Phase>) -> Option<mpsc::Sender<Vec<u8>>> {
+    match &*phase.borrow() {
+        Phase::Running(sender) => Some(sender.clone()),
+        _ => None,
+    }
 }
 
 async fn on_input(
     ctx: &Rc<ConnCtx>,
     sink: &WsSink,
+    gate: &QueueGate,
     phase: &Rc<RefCell<Phase>>,
     data: Vec<u8>,
 ) -> Option<Message> {
     if data.is_empty() {
         return None;
     }
+    // Sent on a copy of the queue's end: calls overlap, and a frame that found
+    // the phase taken out for another one still waiting was dropped.
+    if let Some(sender) = running(phase) {
+        let failed = gate.send(&sender, data).await.is_err();
+        return failed.then(|| error_pdu(&RDCleanPathPdu::new_general_error()));
+    }
     // Taken out of the cell in its own statement: the disconnect and timeout
     // tasks write it, so a borrow held across an await would panic.
     let previous = std::mem::replace(&mut *phase.borrow_mut(), Phase::Done);
     let mut buffer = match previous {
-        Phase::Running(sender) => {
-            let failed = sender.send(data).await.is_err();
-            *phase.borrow_mut() = Phase::Running(sender);
-            return failed.then(|| error_pdu(&RDCleanPathPdu::new_general_error()));
-        }
         Phase::Request(buffer) => buffer,
         done => {
             *phase.borrow_mut() = done;

@@ -92,6 +92,10 @@
     void servers.currentId
     view = null
     backups = null
+    // Asked about the server left.
+    asking = null
+    restoring = null
+    keyOpen = false
     if (servers.authenticated) void load()
   })
 
@@ -148,7 +152,8 @@
     keyOpen = false
     formError = null
     behindPassword($LL.monitorBackupKeyReauth(), async (own) => {
-      fill(await api.setMonitorBackupKey(chosen, own))
+      // Not `fill`: the folder form may hold changes not saved yet.
+      view = await api.setMonitorBackupKey(chosen, own)
       passphrase = ''
       passphraseAgain = ''
       follow()
@@ -179,8 +184,10 @@
           clearInterval(timer)
           void list()
         }
-      } catch {
-        clearInterval(timer)
+      } catch (e) {
+        // One lost answer does not end the backup; a session that is over does
+        // end the asking.
+        if (stale(serverId) || (e instanceof ApiError && (e.status === 401 || e.status === 403))) clearInterval(timer)
       }
     }, 1500)
   }
@@ -207,13 +214,14 @@
     asking = {
       message: $LL.monitorBackupRestoreReauth({ when: when(file.created_at) }),
       run: async (own) => {
+        const serverId = servers.currentId
         try {
           const done = await api.restoreMonitorBackup(file.name, chosen, own)
           restorePassphrase = ''
           // The password is the backup's now: this session is over. The
           // sign-in screen says what happened.
           const next = done.restart ? $LL.monitorBackupRestoredRestarting() : $LL.monitorBackupRestoredRestart()
-          servers.logout(servers.currentId, undefined, `${next} ${$LL.monitorBackupRestoredSignIn()}`)
+          servers.logout(serverId, undefined, `${next} ${$LL.monitorBackupRestoredSignIn()}`)
         } catch (e) {
           // A wrong passphrase is the passphrase's to retype, not the password's.
           if (e instanceof ApiError && e.status !== 401 && e.status !== 403 && e.status !== 429) {

@@ -23,16 +23,6 @@ use sbm_parser::protocol;
 
 pub struct Protocol;
 
-/// The protocol the client named, kept on the request for handlers that inspect it.
-#[derive(Clone, Copy)]
-struct ClientProtocol(u32);
-
-/// What [req]'s client speaks; [`protocol::UNNAMED`] where nothing said
-/// (exempt routes, a scope without the middleware).
-pub fn client_of(req: &ntex::web::HttpRequest) -> u32 {
-    req.extensions().get::<ClientProtocol>().map_or(protocol::UNNAMED, |c| c.0)
-}
-
 impl<S, St> Middleware<S, St> for Protocol {
     type Service = ProtocolService<S>;
 
@@ -67,11 +57,7 @@ where
             || is_ws_upgrade(&req);
         if !exempt {
             let named = req.headers().get(protocol::HEADER).map(|v| v.to_str().unwrap_or(""));
-            let client = protocol::client_protocol(named);
-            if let Some(p) = client {
-                req.extensions_mut().insert(ClientProtocol(p));
-            }
-            let refusal = match client {
+            let refusal = match protocol::client_protocol(named) {
                 None => Some(HttpResponse::BadRequest().json(&serde_json::json!({ "error": "bad_protocol" }))),
                 Some(p) if !protocol::agent_serves(p) => Some(
                     HttpResponse::builder(StatusCode::UPGRADE_REQUIRED).json(&serde_json::json!({

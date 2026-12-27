@@ -102,10 +102,12 @@
     diff = null
     try {
       const answer = await api.virtSnapshotDiff(guest.id, s.name, sudoPassword ?? undefined)
+      // Closed, or another one opened, since.
+      if (diffFor !== s.name) return
       if (answer.error) error = virtErrorText(answer.error)
       else diff = answer.diff
     } catch (e) {
-      error = virtRequestText(e)
+      if (diffFor === s.name) error = virtRequestText(e)
     }
   }
 

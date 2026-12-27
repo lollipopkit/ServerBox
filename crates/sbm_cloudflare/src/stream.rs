@@ -1,9 +1,12 @@
 use std::fmt;
 use std::io;
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
+use std::time::Duration;
 
-use futures_util::{Sink, Stream};
+use futures_util::stream::FuturesUnordered;
+use futures_util::{Sink, Stream, StreamExt};
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
@@ -22,6 +25,9 @@ use crate::{Client, Error};
 
 const MAX_MESSAGE: usize = 32 * 1024;
 const MAX_WS_BUFFER: usize = 4 * 1024 * 1024;
+
+/// How long one address has before the next is tried beside it (RFC 8305).
+const NEXT_ADDRESS_AFTER: Duration = Duration::from_millis(250);
 
 /// What to show Access.
 #[derive(Clone, Default)]
@@ -160,7 +166,10 @@ impl Client {
         let tls = self.tls.clone();
         let connect_fut = async move {
             let tcp = match &host {
-                Host::Domain(domain) => TcpStream::connect((*domain, port)).await,
+                Host::Domain(domain) => match tokio::net::lookup_host((*domain, port)).await {
+                    Ok(addresses) => first_to_answer(addresses, TcpStream::connect).await,
+                    Err(e) => Err(e),
+                },
                 Host::Ipv4(ip) => TcpStream::connect((*ip, port)).await,
                 Host::Ipv6(ip) => TcpStream::connect((*ip, port)).await,
             }
@@ -201,6 +210,69 @@ impl Client {
                     "timed out connecting to Cloudflare tunnel",
                 )))
             })?
+    }
+}
+
+/// Interleaves IPv6 and IPv4 addresses per RFC 8305 (Happy Eyeballs v2),
+/// preserving relative order within each family and starting with whichever
+/// family the resolver returned first.
+fn interleave_families(addresses: impl Iterator<Item = SocketAddr>) -> Vec<SocketAddr> {
+    let mut first_v6 = None;
+    let mut v6 = std::collections::VecDeque::new();
+    let mut v4 = std::collections::VecDeque::new();
+    for addr in addresses {
+        if first_v6.is_none() {
+            first_v6 = Some(addr.is_ipv6());
+        }
+        if addr.is_ipv6() {
+            v6.push_back(addr);
+        } else {
+            v4.push_back(addr);
+        }
+    }
+    let mut out = Vec::with_capacity(v6.len() + v4.len());
+    let mut take_v6 = first_v6.unwrap_or(true);
+    while !v6.is_empty() || !v4.is_empty() {
+        let next = if take_v6 {
+            v6.pop_front().or_else(|| v4.pop_front())
+        } else {
+            v4.pop_front().or_else(|| v6.pop_front())
+        };
+        if let Some(addr) = next {
+            out.push(addr);
+        }
+        take_v6 = !take_v6;
+    }
+    out
+}
+
+/// Dials [addresses] in Happy-Eyeballs order, each beside the ones still
+/// waiting, and keeps the first to answer. One after the other, an address that
+/// never answers (IPv6 on a network that drops it) uses up the time the next
+/// one needed.
+async fn first_to_answer<T, F>(
+    addresses: impl Iterator<Item = SocketAddr>,
+    dial: impl Fn(SocketAddr) -> F,
+) -> io::Result<T>
+where
+    F: Future<Output = io::Result<T>>,
+{
+    let mut addresses = interleave_families(addresses).into_iter().peekable();
+    let mut dials = FuturesUnordered::new();
+    let mut refused = io::Error::new(io::ErrorKind::NotFound, "the name has no address");
+    loop {
+        if let Some(next) = addresses.next() {
+            dials.push(dial(next));
+        }
+        let has_more = addresses.peek().is_some();
+        tokio::select! {
+            Some(answer) = dials.next() => match answer {
+                Ok(connection) => return Ok(connection),
+                Err(e) => refused = e,
+            },
+            () = tokio::time::sleep(NEXT_ADDRESS_AFTER), if has_more => {}
+            else => return Err(refused),
+        }
     }
 }
 
@@ -294,5 +366,68 @@ impl AsyncWrite for TunnelStream {
             }
             Err(error) => Poll::Ready(Err(io_error(error))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::pending;
+
+    use super::*;
+
+    fn address(last: u8) -> SocketAddr {
+        SocketAddr::from(([192, 0, 2, last], 443))
+    }
+
+    #[tokio::test]
+    async fn an_address_that_never_answers_does_not_hold_up_the_next() {
+        let dial = |to: SocketAddr| async move {
+            if to == address(1) { pending().await } else { Ok(to) }
+        };
+        let answered = tokio::time::timeout(
+            Duration::from_secs(5),
+            first_to_answer([address(1), address(2)].into_iter(), dial),
+        );
+        assert_eq!(answered.await.unwrap().unwrap(), address(2));
+    }
+
+    #[tokio::test]
+    async fn a_slow_address_still_wins_over_later_ones_that_refuse() {
+        let dial = |to: SocketAddr| async move {
+            if to != address(1) {
+                return Err(io::ErrorKind::ConnectionRefused.into());
+            }
+            tokio::time::sleep(NEXT_ADDRESS_AFTER * 3).await;
+            Ok(to)
+        };
+        let addresses = [address(1), address(2), address(3)];
+        assert_eq!(first_to_answer(addresses.into_iter(), dial).await.unwrap(), address(1));
+    }
+
+    #[tokio::test]
+    async fn the_last_refusal_is_what_is_reported() {
+        let dial = |to: SocketAddr| async move {
+            Err::<(), _>(io::Error::from(if to == address(1) {
+                io::ErrorKind::TimedOut
+            } else {
+                io::ErrorKind::ConnectionRefused
+            }))
+        };
+        let refused = first_to_answer([address(1), address(2)].into_iter(), dial).await.unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::ConnectionRefused);
+        let nothing = first_to_answer(std::iter::empty(), dial).await.unwrap_err();
+        assert_eq!(nothing.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn interleave_families_alternates_ipv6_and_ipv4() {
+        let v6a: SocketAddr = "[2001:db8::1]:443".parse().unwrap();
+        let v6b: SocketAddr = "[2001:db8::2]:443".parse().unwrap();
+        let v4a: SocketAddr = "192.0.2.1:443".parse().unwrap();
+        let v4b: SocketAddr = "192.0.2.2:443".parse().unwrap();
+        assert_eq!(
+            interleave_families([v6a, v6b, v4a, v4b].into_iter()),
+            vec![v6a, v4a, v6b, v4b]
+        );
     }
 }

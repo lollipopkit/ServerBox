@@ -25,7 +25,7 @@ import {
   virtErrorText,
   vmidList,
 } from '../lib/virt'
-import type { VirtBackup, VirtBackupIssue, VirtBackupJob, VirtError, VirtGuest, VirtHostView, VirtPool } from '../types'
+import type { VirtBackup, VirtBackupIssue, VirtBackupJob, VirtCreateForm, VirtError, VirtGuest, VirtHostView, VirtPool } from '../types'
 
 vi.mock('../lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
@@ -41,6 +41,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
     checkBackupSchedule: vi.fn(),
     virtStorage: vi.fn(),
     loadVirt: vi.fn(),
+    createForm: vi.fn(),
   },
 }))
 const virtBackups = vi.mocked(api.virtBackups)
@@ -54,6 +55,7 @@ const runBackupJob = vi.mocked(api.runBackupJob)
 const checkBackupSchedule = vi.mocked(api.checkBackupSchedule)
 const virtStorage = vi.mocked(api.virtStorage)
 const loadVirt = vi.mocked(api.loadVirt)
+const createForm = vi.mocked(api.createForm)
 
 const ll = get(LL)
 
@@ -298,9 +300,32 @@ describe('a guest\'s backups', () => {
     await fireEvent.click(restore)
     expect(virtRestoreBackup).not.toHaveBeenCalled()
     await fireEvent.click(screen.getByRole('button', { name: ll.virtBakConfirmRestore({ name: 'web' }) }))
-    await waitFor(() => expect(virtRestoreBackup).toHaveBeenCalledWith('qemu/100', backup().id, {}))
+    await waitFor(() => expect(virtRestoreBackup).toHaveBeenCalledWith('qemu/100', backup().id, { over: true }))
     expect(await screen.findByText(ll.virtBakRestored({ name: 'web' }))).toBeInTheDocument()
     expect(onchanged).toHaveBeenCalled()
+  })
+
+  it('never restores over a stopped guest when a new one was picked without a VMID', async () => {
+    virtBackups.mockResolvedValue(listing())
+    createForm.mockResolvedValue({ form: { next_vmid: 131 } as VirtCreateForm, error: null })
+    virtRestoreBackup.mockResolvedValue({ error: null })
+    render(VirtBackups, { view: hostView(), guest: guest({ state: 'stopped' }), onchanged: () => {} })
+    await fireEvent.click(await screen.findByRole('button', { expanded: false }))
+    await fireEvent.click(screen.getByRole('tab', { name: ll.virtBakAsNew() }))
+    // A number typed and taken away again: `bind:value` then holds null.
+    const vmid = screen.getByPlaceholderText(ll.virtVmidNext())
+    await fireEvent.input(vmid, { target: { value: '120' } })
+    await fireEvent.input(vmid, { target: { value: '' } })
+    await fireEvent.click(screen.getByRole('button', { name: ll.virtBakRestore() }))
+    await waitFor(() => expect(virtRestoreBackup).toHaveBeenCalledWith('qemu/100', backup().id, { vmid: 131 }))
+    expect(await screen.findByText(ll.virtBakRestoredNew())).toBeInTheDocument()
+
+    // An agent that knows no next one: nothing is sent.
+    virtRestoreBackup.mockClear()
+    createForm.mockResolvedValue({ form: { next_vmid: null } as VirtCreateForm, error: null })
+    await fireEvent.click(screen.getByRole('button', { name: ll.virtBakRestore() }))
+    expect(await screen.findByText(createIssueText('vmid_invalid'))).toBeInTheDocument()
+    expect(virtRestoreBackup).not.toHaveBeenCalled()
   })
 
   it('restores as a new VMID on one click, with the storage picked', async () => {

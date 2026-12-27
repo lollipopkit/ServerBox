@@ -2,8 +2,10 @@ import { get } from 'svelte/store'
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/svelte'
 import '@testing-library/jest-dom/vitest'
-import type { InstalledTheme, PackageTheme } from '../desk/deskApi'
-import type { DeskThemes } from '../desk/themes.svelte'
+import { deskApi, type InstalledTheme, type PackageTheme } from '../desk/deskApi'
+import { DeskPrefs } from '../desk/prefs.svelte'
+import { BrowserStorage } from '../desk/storage'
+import { DeskThemes } from '../desk/themes.svelte'
 import { css, themeDark, themeOf, themeValue, themeVars, themeWallpaper } from '../desk/themeStyle'
 import ThemesGroup from '../desk/apps/settings/ThemesGroup.svelte'
 import { LL } from '../i18n/i18n-svelte'
@@ -98,6 +100,62 @@ describe('themeStyle', () => {
     expect(themeOf(packages, 'a')?.pkg.installationId).toBe('a')
     expect(themeOf(packages, 'c')).toBeNull()
     expect(themeOf(packages, null)).toBeNull()
+  })
+})
+
+describe('DeskThemes', () => {
+  const variant = (key: string, over: Partial<PackageTheme> = {}) => theme({ variant: { key, name: key }, ...over })
+  /// A version of the same package: another file, so another installation.
+  const version = (installationId: string, themes: PackageTheme[]): InstalledTheme => ({ ...pkg(installationId, themes), id: 'com.example.pride' })
+
+  function desk(...before: InstalledTheme[]) {
+    const prefs = new DeskPrefs(new BrowserStorage('local'))
+    const themes = new DeskThemes({ id: 'local', url: '', token: 't' }, prefs)
+    themes.installed = before
+    return { prefs, themes }
+  }
+
+  /// The agent keeps one version of a package.
+  async function install(themes: DeskThemes, next: InstalledTheme) {
+    vi.spyOn(deskApi, 'installTheme').mockResolvedValue(next)
+    vi.spyOn(deskApi, 'themes').mockResolvedValue([...themes.installed.filter((t) => t.id !== next.id), next])
+    await themes.install(new Blob())
+  }
+
+  it('draws the desk with a package that is new here', async () => {
+    const { prefs, themes } = desk()
+    await install(themes, version('v1', [variant('rainbow'), variant('trans')]))
+    expect(prefs.value.theme).toBe('v1#rainbow')
+  })
+
+  it('stays on the chosen variant, and its wallpaper, in a new version', async () => {
+    const gradient = { style: 'gradient' as const, opacity: 1, blur: 0, tile: 0 }
+    const { prefs, themes } = desk(version('v1', [variant('rainbow'), variant('trans')]))
+    prefs.value = { ...prefs.value, theme: 'v1#trans', wallpaper: 'preset:bloom' }
+    await install(themes, version('v2', [variant('rainbow', { background: gradient }), variant('trans', { background: gradient })]))
+    expect(prefs.value).toMatchObject({ theme: 'v2#trans', wallpaper: 'preset:bloom' })
+
+    await install(themes, version('v3', [variant('rainbow')]))
+    expect(prefs.value.theme).toBe('v3#rainbow')
+  })
+
+  it('leaves the desk on another theme when a package is updated', async () => {
+    const { prefs, themes } = desk(pkg('other', [theme()]), version('v1', [variant('rainbow')]))
+    prefs.value = { ...prefs.value, theme: 'other' }
+    await install(themes, version('v2', [variant('rainbow')]))
+    expect(prefs.value.theme).toBe('other')
+  })
+
+  it("asks for a background again after it could not be read, and does not fail over it", async () => {
+    const { prefs, themes } = desk()
+    const image = theme({ background: { style: 'image', opacity: 1, blur: 0, tile: 0 } })
+    vi.spyOn(deskApi, 'themes').mockResolvedValue([pkg('a', [image])])
+    const read = vi.spyOn(deskApi, 'themeBackgroundUrl').mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce('blob:bg')
+    prefs.value = { ...prefs.value, theme: 'a' }
+    await themes.load()
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1))
+    await themes.load()
+    await vi.waitFor(() => expect(themes.backgroundUrl).toBe('blob:bg'))
   })
 })
 

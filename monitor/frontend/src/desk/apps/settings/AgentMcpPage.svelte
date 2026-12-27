@@ -8,11 +8,12 @@
 
   import { Badge, Button, Group, IconButton, Input, Row, Spinner, Switch } from '../../lk'
   import { errorText } from '../../../lib/errorText'
+  import { rewrite } from '../../../lib/rewrite'
   import { useScope } from '../../../lib/scope.svelte'
   import ReadFailed from './ReadFailed.svelte'
   import SettingsPage from './SettingsPage.svelte'
   import { LL, locale } from '../../../i18n/i18n-svelte'
-  import { agentApi, type AppMcpServer, type AppMcpWrite, type McpServerWrite, type McpView } from '../../../lib/agentApi'
+  import { agentApi, type AppMcpServer, type AppMcpWrite, type McpServer, type McpServerWrite, type McpView } from '../../../lib/agentApi'
   import { pick } from '../../../components/stack/text'
   import { ApiError } from '../../../lib/api'
   import { servers } from '../../../lib/servers.svelte'
@@ -66,17 +67,25 @@
     void load()
   })
 
-  /// Every server as it is, headers kept: what a change starts from.
-  const current = (): McpServerWrite[] => (view?.servers ?? []).map((s) => ({ name: s.name, url: s.url, enabled: s.enabled }))
+  /// A server as it is, headers kept: what a change starts from.
+  const same = (s: McpServer): McpServerWrite => ({ name: s.name, url: s.url, enabled: s.enabled })
 
-  async function save(next: McpServerWrite[]): Promise<boolean> {
+  /// The servers with [change] made in the one of [id].
+  const changed = (id: string, change: Partial<McpServerWrite>) => (now: McpServer[]) =>
+    now.map((s) => (s.id === id ? { ...same(s), ...change } : same(s)))
+
+  async function save(change: (now: McpServer[]) => McpServerWrite[]): Promise<boolean> {
     const entry = servers.current
     // The list saved is the whole of it: made from none, it would drop them all.
     if (!entry || saving || !view) return false
     saving = true
     error = null
     try {
-      const saved = await agentApi.saveMcp(entry, next)
+      const saved = await rewrite(
+        view,
+        () => agentApi.mcp(entry),
+        (now) => agentApi.saveMcp(entry, change(now.servers), now.revision),
+      )
       if (stale(entry.id)) return false
       view = saved
       return true
@@ -91,7 +100,7 @@
   async function add() {
     const s: McpServerWrite = { name: name.trim(), url: url.trim(), enabled: true }
     if (header.trim() && token) s.headers = { [header.trim()]: token }
-    if (await save([...current(), s])) {
+    if (await save((now) => [...now.map(same), s])) {
       name = url = token = ''
       header = 'Authorization'
     }
@@ -227,7 +236,7 @@
   {:else}
     {#if error}<p class="px-[2px] text-[13px] break-all text-(--color-danger)">{error}</p>{/if}
 
-    {#each view.servers as s, i (s.id)}
+    {#each view.servers as s (s.id)}
       {@const st = status(s.id)}
       <Group title={s.name}>
         <Row label={s.url} mono sub={s.headers.length ? $LL.settingsAgentMcpHeaders({ names: s.headers.join(', ') }) : undefined}>
@@ -235,7 +244,7 @@
             label={$LL.settingsAgentMcpEnabled()}
             checked={s.enabled}
             disabled={saving}
-            onchange={(on) => void save(current().map((w, j) => (j === i ? { ...w, enabled: on } : w)))}
+            onchange={(on) => void save(changed(s.id, { enabled: on }))}
           />
         </Row>
         {#if s.enabled}
@@ -268,14 +277,14 @@
             disabled={saving}
             onchange={(e: Event) => {
               const v = (e.currentTarget as HTMLInputElement).value
-              if (v) void save(current().map((w, j) => (j === i ? { ...w, headers: { [s.headers[0] ?? 'Authorization']: v } } : w)))
+              if (v) void save(changed(s.id, { headers: { [s.headers[0] ?? 'Authorization']: v } }))
             }}
           />
           <IconButton
             icon="delete"
             label={$LL.settingsAgentMcpRemove()}
             disabled={saving}
-            onclick={() => void save(current().filter((_, j) => j !== i))}
+            onclick={() => void save((now) => now.filter((x) => x.id !== s.id).map(same))}
           />
         </div>
       </Group>

@@ -220,48 +220,4 @@ void main() {
       }
     });
   });
-
-  group('isCloudflareProbeCandidate', () {
-    test('returns true for public multi-label domains', () {
-      for (final raw in [
-        'ssh.example.com',
-        'BASTION.CORP.IO.',
-        'https://ssh.example.com',
-        'node-1.xn--bcher-kva.example',
-      ]) {
-        expect(isCloudflareProbeCandidate(raw), isTrue, reason: raw);
-      }
-    });
-
-    test('returns false for IPs, local domains, proxy URIs, and already-hinted hosts', () {
-      for (final raw in [
-        '',
-        '192.168.1.1',
-        '2001:db8::1',
-        'localhost',
-        'nas.local',
-        'router.lan',
-        'server.internal',
-        'singlelabel',
-        '100.64.1.2',
-        'pve.tail8a2c.ts.net',
-        'demo.trycloudflare.com',
-        'cloudflared access ssh --hostname ssh.example.com',
-        sampleTailcat,
-        'http://ssh.example.com',
-        'https://ssh.example.com:notaport',
-        'https://ssh.example.com:8443',
-        'https://ssh.example.com/path',
-        'https://ssh.example.com?q=1',
-        'https://ssh.example.com#frag',
-        'ssh.example.com:notaport',
-        'ssh.example.com:2222',
-        'ssh.example.com/path',
-        'socks5://proxy.example.com:1080',
-        'ssh://ssh.example.com',
-      ]) {
-        expect(isCloudflareProbeCandidate(raw), isFalse, reason: raw);
-      }
-    });
-  });
 }

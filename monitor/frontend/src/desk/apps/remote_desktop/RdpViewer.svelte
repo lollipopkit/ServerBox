@@ -160,6 +160,8 @@
         if (cancelled) return
         const ready = event as CustomEvent<IronRemoteDesktopReadyDetail>
         interaction = ready.detail.irgUserInteraction
+        // The element reads this computer's clipboard and sends it by itself.
+        if (target.view_only) interaction.setEnableClipboard(false)
         void open(interaction, credentialsCallback)
       })
       // Outside Svelte's knowledge on purpose: the backend module has to be on
@@ -186,7 +188,9 @@
 </script>
 
 <div class="relative h-full min-h-72 w-full overflow-hidden rounded-[13px] bg-(--surface-terminal) shadow-[inset_0_0_0_0.5px_var(--border-hairline)]">
-  <div bind:this={container} class="h-full w-full"></div>
+  <!-- Only looked at: inert takes no pointer and no focus, and the client sends
+       keys only while its canvas has the focus. -->
+  <div bind:this={container} class="h-full w-full" inert={target.view_only}></div>
   {#if connecting}
     <div class="absolute inset-0 flex items-center justify-center bg-(--surface-window)/70">
       <Spinner size={24} />

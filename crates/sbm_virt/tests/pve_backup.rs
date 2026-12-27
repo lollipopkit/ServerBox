@@ -800,7 +800,7 @@ async fn restore_over_the_guest_and_as_a_new_one() {
     assert!(fake.paths().last().unwrap().contains("/tasks/"), "the task is waited for");
 
     client.restore_backup(&vm(), NFS_ID, Some(131), Some("local-lvm")).await.unwrap();
-    assert_eq!(fake.form("POST /nodes/pve/qemu"), map(&[("vmid", "131"), ("archive", NFS_ID), ("storage", "local-lvm")]));
+    assert_eq!(fake.form("POST /nodes/pve/qemu"), map(&[("vmid", "131"), ("archive", NFS_ID), ("unique", "1"), ("storage", "local-lvm")]));
 
     // A container's archive is its template, restored.
     client.restore_backup(&ct(), CT_ID, None, None).await.unwrap();

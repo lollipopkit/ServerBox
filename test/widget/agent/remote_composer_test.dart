@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -138,6 +139,7 @@ void main() {
 
   tearDown(() async {
     RemoteAgentTasks.reset();
+    clearRemoteDrafts();
     await agent.close();
     await closeTestDb();
     HttpOverrides.global = prevHttp;
@@ -146,6 +148,7 @@ void main() {
   Future<void> pumpComposer(
     WidgetTester tester, {
     String serverId = 's1',
+    String draft = 'new:s1',
     String hint = 'Ask anything',
     MonitorAgentFlow? flow,
     bool blocked = false,
@@ -167,6 +170,8 @@ void main() {
                 body: Padding(
                   padding: const EdgeInsets.all(16),
                   child: RemoteComposer(
+                    key: ValueKey(draft),
+                    draft: draft,
                     serverId: serverId,
                     hint: hint,
                     flow: flow,
@@ -206,6 +211,59 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 15));
   }
+
+  TextEditingController box(WidgetTester tester) => tester.widget<TextField>(find.byType(TextField)).controller!;
+
+  testWidgets('what is typed while a message goes is the next one, and one that fails is back', (tester) async {
+    final answers = <Completer<bool>>[];
+    final sent = <String>[];
+    await pumpComposer(
+      tester,
+      onSend: (m) {
+        sent.add(m.text);
+        return (answers..add(Completer<bool>())).last.future;
+      },
+    );
+    await waitForChoices(tester, 1);
+
+    Future<void> send(String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.pump();
+      await tester.tap(find.byWidgetPredicate((w) => w is ComposerButton));
+      await tester.pump();
+    }
+
+    await send('first');
+    expect(box(tester).text, isEmpty);
+    await tester.enterText(find.byType(TextField), 'second');
+    answers[0].complete(true);
+    await tester.pump();
+    await tester.pump();
+    expect(box(tester).text, 'second');
+
+    await send('second');
+    await tester.enterText(find.byType(TextField), 'third');
+    answers[1].complete(false);
+    await tester.pump();
+    await tester.pump();
+    expect(box(tester).text, 'second\nthird');
+    expect(sent, ['first', 'second']);
+    await finishTest(tester);
+  });
+
+  testWidgets('each task keeps its unsent words while another is shown', (tester) async {
+    Future<bool> onSend(RemoteMessage _) async => true;
+    await pumpComposer(tester, draft: 'task:s1/a', onSend: onSend);
+    await tester.enterText(find.byType(TextField), 'for a');
+    await pumpComposer(tester, draft: 'task:s1/b', onSend: onSend);
+    expect(box(tester).text, isEmpty);
+    await tester.enterText(find.byType(TextField), 'for b');
+    await pumpComposer(tester, draft: 'task:s1/a', onSend: onSend);
+    expect(box(tester).text, 'for a');
+    await pumpComposer(tester, draft: 'task:s1/b', onSend: onSend);
+    expect(box(tester).text, 'for b');
+    await finishTest(tester);
+  });
 
   testWidgets('loads choices, shows model & thinking chips, picks model, and sends message', (tester) async {
     final sent = <RemoteMessage>[];

@@ -65,7 +65,8 @@ pub fn wrap(command: &str, nonce: &str) -> String {
 /// Kills every process left in session `id` and prints [`GONE`] when none
 /// is: POSIX `sh`, handed over in single quotes as [`wrap`] does, so that a
 /// fish login shell can run it too. Signals the process group as well, for a
-/// `pkill` without `-s`.
+/// `pkill` without `-s`, or none: with no `--` before it, which dash and
+/// busybox take for a pid.
 ///
 /// Waits a moment only when there was something to kill, for it to be gone
 /// from the process table. `entry` is how it reaches the session's processes:
@@ -75,7 +76,7 @@ pub fn try_kill_command(id: u32, entry: SudoEntry) -> Option<String> {
         return None;
     }
     Some(entry.wrap(&format!(
-        "sh -c 'kill -KILL -- -{id} 2>/dev/null; pkill -KILL -s {id} 2>/dev/null && sleep 1; pgrep -s {id} >/dev/null 2>&1; [ $? -eq 1 ] && echo {GONE}'"
+        "sh -c 'kill -KILL -{id} 2>/dev/null; pkill -KILL -s {id} 2>/dev/null && sleep 1; pgrep -s {id} >/dev/null 2>&1; [ $? -eq 1 ] && echo {GONE}'"
     )))
 }
 
@@ -273,6 +274,29 @@ mod shell_tests {
                 assert!(r.status.success(), "{name}: {}", String::from_utf8_lossy(&r.stderr));
                 let parsed = Command::new("/bin/sh").args(["-n", "-c", std::str::from_utf8(&r.stdout).unwrap()]).output().unwrap();
                 assert!(parsed.status.success(), "{name}: {}", String::from_utf8_lossy(&parsed.stderr));
+            }
+        }
+    }
+
+    /// A small container has no `pkill`: the shell's own `kill` ends the group.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_session_is_killed_without_pkill() {
+        use std::os::unix::process::CommandExt;
+        for name in ["dash", "bash", "busybox"] {
+            let Some(sh) = shell(name) else { continue };
+            let bin = tempfile::tempdir().unwrap();
+            std::os::unix::fs::symlink(&sh, bin.path().join("sh")).unwrap();
+            let mut child = Command::new("sleep").arg("60").process_group(0).spawn().unwrap();
+            let program = kill_command(child.id(), SudoEntry::Direct);
+            Command::new(bin.path().join("sh")).args(["-c", &program]).env("PATH", bin.path()).status().unwrap();
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while child.try_wait().unwrap().is_none() {
+                if std::time::Instant::now() > end {
+                    child.kill().unwrap();
+                    panic!("{name}: still running");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
     }

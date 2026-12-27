@@ -158,8 +158,6 @@ const en: BaseTranslation = {
     title: 'One native workflow.',
     subtitle:
       'No juggling separate SSH clients, SFTP tools, and monitoring dashboards.',
-    installIosPrompt: '# iOS',
-    installReleasePrompt: '# Android, Linux, and Windows',
   },
   monitor: {
     metaTitle: 'ServerBox Monitor — Web panel, Docker apps and alerts for your server',
@@ -298,8 +296,6 @@ const en: BaseTranslation = {
     title: 'Free & open source under AGPLv3.',
     subtitle:
       'Inspect the code, contribute on GitHub, or grab the latest release for your device.',
-    appStoreAction: 'App Store',
-    githubAction: 'GitHub Releases',
   },
   pride: {
     badge: 'LGBTQ+ Friendly',

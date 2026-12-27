@@ -22,6 +22,7 @@ vi.mock('../lib/agentApi', () => ({
 }))
 
 const { AgentStore } = await import('../desk/agent/agentStore.svelte')
+const { agentApi } = await import('../lib/agentApi')
 
 function flow(id: string, status: Flow['status']): Flow {
   return {
@@ -94,6 +95,35 @@ describe('Agent mode state', () => {
     // Its result ends the live output.
     emit({ type: 'event', id: 'a', event: { type: 'entry_added', entry: { id: 'y', type: 'message', seq: 3, message: { role: 'toolResult', toolCallId: 'c3', content: [] } } } })
     expect(store.detail?.output).toBeNull()
+  })
+
+  it('keeps what a task did while it was being read', async () => {
+    const step = { id: 'x', type: 'message', seq: 1, message: { role: 'assistant', content: [] } }
+    let answer!: (d: FlowDetail) => void
+    vi.mocked(agentApi.detail).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const opened = store.open('b')
+    emit({ type: 'event', id: 'b', event: { type: 'message_update', event: { type: 'text_delta', delta: 'Do' } } })
+    emit({ type: 'event', id: 'b', event: { type: 'entry_added', entry: step } })
+    emit({ type: 'event', id: 'b', event: { type: 'message_update', event: { type: 'text_delta', delta: 'ne' } } })
+    emit({ type: 'event', id: 'a', event: { type: 'entry_added', entry: { ...step, id: 'of a' } } })
+    emit({ type: 'flow', flow: flow('b', 'done') })
+    // Taken before any of it.
+    answer({ ...structuredClone(detail), flow: flow('b', 'running') })
+    await opened
+    expect(store.detail?.entries.map((e) => e.id)).toEqual(['x'])
+    expect(store.detail?.flow.status).toBe('done')
+    expect(store.flows.find((f) => f.id === 'b')?.status).toBe('done')
+    expect(store.streaming).toBe('')
+
+    // Read again with the entry in the answer already: once, and no words of it left.
+    vi.mocked(agentApi.detail).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const again = store.open('b')
+    emit({ type: 'event', id: 'b', event: { type: 'message_update', event: { type: 'text_delta', delta: 'More' } } })
+    emit({ type: 'event', id: 'b', event: { type: 'entry_added', entry: { ...step, id: 'y', seq: 2 } } })
+    answer({ ...structuredClone(detail), flow: flow('b', 'running'), entries: [step, { ...step, id: 'y', seq: 2 }] as never })
+    await again
+    expect(store.detail?.entries.map((e) => e.id)).toEqual(['x', 'y'])
+    expect(store.streaming).toBe('')
   })
 
   it('tells the account about a task elsewhere that needs it, not about the one it is looking at', () => {

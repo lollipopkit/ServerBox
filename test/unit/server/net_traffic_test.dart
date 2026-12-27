@@ -6,12 +6,14 @@ import 'package:server_box/data/model/server/status/cpu.dart';
 import 'package:server_box/data/model/server/status/disk.dart';
 import 'package:server_box/data/model/server/status/memory.dart';
 import 'package:server_box/data/model/server/status/net_speed.dart';
+import 'package:server_box/data/model/server/status/status_history.dart';
 import 'package:server_box/data/model/server/status/temp.dart';
 import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/data/provider/server/data_source.dart';
 import 'package:server_box/data/provider/server/metric.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/view/page/server/detail/metric_devices.dart';
+import 'package:server_box/view/page/server/detail/metric_model.dart';
 
 NetSpeedPart _part(String dev, int inB, int outB, int time) =>
     NetSpeedPart(dev, BigInt.from(inB), BigInt.from(outB), time);
@@ -30,6 +32,17 @@ void main() {
         cumulativeBytes([0, 1000, 2000, 3000, 4000], [10, 10, null, 10, 10]),
         [0, 10, null, 10, 20],
       );
+    });
+
+    test('a stored rate is not weighed by the hours nothing was stored', () {
+      const minute = 60 * 1000;
+      StatusHistorySample at(int minutes) =>
+          StatusHistorySample(timeMs: minutes * minute, netRx: 1);
+      final window = MetricWindow.of([
+        for (var i = 0; i < 5; i++) at(i),
+        for (var i = 0; i < 5; i++) at(600 + i),
+      ]);
+      expect(window.moved(window.netRx).last, 8 * 60);
     });
   });
 

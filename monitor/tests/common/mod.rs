@@ -74,6 +74,15 @@ pub mod machine {
 
     /// [server] with [config], its JWT secret the tests'.
     pub async fn server_with(config: Config) -> (TestServer, Arc<AppState>) {
+        serve(config, web_test::config()).await
+    }
+
+    /// [server], speaking HTTP/2 as an agent with TLS does to a browser.
+    pub async fn server_h2() -> TestServer {
+        serve(Config::default(), web_test::config().h2()).await.0
+    }
+
+    async fn serve(config: Config, http: web_test::TestServerConfig) -> (TestServer, Arc<AppState>) {
         leave_the_crate();
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
@@ -86,7 +95,7 @@ pub mod machine {
         // The models and servers the tests run are on loopback.
         state.agent.reach_this_machine_only();
         let shared = state.clone();
-        let srv = web_test::server(async move |_| {
+        let srv = web_test::server_with(http, async move |_| {
             let state = shared.clone();
             map_state_factory(Agent(state), App::<Agent>::new().configure(configure_api))
         });

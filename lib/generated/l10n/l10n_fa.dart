@@ -381,10 +381,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get startMinimized => 'شروع به صورت کوچک‌شده در سینی سیستم';
 
   @override
-  String get bgRunNeedsNotification =>
-      'اجرا در پس‌زمینه نیازمند یک اعلان مداوم است و این برنامه مجوز اعلان ندارد. برای مجاز کردن اعلان‌ها ضربه بزنید.';
-
-  @override
   String get clearAllStatsContent =>
       'آیا مطمئن هستید که می‌خواهید تمام آمارهای اتصال سرور را پاک کنید؟ این عمل غیرقابل‌بازگشت است.';
 
@@ -4675,11 +4671,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get inRange => 'در محدوده';
 
   @override
-  String threadsFmt(int count) {
-    return '$count رشته';
-  }
-
-  @override
   String get workspace => 'فضای کاری';
 
   @override
@@ -6446,11 +6437,6 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String tailscaleViewAllPeers(int count) {
     return 'مشاهده همه ($count)';
-  }
-
-  @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'نمایش موبایل ($count)';
   }
 
   @override

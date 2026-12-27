@@ -11,7 +11,7 @@
 //! until then the rest of that list (LAN addresses, `*.local`) still goes to
 //! the proxy.
 
-use reqwest::{Client, ClientBuilder, Method, RequestBuilder};
+use reqwest::{Client, ClientBuilder, Method, NoProxy, Proxy, RequestBuilder};
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 
 /// Shared rustls crypto provider (aws-lc-rs).
@@ -24,6 +24,52 @@ pub fn crypto_provider() -> CryptoProvider {
 /// both be). An error says it is installed already.
 pub fn install_crypto() {
     let _ = crypto_provider().install_default();
+}
+
+/// [builder] with the proxy `.env` names, if it names one.
+///
+/// reqwest finds a proxy in the process environment, where `.env` is not put:
+/// the address may hold a password, and every child process would get it. A
+/// variable set in both is the process's, as everywhere (`config::env_var`).
+pub fn through_env_proxy(builder: ClientBuilder) -> ClientBuilder {
+    use crate::core::config::dotenv_var;
+    env_proxies(|name| std::env::var(name).ok(), |name| dotenv_var(name).map(str::to_owned))
+        .into_iter()
+        .fold(builder, ClientBuilder::proxy)
+}
+
+/// The proxies of [process] and [dotenv] together, by the names and in the order
+/// reqwest reads them. None when [dotenv] adds nothing: reqwest then reads the
+/// rest itself, the system's settings included.
+fn env_proxies(process: impl Fn(&str) -> Option<String>, dotenv: impl Fn(&str) -> Option<String>) -> Vec<Proxy> {
+    let find = |names: [&str; 2]| {
+        let first = |read: &dyn Fn(&str) -> Option<String>| names.iter().find_map(|n| read(n));
+        if let Some(v) = first(&process) {
+            // An explicit process env var (even empty, disabling proxies) wins over .env.
+            return Some((v, false));
+        }
+        first(&dotenv).filter(|v| !v.is_empty()).map(|v| (v, true))
+    };
+    let [http, https, all, no] = [["http_proxy", "HTTP_PROXY"], ["https_proxy", "HTTPS_PROXY"], ["all_proxy", "ALL_PROXY"], ["no_proxy", "NO_PROXY"]].map(find);
+    if ![&http, &https, &all, &no].into_iter().flatten().any(|(_, added)| *added) {
+        return Vec::new();
+    }
+    let no = no.and_then(|(list, _)| NoProxy::from_string(&list));
+    let named = [
+        (http, Proxy::http as fn(String) -> reqwest::Result<Proxy>),
+        (https, Proxy::https),
+        // What the two before it do not name.
+        (all, Proxy::all),
+    ];
+    named
+        .into_iter()
+        .filter_map(|(value, proxy)| {
+            let (value, _) = value.filter(|(v, _)| !v.is_empty())?;
+            // Without the address, which may hold a password.
+            proxy(value).inspect_err(|_| tracing::warn!("a proxy in .env is no address; ignored")).ok()
+        })
+        .map(|proxy| proxy.no_proxy(no.clone()))
+        .collect()
 }
 
 /// Whether [url] names this machine: `localhost`, a loopback address, or the
@@ -51,7 +97,7 @@ pub struct Clients {
 impl Clients {
     pub fn build(recipe: impl Fn() -> ClientBuilder) -> reqwest::Result<Self> {
         install_crypto();
-        Ok(Self { local: recipe().no_proxy().build()?, remote: recipe().build()? })
+        Ok(Self { local: recipe().no_proxy().build()?, remote: through_env_proxy(recipe()).build()? })
     }
 
     pub fn local(&self) -> &Client {
@@ -108,23 +154,48 @@ mod tests {
         }
     }
 
+    async fn answer(status: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                let mut buf = [0; 1024];
+                let _ = s.read(&mut buf).await;
+                let _ = s.write_all(format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n").as_bytes()).await;
+            }
+        });
+        format!("http://{addr}/")
+    }
+
+    #[tokio::test]
+    async fn a_proxy_named_in_the_env_file_is_used() {
+        install_crypto();
+        let (process, dotenv) = (answer("502 Bad Gateway").await, answer("503 Service Unavailable").await);
+        let asked = |process: Vec<(&'static str, String)>, dotenv: Vec<(&'static str, String)>| async move {
+            let read = |vars: Vec<(&'static str, String)>| move |name: &str| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| v.clone());
+            let proxies = env_proxies(read(process), read(dotenv));
+            if proxies.is_empty() {
+                return None;
+            }
+            let client = proxies.into_iter().fold(Client::builder(), ClientBuilder::proxy).build().unwrap();
+            Some(client.get("http://example.invalid/").send().await.map(|r| r.status().as_u16()).unwrap_or(0))
+        };
+        assert_eq!(asked(vec![], vec![("HTTP_PROXY", dotenv.clone())]).await, Some(503));
+        assert_eq!(asked(vec![], vec![("all_proxy", dotenv.clone())]).await, Some(503));
+        // The process's comes first, also where the file adds another.
+        assert_eq!(asked(vec![("http_proxy", process.clone())], vec![("HTTP_PROXY", dotenv.clone()), ("NO_PROXY", "example.org".into())]).await, Some(502));
+        assert_eq!(asked(vec![], vec![("HTTP_PROXY", dotenv.clone()), ("NO_PROXY", "example.invalid".into())]).await, Some(0), "reached directly");
+        // Nothing the file adds: reqwest's to find.
+        assert_eq!(asked(vec![("HTTP_PROXY", process)], vec![("HTTP_PROXY", dotenv)]).await, None);
+        assert_eq!(asked(vec![], vec![]).await, None);
+        assert!(env_proxies(|_| None, |n| (n == "HTTP_PROXY").then(|| "http://[".into())).is_empty());
+    }
+
     #[tokio::test]
     async fn a_proxy_never_answers_for_this_machine() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         // A "proxy" that answers 503 to anything, and a service that answers
         // 200: the recipe names the proxy, as the system's would.
-        async fn answer(status: &'static str) -> String {
-            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = l.local_addr().unwrap();
-            tokio::spawn(async move {
-                while let Ok((mut s, _)) = l.accept().await {
-                    let mut buf = [0; 1024];
-                    let _ = s.read(&mut buf).await;
-                    let _ = s.write_all(format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n").as_bytes()).await;
-                }
-            });
-            format!("http://{addr}/")
-        }
         let proxy = answer("503 Service Unavailable").await;
         let service = answer("200 OK").await;
         let clients = Clients::build(|| Client::builder().proxy(reqwest::Proxy::all(&proxy).unwrap())).unwrap();

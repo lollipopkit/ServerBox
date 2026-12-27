@@ -8,19 +8,9 @@ enum SshProxyType {
   socks5,
   http;
 
-  int get defaultPort => switch (this) {
-    socks5 => 1080,
-    http => 8080,
-  };
-
   String get scheme => switch (this) {
     socks5 => 'socks5',
     http => 'http',
-  };
-
-  String get label => switch (this) {
-    socks5 => 'SOCKS5',
-    http => 'HTTP',
   };
 
   static SshProxyType fromName(Object? raw) => values.firstWhere(
@@ -108,26 +98,6 @@ class SshProxy {
 
   /// Whether [raw] is a valid IPv4, IPv6 (with optional `%zone`), or hostname.
   static bool isValidHost(String raw) => ProxyNode.isValidHost(raw);
-
-  /// Parses `socks5://[user[:pass]@]host[:port]` or `http://...` into fields.
-  static ({
-    SshProxyType type,
-    String host,
-    int port,
-    String? user,
-    String? pwd,
-  })?
-  tryParseUri(String raw) {
-    final parsed = ProxyNode.tryParseUri(raw);
-    if (parsed == null) return null;
-    return (
-      type: parsed.type.toLegacy(),
-      host: parsed.host,
-      port: parsed.port,
-      user: parsed.user,
-      pwd: parsed.pwd,
-    );
-  }
 
   SshProxy copyWith({
     String? id,

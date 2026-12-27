@@ -145,6 +145,10 @@
   let savingToken = $state(false)
   let confirmingRevokeId = $state<number | null>(null)
 
+  /// The policy form as [fillPolicy] left it: what differs is not saved yet.
+  let filled = ''
+  const draft = () => JSON.stringify([globalScopes, globalMode, globalAllow, globalDeny])
+
   const daysValid = $derived(Number.isInteger(days) && days >= 1 && days <= 3650)
 
   function fillPolicy(p: McpPolicy) {
@@ -153,6 +157,7 @@
     globalMode = p.commands.mode
     globalAllow = p.commands.allow.join('\n')
     globalDeny = p.commands.deny.join('\n')
+    filled = draft()
   }
 
   async function load() {
@@ -168,7 +173,9 @@
       const [loadedTokens, loadedPolicy] = await Promise.all([api.listApiTokens(entry), api.getMcpPolicy(entry)])
       if (scope.stale(serverId)) return
       tokens = loadedTokens
-      fillPolicy(loadedPolicy)
+      // Read again beside the tokens: what is being edited stays.
+      if (policy === null || draft() === filled) fillPolicy(loadedPolicy)
+      else policy = loadedPolicy
     } catch (e) {
       if (scope.stale(serverId)) return
       error = accessMessage(e, get(LL))

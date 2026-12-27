@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:collection/collection.dart' show DeepCollectionEquality;
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 
@@ -11,23 +13,31 @@ class EditGuard extends StatelessWidget {
     super.key,
     required this.listenable,
     required this.isDirty,
+    this.ownRoute = true,
     required this.child,
   });
 
   /// What changes with a keystroke. The rest is seen when the editor builds.
   final Listenable listenable;
   final bool Function() isDirty;
+
+  /// Whether the editor is a page of its own, or a pane's. One that a tab shows
+  /// in place of its other content is not: the route around it is the home's,
+  /// and holding that back would hold back every tab.
+  final bool ownRoute;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => ListenBuilder(
-    listenable: listenable,
-    builder: () => PopGuard(
-      enabled: isDirty(),
-      confirm: () => _confirm(context),
-      child: child,
-    ),
-  );
+  Widget build(BuildContext context) => ownRoute
+      ? ListenBuilder(
+          listenable: listenable,
+          builder: () => PopGuard(
+            enabled: isDirty(),
+            confirm: () => _confirm(context),
+            child: child,
+          ),
+        )
+      : child;
 
   /// Whether the editor under [context], in a pane beside its list, may give way
   /// to another: it has nothing unsaved, or the user lets go of it.
@@ -74,3 +84,50 @@ class EditGuard extends StatelessWidget {
     }
   }
 }
+
+/// What the fields of an editor hold, against what they held when it was
+/// filled in.
+final class EditBaseline {
+  EditBaseline(this._read);
+
+  /// Every value the user can change, always in the same order.
+  final List<Object?> Function() _read;
+  List<Object?>? _filled;
+
+  /// Takes the fields as they are for the ones to compare with. Until the first
+  /// call nothing counts as edited. Collections are deep-copied so subsequent
+  /// in-place mutations cannot alias the recorded baseline.
+  void mark() => _filled = [for (final v in _read()) _snapshot(v)];
+
+  static Object? _snapshot(Object? value) => switch (value) {
+    final List<Object?> l => [for (final e in l) _snapshot(e)],
+    final Set<Object?> s => {for (final e in s) _snapshot(e)},
+    final Map<Object?, Object?> m => {
+      for (final e in m.entries) _snapshot(e.key): _snapshot(e.value),
+    },
+    _ => value,
+  };
+
+  bool get isDirty => switch (_filled) {
+    final filled? => !const DeepCollectionEquality().equals(filled, _read()),
+    null => false,
+  };
+
+  /// Runs [change], one of the app's own — a tag renamed, a default that has
+  /// arrived — which on its own is no edit of the user's.
+  void unlessEdited(void Function() change) {
+    final edited = isDirty;
+    change();
+    if (!edited && _filled != null) mark();
+  }
+}
+
+/// The values of [fields]: text, or what a notifier holds.
+List<Object?> fieldValues(Iterable<Listenable> fields) => [
+  for (final field in fields)
+    switch (field) {
+      TextEditingController(:final text) => text,
+      ValueListenable<Object?>(:final value) => value,
+      _ => null,
+    },
+];

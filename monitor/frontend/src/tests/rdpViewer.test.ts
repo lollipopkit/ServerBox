@@ -34,6 +34,7 @@ function createInteraction() {
     configBuilder: vi.fn(() => builder),
     connect: vi.fn().mockResolvedValue({ run: sessionRun }),
     shutdown: vi.fn(),
+    setEnableClipboard: vi.fn(),
   }
   return { builder, ui }
 }
@@ -100,6 +101,32 @@ describe('RdpViewer', () => {
 
     unmount()
     await expect(cb('username-and-password')).rejects.toThrow('session ended')
+  })
+
+  it.each([true, false])('sends no input on a view-only route: %s', async (viewOnly) => {
+    const { ui } = createInteraction()
+    const { container } = render(RdpViewer, {
+      props: {
+        endpoint: { proxyUrl: 'wss://monitor.example/api/v1/rdp/ws', ticket: vi.fn().mockResolvedValue('ticket-3') },
+        target: { ...baseTarget, view_only: viewOnly },
+        password: 'pw',
+        onend: vi.fn(),
+      },
+    })
+    await waitFor(() => expect(container.querySelector('iron-remote-desktop')).not.toBeNull())
+    const element = container.querySelector('iron-remote-desktop')!
+    // jsdom does not reflect it as an attribute.
+    expect(element.parentElement!.inert).toBe(viewOnly)
+
+    element.dispatchEvent(new CustomEvent('ready', { detail: { irgUserInteraction: ui } }))
+    await waitFor(() => expect(ui.connect).toHaveBeenCalled())
+    // Before the session starts, or it has no say.
+    if (viewOnly) {
+      expect(ui.setEnableClipboard).toHaveBeenCalledWith(false)
+      expect(ui.setEnableClipboard.mock.invocationCallOrder[0]).toBeLessThan(ui.connect.mock.invocationCallOrder[0])
+    } else {
+      expect(ui.setEnableClipboard).not.toHaveBeenCalled()
+    }
   })
 
   it.each([null, ''])('omits domain when the route has %j', async (domain) => {

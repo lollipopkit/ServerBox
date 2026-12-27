@@ -52,13 +52,12 @@ pub(crate) async fn audit(req: &HttpRequest, state: &AppState, action: Action, d
 /// Checks [password] against [caller]'s own, through the login throttle,
 /// returning the account's `password_changed_ms` version that matched.
 pub(crate) async fn reauth_since(
-    req: &HttpRequest,
     state: &AppState,
     password: Option<&str>,
 ) -> std::result::Result<i64, HttpResponse> {
     let attempt = match state
         .login_throttle
-        .begin(req.peer_addr().map(|a| a.ip()), crate::api::ratelimit::Who::SignedIn)
+        .begin(None, crate::api::ratelimit::Who::SignedIn)
     {
         Ok(attempt) => attempt,
         Err(wait) => {
@@ -113,11 +112,10 @@ pub(crate) async fn reauth_since(
 
 /// Checks [password] against [caller]'s own, through the login throttle.
 pub(crate) async fn reauth(
-    req: &HttpRequest,
     state: &AppState,
     password: Option<&str>,
 ) -> std::result::Result<(), HttpResponse> {
-    reauth_since(req, state, password).await.map(|_| ())
+    reauth_since(state, password).await.map(|_| ())
 }
 
 async fn hash(password: &str) -> std::result::Result<String, HttpResponse> {
@@ -152,7 +150,7 @@ pub async fn change_own_password(
 ) -> Result<HttpResponse> {
     require!(authz::acting_caller(&req, &state).await);
     let body: PasswordChange = require!(parse(body));
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     let hash = require!(hash(&body.new_password).await);
     crate::lkc::end_before_password_change(&state).await;
     accounts::set_password_hash(&state.db, &hash).await?;

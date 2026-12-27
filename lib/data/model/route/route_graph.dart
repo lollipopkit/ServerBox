@@ -155,16 +155,12 @@ final class RouteCandidate {
   Node get destination => chain.first;
   Node? get destinationOrNull => chain.isEmpty ? null : chain.first;
   List<Node> get hops => chain.length <= 1 ? const [] : chain.sublist(1);
-  bool get hasVia => chain.length > 1;
   bool get isPending => pendingRefNodeId != null;
 
   Credential? credentialOf(Node node) {
     final id = node.credentialId;
     return id == null ? null : credentialsById[id];
   }
-
-  TailscaleAccount? accountOf(TailscaleNode node) =>
-      tailscaleAccountsById[node.accountId];
 }
 
 /// Self-contained, isolate-safe snapshot of everything needed to dial a server

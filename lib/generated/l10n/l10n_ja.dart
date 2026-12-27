@@ -368,10 +368,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get startMinimized => 'トレイに最小化して起動';
 
   @override
-  String get bgRunNeedsNotification =>
-      'バックグラウンド実行には常駐通知が必要ですが、このアプリには通知の許可がありません。タップして通知を許可してください。';
-
-  @override
   String get clearAllStatsContent => 'すべてのサーバー接続統計を削除してもよろしいですか？この操作は元に戻せません。';
 
   @override
@@ -4434,11 +4430,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get inRange => '期間内';
 
   @override
-  String threadsFmt(int count) {
-    return '$count スレッド';
-  }
-
-  @override
   String get workspace => 'ワークスペース';
 
   @override
@@ -6163,11 +6154,6 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String tailscaleViewAllPeers(int count) {
     return 'すべて表示 ($count)';
-  }
-
-  @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'モバイルを表示 ($count)';
   }
 
   @override

@@ -135,8 +135,7 @@ void main() {
     final sync = WidgetSync.forTest(
       issueToken: (spi, _) {
         issued.add(spi.id);
-        if (spi.id != first.id) return Future.value(tok('unexpected'));
-        mintStarted.complete();
+        if (issued.length == 2) mintStarted.complete();
         return mint.future;
       },
       revokeToken: (spi, ep) async => revoked.add((spi.id, ep.url)),
@@ -155,17 +154,17 @@ void main() {
     mint.complete(tok('issued-before-delete'));
     await push.timeout(const Duration(seconds: 2));
 
-    expect(issued, ['a']);
-    // Only the unpublished in-flight mint for `a` was rolled back; `b` was
-    // never touched before commit.
-    expect(revoked, [('a', addr)]);
+    expect(issued, ['a', 'b']);
+    // The unpublished mints were rolled back, and nothing else before commit.
+    expect(revoked, [('a', addr), ('b', addr)]);
+    revoked.clear();
     expect(entries(published.single), isEmpty);
 
     Stores.server.deleteById(first.id);
     Stores.server.deleteById(second.id);
     sync.revokeServer(first);
     sync.revokeServer(second);
-    expect(revoked, [('a', addr), ('a', addr), ('b', addr)]);
+    expect(revoked, [('a', addr), ('b', addr)]);
     finishFirst();
     finishSecond();
   });
@@ -359,10 +358,10 @@ void main() {
     );
     expect(queued, ['watch s1', 'widget s1']);
 
-    final reusable = reusableScopedTokens(
+    final reusable = reusableEndpointTokens(
       serverIds: const ['s1'],
       lookup: (_) => disabled,
-      existing: {'s1': tok('live-token')},
+      existing: {('s1', oldEndpoints.single.nodeId): tok('live-token')},
       now: DateTime.utc(2026, 1, 1),
     );
     expect(reusable, isEmpty);
@@ -604,10 +603,10 @@ void main() {
       isEmpty,
     );
     expect(
-      reusableScopedTokens(
+      reusableEndpointTokens(
         serverIds: const ['s1'],
         lookup: (_) => tailnet,
-        existing: {'s1': tok('live-token')},
+        existing: {('s1', directEndpoints.single.nodeId): tok('live-token')},
         now: DateTime.utc(2026, 1, 1),
       ),
       isEmpty,
@@ -1239,6 +1238,103 @@ void main() {
       expect(macIssued.single, isNot(phoneIssued.single));
       expect(macRevoked, isEmpty);
       expect(phoneRevoked, isEmpty);
+    });
+
+    group('a credential', () {
+      /// What the native side holds, as it stores what it is sent.
+      late List<Map<String, Object?>> native;
+      late List<String> issued;
+      late WidgetSync sync;
+      Future<void> Function(Spi spi)? beforeIssue;
+
+      setUp(() async {
+        await openTestDb();
+        native = [];
+        issued = [];
+        beforeIssue = null;
+        sync = WidgetSync.forTest(
+          installationId: 'install-iphone',
+          readTokenState: () async => jsonEncode(native),
+          issueEndpointToken: (spi, ep, clientId) async {
+            await beforeIssue?.call(spi);
+            issued.add('${spi.id} ${ep.pwd}');
+            return ScopedToken(token: 'tok${issued.length}', endpoint: ep.endpoint, expiresAt: 4000000000, clientId: clientId);
+          },
+          revokeEndpointToken: (_, _, _) async {},
+          writePayloadAck: (raw) async {
+            final servers = ((jsonDecode(raw) as Map<String, dynamic>)['servers'] as List).cast<Map<String, dynamic>>();
+            final held = {for (final e in native) e['id']: e};
+            native = [
+              for (final s in servers)
+                for (final ep in (s['endpoints'] as List).cast<Map<String, dynamic>>())
+                  if (ep['token'] == null)
+                    ?held[s['id']]
+                  else
+                    {
+                      'id': s['id'],
+                      'nodeId': ep['nodeId'],
+                      'endpoint': ep['addr'],
+                      'expiresAt': ep['expiresAt'],
+                      'clientId': ep['clientId'],
+                    },
+            ];
+            return true;
+          },
+        );
+      });
+
+      tearDown(() async {
+        sync.dispose();
+        await getIt.reset();
+        await closeTestDb();
+      });
+
+      test('issued to another password is asked for again, once', () async {
+        final bundle = monitorBundle(id: 'srv', name: 'S')..save();
+        await sync.push();
+        await sync.push();
+        expect(issued, ['srv secret']);
+
+        Stores.credential.put(route.MonitorCredential(id: 'srv:mon-cred', ownerServerId: 'srv', pwd: 'changed'));
+        await sync.push();
+        await sync.push();
+        expect(issued, ['srv secret', 'srv changed']);
+        expect(bundle.spi.id, 'srv');
+      });
+
+      test('the widget has dropped is asked for when the app is opened', () async {
+        monitorSpi(id: 'srv', name: 'S');
+        await sync.push();
+        await sync.pushIfMissing();
+        expect(issued, hasLength(1));
+        // Refused by its agent: the widget let go of it.
+        native = [];
+        final reopened = WidgetSync.forTest(
+          installationId: 'install-iphone',
+          readTokenState: () async => jsonEncode(native),
+          issueEndpointToken: (spi, ep, clientId) async {
+            issued.add(spi.id);
+            return ScopedToken(token: 'again', endpoint: ep.endpoint, expiresAt: 4000000000, clientId: clientId);
+          },
+          writePayloadAck: (_) async => true,
+        );
+        addTearDown(reopened.dispose);
+        await reopened.pushIfMissing();
+        expect(issued, hasLength(2));
+      });
+
+      test('is not held up by another server\'s', () async {
+        monitorSpi(id: 'off', name: 'Off');
+        monitorSpi(id: 'on', name: 'On', addr: 'https://10.0.0.2:3770');
+        final reached = Completer<void>();
+        beforeIssue = (spi) async {
+          if (spi.id == 'on') return reached.complete();
+          // As one that is out of reach: answers only after the other has.
+          await reached.future.timeout(const Duration(seconds: 5));
+        };
+        await sync.push();
+        expect(issued.toSet(), {'off secret', 'on secret'});
+      });
     });
 
     test('upgrades existing widget2 slot to per-installation widget3 without revoking shared widget2', () async {

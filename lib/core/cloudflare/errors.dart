@@ -97,14 +97,6 @@ final class CloudflareAccessErr implements Exception {
 
   bool get isAuthDenial => type == CloudflareAccessErrType.denied;
 
-  bool get isConfiguration => switch (type) {
-    CloudflareAccessErrType.invalidHost ||
-    CloudflareAccessErrType.invalidCredential ||
-    CloudflareAccessErrType.metadataInvalid ||
-    CloudflareAccessErrType.noAccessApp => true,
-    _ => false,
-  };
-
   bool get isUserDecision => type == CloudflareAccessErrType.loginCancelled;
 
   bool get isRetryable => switch (type) {

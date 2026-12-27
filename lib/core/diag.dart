@@ -24,13 +24,6 @@ abstract final class SbDiag {
   /// Container and service management.
   static const container = DiagCategory('container');
 
-  /// The local Linux userland: installing one, replacing it, removing it.
-  ///
-  /// Separate from [terminal], which is where one is *used*: an install that
-  /// fails never reaches a terminal to be counted by. Written by fl_tty's
-  /// `Rootfs`, under this same name.
-  static const linux = DiagCategory('linux');
-
   /// A snippet being run.
   ///
   /// Not [terminal], which is where it lands: how many people ever run one is
@@ -53,13 +46,6 @@ abstract final class SbDiag {
   /// Reaching a BMC, which is a machine's management controller rather than
   /// the machine.
   static const bmc = DiagCategory('bmc');
-
-  /// Init-system units: listing them, and acting on one.
-  ///
-  /// Apart from [container], which is Docker and Podman. Which init system a
-  /// server runs is the useful half — systemd is assumed far more often than
-  /// it is true, and openrc and procd are why the abstraction exists.
-  static const service = DiagCategory('service');
 
   /// The globe: whether it is looked at, and what puts a server on it.
   ///

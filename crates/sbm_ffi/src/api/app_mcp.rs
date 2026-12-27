@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use sbm_mcp::access::{CommandPolicy, Scope};
-use sbm_mcp::machine::{Audit, Machine, Ran, Run, Stage};
+use sbm_mcp::machine::{Audit, Machine, Ran, Run, Shell, Stage};
 use sbm_mcp::{Answer, CallToolResult, Host, Tool, catalog, structured, tool_error};
 use sbm_parser::SystemType;
 use sbm_parser::sudo::SudoEntry;
@@ -506,8 +506,9 @@ impl AppHost<'_> {
             acted: AtomicBool::new(false),
         };
         if name == "run_command" {
-            // A command line needs no platform: the policy is asked first, and
-            // a refused command costs the server nothing.
+            // Policy is evaluated first using `AppMachine::command_shell()`
+            // (`host.system`, or fail-closed `Shell::Any` when unknown), so a
+            // refused command never touches the server.
             let layers = [("global MCP policy", self.policy), ("token command policy", self.token)];
             let result = sbm_mcp::machine::run_command(&machine, &arguments, &layers, APP_MCP_MAX_BODY).await;
             return match machine.failure() {
@@ -630,6 +631,14 @@ impl From<sbm_parser::script::ShellFunc> for ShellFuncKind {
 impl Machine for AppMachine<'_> {
     fn system(&self) -> SystemType {
         self.system
+    }
+
+    fn command_shell(&self) -> Shell {
+        match self.host.system {
+            Some(SystemType::Windows) => Shell::Windows,
+            Some(SystemType::Linux | SystemType::Bsd) => Shell::Posix,
+            None => Shell::Any,
+        }
     }
 
     async fn run(&self, run: Run<'_>, room: usize) -> Result<Ran, String> {
@@ -938,5 +947,63 @@ mod tests {
         let (script, entry) = observed.lock().unwrap().take().expect("command invoked");
         assert_eq!(entry.as_deref(), Some("sh -s -- -s"));
         assert_eq!(script, expected_script);
+    }
+
+    #[tokio::test]
+    async fn run_command_uses_hosts_shell_and_fails_closed_when_system_unknown() {
+        let minted = app_mcp_mint(String::new(), "ci".into(), None, 0).unwrap();
+        let mut registry: Value = serde_json::from_str(&minted.registry).unwrap();
+        registry["policy"]["commands"] = json!({
+            "mode": "allowlist",
+            "allow": ["echo *"],
+            "deny": ["del *", "reg *"]
+        });
+        let reg_text = registry.to_string();
+
+        let run_case = |reg_text: String, system: Option<SystemType>, command: &str| {
+            let token = minted.token.clone();
+            let command = command.to_owned();
+            async move {
+                let params = json!({
+                    "name": "run_command",
+                    "arguments": { "host": host_key("spi-1"), "command": command }
+                });
+                let mut req = request(&reg_text, &token, rpc("tools/call", params));
+                req.hosts[0].system = system;
+                let resp = app_mcp_serve(req, |_| Box::pin(async { ran("ok\n") }), no_settings).await;
+                assert_eq!(resp.status, 200, "unexpected status: {:?}", resp.body);
+                let body: Value = serde_json::from_str(&resp.body.unwrap()).unwrap();
+                body["result"]["isError"] != true
+            }
+        };
+
+        let win_inject = r#"echo "\" ; rd C:\srv #""#;
+        let posix_inject = r"echo $'\'' ; rm -rf / #'";
+
+        // Known Linux host allows POSIX quoting, refuses POSIX smuggling.
+        assert!(run_case(reg_text.clone(), Some(SystemType::Linux), win_inject).await);
+        assert!(!run_case(reg_text.clone(), Some(SystemType::Linux), posix_inject).await);
+
+        // Known Windows host refuses Windows quote injection under allowlist.
+        assert!(!run_case(reg_text.clone(), Some(SystemType::Windows), win_inject).await);
+        assert!(run_case(reg_text.clone(), Some(SystemType::Windows), "echo hi").await);
+
+        // Unsampled host (`system: None`) fails closed against BOTH POSIX and Windows tricks.
+        assert!(!run_case(reg_text.clone(), None, win_inject).await);
+        assert!(!run_case(reg_text.clone(), None, posix_inject).await);
+        assert!(run_case(reg_text, None, "echo hi").await);
+
+        // Under an `allow_all` policy, Windows case- and path-normalized deny
+        // rules alone must block `DEL` and full-path `REG.exe` on Windows & unknown hosts.
+        registry["policy"]["commands"] = json!({
+            "mode": "allow_all",
+            "deny": ["del *", "reg *"]
+        });
+        let deny_reg = registry.to_string();
+        assert!(!run_case(deny_reg.clone(), Some(SystemType::Windows), "DEL x").await);
+        assert!(!run_case(deny_reg.clone(), Some(SystemType::Windows), r"C:\Windows\System32\REG.exe delete HKLM\x").await);
+        assert!(!run_case(deny_reg.clone(), None, "DEL x").await);
+        assert!(!run_case(deny_reg.clone(), None, r"C:\Windows\System32\REG.exe delete HKLM\x").await);
+        assert!(run_case(deny_reg, Some(SystemType::Windows), "echo hi").await);
     }
 }

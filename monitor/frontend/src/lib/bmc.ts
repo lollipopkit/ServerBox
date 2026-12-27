@@ -52,6 +52,11 @@ export function bmcErrorText(e: unknown): string {
   }
 }
 
+/// Whether the BMC itself refused the stored user and password.
+export function isBmcLoginRefused(e: unknown): boolean {
+  return e instanceof ApiError && e.body?.failure === 'unauthorized'
+}
+
 export function powerStateText(state: BmcPowerState): string {
   const ll = get(LL)
   switch (state) {

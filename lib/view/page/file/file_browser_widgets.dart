@@ -530,6 +530,113 @@ extension _Widgets on _FileBrowserPageState {
     );
   }
 
+  /// Must be called with a [BuildContext] inside `Scaffold`/`Material` so
+  /// [DefaultTextStyle] resolves to the theme's `bodyMedium` rather than
+  /// `MaterialApp`'s fallback error text style.
+  TextStyle _tableNameStyle(BuildContext ctx) =>
+      DefaultTextStyle.of(ctx).style.merge(
+        const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+      );
+
+  TextStyle _tableMetaStyle(BuildContext ctx, {bool tabular = false}) =>
+      DefaultTextStyle.of(ctx).style.merge(
+        UIs.text11Grey.copyWith(
+          fontFamily: 'monospace',
+          fontFeatures: tabular ? const [FontFeature.tabularFigures()] : null,
+        ),
+      );
+
+  /// Non-interactive pure-layout row for [ListView.prototypeItem], sharing the
+  /// exact vertical geometry and struts of single-line table rows without
+  /// attaching a [FocusNode], semantics, or calling `labelOf`.
+  Widget _buildTableRowPrototype({
+    required BuildContext ctx,
+    required bool showTimeCol,
+    required bool showPermCol,
+  }) {
+    final hairline = Hairline.color(ctx);
+    final nameStyle = _tableNameStyle(ctx);
+    final nameStrut = StrutStyle.fromTextStyle(
+      nameStyle,
+      forceStrutHeight: true,
+    );
+    final metaStyle = _tableMetaStyle(ctx, tabular: true);
+    final metaStrut = StrutStyle.fromTextStyle(
+      metaStyle,
+      forceStrutHeight: true,
+    );
+    return ExcludeFocus(
+      child: ExcludeSemantics(
+        child: IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(color: hairline, width: Hairline.thickness),
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7.5),
+              child: Row(
+                children: [
+                  const SizedBox(width: 20, height: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: nameStyle,
+                      strutStyle: nameStrut,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 72,
+                    child: Text(
+                      '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: metaStyle,
+                      strutStyle: metaStrut,
+                    ),
+                  ),
+                  if (showTimeCol) ...[
+                    const SizedBox(width: 12),
+                    SizedBox(
+                      width: 128,
+                      child: Text(
+                        '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.end,
+                        style: metaStyle,
+                        strutStyle: metaStrut,
+                      ),
+                    ),
+                  ],
+                  if (showPermCol) ...[
+                    const SizedBox(width: 12),
+                    SizedBox(
+                      width: 78,
+                      child: Text(
+                        '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: metaStyle,
+                        strutStyle: metaStrut,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildListView(List<FileEntry> items) {
     // The order the keyboard walks and shift-click extends along. Assigned
     // here because this is the only place that knows it.
@@ -537,8 +644,15 @@ extension _Widgets on _FileBrowserPageState {
     final up = _path.canGoUp ? 1 : 0;
     final workspace = FileWorkspaceScope.of(context);
     final useTable = workspace != null || isDesktop;
+    final labelOf = widget.args.labelOf;
+    // Computed outside `LayoutBuilder` so resizing never rescans, while still
+    // reflecting external `labelOf` state on every listing rebuild.
+    final twoLined =
+        useTable &&
+        labelOf != null &&
+        items.any((e) => labelOf(e, _fullPath(e)) != null);
 
-    Widget upTile({required bool tableMode}) {
+    Widget upTile(BuildContext tileContext, {required bool tableMode}) {
       if (!tableMode) {
         return ListTile(
           leading: const Icon(Icons.arrow_upward),
@@ -546,8 +660,13 @@ extension _Widgets on _FileBrowserPageState {
           onTap: () => _go(_path.goUp),
         ).cardx;
       }
-      final scheme = Theme.of(context).colorScheme;
-      final hairline = Hairline.color(context);
+      final scheme = Theme.of(tileContext).colorScheme;
+      final hairline = Hairline.color(tileContext);
+      final nameStyle = _tableNameStyle(tileContext);
+      final nameStrut = StrutStyle.fromTextStyle(
+        nameStyle,
+        forceStrutHeight: true,
+      );
       return InkWell(
         onTap: () => _go(_path.goUp),
         child: DecoratedBox(
@@ -557,18 +676,29 @@ extension _Widgets on _FileBrowserPageState {
             ),
           ),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7.5),
             child: Row(
               children: [
-                Icon(
-                  Icons.arrow_upward,
-                  size: 17,
-                  color: scheme.onSurfaceVariant,
+                SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: Center(
+                    child: Icon(
+                      Icons.arrow_upward,
+                      size: 17,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
                 ),
-                const SizedBox(width: 10),
-                const Text(
-                  '..',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '..',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: nameStyle,
+                    strutStyle: nameStrut,
+                  ),
                 ),
               ],
             ),
@@ -590,7 +720,10 @@ extension _Widgets on _FileBrowserPageState {
                     ? EdgeInsets.zero
                     : const EdgeInsets.fromLTRB(13, 10, 13, 0),
                 sliver: SliverToBoxAdapter(
-                  child: upTile(tableMode: useTable),
+                  child: Builder(
+                    builder: (tileContext) =>
+                        upTile(tileContext, tableMode: useTable),
+                  ),
                 ),
               ),
             SliverFillRemaining(
@@ -605,13 +738,13 @@ extension _Widgets on _FileBrowserPageState {
     }
 
     return LayoutBuilder(
-      builder: (_, cons) {
+      builder: (listContext, cons) {
         final narrow = cons.maxWidth < 380;
         final showTimeCol = cons.maxWidth >= 420;
         final showPermCol =
             cons.maxWidth >= 540 && backend.traits.permissions;
         if (useTable) {
-          final hairline = Hairline.color(context);
+          final hairline = Hairline.color(listContext);
           final headStyle = UIs.text11Grey.copyWith(
             fontWeight: FontWeight.w600,
           );
@@ -687,12 +820,24 @@ extension _Widgets on _FileBrowserPageState {
                   child: ListView.builder(
                     itemCount: items.length + up,
                     padding: const EdgeInsets.only(bottom: 12),
-                    itemBuilder: (context, index) {
+                    // Rows of one height, so that dragging the scrollbar goes
+                    // to where it is let go. Without it, every row on the way
+                    // is built to learn how tall it is: seconds of them in a
+                    // folder of some ten thousand files.
+                    prototypeItem: twoLined
+                        ? null
+                        : _buildTableRowPrototype(
+                            ctx: listContext,
+                            showTimeCol: showTimeCol,
+                            showPermCol: showPermCol,
+                          ),
+                    itemBuilder: (itemContext, index) {
                       if (up == 1 && index == 0) {
-                        return upTile(tableMode: true);
+                        return upTile(itemContext, tableMode: true);
                       }
                       return _buildEntry(
                         items[index - up],
+                        ctx: itemContext,
                         narrow: narrow,
                         tableMode: true,
                         showTimeCol: showTimeCol,
@@ -712,9 +857,15 @@ extension _Widgets on _FileBrowserPageState {
           child: ListView.builder(
             itemCount: items.length + up,
             padding: padding,
-            itemBuilder: (context, index) {
-              if (up == 1 && index == 0) return upTile(tableMode: false);
-              return _buildEntry(items[index - up], narrow: narrow);
+            itemBuilder: (itemContext, index) {
+              if (up == 1 && index == 0) {
+                return upTile(itemContext, tableMode: false);
+              }
+              return _buildEntry(
+                items[index - up],
+                ctx: itemContext,
+                narrow: narrow,
+              );
             },
           ),
         );
@@ -724,12 +875,14 @@ extension _Widgets on _FileBrowserPageState {
 
   Widget _buildEntry(
     FileEntry entry, {
+    BuildContext? ctx,
     VoidCallback? beforeTap,
     bool? narrow,
     bool tableMode = false,
     bool showTimeCol = false,
     bool showPermCol = false,
   }) {
+    final rowContext = ctx ?? context;
     final full = _fullPath(entry);
     final label = widget.args.labelOf?.call(entry, full);
     final icon = _iconOf(entry);
@@ -794,8 +947,8 @@ extension _Widgets on _FileBrowserPageState {
       final selected = _selected.contains(entry.name);
       final isCursor = _cursorEntry?.name == entry.name;
       if (tableMode) {
-        final scheme = Theme.of(context).colorScheme;
-        final hairline = Hairline.color(context);
+        final scheme = Theme.of(rowContext).colorScheme;
+        final hairline = Hairline.color(rowContext);
         final sizeText = (!entry.isDir && entry.size != null)
             ? entry.size!.bytes2Str
             : '—';
@@ -806,6 +959,18 @@ extension _Widgets on _FileBrowserPageState {
             : selected
             ? scheme.secondaryContainer.withValues(alpha: 0.55)
             : Colors.transparent;
+
+        final nameStyle = _tableNameStyle(rowContext);
+        final nameStrut = StrutStyle.fromTextStyle(
+          nameStyle,
+          forceStrutHeight: true,
+        );
+        final metaStyle = _tableMetaStyle(rowContext, tabular: true);
+        final metaStrut = StrutStyle.fromTextStyle(
+          metaStyle,
+          forceStrutHeight: true,
+        );
+        final permStyle = _tableMetaStyle(rowContext);
 
         final row = Material(
           color: bg,
@@ -845,19 +1010,17 @@ extension _Widgets on _FileBrowserPageState {
                             label ?? entry.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                            ),
+                            style: nameStyle,
+                            // As tall in any script: the rows are all given
+                            // the height of one.
+                            strutStyle: nameStrut,
                           ),
                           if (label != null)
                             Text(
                               entry.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: UIs.text11Grey.copyWith(
-                                fontFamily: 'monospace',
-                              ),
+                              style: permStyle,
                             ),
                         ],
                       ),
@@ -870,10 +1033,8 @@ extension _Widgets on _FileBrowserPageState {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.end,
-                        style: UIs.text11Grey.copyWith(
-                          fontFamily: 'monospace',
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
+                        style: metaStyle,
+                        strutStyle: metaStrut,
                       ),
                     ),
                     if (showTimeCol) ...[
@@ -885,10 +1046,8 @@ extension _Widgets on _FileBrowserPageState {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.end,
-                          style: UIs.text11Grey.copyWith(
-                            fontFamily: 'monospace',
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
+                          style: metaStyle,
+                          strutStyle: metaStrut,
                         ),
                       ),
                     ],
@@ -900,9 +1059,8 @@ extension _Widgets on _FileBrowserPageState {
                           permText,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: UIs.text11Grey.copyWith(
-                            fontFamily: 'monospace',
-                          ),
+                          style: permStyle,
+                          strutStyle: metaStrut,
                         ),
                       ),
                     ],

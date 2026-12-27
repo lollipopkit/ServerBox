@@ -152,4 +152,47 @@ void main() {
       expect(h.time.first, 1);
     });
   });
+
+  test('the network of a stored window is the interface asked for', () {
+    const samples = [
+      StatusHistorySample(
+        timeMs: 1,
+        cpu: 5,
+        netRx: 30,
+        netTx: 3,
+        netRxs: {'eth0': 10, 'wg0': 20},
+        netTxs: {'eth0': 1, 'wg0': 2},
+      ),
+      // Idle: the agent leaves it out of a sample that names the others.
+      StatusHistorySample(timeMs: 2, netRx: 10, netRxs: {'eth0': 10}),
+      StatusHistorySample(timeMs: 3, netRx: 7),
+    ];
+    final counted = StatusHistorySample.counting(samples, 'wg0');
+    expect([for (final s in counted) s.netRx], [20, 0, null]);
+    expect(counted.first.netTx, 2);
+    expect(counted.first.cpu, 5);
+    expect(counted.first.netRxs, samples.first.netRxs);
+
+    expect(StatusHistorySample.counting(samples, null), same(samples));
+    // An interface idle across the whole window reads 0 where per-interface
+    // maps exist, rather than falling back to other interfaces' aggregate rates.
+    final idle = StatusHistorySample.counting(samples, 'tun9');
+    expect([for (final s in idle) s.netRx], [0, 0, null]);
+
+    // A legacy window with no per-interface data at all is returned unchanged.
+    const legacy = [
+      StatusHistorySample(timeMs: 1, netRx: 10, netTx: 1),
+      StatusHistorySample(timeMs: 2, netRx: 20, netTx: 2),
+    ];
+    expect(StatusHistorySample.counting(legacy, 'eth0'), same(legacy));
+
+    // Recounting retained samples after changing netDev updates netRx/netTx in place.
+    final h = StatusHistory()..seed(StatusHistorySample.counting(samples, 'eth0'));
+    expect(h.netRx.toList(), [10, 10, null]);
+    h.recountNetwork('wg0');
+    expect(h.netRx.toList(), [20, 0, null]);
+    expect(h.netTx.toList(), [2, null, null]);
+    h.recountNetwork(null);
+    expect(h.netRx.toList(), [30, 10, null]);
+  });
 }

@@ -47,10 +47,11 @@ void _apply(ServerStatus ss, String section, void Function() fn) {
   }
 }
 
-int _parseEpochSeconds(String iso) {
-  final parsed = DateTime.tryParse(iso);
-  if (parsed == null) return DateTime.now().millisecondsSinceEpoch ~/ 1000;
-  return parsed.millisecondsSinceEpoch ~/ 1000;
+/// With its fraction: cut to whole seconds, two samples 7.05 s apart would now
+/// and then count as 8, and a steady rate would show a dip.
+double _parseEpochSeconds(String iso) {
+  final at = DateTime.tryParse(iso) ?? DateTime.now();
+  return at.millisecondsSinceEpoch / 1000;
 }
 
 /// Sub-percent resolution for the synthetic CPU counter below; any value works
@@ -231,7 +232,7 @@ void _applyDisks(ServerStatus ss, MonitorMetrics m) {
   }
 }
 
-void _applyNet(ServerStatus ss, MonitorMetrics m, int time) {
+void _applyNet(ServerStatus ss, MonitorMetrics m, num time) {
   final parts = m.ifaces.isEmpty
       ? [
           NetSpeedPart(
@@ -354,7 +355,7 @@ void _applyMore(ServerStatus ss, MonitorMetrics m) {
 /// `sbm_parser::types::DiskIoPiece`) into the app's existing `DiskIO` delta
 /// machinery. Reusing the same delta path the SSH path already uses keeps
 /// rate computation single-sourced.
-void _applyDiskIO(ServerStatus ss, MonitorMetrics m, int time) {
+void _applyDiskIO(ServerStatus ss, MonitorMetrics m, num time) {
   if (m.diskio.isEmpty) return;
   final pieces = m.diskio
       .map(

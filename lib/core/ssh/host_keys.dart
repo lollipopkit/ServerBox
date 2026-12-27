@@ -86,10 +86,6 @@ class NodeHostKeyVerifier {
       ? '[${node.host}]:${node.port}'
       : '${node.host}:${node.port}';
 
-  /// Whether this node (or a sibling destination node of the same server)
-  /// already has at least one recorded host key.
-  bool get hasRecordedKey => pinnedKeyTypes.isNotEmpty;
-
   /// Key types already recorded for this node or its sibling destination nodes.
   Set<String> get pinnedKeyTypes {
     final ids = <String>{node.id, ...siblingNodeIds};

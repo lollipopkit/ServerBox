@@ -100,9 +100,6 @@ final class RouteMonitorHolder {
     return (!_released && held != null && held.isAlive) ? held : null;
   }
 
-  /// Currently held live [MonitorHttpClient], or null if not yet acquired.
-  MonitorHttpClient? get currentClient => currentLease?.client;
-
   /// Acquires (or reuses) a live [RouteMonitorLease], sharing one in-flight
   /// acquisition across concurrent callers.
   Future<RouteMonitorLease> current() async {

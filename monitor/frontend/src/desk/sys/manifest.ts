@@ -86,8 +86,6 @@ export interface AppSpec extends WindowPolicy {
   load: () => Promise<{ default: Component }>
 }
 
-/// The panel's own apps' publisher; no installed app takes it.
-export const BUILT_IN_PUBLISHER = 'serverbox'
 /// One part of an id, as the agent bounds it (`core::app_id`).
 const PART = /^[a-z][a-z0-9_]{0,23}$/
 

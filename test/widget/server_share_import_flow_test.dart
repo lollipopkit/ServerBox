@@ -75,7 +75,7 @@ void main() {
   /// A page that hands [text] to the importer, on its own navigator — which is
   /// what every real caller is, and what makes the dialogs' `popSheet` reach
   /// the root navigator rather than this page.
-  Future<void> open(WidgetTester tester, String text) async {
+  Future<void> open(WidgetTester tester, String text, {bool digitsOnly = false}) async {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
@@ -85,7 +85,7 @@ void main() {
             body: Consumer(
               builder: (ctx, ref, _) => TextButton(
                 onPressed: () =>
-                    ServerShareUi.consume(ctx, ref, text, digitsOnly: false),
+                    ServerShareUi.consume(ctx, ref, text, digitsOnly: digitsOnly),
                 child: const Text('open'),
               ),
             ),
@@ -143,6 +143,19 @@ void main() {
     final keyId = cred?.keyIds.single;
     expect(keyId, isNotNull);
     expect(Stores.key.fetchOne(keyId)?.key, _keyMaterial);
+  });
+
+  testWidgets('a code pasted as it is shown keeps every digit', (tester) async {
+    await open(tester, _payload(), digitsOnly: true);
+    final field = find.byType(EditableText);
+    await tester.enterText(field, ' 123 456 ');
+    await tester.pump();
+    expect(tester.widget<EditableText>(field).controller.text, '123456');
+    expect(find.text('6/6'), findsOneWidget);
+    // No more than a code has.
+    await tester.enterText(field, '1234567');
+    await tester.pump();
+    expect(tester.widget<EditableText>(field).controller.text, '123456');
   });
 
   testWidgets('declining the preview writes nothing', (tester) async {

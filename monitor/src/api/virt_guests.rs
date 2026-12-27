@@ -36,7 +36,7 @@ use sbm_virt::resource::{Pool, Volume};
 
 use super::machine;
 use super::server::AppState;
-use super::virt::{Backend, PowerResponse, answer, backend, guest_of, libvirt_chain, run_libvirt};
+use super::virt::{Backend, PowerResponse, Script, answer, backend, guest_of, libvirt_chain, run_libvirt};
 use super::virt_resources::{libvirt_networks, libvirt_storage, password, read_volumes};
 use super::ws::audit::{Action, Event, Kind, Outcome};
 
@@ -288,8 +288,8 @@ pub async fn template(
 /// What `domcapabilities` says of a new domain, and the firmware QEMU ships
 /// (best effort: without it, Secure Boot is not offered).
 async fn create_host(state: &AppState, password: Option<&str>) -> Result<(libvirt::VirtCreateHost, Vec<libvirt::FirmwareDescriptor>), VirtError> {
-    let host = run_libvirt(state, &libvirt::create_host_script(), password, false, libvirt::parse_create_host).await?;
-    let firmware = run_libvirt(state, &libvirt::firmware_script(), password, false, |raw| Ok(libvirt::parse_firmware_descriptors(raw)))
+    let host = run_libvirt(state, &libvirt::create_host_script(), password, Script::Read, libvirt::parse_create_host).await?;
+    let firmware = run_libvirt(state, &libvirt::firmware_script(), password, Script::Read, |raw| Ok(libvirt::parse_firmware_descriptors(raw)))
         .await
         .unwrap_or_else(|e| {
             tracing::info!("virt: firmware descriptors: {e}");
@@ -299,7 +299,7 @@ async fn create_host(state: &AppState, password: Option<&str>) -> Result<(libvir
 }
 
 async fn guests(state: &AppState, password: Option<&str>) -> Result<Vec<Guest>, VirtError> {
-    let overview = run_libvirt(state, &libvirt::overview_script(), password, false, libvirt::parse_overview).await?;
+    let overview = run_libvirt(state, &libvirt::overview_script(), password, Script::Read, libvirt::parse_overview).await?;
     Ok(overview.domains.iter().map(lv::guest_of).collect())
 }
 
@@ -346,10 +346,10 @@ async fn libvirt_create(state: &AppState, password: Option<&str>, spec: &CreateS
     };
     let lv_spec = lc::spec_of(spec, on, None)?;
     let script = libvirt::create_volume_script(&lv_spec).map_err(|e| lv::error_of(&e, true))?;
-    let made = run_libvirt(state, &script, password, true, libvirt::parse_create_volumes).await.map_err(lc::exists_or)?;
+    let made = run_libvirt(state, &script, password, Script::Copy, libvirt::parse_create_volumes).await.map_err(lc::exists_or)?;
     let lv_spec = lc::with_volumes(lv_spec, &made);
     let script = libvirt::define_script(&lv_spec).map_err(|e| lv::error_of(&e, true))?;
-    let created = run_libvirt(state, &script, password, true, libvirt::parse_create).await?;
+    let created = run_libvirt(state, &script, password, Script::Change, libvirt::parse_create).await?;
     Ok(lc::created_of(&lv_spec, &made, created))
 }
 
@@ -362,13 +362,13 @@ async fn libvirt_delete(state: &AppState, password: Option<&str>, guest: &Guest,
         return Err(create::refusal(issue));
     }
     let plan = if remove_disks {
-        let detail = run_libvirt(state, &libvirt::domain_detail_script(&guest.id), password, false, libvirt::parse_domain_detail).await?;
+        let detail = run_libvirt(state, &libvirt::domain_detail_script(&guest.id), password, Script::Read, libvirt::parse_domain_detail).await?;
         let storage = libvirt_storage(state, password).await?;
         let mut volumes = Vec::new();
         for pool in storage.pools.iter().filter(|p| p.active) {
             volumes.push((pool.name.clone(), read_volumes(state, password, &storage, &pool.name).await?.0));
         }
-        let snapshots: Vec<_> = run_libvirt(state, &libvirt::snapshots_script(&guest.id), password, false, libvirt::parse_snapshots)
+        let snapshots: Vec<_> = run_libvirt(state, &libvirt::snapshots_script(&guest.id), password, Script::Read, libvirt::parse_snapshots)
             .await?
             .iter()
             .map(lv::snapshot_of)
@@ -393,21 +393,21 @@ async fn libvirt_delete(state: &AppState, password: Option<&str>, guest: &Guest,
     };
     let script = libvirt::undefine_script(&guest.id, &plan.targets, plan.seed.as_deref(), &plan.pools, &plan.files)
         .map_err(|e| lv::error_of(&e, true))?;
-    run_libvirt(state, &script, password, true, libvirt::parse_undefine).await
+    run_libvirt(state, &script, password, Script::Change, libvirt::parse_undefine).await
 }
 
 /// Two steps, as creating is: each writable disk copied (or made empty),
 /// then the copy defined on those volumes — a new UUID and MACs, its own
 /// UEFI variables file. Either step failing deletes the volumes it made.
 async fn libvirt_clone(state: &AppState, password: Option<&str>, guest: &Guest, request: &CloneRequest) -> Result<String, VirtError> {
-    let info = run_libvirt(state, &libvirt::hardware_script(&guest.id), password, false, libvirt::parse_hardware).await?;
+    let info = run_libvirt(state, &libvirt::hardware_script(&guest.id), password, Script::Read, libvirt::parse_hardware).await?;
     let guests = guests(state, password).await?;
     let pools = libvirt_storage(state, password).await?.pools;
     let spec = lc::clone_spec_of(guest, &info.config, request, &guests, &pools)?;
     let script = libvirt::clone_volumes_script(&spec).map_err(|e| lv::error_of(&e, true))?;
-    let paths = run_libvirt(state, &script, password, true, libvirt::parse_clone_volumes).await.map_err(lc::exists_or)?;
+    let paths = run_libvirt(state, &script, password, Script::Copy, libvirt::parse_clone_volumes).await.map_err(lc::exists_or)?;
     let script = libvirt::clone_define_script(&info.config_xml, &request.name, &lc::clone_disks(&spec, &paths))
         .map_err(|e| lv::error_of(&e, true))?;
-    let created = run_libvirt(state, &script, password, true, libvirt::parse_create).await?;
+    let created = run_libvirt(state, &script, password, Script::Change, libvirt::parse_create).await?;
     Ok(created.uuid.unwrap_or_else(|| request.name.clone()))
 }

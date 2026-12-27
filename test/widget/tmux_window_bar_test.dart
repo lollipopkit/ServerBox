@@ -135,7 +135,12 @@ final class _FakeTmuxShell implements ShellSession {
 
   @override
   void write(List<int> data) {
-    final command = utf8.decode(data).trim();
+    // As tmux reads them: a command to a line, several in one write.
+    const LineSplitter().convert(utf8.decode(data)).forEach(_answer);
+  }
+
+  void _answer(String line) {
+    final command = line.trim();
     if (command.isEmpty) return;
     writes.add(command);
     if (command.startsWith('display-message')) {

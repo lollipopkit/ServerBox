@@ -1716,6 +1716,27 @@ void main() {
     // PCI reads them, and its picker says why it cannot.
     await tap(tester, _segOpt('dev:add:kind', app_locale.l10n.virtHwPci));
     expect(_hostDevReads, 1);
+    // Asked again, it has them.
+    _hostDevsError = null;
+    await tap(tester, _key('hw:devs:retry'));
+    expect(_hostDevReads, 2);
+    expect(_key('hw:devs:retry'), findsNothing);
+  });
+
+  testWidgets('a size to grow to is not another disk\'s in the same place', (
+    tester,
+  ) async {
+    final container = await open(tester, 'web-01');
+    await tap(tester, _key('hw:disc:scsi0'));
+    await tap(tester, _key('hw:step:grow:scsi0:inc'));
+    expect(_key('hw:disk:scsi0:grow'), findsOneWidget);
+    _hardware['qemu/100'] = _vm.copyWith(
+      disks: [for (final d in _vm.disks) d.key == 'scsi0' ? d.copyWith(source: 'local-lvm:vm-100-disk-9') : d],
+      revision: 'digest-9',
+    );
+    container.invalidate(virtHardwareProvider(_pve, 'qemu/100'));
+    await _settle(tester);
+    expect(_key('hw:disk:scsi0:grow'), findsNothing);
   });
 
   testWidgets('the detail is read again after a hardware change', (

@@ -121,6 +121,11 @@ pub fn status(code: u16, message: &str) -> Response {
     Response { status: code, reason: None, body: json!({"data": null, "message": message}).to_string().into_bytes() }
 }
 
+/// No answer at all: the request ends as one the client gave up.
+pub fn silence() -> Response {
+    Response { status: 0, reason: None, body: Vec::new() }
+}
+
 impl Connector for Fake {
     fn http(&self, _: &Config) -> Result<Arc<dyn Http>, Error> {
         Ok(Arc::new(self.clone()))
@@ -147,7 +152,11 @@ impl Http for Fake {
             }
             let a = self.0.lock().unwrap();
             if let Some(route) = a.routes.get(&key) {
-                return Ok(route(&body));
+                let response = route(&body);
+                if response.status == 0 {
+                    return Err(TransportError::Unreachable("no answer".into()));
+                }
+                return Ok(response);
             }
             if path.contains("/tasks/") {
                 return Ok(ok(json!({"status": "stopped", "exitstatus": "OK"})));

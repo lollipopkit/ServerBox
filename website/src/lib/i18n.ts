@@ -33,10 +33,6 @@ export function localeSlug(locale: Locales | undefined): string {
   return locales.find((l) => l.code === locale)?.slug ?? ''
 }
 
-export function localeHreflang(locale: Locales | undefined): string {
-  return locales.find((l) => l.code === locale)?.hreflang ?? 'en'
-}
-
 export function getLocaleFromPath(pathname?: string): Locales | undefined {
   const raw = pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '')
   const seg = raw.replace(/^\/+/, '').split('/')[0]?.toLowerCase()

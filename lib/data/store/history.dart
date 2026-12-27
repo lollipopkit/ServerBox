@@ -23,8 +23,6 @@ class _ListHistory {
     history.insert(0, path);
     _store.set(_name, history);
   }
-
-  void clear() => _store.set(_name, const <String>[]);
 }
 
 class _MapHistory {

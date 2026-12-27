@@ -79,15 +79,6 @@ class BmcTargetsNotifier extends _$BmcTargetsNotifier {
     reload();
   }
 
-  void put(BmcTarget target) {
-    final existing = state.targets[target.id];
-    if (existing != null) {
-      update(existing, target);
-    } else {
-      add(target);
-    }
-  }
-
   void delete(String id) {
     Stores.bmcTarget.deleteById(id);
     reload();

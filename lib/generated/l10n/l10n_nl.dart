@@ -383,10 +383,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get startMinimized => 'Geminimaliseerd in het systeemvak starten';
 
   @override
-  String get bgRunNeedsNotification =>
-      'Op de achtergrond draaien vereist een permanente melding, en deze app heeft geen meldingsrechten. Tik om ze toe te staan.';
-
-  @override
   String get clearAllStatsContent =>
       'Weet u zeker dat u alle serververbindingsstatistieken wilt wissen? Deze actie kan niet ongedaan worden gemaakt.';
 
@@ -4678,11 +4674,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get inRange => 'in periode';
 
   @override
-  String threadsFmt(int count) {
-    return '$count threads';
-  }
-
-  @override
   String get workspace => 'Werkruimte';
 
   @override
@@ -6447,11 +6438,6 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String tailscaleViewAllPeers(int count) {
     return 'Alles tonen ($count)';
-  }
-
-  @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'Mobiel tonen ($count)';
   }
 
   @override

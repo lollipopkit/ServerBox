@@ -282,7 +282,6 @@ abstract interface class PluginFfiAdapter {
   });
   Future<void> removeProbeTarget(String targetId);
   Future<ffi.PluginAsset> readAsset(String pluginId, String path);
-  String validateUiJson(String jsonStr);
 }
 
 final class _RealPluginFfiAdapter implements PluginFfiAdapter {
@@ -518,10 +517,6 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
   @override
   Future<ffi.PluginAsset> readAsset(String pluginId, String path) =>
       ffi.pluginReadAsset(pluginId: pluginId, path: path);
-
-  @override
-  String validateUiJson(String jsonStr) =>
-      ffi.pluginValidateUiJson(jsonStr: jsonStr);
 }
 
 /// Structured log/trap entry streamed to connected mobile dev reload clients.
@@ -2722,11 +2717,12 @@ final class PluginService {
       onJobLine?.call('# $script');
       final outEmitter = onJobLine != null ? _StreamLineEmitter(onJobLine) : null;
       final errEmitter = onJobLine != null ? _StreamLineEmitter(onJobLine) : null;
-      if (exec is CommandByteExec && !(Platform.isIOS && exec is LocalExec)) {
-        exitCode = await PrivilegedExec.streamSession(
+      if (!(Platform.isIOS && exec is LocalExec)) {
+        // As the account: nothing more to become.
+        exitCode = await PrivilegedExec.streamVerified(
           exec,
-          'sh',
-          stdin: '$script\n',
+          script,
+          isRoot: true,
           onStdout: outEmitter?.add,
           onStderr: errEmitter?.add,
           cancel: cancel?.onCancel,

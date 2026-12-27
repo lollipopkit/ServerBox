@@ -368,14 +368,6 @@ type RootTranslation = {
 		 * N​o​ ​j​u​g​g​l​i​n​g​ ​s​e​p​a​r​a​t​e​ ​S​S​H​ ​c​l​i​e​n​t​s​,​ ​S​F​T​P​ ​t​o​o​l​s​,​ ​a​n​d​ ​m​o​n​i​t​o​r​i​n​g​ ​d​a​s​h​b​o​a​r​d​s​.
 		 */
 		subtitle: string
-		/**
-		 * #​ ​i​O​S
-		 */
-		installIosPrompt: string
-		/**
-		 * #​ ​A​n​d​r​o​i​d​,​ ​L​i​n​u​x​,​ ​a​n​d​ ​W​i​n​d​o​w​s
-		 */
-		installReleasePrompt: string
 	}
 	monitor: {
 		/**
@@ -763,14 +755,6 @@ type RootTranslation = {
 		 * I​n​s​p​e​c​t​ ​t​h​e​ ​c​o​d​e​,​ ​c​o​n​t​r​i​b​u​t​e​ ​o​n​ ​G​i​t​H​u​b​,​ ​o​r​ ​g​r​a​b​ ​t​h​e​ ​l​a​t​e​s​t​ ​r​e​l​e​a​s​e​ ​f​o​r​ ​y​o​u​r​ ​d​e​v​i​c​e​.
 		 */
 		subtitle: string
-		/**
-		 * A​p​p​ ​S​t​o​r​e
-		 */
-		appStoreAction: string
-		/**
-		 * G​i​t​H​u​b​ ​R​e​l​e​a​s​e​s
-		 */
-		githubAction: string
 	}
 	pride: {
 		/**
@@ -1578,14 +1562,6 @@ export type TranslationFunctions = {
 		 * No juggling separate SSH clients, SFTP tools, and monitoring dashboards.
 		 */
 		subtitle: () => LocalizedString
-		/**
-		 * # iOS
-		 */
-		installIosPrompt: () => LocalizedString
-		/**
-		 * # Android, Linux, and Windows
-		 */
-		installReleasePrompt: () => LocalizedString
 	}
 	monitor: {
 		/**
@@ -1972,14 +1948,6 @@ export type TranslationFunctions = {
 		 * Inspect the code, contribute on GitHub, or grab the latest release for your device.
 		 */
 		subtitle: () => LocalizedString
-		/**
-		 * App Store
-		 */
-		appStoreAction: () => LocalizedString
-		/**
-		 * GitHub Releases
-		 */
-		githubAction: () => LocalizedString
 	}
 	pride: {
 		/**

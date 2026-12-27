@@ -347,6 +347,36 @@ Filesystem     Type 1K-blocks    Used Available Use% Mounted on
       expect(ns.sizeOutBytesOf(), BigInt.from(1500));
     });
 
+    test('a rate is over the time between two samples, to the hundredth', () async {
+      String net(int rx) =>
+          'Inter-|   Receive                            |  Transmit\n'
+          ' face |bytes packets errs drop fifo frame compressed multicast|'
+          'bytes packets errs drop fifo colls carrier compressed\n'
+          'lo: 5 0 0 0 0 0 0 0 5 0 0 0 0 0 0 0\n'
+          'eth0: $rx 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0';
+      Future<ServerStatus> poll(ServerStatus prev, String time, int rx) =>
+          getStatus(
+            ServerStatusUpdateReq(
+              system: SystemType.linux,
+              ss: prev,
+              parsedOutput: {
+                StatusCmdType.time.name: time,
+                StatusCmdType.net.name: net(rx),
+              },
+            ),
+          );
+      var ss = await poll(InitStatus.status, '1710000000\n86400.90', 0);
+      // 3.05 s, over which the date's seconds moved by 4.
+      ss = await poll(ss, '1710000004\n86403.95', 30500);
+      expect(ss.netSpeed.speedInBytesOf(), closeTo(10000, 1));
+
+      // A machine without `/proc/uptime`: by the date.
+      ss = await poll(ss, '1710000010', 30500);
+      expect(ss.netSpeed.speedInBytesOf(), isNull, reason: 'another clock');
+      ss = await poll(ss, '1710000012', 50500);
+      expect(ss.netSpeed.speedInBytesOf(), 10000);
+    });
+
     test('Windows Celsius temperatures ignore Unix divisor settings', () async {
       for (final divisor in [1.0, 1000.0]) {
         final result = await getStatus(

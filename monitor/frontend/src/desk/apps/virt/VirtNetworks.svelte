@@ -50,6 +50,7 @@
         error = virtErrorText(answer.error)
         return
       }
+      error = ''
       networks = answer.networks ?? []
       changes = answer.changes ?? []
     } catch (e) {

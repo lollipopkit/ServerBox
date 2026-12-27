@@ -362,6 +362,41 @@ fn delete_keeps_disk_shared_across_file_and_volume_refs() {
 }
 
 #[test]
+fn delete_a_disk_given_by_pool_and_volume_as_domblklist_prints_it() {
+    // The volume's name alone. `sdb` is `base` in this domain's definition.
+    let vdisk = |domain: &str, kind: &str, target: &str, source: &str| virt::VirtDiskUse {
+        domain: domain.into(),
+        kind: kind.into(),
+        device: "disk".into(),
+        target: target.into(),
+        source: Some(source.into()),
+    };
+    let with = |others: Vec<virt::VirtDiskUse>, own: &str| {
+        let mut r = read(&fixture("script_storage.txt"));
+        r.storage.disks.retain(|d| d.domain != ODD && !(d.kind == "file" && d.target == "vdb"));
+        r.storage.disks.push(vdisk(ODD, "volume", "sda", own));
+        r.storage.disks.extend(others);
+        plan(&r, &[], None)
+    };
+    let kept = |p: &sbm_virt::libvirt::create::DeletePlan| !p.targets.contains(&"sda".to_string());
+    assert!(!kept(&with(vec![], "extra.qcow2")), "its own");
+    // Another guest's too, whichever way that one names it.
+    assert!(kept(&with(vec![vdisk("other", "file", "vda", "/var/lib/libvirt/images/extra.qcow2")], "extra.qcow2")));
+    assert!(kept(&with(vec![vdisk("other", "volume", "vda", "extra.qcow2")], "extra.qcow2")));
+    // What others' disks are made on.
+    assert!(kept(&with(vec![], "cirros.img")));
+    // In no pool that is active: nothing says whose it is.
+    let p = with(vec![], "elsewhere.qcow2");
+    assert!(kept(&p) && p.kept.iter().any(|k| k.contains("sda")), "{:?}", p.kept);
+
+    // And this domain's own file, by another guest's volume.
+    let mut r = read(&fixture("script_storage.txt"));
+    r.storage.disks.push(vdisk(ODD, "file", "sda", "/var/lib/libvirt/images/extra.qcow2"));
+    r.storage.disks.push(vdisk("other", "volume", "vda", "extra.qcow2"));
+    assert!(kept(&plan(&r, &[], None)));
+}
+
+#[test]
 fn delete_keeps_snapshot_files_when_another_domain_mounts_snapshot_layer() {
     let mut r = read(&fixture("script_storage.txt"));
     let snapshots: Vec<_> = virt::parse_snapshots(&fixture("script_snapshots_external.txt")).unwrap().iter().map(host::snapshot_of).collect();

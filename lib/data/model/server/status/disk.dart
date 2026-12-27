@@ -205,7 +205,7 @@ class DiskIOPiece extends TimeSeqIface<DiskIOPiece> {
   final String dev;
   final int sectorsRead;
   final int sectorsWrite;
-  final int time;
+  final num time;
 
   DiskIOPiece({
     required this.dev,

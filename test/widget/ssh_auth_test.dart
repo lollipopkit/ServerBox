@@ -119,19 +119,30 @@ void main() {
       expect(fill.refused, isFalse);
     });
 
-    test('is not sent again across password and keyboard-interactive methods', () {
-      final pwFirst = StoredPasswordFill('secret');
-      expect(pwFirst.takePassword(), 'secret');
-      expect(pwFirst.refused, isFalse);
-      // Rejected by password auth: keyboard-interactive must not send it again.
-      expect(pwFirst.take(password), isNull);
-      expect(pwFirst.refused, isTrue);
-      expect(pwFirst.takePassword(), isNull);
+    test('refused by the password method is tried once where a code can be asked', () {
+      // Right, and refused for the code that method has no place for.
+      final right = StoredPasswordFill('secret');
+      expect(right.takePassword(), 'secret');
+      expect(right.takePassword(), isNull);
+      expect(right.take(password), 'secret');
+      expect(right.take(code), isNull);
+      expect(right.refused, isFalse);
+      // A mistyped code: the round starts over.
+      expect(right.take(password), 'secret');
+      expect(right.take(code), isNull);
+      expect(right.refused, isFalse);
 
+      // Wrong: asked for again at once, it was sent twice in all.
+      final wrong = StoredPasswordFill('secret');
+      expect(wrong.takePassword(), 'secret');
+      expect(wrong.take(password), 'secret');
+      expect(wrong.take(password), isNull);
+      expect(wrong.refused, isTrue);
+      expect(wrong.takePassword(), isNull);
+
+      // Refused by keyboard-interactive, which could have asked for a code.
       final kbFirst = StoredPasswordFill('secret');
       expect(kbFirst.take(password), 'secret');
-      expect(kbFirst.refused, isFalse);
-      // Rejected by keyboard-interactive: password auth must not send it again.
       expect(kbFirst.takePassword(), isNull);
       expect(kbFirst.refused, isTrue);
       expect(kbFirst.take(password), isNull);
@@ -142,6 +153,17 @@ void main() {
       expect(pwThenOtp.take(code), isNull);
       expect(pwThenOtp.refused, isFalse);
     });
+  });
+
+  test('what fills in the password is known to a question asked elsewhere', () async {
+    expect(KeyboardInteractiveAuth.passwordOverride, isNull);
+    for (final password in ['bound', null]) {
+      final seen = await KeyboardInteractiveAuth.withPasswordOverride(
+        password,
+        () async => KeyboardInteractiveAuth.passwordOverride,
+      );
+      expect(seen, (password: password));
+    }
   });
 
   test('empty keyboard-interactive request needs no dialog', () {

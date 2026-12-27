@@ -501,8 +501,8 @@ impl Client {
             // The session may exist all the same, and `Location` names it:
             // given back, or every poll leaves one behind on a device that
             // allows about four.
-            if let Some(location) = &reply.location {
-                self.delete_session(location, &Credential::Basic(self.basic())).await;
+            if let Some(path) = self.session_path(reply.location.as_deref(), None) {
+                self.delete_session(&path, &Credential::Basic(self.basic())).await;
             }
             return Err(Error::with(
                 Failure::Unreachable,
@@ -511,20 +511,32 @@ impl Client {
         };
         // `Location` is where the session resource is; the body's own
         // `@odata.id` because some services fill in only one of the two.
-        let path = match reply.location.clone() {
-            Some(location) => Some(location),
+        let location = reply.location.clone();
+        let path = match location.as_deref().and_then(|l| self.resolve(l).ok()) {
+            Some(path) => Some(path),
             None => {
                 let body = read_body(reply.response, &sessions).await.unwrap_or_default();
-                parse_object(&body)
-                    .as_ref()
-                    .and_then(odata_id)
-                    .map(str::to_string)
+                self.session_path(location.as_deref(), parse_object(&body).as_ref().and_then(odata_id))
             }
         };
         session.resolved = Some(Auth::Session);
         session.token = Some(token);
         session.path = path;
         Ok(())
+    }
+
+    /// Where a new session is, of what the service said of it. One that cannot
+    /// be found is one that stays, on a device that allows about four.
+    ///
+    /// A service reached by another name than its own (through a forwarded
+    /// port, by its address) names itself in an absolute `Location`: the path of
+    /// it is asked for here all the same, at the origin this client has.
+    fn session_path(&self, location: Option<&str>, id: Option<&str>) -> Option<String> {
+        let own = |l: &str| {
+            let (_, rest) = l.split_once("://")?;
+            self.resolve(&rest[rest.find('/')?..]).ok()
+        };
+        [location, id].into_iter().flatten().find_map(|raw| self.resolve(raw).ok()).or_else(|| own(location?))
     }
 
     /// Forgets a session the service refused, giving it back on the way in

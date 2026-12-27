@@ -25,8 +25,10 @@ use rustls::{CertificateError, DigitallySignedStruct, SignatureScheme};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
-use x509_cert::der::asn1::{Ia5StringRef, PrintableStringRef, TeletexStringRef, Utf8StringRef};
-use x509_cert::der::{Decode, Tag, Tagged};
+use x509_cert::der::asn1::{
+    AnyRef, Ia5StringRef, PrintableStringRef, TeletexStringRef, UintRef, Utf8StringRef,
+};
+use x509_cert::der::{Decode, Encode, Reader, SliceReader, Tag, Tagged};
 
 use crate::error::{Error, Failure};
 
@@ -333,6 +335,87 @@ impl PinnedCertVerifier {
     }
 }
 
+impl PinnedCertVerifier {
+    /// The same question asked of the certificate's bare key: `rustls` reads the
+    /// certificate again to check a handshake's signature, and takes only
+    /// version 3, where a BMC may have one made by hand in version 1. [refused]
+    /// when the key did not sign either.
+    fn signed_by_key(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+        refused: rustls::Error,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        if !matches!(refused, rustls::Error::InvalidCertificate(_)) {
+            return Err(refused);
+        }
+        let Some(key) = PublicKey::of(cert.as_ref()) else { return Err(refused) };
+        let signed = self
+            .algorithms
+            .mapping
+            .iter()
+            .filter(|(scheme, _)| *scheme == dss.scheme)
+            .flat_map(|(_, algorithms)| algorithms.iter())
+            .any(|a| {
+                a.public_key_alg_id().as_ref() == key.algorithm && a.verify_signature(&key.bits, message, dss.signature()).is_ok()
+            });
+        if signed {
+            Ok(HandshakeSignatureValid::assertion())
+        } else if key.is_short_rsa() {
+            // Not a certificate to review once more: no review makes it usable.
+            Err(rustls::Error::General("the certificate's RSA key is under 2048 bits".into()))
+        } else {
+            Err(refused)
+        }
+    }
+}
+
+/// A certificate's key, as far as checking a signature with it needs.
+struct PublicKey {
+    /// The algorithm's identifier, without the tag and length around it.
+    algorithm: Vec<u8>,
+    bits: Vec<u8>,
+}
+
+impl PublicKey {
+    /// `rsaEncryption`, as an identifier begins.
+    const RSA: &[u8] = &[0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+
+    fn of(cert: &[u8]) -> Option<Self> {
+        let cert = x509_cert::Certificate::from_der(cert).ok()?;
+        let spki = cert.tbs_certificate().subject_public_key_info();
+        let algorithm = spki.algorithm.to_der().ok()?;
+        Some(Self {
+            algorithm: AnyRef::from_der(&algorithm).ok()?.value().to_vec(),
+            bits: spki.subject_public_key.as_bytes()?.to_vec(),
+        })
+    }
+
+    /// Bit length of the modulus in a DER-encoded PKCS#1 `RSAPublicKey`.
+    fn rsa_modulus_bits(&self) -> Option<usize> {
+        let mut reader = SliceReader::new(&self.bits).ok()?;
+        reader
+            .sequence(|seq| {
+                let modulus: UintRef<'_> = seq.decode()?;
+                let _exponent: UintRef<'_> = seq.decode()?;
+                let bytes = modulus.as_bytes();
+                let bits = match bytes.first() {
+                    None => 0,
+                    Some(&first) => (bytes.len() - 1) * 8 + (8 - first.leading_zeros() as usize),
+                };
+                Ok::<_, x509_cert::der::Error>(bits)
+            })
+            .ok()
+    }
+
+    /// True when this is an RSA key whose modulus is shorter than 2048 bits.
+    fn is_short_rsa(&self) -> bool {
+        self.algorithm.starts_with(Self::RSA)
+            && self.rsa_modulus_bits().is_some_and(|bits| bits < 2048)
+    }
+}
+
 impl ServerCertVerifier for PinnedCertVerifier {
     fn verify_server_cert(
         &self,
@@ -365,6 +448,7 @@ impl ServerCertVerifier for PinnedCertVerifier {
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
         rustls::crypto::verify_tls12_signature(message, cert, dss, &self.algorithms)
+            .or_else(|refused| self.signed_by_key(message, cert, dss, refused))
     }
 
     fn verify_tls13_signature(
@@ -374,9 +458,68 @@ impl ServerCertVerifier for PinnedCertVerifier {
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
         rustls::crypto::verify_tls13_signature(message, cert, dss, &self.algorithms)
+            .or_else(|refused| self.signed_by_key(message, cert, dss, refused))
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.algorithms.supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use rustls::pki_types::pem::PemObject;
+
+    use super::*;
+
+    /// Self-signed for `localhost`, with an RSA key of 1024 bits.
+    const RSA_1024: &str = "MIIB5TCCAU6gAwIBAgIUGM0PxaIJmftKC4K5u6cJhYdn4kUwDQYJKoZIhvcNAQELBQAwFDESMBAGA1UEAwwJbG9jYWxob3N0\
+         MCAXDTI2MTIyNTIyMjgwMloYDzIxMjYxMjAxMjIyODAyWjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwgZ8wDQYJKoZIhvcNAQEB\
+         BQADgY0AMIGJAoGBAM+dChUBC5sfv60RbhfFG2VohoKaKZxxpc5HLMZRLarfeF57ECsX/hEcz963mp2cqft6G1OhS4W5EaNp\
+         0mkdT8gEN1kE5jnxGfqg+PzkkaD2wF3GK3fGgNy0zEYNpGgTMcymLWeFXg+n9V4CUMwWqPHQsSLXXBmEUZ8MnVIeS49TAgMB\
+         AAGjMjAwMB0GA1UdDgQWBBSapMC0U2jhmPRilgbWTkrID/IFWTAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4GB\
+         AH+YXIaYGvt4N0zEecF7XHoGEXQW0YRDIVbsh/iX0EjtVAjux54c6SSoyt764uJMlbZl1+HSNhCrzakHYAT3Ish2U5F3FDNz\
+         VGnr5EpMek/q3IsdQv8rJ/RC5KwGgGGe3XCUi7rLZy4N+R/krrqKZBWF1YMPw+QyJ6cdP4GJwwl+";
+
+    #[test]
+    fn a_short_rsa_key_is_told_from_one_that_is_long_enough() {
+        let short = PublicKey::of(&STANDARD.decode(RSA_1024).unwrap()).unwrap();
+        assert!(short.is_short_rsa());
+        let v1 = include_bytes!("../tests/fixtures/redfish_test_cert_v1.pem");
+        let v1 = CertificateDer::from_pem_slice(v1).unwrap();
+        assert!(!PublicKey::of(&v1).unwrap().is_short_rsa());
+
+        fn pkcs1_rsa(modulus_bits: usize) -> PublicKey {
+            let n_bytes = modulus_bits.div_ceil(8);
+            let mut n = vec![0u8; n_bytes];
+            let top_bit = (modulus_bits - 1) % 8;
+            n[0] = 1u8 << top_bit;
+            let mut body = Vec::new();
+            UintRef::new(&n).unwrap().encode_to_vec(&mut body).unwrap();
+            UintRef::new(&[0x01, 0x00, 0x01]).unwrap().encode_to_vec(&mut body).unwrap();
+            let mut der = Vec::new();
+            der.push(0x30);
+            if body.len() < 0x80 {
+                der.push(body.len() as u8);
+            } else if body.len() <= 0xff {
+                der.push(0x81);
+                der.push(body.len() as u8);
+            } else {
+                der.push(0x82);
+                der.push((body.len() >> 8) as u8);
+                der.push((body.len() & 0xff) as u8);
+            }
+            der.extend_from_slice(&body);
+            PublicKey { algorithm: PublicKey::RSA.to_vec(), bits: der }
+        }
+
+        // 1984-bit modulus encodes to >256 bytes of DER RSAPublicKey, yet is still <2048 bits.
+        let near_2048 = pkcs1_rsa(1984);
+        assert!(near_2048.bits.len() >= 256);
+        assert!(near_2048.is_short_rsa());
+        assert!(pkcs1_rsa(2047).is_short_rsa());
+        assert!(!pkcs1_rsa(2048).is_short_rsa());
     }
 }

@@ -124,6 +124,11 @@ final class IpGeo {
 
     if (isPrivateHost(host)) return (geo: null, miss: GeoMiss.private);
 
+    // Nothing here could place the address: the name is not asked for.
+    if (data.bundle(4) == null && data.bundle(6) == null) {
+      return (geo: null, miss: GeoMiss.noData);
+    }
+
     // A name that will not resolve reads as [GeoMiss.noData]: offline, a
     // name-addressed server leaves the globe, as it is unreachable anyway.
     final addr = await _addressOf(host);
@@ -169,6 +174,12 @@ final class IpGeo {
       }
     }
 
+    // A name reached through another node is that one's to resolve: this
+    // device never asks for it when it connects, and does not for this.
+    void addReached(String host, {required bool direct}) {
+      if (direct || InternetAddress.tryParse(host) != null) addHost(host);
+    }
+
     final destinations = SpiRouteQuery.enabledDestinationsOf(spi);
     if (destinations.isEmpty) return const [];
     final hasNodeStore = getIt.isRegistered<NodeStore>();
@@ -179,9 +190,9 @@ final class IpGeo {
               ? Stores.node.fetchOne(node.via!)
               : null;
           if (viaNode is TailcatNode) continue;
-          addHost(node.host);
+          addReached(node.host, direct: node.via == null);
         case MonitorNode():
-          addHost(node.url.host);
+          addReached(node.url.host, direct: node.via == null);
         case LocalNode() ||
             ProxyNode() ||
             TailscaleNode() ||

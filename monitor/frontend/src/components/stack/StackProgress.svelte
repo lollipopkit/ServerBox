@@ -5,7 +5,7 @@
 
   import { Button, Card, Icon, Spinner } from '../../desk/lk'
   import { LL } from '../../i18n/i18n-svelte'
-  import { api } from '../../lib/api'
+  import { api, ApiError } from '../../lib/api'
   import { servers } from '../../lib/servers.svelte'
   import type { StackJob } from '../../types'
   import { untrack } from 'svelte'
@@ -36,17 +36,26 @@
     const serverId = servers.currentId
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    // The agent keeps jobs in memory: one it does not know any more, or that
+    // another one took the place of, ended without a word (it restarted).
+    const lost = () => {
+      job = { ...job, state: 'failed' }
+      ondone(job)
+    }
     async function poll() {
       try {
         const next = await read(job.next)
         if (stopped || serverId !== servers.currentId) return
+        if (next.id !== job.id) return lost()
         lines = [...lines, ...next.lines.filter((l) => l.seq >= job.next)].slice(-2000)
         job = next
         if (next.state !== 'running') {
           ondone(next)
           return
         }
-      } catch {
+      } catch (e) {
+        if (stopped || serverId !== servers.currentId) return
+        if (e instanceof ApiError && e.status === 404) return lost()
         // A blip; the next read asks from the same line.
       }
       if (!stopped) timer = setTimeout(poll, 1000)

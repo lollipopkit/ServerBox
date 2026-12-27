@@ -319,19 +319,6 @@ class RemoteDesktopProfiles extends _$RemoteDesktopProfiles {
     state = Stores.remoteDesktop.forServer(serverId);
   }
 
-  void add(RemoteDesktopProfile profile) {
-    final value = profile.copyWith(serverId: serverId);
-    Stores.remoteDesktop.put(value);
-    reload();
-  }
-
-  void update(RemoteDesktopProfile previous, RemoteDesktopProfile next) {
-    final value = next.copyWith(serverId: serverId);
-    if (previous.id != value.id) Stores.remoteDesktop.delete(previous);
-    Stores.remoteDesktop.put(value);
-    reload();
-  }
-
   void delete(RemoteDesktopProfile profile) {
     Stores.remoteDesktop.delete(profile);
     reload();

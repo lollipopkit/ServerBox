@@ -130,7 +130,7 @@ class MetricDevices {
             ? rates
             : {
                 for (final MapEntry(:key, :value) in rates.entries)
-                  key: cumulativeBytes(w.times, value),
+                  key: w.moved(value),
               };
         return _net(
           ns,
@@ -231,8 +231,10 @@ MetricDevices? _net(
     ...ns.ifaces,
     ...tx.keys,
     ...rx.keys,
-  }.where((d) => !NetSpeed.isLoopback(d)).toList()
-    ..sort((a, b) => busy(b).compareTo(busy(a)));
+  }.where((d) => !NetSpeed.isLoopback(d)).toList();
+  // Read once each: over a stored window it looks through every sample.
+  final load = {for (final d in names) d: busy(d)};
+  names.sort((a, b) => load[b]!.compareTo(load[a]!));
   if (names.length < 2) return null;
   // Only interfaces the window has samples for: one present now but idle
   // throughout a stored window draws nothing.

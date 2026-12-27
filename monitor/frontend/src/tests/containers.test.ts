@@ -65,6 +65,27 @@ describe('Containers page', () => {
     actContainer.mockResolvedValue({ ...view(), exit_code: 0, output: '' } as never)
   })
 
+  it('asks for the disk usage once, whichever tabs are looked at', async () => {
+    let answer!: (v: ContainerView) => void
+    getContainers.mockImplementation((part) => (part === 'usage' ? new Promise((resolve) => (answer = resolve)) : Promise.resolve(view())))
+    const asked = () => getContainers.mock.calls.filter(([part]) => part === 'usage').length
+    render(Containers)
+    await waitFor(() => expect(asked()).toBe(1))
+    await fireEvent.click((await screen.findAllByText(ll.containerImages()))[0])
+    await waitFor(() => expect(getContainers).toHaveBeenCalledWith('images'))
+    expect(asked()).toBe(1)
+
+    // Asked for while it is on its way: once more, after it.
+    await fireEvent.click(screen.getByRole('button', { name: ll.refresh() }))
+    await fireEvent.click(screen.getByRole('button', { name: ll.refresh() }))
+    expect(asked()).toBe(1)
+    answer(view())
+    await waitFor(() => expect(asked()).toBe(2))
+    answer(view())
+    await new Promise((r) => setTimeout(r, 20))
+    expect(asked()).toBe(2)
+  })
+
   it('asks before pruning volumes, and prunes only on the answer', async () => {
     render(Containers)
     await fireEvent.click(await screen.findByRole('button', { name: ll.containerPruneVolumes() }))

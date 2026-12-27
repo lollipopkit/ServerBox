@@ -182,13 +182,14 @@ describe('desk preferences', () => {
     try {
       agent.wallpaperSha = 'sha-1'
       agent.wallpaperLoads = []
-      const loading = prefs.load()
-      await vi.advanceTimersByTimeAsync(0)
+      // Not waited for: the desk starts without its picture.
+      await prefs.load()
+      expect(prefs.loaded).toBe(true)
       expect(agent.wallpaperLoads).toHaveLength(1)
 
       prefs.close()
       agent.wallpaperLoads.shift()!('blob:stale-wallpaper')
-      await loading
+      await vi.advanceTimersByTimeAsync(0)
 
       expect(prefs.wallpaperUrl).toBeNull()
       expect(revoke).toHaveBeenCalledWith('blob:stale-wallpaper')

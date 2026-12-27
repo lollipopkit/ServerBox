@@ -15,8 +15,6 @@ final class ContainerDiskUsage {
   /// Summed over every type the runtime reported; `null` when none said.
   final int? reclaimableBytes;
 
-  bool get isEmpty => imageCount == null && reclaimableBytes == null;
-
   @override
   bool operator ==(Object other) =>
       other is ContainerDiskUsage &&

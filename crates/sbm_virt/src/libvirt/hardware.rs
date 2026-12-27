@@ -194,8 +194,14 @@ pub fn pending_of(config: &VirtHwConfig, live: Option<&VirtHwConfig>) -> Vec<Pen
         if c.current < c.max { format!("{}/{} ({shape})", c.current, c.max) } else { format!("{} ({shape})", c.max) }
     };
     let mem = |kib: u64| format!("{} MiB", kib / 1024);
+    // A running NIC on a network that hands out a host bridge or device is
+    // printed as on that itself, with the network's name for its source.
+    let on_network = |n: &VirtHwNic| {
+        let same = |c: &&VirtHwNic| c.mac == n.mac && c.kind == "network" && c.source == n.source;
+        matches!(n.kind.as_str(), "bridge" | "direct") && config.nics.iter().any(|c| same(&c))
+    };
     let nic = |n: &VirtHwNic| {
-        let mut parts = vec![n.kind.clone()];
+        let mut parts = vec![if on_network(n) { "network".to_owned() } else { n.kind.clone() }];
         parts.extend(n.source.clone());
         parts.extend(n.model.clone());
         if !n.link_up {
@@ -248,8 +254,12 @@ pub fn pending_of(config: &VirtHwConfig, live: Option<&VirtHwConfig>) -> Vec<Pen
     if fw(config) != fw(live) {
         out.push(field("firmware", Some(fw(live).to_owned()), Some(fw(config).to_owned()), false));
     }
+    // The running one always has an address: the host's own default where the
+    // definition leaves it open.
+    let default_listen = config.graphics.as_ref().is_some_and(|g| g.listen.is_none());
     let display = |c: &VirtHwConfig| {
-        [c.graphics.as_ref().map(|g| g.kind.clone()), c.graphics.as_ref().and_then(|g| g.listen.clone()), c.video.clone()]
+        let listen = c.graphics.as_ref().and_then(|g| g.listen.clone()).filter(|_| !default_listen);
+        [c.graphics.as_ref().map(|g| g.kind.clone()), listen, c.video.clone()]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
@@ -321,16 +331,36 @@ fn media_path(media: &Option<VolumeRef>, list: Listing<'_>) -> Result<Option<Str
     path_of(media.as_ref().and_then(|r| list.volume(r)))
 }
 
-/// The file of the disk that `change` removes with its volume, where it is one
-/// to delete: a CD-ROM's image, or a read-only disk, is somebody's media, and
-/// stays whatever was asked.
+/// The source of the disk that `change` removes with its volume, where it is
+/// one to delete: a CD-ROM's image, or a read-only disk, is somebody's media,
+/// and stays whatever was asked. A path, or `pool/volume`: [`is_volume`] says
+/// which volume it is.
 pub fn volume_deleted(info: &VirtHardwareInfo, change: &Change) -> Option<String> {
     let Change::RemoveDisk { key, delete_volume: true } = change else { return None };
     let disk_in = |c: &VirtHwConfig| c.disks.iter().find(|d| &d.target == key).cloned();
     disk_in(&info.config)
         .or_else(|| info.live.as_ref().and_then(disk_in))
-        .filter(|d| d.device == "disk" && !d.readonly && d.source_type.as_deref() == Some("file"))
+        .filter(|d| d.device == "disk" && !d.readonly && matches!(d.source_type.as_deref(), Some("file" | "block" | "volume")))
         .and_then(|d| d.source)
+}
+
+/// Whether `source` ([`volume_deleted`]'s) is the volume `name` of `pool`, at
+/// `path`.
+pub fn is_volume(source: &str, pool: &str, name: &str, path: Option<&str>) -> bool {
+    path == Some(source) || source.strip_prefix(pool).and_then(|s| s.strip_prefix('/')) == Some(name)
+}
+
+/// What a disk added to the guest `name` is called in its pool: after both, as
+/// far as a volume's name takes the guest's, and not as one `taken` — by a
+/// disk that was removed from here and kept.
+fn disk_volume(name: &str, target: &str, ext: &str, taken: &[crate::resource::Volume]) -> String {
+    let stem: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).take(40).collect();
+    let stem = stem.trim_start_matches(['.', '-']);
+    let stem = if stem.is_empty() { "disk" } else { stem };
+    std::iter::once(format!("{stem}-{target}.{ext}"))
+        .chain((2..).map(|n| format!("{stem}-{target}-{n}.{ext}")))
+        .find(|n| !taken.iter().any(|v| &v.name == n))
+        .expect("endless")
 }
 
 /// Whether anything but disk `key` of this domain needs the file at `path`:
@@ -389,7 +419,7 @@ pub fn change_of(info: &VirtHardwareInfo, name: &str, revision: Option<&str>, ch
             let format = create::libvirt_disk_format(&pool.pool_type);
             VirtHwChange::AddDisk {
                 pool: pool.id.clone(),
-                volume: format!("{name}-{target}.{}", if format == "qcow2" { "qcow2" } else { "img" }),
+                volume: disk_volume(name, &target, if format == "qcow2" { "qcow2" } else { "img" }, list.volumes),
                 gib: *gib,
                 format: format.to_owned(),
                 target,
@@ -410,7 +440,17 @@ pub fn change_of(info: &VirtHardwareInfo, name: &str, revision: Option<&str>, ch
             }
         }
         Change::RemoveDisk { key, .. } => {
-            let delete_path = volume_deleted(info, change);
+            let delete_path = match volume_deleted(info, change) {
+                // By pool and volume: `list.volumes` are that pool's.
+                Some(source) if !source.starts_with('/') => {
+                    let named = |v: &&crate::resource::Volume| source.split_once('/').is_some_and(|(_, name)| name == v.name);
+                    match path_of(list.volumes.iter().find(named))? {
+                        None => return Err(hardware::refusal(hardware::Issue::NotFound)),
+                        path => path,
+                    }
+                }
+                path => path,
+            };
             if delete_path.as_deref().is_some_and(|path| is_shared(info, name, key, path, list.volumes)) {
                 return Err(hardware::refusal(hardware::Issue::VolumeInUse));
             }
@@ -422,9 +462,7 @@ pub fn change_of(info: &VirtHardwareInfo, name: &str, revision: Option<&str>, ch
             }
         }
         Change::AddCdrom { media } => {
-            // Where the machine has a controller for one: SATA on q35, IDE
-            // on `pc`.
-            let bus = if config.machine.as_deref().unwrap_or_default().contains("q35") { "sata" } else { "ide" };
+            let bus = super::cdrom_bus(config.machine.as_deref().unwrap_or_default());
             VirtHwChange::AddCdrom { target: free_target(bus_prefix(bus), &taken)?, bus: bus.to_owned(), source: media_path(media, list)? }
         }
         Change::SetMedia { key, media } => {

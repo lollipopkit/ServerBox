@@ -10,11 +10,13 @@ import 'api/agent_pipe.dart';
 import 'api/app_mcp.dart';
 import 'api/backup.dart';
 import 'api/bmc.dart';
+import 'api/clipboard.dart';
 import 'api/cloudflare.dart';
 import 'api/container.dart';
 import 'api/control_master.dart';
 import 'api/create.dart';
 import 'api/desktop.dart';
+import 'api/detached_run.dart';
 import 'api/digest.dart';
 import 'api/exec_session.dart';
 import 'api/file.dart';
@@ -648,6 +650,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CreateSpec dco_decode_box_autoadd_create_spec(dynamic raw);
 
   @protected
+  DetachedRunPoll dco_decode_box_autoadd_detached_run_poll(dynamic raw);
+
+  @protected
   Display dco_decode_box_autoadd_display(dynamic raw);
 
   @protected
@@ -1003,6 +1008,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CustomCmd dco_decode_custom_cmd(dynamic raw);
+
+  @protected
+  DetachedRunPoll dco_decode_detached_run_poll(dynamic raw);
 
   @protected
   Detail dco_decode_detail(dynamic raw);
@@ -1532,6 +1540,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CreateIssue? dco_decode_opt_box_autoadd_create_issue(dynamic raw);
 
   @protected
+  DetachedRunPoll? dco_decode_opt_box_autoadd_detached_run_poll(dynamic raw);
+
+  @protected
   Display? dco_decode_opt_box_autoadd_display(dynamic raw);
 
   @protected
@@ -1925,6 +1936,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ResourcePool dco_decode_resource_pool(dynamic raw);
+
+  @protected
+  RunState dco_decode_run_state(dynamic raw);
 
   @protected
   ScheduleCheck dco_decode_schedule_check(dynamic raw);
@@ -2739,6 +2753,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CreateSpec sse_decode_box_autoadd_create_spec(SseDeserializer deserializer);
 
   @protected
+  DetachedRunPoll sse_decode_box_autoadd_detached_run_poll(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Display sse_decode_box_autoadd_display(SseDeserializer deserializer);
 
   @protected
@@ -3194,6 +3213,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CustomCmd sse_decode_custom_cmd(SseDeserializer deserializer);
+
+  @protected
+  DetachedRunPoll sse_decode_detached_run_poll(SseDeserializer deserializer);
 
   @protected
   Detail sse_decode_detail(SseDeserializer deserializer);
@@ -3827,6 +3849,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  DetachedRunPoll? sse_decode_opt_box_autoadd_detached_run_poll(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Display? sse_decode_opt_box_autoadd_display(SseDeserializer deserializer);
 
   @protected
@@ -4324,6 +4351,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ResourcePool sse_decode_resource_pool(SseDeserializer deserializer);
+
+  @protected
+  RunState sse_decode_run_state(SseDeserializer deserializer);
 
   @protected
   ScheduleCheck sse_decode_schedule_check(SseDeserializer deserializer);
@@ -5296,6 +5326,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_detached_run_poll(
+    DetachedRunPoll self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_display(Display self, SseSerializer serializer);
 
   @protected
@@ -5873,6 +5909,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_custom_cmd(CustomCmd self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_detached_run_poll(
+    DetachedRunPoll self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_detail(Detail self, SseSerializer serializer);
@@ -6678,6 +6720,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_detached_run_poll(
+    DetachedRunPoll? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_display(
     Display? self,
     SseSerializer serializer,
@@ -7333,6 +7381,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_resource_pool(ResourcePool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_run_state(RunState self, SseSerializer serializer);
 
   @protected
   void sse_encode_schedule_check(ScheduleCheck self, SseSerializer serializer);

@@ -192,6 +192,9 @@ void main() {
       expect(elapsedSeconds(100, 100), isNull);
       expect(elapsedSeconds(105, 100), isNull);
       expect(elapsedSeconds(100, 105), 5.0);
+      expect(elapsedSeconds(100.25, 103.3), closeTo(3.05, 1e-9));
+      // Up for a day, then the date: from the script to the agent.
+      expect(elapsedSeconds(86400.5, 1710000000), isNull);
     });
 
     test('counterDelta returns non-negative delta or null on wrap/reset', () {

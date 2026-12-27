@@ -320,11 +320,6 @@ pub fn parse_hhmm(at: &str) -> Option<(u8, u8)> {
     (hour <= 23 && minute <= 59).then_some((hour, minute))
 }
 
-/// Checks whether [at] is a valid 24-hour `HH:MM` wall-clock string.
-pub fn is_valid_hhmm(at: &str) -> bool {
-    parse_hhmm(at).is_some()
-}
-
 fn sanitize_single_line(input: &str, max_bytes: usize) -> String {
     let mut out = String::new();
     for ch in input.trim().chars() {

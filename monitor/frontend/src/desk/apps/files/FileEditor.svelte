@@ -7,6 +7,7 @@
   /// it was opened, so a file someone else wrote to since is answered 409
   /// rather than overwritten — the user is asked instead of losing the change.
   import { untrack } from 'svelte'
+  import { readText, writeText } from '../../../lib/lineEndings'
   import { errorText } from '../../../lib/errorText'
   import { Button, Checkbox, Dialog, Spinner, Textarea } from '../../lk'
   import { LL } from '../../../i18n/i18n-svelte'
@@ -35,12 +36,11 @@
   /// is mounted per file, and a prop changing underneath it is not a case this
   /// component has.
 
-  /// The file's line ending, kept so a file written with `\r\n` goes back that
-  /// way. The textarea normalises its value to `\n`, so this is the only place
-  /// the original is remembered.
-  const crlf = untrack(() => text.includes('\r\n'))
+  /// The file as it is stored: its line endings and byte order mark, which the
+  /// field does not hold.
+  let stored = untrack(() => readText(text))
 
-  let value = $state(untrack(() => text.replace(/\r\n/g, '\n')))
+  let value = $state(untrack(() => stored.text))
   /// What the file holds as far as this editor knows: the value at the last
   /// successful save, or at open. The dirty marker is a difference from it.
   let saved = $state(untrack(() => value))
@@ -56,12 +56,6 @@
   let confirmDiscard = $state(false)
 
   const dirty = $derived(value !== saved)
-
-  /// The text to write, with the file's own line ending restored. A `Blob` of
-  /// a string is UTF-8, which is the encoding the file was read as.
-  function encoded(text: string): string {
-    return crlf ? text.replace(/\n/g, '\r\n') : text
-  }
 
   /// [force] overwrites without the guard — the user's answer to a conflict.
   async function save(force = false) {
@@ -80,7 +74,10 @@
     // them saved would make the dirty marker lie.
     const sent = value
     try {
-      await api.fsWrite(path, new Blob([encoded(sent)]), undefined, force ? undefined : version)
+      // A `Blob` of a string is UTF-8, which is what the file was read as.
+      const written = writeText(sent, stored)
+      await api.fsWrite(path, new Blob([written]), undefined, force ? undefined : version)
+      stored = readText(written)
       try {
         // The next save's guard.
         version = (await api.fsStat(path)).version

@@ -36,9 +36,7 @@ final class TerminalTmuxState extends ChangeNotifier {
   void Function(TmuxControlClient client, bool cleanExit)? onClientClosed;
 
   TmuxControlClient? get client => _client;
-  TmuxControlSnapshot? get snapshot => _client?.snapshot;
   TmuxControlPane? get activePane => _client?.snapshot?.activePane;
-  TmuxPaneId? get activePaneId => _client?.snapshot?.activePaneId;
   String? get currentSessionName => _currentSessionName;
   int? get currentWindowIndex => _currentWindowIndex;
   String? get restorableSessionName => _restorableSessionName;

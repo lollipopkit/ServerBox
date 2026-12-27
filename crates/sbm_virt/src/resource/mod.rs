@@ -164,13 +164,6 @@ pub struct Network {
     pub users: Vec<GuestRef>,
 }
 
-impl Network {
-    /// The first IPv4 address with its prefix; None where there is none.
-    pub fn ipv4_cidr(&self) -> Option<&str> {
-        self.cidrs.iter().map(String::as_str).find(|c| !c.contains(':') && c.split('/').count() == 2)
-    }
-}
-
 /// A node's network configuration waiting to be applied (PVE): the diff of
 /// `/etc/network/interfaces` against `interfaces.new`, as PVE shows it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

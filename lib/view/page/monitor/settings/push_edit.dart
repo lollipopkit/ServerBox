@@ -244,12 +244,17 @@ final class _Field {
   /// applies.
   final bool optional;
 
+  /// A message, which may have several lines. A field of one line drops the
+  /// line breaks of what it holds at the first letter typed.
+  final bool multiline;
+
   _Field({
     required this.key,
     required String value,
     required this.kind,
     required this.withheld,
     this.optional = false,
+    this.multiline = false,
   }) : ctrl = kind == _FieldKind.boolean
            ? null
            : TextEditingController(text: value),
@@ -260,7 +265,8 @@ final class _Field {
     required this.boolValue,
     required this.withheld,
     required this.optional,
-  }) : ctrl = null,
+  }) : multiline = false,
+       ctrl = null,
        kind = _FieldKind.boolean;
 
   _Field copyWithBool(bool value) => _Field._bool(
@@ -279,9 +285,10 @@ final class _JsonField {
   final String key;
   final TextEditingController ctrl;
 
-  _JsonField({required this.key, required Object? value})
+  /// Blank for one the channel does not have.
+  _JsonField({required this.key, Object? value})
     : ctrl = TextEditingController(
-        text: const JsonEncoder.withIndent('  ').convert(value),
+        text: value == null ? '' : const JsonEncoder.withIndent('  ').convert(value),
       );
 }
 
@@ -539,6 +546,7 @@ final class _PushEditNotifier extends Notifier<_PushEditState> {
             value: '$value',
             kind: _FieldKind.string,
             withheld: false,
+            multiline: '$value'.contains('\n') || _isMessage(template, entry.key),
           ),
         );
       }
@@ -553,7 +561,15 @@ final class _PushEditNotifier extends Notifier<_PushEditState> {
         (key, value),
     ];
     for (final (key, kind) in offered) {
-      if (kind == null || config.containsKey(key)) continue;
+      if (config.containsKey(key)) continue;
+      if (kind == null) {
+        if (key == 'headers') {
+          headers = [];
+        } else {
+          jsons.add(_JsonField(key: key));
+        }
+        continue;
+      }
       fields.add(
         _Field(
           key: key,
@@ -561,12 +577,19 @@ final class _PushEditNotifier extends Notifier<_PushEditState> {
           kind: kind,
           withheld: false,
           optional: true,
+          multiline: _isMessage(template, key),
         ),
       );
     }
 
     return (fields: fields, jsons: jsons, headers: headers);
   }
+
+  /// Whether [key] holds the alert's text, by what a new channel has in it.
+  static bool _isMessage(_Template? template, String key) => switch (template?.values[key]) {
+    final String value => value.contains('{{message}}'),
+    _ => false,
+  };
 }
 
 final class _MonitorPushEditPageState
@@ -736,6 +759,8 @@ extension on _MonitorPushEditPageState {
     return Input(
       controller: field.ctrl,
       label: field.key,
+      minLines: 1,
+      maxLines: field.multiline ? 5 : 1,
       hint: field.withheld ? l10n.pushSecretKeep : null,
       type: field.kind == _FieldKind.number
           ? TextInputType.number
@@ -915,6 +940,8 @@ extension on _MonitorPushEditPageState {
     }
 
     for (final json in s.jsons) {
+      // None, as before the channel had one.
+      if (json.ctrl.text.trim().isEmpty) continue;
       try {
         config[json.key] = jsonDecode(json.ctrl.text);
       } catch (_) {

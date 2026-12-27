@@ -27,6 +27,7 @@ use sqlx::SqlitePool;
 use sbm_parser::snippet::{self, SnippetContext, Step};
 
 use super::machine;
+use super::revision;
 use super::server::AppState;
 use super::ws::audit::{Action, Event, Kind, Outcome};
 
@@ -104,9 +105,14 @@ pub async fn list(
         return Ok(refused);
     }
     match load(&state.db).await {
-        Ok(snippets) => Ok(HttpResponse::Ok().json(&ListResponse { snippets })),
+        Ok(snippets) => Ok(answer(snippets)),
         Err(e) => Ok(super::respond::internal(&e)),
     }
+}
+
+fn answer(snippets: Vec<Snippet>) -> HttpResponse {
+    let view = ListResponse { snippets };
+    revision::answer(&view, &view.snippets)
 }
 
 pub async fn replace(
@@ -131,6 +137,15 @@ pub async fn replace(
         .collect::<Vec<_>>()
         .join(", ");
     let what = format!("snippets replace: {names}");
+    let _turn = revision::turn().await;
+    match load(&state.db).await {
+        Ok(now) => {
+            if let Some(refused) = revision::moved(&req, &now) {
+                return Ok(refused);
+            }
+        }
+        Err(e) => return Ok(super::respond::internal(&e)),
+    }
     match store(&state.db, &snippets).await {
         Ok(()) => {
             Event::new(Kind::Machine, Action::Open, Outcome::Ok)
@@ -138,7 +153,7 @@ pub async fn replace(
                 .detail(&what)
                 .record(&state.db)
                 .await;
-            Ok(HttpResponse::Ok().json(&ListResponse { snippets }))
+            Ok(answer(snippets))
         }
         Err(e) => {
             Event::new(Kind::Machine, Action::Close, Outcome::Error)

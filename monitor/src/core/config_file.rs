@@ -113,14 +113,22 @@ fn backup_path() -> Result<PathBuf> {
     Ok(PathBuf::from(format!("{BACKUP_PREFIX}{stamp}")))
 }
 
+/// [path] with [suffix] after its whole name. What keeps a file from the file
+/// API keeps every name that begins with its own (`fs_roots::Protected`), so a
+/// copy of it named otherwise would be one anybody with that API reads.
+pub(crate) fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(suffix);
+    path.with_file_name(name)
+}
+
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     // Same directory as the target: `rename` is only atomic within a
     // filesystem, and a temp dir may well be on another one.
-    let tmp = path.with_extension(format!(
-        "tmp-{}-{}",
-        std::process::id(),
-        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
-    ));
+    let tmp = beside(
+        path,
+        &format!(".tmp-{}-{}", std::process::id(), chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()),
+    );
 
     let mut file = private_options()
         .create_new(true)
@@ -282,6 +290,12 @@ mod tests {
                 .collect();
             assert!(leftovers.is_empty(), "temp files left behind: {leftovers:?}");
         });
+    }
+
+    #[test]
+    fn a_copy_is_named_after_the_whole_file() {
+        assert_eq!(beside(Path::new("a/config.toml"), ".tmp-1"), Path::new("a/config.toml.tmp-1"));
+        assert_eq!(beside(Path::new("credentials.key"), ".tmp-1"), Path::new("credentials.key.tmp-1"));
     }
 
     #[test]

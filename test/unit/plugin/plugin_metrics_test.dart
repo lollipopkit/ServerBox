@@ -46,9 +46,6 @@ final class _InMemoryMetricsBackend implements PluginMetricsBackend {
   }) => const [];
 
   @override
-  int revision(String targetId) => revisions[targetId] ?? 0;
-
-  @override
   ({int revision, Map<String, int> byPlugin}) revisionsSnapshot(
     String targetId,
   ) => (

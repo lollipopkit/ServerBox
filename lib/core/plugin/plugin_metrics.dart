@@ -35,8 +35,6 @@ abstract interface class PluginMetricsBackend {
     int windowSecs = 0,
   });
 
-  int revision(String targetId);
-
   /// Authoritative `(bucketRevision, {pluginId: pluginRevision})` snapshot
   /// excluding the host-owned `"core"` namespace.
   ({int revision, Map<String, int> byPlugin}) revisionsSnapshot(
@@ -77,12 +75,6 @@ final class _FfiPluginMetricsBackend implements PluginMetricsBackend {
       labels: labels,
       windowSecs: windowSecs,
     );
-  }
-
-  @override
-  int revision(String targetId) {
-    if (!RustLib.instance.initialized) return 0;
-    return ffi.pluginMetricsRevision(targetId: targetId).toInt();
   }
 
   @override

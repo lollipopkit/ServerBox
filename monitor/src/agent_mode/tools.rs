@@ -14,7 +14,8 @@ use tokio::sync::mpsc;
 use super::command::{self, Stream};
 use super::permissions::{self, AutoMode, Decision, Effect, Judgment, Mode};
 use super::{Answer, Flow, MAX_PROMPT, PendingView, first_line, prompt};
-use fl_pi_llm::permissions::rules::RuleVerdict;
+use fl_pi_llm::permissions::rules::{RuleVerdict, Shell};
+use sbm_mcp::machine::command_summary_for;
 use crate::api::authz;
 use crate::api::server::AppState;
 use crate::api::ws::audit::{Action, Event, Kind, Outcome};
@@ -249,13 +250,13 @@ impl RunCommand {
             // Both readers: the model's claim and the command's shape. The
             // higher one counts.
             let claimed = Effect::parse(args["effect"].as_str().unwrap_or("change"));
-            let effect = Effect::of_command(claimed, &command);
+            let effect = Effect::of_command(claimed, &command, Shell::HOST);
             // Then the operator's rules and mode (`permissions`).
             let perms = permissions::load(&state.db).await.map_err(|e| format!("reading the permissions: {e}"))?;
             let picked = flow.view.locked().mode;
-            let decision = permissions::decide(&perms, picked, Some(&command), effect, hub.approved(&flow, &command));
+            let decision = permissions::decide(&perms, picked, Some(&command), Shell::HOST, effect, hub.approved(&flow, &command));
             if perms.mode_for(picked) == Mode::Bypass && decision == Decision::Run && effect != Effect::Read {
-                record(state, &format!("bypass: ran {}", sbm_mcp::machine::command_summary(&command)), Outcome::Ok).await;
+                record(state, &format!("bypass: ran {}", command_summary_for(&command, Shell::HOST)), Outcome::Ok).await;
             }
             let decision = match decision {
                 Decision::Judge => match judge(state, &flow, &command, &title, claimed.as_str(), sudo, &perms.auto_mode).await {
@@ -268,7 +269,7 @@ impl RunCommand {
                         return Err(permissions::block_message(&rule, &reason));
                     }
                     // No verdict: the person decides.
-                    None => Decision::Ask { danger: false, by_rule: false, allow_rule: fl_pi_llm::permissions::rules::suggest(&command) },
+                    None => Decision::Ask { danger: false, by_rule: false, allow_rule: fl_pi_llm::permissions::rules::suggest(&command, Shell::HOST) },
                 },
                 d => d,
             };
@@ -577,7 +578,7 @@ impl Tool for ProposePlan {
             // The operator's rules and mode decide before the person does.
             let state = &self.state;
             let perms = permissions::load(&state.db).await.map_err(|e| format!("reading the permissions: {e}"))?;
-            let verdicts: Vec<RuleVerdict> = steps.iter().filter_map(|s| s.command.as_deref()).map(|c| perms.rules.verdict(c)).collect();
+            let verdicts: Vec<RuleVerdict> = steps.iter().filter_map(|s| s.command.as_deref()).map(|c| perms.rules.verdict(c, Shell::HOST)).collect();
             if let Some(RuleVerdict::Deny(rule)) = verdicts.iter().find(|v| matches!(v, RuleVerdict::Deny(_))) {
                 hub.step_state(&flow, &call.id, "cancelled");
                 return Ok(ToolResult::text(format!("Not approved: this machine's rule `{rule}` forbids a step. Leave it out or propose another way."))
@@ -802,7 +803,7 @@ mod tests {
 
     #[test]
     fn the_higher_reading_counts() {
-        let effect = |claimed: &str, cmd: &str| Effect::of_command(Effect::parse(claimed), cmd);
+        let effect = |claimed: &str, cmd: &str| Effect::of_command(Effect::parse(claimed), cmd, Shell::Posix);
         assert_eq!(effect("read", "df -h"), Effect::Read);
         assert_eq!(effect("read", "apt-get -y upgrade"), Effect::Change);
         assert_eq!(effect("read", "docker volume rm x"), Effect::Danger);

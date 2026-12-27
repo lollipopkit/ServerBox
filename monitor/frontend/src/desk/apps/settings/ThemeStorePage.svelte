@@ -66,9 +66,7 @@
     installing = item.listing.id
     failed = null
     try {
-      const installed = await themes.installFromStore(item, item.release.version)
-      const first = installed.package.themes[0]
-      if (first) themes.select(installed.installationId, first)
+      await themes.installFromStore(item, item.release.version)
     } catch (e) {
       failed = { id: item.listing.id, reason: errorText(e) }
     } finally {

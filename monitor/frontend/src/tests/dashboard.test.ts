@@ -175,6 +175,35 @@ describe('Dashboard custom commands', () => {
   })
 })
 
+describe('Dashboard connections', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    servers.list = [{ id: 'local', url: '', token: 't' }]
+    servers.currentId = 'local'
+    mocked.getHistory.mockResolvedValue([])
+    mocked.getCardOrder.mockResolvedValue({ card_order: [] })
+  })
+
+  const shown = async (reported: Partial<SystemMetrics>) => {
+    mocked.getMetrics.mockResolvedValue({ ...metrics(), ...reported })
+    const { unmount } = render(Dashboard)
+    await rendered()
+    await screen.findByText(ll.systemInformation())
+    const value = screen.queryByText(ll.connections())?.nextElementSibling?.textContent ?? null
+    unmount()
+    return value
+  }
+
+  it('counts those established, never the kernel\'s limit', async () => {
+    const linux = { conn: { max_conn: -1, fail: 3 } }
+    expect(await shown({ ...linux, tcp_states: [['ESTAB', 7], ['LISTEN', 4]] })).toBe('7')
+    expect(await shown({ ...linux, tcp_states: [['LISTEN', 4]] })).toBe('0')
+    expect(await shown(linux)).toBeNull()
+    // Windows counts them itself.
+    expect(await shown({ conn: { max_conn: 12, fail: 0 }, tcp_states: [] })).toBe('12')
+  })
+})
+
 describe('Dashboard card arrangement', () => {
   beforeEach(() => {
     vi.clearAllMocks()

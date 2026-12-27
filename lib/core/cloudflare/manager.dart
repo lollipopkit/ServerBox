@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/cloudflare/login_sheet.dart';
 import 'package:server_box/core/cloudflare/socket.dart';
@@ -573,9 +572,6 @@ class CloudflareAccessManager {
       throw CloudflareAccessErr.fromBridge(e, host: host);
     }
   }
-
-  @visibleForTesting
-  void clearInFlightForTesting() => _inFlightLogins.clear();
 }
 
 final class _InFlightLogin {

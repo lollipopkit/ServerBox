@@ -420,6 +420,7 @@ class SSHPageState extends ConsumerState<SSHPage>
   /// notifier and `ref` is not usable once the state is going away. Captured
   /// while it still is — see [_attachAgentHost].
   VoidCallback? _releaseAgentHost;
+  TerminalHost? _agentHost;
 
   /// What closes the reconnecting sheet, and only it: the sheet's own handle,
   /// because this page's context is not enough — the sheet outlives the page
@@ -1135,14 +1136,12 @@ class SSHPageState extends ConsumerState<SSHPage>
           // The app's own chords, ahead of the shell: one whose command has
           // somewhere to run above this page — the workspace's, inside a
           // workspace — is the app's, and the rest still reach the shell.
-          shortcuts: {
-            ...defaultTerminalShortcuts,
-            ...appShortcuts,
-          },
+          shortcuts: mergeTerminalShortcuts(context, appShortcuts),
           toolbarBuilder: _buildTerminalToolbar,
           onCopied: _onTerminalCopied,
           onCopyFailed: (e, s) => context.showErrSheet(e, s, libL10n.copy),
           onSelectAll: _onTerminalSelectAll,
+          onPaste: () => unawaited(_onTerminalPaste()),
           predictionOverlay: _sess.predictionOverlay,
         ),
       ),
@@ -1719,8 +1718,14 @@ class SSHPageState extends ConsumerState<SSHPage>
     _termKey.currentState?.laidOutRenderTerminal?.selectAll();
   }
 
-  Future<void> _onTerminalPaste() =>
-      pasteClipboard(_terminal, _terminalController);
+  Future<void> _onTerminalPaste() => pasteIntoTerminal(
+    termKey: _termKey,
+    isLocal: isLocalHostTerminalSource(widget.args.source),
+    shellPath: resolveTerminalFallbackShellPath(
+      widget.args.source,
+      session: _sess,
+    ),
+  );
 
   Future<void> _onClipboardAction() async {
     if (_terminalController.selection != null) {

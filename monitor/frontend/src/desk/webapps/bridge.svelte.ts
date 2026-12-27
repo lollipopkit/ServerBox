@@ -99,6 +99,46 @@ export class BridgeError extends Error {
   }
 }
 
+/// Backend error codes that `app_backend.rs` intentionally emits on 503/504
+/// and that should not be mistaken for a reverse-proxy gateway failure.
+const BACKEND_5XX_CODES = new Set([
+  'appStopped',
+  'deadlineExceeded',
+  'unavailable',
+  'internal',
+  'notInstalled',
+  'notApproved',
+  'disabled',
+])
+
+/// Maps an agent/HTTP [ApiError] to the frame's [BridgeError], preserving
+/// explicit backend codes and display messages while translating transient
+/// proxy 502/503/504, 429 rate limits, and backend `unavailable`/`busy`
+/// saturation into codes that `serverbox-desk` recognizes as unanswered.
+export function bridgeApiError(e: { status?: number; code?: string; message?: string; body?: Record<string, unknown> }): BridgeError {
+  const explicitCode = e.code ?? (typeof e.body?.error === 'string' ? e.body.error : undefined)
+  const bodyDetail = typeof e.body?.message === 'string' && e.body.message ? e.body.message : undefined
+  const displayDetail = bodyDetail ?? (e.message && e.message !== explicitCode ? e.message : undefined)
+
+  if (e.status === 502) {
+    return new BridgeError('unreachable', displayDetail)
+  }
+  if (e.status === 503 || e.status === 504) {
+    if (explicitCode === 'unavailable' && bodyDetail === 'busy') return new BridgeError('busy', bodyDetail)
+    if (explicitCode && BACKEND_5XX_CODES.has(explicitCode)) return new BridgeError(explicitCode, displayDetail)
+    return new BridgeError('unreachable', displayDetail)
+  }
+  if (e.status === 429) {
+    if (explicitCode === 'resourceExhausted') return new BridgeError('resourceExhausted', displayDetail)
+    return new BridgeError('busy', displayDetail ?? explicitCode)
+  }
+  if (explicitCode) {
+    if (explicitCode === 'unavailable' && bodyDetail === 'busy') return new BridgeError('busy', bodyDetail)
+    return new BridgeError(explicitCode, displayDetail)
+  }
+  return new BridgeError('failed', displayDetail)
+}
+
 /// What the desk's sudo dialog gave: sudo's password (empty to use the one
 /// remembered, or none), and whether the agent should keep it.
 export interface SudoGiven {
@@ -289,11 +329,13 @@ export class WebAppBridge {
       }
       case 'setBadge':
         return h.setBadge(typeof a.badge === 'number' || typeof a.badge === 'string' ? a.badge : null)
-      case 'setAppState':
-        // The agent keeps 16 KiB per window; more would fail the whole
-        // desk's session save.
-        if (JSON.stringify(a.state ?? null).length > MAX_APP_STATE) throw new Error('tooLarge')
-        return h.setAppState(JSON.parse(JSON.stringify(a.state ?? null)))
+      case 'setAppState': {
+        // The agent keeps 16 KiB per window, counted in bytes; more would fail
+        // the whole desk's session save.
+        const state = JSON.stringify(a.state ?? null)
+        if (new TextEncoder().encode(state).length > MAX_APP_STATE) throw new Error('tooLarge')
+        return h.setAppState(JSON.parse(state))
+      }
       case 'toolbar':
         this.toolbar = { title: text(a.title, MAX_LABEL), subtitle: text(a.subtitle, MAX_LABEL), actions: actionItems(a.actions) }
         return

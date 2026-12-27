@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:server_box/core/monitor/detached_run.dart' show DetachedRunUnavailable;
+import 'package:server_box/core/monitor/exec.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/src/rust/api/exec_session.dart' show SudoEntry, sudoEntry;
 
@@ -190,8 +192,9 @@ abstract final class PrivilegedExec {
   }
 
   /// Streams [script] as root without retaining full stdout/stderr in memory
-  /// when [exec] supports [CommandByteExec], falling back to [runVerified]
-  /// otherwise. Returns the exit code (or null when killed/cancelled).
+  /// when [exec] supports [CommandByteExec], and for as long as it takes on a
+  /// [MonitorExec], falling back to [runVerified] otherwise. Returns the exit
+  /// code (or null when killed/cancelled).
   static Future<int?> streamVerified(
     CommandExec exec,
     String script, {
@@ -216,6 +219,21 @@ abstract final class PrivilegedExec {
         onStderr: onStderr,
         cancel: cancel,
       );
+    }
+    if (exec is MonitorExec) {
+      try {
+        return await exec.runLong(
+          script,
+          entry: isRoot
+              ? SudoEntry.direct
+              : (password != null ? SudoEntry.sudoPassword : SudoEntry.sudoNoPassword),
+          password: password,
+          onOutput: onStdout,
+          cancel: cancel,
+        );
+      } on DetachedRunUnavailable {
+        // Nothing was run: as one command, as long as the agent lets it.
+      }
     }
     final res = await runVerified(
       exec,

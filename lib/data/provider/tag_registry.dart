@@ -47,13 +47,6 @@ final class TagRegistryState {
 
   Set<String> get allNameSet => {for (final e in entries) e.name};
 
-  Set<String> get hiddenNames => {
-    for (final e in entries)
-      if (!e.enabled) e.name,
-  };
-
-  int get hiddenCount => entries.where((e) => !e.enabled).length;
-
   bool isEnabled(String name) {
     for (final e in entries) {
       if (e.name == name) return e.enabled;

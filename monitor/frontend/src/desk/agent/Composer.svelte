@@ -31,6 +31,7 @@
   // svelte-ignore state_referenced_locally
   const d = store.draft('')
   const atts = d.atts
+  /// What is on its way stays as it was sent.
   let sending = $state(false)
   let error = $state<string | null>(null)
   let multi = $state(false)
@@ -114,7 +115,7 @@
   }
 
   export function addFiles(list: FileList | File[] | null | undefined) {
-    atts.addFiles(list)
+    if (!sending) atts.addFiles(list)
   }
 
   /// Empties it; [discard] also drops the uploads, which no task took.
@@ -148,7 +149,7 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
-    if (e.isComposing) return
+    if (e.isComposing || sending) return
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       void send()
@@ -169,7 +170,7 @@
 
   function onpaste(e: ClipboardEvent) {
     // Files, and a long paste (a log), are carried as files, not in the field.
-    if (atts.paste(e)) e.preventDefault()
+    if (!sending && atts.paste(e)) e.preventDefault()
   }
 
   // The mode menu closes on a press anywhere else.
@@ -220,6 +221,7 @@
         use:autosize={{ value: d.text, max: 8, onmulti: (m) => (multi = m) }}
         {placeholder}
         {disabled}
+        readonly={sending}
         onfocus={enter}
         onblur={onfocusout}
         {onkeydown}

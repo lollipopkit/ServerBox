@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:isolate';
 
+import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/file/transfer_worker.dart';
@@ -142,6 +143,38 @@ void main() {
       expect(events, isEmpty);
     },
   );
+
+  test('a question of the worker is answered with the password its dial bound', () async {
+    final worker = FileTransferWorker(
+      onNotify: (_) {},
+      onAside: (_) => true,
+      job: sampleJob(),
+      entryPoint: _neverReadyEntryPoint,
+    );
+    addTearDown(worker.dispose);
+    final spi = seedSshServer(name: 's', id: 's', host: '10.0.0.9', pwd: 'stored');
+
+    for (final (override, answer) in [
+      ((password: 'bound'), ['bound']),
+      // Refused by the server: not sent again, and nobody here to ask.
+      ((password: null), null),
+      (null, ['stored']),
+    ]) {
+      final port = ReceivePort();
+      await worker.mainMessageHandler(
+        TransferKeyboardInteractivePrompt(
+          id: 1,
+          spi: spi,
+          expiresAt: DateTime.now().add(const Duration(seconds: 5)),
+          request: SSHUserInfoRequest('', '', [SSHUserInfoPrompt('Password: ', false)]),
+          override: override,
+        ),
+        port.sendPort,
+      );
+      final response = await port.first as TransferKeyboardInteractiveResponse;
+      expect(response.responses, answer, reason: '$override');
+    }
+  });
 
   test('uncaught isolate error is forwarded to onNotify', () async {
     final notified = Completer<Object>();

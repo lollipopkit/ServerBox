@@ -236,6 +236,36 @@ async fn a_frame_bigger_than_64_kib_goes_through() {
     assert_eq!(back, sent);
 }
 
+/// Many small frames that come at once, as after the network was away for a
+/// moment, reach the target in their order.
+#[ntex::test]
+async fn a_burst_of_small_frames_keeps_its_order() {
+    let target = echo_server().await;
+    let state = app_state().await;
+    let ticket = state.tickets.issue(Purpose::Stream).unwrap();
+    let srv = test_server(state).await;
+    let (io, codec) = open_stream(&srv, &ticket).await;
+    assert_eq!(request(&io, &codec, &target).await["type"], "ready");
+
+    let sent: Vec<u8> = (0..4000u32).flat_map(u32::to_be_bytes).collect();
+    for frame in sent.chunks(4) {
+        io.encode(ws::Message::Binary(Bytes::copy_from_slice(frame)), &codec).unwrap();
+    }
+    let mut back = Vec::new();
+    while back.len() < sent.len() {
+        let frame = timeout(Duration::from_secs(5), io.recv(&codec))
+            .await
+            .expect("the echo should come back")
+            .unwrap()
+            .expect("the connection should stay open");
+        match frame {
+            ws::Frame::Binary(data) => back.extend_from_slice(&data),
+            other => panic!("expected the bytes back, got {other:?}"),
+        }
+    }
+    assert!(back == sent, "the bytes came back changed");
+}
+
 /// A target that does not read holds the client back: the agent stops
 /// reading the socket once its queue towards the target is full, instead of
 /// taking every frame into memory as it arrives.

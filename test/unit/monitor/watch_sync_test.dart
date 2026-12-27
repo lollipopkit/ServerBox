@@ -126,12 +126,20 @@ void main() {
     required List<Spi> servers,
     required Map<String, ScopedToken> existing,
   }) {
-    return reusableScopedTokens(
+    Spi? lookup(String id) => servers.where((e) => e.id == id).firstOrNull;
+    String nodeOf(Spi? spi) =>
+        (spi == null ? null : SpiRouteQuery.directMonitorEndpointsOf(spi).firstOrNull?.nodeId) ??
+        'a node that is gone';
+    final kept = reusableEndpointTokens(
       serverIds: serverIds,
-      lookup: (id) => servers.where((e) => e.id == id).firstOrNull,
-      existing: existing,
+      lookup: lookup,
+      existing: {
+        for (final MapEntry(key: id, value: token) in existing.entries)
+          (id, nodeOf(lookup(id))): token,
+      },
       now: now,
     );
+    return {for (final MapEntry(:key, :value) in kept.entries) key.$1: value};
   }
 
   group('the payload the watch is handed', () {
@@ -540,6 +548,85 @@ void main() {
         expect(sync.hasPendingRevokeFor('a'), isFalse);
       });
     }
+
+    test('a token its agent no longer knows is replaced when the watch asks', () async {
+      monitorSpi(id: 'a', name: 'Alpha');
+      final written = <Map<String, dynamic>>[];
+      var issued = 0;
+      var checks = 0;
+      var now = DateTime.utc(2026, 1, 1);
+      final known = <String>{};
+      final sync = WatchSync.forTest(
+        readContext: () async => null,
+        writeContext: (payload) async => written.add(payload),
+        issueEndpointToken: (_, ep, _) async {
+          final token = 'tok${++issued}';
+          known.add(token);
+          return ScopedToken(token: token, endpoint: ep.endpoint, expiresAt: 4000000000);
+        },
+        checkToken: (_, token) async {
+          checks++;
+          return known.contains(token);
+        },
+        now: () => now,
+      );
+      addTearDown(sync.dispose);
+      String handedOver(Map<String, dynamic> p) => payloadServers(p).single['token'] as String;
+      Future<Map<String, dynamic>> ask() async {
+        final answer = await sync.handleWatchMessage({'action': 'requestData'});
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        return answer;
+      }
+
+      expect(handedOver(await ask()), 'tok1');
+      expect((issued, checks), (1, 1));
+      // Asked again at once: not tried again.
+      await ask();
+      expect((issued, checks), (1, 1));
+
+      // Set up again, with the same address and password.
+      known.clear();
+      now = now.add(const Duration(minutes: 2));
+      expect(handedOver(await ask()), 'tok1');
+      expect((issued, checks), (2, 2));
+      expect(handedOver(written.last), 'tok2');
+      expect(handedOver(await ask()), 'tok2');
+    });
+
+    test('with no watch paired, a server is asked once to forget a token', () async {
+      monitorSpi(id: 'a', name: 'Alpha');
+      monitorSpi(id: 'b', name: 'Beta', addr: 'https://10.0.0.2:3770');
+      final revoked = <String>[];
+      var reachable = {'a'};
+      WatchSync start() {
+        final sync = WatchSync.forTest(
+          readContext: () async => null,
+          writeContext: (_) async {},
+          issueToken: (_, _) async => tok('unexpected'),
+          revokeEndpointToken: (spi, _, clientId, _) async {
+            if (!reachable.contains(spi.id)) throw StateError('unreachable');
+            if (clientId == WatchSync.watchClientId(spi.id, RouteIds.monitorNode(spi.id))) revoked.add(spi.id);
+          },
+        );
+        addTearDown(sync.dispose);
+        return sync;
+      }
+
+      Future<void> launch() async {
+        final sync = start()..pushUnpaired();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        sync.dispose();
+      }
+
+      await launch();
+      expect(revoked, ['a']);
+      // The one that was out of reach is asked again, the other is not.
+      reachable = {'a', 'b'};
+      await launch();
+      expect(revoked, ['a', 'b']);
+      await launch();
+      expect(revoked, ['a', 'b']);
+    });
 
     test('a moved monitor\'s old address is not sent its password', () async {
       const movedAddr = 'https://10.0.0.2:3770';

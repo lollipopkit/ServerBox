@@ -2,7 +2,6 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/virt/virt.dart';
 import 'package:server_box/data/model/virt/virt_create.dart';
 import 'package:server_box/data/model/virt/virt_hardware.dart';
@@ -75,10 +74,12 @@ final class _DevicesNotifier extends Notifier<_DevicesState> {
   @override
   _DevicesState build() => const _DevicesState();
 
+  /// What the host has is read anew: a device may have been plugged in since.
   void openAdd(_NewDevice kind) => state = state.copyWith(
     devKind: kind,
     devPick: null,
     cdMedia: null,
+    hostDevs: null,
   );
 
   void selectKind(_NewDevice kind) =>
@@ -399,16 +400,17 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
         FutureBuilder<VirtHostDevices>(
           future: devState.hostDevs,
           builder: (_, snap) {
-            if (snap.error case final e?) {
-              return paneText(e is VirtErr ? e.title : '$e', indent: true, error: true);
-            }
-            final devs = snap.data;
-            if (devs == null) {
+            // A read under way is waited for, whatever the one before it said.
+            if (snap.connectionState != ConnectionState.done) {
               return const Padding(
                 padding: EdgeInsets.all(7),
                 child: Center(child: SizedLoading.small),
               );
             }
+            if (snap.error case final e?) {
+              return hwReadFailed(e, retryKey: 'hw:devs:retry', onRetry: _readHostDevs);
+            }
+            final devs = snap.data!;
             // The address form needs the bus and the device number, which
             // a host that did not report them cannot give: the two are
             // offered as the backend named them, and the view only filters
@@ -517,17 +519,17 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
   void _loadFor(_NewDevice kind) {
     switch (kind) {
       case _NewDevice.usb || _NewDevice.pci:
-        if (ref.read(_devicesProvider(_devicesKey)).hostDevs == null) {
-          _devicesNotifier.setHostDevs(
-            editNotifier.hostDevices(editGuest.id)..ignore(),
-          );
-        }
+        if (ref.read(_devicesProvider(_devicesKey)).hostDevs == null) _readHostDevs();
       case _NewDevice.cdrom:
         hwIsos ??= hwLoadIsos();
       case _NewDevice.tpm:
         break;
     }
   }
+
+  void _readHostDevs() => _devicesNotifier.setHostDevs(
+    editNotifier.hostDevices(editGuest.id)..ignore(),
+  );
 
   Future<void> _removeDevice(VirtHardware hw, VirtHwDevice d) async {
     if (!await showVirtRemoveDeviceSheet(context, d, editGuest.name) || !mounted) {

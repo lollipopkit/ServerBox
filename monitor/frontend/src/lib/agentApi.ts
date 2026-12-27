@@ -3,6 +3,7 @@
 
 import { readEventStream, requestFor, uploadFor } from './api'
 import type { ServerEntry } from './servers.svelte'
+import { madeFrom } from './rewrite'
 
 export type FlowStatus = 'queued' | 'running' | 'waiting' | 'done' | 'failed' | 'cancelled'
 export type StepState = 'running' | 'waiting' | 'done' | 'failed' | 'cancelled'
@@ -181,6 +182,8 @@ export interface Provider {
 
 /// Agent mode's settings.
 export interface AgentSettings {
+  /// Which list this is: named by the write made from it (`lib/rewrite`).
+  revision?: string
   model: ModelRef | null
   thinkingLevel: string
   maxRunning: number
@@ -236,6 +239,8 @@ export interface Permissions {
 }
 
 export interface PermissionsView {
+  /// Which list this is: named by the write made from it (`lib/rewrite`).
+  revision?: string
   permissions: Permissions
   defaults: Required<AutoModeRules>
 }
@@ -335,6 +340,8 @@ export interface AppMcpWrite {
 }
 
 export interface McpView {
+  /// Which list this is: named by the write made from it (`lib/rewrite`).
+  revision?: string
   servers: McpServer[]
   apps: AppMcpServer[]
   status: McpStatus[]
@@ -372,8 +379,8 @@ export const agentApi = {
   stop: (e: ServerEntry, id: string) => requestFor<void>(e, `/agent/flows/${enc(id)}/stop`, { method: 'POST' }),
   remove: (e: ServerEntry, id: string) => requestFor<void>(e, `/agent/flows/${enc(id)}`, { method: 'DELETE' }),
   settings: (e: ServerEntry) => requestFor<AgentSettings>(e, '/agent/settings'),
-  saveSettings: (e: ServerEntry, w: SettingsWrite) =>
-    requestFor<AgentSettings>(e, '/agent/settings', { method: 'PUT', body: JSON.stringify(w) }),
+  saveSettings: (e: ServerEntry, w: SettingsWrite, revision?: string) =>
+    requestFor<AgentSettings>(e, `/agent/settings${madeFrom(revision)}`, { method: 'PUT', body: JSON.stringify(w) }),
   /// What an endpoint being set up lists: with [apiKey], or the key stored
   /// for [providerId].
   probe: (e: ServerEntry, p: { api: Provider['api']; baseUrl: string; allowInsecure: boolean; apiKey?: string; providerId?: string }) =>
@@ -386,8 +393,8 @@ export const agentApi = {
     requestFor<void>(e, '/agent/memory/file', { method: 'PUT', body: JSON.stringify({ path, content }) }),
   deleteMemory: (e: ServerEntry, path: string) => requestFor<void>(e, `/agent/memory/file?path=${enc(path)}`, { method: 'DELETE' }),
   mcp: (e: ServerEntry) => requestFor<McpView>(e, '/agent/mcp', {}, undefined, 60_000),
-  saveMcp: (e: ServerEntry, servers: McpServerWrite[]) =>
-    requestFor<McpView>(e, '/agent/mcp', { method: 'PUT', body: JSON.stringify({ servers }) }, undefined, 60_000),
+  saveMcp: (e: ServerEntry, servers: McpServerWrite[], revision?: string) =>
+    requestFor<McpView>(e, `/agent/mcp${madeFrom(revision)}`, { method: 'PUT', body: JSON.stringify({ servers }) }, undefined, 60_000),
   /// Starts signing in to the MCP server at [url] with OAuth: where to send
   /// the browser, which comes back to the agent at [origin].
   mcpSignIn: (e: ServerEntry, url: string, origin: string) =>
@@ -409,8 +416,8 @@ export const agentApi = {
     requestFor<{ skills: AgentSkill[] }>(e, `/agent/skills/${enc(dir)}`, { method: 'PUT', body: JSON.stringify({ enabled }) }),
   removeSkill: (e: ServerEntry, dir: string) => requestFor<{ skills: AgentSkill[] }>(e, `/agent/skills/${enc(dir)}`, { method: 'DELETE' }),
   permissions: (e: ServerEntry) => requestFor<PermissionsView>(e, '/agent/permissions'),
-  savePermissions: (e: ServerEntry, p: Permissions) =>
-    requestFor<PermissionsView>(e, '/agent/permissions', { method: 'PUT', body: JSON.stringify(p) }),
+  savePermissions: (e: ServerEntry, p: Permissions, revision?: string) =>
+    requestFor<PermissionsView>(e, `/agent/permissions${madeFrom(revision)}`, { method: 'PUT', body: JSON.stringify(p) }),
   /// The desk's search, answered by the agent reading only, as it goes.
   search: (e: ServerEntry, query: string, kind: SearchKind | undefined, signal: AbortSignal, onEvent: (event: SearchEvent) => void) =>
     readEventStream(e, '/agent/search', signal, (ev) => onEvent(ev as unknown as SearchEvent), undefined, kind ? { query, kind } : { query }),

@@ -168,8 +168,11 @@ class _FakeHosts extends VirtHosts {
 
 class _FakeHost extends VirtHostNotifier {
   @override
-  VirtHostState build(String serverId) =>
-      _states[serverId] ?? VirtHostState(serverId: serverId);
+  VirtHostState build(String serverId) {
+    ref.onCancel(() => _calls.add('$serverId.unwatched'));
+    ref.onResume(() => _calls.add('$serverId.watched'));
+    return _states[serverId] ?? VirtHostState(serverId: serverId);
+  }
 
   @override
   Future<void> refresh({bool auto = false}) async =>
@@ -356,6 +359,33 @@ void main() {
       expect(find.text('web-01'), findsNothing);
     });
 
+    testWidgets('nothing in the tab watches the host off screen', (
+      tester,
+    ) async {
+      final pages = PageController();
+      addTearDown(pages.dispose);
+      final container = await pump(tester, wide: true, pages: pages);
+      final tab = container.read(currentHomeTabProvider.notifier);
+      tab.update(AppTab.virt);
+      // With a guest open: its page watches the host too.
+      await tester.tap(find.text('web-01'));
+      await settle(tester);
+
+      _calls.clear();
+      tab.update(AppTab.server);
+      pages.jumpToPage(1);
+      await settle(tester);
+      expect(_calls.where((c) => c.startsWith('$_pve.')).last, '$_pve.unwatched');
+
+      _calls.clear();
+      tab.update(AppTab.virt);
+      pages.jumpToPage(0);
+      await settle(tester);
+      expect(_calls.where((c) => c.startsWith('$_pve.')).last, '$_pve.watched');
+      expect(find.text('db-01'), findsNothing);
+      expect(find.text('web-01'), findsWidgets);
+    });
+
     testWidgets('an open console is paused off screen, not closed', (
       tester,
     ) async {
@@ -450,6 +480,39 @@ void main() {
       expect(find.text('dns-01'), findsOneWidget);
       expect(find.text(app_locale.l10n.virtOverview), findsOneWidget);
       expect(find.text(app_locale.l10n.virtConsole), findsOneWidget);
+    });
+
+    testWidgets('a guest being backed up is on or off as it was', (
+      tester,
+    ) async {
+      Future<void> openBackedUp({Duration? uptime}) async {
+        _states[_pve] = _states[_pve]!.copyWith(
+          data: _pveSnapshot.copyWith(
+            guests: [
+              for (final g in _pveSnapshot.guests)
+                g.id == 'qemu/100'
+                    ? g.copyWith(
+                        state: VirtGuestState.backup,
+                        actions: const {},
+                        uptime: uptime,
+                      )
+                    : g,
+            ],
+          ),
+        );
+        await pump(tester, wide: true);
+        await tester.tap(find.text('web-01'));
+        await settle(tester);
+      }
+
+      await openBackedUp(uptime: const Duration(minutes: 10));
+      expect(find.text(app_locale.l10n.virtOffTip), findsNothing);
+      expect(find.text('2 / 8'), findsOneWidget, reason: 'its vCPUs are taken');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await openBackedUp();
+      expect(find.text(app_locale.l10n.virtOffTip), findsOneWidget);
+      expect(find.text('0 / 8'), findsOneWidget);
     });
 
     testWidgets('narrow: the guest is pushed over the list', (tester) async {

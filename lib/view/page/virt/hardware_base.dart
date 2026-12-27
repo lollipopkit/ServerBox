@@ -305,6 +305,29 @@ mixin VirtHardwareBaseMixin<W extends ConsumerStatefulWidget>
     );
   }
 
+  /// Why what a picker offers could not be read, with another try.
+  Widget hwReadFailed(Object e, {required String retryKey, required VoidCallback onRetry}) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(bottom: virtPaneRowGap),
+        child: paneText(
+          e is VirtErr ? [e.title, ?e.detail].join('\n') : '$e',
+          indent: true,
+          error: true,
+        ),
+      ),
+      paneActions(indent: true, [
+        VirtPaneAction(
+          libL10n.retry,
+          key: retryKey,
+          icon: Icons.refresh,
+          onTap: onRetry,
+        ),
+      ]),
+    ],
+  );
+
   /// A picker over [hwIsos]: loading, a read that failed with its retry, or
   /// [choices] of the media with the storages that could not be listed.
   Widget hwIsoPicker(Widget Function(List<VirtPoolVolume> isos) choices) {
@@ -320,31 +343,14 @@ mixin VirtHardwareBaseMixin<W extends ConsumerStatefulWidget>
           );
         }
         if (snap.error case final e?) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(bottom: virtPaneRowGap),
-                child: paneText(
-                  e is VirtErr ? [e.title, ?e.detail].join('\n') : '$e',
-                  indent: true,
-                  error: true,
-                ),
-              ),
-              paneActions(indent: true, [
-                VirtPaneAction(
-                  libL10n.retry,
-                  key: 'hw:isos:retry',
-                  icon: Icons.refresh,
-                  onTap: () {
-                    // The storages are read again too: their read may be
-                    // what failed.
-                    ref.invalidate(virtStoragePoolsProvider(editServerId));
-                    _hwBaseNotifier.setIsos(hwLoadIsos());
-                  },
-                ),
-              ]),
-            ],
+          return hwReadFailed(
+            e,
+            retryKey: 'hw:isos:retry',
+            onRetry: () {
+              // The storages are read again too: their read may be what failed.
+              ref.invalidate(virtStoragePoolsProvider(editServerId));
+              _hwBaseNotifier.setIsos(hwLoadIsos());
+            },
           );
         }
         final read = snap.data!;

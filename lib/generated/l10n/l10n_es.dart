@@ -384,10 +384,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get startMinimized => 'Iniciar minimizado en la bandeja';
 
   @override
-  String get bgRunNeedsNotification =>
-      'Para ejecutarse en segundo plano hace falta una notificación permanente, y esta app no tiene permiso de notificaciones. Toca para concederlo.';
-
-  @override
   String get clearAllStatsContent =>
       '¿Estás seguro de que quieres limpiar todas las estadísticas de conexión del servidor? Esta acción no se puede deshacer.';
 
@@ -4698,11 +4694,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get inRange => 'en el período';
 
   @override
-  String threadsFmt(int count) {
-    return '$count hilos';
-  }
-
-  @override
   String get workspace => 'Espacio de trabajo';
 
   @override
@@ -6476,11 +6467,6 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String tailscaleViewAllPeers(int count) {
     return 'Ver todos ($count)';
-  }
-
-  @override
-  String tailscaleShowMobileDevices(int count) {
-    return 'Mostrar móviles ($count)';
   }
 
   @override

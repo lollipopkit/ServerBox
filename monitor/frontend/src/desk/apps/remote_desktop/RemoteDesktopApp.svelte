@@ -6,6 +6,7 @@
   import RdpViewer from './RdpViewer.svelte'
   import VncViewer from '../../../components/VncViewer.svelte'
   import { api } from '../../../lib/api'
+  import { rewrite } from '../../../lib/rewrite'
   import { DesktopSession, rdpEndpoint, type RdpEndpoint, type RelayChannel } from '../../../lib/desktop.svelte'
   import { desktopRefusalText } from '../../../lib/desktopRefusal'
   import { servers } from '../../../lib/servers.svelte'
@@ -52,6 +53,8 @@
 
   async function load(serverId = servers.currentId) {
     loading = true
+    busy = false
+    view = null
     error = ''
     try {
       const next = await api.getDesktops()
@@ -75,37 +78,48 @@
   })
 
   /// A write replaces the whole set: the order is part of what is stored.
-  async function save(desktops: Desktop[], done: string) {
+  async function save(change: (now: Desktop[]) => Desktop[], done: string) {
+    const entry = servers.current
+    // Not read yet: what would be sent is a set of the change alone.
+    if (!view || !entry) return false
+    const serverId = entry.id
     busy = true
     notice = ''
     actionError = ''
     try {
-      view = await api.updateDesktops(desktops)
+      const saved = await rewrite(
+        view,
+        () => api.getDesktops(entry),
+        (now) => api.updateDesktops(change(now.desktops), now.revision, entry),
+        (latest) => {
+          if (!stale(serverId)) view = latest
+        },
+      )
+      if (stale(serverId)) return false
+      view = saved
       notice = done
       return true
     } catch (e) {
+      if (stale(serverId)) return false
       actionError = desktopRefusalText(e)
       return false
     } finally {
-      busy = false
+      if (!stale(serverId)) busy = false
     }
   }
 
   async function submit(desktop: Desktop, original: Desktop | null) {
-    // Not read yet: what would be sent is a set of this one alone.
-    if (!view) return
-    const desktops = view.desktops
-    const next = original
-      ? desktops.map((d) => (d.id === original.id ? desktop : d))
-      : [...desktops, desktop]
-    if (await save(next, $LL.desktopDoneSaved({ name: desktop.name }))) editing = undefined
+    const put = (now: Desktop[]) =>
+      now.some((d) => d.id === original?.id)
+        ? now.map((d) => (d.id === original?.id ? desktop : d))
+        : [...now, desktop]
+    if (await save(put, $LL.desktopDoneSaved({ name: desktop.name }))) editing = undefined
   }
 
   async function remove() {
     const desktop = opened
-    if (!desktop || !view) return
-    const next = view.desktops.filter((d) => d.id !== desktop.id)
-    if (await save(next, $LL.desktopDoneDeleted({ name: desktop.name }))) {
+    if (!desktop) return
+    if (await save((now) => now.filter((d) => d.id !== desktop.id), $LL.desktopDoneDeleted({ name: desktop.name }))) {
       opened = null
       removing = false
     }

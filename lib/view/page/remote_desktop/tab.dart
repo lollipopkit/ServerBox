@@ -23,6 +23,7 @@ import 'package:server_box/view/page/remote_desktop/profile_edit.dart';
 import 'package:server_box/view/page/remote_desktop/profiles.dart';
 import 'package:server_box/view/page/remote_desktop/viewer.dart';
 import 'package:server_box/view/widget/dist_icon.dart';
+import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/pane_settings.dart';
 import 'package:server_box/view/widget/server_picker_sort.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
@@ -602,23 +603,39 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
   Future<void> _showSortSheet() =>
       showServerPickerSortSheet(context, _sortPref);
 
-  void _selectServer(Spi spi) {
+  Future<void> _selectServer(Spi spi) async {
+    final ui = _ui;
+    // Shown already, and nothing for it to replace.
+    if (ui.selectedServerId == spi.id &&
+        ui.editingProfileId == null &&
+        !ui.addingNewProfile) {
+      return;
+    }
+    if (!await _mayReplace()) return;
     _uiNotifier.selectServer(spi.id);
     _sessions.setSurfaceVisible(false);
   }
 
+  /// Whether what the tab shows may be replaced: an editor with unsaved edits
+  /// asks first.
+  Future<bool> _mayReplace() async =>
+      await EditGuard.mayReplace(context) && mounted;
+
   Future<void> _connectProfile(RemoteDesktopProfile profile) async {
+    if (!await _mayReplace()) return;
     if (await openRemoteDesktop(context, ref, profile) && mounted) {
       _showActiveSession();
     }
   }
 
-  void _editProfile(RemoteDesktopProfile profile) {
+  Future<void> _editProfile(RemoteDesktopProfile profile) async {
+    if (!await _mayReplace()) return;
     _uiNotifier.editProfile(profile.serverId, profile.id);
     _sessions.setSurfaceVisible(false);
   }
 
-  void _addNewProfile() {
+  Future<void> _addNewProfile() async {
+    if (!await _mayReplace()) return;
     _uiNotifier.addNewProfile();
     _sessions.setSurfaceVisible(false);
   }
@@ -643,7 +660,8 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     );
   }
 
-  void _selectSession(String id) {
+  Future<void> _selectSession(String id) async {
+    if (!await _mayReplace()) return;
     _sessions.select(id);
     _showActiveSession();
   }
@@ -655,7 +673,8 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     );
   }
 
-  void _openPicker() {
+  Future<void> _openPicker() async {
+    if (!await _mayReplace()) return;
     _uiNotifier.openPicker();
     _sessions.setSurfaceVisible(false);
   }

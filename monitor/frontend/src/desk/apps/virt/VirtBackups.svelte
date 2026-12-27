@@ -7,6 +7,7 @@
     BACKUP_COMPRESSIONS,
     BACKUP_MODES,
     compressText,
+    createIssueText,
     jobEdit,
     modeText,
     newestFirst,
@@ -228,13 +229,37 @@
     }
     const g = guest
     const id = b.id
-    const target: { vmid?: number; storage?: string } = {}
-    if (r.asNew && String(r.vmid).trim() !== '') target.vmid = Math.floor(Number(r.vmid))
-    if (r.storage) target.storage = r.storage
-    const asNew = r.asNew
+    const { asNew, storage } = r
+    const typed = String(r.vmid ?? '').trim()
     confirm = null
-    const ok = await run('restore', () => api.virtRestoreBackup(g.id, id, target), asNew ? $LL.virtBakRestoredNew() : $LL.virtBakRestored({ name: g.name }))
+    const send = async () => {
+      let to: { vmid: number } | { over: true }
+      if (asNew) {
+        if (typed === '') {
+          to = { vmid: await nextVmid(g) }
+        } else {
+          if (!/^\d+$/.test(typed)) throw new Error(createIssueText('vmid_invalid'))
+          const vmid = Number(typed)
+          if (!Number.isInteger(vmid) || vmid < 100 || vmid > 999999999) {
+            throw new Error(createIssueText('vmid_invalid'))
+          }
+          to = { vmid }
+        }
+      } else {
+        to = { over: true as const }
+      }
+      return api.virtRestoreBackup(g.id, id, { ...to, ...(storage ? { storage } : {}) })
+    }
+    const ok = await run('restore', send, asNew ? $LL.virtBakRestoredNew() : $LL.virtBakRestored({ name: g.name }))
     if (ok) onchanged()
+  }
+
+  /// The next VMID free, asked for when it is needed. Never sent without one:
+  /// that is the guest itself to an older agent.
+  async function nextVmid(g: VirtGuest): Promise<number> {
+    const { form, error: refused } = await api.createForm(g.kind, g.node ?? undefined)
+    if (typeof form?.next_vmid === 'number') return form.next_vmid
+    throw new Error(refused ? virtErrorText(refused) : createIssueText('vmid_invalid'))
   }
 
   function when(seconds: number | null): string {

@@ -26,6 +26,19 @@ List<String> splitTmuxFields(String line) {
   return fields;
 }
 
+/// The byte that three octal digits at [at] name, if they are that. Digits
+/// alone: `int.parse` also takes a sign and blanks, and tmux escapes a blank
+/// with a backslash, so `work 10` holds one before " 10".
+int? _octalByte(String value, int at) {
+  var byte = 0;
+  for (var i = at; i < at + 3; i++) {
+    final digit = value.codeUnitAt(i) - 0x30;
+    if (digit < 0 || digit > 7) return null;
+    byte = byte * 8 + digit;
+  }
+  return byte > 0xff ? null : byte;
+}
+
 /// Reverses the `q:` format modifier enough for values shown by the app.
 String unescapeTmuxField(String value) {
   if (value.length < 2) return value;
@@ -48,9 +61,8 @@ String unescapeTmuxField(String value) {
 
     final next = value[++i];
     if (i + 2 < value.length) {
-      final octal = value.substring(i, i + 3);
-      final byte = int.tryParse(octal, radix: 8);
-      if (byte != null && byte <= 0xff) {
+      final byte = _octalByte(value, i);
+      if (byte != null) {
         final bytes = utf8Bytes ??= <int>[];
         bytes.add(byte);
         i += 2;

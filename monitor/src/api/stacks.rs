@@ -180,7 +180,7 @@ pub async fn install(
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     let body = body.into_inner();
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     let consent = stacks::Consent { third_party: body.acknowledged, license: body.accept_license };
     match stacks::install(&state, &id, &body.settings, consent).await {
         Ok(job) => Ok(HttpResponse::Accepted().json(&job.view(0))),
@@ -204,7 +204,7 @@ pub async fn reconfigure(
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     let body = body.into_inner();
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     match stacks::reconfigure(&state, &id, &body.settings).await {
         Ok(job) => Ok(HttpResponse::Accepted().json(&job.view(0))),
         Err(r) => Ok(refused(r)),
@@ -244,7 +244,7 @@ pub async fn remove(
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     let body = body.map(|b| b.into_inner()).unwrap_or_default();
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     match stacks::remove(&state, &id, body.purge).await {
         Ok(job) => Ok(HttpResponse::Accepted().json(&job.view(0))),
         Err(r) => Ok(refused(r)),
@@ -299,7 +299,7 @@ pub async fn login(
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
     let body = body.map(|b| b.into_inner()).unwrap_or_default();
-    require!(reauth(&req, &state, body.current_password.as_deref()).await);
+    require!(reauth(&state, body.current_password.as_deref()).await);
     match stacks::login(&state, &id).await {
         Ok(login) => Ok(HttpResponse::Ok().json(&login)),
         Err(r) => Ok(refused(r)),

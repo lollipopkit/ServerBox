@@ -357,6 +357,7 @@ func (n *managedNode) start() int32 {
 		n.setError(err)
 		return CodeInternal
 	}
+	installTCPMSSClamp(n.srv)
 
 	n.mu.Lock()
 	if n.closed {

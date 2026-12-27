@@ -253,6 +253,28 @@ fn pending_what_each_definition_has_that_the_other_does_not() {
     assert!(pending_of(&config, None).is_empty());
 }
 
+#[test]
+fn what_libvirt_fills_in_for_a_running_domain_is_not_pending() {
+    let i = running();
+    let mut config = i.config.clone();
+    config.cpu = i.live.as_ref().unwrap().cpu.clone();
+    let mut live = i.live.clone().unwrap();
+    assert_eq!(pending_of(&config, Some(&live)), []);
+    // The console's address, where the definition has `<listen type='address'/>`.
+    config.graphics.as_mut().unwrap().listen = None;
+    assert!(live.graphics.as_ref().unwrap().listen.is_some());
+    assert_eq!(pending_of(&config, Some(&live)), []);
+    // The host bridge a NIC's network handed out.
+    live.nics[0].kind = "bridge".into();
+    assert_eq!(pending_of(&config, Some(&live)), []);
+    // Another network, or the bridge itself, is a change.
+    config.nics[0].source = Some("lab".into());
+    assert_eq!(pending_of(&config, Some(&live)).len(), 1);
+    config.nics[0] = live.nics[0].clone();
+    config.nics[0].model = Some("e1000".into());
+    assert_eq!(pending_of(&config, Some(&live))[0].current.as_deref(), Some("bridge default virtio"));
+}
+
 // ---------------------------------------------------------------------------
 // Changes
 // ---------------------------------------------------------------------------
@@ -285,6 +307,22 @@ fn changes_are_addressed_by_what_each_definition_has() {
             bus: "virtio".into(),
         }
     );
+    // Named after the guest as far as a volume takes it, and not as one that
+    // is there: a disk removed from here and kept.
+    let add = |name: &str, taken: &[&str]| {
+        let mut host = Host::new();
+        host.volumes = taken.iter().map(|n| Volume { id: (*n).into(), name: (*n).into(), ..Volume::default() }).collect();
+        let c = Change::AddDisk { pool: "images".into(), gib: 2, mount_point: None };
+        match change_of(&i, name, Some(&revision_of(&i)), &c, host.list()).unwrap() {
+            VirtHwChange::AddDisk { volume, .. } => volume,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(add(name, &["sbhw-test-vdb.qcow2"]), "sbhw-test-vdb-2.qcow2");
+    assert_eq!(add(name, &["sbhw-test-vdb.qcow2", "sbhw-test-vdb-2.qcow2"]), "sbhw-test-vdb-3.qcow2");
+    assert_eq!(add(".my vm/é", &[]), "my-vm---vdb.qcow2");
+    assert_eq!(add("é", &[]), "disk-vdb.qcow2");
+    assert_eq!(add(&"a".repeat(200), &[]).len(), 40 + "-vdb.qcow2".len());
     // A pool of raw volumes only.
     assert!(matches!(
         made(&i, name, Change::AddDisk { pool: "vg".into(), gib: 2, mount_point: None }),
@@ -580,6 +618,38 @@ fn a_volume_something_else_needs_is_not_deleted_with_its_disk() {
     assert_eq!(remove(vec![own()], vec!["/iso/clone.qcow2".into()], true), Err(Issue::VolumeInUse));
     // Taking the disk off alone is nobody else's concern.
     assert!(matches!(remove(vec![own(), user("other", "vda")], vec![], false), Ok(VirtHwChange::RemoveDisk { delete_path: None, .. })));
+}
+
+#[test]
+fn a_disk_of_a_volume_group_or_by_pool_and_volume_goes_with_its_volume() {
+    let mut i = running();
+    let mut remove = |source_type: &str, source: &str| {
+        for c in [Some(&mut i.config), i.live.as_mut()].into_iter().flatten() {
+            let vda = c.disks.iter_mut().find(|d| d.target == "vda").unwrap();
+            vda.source_type = Some(source_type.into());
+            vda.source = Some(source.into());
+        }
+        let c = Change::RemoveDisk { key: "vda".into(), delete_volume: true };
+        assert_eq!(volume_deleted(&i, &c).as_deref(), Some(source));
+        change(&i, "sbhw-test", c).map(|c| match c {
+            VirtHwChange::RemoveDisk { delete_path, .. } => delete_path,
+            other => panic!("{other:?}"),
+        })
+    };
+    assert_eq!(remove("block", "/dev/vg/vm").unwrap().as_deref(), Some("/dev/vg/vm"));
+    assert_eq!(remove("volume", "images/data.qcow2").unwrap().as_deref(), Some("/var/lib/libvirt/images/data.qcow2"));
+    // Its pool does not list it: not taken off the guest with its volume
+    // left behind unsaid.
+    assert!(remove("volume", "images/gone.qcow2").is_err());
+    assert!(is_volume("vg/vm", "vg", "vm", Some("/dev/vg/vm")) && is_volume("/dev/vg/vm", "vg", "vm", Some("/dev/vg/vm")));
+    assert!(!is_volume("vg/vm", "v", "vm", None) && !is_volume("vg/vm", "vg", "m", Some("/dev/vg/m")));
+}
+
+#[test]
+fn a_cdrom_drive_on_a_machine_with_neither_ide_nor_sata() {
+    let mut i = running();
+    i.config.machine = Some("virt-10.0".into());
+    assert_eq!(made(&i, "arm", Change::AddCdrom { media: None }), VirtHwChange::AddCdrom { target: "sda".into(), bus: "scsi".into(), source: None });
 }
 
 #[test]

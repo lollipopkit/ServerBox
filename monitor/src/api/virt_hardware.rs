@@ -35,7 +35,7 @@ use sbm_virt::resource::{Network, Pool, Volume};
 
 use super::machine;
 use super::server::AppState;
-use super::virt::{Backend, PowerResponse, answer, backend, guest_of, run_libvirt};
+use super::virt::{Backend, PowerResponse, Script, answer, backend, guest_of, run_libvirt};
 use super::virt_guests::Audit;
 use super::virt_resources::{libvirt_networks, libvirt_storage, libvirt_volumes_with_storage, password, read_volumes};
 
@@ -232,7 +232,7 @@ pub async fn host_devices(
     let read = match guest {
         Ok(guest) => match &backend {
             Backend::Pve(client) => client.host_devices(&guest).await,
-            Backend::Libvirt => run_libvirt(&state, &libvirt::host_devices_script(), pw, false, libvirt::parse_host_devices)
+            Backend::Libvirt => run_libvirt(&state, &libvirt::host_devices_script(), pw, Script::Read, libvirt::parse_host_devices)
                 .await
                 .map(|d| lh::host_devices_of(&d)),
         },
@@ -249,7 +249,7 @@ pub async fn host_devices(
 // ---------------------------------------------------------------------------
 
 async fn libvirt_info(state: &AppState, pw: Option<&str>, guest: &Guest) -> Result<libvirt::VirtHardwareInfo, VirtError> {
-    run_libvirt(state, &libvirt::hardware_script(&guest.id), pw, false, libvirt::parse_hardware).await
+    run_libvirt(state, &libvirt::hardware_script(&guest.id), pw, Script::Read, libvirt::parse_hardware).await
 }
 
 fn macs(info: &libvirt::VirtHardwareInfo) -> Vec<String> {
@@ -276,10 +276,10 @@ async fn libvirt_listing(
         Change::AddCdrom { media } | Change::SetMedia { media, .. } => media.as_ref(),
         _ => None,
     };
-    if let Some(path) = lh::volume_deleted(info, change) {
+    if let Some(source) = lh::volume_deleted(info, change) {
         // With whoever else has it, in any pool: a pool that cannot be read
         // may hold one, and refuses the change.
-        let holds = |p: &&libvirt::VirtPool| p.volumes.iter().flatten().any(|v| v.path.as_deref() == Some(path.as_str()));
+        let holds = |p: &&libvirt::VirtPool| p.volumes.iter().flatten().any(|v| lh::is_volume(&source, &p.name, &v.name, v.path.as_deref()));
         let volumes = match storage.pools.iter().find(holds).map(|p| p.name.clone()) {
             Some(pool_name) => libvirt_volumes_with_storage(state, pw, storage, &pool_name, true).await?,
             None => Vec::new(),
@@ -287,10 +287,25 @@ async fn libvirt_listing(
         return Ok((pools, networks, volumes));
     }
     let volumes = match named {
+        // What is made on it too, in any pool: a guest writing to a base
+        // image corrupts each of those.
+        Some(r) if matches!(change, Change::AttachVolume { .. }) && pools.iter().any(|p| p.id == r.pool) => {
+            libvirt_volumes_with_storage(state, pw, storage, &r.pool, true).await?.into_iter().filter(|v| v.id == r.volume).collect()
+        }
         Some(r) if pools.iter().any(|p| p.id == r.pool) => {
             read_volumes(state, pw, &storage, &r.pool).await?.0.into_iter().filter(|v| v.id == r.volume).collect()
         }
-        _ => Vec::new(),
+        _ => match change {
+            // The names a new one cannot have.
+            Change::AddDisk { pool, .. } => storage
+                .pools
+                .iter()
+                .filter(|p| &p.name == pool)
+                .flat_map(|p| p.volumes.iter().flatten())
+                .map(|v| Volume { id: v.name.clone(), name: v.name.clone(), path: v.path.clone(), ..Volume::default() })
+                .collect(),
+            _ => Vec::new(),
+        },
     };
     Ok((pools, networks, volumes))
 }
@@ -304,7 +319,7 @@ async fn run_change(
     change: &libvirt::VirtHwChange,
 ) -> Result<Outcome, VirtError> {
     let script = libvirt::hardware_change_script(&guest.id, running, Some(&info.config_xml), change).map_err(|e| lv::error_of(&e, true))?;
-    let outcome = run_libvirt(state, &script, pw, true, libvirt::parse_hardware_change).await?;
+    let outcome = run_libvirt(state, &script, pw, Script::Change, libvirt::parse_hardware_change).await?;
     Ok(Outcome { live_error: outcome.live_error, volume_kept: outcome.volume_kept })
 }
 
@@ -327,7 +342,7 @@ async fn libvirt_seed(state: &AppState, pw: Option<&str>, guest: &Guest) -> Resu
         return Err(VirtError::msg(sbm_virt::error::ErrorKind::Unsupported, format!("{} has no cloud-init seed of this app", guest.name)));
     };
     let script = ci::seed_read_script(&seed).map_err(|e| lv::error_of(&e, false))?;
-    let read = run_libvirt(state, &script, pw, false, ci::parse_seed_read).await?;
+    let read = run_libvirt(state, &script, pw, Script::Read, ci::parse_seed_read).await?;
     Ok((info, seed, read))
 }
 
@@ -338,5 +353,5 @@ async fn libvirt_set_cloud_init(state: &AppState, pw: Option<&str>, guest: &Gues
     let (info, seed, read) = libvirt_seed(state, pw, guest).await?;
     let new = lh::cloud_init_update(&read, &guest.name, &macs(&info), edit)?;
     let script = ci::seed_update_script(&seed, &read.revision, &new, ci::SEED_TOOLS).map_err(|e| lv::error_of(&e, true))?;
-    run_libvirt(state, &script, pw, true, ci::parse_seed_update).await
+    run_libvirt(state, &script, pw, Script::Change, ci::parse_seed_update).await
 }

@@ -707,6 +707,29 @@ async fn a_guests_own_detached_volume_is_its_to_attach_anothers_is_not() {
     assert_eq!(refused(&e), Some(Issue::VolumeInUse));
 }
 
+#[tokio::test]
+async fn a_volume_another_guest_was_given_is_not_attached_twice() {
+    let fake = hw_api();
+    fake.route("GET /nodes/pve/storage/local-lvm/content", |_| {
+        ok(json!([
+            {"volid": "local-lvm:vm-9901-disk-5", "content": "images", "format": "raw", "size": 1u64 << 30, "vmid": 9901},
+            {"volid": "local-lvm:vm-9999-disk-0", "content": "images", "format": "raw", "size": 1u64 << 30, "vmid": 9999},
+        ]))
+    });
+    let client = fake.client();
+    let attach = |volume: &str| Change::AttachVolume { volume: VolumeRef { pool: "pve/local-lvm".into(), volume: volume.into() }, mount_point: None };
+    // Named for this guest, or for one that is gone: 9921 has it.
+    for volume in ["local-lvm:vm-9901-disk-5", "local-lvm:vm-9999-disk-0"] {
+        fake.route("GET /nodes/pve/qemu/9921/config", move |_| ok(json!({"scsi3": format!("{volume},size=1G")})));
+        let e = err(client.change_hardware(&vm(), Some(VM_DIGEST), &attach(volume))).await;
+        assert_eq!(refused(&e), Some(Issue::VolumeInUse), "{volume}");
+        // Nor while nobody can say.
+        fake.route("GET /nodes/pve/qemu/9921/config", |_| status(403, "Permission check failed (/vms/9921, VM.Audit)"));
+        assert!(refused(&err(client.change_hardware(&vm(), Some(VM_DIGEST), &attach(volume))).await).is_none());
+        assert!(bodies(&fake, VM_CONFIG).is_empty());
+    }
+}
+
 /// The guest's configuration as the fake keeps it: a POST deleting one of
 /// `detach` detaches it, as PVE does with a disk of a stopped guest.
 fn detaching(fake: &Fake, path: &str, before: Map<String, Value>, after: Map<String, Value>, detach: &'static [&'static str]) -> Arc<AtomicBool> {
@@ -755,6 +778,19 @@ async fn a_removed_disks_volume_deleted_as_unused_or_kept_while_in_use() {
 
     // Still attached (pending until the guest stops): kept.
     let fake = hw_api();
+    let out = fake.client().change_hardware(&vm(), Some(VM_DIGEST), &Change::RemoveDisk { key: "scsi0".into(), delete_volume: true }).await.unwrap();
+    assert!(out.volume_kept);
+    assert_eq!(bodies(&fake, VM_CONFIG), vec![form(&[("delete", "scsi0"), ("digest", VM_DIGEST)])]);
+
+    // Shared with another guest: detached from this guest, volume kept.
+    let fake = hw_api();
+    fake.route("GET /cluster/resources", |_| {
+        ok(json!([
+            {"id": "qemu/9901", "vmid": 9901, "name": "test-vm", "type": "qemu", "status": "stopped", "node": "pve"},
+            {"id": "lxc/9902", "vmid": 9902, "name": "other-ct", "type": "lxc", "status": "running", "node": "pve"},
+        ]))
+    });
+    fake.route("GET /nodes/pve/lxc/9902/config", |_| ok(json!({"mp0": "volume=local-lvm:vm-9901-disk-0,mp=/mnt"})));
     let out = fake.client().change_hardware(&vm(), Some(VM_DIGEST), &Change::RemoveDisk { key: "scsi0".into(), delete_volume: true }).await.unwrap();
     assert!(out.volume_kept);
     assert_eq!(bodies(&fake, VM_CONFIG), vec![form(&[("delete", "scsi0"), ("digest", VM_DIGEST)])]);
@@ -1031,6 +1067,12 @@ async fn firmware_secure_boot_is_a_new_variables_disk_bios_keeps_it() {
             form(&[("bios", "ovmf"), ("efidisk0", "local-lvm:1,efitype=4m,pre-enrolled-keys=0")]),
         ]
     );
+    // One PVE refuses to make: the old one back where it was.
+    fake.route(DEV_CONFIG, |body| if body.contains("pre-enrolled-keys%3D0") { status(500, "no space left") } else { ok(json!(UPID)) });
+    assert_eq!(err(client.change_hardware(&dev_vm(), at, &fw(true, false, None))).await.kind, ErrorKind::ActionFailed);
+    let efi = config("hw_vm_devices_config.json")["efidisk0"].as_str().unwrap().to_owned();
+    assert_eq!(fake.form(DEV_CONFIG), form(&[("efidisk0", &efi)]));
+    fake.route(DEV_CONFIG, |_| ok(json!(UPID)));
     client.change_hardware(&dev_vm(), at, &fw(false, false, None)).await.unwrap();
     assert_eq!(fake.form(DEV_CONFIG), form(&[("bios", "seabios"), ("digest", DEV_DIGEST)]));
     // BIOS asked for with the Secure Boot flag still set: BIOS.
@@ -1047,6 +1089,27 @@ async fn firmware_secure_boot_is_a_new_variables_disk_bios_keeps_it() {
     assert_eq!(
         fake.form(DEV_CONFIG),
         form(&[("bios", "ovmf"), ("efidisk0", "local-lvm:1,efitype=4m,pre-enrolled-keys=1"), ("digest", DEV_DIGEST)])
+    );
+}
+
+#[tokio::test]
+async fn the_old_variables_disk_goes_once_the_new_one_is_there() {
+    let fake = hw_api();
+    let before = config("hw_vm_devices_config.json");
+    let mut after = before.clone();
+    let efi = after.remove("efidisk0").unwrap();
+    after.insert("unused0".into(), json!(efi.as_str().unwrap().split(',').next().unwrap()));
+    after.insert("digest".into(), json!("after"));
+    detaching(&fake, "/nodes/pve/qemu/9921", before, after, &["efidisk0"]);
+    let change = Change::SetFirmware { uefi: true, secure_boot: false, storage: None };
+    fake.client().change_hardware(&dev_vm(), Some(DEV_DIGEST), &change).await.unwrap();
+    assert_eq!(
+        bodies(&fake, DEV_CONFIG),
+        vec![
+            form(&[("delete", "efidisk0"), ("digest", DEV_DIGEST)]),
+            form(&[("bios", "ovmf"), ("efidisk0", "local-lvm:1,efitype=4m,pre-enrolled-keys=0")]),
+            form(&[("delete", "unused0"), ("digest", "after")]),
+        ]
     );
 }
 

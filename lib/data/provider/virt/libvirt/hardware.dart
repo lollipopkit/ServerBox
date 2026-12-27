@@ -19,8 +19,9 @@ mixin _Hardware on _LibvirtCore, _Storage {
   }
 
   /// Mirrors `sbm_virt::libvirt::hardware::volume_deleted` so Flutter checks
-  /// live-only disks as well as persistent disks and skips non-deletable media.
-  String? _volumeDeletedPath(vl.VirtHardwareInfo info, VirtHwChange change) {
+  /// live-only disks as well as persistent disks and skips non-deletable media:
+  /// a path, or `pool/volume`.
+  String? _volumeDeletedSource(vl.VirtHardwareInfo info, VirtHwChange change) {
     if (change case VirtHwRemoveDisk(:final key, deleteVolume: true)) {
       vl.VirtHwDisk? diskIn(vl.VirtHwConfig config) =>
           config.disks.firstWhereOrNull((d) => d.target == key);
@@ -29,7 +30,7 @@ mixin _Hardware on _LibvirtCore, _Storage {
       if (disk != null &&
           disk.device == 'disk' &&
           !disk.readonly &&
-          disk.sourceType == 'file') {
+          const {'file', 'block', 'volume'}.contains(disk.sourceType)) {
         return disk.source;
       }
     }
@@ -55,9 +56,9 @@ mixin _Hardware on _LibvirtCore, _Storage {
       _ => (null, null),
     };
     final volumes = <VirtVolume>[];
-    if (_volumeDeletedPath(info, change) case final path?) {
+    if (_volumeDeletedSource(info, change) case final source?) {
       final holds = storage.pools.firstWhereOrNull(
-        (p) => p.volumes?.any((v) => v.path == path) ?? false,
+        (p) => p.volumes?.any((v) => v.path == source || '${p.name}/${v.name}' == source) ?? false,
       );
       final pool = pools.firstWhereOrNull((p) => p.id == holds?.name);
       // With whoever else has it, in any pool: one that cannot be read may hold
@@ -71,10 +72,21 @@ mixin _Hardware on _LibvirtCore, _Storage {
     if (named case (final p?, final v?)) {
       final pool = pools.firstWhereOrNull((x) => x.id == p.id);
       if (pool != null) {
-        volumes.addAll(
-          (await _volumes(pool, storage: storage)).$1.where((x) => x.id == v.id),
-        );
+        // A disk with what is made on it, in any pool: a guest writing to a
+        // base image corrupts each of those.
+        final listed = change is VirtHwAttachVolume
+            ? await _volumesWithPolicy(pool, strictPeers: true, storage: storage)
+            : (await _volumes(pool, storage: storage)).$1;
+        volumes.addAll(listed.where((x) => x.id == v.id));
       }
+    }
+    // The names a new one cannot have.
+    if (change case VirtHwAddDisk(storage: final on)) {
+      final pool = storage.pools.firstWhereOrNull((p) => p.name == on.id);
+      volumes.addAll([
+        for (final v in pool?.volumes ?? const <vl.VirtVolumeRef>[])
+          VirtVolume(id: v.name, name: v.name, path: v.path),
+      ]);
     }
     return (pools, networks, volumes);
   }

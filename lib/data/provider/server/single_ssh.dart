@@ -165,16 +165,18 @@ mixin _SshStatus on _ScriptStatus {
         timeout: _timeout,
         allowBrowserAuth: interactive,
         allowProxyCommandPrompt: approveCommands,
-        onKeyboardInteractive: (server, request, cancel) {
-          keyboardInteractiveRequested = true;
-          if (!interactive) return null;
-          return KeyboardInteractiveAuth.handle(
-            server,
-            request,
-            onCancelled: () => userCancelled = true,
-            cancel: cancel,
-          );
-        },
+        // The stored password answers with nobody there: only what it does not
+        // answer needs a person.
+        onKeyboardInteractive: (server, request, cancel) =>
+            KeyboardInteractiveAuth.handle(
+              server,
+              request,
+              onInteractionRequired: interactive
+                  ? null
+                  : () => keyboardInteractiveRequested = true,
+              onCancelled: () => userCancelled = true,
+              cancel: cancel,
+            ),
       );
       client = dialed.client;
       if (!dialed.alreadyAuthenticated) {

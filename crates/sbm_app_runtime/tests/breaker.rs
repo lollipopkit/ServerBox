@@ -1,7 +1,9 @@
 //! A component that keeps running out of memory is turned off, stays off over a
 //! restart, and runs again once it is turned on or replaced.
 
-use std::path::{Path, PathBuf};
+mod common;
+
+use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -13,25 +15,12 @@ use sbm_app_runtime::engine::build_engine;
 use sbm_app_runtime::manager::{InvokeFailure, ManagerError, PluginManager};
 use sbm_app_runtime::runtime::{AppHost, ExportKind};
 
+use common::probe_wasm;
+
 struct Host;
 
 #[async_trait]
 impl AppHost for Host {}
-
-fn probe_wasm() -> Vec<u8> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let target = root.join("target/app-guests");
-    let status = std::process::Command::new(env!("CARGO"))
-        .args(["build", "--release", "--target", "wasm32-wasip2", "--manifest-path"])
-        .arg(root.join("monitor/tests/apps/probe/Cargo.toml"))
-        .arg("--target-dir")
-        .arg(&target)
-        .env_remove("RUSTFLAGS")
-        .status()
-        .expect("cargo");
-    assert!(status.success(), "building the probe needs `rustup target add wasm32-wasip2`");
-    std::fs::read(target.join("wasm32-wasip2/release/sbm_app_probe.wasm")).unwrap()
-}
 
 async fn call(mgr: &PluginManager, method: &str) -> Result<serde_json::Value, InvokeFailure> {
     mgr.invoke("example.probe", ExportKind::Api, method, &json!({}), Arc::new(Host)).await

@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:server_box/core/ssh/direct_socket.dart';
 import 'package:server_box/core/ssh/half_close.dart';
-import 'package:server_box/core/ssh/local_tunnel.dart';
 
 /// Bidirectional byte stream produced by a `NodeDialer` (#2107).
 ///
@@ -77,25 +76,6 @@ final class RouteTransportSshSocket implements SSHSocket {
 
   @override
   String toString() => label ?? 'RouteTransportSshSocket(${remoteIp ?? 'tunneled'})';
-}
-
-/// Adapts any [RouteTransport] to [SshTunnelChannel] for `ServerTcpDialer` and
-/// `SshLocalTunnel` reuse.
-final class RouteTransportTunnelChannel implements SshTunnelChannel {
-  RouteTransportTunnelChannel(this.transport);
-
-  final RouteTransport transport;
-
-  @override
-  Stream<List<int>> get stream => transport.stream;
-
-  @override
-  StreamSink<List<int>> get sink => transport.sink;
-
-  @override
-  Future<void> close() async {
-    transport.destroy();
-  }
 }
 
 /// [RouteTransport] backed by a native `dart:io` [Socket] (direct TCP).

@@ -1,6 +1,7 @@
 <script lang="ts">
   import Card from '../desk/lk/Card.svelte'
   import { fmtTime, parseTimestamp } from '../lib/format'
+  import { nearest, runs, timeline } from '../lib/timeline'
   import { LL } from '../i18n/i18n-svelte'
 
   export interface ChartSeries {
@@ -58,44 +59,32 @@
     return fmtTime(ts, { withDate: spansMultipleDays })
   }
 
+  const line = $derived(timeline(labels))
+
   function x(i: number): number {
-    const n = Math.max(labels.length - 1, 1)
-    return PAD.left + (i / n) * plotW
+    return PAD.left + line.at[i] * plotW
   }
 
   function y(v: number): number {
     return PAD.top + plotH - (Math.min(Math.max(v, 0), effectiveMax) / effectiveMax) * plotH
   }
 
-  /// Each unbroken run of values: its line, its area under it down to the
-  /// axis (the design system shades it at 8%), and isolated single-point runs
-  /// so staggered multi-series charts never vanish.
+  /// Each run of values with nothing missing in it: its line, its area under it
+  /// down to the axis (the design system shades it at 8%), and isolated
+  /// single-point runs so staggered multi-series charts never vanish.
   function segments(values: (number | null)[]): {
     line: string
     area: string
     solo?: { x: number; y: number }
   }[] {
-    const result: { line: string; area: string; solo?: { x: number; y: number } }[] = []
-    let current: { x: number; y: number }[] = []
-    const flush = () => {
-      if (current.length === 0) return
-      if (current.length === 1) {
-        result.push({ line: '', area: '', solo: current[0] })
-        current = []
-        return
-      }
-      const line = current.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
+    return runs(line, values).map((run) => {
+      const points = run.map((i) => ({ x: x(i), y: y(values[i] ?? 0) }))
+      if (points.length === 1) return { line: '', area: '', solo: points[0] }
+      const drawn = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
       const base = (PAD.top + plotH).toFixed(1)
-      const area = `${current[0].x.toFixed(1)},${base} ${line} ${current[current.length - 1].x.toFixed(1)},${base}`
-      result.push({ line, area })
-      current = []
-    }
-    values.forEach((v, i) => {
-      if (v === null) flush()
-      else current.push({ x: x(i), y: y(v) })
+      const area = `${points[0].x.toFixed(1)},${base} ${drawn} ${points[points.length - 1].x.toFixed(1)},${base}`
+      return { line: drawn, area }
     })
-    flush()
-    return result
   }
 
   const gridFractions = [0, 0.25, 0.5, 0.75, 1]
@@ -109,11 +98,7 @@
     if (rect.width <= 0) return
     // CSS pixels to viewBox units: below the 320 minimum the SVG is scaled down
     const vx = ((e.clientX - rect.left) * W) / rect.width
-    const frac = (vx - PAD.left) / plotW
-    hoverIndex = Math.min(
-      labels.length - 1,
-      Math.max(0, Math.round(frac * (labels.length - 1))),
-    )
+    hoverIndex = nearest(line, (vx - PAD.left) / plotW)
   }
 
   /// The hovered point, within the data as it is now: a refresh can bring

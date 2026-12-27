@@ -560,11 +560,18 @@ pub fn with_backs(mut volumes: Vec<Volume>, every: &[Volume]) -> Vec<Volume> {
 
 /// A network with the domains that have a NIC on it — by network name, or on
 /// its bridge directly — and their addresses from its DHCP leases.
+///
+/// On a network that hands out a host bridge or device, a running domain's
+/// NIC is listed as on that (`bridge`, `direct`), with the network's name.
 pub fn network_of(n: &VirtNetworkInfo, all: &VirtNetworks) -> Network {
-    let on = |i: &VirtIfaceUse| match i.kind.as_str() {
-        "network" => i.source.as_deref() == Some(n.name.as_str()),
-        "bridge" => n.bridge.is_some() && i.source == n.bridge,
-        _ => false,
+    let on = |i: &VirtIfaceUse| {
+        let named = i.source.as_deref() == Some(n.name.as_str());
+        match i.kind.as_str() {
+            "network" => named,
+            "bridge" => (named && n.mode == "bridge") || (n.bridge.is_some() && i.source == n.bridge),
+            "direct" => named && !matches!(n.mode.as_str(), "nat" | "route" | "open" | "isolated"),
+            _ => false,
+        }
     };
     Network {
         id: n.name.clone(),

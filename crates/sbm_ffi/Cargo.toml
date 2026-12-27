@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 aes = "0.9"
 async-trait = "0.1"
 aes-gcm = "0.11"
+base64 = "0.23"
 bcrypt-pbkdf = "0.11"
 blake3 = "1"
 cbc = "0.2"
@@ -58,8 +59,14 @@ zeroize = "1"
 # `sendmsg` with SCM_RIGHTS, for an OpenSSH master (api::control_master).
 libc = "0.2"
 
+[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
+# Desktop clipboard image detection & PNG encoding for terminal paste (#2401).
+arboard = { version = "3", features = ["wayland-data-control"] }
+png = "0.18"
+
 [dev-dependencies]
 sbm_cloudflare = { path = "../sbm_cloudflare", features = ["test-utils"] }
+tempfile = "3.27.0"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

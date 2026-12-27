@@ -30,6 +30,9 @@ export interface SystemMetrics {
   // Already formatted by the collector, e.g. "up 3 days, 2:14".
   uptime?: string;
   conn?: ConnMetrics;
+  /// TCP sockets by state (`ESTAB`, `LISTEN`, ...), Linux only: a state with
+  /// none is left out.
+  tcp_states?: [string, number][];
   // Cumulative sector counters since boot (not a rate) — see diskio_rate
   // for a live speed derived from this
   diskio?: DiskIoMetrics[];
@@ -73,6 +76,8 @@ export interface CustomCmdsView {
   /// for code to run as the agent's user. A hint for the UI; the agent
   /// re-checks it on the write.
   editable: boolean;
+  /// Which list this is: named by the write made from it (`lib/rewrite`).
+  revision?: string;
 }
 
 export type FieldSupport = 'supported' | 'not_implemented' | 'hardware_dependent'
@@ -248,6 +253,8 @@ export interface WsTicketResponse {
 }
 
 export interface ConnMetrics {
+  /// Windows: the connections established now. Linux: the kernel's limit,
+  /// -1 for none.
   max_conn: number;
   fail: number;
 }
@@ -443,6 +450,8 @@ export interface PushListView extends PushPayload {
   push_types: string[];
   /// Whether a saved channel only reaches the rule engine on the next restart.
   applies_on_restart: boolean;
+  /// Which list this is: named by the write made from it (`lib/rewrite`).
+  revision?: string;
 }
 
 export interface PushTestResult {
@@ -475,6 +484,8 @@ export interface SettingsView extends SettingsPayload {
   /// values have to come from somewhere — and from the agent rather than from
   /// a copy in each editor.
   data_retention_defaults: DataRetentionConfig;
+  /// Which list this is: named by the write made from it (`lib/rewrite`).
+  revision?: string;
 }
 
 /// Home-grid card order — kept out of SettingsPayload; see the dedicated
@@ -653,20 +664,6 @@ export interface ContainerView {
   logs: string | null
 }
 
-/// Why an action was refused before anything ran
-/// (`sbm_parser::container::ContainerActionError`), as a code the page
-/// phrases. The agent answers `400 {error:"invalid_input", issue:<code>}`, or
-/// `409 {error:"no_runtime", issue:"no_runtime"}`.
-export type ContainerIssue =
-  | 'empty'
-  | 'control_character'
-  | 'leading_dash'
-  | 'too_long'
-  | 'invalid_reference'
-  | 'invalid_name'
-  | 'invalid_args'
-  | 'no_runtime'
-
 /// One change to one container.
 ///
 /// An action rather than a command line: the agent composes the command, so a
@@ -740,6 +737,8 @@ export interface Snippet {
 
 export interface SnippetsView {
   snippets: Snippet[]
+  /// Which list this is: named by the write made from it (`lib/rewrite`).
+  revision?: string
 }
 
 /// One thing a terminal is fed, in order: `sbm_parser::snippet::Step`'s wire
@@ -783,6 +782,8 @@ export interface DesktopProtocolView {
 export interface DesktopsView {
   desktops: Desktop[]
   protocols: DesktopProtocolView[]
+  /// Which list this is: named by the write made from it (`lib/rewrite`).
+  revision?: string
 }
 
 /// A BMC target the agent reaches (`api::bmc::TargetView`). The password is
@@ -809,8 +810,8 @@ export interface BmcTargetInput {
 
 export interface BmcList {
   targets: BmcTarget[]
-  /// Whether this caller may change the set (`access.ok`).
-  editable: boolean
+  /// Which list this is: named by the write made from it (`lib/rewrite`).
+  revision?: string
 }
 
 /// `sbm_redfish::model::PowerState`.
@@ -2050,16 +2051,6 @@ export interface StackEntry {
   /// The window's address when the agent takes apps by host
   /// (`[stacks] apps_url`).
   url?: string | null
-}
-
-export interface StackService {
-  service: string
-  name: string
-  image: string
-  state: string
-  health: string | null
-  exit_code: number | null
-  status: string
 }
 
 /// What deploying chosen settings would do (`POST /stacks/{id}/check`).

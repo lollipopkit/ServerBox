@@ -370,10 +370,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get startMinimized => '트레이로 최소화하여 시작';
 
   @override
-  String get bgRunNeedsNotification =>
-      '백그라운드 실행에는 상주 알림이 필요하지만, 이 앱에는 알림 권한이 없습니다. 눌러서 알림을 허용하세요.';
-
-  @override
   String get clearAllStatsContent => '모든 서버 연결 통계를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.';
 
   @override
@@ -4440,11 +4436,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get inRange => '기간 내';
 
   @override
-  String threadsFmt(int count) {
-    return '스레드 $count개';
-  }
-
-  @override
   String get workspace => '작업 공간';
 
   @override
@@ -6165,11 +6156,6 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String tailscaleViewAllPeers(int count) {
     return '전체 보기 ($count)';
-  }
-
-  @override
-  String tailscaleShowMobileDevices(int count) {
-    return '모바일 표시 ($count)';
   }
 
   @override

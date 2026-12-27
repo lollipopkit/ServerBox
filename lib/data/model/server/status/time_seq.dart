@@ -140,8 +140,13 @@ abstract class TimeSeqIface<T> {
 /// baseline, or a source that hasn't advanced. Monitor only refreshes its
 /// metrics once per collection cycle, so polling faster legitimately returns
 /// the same instant twice; dividing by that gap is what produced `NaN B/s`.
-double? elapsedSeconds(int? preTime, int nowTime) {
+///
+/// Nor is there one between two clocks: a server's script times its samples by
+/// how long the machine has been up, and its agent by the date.
+double? elapsedSeconds(num? preTime, num nowTime) {
   if (preTime == null) return null;
+  const leastDate = 1000000000;
+  if ((preTime < leastDate) != (nowTime < leastDate)) return null;
   final diff = nowTime - preTime;
   return diff > 0 ? diff.toDouble() : null;
 }

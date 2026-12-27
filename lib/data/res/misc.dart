@@ -1,6 +1,4 @@
 abstract final class Miscs {
-  static final blankReg = RegExp(r'\s+');
-
   /// Private Key max allowed size is 20kb
   static const privateKeyMaxSize = 20 * 1024;
 

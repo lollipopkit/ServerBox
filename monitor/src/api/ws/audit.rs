@@ -16,8 +16,13 @@
 //! diagnostic aid rather than a tamper-evident audit trail, which is the
 //! right trade for a single-agent monitoring tool.
 
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use ntex::web::HttpRequest;
 use sqlx::SqlitePool;
+
+use crate::utils::lock::LockExt;
 
 /// Which subsystem the event came from.
 #[derive(Debug, Clone, Copy)]
@@ -186,6 +191,39 @@ pub struct Event {
     detail: Option<String>,
 }
 
+/// A refusal is written for whoever asks, signed in or not, and one asking in
+/// a loop would fill the disk with them: this many a minute, and how many there
+/// were besides with the next one after it.
+const MAX_REFUSALS: u32 = 120;
+
+struct Refusals {
+    since: Instant,
+    written: u32,
+    left_out: u32,
+}
+
+static LOGIN_REFUSALS: Mutex<Option<Refusals>> = Mutex::new(None);
+static OTHER_REFUSALS: Mutex<Option<Refusals>> = Mutex::new(None);
+
+impl Refusals {
+    /// How many were left out before this one, or None for one more of those.
+    fn admit(kept: &mut Option<Self>, now: Instant) -> Option<u32> {
+        let left_out = match kept.as_mut() {
+            Some(r) if now.saturating_duration_since(r.since) < Duration::from_secs(60) => {
+                if r.written >= MAX_REFUSALS {
+                    r.left_out = r.left_out.saturating_add(1);
+                    return None;
+                }
+                r.written += 1;
+                return Some(0);
+            }
+            earlier => earlier.map_or(0, |r| r.left_out),
+        };
+        *kept = Some(Self { since: now, written: 1, left_out: 0 });
+        Some(left_out)
+    }
+}
+
 impl Event {
     pub fn new(kind: Kind, action: Action, outcome: Outcome) -> Self {
         Self {
@@ -223,7 +261,23 @@ impl Event {
     }
 
     /// Whether the row was written.
-    pub async fn record(self, pool: &SqlitePool) -> bool {
+    pub async fn record(mut self, pool: &SqlitePool) -> bool {
+        if matches!(self.outcome, Outcome::Denied) {
+            // Keep unauthenticated login floods from suppressing refusal logs
+            // for authenticated/subsystem endpoints.
+            let bucket = match self.kind {
+                Kind::Login => &LOGIN_REFUSALS,
+                _ => &OTHER_REFUSALS,
+            };
+            match Refusals::admit(&mut bucket.locked(), Instant::now()) {
+                None => return false,
+                Some(0) => {}
+                Some(n) => {
+                    let detail = self.detail.unwrap_or_default();
+                    self.detail = Some(format!("{detail} ({n} more refused before)").trim().to_owned());
+                }
+            }
+        }
         let kind = self.kind.as_str();
         let action = self.action.as_str();
         let result = self.outcome.as_str();
@@ -260,4 +314,26 @@ impl Event {
 /// keeping it would only make the column harder to group by.
 pub fn peer_ip(req: &HttpRequest) -> Option<String> {
     req.peer_addr().map(|addr| addr.ip().to_canonical().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refusals_are_written_as_many_as_there_is_room_for_and_the_rest_counted() {
+        let mut kept = None;
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        for i in 0..MAX_REFUSALS {
+            assert_eq!(Refusals::admit(&mut kept, at(u64::from(i) / 10)), Some(0));
+        }
+        for _ in 0..1000 {
+            assert_eq!(Refusals::admit(&mut kept, at(59)), None);
+        }
+        assert_eq!(Refusals::admit(&mut kept, at(60)), Some(1000));
+        assert_eq!(Refusals::admit(&mut kept, at(61)), Some(0));
+        // None were left out of that one.
+        assert_eq!(Refusals::admit(&mut kept, at(200)), Some(0));
+    }
 }

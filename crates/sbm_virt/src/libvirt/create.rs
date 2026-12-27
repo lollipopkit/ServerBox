@@ -271,25 +271,60 @@ pub fn delete_plan(i: DeleteInputs<'_>) -> DeletePlan {
         .filter(|d| d.source.is_some() && d.domain != i.id && d.domain != i.name)
         .collect();
     let mut by_ref = BTreeMap::new();
+    let mut by_name: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut backers: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for (pool, volumes) in i.volumes {
         for v in volumes {
             let Some(path) = v.path.as_deref() else { continue };
             by_ref.insert(format!("{pool}/{}", v.name), path);
+            by_name.entry(&v.name).or_default().push(path);
             if let Some(backing) = v.backing.as_deref() {
                 backers.entry(backing).or_default().insert(path);
             }
         }
     }
-    fn resolve_path<'a>(d: &'a VirtDiskUse, by_ref: &BTreeMap<String, &'a str>) -> Option<&'a str> {
-        let source = d.source.as_deref()?;
-        if d.kind == "volume" { by_ref.get(source).copied() } else { Some(source) }
-    }
-    let tops: BTreeMap<&str, &str> = ours
+    // Where a disk may be. For one given by pool and volume, `domblklist`
+    // prints the volume's name alone, which each pool may have one of.
+    let paths = |d: &'_ VirtDiskUse| -> Vec<String> {
+        let Some(source) = d.source.as_deref() else { return Vec::new() };
+        if d.kind != "volume" {
+            return vec![source.to_owned()];
+        }
+        match by_ref.get(source) {
+            Some(path) => vec![(*path).to_owned()],
+            None => by_name.get(source).into_iter().flatten().map(|p| (*p).to_owned()).collect(),
+        }
+    };
+    // This domain's own definition says which pool.
+    let own = |target: &str, d: &VirtDiskUse| {
+        let named = i.xml.disks.iter().find(|x| x.target.as_deref() == Some(target) && x.source_type.as_deref() == Some("volume"));
+        let path = named.and_then(|x| by_ref.get(x.source.as_deref()?)).map(|p| (*p).to_owned());
+        path.or_else(|| <[String; 1]>::try_from(paths(d)).ok().map(|[p]| p))
+    };
+    let own: BTreeMap<&str, String> = ours.iter().filter_map(|(target, d)| Some((*target, own(target, d)?))).collect();
+    let tops: BTreeMap<&str, &str> = own.iter().map(|(target, path)| (*target, path.as_str())).collect();
+    let other_paths: BTreeSet<String> = others.iter().flat_map(|o| paths(o)).collect();
+    // Another guest referencing a `type='volume'` whose pool is inactive has no
+    // resolved path; match its volume basename conservatively against file/block
+    // paths so we never delete a disk another guest shares via an inactive pool.
+    let other_unresolved_names: BTreeSet<&str> = others
         .iter()
-        .filter_map(|(target, d)| Some((*target, resolve_path(d, &by_ref)?)))
+        .filter(|o| o.kind == "volume" && paths(o).is_empty())
+        .filter_map(|o| o.source.as_deref().and_then(|s| s.rsplit('/').next()).filter(|s| !s.is_empty()))
         .collect();
-    let other_paths: BTreeSet<&str> = others.iter().filter_map(|o| resolve_path(o, &by_ref)).collect();
+    let basename_conflicts = |path: &str| {
+        path.rsplit('/')
+            .next()
+            .is_some_and(|name| other_unresolved_names.contains(name))
+    };
+    // One that no pool read here has cannot be told from another guest's.
+    targets.retain(|t| {
+        let lost = ours.get(t.as_str()).is_some_and(|d| d.kind == "volume") && !tops.contains_key(t.as_str());
+        if lost {
+            plan.kept.push(format!("{t} is on a volume no active pool has, it stays"));
+        }
+        !lost
+    });
     // Converge to a fixed point: keeping a shared or readonly disk means any
     // other disk of this domain that backs it must also stay.
     loop {
@@ -302,7 +337,8 @@ pub fn delete_plan(i: DeleteInputs<'_>) -> DeletePlan {
             let use_ = ours.get(t.as_str());
             let shared = use_.is_some_and(|u| others.iter().any(|o| o.kind == u.kind && o.source == u.source))
                 || tops.get(t.as_str()).is_some_and(|top| {
-                    other_paths.contains(top)
+                    other_paths.contains(*top)
+                        || basename_conflicts(top)
                         || backers.get(top).is_some_and(|b| b.iter().any(|b| !deleting_paths.contains(b)))
                 });
             if shared {
@@ -323,6 +359,7 @@ pub fn delete_plan(i: DeleteInputs<'_>) -> DeletePlan {
         .collect();
     if let Some(needed) = files.iter().find(|f| {
         other_paths.contains(f.as_str())
+            || basename_conflicts(f)
             || backers.get(f.as_str()).is_some_and(|b| b.iter().any(|b| !deleting_all.contains(b)))
     }) {
         // A layer something else is mounted on or made on: the chain stays

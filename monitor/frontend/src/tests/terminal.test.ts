@@ -223,6 +223,20 @@ describe('TerminalSession', () => {
     expect(ticketMock).toHaveBeenCalledTimes(2)
   })
 
+  it('leaves no connection behind when it starts another shell', async () => {
+    const { session, socket } = await connected(new FakeRenderer())
+    await session.start(new FakeRenderer(), { kind: 'local' }, { kind: 'tmux', session: '$1' })
+    // Its shell ends: nothing can rejoin it, and it would hold a slot.
+    expect(socket.sent).toContainEqual({ type: 'close' })
+    expect(socket.closed).toBe(true)
+    const next = FakeSocket.latest()
+    expect(next).not.toBe(socket)
+    next.onopen?.()
+    // The old one saying it closed changes nothing.
+    socket.onclose?.()
+    expect(session.phase).toBe('authenticating')
+  })
+
   it('keeps trying while the agent is unreachable', async () => {
     const { session, socket } = await connected(renderer)
 
