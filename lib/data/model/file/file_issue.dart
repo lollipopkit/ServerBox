@@ -50,13 +50,7 @@ FileIssue classifyFileError(Object? error) => switch (error) {
   // do not let remote disconnect/handshake descriptions fall through to
   // `_classifyText` where "permission denied" could trigger sudo escalation.
   SSHKeepAliveError() => FileIssue.timeout,
-  SSHHandshakeError(:final message) =>
-    _mentionsTimeout(message) ? FileIssue.timeout : FileIssue.unknown,
-  SSHDisconnectError(:final description) =>
-    _mentionsTimeout(description) ? FileIssue.timeout : FileIssue.unknown,
-  SSHAuthAbortError(:final message, :final reason) => reason != null
-      ? classifyFileError(reason)
-      : (_mentionsTimeout(message) ? FileIssue.timeout : FileIssue.unknown),
+  SSHAuthAbortError(:final reason?) => classifyFileError(reason),
   SSHSocketError(:final error) => classifyFileError(error),
   SSHError() => FileIssue.unknown,
   // 403 is a monitor agent refusing a path outside the roots it serves.
@@ -77,11 +71,6 @@ FileIssue classifyFileError(Object? error) => switch (error) {
   _ => _classifyText('$error'),
 };
 
-bool _mentionsTimeout(String text) {
-  final message = text.toLowerCase();
-  return message.contains('timed out') || message.contains('timeout');
-}
-
 /// What a shell printed, which has no type to go by.
 FileIssue _classifyText(String text) {
   final message = text.toLowerCase();
@@ -90,7 +79,7 @@ FileIssue _classifyText(String text) {
   // refusal test below would also match.
   if (message.contains('no such file')) return FileIssue.notFound;
 
-  if (_mentionsTimeout(message)) {
+  if (message.contains('timed out') || message.contains('timeout')) {
     return FileIssue.timeout;
   }
 

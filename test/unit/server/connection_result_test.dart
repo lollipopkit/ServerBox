@@ -122,10 +122,9 @@ void main() {
         SSHAuthAbortError(
           'aborted',
           SSHDisconnectError(
-            reasonCode: SSHDisconnectReason.protocolError.code,
-            description: 'Too many authentication failures',
-            message:
-                'Disconnected by peer (Protocol error, code 2): Too many authentication failures',
+            reasonCode: SSHDisconnectReason.illegalUserName.code,
+            description: 'Illegal user name',
+            message: 'Disconnected by peer (Illegal user name, code 15)',
           ),
         ),
       ),
@@ -149,7 +148,7 @@ void main() {
           message: 'Disconnected by peer (By application, code 11): Idle timeout',
         ),
       ),
-      ConnectionResult.timeout,
+      ConnectionResult.networkError,
     );
     expect(
       ConnectionResult.fromError(

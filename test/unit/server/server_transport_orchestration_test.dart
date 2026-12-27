@@ -524,6 +524,44 @@ void main() {
       expect(TryLimiter.canTry('${spi.id}#shell'), isTrue);
     });
 
+    test('a superseded dial cancelled with DialCancelledException throws ServerChangedConcurrently', () async {
+      final spi = seedSshServer(
+        name: 'edit-cancelled',
+        id: 'edit-cancelled',
+        host: '10.0.0.8',
+      );
+
+      final gate = Completer<void>();
+      final container = ProviderContainer(
+        overrides: [
+          serverProvider(spi.id).overrideWith(
+            () => ServerNotifier(
+              sshClientFactory: (
+                spi, {
+                required timeout,
+                onKeyboardInteractive,
+                unattended,
+              }) async {
+                await gate.future;
+                throw const DialCancelledException();
+              },
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(serversProvider);
+
+      Stores.setting.maxRetryCount.put(1);
+      final notifier = container.read(serverProvider(spi.id).notifier);
+      final pending = notifier.ensureShellClient();
+      notifier.closeConnection();
+      gate.complete();
+
+      await expectLater(pending, throwsA(isA<ServerChangedConcurrently>()));
+      expect(TryLimiter.canTry('${spi.id}#shell'), isTrue);
+    });
+
     test('classifies transient vs auth SSHDisconnectError inside SSHAuthAbortError accurately', () async {
       final transientSpi = seedSshServer(
         name: 'disconnect-transient',

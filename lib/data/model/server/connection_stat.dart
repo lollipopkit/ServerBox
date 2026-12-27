@@ -141,8 +141,7 @@ enum ConnectionResult {
       case SSHHandshakeError(:final message):
         return _mentionsTimeout(message) ? timeout : networkError;
       case SSHDisconnectError():
-        if (isSshAuthDisconnect(e)) return authFailed;
-        return _mentionsTimeout(e.description) ? timeout : networkError;
+        return isSshAuthDisconnect(e) ? authFailed : networkError;
       case SSHSocketError(:final error):
         return switch (fromError(error)) {
           unknownError => networkError,

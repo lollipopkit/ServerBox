@@ -146,6 +146,10 @@ void main() {
           ),
         ),
       ),
+      FileIssue.unknown,
+    );
+    expect(
+      classifyFileError(SftpUnavailable(SSHKeepAliveError('ping timeout'))),
       FileIssue.timeout,
     );
   });

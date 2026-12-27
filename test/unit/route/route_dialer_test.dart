@@ -1044,10 +1044,9 @@ void main() {
           SSHAuthAbortError(
             'aborted',
             SSHDisconnectError(
-              reasonCode: SSHDisconnectReason.protocolError.code,
-              description: 'Too many authentication failures',
-              message:
-                  'Disconnected by peer (Protocol error, code 2): Too many authentication failures',
+              reasonCode: SSHDisconnectReason.authCancelledByUser.code,
+              description: 'Auth cancelled by user',
+              message: 'Disconnected by peer (Auth cancelled by user, code 13)',
             ),
           ),
         ),

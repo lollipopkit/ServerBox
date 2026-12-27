@@ -1,15 +1,11 @@
 import 'package:dartssh2/dartssh2.dart';
 
-/// Whether [error] is an [SSHDisconnectError] indicating an authentication
-/// rejection (RFC 4253 auth disconnect codes, plus OpenSSH's `MaxAuthTries`
-/// disconnect sent as `SSH_DISCONNECT_PROTOCOL_ERROR`).
+/// Whether [error] is an [SSHDisconnectError] carrying an RFC 4253
+/// authentication disconnect reason code.
 bool isSshAuthDisconnect(SSHDisconnectError error) => switch (error.reason) {
   SSHDisconnectReason.noMoreAuthMethodsAvailable ||
   SSHDisconnectReason.illegalUserName ||
   SSHDisconnectReason.authCancelledByUser => true,
-  SSHDisconnectReason.protocolError => error.description
-      .toLowerCase()
-      .contains('too many authentication failures'),
   _ => false,
 };
 
