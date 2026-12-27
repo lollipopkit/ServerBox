@@ -337,7 +337,7 @@ final class _SettingsMenuRow extends StatelessWidget {
                 ),
                 if (node.badge case final badge?) ...[
                   badge(),
-                  const SizedBox(width: 6),
+                  if (node.children.isNotEmpty) const SizedBox(width: 6),
                 ],
                 // How many pages the subject holds, which is what the fold
                 // used to say before it was opened.

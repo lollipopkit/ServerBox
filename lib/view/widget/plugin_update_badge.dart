@@ -34,22 +34,29 @@ class PluginUpdateBadge extends ConsumerWidget {
     return Semantics(
       label: label,
       excludeSemantics: true,
-      child: Container(
-        constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-        decoration: BoxDecoration(
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
           color: scheme.primary,
-          borderRadius: BorderRadius.circular(9),
+          shape: const StadiumBorder(),
         ),
-        alignment: Alignment.center,
-        child: Text(
-          count > 99 ? '99+' : '$count',
-          style: TextStyle(
-            fontSize: 10,
-            height: 1.1,
-            fontWeight: FontWeight.w600,
-            color: scheme.onPrimary,
-            fontFeatures: const [FontFeature.tabularFigures()],
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Text(
+                count > 99 ? '99+' : '$count',
+                style: TextStyle(
+                  fontSize: 10,
+                  height: 1.1,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onPrimary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
           ),
         ),
       ),

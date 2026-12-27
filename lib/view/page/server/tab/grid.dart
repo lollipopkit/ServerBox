@@ -103,8 +103,7 @@ extension _Grid on _ServerPageState {
       for (final item in filtered)
         if (item is ServerCardItem) item.id,
     ];
-    final showUptimerErr =
-        openItem == null && uptimer.signedIn && uptimer.error != null;
+    final hasUptimerErr = uptimer.signedIn && uptimer.error != null;
 
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -120,12 +119,15 @@ extension _Grid on _ServerPageState {
                   )
                 : UIs.placeholder,
           ),
-        if (showUptimerErr)
-          UptimerSyncErrorBanner(
-            error: uptimer.error!,
-            loading: uptimer.isLoading,
-            onRetry: () => unawaited(
-              ref.read(uptimerProvider.notifier).refresh(force: true),
+        if (hasUptimerErr)
+          ServerHeadFold(
+            open: _open,
+            child: UptimerSyncErrorBanner(
+              error: uptimer.error!,
+              loading: uptimer.isLoading,
+              onRetry: () => unawaited(
+                ref.read(uptimerProvider.notifier).refresh(force: true),
+              ),
             ),
           ),
         Expanded(

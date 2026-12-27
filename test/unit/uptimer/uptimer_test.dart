@@ -346,6 +346,130 @@ void main() {
       expect(afterB.tags, {'prod', 'ops'});
     });
 
+    test('pauses auto refresh on 401/403/perm auth errors until forced retry or auth change', () async {
+      final user = ValueNotifier<LkcUser?>(_userA);
+      addTearDown(user.dispose);
+      Object? nextError = const LkcException(
+        status: 401,
+        reason: 'UNAUTHORIZED',
+        message: 'Unauthorized',
+      );
+      var pageCalls = 0;
+
+      final container = ProviderContainer(
+        overrides: [
+          uptimerAuthSourceProvider.overrideWithValue((enabled: true, user: user)),
+          uptimerApiProvider.overrideWithValue(
+            UptimerApi(
+              call: (method, path, {query, body}) async {
+                if (method == 'GET' && path == '/api/v1/me/page') {
+                  pageCalls++;
+                  if (nextError case final err?) throw err;
+                  return _pageJson();
+                }
+                return {};
+              },
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Initial load triggers one call and fails with 401.
+      container.read(uptimerProvider);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(pageCalls, 1);
+      expect(container.read(uptimerProvider).error, isA<LkcException>());
+
+      // Non-forced background refresh is suppressed while auth-blocked.
+      await container.read(uptimerProvider.notifier).refresh();
+      expect(pageCalls, 1);
+
+      // Forced retry hitting a transient 503 keeps the auth block active.
+      nextError = const LkcException(status: 503, message: 'Unavailable');
+      await container.read(uptimerProvider.notifier).refresh(force: true);
+      expect(pageCalls, 2);
+      await container.read(uptimerProvider.notifier).refresh();
+      expect(pageCalls, 2);
+
+      // Explicit forced retry succeeds and clears the auth block.
+      nextError = null;
+      await container.read(uptimerProvider.notifier).refresh(force: true);
+      expect(pageCalls, 3);
+      expect(container.read(uptimerProvider).error, isNull);
+      expect(container.read(uptimerProvider).monitors, hasLength(2));
+
+      // Once recovered, non-forced refresh works again.
+      await container.read(uptimerProvider.notifier).refresh();
+      expect(pageCalls, 4);
+
+      // 403 Forbidden pauses auto refresh; switching user resets the auth block.
+      nextError = const LkcException(status: 403, message: 'Forbidden');
+      await container.read(uptimerProvider.notifier).refresh(force: true);
+      expect(pageCalls, 5);
+      await container.read(uptimerProvider.notifier).refresh();
+      expect(pageCalls, 5);
+
+      nextError = null;
+      user.value = _userB;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(pageCalls, 6);
+      expect(container.read(uptimerProvider).error, isNull);
+
+      // LkcCode.perm pauses auto refresh; sign-out and re-sign-in of same user resets it.
+      nextError = const LkcException(code: LkcCode.perm);
+      await container.read(uptimerProvider.notifier).refresh(force: true);
+      expect(pageCalls, 7);
+      await container.read(uptimerProvider.notifier).refresh();
+      expect(pageCalls, 7);
+
+      user.value = null;
+      await Future<void>.delayed(Duration.zero);
+      nextError = null;
+      user.value = _userB;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(pageCalls, 8);
+      expect(container.read(uptimerProvider).error, isNull);
+    });
+
+    test('keeps non-forced refresh working after transient non-auth error', () async {
+      final user = ValueNotifier<LkcUser?>(_userA);
+      addTearDown(user.dispose);
+      var fail = true;
+      var pageCalls = 0;
+
+      final container = ProviderContainer(
+        overrides: [
+          uptimerAuthSourceProvider.overrideWithValue((enabled: true, user: user)),
+          uptimerApiProvider.overrideWithValue(
+            UptimerApi(
+              call: (method, path, {query, body}) async {
+                if (method == 'GET' && path == '/api/v1/me/page') {
+                  pageCalls++;
+                  if (fail) {
+                    throw const LkcException(status: 503, message: 'Unavailable');
+                  }
+                  return _pageJson();
+                }
+                return {};
+              },
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container.read(uptimerProvider);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(pageCalls, 1);
+      expect(container.read(uptimerProvider).error, isA<LkcException>());
+
+      fail = false;
+      await container.read(uptimerProvider.notifier).refresh();
+      expect(pageCalls, 2);
+      expect(container.read(uptimerProvider).error, isNull);
+    });
+
     test('create, pause, resume, test, rotate push token, assignGroup, delete', () async {
       final user = ValueNotifier<LkcUser?>(_userA);
       addTearDown(user.dispose);

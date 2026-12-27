@@ -74,4 +74,47 @@ void main() {
     await tester.pump();
     expect(find.byType(ServerOverview), findsOneWidget);
   });
+
+  testWidgets('ServerHeadFold folds arbitrary header child and unmounts at 1', (
+    tester,
+  ) async {
+    final openAnim = ValueNotifier<double>(0.0);
+    addTearDown(openAnim.dispose);
+    final anim = Animation.fromValueListenable(openAnim);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ServerHeadFold(
+            open: anim,
+            child: const Text('head-notice'),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('head-notice'), findsOneWidget);
+    expect(
+      tester.widget<SizeTransition>(find.byType(SizeTransition)).sizeFactor.value,
+      closeTo(1.0, 1e-6),
+    );
+
+    openAnim.value = 0.4;
+    await tester.pump();
+    expect(find.text('head-notice'), findsOneWidget);
+    expect(
+      tester.widget<SizeTransition>(find.byType(SizeTransition)).sizeFactor.value,
+      closeTo(0.6, 1e-6),
+    );
+
+    openAnim.value = 1.0;
+    await tester.pump();
+    expect(find.text('head-notice'), findsNothing);
+    expect(find.byType(SizeTransition), findsNothing);
+
+    openAnim.value = 0.0;
+    await tester.pump();
+    expect(find.text('head-notice'), findsOneWidget);
+  });
 }

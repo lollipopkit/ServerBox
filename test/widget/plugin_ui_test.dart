@@ -731,11 +731,14 @@ void main() {
             home: const Scaffold(
               body: Column(
                 children: [
-                  Row(
-                    children: [
-                      PluginUpdateBadge(),
-                      PluginUpdateBadge(dotOnly: true),
-                    ],
+                  SizedBox(
+                    height: 36,
+                    child: Row(
+                      children: [
+                        PluginUpdateBadge(),
+                        PluginUpdateBadge(dotOnly: true),
+                      ],
+                    ),
                   ),
                   Expanded(child: PluginsPage()),
                 ],
@@ -773,6 +776,11 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(PluginUpdateBadge), findsNWidgets(2));
+      // Must stay a compact pill inside fixed-height rows (e.g. 36px sidebar)
+      // instead of stretching vertically to fill the row height.
+      final pillSize = tester.getSize(find.byType(PluginUpdateBadge).first);
+      expect(pillSize.height, lessThan(24));
+      expect(pillSize.width, greaterThanOrEqualTo(pillSize.height));
 
       // Switch to Catalog segment and verify the failed source host displays.
       await tester.tap(find.text('${en.pluginCatalog} (1)'));

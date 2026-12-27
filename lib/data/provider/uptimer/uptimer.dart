@@ -38,9 +38,14 @@ class Uptimer extends _$Uptimer {
   Timer? _pollTimer;
   AppLifecycleListener? _lifecycle;
   bool _resumed = true;
+  bool _authBlocked = false;
   DateTime? _lastRefreshAt;
   Future<void>? _inFlightRefresh;
   Future<void>? _inFlightConfigs;
+
+  static bool _isAuthError(Object error) =>
+      error is LkcException &&
+      (error.isPerm || error.status == 401 || error.status == 403);
 
   UptimerApi get _api => ref.read(uptimerApiProvider);
 
@@ -94,7 +99,7 @@ class Uptimer extends _$Uptimer {
 
   void _onAppResume() {
     _resumed = true;
-    if (!ref.mounted || !state.signedIn) return;
+    if (!ref.mounted || !state.signedIn || _authBlocked) return;
     _startPolling();
     final last = _lastRefreshAt;
     if (last == null || DateTime.now().difference(last) >= _resumeStaleAfter) {
@@ -114,6 +119,7 @@ class Uptimer extends _$Uptimer {
     _configsSeq++;
     _inFlightRefresh = null;
     _inFlightConfigs = null;
+    _authBlocked = false;
     _lastRefreshAt = null;
     _stopPolling();
 
@@ -147,6 +153,7 @@ class Uptimer extends _$Uptimer {
   /// Refreshes `/api/v1/me/page`. Deduplicates overlapping calls unless [force].
   Future<void> refresh({bool force = false}) {
     if (!_auth.enabled || !state.signedIn) return Future.value();
+    if (!force && _authBlocked) return Future.value();
     if (!force && _inFlightRefresh != null) return _inFlightRefresh!;
     final gen = _authGeneration;
     final seq = ++_refreshSeq;
@@ -167,7 +174,9 @@ class Uptimer extends _$Uptimer {
         page.monitors.map((m) => MapEntry(m.id, m)),
       );
       final unmod = UnmodifiableMapView(map);
+      _authBlocked = false;
       _lastRefreshAt = DateTime.now();
+      if (_resumed && _pollTimer == null) _startPolling();
       state = state.copyWith(
         isLoading: false,
         hasLoaded: true,
@@ -182,6 +191,11 @@ class Uptimer extends _$Uptimer {
       }
     } catch (e, s) {
       if (!ref.mounted || gen != _authGeneration || seq != _refreshSeq) return;
+      _lastRefreshAt = DateTime.now();
+      if (_isAuthError(e)) {
+        _authBlocked = true;
+        _stopPolling();
+      }
       Loggers.app.warning('Uptimer refresh failed', e, s);
       state = state.copyWith(isLoading: false, error: () => e);
     }

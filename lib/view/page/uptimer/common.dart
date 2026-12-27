@@ -259,6 +259,45 @@ final class UptimerHeartbeatStrip extends StatelessWidget {
   }
 }
 
+/// Compact text action button for inline notices and error rows without
+/// Material's default 48px padded touch-target bloat.
+final class UptimerCompactAction extends StatelessWidget {
+  static const double _height = 28;
+
+  final String text;
+  final VoidCallback? onTap;
+
+  const UptimerCompactAction({
+    super.key,
+    required this.text,
+    required this.onTap,
+  });
+
+  static const _style = ButtonStyle(
+    minimumSize: WidgetStatePropertyAll(Size(0, _height)),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    padding: WidgetStatePropertyAll(
+      EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    ),
+    // Pin standard density so desktop adaptivePlatformDensity (compact, -8px)
+    // does not shrink minimumSize below 28px.
+    visualDensity: VisualDensity.standard,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final merged = _style.merge(TextButtonTheme.of(context).style);
+    return TextButtonTheme(
+      data: TextButtonThemeData(style: merged),
+      child: Btn.text(
+        onTap: onTap,
+        text: text,
+        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+      ),
+    );
+  }
+}
+
 /// Compact error strip shown on the Status tab when Uptimer sync fails while
 /// signed in.
 final class UptimerSyncErrorBanner extends StatelessWidget {
@@ -276,8 +315,9 @@ final class UptimerSyncErrorBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(11, 6, 11, 2),
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
       child: StatusNoticeBanner(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         child: Row(
           children: [
             Icon(
@@ -295,15 +335,39 @@ final class UptimerSyncErrorBanner extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 6),
-            loading
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: SizedLoading(18, padding: 2),
-                  )
-                : Btn.text(
-                    onTap: onRetry,
-                    text: libL10n.retry,
+            // Keep the action button in layout while loading so neither height
+            // nor trailing width shifts across refresh transitions (preventing
+            // both vertical jump and 1<->2 line text reflow at any text scale).
+            Stack(
+              alignment: Alignment.center,
+              children: [
+                IgnorePointer(
+                  ignoring: loading,
+                  child: ExcludeFocus(
+                    excluding: loading,
+                    child: ExcludeSemantics(
+                      excluding: loading,
+                      child: Opacity(
+                        opacity: loading ? 0 : 1,
+                        child: UptimerCompactAction(
+                          onTap: loading ? null : onRetry,
+                          text: libL10n.retry,
+                        ),
+                      ),
+                    ),
                   ),
+                ),
+                if (loading)
+                  const SizedBox.square(
+                    dimension: 18,
+                    child: SizedLoading(
+                      18,
+                      padding: 1,
+                      builder: SizedLoading.circularBuilder,
+                    ),
+                  ),
+              ],
+            ),
           ],
         ),
       ),

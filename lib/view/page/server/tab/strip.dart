@@ -11,6 +11,42 @@ import 'package:server_box/view/page/server/card/overview.dart';
 /// as a separate block under it.
 const _kStripInset = EdgeInsets.only(top: 8, bottom: 4);
 
+/// Folds a pinned Status-tab header element up and fades it out as a card opens
+/// into the in-place detail pane, unmounting it once fully collapsed (`open == 1`).
+class ServerHeadFold extends StatelessWidget {
+  const ServerHeadFold({
+    super.key,
+    required this.open,
+    required this.child,
+  });
+
+  final Animation<double> open;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = ReverseAnimation(open);
+    final folded = SizeTransition(
+      // Folds towards the bar it hangs from, so its bottom edge is what moves
+      // and the list under it rides up with that edge.
+      alignment: Alignment.topCenter,
+      sizeFactor: shown,
+      child: FadeTransition(
+        opacity: shown,
+        child: child,
+      ),
+    );
+    // Not built at all once folded: a strip of no height is still a poll's
+    // worth of rebuilding, and its words are still found by anything asking
+    // what the page says.
+    return AnimatedBuilder(
+      animation: open,
+      child: folded,
+      builder: (_, child) => open.value < 1 ? child! : const SizedBox.shrink(),
+    );
+  }
+}
+
 /// What the whole list adds up to, between the bar and the list.
 ///
 /// Folds up as a machine opens and unfolds as it closes, on the same movement
@@ -40,37 +76,22 @@ class ServerStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final shown = ReverseAnimation(open);
-    final strip = SizeTransition(
-      // Folds towards the bar it hangs from, so its bottom edge is what moves
-      // and the list under it rides up with that edge.
-      alignment: Alignment.topCenter,
-      sizeFactor: shown,
-      child: FadeTransition(
-        opacity: shown,
-        child: Padding(
-          padding: _kStripInset,
-          child: RepaintBoundary(
-            child: Padding(
-              // Lined up with the cards: the grid's own inset plus a card's
-              // margin.
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: ServerOverview(
-                ids: ids,
-                open: openId != null,
-              ),
+    return ServerHeadFold(
+      open: open,
+      child: Padding(
+        padding: _kStripInset,
+        child: RepaintBoundary(
+          child: Padding(
+            // Lined up with the cards: the grid's own inset plus a card's
+            // margin.
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: ServerOverview(
+              ids: ids,
+              open: openId != null,
             ),
           ),
         ),
       ),
-    );
-    // Not built at all once folded: a strip of no height is still a poll's
-    // worth of rebuilding, and its words are still found by anything asking
-    // what the page says.
-    return AnimatedBuilder(
-      animation: open,
-      child: strip,
-      builder: (_, child) => open.value < 1 ? child! : const SizedBox.shrink(),
     );
   }
 }

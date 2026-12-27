@@ -14,9 +14,11 @@ import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/uptimer/card.dart';
 import 'package:server_box/view/page/uptimer/common.dart';
 import 'package:server_box/view/page/uptimer/detail.dart';
+import 'package:server_box/view/page/uptimer/detail_sections.dart';
 import 'package:server_box/view/page/uptimer/edit.dart';
 import 'package:server_box/view/widget/status/density.dart';
 import 'package:server_box/view/widget/status/element_flight.dart';
+import 'package:server_box/view/widget/status/status_shell.dart';
 
 final _user = LkcUser(
   id: 'u1',
@@ -1288,5 +1290,147 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets(
+    'UptimerSyncErrorBanner keeps compact constant height across retry and loading',
+    (tester) async {
+      final user = ValueNotifier<LkcUser?>(_user);
+      addTearDown(user.dispose);
+      var retries = 0;
+
+      Future<void> pumpBanner({
+        required bool loading,
+        double width = 480,
+        double textScale = 1.0,
+      }) async {
+        await tester.pumpWidget(
+          _wrap(
+            user: user,
+            api: _mockApi(),
+            child: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
+              child: Builder(
+                builder: (context) {
+                  context.setLibL10n();
+                  return Scaffold(
+                    body: Align(
+                      alignment: Alignment.topLeft,
+                      child: SizedBox(
+                        width: width,
+                        child: UptimerSyncErrorBanner(
+                          error: const LkcException(
+                            status: 401,
+                            reason: 'UNAUTHORIZED',
+                            message: 'Unauthorized',
+                          ),
+                          loading: loading,
+                          onRetry: () => retries++,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+      }
+
+      // Single-line compact surface height (down from 64px default Btn.text bloat).
+      await pumpBanner(loading: false);
+      final surfaceIdle = tester.getSize(find.byType(StatusNoticeBanner));
+      final bannerIdle = tester.getSize(find.byType(UptimerSyncErrorBanner));
+      expect(surfaceIdle.height, lessThanOrEqualTo(42));
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.tap(find.text(libL10n.retry));
+      expect(retries, 1);
+
+      await pumpBanner(loading: true);
+      expect(
+        tester.getSize(find.byType(UptimerSyncErrorBanner)).height,
+        closeTo(bannerIdle.height, 0.01),
+      );
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      // Hidden retry action must not accept taps or keyboard activation while loading.
+      await tester.tap(find.byType(UptimerCompactAction), warnIfMissed: false);
+      expect(
+        tester.widget<UptimerCompactAction>(find.byType(UptimerCompactAction)).onTap,
+        isNull,
+      );
+      expect(retries, 1);
+
+      // Narrow width + 2.0x text scale: no clipping/overflow and 0px height delta.
+      await pumpBanner(loading: false, width: 320, textScale: 2.0);
+      final scaledIdle = tester.getSize(find.byType(UptimerSyncErrorBanner));
+      expect(tester.takeException(), isNull);
+      await pumpBanner(loading: true, width: 320, textScale: 2.0);
+      expect(
+        tester.getSize(find.byType(UptimerSyncErrorBanner)).height,
+        closeTo(scaledIdle.height, 0.01),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('UptimerCompactAction preserves ambient TextButtonTheme style', (
+    tester,
+  ) async {
+    const customFg = Color(0xFFAA33CC);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          textButtonTheme: TextButtonThemeData(
+            style: TextButton.styleFrom(foregroundColor: customFg),
+          ),
+        ),
+        home: Scaffold(
+          body: UptimerCompactAction(text: 'Retry', onTap: () {}),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final actionSize = tester.getSize(find.byType(UptimerCompactAction));
+    expect(actionSize.height, closeTo(28, 0.5));
+    final labelCtx = tester.element(find.text('Retry'));
+    expect(DefaultTextStyle.of(labelCtx).style.color, customFg);
+  });
+
+  testWidgets('UptimerInlineError stays compact', (tester) async {
+    final user = ValueNotifier<LkcUser?>(_user);
+    addTearDown(user.dispose);
+    var retries = 0;
+
+    await tester.pumpWidget(
+      _wrap(
+        user: user,
+        api: _mockApi(),
+        child: Builder(
+          builder: (context) {
+            context.setLibL10n();
+            return Scaffold(
+              body: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 360,
+                  child: UptimerInlineError(
+                    error: const LkcException(status: 500, message: 'Server error'),
+                    onRetry: () => retries++,
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(tester.getSize(find.byType(UptimerInlineError)).height, lessThan(36));
+    await tester.tap(find.text(libL10n.retry));
+    expect(retries, 1);
   });
 }

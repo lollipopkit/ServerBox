@@ -42,7 +42,8 @@ final class UptimerInlineError extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
         ),
-        Btn.text(onTap: onRetry, text: libL10n.retry),
+        const SizedBox(width: 6),
+        UptimerCompactAction(onTap: onRetry, text: libL10n.retry),
       ],
     );
   }
