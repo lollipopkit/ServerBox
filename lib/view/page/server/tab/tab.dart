@@ -12,6 +12,7 @@ import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/extension/context/route.dart';
 import 'package:server_box/core/route.dart';
+import 'package:server_box/core/utils/hardware_modifiers.dart';
 import 'package:server_box/core/utils/tag_group.dart';
 import 'package:server_box/data/model/app/keybinding.dart';
 import 'package:server_box/data/model/app/scripts/cmd_types.dart';
@@ -276,7 +277,10 @@ final class _ServerTabUiNotifier extends Notifier<_ServerTabUiState> {
 }
 
 class _ServerPageState extends ConsumerState<ServerPage>
-    with AutomaticKeepAliveClientMixin, TickerProviderStateMixin {
+    with
+        AutomaticKeepAliveClientMixin,
+        TickerProviderStateMixin,
+        WidgetsBindingObserver {
   final _stateKey = Object();
 
   _ServerTabUiState get _ui => ref.read(_serverTabUiProvider(_stateKey));
@@ -732,6 +736,7 @@ class _ServerPageState extends ConsumerState<ServerPage>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _elementFlight.dispose();
     _heightCache.dispose();
     _funcBarVisible.dispose();
@@ -768,6 +773,7 @@ class _ServerPageState extends ConsumerState<ServerPage>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _tags = ValueNotifier(
       ref.read(tagRegistryProvider(TagScope.server)).enabledNames,
     );
@@ -798,6 +804,24 @@ class _ServerPageState extends ConsumerState<ServerPage>
     );
     _fullScreen.init();
     _scheduleGlobeGuide();
+  }
+
+  /// A modifier released while another window has focus never sends its key-up
+  /// here, leaving [HardwareKeyboard] believing it is held. The list reads that
+  /// state to tell a plain click from a Ctrl/Shift-click, so a stale modifier
+  /// turns every click into a selection toggle. Forget them whenever the
+  /// window leaves or comes back.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.resumed:
+        releaseStaleModifiers();
+      case AppLifecycleState.detached:
+        break;
+    }
   }
 
   @override
