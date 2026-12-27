@@ -2036,11 +2036,18 @@ class AppLocalizationsAz extends AppLocalizations {
   String get pushTokenUnavailable => 'Bu cihazın APNs tokeni oxunmadı';
 
   @override
-  String get pushPermissionDenied => 'ServerBox bildirişləri söndürülüb. Bu cihazın APNs Tokenini oxumaq üçün onları Sistem Ayarlarında aktiv edin.';
+  String get pushPermissionDenied =>
+      'ServerBox bildirişləri söndürülüb. Bu cihazın APNs Tokenini oxumaq üçün onları Sistem Ayarlarında aktiv edin.';
 
   @override
-  String get pushHiddenTokenConfirm(String names) =>
-      'Bu iOS kanallarında artıq Token qurulub, lakin server onun dəyərini gizlədir, buna görə bu tətbiq onların bu cihazın Tokenindən istifadə edib-etmədiyini müəyyən edə bilməz:\n{names}\n\nYenə də başqa kanal əlavə edilsin?';
+  String pushHiddenTokenConfirm(String names) {
+    return 'Bu iOS kanallarında artıq Token qurulub, lakin server onun dəyərini gizlədir, buna görə bu tətbiq onların bu cihazın Tokenindən istifadə edib-etmədiyini müəyyən edə bilməz:\n$names\n\nYenə də başqa kanal əlavə edilsin?';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return 'Bu cihaz artıq əlavə edilib ($name)';
+  }
 
   @override
   String get dataRetention => 'Məlumatların saxlanması';

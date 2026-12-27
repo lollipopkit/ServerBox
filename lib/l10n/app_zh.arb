@@ -575,6 +575,7 @@
   "pushTokenUnavailable": "无法获取本机 APNs Token",
   "pushPermissionDenied": "ServerBox 的通知权限已关闭，请在系统设置中开启后再获取本机 APNs Token。",
   "pushHiddenTokenConfirm": "以下 iOS 通道已设置 Token，但服务器隐藏了其值，无法确认是否已使用本机 Token：\n{names}\n\n仍要再添加一个吗？",
+  "pushDeviceAlreadyAdded": "本机已添加（{name}）",
   "dataRetention": "数据保留",
   "dataRetentionTip": "关闭后 Monitor 将永久保留所有历史数据，数据库体积会持续增长。",
   "retentionMetrics": "指标保留",

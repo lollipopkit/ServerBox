@@ -1937,11 +1937,18 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pushTokenUnavailable => '이 기기의 APNs 토큰을 읽을 수 없습니다';
 
   @override
-  String get pushPermissionDenied => 'ServerBox 알림이 꺼져 있습니다. 시스템 설정에서 알림을 허용한 후 이 기기의 APNs Token을 가져오세요.';
+  String get pushPermissionDenied =>
+      'ServerBox 알림이 꺼져 있습니다. 시스템 설정에서 알림을 허용한 후 이 기기의 APNs Token을 가져오세요.';
 
   @override
-  String get pushHiddenTokenConfirm(String names) =>
-      '다음 iOS 채널에 Token이 설정되어 있지만 서버가 값을 숨겨 이 기기의 Token인지 확인할 수 없습니다:\n{names}\n\n그래도 새 채널을 추가할까요?';
+  String pushHiddenTokenConfirm(String names) {
+    return '다음 iOS 채널에 Token이 설정되어 있지만 서버가 값을 숨겨 이 기기의 Token인지 확인할 수 없습니다:\n$names\n\n그래도 새 채널을 추가할까요?';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return '이 기기는 이미 추가되었습니다 ($name)';
+  }
 
   @override
   String get dataRetention => '데이터 보관';

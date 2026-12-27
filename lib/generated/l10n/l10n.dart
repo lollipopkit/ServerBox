@@ -3555,15 +3555,41 @@ abstract class AppLocalizations {
   /// **'is not valid JSON'**
   String get pushJsonInvalid;
 
+  /// Action label to add this iOS device as a push channel.
+  ///
+  /// In en, this message translates to:
+  /// **'Add this device'**
   String get pushAddThisDevice;
 
+  /// Action label to fill the iOS push token from this device.
+  ///
+  /// In en, this message translates to:
+  /// **'Use this device\'s token'**
   String get pushFillThisDeviceToken;
 
+  /// Error shown when this device APNs token cannot be read.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not read this device\'s APNs token'**
   String get pushTokenUnavailable;
 
+  /// Error shown when notification permission is denied, telling the user to enable it in system settings.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications are off for ServerBox. Enable them in System Settings to read this device\'s APNs token.'**
   String get pushPermissionDenied;
 
-  String get pushHiddenTokenConfirm(String names);
+  /// Confirmation shown before adding a local iOS channel when the agent hides existing iOS token values.
+  ///
+  /// In en, this message translates to:
+  /// **'These iOS channels already have a token set, but the server hides its value, so this app cannot tell whether they use this device\'s token:\n{names}\n\nAdd another channel anyway?'**
+  String pushHiddenTokenConfirm(String names);
+
+  /// Toast shown when this device APNs token is already configured on an existing iOS push channel.
+  ///
+  /// In en, this message translates to:
+  /// **'This device is already added ({name})'**
+  String pushDeviceAlreadyAdded(String name);
 
   /// User-facing label or message for data retention.
   ///

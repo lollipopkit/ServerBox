@@ -562,6 +562,7 @@
   "pushTokenUnavailable": "Bu cihazın APNs jetonu okunamadı",
   "pushPermissionDenied": "ServerBox bildirimleri kapalı. Bu cihazın APNs Token değerini okumak için Sistem Ayarları'ndan bildirimlere izin verin.",
   "pushHiddenTokenConfirm": "Bu iOS kanallarında zaten bir Token ayarlı, ancak sunucu değerini gizlediği için bu uygulama bu cihazın Token değerini kullanıp kullanmadıklarını bilemez:\n{names}\n\nYine de başka bir kanal eklensin mi?",
+  "pushDeviceAlreadyAdded": "Bu cihaz zaten eklendi ({name})",
   "dataRetention": "Veri saklama",
   "dataRetentionTip": "Kapalıysa Monitor hiçbir şeyi silmez ve veritabanı sınırsız büyür.",
   "retentionMetrics": "Metrikleri sakla",

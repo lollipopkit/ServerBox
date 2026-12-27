@@ -2036,14 +2036,22 @@ class AppLocalizationsUk extends AppLocalizations {
   String get pushFillThisDeviceToken => 'Використати токен цього пристрою';
 
   @override
-  String get pushTokenUnavailable => 'Не вдалося отримати APNs-токен цього пристрою';
+  String get pushTokenUnavailable =>
+      'Не вдалося отримати APNs-токен цього пристрою';
 
   @override
-  String get pushPermissionDenied => 'Сповіщення ServerBox вимкнено. Увімкніть їх у системних налаштуваннях, щоб отримати APNs Token цього пристрою.';
+  String get pushPermissionDenied =>
+      'Сповіщення ServerBox вимкнено. Увімкніть їх у системних налаштуваннях, щоб отримати APNs Token цього пристрою.';
 
   @override
-  String get pushHiddenTokenConfirm(String names) =>
-      'Для наступних iOS-каналів задано Token, але сервер приховує його значення, тому неможливо визначити, чи належить він цьому пристрою:\n{names}\n\nУсе одно додати ще один канал?';
+  String pushHiddenTokenConfirm(String names) {
+    return 'Для наступних iOS-каналів задано Token, але сервер приховує його значення, тому неможливо визначити, чи належить він цьому пристрою:\n$names\n\nУсе одно додати ще один канал?';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return 'Цей пристрій уже додано ($name)';
+  }
 
   @override
   String get dataRetention => 'Зберігання даних';

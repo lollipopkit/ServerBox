@@ -2619,6 +2619,7 @@
   "pushTokenUnavailable": "Could not read this device's APNs token",
   "pushPermissionDenied": "Notifications are off for ServerBox. Enable them in System Settings to read this device's APNs token.",
   "pushHiddenTokenConfirm": "These iOS channels already have a token set, but the server hides its value, so this app cannot tell whether they use this device's token:\n{names}\n\nAdd another channel anyway?",
+  "pushDeviceAlreadyAdded": "This device is already added ({name})",
   "@pushAddThisDevice": {
     "description": "Action label to add this iOS device as a push channel."
   },
@@ -2635,6 +2636,14 @@
     "description": "Confirmation shown before adding a local iOS channel when the agent hides existing iOS token values.",
     "placeholders": {
       "names": {
+        "type": "String"
+      }
+    }
+  },
+  "@pushDeviceAlreadyAdded": {
+    "description": "Toast shown when this device APNs token is already configured on an existing iOS push channel.",
+    "placeholders": {
+      "name": {
         "type": "String"
       }
     }

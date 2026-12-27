@@ -562,6 +562,7 @@
   "pushTokenUnavailable": "Tidak dapat membaca token APNs perangkat ini",
   "pushPermissionDenied": "Notifikasi ServerBox nonaktif. Aktifkan di Pengaturan Sistem untuk membaca token APNs perangkat ini.",
   "pushHiddenTokenConfirm": "Kanal iOS ini sudah memiliki token yang diatur, tetapi server menyembunyikan nilainya, jadi aplikasi ini tidak dapat mengetahui apakah token tersebut milik perangkat ini:\n{names}\n\nTetap tambahkan kanal lain?",
+  "pushDeviceAlreadyAdded": "Perangkat ini sudah ditambahkan ({name})",
   "dataRetention": "Penyimpanan data",
   "dataRetentionTip": "Jika dinonaktifkan, Monitor tidak menghapus data apa pun dan database akan terus bertambah tanpa batas.",
   "retentionMetrics": "Simpan metrik",

@@ -2029,14 +2029,22 @@ class AppLocalizationsId extends AppLocalizations {
   String get pushFillThisDeviceToken => 'Gunakan token perangkat ini';
 
   @override
-  String get pushTokenUnavailable => 'Tidak dapat membaca token APNs perangkat ini';
+  String get pushTokenUnavailable =>
+      'Tidak dapat membaca token APNs perangkat ini';
 
   @override
-  String get pushPermissionDenied => 'Notifikasi ServerBox nonaktif. Aktifkan di Pengaturan Sistem untuk membaca token APNs perangkat ini.';
+  String get pushPermissionDenied =>
+      'Notifikasi ServerBox nonaktif. Aktifkan di Pengaturan Sistem untuk membaca token APNs perangkat ini.';
 
   @override
-  String get pushHiddenTokenConfirm(String names) =>
-      'Kanal iOS ini sudah memiliki token yang diatur, tetapi server menyembunyikan nilainya, jadi aplikasi ini tidak dapat mengetahui apakah token tersebut milik perangkat ini:\n{names}\n\nTetap tambahkan kanal lain?';
+  String pushHiddenTokenConfirm(String names) {
+    return 'Kanal iOS ini sudah memiliki token yang diatur, tetapi server menyembunyikan nilainya, jadi aplikasi ini tidak dapat mengetahui apakah token tersebut milik perangkat ini:\n$names\n\nTetap tambahkan kanal lain?';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return 'Perangkat ini sudah ditambahkan ($name)';
+  }
 
   @override
   String get dataRetention => 'Penyimpanan data';

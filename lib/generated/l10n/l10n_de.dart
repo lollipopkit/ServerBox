@@ -2045,14 +2045,22 @@ class AppLocalizationsDe extends AppLocalizations {
   String get pushFillThisDeviceToken => 'Token dieses Geräts verwenden';
 
   @override
-  String get pushTokenUnavailable => 'APNs-Token dieses Geräts konnte nicht gelesen werden';
+  String get pushTokenUnavailable =>
+      'APNs-Token dieses Geräts konnte nicht gelesen werden';
 
   @override
-  String get pushPermissionDenied => 'Benachrichtigungen für ServerBox sind deaktiviert. Aktiviere sie in den Systemeinstellungen, um das APNs-Token dieses Geräts zu lesen.';
+  String get pushPermissionDenied =>
+      'Benachrichtigungen für ServerBox sind deaktiviert. Aktiviere sie in den Systemeinstellungen, um das APNs-Token dieses Geräts zu lesen.';
 
   @override
-  String get pushHiddenTokenConfirm(String names) =>
-      'Für diese iOS-Kanäle ist bereits ein Token gesetzt, aber der Server verbirgt den Wert, daher kann die App nicht erkennen, ob sie das Token dieses Geräts verwenden:\n{names}\n\nTrotzdem einen weiteren Kanal hinzufügen?';
+  String pushHiddenTokenConfirm(String names) {
+    return 'Für diese iOS-Kanäle ist bereits ein Token gesetzt, aber der Server verbirgt den Wert, daher kann die App nicht erkennen, ob sie das Token dieses Geräts verwenden:\n$names\n\nTrotzdem einen weiteren Kanal hinzufügen?';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return 'Dieses Gerät wurde bereits hinzugefügt ($name)';
+  }
 
   @override
   String get dataRetention => 'Datenaufbewahrung';

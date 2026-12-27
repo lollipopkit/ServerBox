@@ -2037,11 +2037,18 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pushTokenUnavailable => 'خواندن توکن APNs این دستگاه ممکن نشد';
 
   @override
-  String get pushPermissionDenied => 'اعلان‌های ServerBox خاموش است. برای خواندن Token مربوط به APNs این دستگاه، آن‌ها را در تنظیمات سیستم فعال کنید.';
+  String get pushPermissionDenied =>
+      'اعلان‌های ServerBox خاموش است. برای خواندن Token مربوط به APNs این دستگاه، آن‌ها را در تنظیمات سیستم فعال کنید.';
 
   @override
-  String get pushHiddenTokenConfirm(String names) =>
-      'برای کانال‌های iOS زیر Token تنظیم شده است، اما سرور مقدار آن را پنهان می‌کند و نمی‌توان تشخیص داد که آیا Token این دستگاه است:\n{names}\n\nبا این حال کانال دیگری اضافه شود؟';
+  String pushHiddenTokenConfirm(String names) {
+    return 'برای کانال‌های iOS زیر Token تنظیم شده است، اما سرور مقدار آن را پنهان می‌کند و نمی‌توان تشخیص داد که آیا Token این دستگاه است:\n$names\n\nبا این حال کانال دیگری اضافه شود؟';
+  }
+
+  @override
+  String pushDeviceAlreadyAdded(String name) {
+    return 'این دستگاه قبلاً اضافه شده است ($name)';
+  }
 
   @override
   String get dataRetention => 'نگهداری داده‌ها';
