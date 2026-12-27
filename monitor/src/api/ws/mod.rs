@@ -177,10 +177,17 @@ where
 ///   `::ffff:127.0.0.0/104` on dual-stack listeners), which is how same-host
 ///   reverse proxies on host networking show up,
 /// - the peer is on Tailscale (`100.64.0.0/10` or `fd7a:115c:a1e0::/48`,
-///   canonicalising IPv4-mapped IPv6), whose tunnel is already encrypted, or
+///   canonicalising IPv4-mapped IPv6), a range assumed to arrive through an
+///   encrypted tunnel, or
 /// - the peer matches `[server] trusted_proxies` (e.g. a Docker bridge or
 ///   gateway reverse proxy) **and** the proxy reported HTTPS via
 ///   `X-Forwarded-Proto: https` (or RFC 7239 `Forwarded: proto=https`).
+///
+/// A peer in `trusted_proxies` is judged by what it forwarded, not by where it
+/// stands: a proxy on the tailnet (or a Docker bridge) that relays plaintext
+/// reports `proto=http`, and its own encrypted hop says nothing about the
+/// client-to-proxy one. Loopback is the exception — a proxy on this host is
+/// the operator's own plaintext hop.
 ///
 /// `X-Forwarded-Proto` / `Forwarded` from any peer outside `trusted_proxies`
 /// is ignored so off-host clients cannot assert their own security.
@@ -209,12 +216,11 @@ pub(crate) fn secure_transport(
     let Some(ip) = peer else {
         return false;
     };
-    if crate::core::trusted_proxies::is_loopback_ip(ip)
-        || crate::core::trusted_proxies::is_tailnet_ip(ip)
-    {
-        return true;
+    let loopback = crate::core::trusted_proxies::is_loopback_ip(ip);
+    if !loopback && trusted_proxies.contains(ip) {
+        return forwarded_https;
     }
-    forwarded_https && trusted_proxies.contains(ip)
+    loopback || crate::core::trusted_proxies::is_tailnet_ip(ip)
 }
 
 /// Whether a browser-originated upgrade may proceed.
@@ -330,6 +336,16 @@ mod tests {
         assert!(secure_transport(false, ip("::ffff:172.17.0.1"), &proxies, true));
         // Plain HTTP arriving via a trusted proxy is still rejected.
         assert!(!secure_transport(false, ip("172.17.0.1"), &proxies, false));
+    }
+
+    #[test]
+    fn a_trusted_proxy_on_the_tailnet_is_judged_by_what_it_forwarded() {
+        let proxies = TrustedProxies::parse(&["100.64.0.0/10".to_string()]).unwrap();
+        assert!(secure_transport(false, ip("100.64.0.10"), &proxies, true));
+        // Its own hop is encrypted; the client-to-proxy one is not.
+        assert!(!secure_transport(false, ip("100.64.0.10"), &proxies, false));
+        // Unlisted tailnet peers still count as encrypted.
+        assert!(secure_transport(false, ip("100.64.0.10"), &no_proxies(), false));
     }
 
     #[test]

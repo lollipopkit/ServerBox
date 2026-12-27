@@ -313,10 +313,13 @@ plaintext connection from the App, watch, or widget extensions to other remote
 addresses also needs **Allow insecure HTTP** for that server; loopback and
 Tailscale addresses (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`, `*.ts.net`) are
 allowed by default. Tailnet trust uses the Monitor's direct TCP peer address,
-so Docker port mapping, a reverse proxy, or a subnet router appears as a
-non-tailnet peer and still needs TLS or `trusted_proxies` forwarding HTTPS.
-Without either, capabilities report `access` with `why: insecure_transport`,
-and the endpoints answer `forbidden`.
+so Docker port mapping or a reverse proxy appears as a non-tailnet peer and
+still needs TLS or `trusted_proxies` forwarding HTTPS; a subnet router is
+plaintext on its last hop either way. A non-loopback peer also listed in
+`trusted_proxies` is judged by `X-Forwarded-Proto`, so a tailnet proxy relaying
+plaintext is refused; a loopback proxy that never sets the header still counts.
+Without one of those, capabilities report `access` with
+`why: insecure_transport`, and the endpoints answer `forbidden`.
 
 ### Monitor tab endpoints
 

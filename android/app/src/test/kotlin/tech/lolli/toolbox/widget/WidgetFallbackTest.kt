@@ -192,6 +192,11 @@ class WidgetFallbackTest {
         assertFalse(WidgetApi.isTailnetHost("a..ts.net"))
         assertFalse(WidgetApi.isTailnetHost("a.ts.net.example.com"))
         assertFalse(WidgetApi.isTailnetHost("fd7b:115c:a1e0::1"))
+        // Canonical spellings only: a leading zero reads as octal to some
+        // resolvers, so it must not be taken for a tailnet or loopback literal.
+        assertFalse(WidgetApi.isTailnetHost("100.64.0.01"))
+        assertFalse(WidgetApi.isLoopbackHost("127.0.0.01"))
+        assertFalse(WidgetApi.isTailnetHost("fd7a:zzzz"))
         assertTrue(WidgetApi.isSendable(server(addr = "http://example.com", allowInsecure = true), URL("http://example.com/")))
         assertTrue(WidgetApi.isSendable(srv, URL("https://example.com/")))
     }

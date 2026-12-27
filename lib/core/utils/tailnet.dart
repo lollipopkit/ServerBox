@@ -6,7 +6,7 @@ import 'dart:io';
 /// Brackets, a trailing dot and an IPv6 zone id are accepted. The bare
 /// `ts.net` apex is not a host.
 bool isTailnetHost(String rawHost) {
-  final host = _normalizeHost(rawHost);
+  final host = normalizeHost(rawHost);
   if (host.isEmpty) return false;
   if (host.endsWith('.ts.net') &&
       host.length > '.ts.net'.length &&
@@ -30,7 +30,7 @@ bool isTailnetHost(String rawHost) {
 /// Checks whether a host literal or IP address is loopback (`127.0.0.0/8`,
 /// `::1`, or an IPv4-mapped loopback address).
 bool isLoopbackHost(String rawHost) {
-  final host = _normalizeHost(rawHost);
+  final host = normalizeHost(rawHost);
   if (host.isEmpty) return false;
   final bytes = _ipBytes(host);
   if (bytes == null) return false;
@@ -39,7 +39,10 @@ bool isLoopbackHost(String rawHost) {
   return bytes.sublist(0, 15).every((b) => b == 0) && bytes[15] == 1;
 }
 
-String _normalizeHost(String rawHost) {
+/// The form the checks above compare: lowercased, without IPv6 brackets or a
+/// trailing dot. Shared so a caller that compares a host to a name (such as
+/// `localhost`) sees the same spelling.
+String normalizeHost(String rawHost) {
   var host = rawHost.trim().toLowerCase();
   if (host.startsWith('[') && host.endsWith(']') && host.length > 2) {
     host = host.substring(1, host.length - 1);

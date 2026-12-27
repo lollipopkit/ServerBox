@@ -151,7 +151,7 @@ MCP 通道不接收 `sudo` 密码：需要 root 的操作会返回 `sudo_rejecte
 
 ### 传输安全
 
-除只读查询外的所有操作均要求使用 TLS 加密、本机回环（loopback，含双栈监听下的 IPv4-mapped IPv6 `::ffff:127.0.0.0/104`）或 Tailscale 对端（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`）调用，或来自 `[server] trusted_proxies` 白名单且携带 `X-Forwarded-Proto: https` / `Forwarded: proto=https` 的反向代理，除非显式配置了 `[remote_access] allow_insecure = true`（旧版单端点 `[remote_access.terminal] allow_insecure` 与 `[remote_access.fs] allow_insecure` 已废弃，不再静默提升为全局明文放行，启动时会打印迁移告警）。此外，App、手表和小组件扩展默认允许通过明文 HTTP 连接本机回环和 Tailscale 地址（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`、`*.ts.net`）；连接其他远程 Monitor 地址时，还需在应用内为该服务器开启 **允许不安全 HTTP**。Tailscale 判定基于 Monitor 看到的直连 TCP 对端地址，因此 Docker 端口映射、反向代理或子网路由会表现为非 Tailscale 对端，仍需 TLS 或通过 `trusted_proxies` 转发 HTTPS。若未满足上述条件，`/capabilities` 接口返回的 `access` 会标记 `why: insecure_transport`，且相关写操作接口均会返回 `403 forbidden`。
+除只读查询外的所有操作均要求使用 TLS 加密、本机回环（loopback，含双栈监听下的 IPv4-mapped IPv6 `::ffff:127.0.0.0/104`）或 Tailscale 对端（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`）调用，或来自 `[server] trusted_proxies` 白名单且携带 `X-Forwarded-Proto: https` / `Forwarded: proto=https` 的反向代理，除非显式配置了 `[remote_access] allow_insecure = true`（旧版单端点 `[remote_access.terminal] allow_insecure` 与 `[remote_access.fs] allow_insecure` 已废弃，不再静默提升为全局明文放行，启动时会打印迁移告警）。此外，App、手表和小组件扩展默认允许通过明文 HTTP 连接本机回环和 Tailscale 地址（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`、`*.ts.net`）；连接其他远程 Monitor 地址时，还需在应用内为该服务器开启 **允许不安全 HTTP**。Tailscale 判定基于 Monitor 看到的直连 TCP 对端地址，因此 Docker 端口映射或反向代理会表现为非 Tailscale 对端，仍需 TLS 或通过 `trusted_proxies` 转发 HTTPS；经子网路由到达时最后一段无论如何都是明文。同时列入 `trusted_proxies` 的**非回环**对端按 `X-Forwarded-Proto` 判断，因此位于 tailnet 上、却以明文转发的反向代理会被拒绝；回环对端保留豁免。若未满足上述条件，`/capabilities` 接口返回的 `access` 会标记 `why: insecure_transport`，且相关写操作接口均会返回 `403 forbidden`。
 
 ### Monitor 标签页 endpoint
 

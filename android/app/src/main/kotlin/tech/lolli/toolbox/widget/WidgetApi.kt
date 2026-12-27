@@ -111,6 +111,9 @@ object WidgetApi {
     private const val MAX_PIN_CACHE_SIZE = 64
     private val PIN_HEX_REGEX = Regex("^[0-9a-f]{64}$")
 
+    /** Only a literal's shape, so `InetAddress.getByName` never does DNS. */
+    private val IPV6_LITERAL_REGEX = Regex("^[0-9A-Fa-f:.]+$")
+
     private val httpExecutor = ThreadPoolExecutor(
         4,
         4,
@@ -371,6 +374,7 @@ object WidgetApi {
         if (host.isEmpty()) return false
         val literal = host.substringBefore('%')
         if (literal.contains(':')) {
+            if (!IPV6_LITERAL_REGEX.matches(literal)) return false
             val bytes = try {
                 InetAddress.getByName(literal).address
             } catch (_: Exception) {
@@ -408,16 +412,17 @@ object WidgetApi {
         }
         val literal = host.substringBefore('%')
         if (literal.contains(':')) {
+            if (!IPV6_LITERAL_REGEX.matches(literal)) return false
             val bytes = try {
                 InetAddress.getByName(literal).address
             } catch (_: Exception) {
                 return false
             }
-            if (bytes.size == 4) return isTailnetV4(bytes)
+            if (bytes.size == 4) return isTailnetV4(bytes.toList())
             if (bytes.size == 16) {
                 val mapped = bytes.take(10).all { it == 0.toByte() } &&
                     bytes[10] == 0xff.toByte() && bytes[11] == 0xff.toByte()
-                if (mapped) return isTailnetV4(bytes.subList(12, 16))
+                if (mapped) return isTailnetV4(bytes.copyOfRange(12, 16).toList())
                 return bytes[0] == 0xfd.toByte() &&
                     bytes[1] == 0x7a.toByte() &&
                     bytes[2] == 0x11.toByte() &&
@@ -440,6 +445,9 @@ object WidgetApi {
             if (part.isEmpty() || part.length > 3 || part.any { it !in '0'..'9' }) {
                 return null
             }
+            // Canonical spelling only: a leading zero means something else to
+            // some resolvers (octal), while this check reads it as decimal.
+            if (part.length > 1 && part[0] == '0') return null
             val value = part.toIntOrNull() ?: return null
             if (value !in 0..255) return null
             octets[i] = value.toByte()

@@ -274,9 +274,11 @@ Monitor 保存的外部凭据（BMC 与 Proxmox VE 密码、Agent 模式的模�
 
 除读取监控指标外，所有管理与交互功能均要求满足以下条件之一：Monitor 自身启用 HTTPS、由本机回环地址发起请求（同机反向代理转发到 `127.0.0.1` / `[::1]`）、来自 Tailscale 对端（`100.64.0.0/10` 或 `fd7a:115c:a1e0::/48`），或反向代理来源 IP 命中 `[server] trusted_proxies`（环境变量 `SBM_TRUSTED_PROXIES`，例如反代或 Monitor 运行在 Docker 网桥时配置 `["172.17.0.0/16"]`）且携带 `X-Forwarded-Proto: https` 或 `Forwarded: proto=https`。未列入 `trusted_proxies` 的来源发送的 `X-Forwarded-Proto` 和 `Forwarded` 会被忽略。
 
-Tailscale 地址（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`、`*.ts.net`）在 Monitor、App 及其手表、小组件扩展中都视为已加密链路，直接通过明文 HTTP 访问无需开启上述两项配置。其他远程明文地址仍需在配置文件中设置 `[remote_access] allow_insecure = true`，并在 App 中为该服务器开启**允许 HTTP**（两项均需开启）。
+Tailscale 地址（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`）在 Monitor、App 及其手表、小组件扩展中都视为已加密链路，App 侧对 `*.ts.net` 域名同样如此，直接通过明文 HTTP 访问无需开启上述两项配置。其他远程明文地址仍需在配置文件中设置 `[remote_access] allow_insecure = true`，并在 App 中为该服务器开启**允许 HTTP**（两项均需开启）。
 
-Tailscale 判定基于 Monitor 看到的直连 TCP 对端地址。Docker 端口映射、反向代理或 Tailscale 子网路由会让连接来源表现为非 Tailscale 地址（例如 `172.17.x.x`），这些情况仍需 TLS，或使用列入 `[server] trusted_proxies` 且转发 `X-Forwarded-Proto: https` 的反向代理；Monitor 直接监听在宿主机 Tailscale 地址上则不受影响。完整的 `100.64.0.0/10` 网段都被按加密链路信任，但它同时是共享的运营商级 NAT 地址段，若你的网络中有其他设备使用该网段，请改用 TLS。`*.ts.net` 按域名直接信任而不做解析，前提是 MagicDNS 会将其路由到 tailnet。
+Tailscale 判定基于 Monitor 看到的直连 TCP 对端地址。Docker 端口映射或反向代理会让连接来源表现为非 Tailscale 地址（例如 `172.17.x.x`），这些情况仍需 TLS，或使用列入 `[server] trusted_proxies` 且转发 `X-Forwarded-Proto: https` 的反向代理；Monitor 直接监听在宿主机 Tailscale 地址上则不受影响。经子网路由到达时，最后一段无论如何都是明文，且来源地址可能是路由器也可能是客户端，建议为这类 Monitor 启用 TLS。
+
+完整的 `100.64.0.0/10` 网段都按加密链路信任，但它同时是共享的运营商级 NAT 地址段。当 Monitor 自己所在的网络也使用该网段（运营商级 NAT 局域网、Kubernetes Pod 网段、部分托管商的内部网络）时，这一假设不成立：同网段的明文对端会被当成 tailnet 对端并获得操作权限，请改用 TLS。同时列入 `[server] trusted_proxies` 的**非回环**对端按它转发的 `X-Forwarded-Proto` 判断，因此位于 tailnet 上、却以明文转发的反向代理仍会被拒绝；回环对端保留豁免，本机上从不发送该头部的反向代理仍然有效。`*.ts.net` 域名在 App、手表和小组件中按域名直接信任而不做解析，前提是 MagicDNS 会将其路由到 tailnet；Monitor 本身看到的是地址而不是域名。
 
 旧版单端点 `[remote_access.terminal] allow_insecure` 和 `[remote_access.fs] allow_insecure` 已废弃，不会再自动开启全局明文放行，启动时会打印告警提示迁移。
 

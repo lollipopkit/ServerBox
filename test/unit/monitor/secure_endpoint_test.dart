@@ -14,6 +14,8 @@ void main() {
   test('HTTPS and loopback HTTP remain available by default', () {
     expect(isSecureRemoteEndpoint(Uri.parse('https://agent:3770')), isTrue);
     expect(isSecureRemoteEndpoint(Uri.parse('http://localhost:3770')), isTrue);
+    // The widget and watch accept this spelling; the app must agree.
+    expect(isSecureRemoteEndpoint(Uri.parse('http://localhost.:3770')), isTrue);
     expect(isSecureRemoteEndpoint(Uri.parse('http://127.0.0.1:3770')), isTrue);
     expect(isSecureRemoteEndpoint(Uri.parse('http://127.0.0.2:3770')), isTrue);
     expect(isSecureRemoteEndpoint(Uri.parse('http://[::1]:3770')), isTrue);

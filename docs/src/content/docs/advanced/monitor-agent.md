@@ -478,21 +478,34 @@ same-host reverse proxy forwarding to `127.0.0.1` / `[::1]`), a Tailscale peer
 network) sending `X-Forwarded-Proto: https` or `Forwarded: proto=https`.
 `X-Forwarded-Proto` and `Forwarded` from peers outside `trusted_proxies` are ignored.
 
-Tailscale addresses (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`, `*.ts.net`) are
-treated as already encrypted on the Monitor, the App, and its watch and widget
-extensions, so plaintext HTTP to them needs neither setting. For any other
-remote plaintext address, set `[remote_access] allow_insecure = true` and
-enable **Allow insecure HTTP** for this server in the App; both are required.
+Tailscale addresses (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) are treated as
+already encrypted on the Monitor, the App, and its watch and widget extensions,
+as are `*.ts.net` names on the App side, so plaintext HTTP to them needs neither
+setting. For any other remote plaintext address, set
+`[remote_access] allow_insecure = true` and enable **Allow insecure HTTP** for
+this server in the App; both are required.
 
 Tailnet detection uses the Monitor's direct TCP peer address. Docker port
-publishing, a reverse proxy, or a Tailscale subnet router presents the
-connection as a non-tailnet address (for example `172.17.x.x`), so those paths
-still need TLS or a reverse proxy in `[server] trusted_proxies` forwarding
-`X-Forwarded-Proto: https`; a Monitor listening directly on the host's Tailscale
-address does not. The whole `100.64.0.0/10` range is
-trusted as encrypted even though it is shared Carrier-Grade NAT space; use TLS
-if other networks on your tailnet side use it. `*.ts.net` names are trusted
-without resolving them, assuming MagicDNS routes them to the tailnet.
+publishing or a reverse proxy presents the connection as a non-tailnet address
+(for example `172.17.x.x`), so those paths still need TLS or a proxy in
+`[server] trusted_proxies` forwarding `X-Forwarded-Proto: https`; a Monitor
+listening directly on the host's Tailscale address does not. A subnet router
+leaves its last hop plaintext whichever way it is configured, and may show
+either its own or the client's address, so put the Monitor behind TLS when it is
+reached through one.
+
+The whole `100.64.0.0/10` range is trusted as encrypted even though it is shared
+Carrier-Grade NAT space. That assumption breaks when the Monitor's own network
+uses the range — a CGNAT LAN, a Kubernetes pod CIDR, a hosting provider's
+internal network — because a plaintext neighbour then looks like a tailnet peer
+and may act; use TLS there. A non-loopback peer that is also listed in
+`[server] trusted_proxies` is judged by its `X-Forwarded-Proto`, so a listed
+proxy on the tailnet that relays plaintext is still refused; loopback keeps its
+exemption, so a proxy on this host that never sets the header still counts.
+`*.ts.net` names
+are trusted by the App, watch and widgets without resolving them, assuming
+MagicDNS routes them to the tailnet; the Monitor itself sees addresses, not
+names.
 
 Legacy per-endpoint
 `[remote_access.terminal] allow_insecure` and

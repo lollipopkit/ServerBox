@@ -7,8 +7,10 @@
 //!   `false`. Always canonicalise before checking loopback, Tailscale or proxy
 //!   CIDRs.
 //! - Tailscale peers arrive from the tailnet address space (`100.64.0.0/10`
-//!   or `fd7a:115c:a1e0::/48`). The tunnel already encrypts that link, so
-//!   these peers count as secure transport without TLS.
+//!   or `fd7a:115c:a1e0::/48`), which is assumed to arrive through an
+//!   encrypted tunnel, so those peers count as secure transport without TLS.
+//!   That range is shared CGNAT space; a network of your own that uses it
+//!   looks the same, so the docs say to use TLS there.
 //! - Containerised or gateway reverse proxies (Docker bridge, 1Panel, NPM,
 //!   Caddy, Traefik, cloudflared) connect from a non-loopback peer IP. Rather
 //!   than trusting `X-Forwarded-Proto` from arbitrary peers or forcing users to

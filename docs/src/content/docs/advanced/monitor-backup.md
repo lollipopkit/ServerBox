@@ -19,9 +19,9 @@ Open **Settings → Settings backup** in the panel.
 2. Press **Save** and enter the panel password.
 3. Press **Set passphrase**. The first backup is made right after.
 
-The address must be HTTPS. Plain HTTP works to the same machine, or to another
-one after you turn on **Allow plain HTTP**; the backups stay encrypted, but the
-WebDAV password is sent unencrypted.
+The address must be HTTPS. Plain HTTP works to the same machine, a direct
+Tailscale address, or another one after you turn on **Allow plain HTTP**; the
+backups stay encrypted, but the WebDAV password is sent unencrypted.
 
 ## How backups are made
 
