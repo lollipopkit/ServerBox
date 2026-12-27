@@ -256,7 +256,7 @@ final class _Field {
            : TextEditingController(text: value),
        boolValue = kind == _FieldKind.boolean && value.toLowerCase() == 'true';
 
-  const _Field._bool({
+  _Field._bool({
     required this.key,
     required this.boolValue,
     required this.withheld,
