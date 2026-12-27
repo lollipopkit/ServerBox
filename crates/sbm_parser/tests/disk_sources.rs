@@ -469,3 +469,53 @@ fn block_devices_members_are_in_use() {
     let in_use: Vec<bool> = linux::parse_block_devices(raw).iter().map(|d| d.in_use).collect();
     assert_eq!(in_use, [true, true, false], "an inactive swap area is unused");
 }
+
+/// `util-linux` 2.27–2.32 (CentOS Stream 8 / RHEL 8 / Ubuntu 18.04): `lsblk`
+/// lacks `PATH` and `FS*` columns, so the fallback runs `--paths` and `df`
+/// supplies filesystem usage.
+#[test]
+fn legacy_lsblk_paths_fallback_preserves_devices_and_merges_df() {
+    let disk = commands::LINUX
+        .iter()
+        .find(|c| c.key == commands::DISK)
+        .expect("linux DISK command");
+    let legacy = format!("lsblk {} ", linux::LSBLK_LEGACY_ARGS.join(" "));
+    assert!(disk.cmd.contains(&legacy), "{}", disk.cmd);
+
+    let lsblk = r#"{"blockdevices": [
+        {"fstype": null, "name": "/dev/sda", "kname": "/dev/sda", "mountpoint": null, "uuid": null, "type": "disk", "model": "QEMU HARDDISK", "size": "107374182400", "tran": "sata",
+         "children": [
+            {"fstype": "LVM2_member", "name": "/dev/sda2", "kname": "/dev/sda2", "mountpoint": null, "uuid": "pv-uuid", "type": "part", "model": null, "size": "106300440576", "tran": null,
+             "children": [
+                {"fstype": "xfs", "name": "/dev/mapper/cl-root", "kname": "/dev/dm-0", "mountpoint": "/", "uuid": "root-uuid", "type": "lvm", "model": null, "size": "50000000000", "tran": null}
+             ]}
+         ]}
+    ]}"#;
+    let df = "\
+Filesystem           Type  1K-blocks     Used Available Use% Mounted on
+/dev/mapper/cl-root  xfs    48828125 12000000  36828125  25% /";
+
+    let combined = output(lsblk, df);
+    let disks = linux::parse_disk(&combined);
+    assert_eq!(disks.len(), 1);
+    let pv = &disks[0];
+    assert_eq!(pv.path, "/dev/sda2");
+    assert_eq!(pv.name.as_deref(), Some("sda2"));
+    assert_eq!(pv.children.len(), 1);
+    let root = &pv.children[0];
+    assert_eq!(root.path, "/dev/mapper/cl-root");
+    assert_eq!(root.name.as_deref(), Some("cl-root"));
+    assert_eq!(root.kname.as_deref(), Some("dm-0"));
+    assert_eq!(root.uuid.as_deref(), Some("root-uuid"));
+    assert_eq!(root.size, 48_828_125);
+    assert_eq!(root.used, 12_000_000);
+    assert_eq!(root.avail, 36_828_125);
+    assert_eq!(root.used_percent, 25);
+
+    let devices = linux::parse_block_devices(&combined);
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].name, "sda");
+    assert_eq!(devices[0].path, "/dev/sda");
+    assert_eq!(devices[0].children[0].children[0].name, "cl-root");
+    assert_eq!(devices[0].children[0].children[0].path, "/dev/mapper/cl-root");
+}

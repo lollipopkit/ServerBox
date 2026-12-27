@@ -124,7 +124,7 @@ pub const LINUX: &[CommandSpec] = &[
         // header rather than its exit status: GNU df exits 1 when any one mount
         // is unreadable and prints the rest anyway, while busybox may not have
         // `-T` at all.
-        cmd: r#"lsblk --bytes --json --output FSTYPE,PATH,NAME,KNAME,MOUNTPOINT,FSSIZE,FSUSED,FSAVAIL,FSUSE%,UUID,TYPE,MODEL,SIZE,TRAN 2>/dev/null; echo __SBM_DF__; d=$(df -kT 2>/dev/null); case "$d" in *Type*) printf '%s\n' "$d" ;; *) df -k ;; esac"#,
+        cmd: r#"lsblk --bytes --json --output FSTYPE,PATH,NAME,KNAME,MOUNTPOINT,FSSIZE,FSUSED,FSAVAIL,FSUSE%,UUID,TYPE,MODEL,SIZE,TRAN 2>/dev/null || lsblk --bytes --json --paths --output FSTYPE,NAME,KNAME,MOUNTPOINT,UUID,TYPE,MODEL,SIZE,TRAN 2>/dev/null; echo __SBM_DF__; d=$(df -kT 2>/dev/null); case "$d" in *Type*) printf '%s\n' "$d" ;; *) df -k ;; esac"#,
     },
     // `/proc/swaps` after the totals: each swap area on its own (#1829).
     CommandSpec { key: MEM, cmd: "grep -E 'Mem|Swap' /proc/meminfo; echo __SBM_SWAPS__; cat /proc/swaps 2>/dev/null" },

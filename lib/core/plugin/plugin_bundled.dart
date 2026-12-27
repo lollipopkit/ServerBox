@@ -54,7 +54,7 @@ const kBundledPlugins = <BundledPluginDef>[
   ),
   BundledPluginDef(
     id: 'serverbox.storage',
-    version: '0.2.4',
+    version: '0.2.5',
     assetPath: 'assets/plugins/serverbox.storage.fsba',
   ),
   BundledPluginDef(

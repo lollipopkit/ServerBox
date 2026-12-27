@@ -3735,9 +3735,9 @@ mod wasm_entry {
             ProbeOutcome::MissingLsblk => Ok(patch_from(json!({
                 "unsupportedText": pick_zh_tw(
                     lang,
-                    "lsblk is unavailable or returned invalid JSON. Storage management requires util-linux on Linux.",
-                    "lsblk 不可用或返回无效 JSON。存储管理需要 Linux 上的 util-linux。",
-                    "lsblk 無法使用或傳回無效 JSON。儲存管理需要 Linux 上的 util-linux。",
+                    "lsblk is unavailable or returned invalid output. Storage management requires util-linux on Linux.",
+                    "lsblk 不可用或返回无效输出。存储管理需要 Linux 上的 util-linux。",
+                    "lsblk 無法使用或傳回無效輸出。儲存管理需要 Linux 上的 util-linux。",
                 ),
                 "smartLocked": false,
                 "activityNotice": "",

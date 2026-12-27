@@ -410,7 +410,12 @@ pub fn wsl() -> bool {
 
 /// `lsblk`'s JSON, as `commands::DISK` runs it; empty where there is none.
 pub fn block_devices() -> String {
-    run("lsblk", &linux::LSBLK_ARGS)
+    let out = run("lsblk", &linux::LSBLK_ARGS);
+    if out.trim_start().starts_with('{') {
+        out
+    } else {
+        run("lsblk", &linux::LSBLK_LEGACY_ARGS)
+    }
 }
 
 /// `df -kT`, or `df -k` where `-T` is not understood (busybox, which prints

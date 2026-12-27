@@ -140,6 +140,20 @@ const BACKUP_SYSTEM_TREES: &[&str] = &[
     "/sbin/", "/sys/", "/usr/",
 ];
 
+fn push_backup_destination(m: &str, free: Option<u64>, out: &mut Vec<BackupDestination>) {
+    if !m.starts_with('/') {
+        return;
+    }
+    let trimmed = m.trim_end_matches('/');
+    let system = trimmed.is_empty()
+        || BACKUP_SYSTEM_DIRS.contains(&trimmed)
+        || (BACKUP_SYSTEM_TREES.iter().any(|t| trimmed.starts_with(t))
+            && !trimmed.starts_with("/run/media/"));
+    if !system && !out.iter().any(|d| d.path == m) {
+        out.push(BackupDestination { path: m.to_string(), free });
+    }
+}
+
 fn collect_backup_destinations(v: &serde_json::Value, out: &mut Vec<BackupDestination>) {
     let free = v["fsavail"]
         .as_u64()
@@ -156,17 +170,7 @@ fn collect_backup_destinations(v: &serde_json::Value, out: &mut Vec<BackupDestin
         }
     }
     for m in mounts {
-        if !m.starts_with('/') {
-            continue;
-        }
-        let trimmed = m.trim_end_matches('/');
-        let system = trimmed.is_empty()
-            || BACKUP_SYSTEM_DIRS.contains(&trimmed)
-            || (BACKUP_SYSTEM_TREES.iter().any(|t| trimmed.starts_with(t))
-                && !trimmed.starts_with("/run/media/"));
-        if !system && !out.iter().any(|d| d.path == m) {
-            out.push(BackupDestination { path: m.to_string(), free });
-        }
+        push_backup_destination(m, free, out);
     }
     if let Some(children) = v["children"].as_array() {
         for child in children {
@@ -175,26 +179,105 @@ fn collect_backup_destinations(v: &serde_json::Value, out: &mut Vec<BackupDestin
     }
 }
 
+const BACKUP_SKIP_FSTYPES: &[&str] = &[
+    "squashfs",
+    "iso9660",
+    "erofs",
+    "tmpfs",
+    "devtmpfs",
+    "overlay",
+    "proc",
+    "sysfs",
+];
+
+fn collect_backup_destinations_df(stdout: &str, out: &mut Vec<BackupDestination>) {
+    for line in stdout.lines().skip(1) {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("/dev/") || trimmed.starts_with("/dev/loop") {
+            continue;
+        }
+        let mut tokens: Vec<(usize, &str)> = Vec::new();
+        let mut start = None;
+        for (idx, ch) in trimmed.char_indices() {
+            if ch.is_ascii_whitespace() {
+                if let Some(s) = start.take() {
+                    tokens.push((s, &trimmed[s..idx]));
+                }
+            } else if start.is_none() {
+                start = Some(idx);
+            }
+        }
+        if let Some(s) = start {
+            tokens.push((s, &trimmed[s..]));
+        }
+        if tokens.len() < 6 {
+            continue;
+        }
+        for i in 1..=tokens.len() - 5 {
+            let cap = tokens[i + 3].1;
+            let cap_ok = cap == "-"
+                || (cap.ends_with('%')
+                    && cap.len() > 1
+                    && cap[..cap.len() - 1].bytes().all(|b| b.is_ascii_digit()));
+            if !cap_ok {
+                continue;
+            }
+            if tokens[i].1.parse::<u64>().is_ok()
+                && tokens[i + 1].1.parse::<u64>().is_ok()
+                && let Ok(avail_kib) = tokens[i + 2].1.parse::<u64>()
+            {
+                // When `df -lkPT` ran, `tokens[i - 1]` is the Type column.
+                if i >= 2 && BACKUP_SKIP_FSTYPES.contains(&tokens[i - 1].1) {
+                    break;
+                }
+                let mount = trimmed[tokens[i + 4].0..].trim();
+                if mount.starts_with("/snap/") || mount == "/snap" {
+                    break;
+                }
+                push_backup_destination(mount, avail_kib.checked_mul(1024), out);
+                break;
+            }
+        }
+    }
+}
+
 /// `GET /container-backups/destinations`: the mounted filesystems backups
-/// may go to, with what is free on each. Empty where disks cannot be read
-/// (not Linux, no lsblk).
+/// may go to, with what is free on each. Falls back to `df -lkPT` / `df -lkP`
+/// on Linux hosts with older `util-linux` (< 2.33, where `lsblk` lacks
+/// `FSAVAIL`); empty on non-Linux hosts.
 pub async fn destinations(req: HttpRequest, state: Arc<AppState>) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
-    let limits = super::machine::at_least(&state.remote_access.exec, 8 << 20);
     let mut found = Vec::new();
-    if let Ok(out) = super::exec::run(
-        "lsblk -J -b -o MOUNTPOINTS,FSAVAIL 2>/dev/null || lsblk -J -b -o MOUNTPOINT,FSAVAIL 2>/dev/null",
-        None,
-        None,
-        &limits,
-    )
-    .await
-        && !out.timed_out
-        && let Ok(json) = serde_json::from_str::<serde_json::Value>(&out.stdout)
-        && let Some(devs) = json["blockdevices"].as_array()
-    {
-        for dev in devs {
-            collect_backup_destinations(dev, &mut found);
+    if cfg!(target_os = "linux") {
+        let limits = super::machine::at_least(&state.remote_access.exec, 8 << 20);
+        let mut parsed_lsblk = false;
+        if let Ok(out) = super::exec::run(
+            "lsblk -J -b -o MOUNTPOINTS,FSAVAIL 2>/dev/null || lsblk -J -b -o MOUNTPOINT,FSAVAIL 2>/dev/null",
+            None,
+            None,
+            &limits,
+        )
+        .await
+            && !out.timed_out
+            && let Ok(json) = serde_json::from_str::<serde_json::Value>(&out.stdout)
+            && let Some(devs) = json["blockdevices"].as_array()
+        {
+            parsed_lsblk = true;
+            for dev in devs {
+                collect_backup_destinations(dev, &mut found);
+            }
+        }
+        if !parsed_lsblk
+            && let Ok(out) = super::exec::run(
+                "LC_ALL=C; export LC_ALL; d=$(df -lkPT 2>/dev/null); [ -n \"$d\" ] && printf '%s\\n' \"$d\" || df -lkP 2>/dev/null",
+                None,
+                None,
+                &limits,
+            )
+            .await
+            && !out.timed_out
+        {
+            collect_backup_destinations_df(&out.stdout, &mut found);
         }
     }
     Ok(HttpResponse::Ok().json(&json!({ "destinations": found })))
@@ -260,5 +343,32 @@ pub async fn remove_schedule(
     match container_backups::remove_schedule(&state, &id).await {
         Ok(()) => Ok(HttpResponse::NoContent().build()),
         Err(r) => Ok(refused(r)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn df_fallback_filters_system_mounts_and_preserves_spaces() {
+        let df = "\
+Filesystem          Type     1024-blocks     Used Available Capacity Mounted on
+/dev/mapper/cl-root xfs         50000000 10000000  40000000      20% /
+/dev/sda1           xfs          1048576   200000    848576      20% /boot
+tmpfs               tmpfs        4000000        0   4000000       0% /mnt/ramdisk
+/dev/loop0          squashfs       65536    65536         0     100% /snap/core20/1
+/dev/sr0            iso9660      1000000  1000000         0     100% /media/cdrom
+//nas/share         cifs       100000000 10000000  90000000      10% /mnt/smb
+/dev/sdb1           ext4       100000000 20000000  80000000      20% /mnt/backups
+/dev/sdc1           ext4        50000000  5000000  45000000      10% /run/media/My Drive
+";
+        let mut out = Vec::new();
+        collect_backup_destinations_df(df, &mut out);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].path, "/mnt/backups");
+        assert_eq!(out[0].free, Some(80_000_000 * 1024));
+        assert_eq!(out[1].path, "/run/media/My Drive");
+        assert_eq!(out[1].free, Some(45_000_000 * 1024));
     }
 }

@@ -144,6 +144,17 @@ pub const LSBLK_ARGS: [&str; 4] = [
     "FSTYPE,PATH,NAME,KNAME,MOUNTPOINT,FSSIZE,FSUSED,FSAVAIL,FSUSE%,UUID,TYPE,MODEL,SIZE,TRAN",
 ];
 
+/// Fallback `lsblk` arguments for `util-linux` 2.27–2.32 (CentOS/RHEL 8,
+/// Ubuntu 18.04, Debian 9), which support `--json` and `--paths` but lack the
+/// `PATH` and `FS*` columns added in `util-linux` 2.33.
+pub const LSBLK_LEGACY_ARGS: [&str; 5] = [
+    "--bytes",
+    "--json",
+    "--paths",
+    "--output",
+    "FSTYPE,NAME,KNAME,MOUNTPOINT,UUID,TYPE,MODEL,SIZE,TRAN",
+];
+
 /// Disk output: `lsblk` JSON, then [DISK_DF_MARKER], then the `df` table —
 /// each source sees what the other cannot (see [merge_disks]). Either half may
 /// be missing: `lsblk` is not on busybox, and the monitor agent's sampler
@@ -204,6 +215,26 @@ fn lsblk_str(v: &serde_json::Value) -> Option<String> {
     }
 }
 
+/// Extracts `(short_name, full_path)` from an `lsblk` JSON object, handling
+/// both `PATH` (util-linux >= 2.33) and `--paths` (where `NAME` is `/dev/...`).
+fn lsblk_name_and_path(v: &serde_json::Value) -> (Option<String>, Option<String>) {
+    let raw_name = lsblk_str(&v["name"]);
+    let explicit_path = lsblk_str(&v["path"]);
+    match (raw_name, explicit_path) {
+        (name, Some(path)) => (name, Some(path)),
+        (Some(raw), None) if raw.starts_with('/') => (
+            Some(raw.rsplit('/').next().unwrap_or(&raw).to_string()),
+            Some(raw),
+        ),
+        (name, None) => (name, None),
+    }
+}
+
+fn lsblk_kname(v: &serde_json::Value) -> Option<String> {
+    let raw = lsblk_str(&v["kname"])?;
+    Some(raw.rsplit('/').next().unwrap_or(&raw).to_string())
+}
+
 /// Every block device in [`parse_disk`]'s input, as `lsblk` nests them —
 /// those nothing is mounted from and those with no filesystem included (#1829).
 ///
@@ -215,9 +246,10 @@ fn lsblk_str(v: &serde_json::Value) -> Option<String> {
 /// them; here only under the first, so every device appears once.
 pub fn parse_block_devices(raw: &str) -> Vec<BlockDevice> {
     fn device(v: &serde_json::Value, top: bool, seen: &mut HashSet<String>) -> Option<BlockDevice> {
-        let name = lsblk_str(&v["name"])?;
+        let (name, path) = lsblk_name_and_path(v);
+        let name = name?;
         let kind = lsblk_str(&v["type"]).unwrap_or_default();
-        let path = lsblk_str(&v["path"]).unwrap_or_else(|| format!("/dev/{name}"));
+        let path = path.unwrap_or_else(|| format!("/dev/{name}"));
         if kind.is_empty() || matches!(kind.as_str(), "loop" | "ram") || !seen.insert(path.clone()) {
             return None;
         }
@@ -336,7 +368,7 @@ fn parse_lsblk(json: &serde_json::Value) -> Vec<Disk> {
         // btrfs RAID partitions appended directly (same as Dart)
         for child in children {
             if child["fstype"].as_str() == Some("btrfs")
-                && child["path"].as_str().is_some_and(|p| !p.is_empty())
+                && lsblk_name_and_path(child).1.is_some()
                 && let Some(disk) = lsblk_single_device(child)
             {
                 list.push(disk);
@@ -369,8 +401,8 @@ fn lsblk_device(device: &serde_json::Value) -> Option<Disk> {
 fn lsblk_single_device(device: &serde_json::Value) -> Option<Disk> {
     let fstype = device["fstype"].as_str();
     let mount = device["mountpoint"].as_str().unwrap_or("");
-    let path = device["path"].as_str().unwrap_or("");
-    if path.is_empty() || (fstype.is_none() && mount.is_empty()) {
+    let (_, path) = lsblk_name_and_path(device);
+    if path.is_none() || (fstype.is_none() && mount.is_empty()) {
         return None;
     }
     if !disk_type_should_calc(fstype.unwrap_or(""), mount) {
@@ -382,16 +414,17 @@ fn lsblk_single_device(device: &serde_json::Value) -> Option<Disk> {
 fn lsblk_build(device: &serde_json::Value, children: Vec<Disk>) -> Disk {
     let (size, used, avail, used_percent) = lsblk_fs_fields(device);
     let str_field = |key: &str| device[key].as_str().map(str::to_string);
+    let (name, path) = lsblk_name_and_path(device);
     Disk {
-        path: device["path"].as_str().unwrap_or("").to_string(),
+        path: path.unwrap_or_default(),
         fs_type: str_field("fstype"),
         mount: device["mountpoint"].as_str().unwrap_or("").to_string(),
         used_percent,
         used,
         size,
         avail,
-        name: str_field("name"),
-        kname: str_field("kname"),
+        name: name.or_else(|| str_field("name")),
+        kname: lsblk_kname(device).or_else(|| str_field("kname")),
         uuid: str_field("uuid"),
         children,
     }
