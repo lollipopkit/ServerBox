@@ -456,4 +456,65 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'Promoting a saved route after switching to Advanced clears the Undo banner',
+    (tester) async {
+      const credId = 'cred-promote';
+      const nodeId = 'node-promote';
+      final spi = Spi(
+        id: 'srv-promote',
+        name: 'promote-me',
+        routes: const [ServerRoute(nodeId: nodeId)],
+      );
+      Stores.server.put(Spi(id: spi.id, name: spi.name));
+      Stores.credential.put(
+        const rc.SshCredential(
+          id: credId,
+          ownerServerId: 'srv-promote',
+          user: 'root',
+        ),
+      );
+      Stores.node.put(
+        const SshNode(
+          id: nodeId,
+          ownerServerId: 'srv-promote',
+          host: '10.0.9.9',
+          port: 22,
+          credentialId: credId,
+        ),
+      );
+      Stores.server.put(spi);
+
+      await pumpEditor(tester, args: ServerEditArgs(spi));
+
+      // Switch to Advanced via Multi-route and dismiss Add route sheet so the Undo banner stays.
+      await tapVisible(
+        tester,
+        find.byKey(const ValueKey('quick_via_multi_false')),
+      );
+      await tapVisible(tester, find.text(libL10n.cancel));
+      expect(
+        find.text(app_locale.l10n.routeSwitchAdvancedTitle),
+        findsOneWidget,
+      );
+
+      // Promote the saved route to shared via its row menu.
+      final routeTile = find.ancestor(
+        of: find.textContaining('10.0.9.9'),
+        matching: find.byType(ListTile),
+      );
+      final menuBtn = find.descendant(
+        of: routeTile.first,
+        matching: find.byType(ContextMenuButton),
+      );
+      await tapVisible(tester, menuBtn);
+      await tapVisible(tester, find.text(app_locale.l10n.routePromoteToShared));
+      await tapVisible(tester, find.text(libL10n.ok));
+
+      // Undo banner is cleared so Undo cannot revert and overwrite the shared node on save.
+      expect(find.text(app_locale.l10n.routeSwitchAdvancedTitle), findsNothing);
+      expect(Stores.node.fetchOne(nodeId)?.isShared, isTrue);
+    },
+  );
 }

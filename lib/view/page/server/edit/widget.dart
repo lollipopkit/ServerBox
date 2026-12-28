@@ -129,6 +129,23 @@ extension _Widgets on _ServerEditPageState {
                   _routeDraft.value = next;
                 },
                 onPromoted: (promotedNodeIds, promotedCredIds) {
+                  _advancedSwitchUndo.value = null;
+                  if (_simpleSshNodeId != null &&
+                      promotedNodeIds.contains(_simpleSshNodeId)) {
+                    _simpleSshNodeId = null;
+                  }
+                  if (_simpleMonitorNodeId != null &&
+                      promotedNodeIds.contains(_simpleMonitorNodeId)) {
+                    _simpleMonitorNodeId = null;
+                  }
+                  if (_simpleSshCredId != null &&
+                      promotedCredIds.contains(_simpleSshCredId)) {
+                    _simpleSshCredId = null;
+                  }
+                  if (_simpleMonitorCredId != null &&
+                      promotedCredIds.contains(_simpleMonitorCredId)) {
+                    _simpleMonitorCredId = null;
+                  }
                   // Only strip the promoted closure from draft ownership so
                   // any other unsaved edits in `_routeDraft` stay intact.
                   final cur = _routeDraft.value;
