@@ -738,7 +738,7 @@ abstract final class SSHConfig {
       if (hostPort.endsWith('/')) {
         hostPort = hostPort.substring(0, hostPort.length - 1);
       }
-      if (hostPort.isEmpty) return _invalidJumpSpec;
+      if (hostPort.isEmpty || hostPort.contains('#')) return _invalidJumpSpec;
     } else if (hostPort.contains('://')) {
       return _invalidJumpSpec;
     }

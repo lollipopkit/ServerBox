@@ -703,6 +703,10 @@ Host target-encoded-semi
   HostName 10.1.0.2
   ProxyJump ssh://deploy%3Bsemi@bastion.example.com:2200
 
+Host target-encoded-hash
+  HostName 10.1.0.9
+  ProxyJump ssh://deploy%23ops@bastion.example.com:2200
+
 Host target-service-port
   HostName 10.1.0.3
   ProxyJump ssh://deploy@bastion.example.com:ssh
@@ -737,6 +741,7 @@ Host target-query-user-uri
       expect(jumpOf('target-params').port, 2200);
 
       expect(jumpOf('target-encoded-semi').user, 'deploy;semi');
+      expect(jumpOf('target-encoded-hash').user, 'deploy#ops');
 
       expect(jumpOf('target-service-port').port, 22);
       expect(jumpOf('target-signed-port').port, 2200);
@@ -766,6 +771,10 @@ Host bad-query
 Host bad-fragment
   HostName 10.0.0.11
   ProxyJump "ssh://bastion.example.com:2200#frag"
+
+Host bad-user-hash
+  HostName 10.0.0.31
+  ProxyJump ssh://deploy#ops@bastion.example.com:2200
 
 Host bad-empty-user
   HostName 10.0.0.3
