@@ -178,7 +178,24 @@ same() {{
   fi
   case "$c" in *"$d/run"*) return 0;; *) return 1;; esac
 }}
-tree() {{ for c in $(pgrep -P "$1" 2>/dev/null); do tree "$c"; done; printf '%s\n' "$1"; }}
+children() {{
+  t=$1
+  if command -v pgrep >/dev/null 2>&1; then
+    pgrep -P "$t" 2>/dev/null
+  elif command -v ps >/dev/null 2>&1; then
+    ps -eo pid=,ppid= 2>/dev/null | while read -r c pp; do [ "$pp" = "$t" ] && printf '%s\n' "$c"; done
+  elif [ -d /proc ]; then
+    for f in /proc/[0-9]*/stat; do
+      [ -r "$f" ] || continue
+      s=$(cat "$f" 2>/dev/null) || continue
+      c=${{s%% *}}
+      r=${{s##*) }}
+      set -- $r
+      [ "$2" = "$t" ] && printf '%s\n' "$c"
+    done
+  fi
+}}
+tree() {{ for c in $(children "$1"); do tree "$c"; done; printf '%s\n' "$1"; }}
 if [ ! -f "$d/exit" ] && p=$(cat "$d/pid" 2>/dev/null) && [ -n "$p" ] && same "$p"; then
   if kill -TERM "-$p" 2>/dev/null; then
     n=0
@@ -597,6 +614,43 @@ mod tests {
         let run = find_run(&said).unwrap_or_else(|| panic!("no run marker: stdout={said:?} stderr={err:?}"));
         assert_eq!(finish(run), (RunState::Ended(0), b"ok-zsh\n".to_vec()));
         sh(&stop_command(run, SudoEntry::Direct), "");
+    }
+
+    /// Regression test: without `setsid`, `pgrep`, or `bash` job control,
+    /// `stop_command` still kills all descendant processes via `ps` / `/proc`.
+    #[test]
+    fn stop_kills_descendants_without_setsid_or_pgrep() {
+        let Some(dash) = ["/bin/dash", "/usr/bin/dash"].into_iter().find(|p| std::path::Path::new(p).exists()) else {
+            return;
+        };
+        let tools = ["id", "find", "rm", "mktemp", "cat", "mv", "tail", "head", "base64", "sleep", "nohup", "ps", "tr", "touch"];
+        let bin = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(dash, bin.path().join("sh")).unwrap();
+        for tool in tools {
+            if let Some(program) = ["/bin", "/usr/bin"].iter().map(|d| format!("{d}/{tool}")).find(|p| std::path::Path::new(p).exists()) {
+                std::os::unix::fs::symlink(program, bin.path().join(tool)).unwrap();
+            }
+        }
+        let sh = |command: &str, stdin: &str| sh_in(bin.path().to_str().unwrap(), command, stdin);
+
+        let sleep = format!("sleep {}99", std::process::id());
+        let said = sh(&start_command(SudoEntry::Direct), &format!("echo started; ({sleep}; echo 1) | cat"));
+        let run = find_run(&said).unwrap_or_else(|| panic!("{said}"));
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let answer = read_poll(&sh(&poll_command(run, 0), "")).unwrap_or_else(|| panic!("no answer"));
+            assert_eq!(answer.state, RunState::Running);
+            if answer.output == b"started\n" {
+                break;
+            }
+            assert!(Instant::now() < end);
+        }
+        let started = Instant::now();
+        sh(&stop_command(run, SudoEntry::Direct), "");
+        assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
+        assert!(!std::path::Path::new(run).exists());
+        let left = self::sh("ps -eo args=", "");
+        assert!(!left.lines().any(|args| args == sleep), "descendant still running without pgrep");
     }
 
     #[test]

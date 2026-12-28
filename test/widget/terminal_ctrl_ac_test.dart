@@ -1012,7 +1012,7 @@ void main() {
   );
 
   test(
-    'formatRemoteImagePastePath handles POSIX, Windows, UNC, and rejects control/unsafe chars',
+    'formatRemoteImagePastePath handles POSIX paths and rejects control chars and Windows paths',
     () {
       expect(
         formatRemoteImagePastePath('/tmp/serverbox-paste-abc/image.png'),
@@ -1024,51 +1024,29 @@ void main() {
         ),
         r"'/home/o'\''brien/my dir/serverbox-paste-abc/image.png'",
       );
-      expect(
-        formatRemoteImagePastePath(
-          '/C:/Users/alice/serverbox-paste-abc/image.png',
-        ),
-        r'C:\Users\alice\serverbox-paste-abc\image.png',
-      );
-      expect(
-        formatRemoteImagePastePath(
-          '/C:/Users/Alice Smith/serverbox-paste-abc/image.png',
-        ),
-        r'"C:\Users\Alice Smith\serverbox-paste-abc\image.png"',
-      );
-      expect(
-        formatRemoteImagePastePath(
-          'D:/Temp Dir/serverbox-paste-abc/image.png',
-          windowsPaths: true,
-        ),
-        r'"D:\Temp Dir\serverbox-paste-abc\image.png"',
-      );
-      expect(
-        formatRemoteImagePastePath(
-          '//fileserver/share/serverbox-paste-abc/image.png',
-        ),
-        r'\\fileserver\share\serverbox-paste-abc\image.png',
-      );
 
-      // Control characters (PTY injection) and unsafe Windows shell chars must
-      // be rejected.
+      // Control characters (PTY injection) and Windows drive/UNC paths must
+      // be rejected fail-closed.
       for (final bad in const [
         '/tmp/evil\nrm -rf /image.png',
         '/tmp/evil\rdir/image.png',
         '/tmp/evil\x1b[201~cmd/image.png',
         '/tmp/evil\x00/image.png',
-        '/C:/x"&calc&"/image.png',
-        r'/C:/Users/$(calc)/image.png',
-        '/C:/Users/%TEMP%/image.png',
-        r'/C:/Users/`n/image.png',
+        '/C:/Users/alice/serverbox-paste-abc/image.png',
+        'D:/Temp Dir/serverbox-paste-abc/image.png',
+        '//fileserver/share/serverbox-paste-abc/image.png',
       ]) {
         expect(formatRemoteImagePastePath(bad), isNull, reason: bad);
       }
+      expect(
+        formatRemoteImagePastePath('/tmp/ok/image.png', windowsPaths: true),
+        isNull,
+      );
     },
   );
 
   test(
-    'uploadRemoteClipboardImage enforces 0700/0600, validates malicious paths, handles read-only fallback and Windows drive roots, and rolls back on failure',
+    'uploadRemoteClipboardImage enforces 0700/0600, validates malicious paths, handles read-only fallback, refuses Windows/no-permission remotes, and rolls back on failure',
     () async {
       final png = Uint8List.fromList([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 
@@ -1100,38 +1078,59 @@ void main() {
       expect(badChmodBackend.createdDirs, hasLength(1));
       expect(badChmodBackend.removedPaths, [badChmodBackend.createdDirs.single]);
 
-      // 3. Read-only /tmp falls back cleanly to writable $HOME.
-      final roTmpBackend = _FakeRemoteFileBackend(
-        existingDirs: {'/tmp', '/home/alice'},
-        readOnlyDirs: {'/tmp'},
-        resolvedDot: '/home/alice',
-      );
-      final roTmpRes = await uploadRemoteClipboardImage(roTmpBackend, png);
-      expect(roTmpRes, isNotNull);
-      expect(roTmpRes!.baseDir, '/home/alice');
-      expect(
-        roTmpRes.pastedPath,
-        matches(RegExp(r'^/home/alice/serverbox-paste-[0-9a-f]{32}/image\.png$')),
-      );
-
-      // 4. Windows OpenSSH SFTP: /tmp absent, skips POSIX chmod, handles drive
-      // root `/C:/` and regular `/C:/Users/alice`.
-      for (final dot in const ['/C:/Users/alice', '/C:/']) {
-        final winBackend = _FakeRemoteFileBackend(
-          existingDirs: {dot},
-          resolvedDot: dot,
-          windowsPaths: false,
-          failChmod: true,
+      // 3. Read-only /tmp falls back cleanly to writable $HOME (including a
+      // valid POSIX path with a trailing space preserved verbatim).
+      for (final home in const ['/home/alice', '/home/alice ']) {
+        final roTmpBackend = _FakeRemoteFileBackend(
+          existingDirs: {'/tmp', home},
+          readOnlyDirs: {'/tmp'},
+          resolvedDot: home,
         );
-        final winRes = await uploadRemoteClipboardImage(winBackend, png);
-        expect(winRes, isNotNull, reason: dot);
-        expect(winRes!.baseDir, dot);
-        expect(winBackend.chmods, isEmpty);
-        expect(winBackend.writtenFiles.values.single, png);
+        final roTmpRes = await uploadRemoteClipboardImage(roTmpBackend, png);
+        expect(roTmpRes, isNotNull, reason: home);
+        expect(roTmpRes!.baseDir, home);
+        expect(roTmpRes.dirPath.startsWith('$home/serverbox-paste-'), isTrue);
+        if (home.endsWith(' ')) {
+          expect(
+            roTmpRes.pastedPath.startsWith("'$home/serverbox-paste-"),
+            isTrue,
+          );
+        }
       }
 
-      // 5. Confined Monitor roots: skips /proc and read-only first root, picks
-      // writable root; preserves Windows `C:/` drive root trailing slash.
+      // 4. Native Windows remotes and backends without POSIX permissions are
+      // refused fail-closed (no directory created, no bytes written).
+      final noPermBackend = _FakeRemoteFileBackend(
+        existingDirs: {'/tmp'},
+        permissions: false,
+      );
+      expect(await uploadRemoteClipboardImage(noPermBackend, png), isNull);
+      expect(noPermBackend.createdDirs, isEmpty);
+
+      final winTraitBackend = _FakeRemoteFileBackend(
+        roots: const ['C:/'],
+        existingDirs: {'C:/'},
+        windowsPaths: true,
+      );
+      expect(await uploadRemoteClipboardImage(winTraitBackend, png), isNull);
+      expect(winTraitBackend.createdDirs, isEmpty);
+
+      for (final winDir in const ['/C:/Users/alice', '/C:/', 'C:/']) {
+        final winBackend = _FakeRemoteFileBackend(
+          existingDirs: {winDir},
+          resolvedDot: winDir,
+          permissions: true,
+        );
+        expect(
+          await uploadRemoteClipboardImage(winBackend, png),
+          isNull,
+          reason: winDir,
+        );
+        expect(winBackend.createdDirs, isEmpty);
+      }
+
+      // 5. Confined POSIX Monitor roots: skips /proc and read-only first root,
+      // picks writable root and enforces 0700/0600.
       final monitorBackend = _FakeRemoteFileBackend(
         roots: const ['/proc', '/var/log', '/home/alice'],
         existingDirs: {'/proc', '/var/log', '/home/alice'},
@@ -1144,21 +1143,8 @@ void main() {
       expect(monitorBackend.chmods[monitorRes.dirPath], 0x1C0);
       expect(monitorBackend.chmods[monitorRes.pastedPath], 0x180);
 
-      final winRootMonitor = _FakeRemoteFileBackend(
-        roots: const ['C:/'],
-        existingDirs: {'C:/'},
-        permissions: true,
-        failChmod: true,
-      );
-      final winRootRes = await uploadRemoteClipboardImage(winRootMonitor, png);
-      expect(winRootRes, isNotNull);
-      expect(winRootRes!.baseDir, 'C:/');
-      expect(
-        winRootRes.pastedPath,
-        matches(RegExp(r'^C:\\serverbox-paste-[0-9a-f]{32}\\image\.png$')),
-      );
-
-      // 6. Malicious / unsafe remote base directories are rejected outright.
+      // 6. Malicious / unsafe remote base directories (and UNC shares) are
+      // rejected outright.
       for (final badDir in const [
         '/tmp/evil\nid',
         '/tmp/../etc',
@@ -1167,6 +1153,7 @@ void main() {
         '/C:/Users/bad"quote',
         r'/C:/Users/$(calc)',
         '/C:/Users/trailing ',
+        '//fileserver/share',
       ]) {
         final evilBackend = _FakeRemoteFileBackend(
           roots: [badDir],
@@ -1292,7 +1279,7 @@ void main() {
         final fallbackBackend = _FakeRemoteFileBackend(
           roots: const ['/home/alice'],
           existingDirs: {'/home/alice'},
-          permissions: false,
+          permissions: true,
           statModified: remoteClock,
           entriesByDir: {
             '/home/alice': [
@@ -1347,7 +1334,7 @@ void main() {
           final sharedBackend = _FakeRemoteFileBackend(
             roots: [shared],
             existingDirs: {shared},
-            permissions: false,
+            permissions: true,
           );
           debugOpenRemoteFileBackendOverride = (_) async => sharedBackend;
           final sh = await pumpTerminal(
@@ -1503,6 +1490,32 @@ void main() {
         await tester.pump();
         expect(backendOpened, isFalse);
         expect(h.sent, isEmpty);
+
+        // Session foreground change during async PNG decoding aborts before
+        // opening any remote file backend (zero bytes uploaded to new host).
+        var openedAfterSwitch = false;
+        final decodeGate = Completer<Uint8List?>();
+        debugOpenRemoteFileBackendOverride = (_) async {
+          openedAfterSwitch = true;
+          return _FakeRemoteFileBackend(existingDirs: {'/tmp'});
+        };
+        debugClipboardReadImagePngOverride = () => decodeGate.future;
+        final switchShell1 = _FakeShellSession(<String>[]);
+        final switchShell2 = _FakeShellSession(<String>[]);
+        remoteSession.bindForeground(switchShell1);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+
+        // Foreground swaps while PNG decoding is still in flight.
+        remoteSession.bindForeground(switchShell2);
+        decodeGate.complete(png);
+        await tester.pump();
+        expect(openedAfterSwitch, isFalse);
+        switchShell1.close();
+        switchShell2.close();
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }

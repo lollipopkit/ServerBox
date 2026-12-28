@@ -84,12 +84,7 @@ final _asciiControlRe = RegExp(r'[\x00-\x1F\x7F]');
 final _strictRemotePasteDirNameRe = RegExp(r'^serverbox-paste-[0-9a-f]{32}$');
 final _leadingSlashWindowsDriveRe = RegExp(r'^/[A-Za-z]:(/|$)');
 final _bareWindowsDriveRe = RegExp(r'^[A-Za-z]:[\\/]');
-final _windowsDriveRootRe = RegExp(r'^/?[A-Za-z]:/$');
 final _windowsUncPathRe = RegExp(r'^//[^/]+/[^/]+(/|$)');
-// Characters that expand or break quoting inside cmd.exe or PowerShell double
-// quotes (e.g. `"` closes cmd quotes, `%VAR%` expands in cmd, `$()` / `` ` ``
-// expand in PowerShell).
-final _unsafeWindowsRemotePathCharsRe = RegExp(r'''["$`%&|;<>?*]''');
 final _secureRandom = Random.secure();
 // PowerShell lexes ASCII `'` and Unicode single-quote variants as identical
 // verbatim string delimiters.
@@ -265,97 +260,37 @@ bool _isWindowsRemotePath(String path) =>
     _bareWindowsDriveRe.hasMatch(path) ||
     _windowsUncPathRe.hasMatch(path);
 
-/// Validates and normalizes a remote candidate base directory before creating
-/// any files or pasting into a terminal.
+/// Validates and normalizes a remote POSIX candidate base directory before
+/// creating any files or pasting into a terminal.
 ///
 /// Rejects control characters (`[\x00-\x1F\x7F]`), relative paths, `..`
-/// traversal segments, and — for Windows paths — invalid segment names or
-/// shell-expansion metacharacters (`"`, `$`, `` ` ``, `%`, `&`, `|`, `;`, etc.)
-/// that could break out of `cmd.exe` or expand in PowerShell double quotes.
+/// traversal segments, and Windows drive/UNC paths (which cannot be restricted
+/// with POSIX `0700`/`0600` permissions). Preserves valid POSIX trailing spaces
+/// verbatim.
 String? _validateRemoteBaseDir(String raw, {required bool windowsPaths}) {
-  final trimmed = raw.trim();
-  if (trimmed.isEmpty || _hasControlChars(trimmed)) return null;
+  if (raw.isEmpty || _hasControlChars(raw)) return null;
+  if (windowsPaths || _isWindowsRemotePath(raw)) return null;
 
-  final isWindows = windowsPaths || _isWindowsRemotePath(trimmed);
-  final slashPath = isWindows ? trimmed.replaceAll(r'\', '/') : trimmed;
-  final norm = _normalizeRemoteDir(slashPath);
-  if (norm.isEmpty) return null;
-
-  if (isWindows) {
-    final String rest;
-    if (_leadingSlashWindowsDriveRe.hasMatch(norm)) {
-      rest = norm.length > 3 ? norm.substring(4) : '';
-    } else if (_bareWindowsDriveRe.hasMatch(norm)) {
-      rest = norm.length > 2 ? norm.substring(3) : '';
-    } else if (_windowsUncPathRe.hasMatch(norm)) {
-      final parts = norm.substring(2).split('/');
-      if (parts.length < 2 ||
-          parts[0].isEmpty ||
-          parts[1].isEmpty ||
-          parts[0] == '.' ||
-          parts[0] == '..' ||
-          parts[1] == '.' ||
-          parts[1] == '..') {
-        return null;
-      }
-      if (_unsafeWindowsRemotePathCharsRe.hasMatch(parts[0]) ||
-          _unsafeWindowsRemotePathCharsRe.hasMatch(parts[1])) {
-        return null;
-      }
-      rest = parts.length > 2 ? parts.sublist(2).join('/') : '';
-    } else {
-      return null;
-    }
-
-    if (rest.isNotEmpty) {
-      for (final seg in rest.split('/')) {
-        if (seg.isEmpty) continue;
-        if (seg == '.' || seg == '..') return null;
-        if (!isValidWindowsFileEntryName(seg)) return null;
-        if (_unsafeWindowsRemotePathCharsRe.hasMatch(seg)) return null;
-      }
-    }
-    return norm;
-  }
-
-  if (!norm.startsWith('/')) return null;
+  final norm = _normalizeRemoteDir(raw);
+  if (norm.isEmpty || !norm.startsWith('/')) return null;
   for (final seg in norm.split('/')) {
     if (seg == '..') return null;
   }
   return norm;
 }
 
-/// Formats a remote uploaded image path for pasting into the remote terminal.
+/// Formats a remote uploaded POSIX image path for pasting into the remote
+/// terminal (bare when safe, POSIX single-quoted otherwise).
 ///
-/// SFTP/Monitor servers on Windows expose drive paths with or without a leading
-/// slash (`/C:/Users/...`, `C:/Users/...`) or UNC paths (`//server/share/...`);
-/// those are converted to native Windows backslash paths and quoted with
-/// Windows rules, while POSIX paths (Linux/WSL/macOS/BSD) use POSIX quoting
-/// (bare when safe).
-///
-/// Returns `null` if [remotePath] contains control characters or unsafe
-/// Windows shell metacharacters.
+/// Returns `null` if [remotePath] contains control characters or is a Windows
+/// drive/UNC path.
 @visibleForTesting
 String? formatRemoteImagePastePath(
   String remotePath, {
   bool windowsPaths = false,
 }) {
   if (remotePath.isEmpty || _hasControlChars(remotePath)) return null;
-  if (_leadingSlashWindowsDriveRe.hasMatch(remotePath)) {
-    final winPath = remotePath.substring(1).replaceAll('/', r'\');
-    if (_unsafeWindowsRemotePathCharsRe.hasMatch(winPath)) return null;
-    return quotePathForLocalShell(winPath, shellPath: null, isWindows: true);
-  }
-  if (_windowsUncPathRe.hasMatch(remotePath)) {
-    final winPath = remotePath.replaceAll('/', r'\');
-    if (_unsafeWindowsRemotePathCharsRe.hasMatch(winPath)) return null;
-    return quotePathForLocalShell(winPath, shellPath: null, isWindows: true);
-  }
-  if (windowsPaths || _bareWindowsDriveRe.hasMatch(remotePath)) {
-    final winPath = remotePath.replaceAll('/', r'\');
-    if (_unsafeWindowsRemotePathCharsRe.hasMatch(winPath)) return null;
-    return quotePathForLocalShell(winPath, shellPath: null, isWindows: true);
-  }
+  if (windowsPaths || _isWindowsRemotePath(remotePath)) return null;
   return quotePathForLocalShell(
     remotePath,
     shellPath: '/bin/sh',
@@ -373,11 +308,8 @@ String _randomPasteToken() {
 
 String _normalizeRemoteDir(String path) {
   if (path == '/') return '/';
-  if (_windowsDriveRootRe.hasMatch(path)) return path;
   var end = path.length;
   while (end > 1 && path.codeUnitAt(end - 1) == 0x2f /* / */ ) {
-    final candidate = path.substring(0, end);
-    if (_windowsDriveRootRe.hasMatch(candidate)) return candidate;
     end--;
   }
   return path.substring(0, end);
@@ -633,6 +565,11 @@ uploadRemoteClipboardImage(
   Uint8List pngBytes, {
   RemoteImageUploadCancel? cancel,
 }) async {
+  // Refuse remote hosts that cannot enforce private POSIX permissions
+  // (e.g. native Windows OpenSSH/Monitor without NTFS ACL support). Linux,
+  // WSL, macOS, and BSD hosts expose POSIX paths with `permissions: true`.
+  if (!backend.traits.permissions || backend.traits.windowsPaths) return null;
+
   final (:candidates, :unconfined) = await _remotePasteBaseDirCandidates(
     backend,
   );
@@ -700,10 +637,6 @@ uploadRemoteClipboardImage(
     return null;
   }
 
-  final isWindowsPath =
-      backend.traits.windowsPaths || _isWindowsRemotePath(dirPath);
-  final enforcePosixPerms = backend.traits.permissions && !isWindowsPath;
-
   Future<void> removeCreatedDir() async {
     if (cancel != null && cancel.createdDirPath != dirPath) return;
     cancel?.createdDirPath = null;
@@ -717,9 +650,7 @@ uploadRemoteClipboardImage(
       await removeCreatedDir();
       return null;
     }
-    if (enforcePosixPerms) {
-      await backend.chmod(dirPath, 0x1C0); // 0700
-    }
+    await backend.chmod(dirPath, 0x1C0); // 0700
     if (cancel?.cancelled == true) {
       await removeCreatedDir();
       return null;
@@ -734,9 +665,7 @@ uploadRemoteClipboardImage(
       await removeCreatedDir();
       return null;
     }
-    if (enforcePosixPerms) {
-      await backend.chmod(filePath, 0x180); // 0600
-    }
+    await backend.chmod(filePath, 0x180); // 0600
     if (cancel?.cancelled == true) {
       await removeCreatedDir();
       return null;
@@ -846,6 +775,13 @@ Future<void> pasteIntoTerminal({
     if (session == null || !_canAttemptRemoteImagePaste(session)) return;
     final expectedBackend = session.backend;
     final expectedForeground = session.foreground;
+    final expectedTmuxPaneId = session.tmux.activePane?.id;
+
+    bool sessionMatchesTarget() =>
+        !session.isClosed &&
+        identical(session.backend, expectedBackend) &&
+        identical(session.foreground, expectedForeground) &&
+        session.tmux.activePane?.id == expectedTmuxPaneId;
 
     final pngBytes = await _readClipboardImagePng();
     if (pngBytes == null ||
@@ -853,6 +789,11 @@ Future<void> pasteIntoTerminal({
         pngBytes.length > _maxRemotePasteImageBytes) {
       return;
     }
+
+    // Re-verify the captured terminal, session backend/foreground, and active
+    // tmux pane after async PNG decoding so a reconnect or pane/node switch
+    // during decoding never uploads clipboard bytes to a different host/pane.
+    if (liveState() == null || !sessionMatchesTarget()) return;
 
     final totalTimeout =
         debugRemotePasteTimeoutOverride ?? _remotePasteTimeout;
@@ -896,11 +837,7 @@ Future<void> pasteIntoTerminal({
         if (uploaded == null) return;
 
         final target = liveState();
-        final sessionUnchanged =
-            !session.isClosed &&
-            identical(session.backend, expectedBackend) &&
-            identical(session.foreground, expectedForeground);
-        if (target == null || !sessionUnchanged) {
+        if (target == null || !sessionMatchesTarget()) {
           cancel.createdDirPath = null;
           await cleanupDirOn(activeBackend, uploaded.dirPath);
           return;

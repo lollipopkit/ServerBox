@@ -104,8 +104,8 @@ class MonitorShellBackend implements ShellBackend {
   /// node and route snapshot (or this backend's explicit restriction) so file
   /// operations stay on the same host as the terminal, or null once closed.
   ///
-  /// Enables POSIX [permissions] by default so non-Windows uploads can enforce
-  /// `0700`/`0600`; callers skip `chmod` on Windows paths.
+  /// Enables POSIX [permissions] by default so Unix/WSL uploads can enforce
+  /// `0700`/`0600` (native Windows paths are refused fail-closed).
   MonitorFileBackend? openFileBackend({bool permissions = true}) {
     if (_closed) return null;
     final active = _hasForegroundOwner
