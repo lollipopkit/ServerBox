@@ -50,7 +50,7 @@ class _Agent {
 
   static Future<_Agent> start() async {
     final agent = _Agent._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
-    agent._server.listen(agent._serve);
+    listenAgentTestServer(agent._server, agent._serve);
     return agent;
   }
 
@@ -101,11 +101,15 @@ class _Agent {
           ..contentType = ContentType('text', 'event-stream')
           ..chunkedTransferEncoding = false;
         final socket = await res.detachSocket();
-        socket.write(': ping\n\n');
+        socket.done.ignore();
         openEvents++;
-        await socket.drain<void>().catchError((_) {});
-        socket.destroy();
-        openEvents--;
+        try {
+          socket.write(': ping\n\n');
+          await socket.drain<void>().catchError((_) {});
+        } finally {
+          socket.destroy();
+          openEvents--;
+        }
         return;
       default:
         res.statusCode = 404;

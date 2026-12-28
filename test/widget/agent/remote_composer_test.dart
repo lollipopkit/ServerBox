@@ -49,7 +49,7 @@ class _FakeAgent {
 
   static Future<_FakeAgent> start() async {
     final agent = _FakeAgent._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
-    agent._server.listen(agent._serve);
+    listenAgentTestServer(agent._server, agent._serve);
     return agent;
   }
 

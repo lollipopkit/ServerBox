@@ -49,7 +49,7 @@ class _FakeAgent {
 
   static Future<_FakeAgent> start() async {
     final agent = _FakeAgent._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
-    agent._server.listen(agent._serve);
+    listenAgentTestServer(agent._server, agent._serve);
     return agent;
   }
 
@@ -80,9 +80,13 @@ class _FakeAgent {
           ..contentType = ContentType('text', 'event-stream')
           ..chunkedTransferEncoding = false;
         final socket = await res.detachSocket();
-        socket.write(': ping\n\n');
-        await socket.drain<void>().catchError((_) {});
-        socket.destroy();
+        socket.done.ignore();
+        try {
+          socket.write(': ping\n\n');
+          await socket.drain<void>().catchError((_) {});
+        } finally {
+          socket.destroy();
+        }
         return;
       }
       res
