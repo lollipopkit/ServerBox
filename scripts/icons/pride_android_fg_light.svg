@@ -1,17 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
     <filter id="drop" x="-30%" y="-30%" width="160%" height="180%">
-      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="rgba(72,82,126,0.13)"/>
-      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="rgba(72,82,126,0.06)"/>
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="rgba(38,52,88,0.23)"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="rgba(38,52,88,0.11)"/>
     </filter>
     <filter id="dropSm" x="-50%" y="-50%" width="200%" height="220%">
-      <feDropShadow dx="0" dy="9" stdDeviation="9.5" flood-color="rgba(72,82,126,0.13)"/>
-      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="rgba(72,82,126,0.06)"/>
+      <feDropShadow dx="0" dy="9" stdDeviation="9.5" flood-color="rgba(38,52,88,0.23)"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="rgba(38,52,88,0.11)"/>
+    </filter>
+    <filter id="ledShadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="rgba(26,46,78,0.20)"/>
     </filter>
 
 
     <linearGradient id="stemAO" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#283650" stop-opacity="0.22"/>
+      <stop offset="0%" stop-color="#283650" stop-opacity="0.24"/>
       <stop offset="100%" stop-color="#283650" stop-opacity="0"/>
     </linearGradient>
 
@@ -21,55 +24,55 @@
       <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
   <linearGradient id="rackBlue" x1="0.1" y1="0" x2="0.9" y2="1">
-      <stop offset="0%" stop-color="#74D6FF"/>
-      <stop offset="50%" stop-color="#5BCEFA"/>
-      <stop offset="100%" stop-color="#3DB3E6"/>
+      <stop offset="0%" stop-color="#5DCEFA"/>
+      <stop offset="50%" stop-color="#38B3EC"/>
+      <stop offset="100%" stop-color="#1E92D0"/>
     </linearGradient>
     <linearGradient id="rackPink" x1="0.1" y1="0" x2="0.9" y2="1">
-      <stop offset="0%" stop-color="#FFBDCA"/>
-      <stop offset="50%" stop-color="#F5A9B8"/>
-      <stop offset="100%" stop-color="#E38BA0"/>
+      <stop offset="0%" stop-color="#F99FB4"/>
+      <stop offset="50%" stop-color="#EC7D99"/>
+      <stop offset="100%" stop-color="#D66180"/>
     </linearGradient>
     <linearGradient id="rackCushionSoft" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.45"/>
-      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#283650" stop-opacity="0.12"/>
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#1E283A" stop-opacity="0.18"/>
     </linearGradient>
     <linearGradient id="whiteStandRim" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="65%" stop-color="#E8EEF5"/>
-      <stop offset="100%" stop-color="#CED8E6"/>
+      <stop offset="60%" stop-color="#CBD6E6"/>
+      <stop offset="100%" stop-color="#A3B3CA"/>
     </linearGradient>
     <linearGradient id="whiteStandFill" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#F0F4FA"/>
+      <stop offset="100%" stop-color="#E5ECF6"/>
     </linearGradient>
     <linearGradient id="whiteStem" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#DCE4EF"/>
-      <stop offset="50%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#D7E0EC"/>
+      <stop offset="0%" stop-color="#B8C6D8"/>
+      <stop offset="50%" stop-color="#F2F6FC"/>
+      <stop offset="100%" stop-color="#B0C0D5"/>
     </linearGradient>
     <radialGradient id="pearlLed" cx="44%" cy="34%" r="62%">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="68%" stop-color="#F4F8FD"/>
-      <stop offset="100%" stop-color="#DDE6F2"/>
+      <stop offset="68%" stop-color="#F7FAFF"/>
+      <stop offset="100%" stop-color="#E3ECF7"/>
     </radialGradient>
     <radialGradient id="pearlHalo" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.42"/>
-      <stop offset="60%" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="60%" stop-color="#FFFFFF" stop-opacity="0.053"/>
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="pillW" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#E2EAF4"/>
+      <stop offset="100%" stop-color="#DAE4F2"/>
     </linearGradient>
     <linearGradient id="pillMTFB" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#87DDFF"/>
-      <stop offset="100%" stop-color="#4BBEF2"/>
+      <stop offset="0%" stop-color="#69D4FF"/>
+      <stop offset="100%" stop-color="#28A2DF"/>
     </linearGradient>
     <linearGradient id="pillMTFP" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFC8D4"/>
-      <stop offset="100%" stop-color="#EE94A8"/>
+      <stop offset="0%" stop-color="#FFABC0"/>
+      <stop offset="100%" stop-color="#E06E8C"/>
     </linearGradient>
   </defs>
 
@@ -94,20 +97,24 @@
     <g filter="url(#drop)">
       <rect x="-188" y="-215" width="376" height="148" rx="54" fill="url(#rackBlue)"/>
       <rect x="-184.5" y="-211.5" width="369" height="141" rx="50.5" fill="none" stroke="url(#rackCushionSoft)" stroke-width="7"/>
-      <circle cx="-108" cy="-141" r="56" fill="url(#pearlHalo)"/>
-      <circle cx="108" cy="-141" r="56" fill="url(#pearlHalo)"/>
-      <circle cx="-108" cy="-141" r="28" fill="url(#pearlLed)"/>
-      <circle cx="108" cy="-141" r="28" fill="url(#pearlLed)"/>
+      <circle cx="-108" cy="-141" r="40" fill="url(#pearlHalo)"/>
+      <circle cx="108" cy="-141" r="40" fill="url(#pearlHalo)"/>
+      <g filter="url(#ledShadow)">
+        <circle cx="-108" cy="-141" r="28" fill="url(#pearlLed)"/>
+        <circle cx="108" cy="-141" r="28" fill="url(#pearlLed)"/>
+      </g>
     </g>
 
     <!-- Balanced rounded pillow bottom rack (376x148, rx=54) -->
     <g filter="url(#drop)">
       <rect x="-188" y="-35" width="376" height="148" rx="54" fill="url(#rackPink)"/>
       <rect x="-184.5" y="-31.5" width="369" height="141" rx="50.5" fill="none" stroke="url(#rackCushionSoft)" stroke-width="7"/>
-      <circle cx="-108" cy="39" r="56" fill="url(#pearlHalo)"/>
-      <circle cx="108" cy="39" r="56" fill="url(#pearlHalo)"/>
-      <circle cx="-108" cy="39" r="28" fill="url(#pearlLed)"/>
-      <circle cx="108" cy="39" r="28" fill="url(#pearlLed)"/>
+      <circle cx="-108" cy="39" r="40" fill="url(#pearlHalo)"/>
+      <circle cx="108" cy="39" r="40" fill="url(#pearlHalo)"/>
+      <g filter="url(#ledShadow)">
+        <circle cx="-108" cy="39" r="28" fill="url(#pearlLed)"/>
+        <circle cx="108" cy="39" r="28" fill="url(#pearlLed)"/>
+      </g>
     </g>
 
     <g filter="url(#dropSm)">
@@ -123,11 +130,11 @@
     <g filter="url(#dropSm)">
       <g transform="translate(-268,-51)">
         <rect x="-36" y="-16" width="72" height="32" rx="16" fill="url(#pillW)"/>
-        <rect x="-34" y="-14" width="68" height="28" rx="14" fill="none" stroke="url(#pillLip)" stroke-width="2.5"/>
+        <rect x="-35.5" y="-15.5" width="71" height="31" rx="15.5" fill="none" stroke="rgba(124,144,176,0.38)" stroke-width="2"/>
       </g>
       <g transform="translate(268,-51)">
         <rect x="-36" y="-16" width="72" height="32" rx="16" fill="url(#pillW)"/>
-        <rect x="-34" y="-14" width="68" height="28" rx="14" fill="none" stroke="url(#pillLip)" stroke-width="2.5"/>
+        <rect x="-35.5" y="-15.5" width="71" height="31" rx="15.5" fill="none" stroke="rgba(124,144,176,0.38)" stroke-width="2"/>
       </g>
     </g>
     <g filter="url(#dropSm)">
