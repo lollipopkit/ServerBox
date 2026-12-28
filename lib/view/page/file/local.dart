@@ -94,7 +94,7 @@ class _LocalFilePageState extends ConsumerState<LocalFilePage> {
       BarAction(
         icon: Icons.folder_open_outlined,
         label: libL10n.open,
-        onTap: () => Pfs.revealPath(Paths.file),
+        onTap: () => Pfs.revealPath(LocalFileBackend.nativePath(handle.path)),
       ),
     transfersBarAction(context),
   ];
