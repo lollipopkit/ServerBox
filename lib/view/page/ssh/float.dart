@@ -356,6 +356,7 @@ extension _Actions on _FloatTerminalState {
       widget.session.source,
       session: widget.session,
     ),
+    session: widget.session,
   );
 
   Future<void> _clipboardAction() async {

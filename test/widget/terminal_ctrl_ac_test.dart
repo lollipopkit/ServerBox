@@ -1,12 +1,18 @@
 import 'dart:async';
+import 'dart:convert' show utf8;
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/core/monitor/terminal.dart';
+import 'package:server_box/data/model/file/file_backend.dart';
+import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
 import 'package:xterm_plus/core.dart';
@@ -17,6 +23,189 @@ import '../helpers/test_db.dart';
 
 final class _TestCustomIntent extends Intent {
   const _TestCustomIntent();
+}
+
+final class _FakeShellSession implements ShellSession {
+  _FakeShellSession(this.written);
+
+  final List<String> written;
+  final _done = Completer<void>();
+
+  @override
+  Stream<Uint8List>? get stdout => const Stream.empty();
+
+  @override
+  Stream<Uint8List>? get stderr => null;
+
+  @override
+  void write(List<int> data) => written.add(utf8.decode(data));
+
+  @override
+  void resizeTerminal(int width, int height) {}
+
+  @override
+  Future<void> get done => _done.future;
+
+  @override
+  void close() {
+    if (!_done.isCompleted) _done.complete();
+  }
+}
+
+final class _FakeRemoteFileBackend implements FileBackend {
+  _FakeRemoteFileBackend({
+    this.roots = const [],
+    Set<String>? existingDirs,
+    Set<String>? readOnlyDirs,
+    this.resolvedDot = '/home/alice',
+    this.permissions = true,
+    this.windowsPaths = false,
+    this.failChmod = false,
+    this.failWrite = false,
+    this.entriesByDir = const {},
+    this.writeGate,
+    this.fileChmodGate,
+    this.statModified,
+  }) : dirs = {...?existingDirs},
+       readOnlyDirs = {...?readOnlyDirs};
+
+  final List<String> roots;
+  final Set<String> dirs;
+  final Set<String> readOnlyDirs;
+  final String resolvedDot;
+  final bool permissions;
+  final bool windowsPaths;
+  final bool failChmod;
+  final bool failWrite;
+  final Map<String, List<FileEntry>> entriesByDir;
+  final Completer<void>? writeGate;
+  final Completer<void>? fileChmodGate;
+  final DateTime? statModified;
+
+  final Map<String, Uint8List> writtenFiles = {};
+  final Map<String, bool> writeReplaceFlags = {};
+  final Map<String, int> chmods = {};
+  final List<String> createdDirs = [];
+  final List<String> removedPaths = [];
+  final List<String> listedDirs = [];
+  bool closed = false;
+
+  @override
+  FileBackendTraits get traits => FileBackendTraits(
+    permissions: permissions,
+    windowsPaths: windowsPaths,
+  );
+
+  @override
+  Future<List<String>> reachableRoots() async => roots;
+
+  @override
+  Future<List<FileEntry>> list(String path) async {
+    listedDirs.add(path);
+    return entriesByDir[path] ?? const [];
+  }
+
+  @override
+  Future<FileEntry?> stat(String path, {bool followLinks = false}) async {
+    if (dirs.contains(path)) {
+      return FileEntry(
+        name: path.split('/').lastWhere((s) => s.isNotEmpty, orElse: () => '/'),
+        kind: FileKind.dir,
+        modified: statModified,
+      );
+    }
+    if (writtenFiles.containsKey(path)) {
+      return FileEntry(
+        name: path.split('/').last,
+        kind: FileKind.file,
+        size: writtenFiles[path]!.length,
+        modified: statModified,
+      );
+    }
+    return null;
+  }
+
+  @override
+  Future<String> resolvePath(String path) async =>
+      path == '.' ? resolvedDot : path;
+
+  @override
+  FileBackend withoutEscalation() => this;
+
+  @override
+  Future<void> mkdir(String path) async {
+    for (final ro in readOnlyDirs) {
+      final prefix = ro.endsWith('/') ? ro : '$ro/';
+      if (path.startsWith(prefix)) {
+        throw const FileSystemException('Read-only file system');
+      }
+    }
+    if (dirs.contains(path)) {
+      throw StateError('Directory already exists: $path');
+    }
+    dirs.add(path);
+    createdDirs.add(path);
+  }
+
+  @override
+  Future<void> remove(String path, {bool recursive = false}) async {
+    if (closed) throw StateError('Backend closed');
+    final prefix = path.endsWith('/') ? path : '$path/';
+    final hasChildren = writtenFiles.keys.any((k) => k.startsWith(prefix));
+    if (dirs.contains(path) && hasChildren && !recursive) {
+      throw const FileSystemException('Directory not empty');
+    }
+    removedPaths.add(path);
+    dirs.remove(path);
+    writtenFiles.removeWhere(
+      (k, _) => k == path || (recursive && k.startsWith(prefix)),
+    );
+  }
+
+  @override
+  Future<void> rename(String from, String to, {bool replace = true}) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> chmod(String path, int mode) async {
+    if (fileChmodGate != null && path.endsWith('/image.png')) {
+      await fileChmodGate!.future;
+    }
+    if (closed) throw StateError('Backend closed');
+    if (failChmod) throw UnsupportedError('chmod unsupported');
+    chmods[path] = mode;
+  }
+
+  @override
+  Stream<List<int>> read(String path, {int offset = 0}) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> write(
+    String path,
+    Stream<List<int>> Function() open, {
+    int? size,
+    void Function(String staging)? onStaging,
+    void Function(FileEntry entry)? onWrittenEntry,
+    bool replace = true,
+  }) async {
+    if (writeGate != null) {
+      await writeGate!.future;
+    }
+    if (closed) throw StateError('Backend closed');
+    if (failWrite) throw const FileSystemException('disk full');
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in open()) {
+      bytes.add(chunk);
+    }
+    writtenFiles[path] = bytes.takeBytes();
+    writeReplaceFlags[path] = replace;
+  }
+
+  @override
+  Future<void> close() async {
+    closed = true;
+  }
 }
 
 void main() {
@@ -65,6 +254,9 @@ void main() {
     debugClipboardHasImageOverride = null;
     debugClipboardReadImagePngOverride = null;
     debugClipboardImageParentDirOverride = null;
+    debugOpenRemoteFileBackendOverride = null;
+    debugRemotePasteTimeoutOverride = null;
+    debugRemotePruneTimeoutOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, null);
     await closeTestDb();
@@ -91,11 +283,15 @@ void main() {
     bool showToolbar = false,
     bool readOnly = false,
     bool isLocal = true,
+    TerminalSession? session,
+    Terminal? existingTerminal,
   }) async {
     final sent = <String>[];
     final copyErrors = <Object>[];
-    final terminal = Terminal(onOutput: sent.add);
-    terminal.write('hello world\r\nsecond line');
+    final terminal = existingTerminal ?? Terminal(onOutput: sent.add);
+    if (existingTerminal == null) {
+      terminal.write('hello world\r\nsecond line');
+    }
     final controller = TerminalController();
     final termKey = GlobalKey<TerminalViewState>();
     final termFocus = FocusNode();
@@ -139,7 +335,11 @@ void main() {
                           ?.laidOutRenderTerminal
                           ?.selectAll(),
                       onPaste: () => unawaited(
-                        pasteIntoTerminal(termKey: termKey, isLocal: isLocal),
+                        pasteIntoTerminal(
+                          termKey: termKey,
+                          isLocal: isLocal,
+                          session: session,
+                        ),
                       ),
                       onKeyEvent: (focusNode, event) => handler.handle(
                         focusNode: focusNode,
@@ -808,6 +1008,504 @@ void main() {
         ),
         r"'/tmp/a\\b\'c/$cache/image.png'",
       );
+    },
+  );
+
+  test(
+    'formatRemoteImagePastePath handles POSIX, Windows, UNC, and rejects control/unsafe chars',
+    () {
+      expect(
+        formatRemoteImagePastePath('/tmp/serverbox-paste-abc/image.png'),
+        '/tmp/serverbox-paste-abc/image.png',
+      );
+      expect(
+        formatRemoteImagePastePath(
+          "/home/o'brien/my dir/serverbox-paste-abc/image.png",
+        ),
+        r"'/home/o'\''brien/my dir/serverbox-paste-abc/image.png'",
+      );
+      expect(
+        formatRemoteImagePastePath(
+          '/C:/Users/alice/serverbox-paste-abc/image.png',
+        ),
+        r'C:\Users\alice\serverbox-paste-abc\image.png',
+      );
+      expect(
+        formatRemoteImagePastePath(
+          '/C:/Users/Alice Smith/serverbox-paste-abc/image.png',
+        ),
+        r'"C:\Users\Alice Smith\serverbox-paste-abc\image.png"',
+      );
+      expect(
+        formatRemoteImagePastePath(
+          'D:/Temp Dir/serverbox-paste-abc/image.png',
+          windowsPaths: true,
+        ),
+        r'"D:\Temp Dir\serverbox-paste-abc\image.png"',
+      );
+      expect(
+        formatRemoteImagePastePath(
+          '//fileserver/share/serverbox-paste-abc/image.png',
+        ),
+        r'\\fileserver\share\serverbox-paste-abc\image.png',
+      );
+
+      // Control characters (PTY injection) and unsafe Windows shell chars must
+      // be rejected.
+      for (final bad in const [
+        '/tmp/evil\nrm -rf /image.png',
+        '/tmp/evil\rdir/image.png',
+        '/tmp/evil\x1b[201~cmd/image.png',
+        '/tmp/evil\x00/image.png',
+        '/C:/x"&calc&"/image.png',
+        r'/C:/Users/$(calc)/image.png',
+        '/C:/Users/%TEMP%/image.png',
+        r'/C:/Users/`n/image.png',
+      ]) {
+        expect(formatRemoteImagePastePath(bad), isNull, reason: bad);
+      }
+    },
+  );
+
+  test(
+    'uploadRemoteClipboardImage enforces 0700/0600, validates malicious paths, handles read-only fallback and Windows drive roots, and rolls back on failure',
+    () async {
+      final png = Uint8List.fromList([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+
+      // 1. Standard Linux/WSL SFTP: uses /tmp, 0700 dir, 0600 file, no-replace.
+      final linuxBackend = _FakeRemoteFileBackend(existingDirs: {'/tmp'});
+      final linuxRes = await uploadRemoteClipboardImage(linuxBackend, png);
+      expect(linuxRes, isNotNull);
+      expect(linuxRes!.baseDir, '/tmp');
+      expect(
+        linuxRes.pastedPath,
+        matches(RegExp(r'^/tmp/serverbox-paste-[0-9a-f]{32}/image\.png$')),
+      );
+      expect(linuxBackend.chmods[linuxRes.dirPath], 0x1C0);
+      expect(linuxBackend.chmods[linuxRes.pastedPath], 0x180);
+      expect(linuxBackend.writtenFiles[linuxRes.pastedPath], png);
+      expect(linuxBackend.writeReplaceFlags[linuxRes.pastedPath], isFalse);
+
+      // 2. POSIX chmod 0700 failure fails closed before writing any bytes and
+      // cleans up the created directory.
+      final badChmodBackend = _FakeRemoteFileBackend(
+        existingDirs: {'/tmp'},
+        failChmod: true,
+      );
+      await expectLater(
+        () => uploadRemoteClipboardImage(badChmodBackend, png),
+        throwsA(isA<UnsupportedError>()),
+      );
+      expect(badChmodBackend.writtenFiles, isEmpty);
+      expect(badChmodBackend.createdDirs, hasLength(1));
+      expect(badChmodBackend.removedPaths, [badChmodBackend.createdDirs.single]);
+
+      // 3. Read-only /tmp falls back cleanly to writable $HOME.
+      final roTmpBackend = _FakeRemoteFileBackend(
+        existingDirs: {'/tmp', '/home/alice'},
+        readOnlyDirs: {'/tmp'},
+        resolvedDot: '/home/alice',
+      );
+      final roTmpRes = await uploadRemoteClipboardImage(roTmpBackend, png);
+      expect(roTmpRes, isNotNull);
+      expect(roTmpRes!.baseDir, '/home/alice');
+      expect(
+        roTmpRes.pastedPath,
+        matches(RegExp(r'^/home/alice/serverbox-paste-[0-9a-f]{32}/image\.png$')),
+      );
+
+      // 4. Windows OpenSSH SFTP: /tmp absent, skips POSIX chmod, handles drive
+      // root `/C:/` and regular `/C:/Users/alice`.
+      for (final dot in const ['/C:/Users/alice', '/C:/']) {
+        final winBackend = _FakeRemoteFileBackend(
+          existingDirs: {dot},
+          resolvedDot: dot,
+          windowsPaths: false,
+          failChmod: true,
+        );
+        final winRes = await uploadRemoteClipboardImage(winBackend, png);
+        expect(winRes, isNotNull, reason: dot);
+        expect(winRes!.baseDir, dot);
+        expect(winBackend.chmods, isEmpty);
+        expect(winBackend.writtenFiles.values.single, png);
+      }
+
+      // 5. Confined Monitor roots: skips /proc and read-only first root, picks
+      // writable root; preserves Windows `C:/` drive root trailing slash.
+      final monitorBackend = _FakeRemoteFileBackend(
+        roots: const ['/proc', '/var/log', '/home/alice'],
+        existingDirs: {'/proc', '/var/log', '/home/alice'},
+        readOnlyDirs: {'/var/log'},
+        permissions: true,
+      );
+      final monitorRes = await uploadRemoteClipboardImage(monitorBackend, png);
+      expect(monitorRes, isNotNull);
+      expect(monitorRes!.baseDir, '/home/alice');
+      expect(monitorBackend.chmods[monitorRes.dirPath], 0x1C0);
+      expect(monitorBackend.chmods[monitorRes.pastedPath], 0x180);
+
+      final winRootMonitor = _FakeRemoteFileBackend(
+        roots: const ['C:/'],
+        existingDirs: {'C:/'},
+        permissions: true,
+        failChmod: true,
+      );
+      final winRootRes = await uploadRemoteClipboardImage(winRootMonitor, png);
+      expect(winRootRes, isNotNull);
+      expect(winRootRes!.baseDir, 'C:/');
+      expect(
+        winRootRes.pastedPath,
+        matches(RegExp(r'^C:\\serverbox-paste-[0-9a-f]{32}\\image\.png$')),
+      );
+
+      // 6. Malicious / unsafe remote base directories are rejected outright.
+      for (final badDir in const [
+        '/tmp/evil\nid',
+        '/tmp/../etc',
+        'relative/path',
+        '/C:/Users/CON',
+        '/C:/Users/bad"quote',
+        r'/C:/Users/$(calc)',
+        '/C:/Users/trailing ',
+      ]) {
+        final evilBackend = _FakeRemoteFileBackend(
+          roots: [badDir],
+          existingDirs: {badDir},
+        );
+        expect(
+          await uploadRemoteClipboardImage(evilBackend, png),
+          isNull,
+          reason: badDir,
+        );
+        expect(evilBackend.createdDirs, isEmpty);
+      }
+
+      // 7. Write failure removes the partially created remote directory.
+      final failingBackend = _FakeRemoteFileBackend(
+        existingDirs: {'/tmp'},
+        failWrite: true,
+      );
+      await expectLater(
+        () => uploadRemoteClipboardImage(failingBackend, png),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(failingBackend.createdDirs, hasLength(1));
+      expect(failingBackend.removedPaths, [failingBackend.createdDirs.single]);
+    },
+  );
+
+  test(
+    'MonitorShellBackend.openFileBackend pins node, enables permissions, and returns null after close',
+    () {
+      final spi = seedMonitorServer(id: 'mon-1', name: 'mon');
+      final backend = MonitorShellBackend.forServer(
+        spi,
+        onlyNodeId: 'node-alpha',
+      );
+      final fileBackend = backend.openFileBackend();
+      expect(fileBackend, isNotNull);
+      expect(fileBackend!.traits.permissions, isTrue);
+      expect(backend.pinnedNodeId, 'node-alpha');
+      unawaited(fileBackend.close());
+
+      backend.close();
+      expect(backend.openFileBackend(), isNull);
+    },
+  );
+
+  testWidgets(
+    'remote terminal paste uploads on Cmd+V/Ctrl+V, skips workspace sync mirroring, prunes strictly, handles timeout and unmount cleanly, and never blocks text paste',
+    (tester) async {
+      final remoteSession = TerminalSession(
+        source: ServerSource(
+          seedSshServer(id: 'wsl-1', name: 'lkd-wsl', host: '192.0.2.20'),
+        ),
+      );
+      addTearDown(remoteSession.dispose);
+      final png = Uint8List.fromList([0x89, 0x50, 0x4e, 0x47, 9, 8, 7]);
+      clipboardImagePng = png;
+      clipboardImagePresent = true;
+
+      // 1. macOS Cmd+V into remote SSH terminal uploads PNG to /tmp and pastes
+      // path via `typeAsApp` (does not mirror to workspace sync input, while
+      // plain text paste still mirrors).
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      try {
+        final macBackend = _FakeRemoteFileBackend(existingDirs: {'/tmp'});
+        debugOpenRemoteFileBackendOverride = (_) async => macBackend;
+        final shellSent = <String>[];
+        final fakeShell = _FakeShellSession(shellSent);
+        remoteSession.bindForeground(fakeShell);
+        final mirrored = <String>[];
+        void onMirrored(String data) => mirrored.add(data);
+        remoteSession.addTypedListener(onMirrored, keysOnly: true);
+        addTearDown(() => remoteSession.removeTypedListener(onMirrored));
+        await pumpTerminal(
+          tester,
+          isLocal: false,
+          session: remoteSession,
+          existingTerminal: remoteSession.terminal,
+        );
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+
+        expect(shellSent, hasLength(1));
+        expect(
+          shellSent.single,
+          matches(RegExp(r'^/tmp/serverbox-paste-[0-9a-f]{32}/image\.png$')),
+        );
+        expect(macBackend.writtenFiles[shellSent.single], png);
+        expect(macBackend.closed, isTrue);
+        expect(mirrored, isEmpty);
+
+        // Plain text paste still fires `keysOnly: true` mirror listeners.
+        clipboardText = 'mirrored text';
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        expect(mirrored, ['mirrored text']);
+        clipboardText = null;
+        remoteSession.removeTypedListener(onMirrored);
+        fakeShell.close();
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+
+      // 2. Windows plain Ctrl+V into remote terminal uploads PNG instead of
+      // sending ^V, strictly prunes only stale 32-hex directories (never links
+      // or non-hex names, and respects remote clock skew), and skips
+      // `/private/tmp` & `/var/tmp`.
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        final remoteClock = DateTime.now().subtract(const Duration(days: 5));
+        final staleRemote = remoteClock.subtract(const Duration(hours: 30));
+        final recentRemote = remoteClock.subtract(const Duration(hours: 1));
+        const validOldHex = 'serverbox-paste-0123456789abcdef0123456789abcdef';
+        const validFreshHex =
+            'serverbox-paste-fedcba9876543210fedcba9876543210';
+        final fallbackBackend = _FakeRemoteFileBackend(
+          roots: const ['/home/alice'],
+          existingDirs: {'/home/alice'},
+          permissions: false,
+          statModified: remoteClock,
+          entriesByDir: {
+            '/home/alice': [
+              FileEntry(
+                name: validOldHex,
+                kind: FileKind.dir,
+                modified: staleRemote,
+              ),
+              FileEntry(
+                name: validFreshHex,
+                kind: FileKind.dir,
+                modified: recentRemote,
+              ),
+              FileEntry(
+                name: 'serverbox-paste-notes',
+                kind: FileKind.dir,
+                modified: staleRemote,
+              ),
+              FileEntry(
+                name: 'serverbox-paste-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                kind: FileKind.link,
+                modified: staleRemote,
+              ),
+            ],
+          },
+        );
+        debugOpenRemoteFileBackendOverride = (_) async => fallbackBackend;
+        final h = await pumpTerminal(
+          tester,
+          isLocal: false,
+          session: remoteSession,
+        );
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+
+        expect(h.sent, hasLength(1));
+        expect(
+          h.sent.single,
+          matches(
+            RegExp(r'^/home/alice/serverbox-paste-[0-9a-f]{32}/image\.png$'),
+          ),
+        );
+        expect(fallbackBackend.removedPaths, ['/home/alice/$validOldHex']);
+        expect(fallbackBackend.closed, isTrue);
+
+        // Shared `/var/tmp` and `/private/tmp` are never listed/pruned.
+        for (final shared in const ['/var/tmp', '/private/tmp']) {
+          final sharedBackend = _FakeRemoteFileBackend(
+            roots: [shared],
+            existingDirs: {shared},
+            permissions: false,
+          );
+          debugOpenRemoteFileBackendOverride = (_) async => sharedBackend;
+          final sh = await pumpTerminal(
+            tester,
+            isLocal: false,
+            session: remoteSession,
+          );
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          await tester.pump();
+          expect(sh.sent, hasLength(1));
+          expect(sharedBackend.listedDirs, isEmpty);
+          expect(sharedBackend.closed, isTrue);
+        }
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+
+      // 3. Re-entrancy guard ignores overlapping image paste while an upload
+      // is in flight, plain text paste still goes through immediately, and
+      // unmounting mid-upload discards the paste and removes the uploaded dir
+      // and file completely.
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      try {
+        final gate = Completer<void>();
+        var openCount = 0;
+        final gatedBackend = _FakeRemoteFileBackend(
+          existingDirs: {'/tmp'},
+          writeGate: gate,
+        );
+        debugOpenRemoteFileBackendOverride = (_) async {
+          openCount++;
+          return gatedBackend;
+        };
+        final h = await pumpTerminal(
+          tester,
+          isLocal: false,
+          session: remoteSession,
+        );
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        // Trigger a second image Cmd+V while the first upload is still blocked.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        expect(openCount, 1);
+
+        // Plain text paste must NOT be blocked by the in-flight image upload.
+        clipboardText = 'urgent text';
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        expect(h.sent, ['urgent text']);
+        clipboardText = null;
+
+        // Unmount the terminal before the upload completes.
+        await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+        gate.complete();
+        await tester.pump();
+
+        expect(h.sent, ['urgent text']);
+        expect(gatedBackend.createdDirs, hasLength(1));
+        expect(gatedBackend.removedPaths, [gatedBackend.createdDirs.single]);
+        expect(gatedBackend.writtenFiles, isEmpty);
+        expect(gatedBackend.closed, isTrue);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+
+      // 4. Timeout during final file chmod cleans up the created directory
+      // before closing the backend and produces no uncaught async exception.
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      try {
+        debugRemotePasteTimeoutOverride = const Duration(milliseconds: 30);
+        debugRemotePruneTimeoutOverride = const Duration(milliseconds: 50);
+        final chmodGate = Completer<void>();
+        final timedOutBackend = _FakeRemoteFileBackend(
+          existingDirs: {'/tmp'},
+          fileChmodGate: chmodGate,
+        );
+        debugOpenRemoteFileBackendOverride = (_) async => timedOutBackend;
+        final h = await pumpTerminal(
+          tester,
+          isLocal: false,
+          session: remoteSession,
+        );
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump(const Duration(milliseconds: 60));
+        // Release the stalled chmod after timeout + close to confirm no
+        // uncaught async error escapes.
+        chmodGate.complete();
+        await tester.pump();
+
+        expect(h.sent, isEmpty);
+        expect(timedOutBackend.createdDirs, hasLength(1));
+        expect(timedOutBackend.removedPaths, [
+          timedOutBackend.createdDirs.single,
+        ]);
+        expect(timedOutBackend.writtenFiles, isEmpty);
+        expect(timedOutBackend.closed, isTrue);
+      } finally {
+        debugRemotePasteTimeoutOverride = null;
+        debugRemotePruneTimeoutOverride = null;
+        debugDefaultTargetPlatformOverride = null;
+      }
+
+      // 5. Eligibility guard: disconnected session skips PNG decoding without
+      // override, and oversized (>16 MiB) PNG is rejected before upload.
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      try {
+        debugOpenRemoteFileBackendOverride = null;
+        var decodeCalls = 0;
+        debugClipboardReadImagePngOverride = () async {
+          decodeCalls++;
+          return png;
+        };
+        final h = await pumpTerminal(
+          tester,
+          isLocal: false,
+          session: remoteSession,
+        );
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        expect(decodeCalls, 0);
+        expect(h.sent, isEmpty);
+
+        // Oversized PNG (>16 MiB) is rejected before opening any file backend.
+        var backendOpened = false;
+        debugOpenRemoteFileBackendOverride = (_) async {
+          backendOpened = true;
+          return _FakeRemoteFileBackend(existingDirs: {'/tmp'});
+        };
+        debugClipboardReadImagePngOverride = () async =>
+            Uint8List(16 * 1024 * 1024 + 1);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        expect(backendOpened, isFalse);
+        expect(h.sent, isEmpty);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     },
   );
 }

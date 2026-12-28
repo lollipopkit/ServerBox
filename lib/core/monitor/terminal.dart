@@ -9,6 +9,7 @@ import 'package:server_box/core/monitor/detached_run.dart';
 import 'package:server_box/core/monitor/ws_frames.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/data/file/backend/monitor.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -88,6 +89,38 @@ class MonitorShellBackend implements ShellBackend {
 
   @override
   bool get isClosed => _closed;
+
+  /// The Monitor node id that file operations for this terminal must stay
+  /// pinned to, derived from the explicit restriction or the active PTY session.
+  @visibleForTesting
+  String? get pinnedNodeId {
+    final active = _hasForegroundOwner
+        ? _foregroundSession
+        : _lastOpenedSession ?? _sessions.firstOrNull;
+    return _onlyNodeId ?? active?._pinnedNodeId ?? _preferredNodeId;
+  }
+
+  /// Opens a [MonitorFileBackend] pinned to the active foreground Monitor
+  /// node and route snapshot (or this backend's explicit restriction) so file
+  /// operations stay on the same host as the terminal, or null once closed.
+  ///
+  /// Enables POSIX [permissions] by default so non-Windows uploads can enforce
+  /// `0700`/`0600`; callers skip `chmod` on Windows paths.
+  MonitorFileBackend? openFileBackend({bool permissions = true}) {
+    if (_closed) return null;
+    final active = _hasForegroundOwner
+        ? _foregroundSession
+        : _lastOpenedSession ?? _sessions.firstOrNull;
+    final nodeId = pinnedNodeId;
+    final graph = _routeGraph ?? active?._routeGraph;
+    return MonitorFileBackend.forServer(
+      _spi,
+      graph: graph,
+      onlyNodeId: nodeId,
+      preferNodeId: nodeId == null ? () => _preferNodeId?.call() : null,
+      permissions: permissions,
+    );
+  }
 
   /// A PTY is one stream and does not support arbitrary `execute(command)`
   /// side channels over `/terminal/ws`. Short tmux discovery runs over

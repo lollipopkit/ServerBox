@@ -2021,6 +2021,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
                                     session.source,
                                     session: session,
                                   ),
+                                  session: session,
                                 ),
                               ),
                               onKeyEvent: (node, event) => ctrlAC.handle(

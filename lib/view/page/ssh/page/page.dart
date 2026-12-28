@@ -1725,6 +1725,7 @@ class SSHPageState extends ConsumerState<SSHPage>
       widget.args.source,
       session: _sess,
     ),
+    session: _sess,
   );
 
   Future<void> _onClipboardAction() async {

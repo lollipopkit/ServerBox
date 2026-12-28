@@ -1,12 +1,26 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show Random;
 
+import 'package:dartssh2/dartssh2.dart' show SSHStateError, SftpStatusError;
+import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_tty/fl_tty.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:server_box/core/monitor/terminal.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/core/ssh/mosh.dart';
+import 'package:server_box/data/file/backend/monitor.dart';
+import 'package:server_box/data/file/backend/scp.dart' show ScpShellException;
+import 'package:server_box/data/file/backend/ssh.dart';
+import 'package:server_box/data/model/app/error.dart'
+    show MonitorHttpErr, MonitorHttpErrType;
+import 'package:server_box/data/model/file/file_backend.dart';
+import 'package:server_box/data/model/route/server_route.dart';
+import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/src/rust/api/clipboard.dart';
 import 'package:server_box/src/rust/frb_generated.dart';
@@ -38,6 +52,16 @@ Future<Uint8List?> Function()? debugClipboardReadImagePngOverride;
 @visibleForTesting
 Directory? debugClipboardImageParentDirOverride;
 
+@visibleForTesting
+Future<FileBackend?> Function(TerminalSession session)?
+debugOpenRemoteFileBackendOverride;
+
+@visibleForTesting
+Duration? debugRemotePasteTimeoutOverride;
+
+@visibleForTesting
+Duration? debugRemotePruneTimeoutOverride;
+
 /// Whether [source] runs directly on this host OS (not a proot rootfs or
 /// remote SSH/Monitor host), so foreground TUIs share the local OS clipboard
 /// and can read local temp files.
@@ -47,11 +71,26 @@ bool isLocalHostTerminalSource(TerminalSource source) => switch (source) {
   _ => false,
 };
 
-final _pastingTerminals = Expando<bool>('terminalPasteInFlight');
+final _imagePasteInFlight = Expando<bool>('terminalImagePasteInFlight');
 const _pasteTempPrefix = 'serverbox-paste-';
 const _pasteTempTtl = Duration(hours: 24);
+const _remotePasteTimeout = Duration(seconds: 20);
+const _remotePruneTimeout = Duration(seconds: 3);
+const _maxRemotePruneCount = 10;
+const _maxRemotePasteImageBytes = 16 * 1024 * 1024;
 final _safeBarePosixPathRe = RegExp(r'^[A-Za-z0-9_./:-]+$');
 final _safeBareWindowsPathRe = RegExp(r'^[A-Za-z0-9_./:\\-]+$');
+final _asciiControlRe = RegExp(r'[\x00-\x1F\x7F]');
+final _strictRemotePasteDirNameRe = RegExp(r'^serverbox-paste-[0-9a-f]{32}$');
+final _leadingSlashWindowsDriveRe = RegExp(r'^/[A-Za-z]:(/|$)');
+final _bareWindowsDriveRe = RegExp(r'^[A-Za-z]:[\\/]');
+final _windowsDriveRootRe = RegExp(r'^/?[A-Za-z]:/$');
+final _windowsUncPathRe = RegExp(r'^//[^/]+/[^/]+(/|$)');
+// Characters that expand or break quoting inside cmd.exe or PowerShell double
+// quotes (e.g. `"` closes cmd quotes, `%VAR%` expands in cmd, `$()` / `` ` ``
+// expand in PowerShell).
+final _unsafeWindowsRemotePathCharsRe = RegExp(r'''["$`%&|;<>?*]''');
+final _secureRandom = Random.secure();
 // PowerShell lexes ASCII `'` and Unicode single-quote variants as identical
 // verbatim string delimiters.
 final _psSingleQuoteRe = RegExp("['\u2018\u2019\u201A\u201B]");
@@ -219,6 +258,510 @@ String quotePathForLocalShell(
   };
 }
 
+bool _hasControlChars(String value) => _asciiControlRe.hasMatch(value);
+
+bool _isWindowsRemotePath(String path) =>
+    _leadingSlashWindowsDriveRe.hasMatch(path) ||
+    _bareWindowsDriveRe.hasMatch(path) ||
+    _windowsUncPathRe.hasMatch(path);
+
+/// Validates and normalizes a remote candidate base directory before creating
+/// any files or pasting into a terminal.
+///
+/// Rejects control characters (`[\x00-\x1F\x7F]`), relative paths, `..`
+/// traversal segments, and — for Windows paths — invalid segment names or
+/// shell-expansion metacharacters (`"`, `$`, `` ` ``, `%`, `&`, `|`, `;`, etc.)
+/// that could break out of `cmd.exe` or expand in PowerShell double quotes.
+String? _validateRemoteBaseDir(String raw, {required bool windowsPaths}) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty || _hasControlChars(trimmed)) return null;
+
+  final isWindows = windowsPaths || _isWindowsRemotePath(trimmed);
+  final slashPath = isWindows ? trimmed.replaceAll(r'\', '/') : trimmed;
+  final norm = _normalizeRemoteDir(slashPath);
+  if (norm.isEmpty) return null;
+
+  if (isWindows) {
+    final String rest;
+    if (_leadingSlashWindowsDriveRe.hasMatch(norm)) {
+      rest = norm.length > 3 ? norm.substring(4) : '';
+    } else if (_bareWindowsDriveRe.hasMatch(norm)) {
+      rest = norm.length > 2 ? norm.substring(3) : '';
+    } else if (_windowsUncPathRe.hasMatch(norm)) {
+      final parts = norm.substring(2).split('/');
+      if (parts.length < 2 ||
+          parts[0].isEmpty ||
+          parts[1].isEmpty ||
+          parts[0] == '.' ||
+          parts[0] == '..' ||
+          parts[1] == '.' ||
+          parts[1] == '..') {
+        return null;
+      }
+      if (_unsafeWindowsRemotePathCharsRe.hasMatch(parts[0]) ||
+          _unsafeWindowsRemotePathCharsRe.hasMatch(parts[1])) {
+        return null;
+      }
+      rest = parts.length > 2 ? parts.sublist(2).join('/') : '';
+    } else {
+      return null;
+    }
+
+    if (rest.isNotEmpty) {
+      for (final seg in rest.split('/')) {
+        if (seg.isEmpty) continue;
+        if (seg == '.' || seg == '..') return null;
+        if (!isValidWindowsFileEntryName(seg)) return null;
+        if (_unsafeWindowsRemotePathCharsRe.hasMatch(seg)) return null;
+      }
+    }
+    return norm;
+  }
+
+  if (!norm.startsWith('/')) return null;
+  for (final seg in norm.split('/')) {
+    if (seg == '..') return null;
+  }
+  return norm;
+}
+
+/// Formats a remote uploaded image path for pasting into the remote terminal.
+///
+/// SFTP/Monitor servers on Windows expose drive paths with or without a leading
+/// slash (`/C:/Users/...`, `C:/Users/...`) or UNC paths (`//server/share/...`);
+/// those are converted to native Windows backslash paths and quoted with
+/// Windows rules, while POSIX paths (Linux/WSL/macOS/BSD) use POSIX quoting
+/// (bare when safe).
+///
+/// Returns `null` if [remotePath] contains control characters or unsafe
+/// Windows shell metacharacters.
+@visibleForTesting
+String? formatRemoteImagePastePath(
+  String remotePath, {
+  bool windowsPaths = false,
+}) {
+  if (remotePath.isEmpty || _hasControlChars(remotePath)) return null;
+  if (_leadingSlashWindowsDriveRe.hasMatch(remotePath)) {
+    final winPath = remotePath.substring(1).replaceAll('/', r'\');
+    if (_unsafeWindowsRemotePathCharsRe.hasMatch(winPath)) return null;
+    return quotePathForLocalShell(winPath, shellPath: null, isWindows: true);
+  }
+  if (_windowsUncPathRe.hasMatch(remotePath)) {
+    final winPath = remotePath.replaceAll('/', r'\');
+    if (_unsafeWindowsRemotePathCharsRe.hasMatch(winPath)) return null;
+    return quotePathForLocalShell(winPath, shellPath: null, isWindows: true);
+  }
+  if (windowsPaths || _bareWindowsDriveRe.hasMatch(remotePath)) {
+    final winPath = remotePath.replaceAll('/', r'\');
+    if (_unsafeWindowsRemotePathCharsRe.hasMatch(winPath)) return null;
+    return quotePathForLocalShell(winPath, shellPath: null, isWindows: true);
+  }
+  return quotePathForLocalShell(
+    remotePath,
+    shellPath: '/bin/sh',
+    isWindows: false,
+  );
+}
+
+String _randomPasteToken() {
+  final buf = StringBuffer();
+  for (var i = 0; i < 16; i++) {
+    buf.write(_secureRandom.nextInt(256).toRadixString(16).padLeft(2, '0'));
+  }
+  return buf.toString();
+}
+
+String _normalizeRemoteDir(String path) {
+  if (path == '/') return '/';
+  if (_windowsDriveRootRe.hasMatch(path)) return path;
+  var end = path.length;
+  while (end > 1 && path.codeUnitAt(end - 1) == 0x2f /* / */ ) {
+    final candidate = path.substring(0, end);
+    if (_windowsDriveRootRe.hasMatch(candidate)) return candidate;
+    end--;
+  }
+  return path.substring(0, end);
+}
+
+String _joinRemotePosix(String dir, String child) {
+  final norm = _normalizeRemoteDir(dir);
+  return norm.endsWith('/') ? '$norm$child' : '$norm/$child';
+}
+
+bool _isPathWithinRoot(String path, String root) {
+  final normRoot = _normalizeRemoteDir(root);
+  final normPath = _normalizeRemoteDir(path);
+  if (normRoot == '/') return normPath.startsWith('/');
+  if (normRoot.endsWith('/')) {
+    return normPath == normRoot || normPath.startsWith(normRoot);
+  }
+  return normPath == normRoot || normPath.startsWith('$normRoot/');
+}
+
+bool _isVirtualFsRoot(String root) {
+  final norm = _normalizeRemoteDir(root);
+  return norm == '/proc' ||
+      norm.startsWith('/proc/') ||
+      norm == '/sys' ||
+      norm.startsWith('/sys/') ||
+      norm == '/dev' ||
+      norm.startsWith('/dev/');
+}
+
+bool _isSharedTempDir(String dir) {
+  final norm = _normalizeRemoteDir(dir);
+  return norm == '/tmp' ||
+      norm.startsWith('/tmp/') ||
+      norm == '/private/tmp' ||
+      norm.startsWith('/private/tmp/') ||
+      norm == '/var/tmp' ||
+      norm.startsWith('/var/tmp/');
+}
+
+bool _isRetryableMkdirDirError(Object error) {
+  if (error is TimeoutException ||
+      error is SocketException ||
+      error is SSHStateError) {
+    return false;
+  }
+  if (error is MonitorHttpErr) {
+    return error.type == MonitorHttpErrType.forbidden ||
+        error.type == MonitorHttpErrType.notGranted ||
+        error.type == MonitorHttpErrType.unknown;
+  }
+  if (error is SftpStatusError) {
+    // SFTP status codes: 2 = noSuchFile, 3 = permissionDenied, 4 = failure,
+    // 8 = opUnsupported (e.g. read-only mount or restricted root).
+    return error.code == 2 ||
+        error.code == 3 ||
+        error.code == 4 ||
+        error.code == 8;
+  }
+  if (error is FileSystemException || error is ScpShellException) {
+    return true;
+  }
+  return false;
+}
+
+Future<T> _awaitWithTimeout<T>(
+  Future<T> future,
+  Duration timeout, {
+  Future<void> Function(T value)? onLateValue,
+}) => future.timeout(
+  timeout,
+  onTimeout: () {
+    unawaited(
+      future.then(
+        (late) async {
+          if (onLateValue != null) {
+            try {
+              await onLateValue(late);
+            } catch (_) {}
+          }
+        },
+        onError: (_) {},
+      ),
+    );
+    throw TimeoutException('Remote clipboard image operation timed out');
+  },
+);
+
+Future<bool> _isRemoteDirectory(FileBackend backend, String path) async {
+  try {
+    final entry = await backend.stat(path, followLinks: true);
+    return entry?.kind == FileKind.dir;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<({List<String> candidates, bool unconfined})>
+_remotePasteBaseDirCandidates(FileBackend backend) async {
+  final List<String> roots;
+  try {
+    roots = await backend.reachableRoots();
+  } catch (_) {
+    // Do not treat a failing `reachableRoots()` (e.g. 403/network error on a
+    // Monitor agent) as unconfined; fail fast instead of probing extra paths.
+    return (candidates: const <String>[], unconfined: false);
+  }
+
+  final candidates = <String>[];
+  void addCandidate(String? raw) {
+    if (raw == null) return;
+    final valid = _validateRemoteBaseDir(
+      raw,
+      windowsPaths: backend.traits.windowsPaths,
+    );
+    if (valid != null && !candidates.contains(valid)) {
+      candidates.add(valid);
+    }
+  }
+
+  if (roots.isEmpty) {
+    if (!backend.traits.windowsPaths) {
+      addCandidate('/tmp');
+    }
+    return (candidates: candidates, unconfined: true);
+  }
+
+  if (!backend.traits.windowsPaths &&
+      roots.any((r) => _isPathWithinRoot('/tmp', r))) {
+    addCandidate('/tmp');
+  }
+  for (final root in roots) {
+    if (_isVirtualFsRoot(root)) continue;
+    addCandidate(root);
+  }
+  return (candidates: candidates, unconfined: false);
+}
+
+Future<void> _pruneRemotePasteDirs(
+  FileBackend backend,
+  String baseDir, {
+  required String keepDirName,
+  DateTime? referenceNow,
+  Duration? timeout,
+}) async {
+  final normBase = _normalizeRemoteDir(baseDir);
+  // Shared temp directories are cleaned by the remote OS and can hold many
+  // entries owned by other users; only prune fallback directories.
+  if (_isSharedTempDir(normBase)) return;
+  final stepTimeout =
+      timeout ?? debugRemotePruneTimeoutOverride ?? _remotePruneTimeout;
+  final deadline = Stopwatch()..start();
+  try {
+    final cutoff = (referenceNow ?? DateTime.now()).subtract(_pasteTempTtl);
+    final entries = await _awaitWithTimeout(
+      backend.list(normBase),
+      stepTimeout,
+    );
+    var pruned = 0;
+    for (final entry in entries) {
+      if (pruned >= _maxRemotePruneCount || deadline.elapsed >= stepTimeout) {
+        break;
+      }
+      if (entry.kind != FileKind.dir) continue;
+      if (!_strictRemotePasteDirNameRe.hasMatch(entry.name)) continue;
+      if (entry.name == keepDirName) continue;
+      final modified = entry.modified;
+      if (modified == null || !modified.isBefore(cutoff)) continue;
+      final remaining = stepTimeout - deadline.elapsed;
+      if (remaining <= Duration.zero) break;
+      try {
+        await _awaitWithTimeout(
+          backend.remove(_joinRemotePosix(normBase, entry.name), recursive: true),
+          remaining,
+        );
+        pruned++;
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
+bool _canAttemptRemoteImagePaste(TerminalSession session) {
+  if (debugOpenRemoteFileBackendOverride != null) return true;
+  if (session.isClosed || session.foreground == null) return false;
+  final source = session.source;
+  if (source is! ServerSource) return false;
+  if (SpiRouteQuery.isLocalServer(source.spi)) return false;
+  final backend = session.backend;
+  if (backend == null || backend.isClosed) return false;
+  return switch (backend) {
+    SshShellBackend(:final client) => !client.isClosed,
+    MoshShellBackend(:final client) => !client.isClosed,
+    MonitorShellBackend() => true,
+    _ => false,
+  };
+}
+
+Future<FileBackend?> _openRemoteFileBackendForSession(
+  TerminalSession session, {
+  required Duration timeout,
+}) async {
+  final override = debugOpenRemoteFileBackendOverride;
+  if (override != null) return override(session);
+  if (!_canAttemptRemoteImagePaste(session)) return null;
+  final source = session.source as ServerSource;
+  final backend = session.backend!;
+  final transport =
+      source.spi.sshUsage?.fileTransport ?? SshFileTransport.sftp;
+  return switch (backend) {
+    SshShellBackend(:final client) when !client.isClosed => openSshFileBackend(
+      client,
+      transport: transport,
+      timeout: timeout,
+    ),
+    MoshShellBackend(:final client) when !client.isClosed => openSshFileBackend(
+      client,
+      transport: transport,
+      timeout: timeout,
+    ),
+    MonitorShellBackend() => backend.openFileBackend(permissions: true),
+    _ => null,
+  };
+}
+
+/// Cancellation and artifact tracker for [uploadRemoteClipboardImage].
+@visibleForTesting
+final class RemoteImageUploadCancel {
+  bool cancelled = false;
+  String? createdDirPath;
+}
+
+/// Uploads [pngBytes] into a newly created private temporary directory on
+/// [backend] and returns the remote paths for pasting and cleanup.
+///
+/// The directory uses a 128-bit random suffix (`mkdir` + `0700` + atomic
+/// no-replace `write` + `0600`) so shared `/tmp` symlink races cannot redirect
+/// the write. On POSIX paths, `chmod` failures abort and clean up instead of
+/// writing screenshots into a world-readable directory. If a candidate base
+/// directory is read-only or refuses `mkdir`, the next permitted candidate is
+/// tried. Partial state is removed on failure or cancellation.
+@visibleForTesting
+Future<
+  ({
+    String baseDir,
+    String dirName,
+    String dirPath,
+    String pastedPath,
+    DateTime? remoteNow,
+  })?
+>
+uploadRemoteClipboardImage(
+  FileBackend backend,
+  Uint8List pngBytes, {
+  RemoteImageUploadCancel? cancel,
+}) async {
+  final (:candidates, :unconfined) = await _remotePasteBaseDirCandidates(
+    backend,
+  );
+
+  ({String baseDir, String dirName, String dirPath})? chosen;
+  Object? lastDirError;
+
+  Future<({String baseDir, String dirName, String dirPath})?> tryBaseDir(
+    String baseDir,
+  ) async {
+    if (cancel?.cancelled == true) return null;
+    if (!await _isRemoteDirectory(backend, baseDir)) return null;
+    final dirName = '$_pasteTempPrefix${_randomPasteToken()}';
+    final dirPath = _joinRemotePosix(baseDir, dirName);
+    try {
+      await backend.mkdir(dirPath);
+      cancel?.createdDirPath = dirPath;
+      return (baseDir: baseDir, dirName: dirName, dirPath: dirPath);
+    } catch (e) {
+      if (_isRetryableMkdirDirError(e)) {
+        lastDirError = e;
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  for (final baseDir in candidates) {
+    chosen = await tryBaseDir(baseDir);
+    if (chosen != null) break;
+  }
+
+  // Lazy home fallback for unconfined backends (e.g. Windows OpenSSH without
+  // `/tmp`, or a read-only `/tmp`) so the common `/tmp` path pays no extra RTT.
+  if (chosen == null && unconfined && cancel?.cancelled != true) {
+    try {
+      final rawHome = await backend.resolvePath('.');
+      final validHome = _validateRemoteBaseDir(
+        rawHome,
+        windowsPaths: backend.traits.windowsPaths,
+      );
+      if (validHome != null && !candidates.contains(validHome)) {
+        chosen = await tryBaseDir(validHome);
+      }
+    } catch (_) {}
+  }
+
+  if (chosen == null) {
+    final err = lastDirError;
+    if (err != null) throw err;
+    return null;
+  }
+
+  final (:baseDir, :dirName, :dirPath) = chosen;
+  final filePath = '$dirPath/image.png';
+  final pastedPath = formatRemoteImagePastePath(
+    filePath,
+    windowsPaths: backend.traits.windowsPaths,
+  );
+  if (pastedPath == null) {
+    try {
+      await backend.remove(dirPath, recursive: true);
+    } catch (_) {}
+    cancel?.createdDirPath = null;
+    return null;
+  }
+
+  final isWindowsPath =
+      backend.traits.windowsPaths || _isWindowsRemotePath(dirPath);
+  final enforcePosixPerms = backend.traits.permissions && !isWindowsPath;
+
+  Future<void> removeCreatedDir() async {
+    if (cancel != null && cancel.createdDirPath != dirPath) return;
+    cancel?.createdDirPath = null;
+    try {
+      await backend.remove(dirPath, recursive: true);
+    } catch (_) {}
+  }
+
+  try {
+    if (cancel?.cancelled == true) {
+      await removeCreatedDir();
+      return null;
+    }
+    if (enforcePosixPerms) {
+      await backend.chmod(dirPath, 0x1C0); // 0700
+    }
+    if (cancel?.cancelled == true) {
+      await removeCreatedDir();
+      return null;
+    }
+    await backend.write(
+      filePath,
+      () => Stream<List<int>>.value(pngBytes),
+      size: pngBytes.length,
+      replace: false,
+    );
+    if (cancel?.cancelled == true) {
+      await removeCreatedDir();
+      return null;
+    }
+    if (enforcePosixPerms) {
+      await backend.chmod(filePath, 0x180); // 0600
+    }
+    if (cancel?.cancelled == true) {
+      await removeCreatedDir();
+      return null;
+    }
+  } catch (_) {
+    await removeCreatedDir();
+    rethrow;
+  }
+
+  DateTime? remoteNow;
+  if (!_isSharedTempDir(baseDir)) {
+    try {
+      remoteNow = (await backend.stat(dirPath))?.modified;
+    } catch (_) {}
+  }
+
+  return (
+    baseDir: baseDir,
+    dirName: dirName,
+    dirPath: dirPath,
+    pastedPath: pastedPath,
+    remoteNow: remoteNow,
+  );
+}
+
 /// Unified terminal paste handler wired into `TerminalView.onPaste` and
 /// right-click paste across all terminal hosts (#2401):
 /// - Plain text on clipboard -> bracketed paste via [TerminalViewState.paste].
@@ -229,17 +772,21 @@ String quotePathForLocalShell(
 ///   - Non-`Ctrl+V` paste (right-click, toolbar, `Ctrl+Shift+V`,
 ///     `Shift+Insert`, `Cmd+V`) -> writes a private temporary PNG and pastes
 ///     its shell-safe path.
+/// - No plain text, remote SSH/Monitor terminal with an image on the OS
+///   clipboard -> uploads a private temporary PNG via the active session's
+///   [FileBackend] (SFTP/SCP/Monitor) and pastes the remote path via
+///   [TerminalSession.typeAsApp] so workspace sync input never mirrors it to
+///   other hosts.
 /// - Empty clipboard (neither text nor image) -> no-op (never sends stray `^V`).
 Future<void> pasteIntoTerminal({
   required GlobalKey<TerminalViewState> termKey,
   required bool isLocal,
   String? shellPath,
+  TerminalSession? session,
 }) async {
   final initial = termKey.currentState;
   if (initial == null || !initial.mounted || initial.widget.readOnly) return;
   final expectedTerminal = initial.widget.terminal;
-  if (_pastingTerminals[expectedTerminal] == true) return;
-  _pastingTerminals[expectedTerminal] = true;
   final plainCtrlV = _isPlainCtrlVPasteTrigger();
 
   TerminalViewState? liveState() {
@@ -253,40 +800,213 @@ Future<void> pasteIntoTerminal({
     return current;
   }
 
+  String? text;
   try {
-    String? text;
-    try {
-      final data = await Clipboard.getData(Clipboard.kTextPlain);
-      text = data?.text;
-    } on PlatformException {
-      text = null;
-    }
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    text = data?.text;
+  } on PlatformException {
+    text = null;
+  }
 
-    if (text != null && text.isNotEmpty) {
-      liveState()?.paste(text);
-      return;
-    }
+  // Plain text paste is never blocked by an in-flight remote image upload.
+  if (text != null && text.isNotEmpty) {
+    liveState()?.paste(text);
+    return;
+  }
 
-    if (!isLocal) return;
+  if (_imagePasteInFlight[expectedTerminal] == true) return;
+  _imagePasteInFlight[expectedTerminal] = true;
 
-    if (plainCtrlV) {
-      if (!await _checkClipboardHasImage()) return;
-      liveState()?.sendTerminalKey(TerminalKey.keyV, ctrl: true);
-      return;
-    }
+  try {
+    if (isLocal) {
+      if (plainCtrlV) {
+        if (!await _checkClipboardHasImage()) return;
+        liveState()?.sendTerminalKey(TerminalKey.keyV, ctrl: true);
+        return;
+      }
 
-    final pngBytes = await _readClipboardImagePng();
-    if (pngBytes == null || pngBytes.isEmpty) return;
-    final path = await _writeTempClipboardImage(pngBytes);
-    if (path == null) return;
-    liveState()?.paste(
-      quotePathForLocalShell(
+      final pngBytes = await _readClipboardImagePng();
+      if (pngBytes == null || pngBytes.isEmpty) return;
+      final path = await _writeTempClipboardImage(pngBytes);
+      if (path == null || _hasControlChars(path)) return;
+      final formatted = quotePathForLocalShell(
         path,
         shellPath: shellPath ?? LocalShellBackend.shellPath,
-      ),
-    );
+      );
+      final target = liveState();
+      if (target == null) return;
+      if (session != null) {
+        session.typeAsApp(() => target.paste(formatted));
+      } else {
+        target.paste(formatted);
+      }
+      return;
+    }
+
+    if (session == null || !_canAttemptRemoteImagePaste(session)) return;
+    final expectedBackend = session.backend;
+    final expectedForeground = session.foreground;
+
+    final pngBytes = await _readClipboardImagePng();
+    if (pngBytes == null ||
+        pngBytes.isEmpty ||
+        pngBytes.length > _maxRemotePasteImageBytes) {
+      return;
+    }
+
+    final totalTimeout =
+        debugRemotePasteTimeoutOverride ?? _remotePasteTimeout;
+    final pruneTimeout =
+        debugRemotePruneTimeoutOverride ?? _remotePruneTimeout;
+    final elapsed = Stopwatch()..start();
+
+    Duration remainingBudget() {
+      final left = totalTimeout - elapsed.elapsed;
+      return left > Duration.zero ? left : Duration.zero;
+    }
+
+    FileBackend? remoteBackend;
+    final cancel = RemoteImageUploadCancel();
+    var handedOffClose = false;
+
+    Future<void> cleanupDirOn(FileBackend backend, String dirPath) async {
+      try {
+        await _awaitWithTimeout(
+          backend.remove(dirPath, recursive: true),
+          pruneTimeout,
+        );
+      } catch (_) {}
+    }
+
+    Future<void> executeOn(FileBackend activeBackend) async {
+      final budget = remainingBudget();
+      if (budget <= Duration.zero) {
+        throw TimeoutException('Remote clipboard image upload timed out');
+      }
+      try {
+        final uploaded = await _awaitWithTimeout(
+          uploadRemoteClipboardImage(activeBackend, pngBytes, cancel: cancel),
+          budget,
+          onLateValue: (late) async {
+            if (late != null) {
+              await cleanupDirOn(activeBackend, late.dirPath);
+            }
+          },
+        );
+        if (uploaded == null) return;
+
+        final target = liveState();
+        final sessionUnchanged =
+            !session.isClosed &&
+            identical(session.backend, expectedBackend) &&
+            identical(session.foreground, expectedForeground);
+        if (target == null || !sessionUnchanged) {
+          cancel.createdDirPath = null;
+          await cleanupDirOn(activeBackend, uploaded.dirPath);
+          return;
+        }
+
+        cancel.createdDirPath = null;
+        session.typeAsApp(() => target.paste(uploaded.pastedPath));
+        if (identical(activeBackend, remoteBackend)) {
+          final backendToClose = activeBackend;
+          handedOffClose = true;
+          unawaited(
+            () async {
+              try {
+                await _pruneRemotePasteDirs(
+                  backendToClose,
+                  uploaded.baseDir,
+                  keepDirName: uploaded.dirName,
+                  referenceNow: uploaded.remoteNow,
+                  timeout: pruneTimeout,
+                );
+              } finally {
+                try {
+                  await backendToClose.close();
+                } catch (_) {}
+              }
+            }(),
+          );
+        } else {
+          // Inside `MonitorFileBackend.runPinned`, finish bounded pruning before
+          // releasing the pinned lease so the prune stays on the exact same node.
+          await _pruneRemotePasteDirs(
+            activeBackend,
+            uploaded.baseDir,
+            keepDirName: uploaded.dirName,
+            referenceNow: uploaded.remoteNow,
+            timeout: pruneTimeout,
+          );
+        }
+      } catch (_) {
+        cancel.cancelled = true;
+        final createdDir = cancel.createdDirPath;
+        if (createdDir != null) {
+          cancel.createdDirPath = null;
+          await cleanupDirOn(activeBackend, createdDir);
+        }
+        rethrow;
+      }
+    }
+
+    try {
+      final openFuture = _openRemoteFileBackendForSession(
+        session,
+        timeout: totalTimeout,
+      );
+      remoteBackend = await _awaitWithTimeout(
+        openFuture,
+        remainingBudget(),
+        onLateValue: (late) async {
+          await late?.close();
+        },
+      );
+      if (remoteBackend == null) return;
+
+      if (remoteBackend is MonitorFileBackend) {
+        final monitorBackend = remoteBackend;
+        var enteredExecute = false;
+        final dialBudget = remainingBudget();
+        if (dialBudget <= Duration.zero) {
+          throw TimeoutException('Monitor file backend dial timed out');
+        }
+        final dialTimer = Timer(dialBudget, () {
+          if (!enteredExecute) {
+            unawaited(monitorBackend.close().catchError((_) {}));
+          }
+        });
+        try {
+          await _awaitWithTimeout(
+            monitorBackend.runPinned((pinned) {
+              enteredExecute = true;
+              dialTimer.cancel();
+              return executeOn(pinned);
+            }),
+            dialBudget + pruneTimeout * 2,
+          );
+        } finally {
+          dialTimer.cancel();
+        }
+      } else {
+        await executeOn(remoteBackend);
+      }
+    } catch (e, s) {
+      cancel.cancelled = true;
+      final createdDir = cancel.createdDirPath;
+      if (createdDir != null && remoteBackend != null) {
+        await cleanupDirOn(remoteBackend, createdDir);
+      }
+      Loggers.app.warning('Remote clipboard image paste failed', e, s);
+    } finally {
+      if (!handedOffClose && remoteBackend != null) {
+        try {
+          await remoteBackend.close();
+        } catch (_) {}
+      }
+    }
   } finally {
-    _pastingTerminals[expectedTerminal] = null;
+    _imagePasteInFlight[expectedTerminal] = null;
   }
 }
 

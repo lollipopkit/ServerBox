@@ -1528,6 +1528,7 @@ class _SnippetRunViewState extends State<_SnippetRunView> {
                             _sess.source,
                             session: _sess,
                           ),
+                          session: _sess,
                         ),
                       ),
                       onKeyEvent: (focusNode, event) => _ctrlACShortcuts.handle(

@@ -571,6 +571,15 @@ void main() {
       return;
     }
     try {
+      if (Process.runSync('tmux', ['-V']).exitCode != 0) {
+        markTestSkipped('tmux is not installed');
+        return;
+      }
+    } on ProcessException {
+      markTestSkipped('tmux is not installed');
+      return;
+    }
+    try {
       final result = Process.runSync('vim', ['--version']);
       if (result.exitCode != 0) {
         markTestSkipped('vim is not installed');
@@ -674,6 +683,8 @@ Future<Process> _startTmuxControlProcess(
   List<String> paneCommand = const ['cat'],
 }) async {
   final tmuxArgs = [
+    '-f',
+    '/dev/null',
     '-L',
     socketName,
     '-u',
@@ -685,6 +696,10 @@ Future<Process> _startTmuxControlProcess(
   ];
   final environment = {
     ...Platform.environment,
+    // Ensure tmux's default-shell is POSIX sh even when the host user's login
+    // shell is fish/csh/nushell, so respawn-pane/new-window test scripts parse
+    // portably.
+    'SHELL': '/bin/sh',
     'TMUX_TMPDIR': tmpDir,
     // A test can itself run beneath tmux; the nested-session marker would make
     // this independent server look like a nested client.

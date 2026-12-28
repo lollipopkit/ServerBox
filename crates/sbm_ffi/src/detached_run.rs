@@ -45,6 +45,16 @@ pub fn start_command(entry: SudoEntry) -> String {
         }
         _ => entry.wrap(r#"sh "$d/script""#),
     };
+    // In the no-`setsid` fallback, only real `bash` safely assigns background
+    // jobs their own process group via `set -m` without claiming a controlling
+    // tty or SIGHUPing jobs on exit:
+    // - dash/ash's `setjobctl` loops on `tcgetpgrp` + `SIGTTIN` and spins at
+    //   100% CPU when invoked from a background process group with `SIGTTIN`
+    //   ignored (e.g. under `cargo nextest` or non-foreground tty sessions).
+    // - zsh aborts the script with `can't change option: -m` when there is no
+    //   controlling tty, and SIGHUPs monitored jobs on shell exit when there is.
+    // Probing `shopt -q` alongside `BASH_VERSION` prevents an inherited
+    // `BASH_VERSION` env var from tricking dash/ash into enabling `set -m`.
     format!(
         r#"{read}m=$(umask)
 umask 077
@@ -65,7 +75,7 @@ RUN
 if command -v setsid >/dev/null 2>&1; then
   {feed}setsid sh "$d/run" "$d" "$m"{stdin} >/dev/null 2>&1 &
 else
-  set -m
+  if [ -n "${{BASH_VERSION:-}}" ] && shopt -q 2>/dev/null; then set -m; fi
   {feed}nohup sh "$d/run" "$d" "$m"{stdin} >/dev/null 2>&1 &
 fi
 bg=$!
@@ -409,6 +419,184 @@ mod tests {
         assert!(bystander.try_wait().unwrap().is_none(), "unrelated process must not be signalled");
         let _ = bystander.kill();
         let _ = bystander.wait();
+    }
+
+    /// Regression test: in a background process group attached to a real
+    /// controlling tty with `SIGTTIN` ignored (even on headless CI without an
+    /// inherited tty) and even with a spoofed `BASH_VERSION` env var, `dash`
+    /// without `setsid` must not invoke `set -m` and spin on `tcgetpgrp`.
+    #[test]
+    fn dash_without_setsid_does_not_hang_in_background_pgrp() {
+        use std::os::unix::process::CommandExt;
+
+        let Some(dash) = ["/bin/dash", "/usr/bin/dash"].into_iter().find(|p| std::path::Path::new(p).exists()) else {
+            return;
+        };
+        let tools = ["id", "find", "rm", "mktemp", "cat", "mv", "tail", "head", "base64", "sleep", "nohup", "pgrep", "ps", "tr", "touch"];
+        let bin = tempfile::tempdir().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(dash, bin.path().join("sh")).unwrap();
+        for tool in tools {
+            if let Some(program) = ["/bin", "/usr/bin"].iter().map(|d| format!("{d}/{tool}")).find(|p| std::path::Path::new(p).exists()) {
+                std::os::unix::fs::symlink(program, bin.path().join(tool)).unwrap();
+            }
+        }
+
+        // Allocate a real PTY via standard POSIX libc APIs (no -lutil needed)
+        // so the test exercises dash's `/dev/tty` `tcgetpgrp` loop even on
+        // headless CI runners.
+        struct FdGuard(libc::c_int);
+        impl Drop for FdGuard {
+            fn drop(&mut self) {
+                if self.0 >= 0 {
+                    unsafe { libc::close(self.0) };
+                }
+            }
+        }
+        let master = FdGuard(unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) });
+        assert!(master.0 >= 0, "posix_openpt failed: {}", std::io::Error::last_os_error());
+        assert_eq!(
+            unsafe { libc::fcntl(master.0, libc::F_SETFD, libc::FD_CLOEXEC) },
+            0,
+            "fcntl(master, FD_CLOEXEC) failed: {}",
+            std::io::Error::last_os_error()
+        );
+        assert_eq!(unsafe { libc::grantpt(master.0) }, 0, "grantpt failed: {}", std::io::Error::last_os_error());
+        assert_eq!(unsafe { libc::unlockpt(master.0) }, 0, "unlockpt failed: {}", std::io::Error::last_os_error());
+        let slave_name = unsafe { libc::ptsname(master.0) };
+        assert!(!slave_name.is_null(), "ptsname failed: {}", std::io::Error::last_os_error());
+        let slave = FdGuard(unsafe { libc::open(slave_name, libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) });
+        assert!(slave.0 >= 0, "open(slave) failed: {}", std::io::Error::last_os_error());
+
+        let input_path = tmp.path().join("input");
+        std::fs::write(&input_path, b"echo ok").unwrap();
+        let input_file = std::fs::File::open(&input_path).unwrap();
+
+        let master_fd = master.0;
+        let slave_fd = slave.0;
+        let mut cmd = Command::new(bin.path().join("sh"));
+        cmd.args(["-c", &start_command(SudoEntry::Direct)])
+            .env("PATH", bin.path())
+            .env("TMPDIR", tmp.path())
+            .env("BASH_VERSION", "5.0-spoofed")
+            .stdin(Stdio::from(input_file))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // SAFETY: Only async-signal-safe POSIX syscalls are used inside `pre_exec`.
+        // The intermediate process becomes session leader & foreground pgrp of
+        // `slave_fd`, then forks the actual `dash` child into a separate
+        // background pgrp with `SIGTTIN` ignored — guaranteeing `tcgetpgrp != pgrp`.
+        // Because stdin comes from a file rather than a pipe fed after `spawn()`,
+        // `dash` completes and the intermediate leader exits before `spawn()`
+        // waits for the internal CLOEXEC pipe to close.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if libc::ioctl(slave_fd, libc::TIOCSCTTY as _, 0 as libc::c_int) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let pid = libc::fork();
+                if pid < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if pid > 0 {
+                    // Close inherited stdio/master fds while keeping `slave_fd`
+                    // open so the PTY stays alive and this session leader stays
+                    // the foreground pgrp until `dash` exits (bounded to 8s so
+                    // a regression cannot leak a spinning child).
+                    libc::close(0);
+                    libc::close(1);
+                    libc::close(2);
+                    libc::close(master_fd);
+                    let mut status: libc::c_int = 0;
+                    for _ in 0..160 {
+                        let waited = libc::waitpid(pid, &mut status, libc::WNOHANG);
+                        if waited == pid {
+                            let code = if libc::WIFEXITED(status) { libc::WEXITSTATUS(status) } else { 128 };
+                            libc::_exit(code);
+                        }
+                        if waited < 0 {
+                            if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                                continue;
+                            }
+                            libc::_exit(126);
+                        }
+                        let mut pfd = libc::pollfd { fd: -1, events: 0, revents: 0 };
+                        libc::poll(&mut pfd, 0, 50);
+                    }
+                    libc::kill(-pid, libc::SIGKILL);
+                    libc::kill(pid, libc::SIGKILL);
+                    libc::waitpid(pid, &mut status, 0);
+                    libc::_exit(124);
+                }
+                if libc::setpgid(0, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                libc::signal(libc::SIGTTIN, libc::SIG_IGN);
+                libc::close(master_fd);
+                libc::close(slave_fd);
+                Ok(())
+            });
+        }
+        let child = cmd.spawn().unwrap();
+        drop(slave);
+        let output = child.wait_with_output().unwrap();
+        drop(master);
+
+        let said = String::from_utf8_lossy(&output.stdout);
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "dash start failed ({}): stdout={said:?} stderr={err:?}", output.status);
+        let run = find_run(&said).unwrap_or_else(|| panic!("no run marker: stdout={said:?} stderr={err:?}"));
+        assert_eq!(finish(run), (RunState::Ended(0), b"ok\n".to_vec()));
+        sh(&stop_command(run, SudoEntry::Direct), "");
+    }
+
+    /// Regression test: without a controlling tty or `setsid`, `zsh` must not
+    /// execute `set -m` (which aborts the script with `can't change option: -m`).
+    #[test]
+    fn zsh_without_tty_or_setsid_starts_and_stops() {
+        use std::os::unix::process::CommandExt;
+
+        let Some(zsh) = ["/bin/zsh", "/usr/bin/zsh"].into_iter().find(|p| std::path::Path::new(p).exists()) else {
+            return;
+        };
+        let tools = ["id", "find", "rm", "mktemp", "cat", "mv", "tail", "head", "base64", "sleep", "nohup", "pgrep", "ps", "tr", "touch"];
+        let bin = tempfile::tempdir().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(zsh, bin.path().join("sh")).unwrap();
+        for tool in tools {
+            if let Some(program) = ["/bin", "/usr/bin"].iter().map(|d| format!("{d}/{tool}")).find(|p| std::path::Path::new(p).exists()) {
+                std::os::unix::fs::symlink(program, bin.path().join(tool)).unwrap();
+            }
+        }
+
+        let mut cmd = Command::new(bin.path().join("sh"));
+        cmd.args(["-c", &start_command(SudoEntry::Direct)])
+            .env("PATH", bin.path())
+            .env("TMPDIR", tmp.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // SAFETY: `setsid` is async-signal-safe and detaches from any controlling tty.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = cmd.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(b"echo ok-zsh").unwrap();
+        let output = child.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "zsh start failed ({}): stdout={said:?} stderr={err:?}", output.status);
+        let run = find_run(&said).unwrap_or_else(|| panic!("no run marker: stdout={said:?} stderr={err:?}"));
+        assert_eq!(finish(run), (RunState::Ended(0), b"ok-zsh\n".to_vec()));
+        sh(&stop_command(run, SudoEntry::Direct), "");
     }
 
     #[test]
