@@ -7842,4 +7842,90 @@ class AppLocalizationsDe extends AppLocalizations {
   String terminalImageTooLarge(int maxMb) {
     return 'Bild überschreitet das Limit von $maxMb MiB';
   }
+
+  @override
+  String get routeVia => 'Verbindungsweg';
+
+  @override
+  String get routeViaPrivateTip =>
+      'Private IP — außerhalb des LANs ist ein Hop oder eine Ausweichroute nötig';
+
+  @override
+  String get routeMultiShort => 'Multi-Route';
+
+  @override
+  String get routeMultiTitle => 'Mehrere Routen (LAN + WAN)';
+
+  @override
+  String get routeMultiDesc =>
+      'Direktes LAN behalten und Tailscale-, Jump- oder Proxy-Fallback ergänzen';
+
+  @override
+  String get routeGuideTitle => 'Routing-Übersicht';
+
+  @override
+  String get routeGuideJumpShort => 'Jump-Host';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'Ziel liegt in einem privaten Subnetz und ist über einen öffentlichen Bastion-Server erreichbar.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'Auf + einer Verbindung oder Route tippen, um Hops zu verketten (z. B. Proxy → Bastion → Ziel).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'Mit „Auf andere anwenden“ dieselbe Hop-Kette auf mehrere Server übertragen.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'SSH oder Monitor über einen lokalen oder Firmen-SOCKS5-/HTTP-Proxy verbinden.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'Proxys werden als geteilte Knoten gespeichert und lassen sich mit einem Tipp wiederverwenden.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'Bei aktivem System-Tailscale-VPN „Direkt“ belassen; ohne System-VPN oder mit Headscale integriertes Tailscale wählen.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'Für Ziele hinter einem Subnetz-Router (nicht in den Peers) stattdessen „Über einen Server“ über das Gateway nutzen.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'Mehrere Routen auf einem Server konfigurieren (z. B. LAN zu Hause + Tailscale/Jump unterwegs), statt Karten zu duplizieren.';
+
+  @override
+  String get routeGuideMultiDial =>
+      'Sequenziell wechselt der Reihe nach bei Fehlern; Parallel (Race) wählt alle aktiven Routen parallel an und nimmt die schnellste.';
+
+  @override
+  String get routeGuideConfigureJump => 'Jump-Server einrichten';
+
+  @override
+  String get routeGuideConfigureProxy => 'Proxy einrichten';
+
+  @override
+  String get routeGuideConfigureTs => 'Tailscale einrichten';
+
+  @override
+  String get routeGuideEnableMulti => 'Ausweichroute hinzufügen (Erweitert)';
+
+  @override
+  String get routeQuickAddHop => 'Proxy / Jump / Tailscale hinzufügen';
+
+  @override
+  String get routeSwitchAdvancedTitle => 'In den erweiterten Modus gewechselt';
+
+  @override
+  String get routeFailedSetupHop => 'Proxy / Jump einrichten';
+
+  @override
+  String get routeFailedSetupTailscale => 'Tailscale einrichten';
+
+  @override
+  String get routeFailedAddFallback => 'Ausweichroute hinzufügen';
 }

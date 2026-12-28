@@ -9251,5 +9251,105 @@
         "type": "int"
       }
     }
+  },
+  "routeVia": "Route via",
+  "@routeVia": {
+    "description": "Label for the connection path / hop row in Simple mode."
+  },
+  "routeViaPrivateTip": "Private IP — add a hop or fallback route outside LAN",
+  "@routeViaPrivateTip": {
+    "description": "Subtitle on the Route via row when the typed host is a private LAN IP."
+  },
+  "routeMultiShort": "Multi-route",
+  "@routeMultiShort": {
+    "description": "Short chip label for configuring multiple routes in Advanced mode."
+  },
+  "routeMultiTitle": "Multiple routes (LAN + WAN)",
+  "@routeMultiTitle": {
+    "description": "Choice title for switching to Advanced mode to add a fallback route."
+  },
+  "routeMultiDesc": "Keep direct LAN and add a Tailscale, jump, or proxy fallback",
+  "@routeMultiDesc": {
+    "description": "Subtitle explaining multiple routes in Advanced mode."
+  },
+  "routeGuideTitle": "Routing guide",
+  "@routeGuideTitle": {
+    "description": "Title for the on-demand routing topology guide sheet."
+  },
+  "routeGuideJumpShort": "Jump",
+  "@routeGuideJumpShort": {
+    "description": "Short label for jump server hop."
+  },
+  "routeGuideJumpWhen": "Target is on a private subnet reachable from a public bastion server.",
+  "@routeGuideJumpWhen": {
+    "description": "Guide bullet explaining when to use a jump server."
+  },
+  "routeGuideJumpChain": "Tap + on a topology link or route to chain hops (e.g. Proxy → Bastion → Target).",
+  "@routeGuideJumpChain": {
+    "description": "Guide bullet explaining multi-hop chaining."
+  },
+  "routeGuideJumpBatch": "Use \"Apply to others\" to push the same hop chain to multiple servers.",
+  "@routeGuideJumpBatch": {
+    "description": "Guide bullet explaining batch applying routes."
+  },
+  "routeGuideProxyWhen": "Dial SSH or Monitor through a local or corporate SOCKS5 / HTTP proxy.",
+  "@routeGuideProxyWhen": {
+    "description": "Guide bullet explaining when to use a network proxy."
+  },
+  "routeGuideProxyReuse": "Proxies are saved as shared nodes so other servers can reuse them in one tap.",
+  "@routeGuideProxyReuse": {
+    "description": "Guide bullet explaining shared proxy reuse."
+  },
+  "routeGuideTsWhen": "Keep Direct if system Tailscale VPN is on; pick Built-in Tailscale when no system VPN is running or with Headscale.",
+  "@routeGuideTsWhen": {
+    "description": "Guide bullet clarifying built-in Tailscale vs system VPN."
+  },
+  "routeGuideTsSubnet": "For targets behind a subnet router (not in peers), relay through the gateway server instead.",
+  "@routeGuideTsSubnet": {
+    "description": "Guide bullet explaining subnet router targets."
+  },
+  "routeGuideMultiWhen": "Configure multiple routes on one server (e.g. LAN direct at home + Tailscale or jump away) instead of duplicating cards.",
+  "@routeGuideMultiWhen": {
+    "description": "Guide bullet explaining multi-route setups in Advanced mode."
+  },
+  "routeGuideMultiDial": "Sequential fails over in order; Race dials all enabled routes in parallel and uses the fastest.",
+  "@routeGuideMultiDial": {
+    "description": "Guide bullet explaining Sequential vs Race dial modes."
+  },
+  "routeGuideConfigureJump": "Configure jump server",
+  "@routeGuideConfigureJump": {
+    "description": "Primary button in routing guide to set up a jump server."
+  },
+  "routeGuideConfigureProxy": "Configure proxy",
+  "@routeGuideConfigureProxy": {
+    "description": "Primary button in routing guide to set up a proxy."
+  },
+  "routeGuideConfigureTs": "Configure Tailscale",
+  "@routeGuideConfigureTs": {
+    "description": "Primary button in routing guide to set up Tailscale."
+  },
+  "routeGuideEnableMulti": "Add fallback route (Advanced)",
+  "@routeGuideEnableMulti": {
+    "description": "Primary button in routing guide to switch to Advanced mode and add a fallback route."
+  },
+  "routeQuickAddHop": "Add proxy / jump / Tailscale",
+  "@routeQuickAddHop": {
+    "description": "Inline chip label on a direct route row in Advanced mode."
+  },
+  "routeSwitchAdvancedTitle": "Switched to Advanced mode",
+  "@routeSwitchAdvancedTitle": {
+    "description": "Banner title after auto-switching from Simple to Advanced mode via quick route setup."
+  },
+  "routeFailedSetupHop": "Configure proxy / jump",
+  "@routeFailedSetupHop": {
+    "description": "Action button on a failed connection notice to configure a proxy or jump server."
+  },
+  "routeFailedSetupTailscale": "Configure Tailscale",
+  "@routeFailedSetupTailscale": {
+    "description": "Action button on a failed Tailscale connection notice."
+  },
+  "routeFailedAddFallback": "Add fallback route",
+  "@routeFailedAddFallback": {
+    "description": "Action button on a failed private-LAN connection notice to add a WAN fallback route."
   }
 }

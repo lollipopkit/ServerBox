@@ -582,12 +582,14 @@ extension _Actions on _ServerEditPageState {
       }
       if (!_validateSimpleBeforeAdvanced()) return;
       _switchUndo.value = null;
+      _advancedSwitchUndo.value = null;
       _simpleNeedsDirectHost.value = false;
       _commitAdvancedDraft(_materializeSimpleDraftLenient());
       return;
     }
 
     final draft = _routeDraft.value;
+    _advancedSwitchUndo.value = null;
     final merged = draft.mergedMaps(
       serverId: _serverId,
       storeNodes: storeNodes,
@@ -944,6 +946,414 @@ extension _Actions on _ServerEditPageState {
     }
     _routeDraft.value = draft;
     _advancedMode.value = true;
+  }
+
+  _SwitchAdvancedUndo _captureAdvancedUndoSnapshot() => _SwitchAdvancedUndo(
+    previousDraft: _routeDraft.value,
+    previousClearedPending: Set<String>.of(_clearedPendingViaNodeIds),
+    previousIpText: _ipController.text,
+    previousMonitorUrl: _monitor.addrCtrl.text,
+    previousNeedsDirectHost: _simpleNeedsDirectHost.value,
+  );
+
+  void _undoSwitchToAdvanced() {
+    final undo = _advancedSwitchUndo.value;
+    if (undo == null) return;
+    _advancedSwitchUndo.value = null;
+    _clearedPendingViaNodeIds
+      ..clear()
+      ..addAll(undo.previousClearedPending);
+    if (_ipController.text != undo.previousIpText) {
+      _ipController.text = undo.previousIpText;
+    }
+    if (_monitor.addrCtrl.text != undo.previousMonitorUrl) {
+      _monitor.addrCtrl.text = undo.previousMonitorUrl;
+    }
+    _simpleNeedsDirectHost.value = undo.previousNeedsDirectHost;
+    _routeDraft.value = undo.previousDraft;
+    _advancedMode.value = false;
+  }
+
+  RouteGuideTab _defaultRouteGuideTab() {
+    if (_advancedMode.value) {
+      final draft = _routeDraft.value;
+      if (draft.routes.length > 1) return RouteGuideTab.multiRoute;
+      final storeNodes = {for (final n in ref.read(routeNodesProvider)) n.id: n};
+      final merged = draft.mergedMaps(
+        serverId: _serverId,
+        storeNodes: storeNodes,
+        storeCreds: const {},
+      );
+      final firstNode = draft.routes
+          .map((r) => merged.nodesById[r.nodeId])
+          .firstWhereOrNull((n) => n != null);
+      final host = switch (firstNode) {
+        SshNode(:final host) => host,
+        MonitorNode(:final url) => url.host,
+        _ => '',
+      };
+      if (detectSshHostHint(host, tailcatAvailable: _tailcatAvailable)?.kind ==
+          SimpleHostHintKind.tailscale) {
+        return RouteGuideTab.tailscale;
+      }
+      if (isPrivateLanHost(host)) return RouteGuideTab.jump;
+      return RouteGuideTab.proxy;
+    }
+    final raw = _useSsh.value ? _ipController.text : _monitor.addrCtrl.text;
+    if (detectSshHostHint(raw, tailcatAvailable: _tailcatAvailable)?.kind ==
+            SimpleHostHintKind.tailscale ||
+        detectMonitorUrlHint(raw)?.kind == SimpleHostHintKind.tailscale) {
+      return RouteGuideTab.tailscale;
+    }
+    if (isPrivateLanHost(raw) || isPrivateLanMonitorUrl(raw)) {
+      return RouteGuideTab.jump;
+    }
+    return RouteGuideTab.proxy;
+  }
+
+  Future<void> _openRouteGuide() async {
+    if (_switchingMode) return;
+    _switchingMode = true;
+    final RouteQuickAction? action;
+    try {
+      action = await showRouteGuideSheet(
+        context,
+        initialTab: _defaultRouteGuideTab(),
+      );
+    } finally {
+      _switchingMode = false;
+    }
+    if (action == null || !mounted) return;
+    await _runRouteQuickAction(
+      action,
+      forMonitor: !_useSsh.value && _useMonitorHttp.value,
+    );
+  }
+
+  Future<void> _runRouteQuickAction(
+    RouteQuickAction action, {
+    bool forMonitor = false,
+  }) async {
+    if (_switchingMode) return;
+    _switchingMode = true;
+    try {
+      if (_advancedMode.value) {
+        await _runAdvancedQuickAction(action);
+        return;
+      }
+      if (_local.value) return;
+
+      if (action == RouteQuickAction.multiRoute) {
+        if (!_validateSimpleBeforeAdvanced(allowSchemelessMonitor: forMonitor)) {
+          return;
+        }
+        final undoSnapshot = _captureAdvancedUndoSnapshot();
+        if (forMonitor) _ensureMonitorUrlScheme();
+        final materialized = _materializeSimpleDraftLenient();
+        _switchUndo.value = null;
+        _simpleNeedsDirectHost.value = false;
+        _advancedSwitchUndo.value = undoSnapshot;
+        _commitAdvancedDraft(materialized);
+        if (!mounted) return;
+        final otherIsLocal = _isOtherServerLocal();
+        final updated = await showRouteItemEditorSheet(
+          context,
+          ref: ref,
+          serverId: _serverId,
+          draft: _routeDraft.value,
+          routeIndex: null,
+          initialDestKind: forMonitor ? NodeKind.monitor : NodeKind.ssh,
+          allowLocal: LocalServer.isSupported && !otherIsLocal,
+          tailcatAvailable: _tailcatAvailable,
+          persistedCredIdsWithPwd: _persistedCredIdsWithPwd,
+        );
+        if (!mounted) return;
+        if (updated != null) {
+          _routeDraft.value = updated;
+        } else if (materialized.routes.isEmpty) {
+          _undoSwitchToAdvanced();
+        }
+        return;
+      }
+
+      final targetHost = forMonitor
+          ? _monitor.addrCtrl.text.trim()
+          : _ipController.text.trim();
+      final targetNodeId = forMonitor ? _simpleMonitorNodeId : _simpleSshNodeId;
+      final picked = await pickRouteHopForNode(
+        context,
+        ref: ref,
+        serverId: _serverId,
+        draft: const RouteDraftState(),
+        destKind: forMonitor ? NodeKind.monitor : NodeKind.ssh,
+        targetNodeId: targetNodeId,
+        targetHost: targetHost,
+        tailcatAvailable: _tailcatAvailable,
+        showMultiRouteOption: true,
+        directAction: action == RouteQuickAction.via ? null : action,
+      );
+      if (picked == null || !mounted || _advancedMode.value || _local.value) {
+        return;
+      }
+
+      switch (picked) {
+        case RouteHopPickDirect():
+          return;
+        case RouteHopPickMultiRoute():
+          // Release lock temporarily to re-enter multiRoute flow cleanly.
+          _switchingMode = false;
+          await _runRouteQuickAction(
+            RouteQuickAction.multiRoute,
+            forMonitor: forMonitor,
+          );
+          return;
+        case RouteHopPickUpdated(
+          :final draft,
+          :final viaNodeId,
+          :final overrideSshHost,
+        ):
+          if (!_validateSimpleBeforeAdvanced(
+            allowSchemelessMonitor: forMonitor,
+          )) {
+            return;
+          }
+          final undoSnapshot = _captureAdvancedUndoSnapshot();
+          final rawSshHost = _ipController.text.trim();
+          final hasSpecialSshSyntax =
+              !forMonitor &&
+              (_verifiedTailcatAddress(rawSshHost) != null ||
+                  parseCloudflaredCommand(rawSshHost) != null);
+
+          if (forMonitor) {
+            _ensureMonitorUrlScheme();
+          } else if (overrideSshHost != null && rawSshHost.isEmpty) {
+            _ipController.text = overrideSshHost;
+          } else if (!hasSpecialSshSyntax) {
+            _ipController.text = SshProxy.stripBrackets(_ipController.text);
+          }
+
+          final base = _materializeSimpleDraftLenient();
+          final freshStoreNodes = {for (final n in Stores.node.fetch()) n.id: n};
+          // Keep freshly materialized Simple nodes on top; only import newly
+          // created hop nodes/credentials from the picker draft.
+          final ownedNodes = <String, Node>{
+            ...draft.ownedNodes,
+            ...base.ownedNodes,
+          };
+          final ownedCreds = <String, rc.Credential>{
+            ...draft.ownedCredentials,
+            ...base.ownedCredentials,
+          };
+          final resolvedTargetId =
+              forMonitor ? _simpleMonitorNodeId : _simpleSshNodeId;
+          final mergedDraft = base.copyWith(
+            ownedNodes: ownedNodes,
+            ownedCredentials: ownedCreds,
+            pendingTailscaleNodes: {
+              ...base.pendingTailscaleNodes,
+              ...draft.pendingTailscaleNodes,
+            },
+            authoredProxyCommands: {
+              ...base.authoredProxyCommands,
+              ...draft.authoredProxyCommands,
+            },
+          );
+
+          final currentTarget =
+              resolvedTargetId == null ? null : ownedNodes[resolvedTargetId];
+          final canAttachToCurrent =
+              currentTarget != null &&
+              (!hasSpecialSshSyntax || overrideSshHost != null);
+          if (canAttachToCurrent) {
+            if (forMonitor && currentTarget is MonitorNode) {
+              ownedNodes[resolvedTargetId!] = MonitorNode(
+                id: currentTarget.id,
+                name: currentTarget.name,
+                ownerServerId: currentTarget.ownerServerId,
+                url: currentTarget.url,
+                credentialId: currentTarget.credentialId,
+                certSha256: null,
+                allowInsecure: currentTarget.allowInsecure,
+                via: viaNodeId,
+              );
+            } else if (!forMonitor && currentTarget is SshNode) {
+              ownedNodes[resolvedTargetId!] = currentTarget.copyWith(
+                host:
+                    overrideSshHost ??
+                    SshProxy.stripBrackets(currentTarget.host),
+                via: () => viaNodeId,
+                controlPath: () => null,
+              );
+            }
+            _switchUndo.value = null;
+            _simpleNeedsDirectHost.value = false;
+            _advancedSwitchUndo.value = undoSnapshot;
+            _commitAdvancedDraft(
+              mergedDraft
+                  .copyWith(ownedNodes: ownedNodes)
+                  .pruned(freshStoreNodes),
+            );
+            return;
+          }
+
+          // User picked a hop before typing a valid direct host (or while a
+          // Tailcat/cloudflared snippet is in the field): strip any unparsed
+          // placeholder SSH route, switch to Advanced, and open the route
+          // editor pre-wired with the selected hop.
+          var draftForEditor = mergedDraft;
+          if (hasSpecialSshSyntax && resolvedTargetId != null) {
+            final filteredRoutes = [
+              for (final r in draftForEditor.routes)
+                if (r.nodeId != resolvedTargetId) r,
+            ];
+            final filteredOwned = Map<String, Node>.from(
+              draftForEditor.ownedNodes,
+            )..remove(resolvedTargetId);
+            draftForEditor = draftForEditor.copyWith(
+              routes: filteredRoutes,
+              ownedNodes: filteredOwned,
+            );
+          }
+          _switchUndo.value = null;
+          _simpleNeedsDirectHost.value = false;
+          _advancedSwitchUndo.value = undoSnapshot;
+          _commitAdvancedDraft(draftForEditor);
+          if (!mounted) return;
+          final otherIsLocal = _isOtherServerLocal();
+          final updated = await showRouteItemEditorSheet(
+            context,
+            ref: ref,
+            serverId: _serverId,
+            draft: _routeDraft.value,
+            routeIndex: null,
+            initialDestKind: forMonitor ? NodeKind.monitor : NodeKind.ssh,
+            initialViaNodeId: viaNodeId,
+            allowLocal: LocalServer.isSupported && !otherIsLocal,
+            tailcatAvailable: _tailcatAvailable,
+            persistedCredIdsWithPwd: _persistedCredIdsWithPwd,
+          );
+          if (!mounted) return;
+          if (updated != null) {
+            _routeDraft.value = updated;
+          } else {
+            _undoSwitchToAdvanced();
+          }
+      }
+    } finally {
+      _switchingMode = false;
+    }
+  }
+
+  bool _isOtherServerLocal() {
+    final servers = ref.read(serversProvider).servers;
+    final routeNodes = ref.read(routeNodesProvider);
+    final nodesById = SpiRouteQuery.nodesByIdFor(servers.values, routeNodes);
+    return servers.values.any(
+      (e) =>
+          SpiRouteQuery.isLocalServer(e, nodesById: nodesById) &&
+          e.id != _serverId,
+    );
+  }
+
+  Future<void> _runAdvancedQuickAction(RouteQuickAction action) async {
+    final otherIsLocal = _isOtherServerLocal();
+    if (action == RouteQuickAction.multiRoute ||
+        _routeDraft.value.routes.isEmpty) {
+      final updated = await showRouteItemEditorSheet(
+        context,
+        ref: ref,
+        serverId: _serverId,
+        draft: _routeDraft.value,
+        routeIndex: null,
+        allowLocal: LocalServer.isSupported && !otherIsLocal,
+        tailcatAvailable: _tailcatAvailable,
+        persistedCredIdsWithPwd: _persistedCredIdsWithPwd,
+      );
+      if (updated != null && mounted) {
+        _advancedSwitchUndo.value = null;
+        _routeDraft.value = updated;
+      }
+      return;
+    }
+
+    final storeNodes = {for (final n in Stores.node.fetch()) n.id: n};
+    final draft = _routeDraft.value;
+    final merged = draft.mergedMaps(
+      serverId: _serverId,
+      storeNodes: storeNodes,
+      storeCreds: const {},
+    );
+    bool isEditableOwnedDest(Node? n) =>
+        n != null &&
+        n.isOwned &&
+        n.ownerServerId == _serverId &&
+        (n is SshNode || n is MonitorNode);
+
+    Node? targetNode;
+    for (final r in draft.routes) {
+      if (!r.enabled) continue;
+      final n = merged.nodesById[r.nodeId];
+      if (isEditableOwnedDest(n)) {
+        targetNode = n;
+        break;
+      }
+    }
+    targetNode ??= draft.routes
+        .map((r) => merged.nodesById[r.nodeId])
+        .firstWhereOrNull(isEditableOwnedDest);
+
+    if (targetNode == null) {
+      final updated = await showRouteItemEditorSheet(
+        context,
+        ref: ref,
+        serverId: _serverId,
+        draft: draft,
+        routeIndex: null,
+        allowLocal: LocalServer.isSupported && !otherIsLocal,
+        tailcatAvailable: _tailcatAvailable,
+        persistedCredIdsWithPwd: _persistedCredIdsWithPwd,
+      );
+      if (updated != null && mounted) {
+        _advancedSwitchUndo.value = null;
+        _routeDraft.value = updated;
+      }
+      return;
+    }
+
+    final picked = await pickRouteHopForNode(
+      context,
+      ref: ref,
+      serverId: _serverId,
+      draft: draft,
+      destKind: targetNode.kind,
+      targetNodeId: targetNode.id,
+      targetHost: switch (targetNode) {
+        SshNode(:final host) => host,
+        MonitorNode(:final url) => url.host,
+        _ => null,
+      },
+      currentViaId: targetNode.via,
+      tailcatAvailable: _tailcatAvailable,
+      directAction: action == RouteQuickAction.via ? null : action,
+    );
+    if (picked == null || !mounted || !identical(_routeDraft.value, draft)) {
+      return;
+    }
+    final updatedDraft = await applyRouteHopPickToNode(
+      context,
+      serverId: _serverId,
+      targetNode: targetNode,
+      currentDraft: draft,
+      picked: picked,
+    );
+    if (updatedDraft == null ||
+        !mounted ||
+        !identical(_routeDraft.value, draft)) {
+      return;
+    }
+    _advancedSwitchUndo.value = null;
+    _clearedPendingViaNodeIds.addAll(updatedDraft.clearedPendingViaNodeIds);
+    _routeDraft.value = updatedDraft;
   }
 
   Future<void> _applySimpleHostHint(

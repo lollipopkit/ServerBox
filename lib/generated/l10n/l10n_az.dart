@@ -7696,4 +7696,90 @@ class AppLocalizationsAz extends AppLocalizations {
   String terminalImageTooLarge(int maxMb) {
     return 'Şəkil $maxMb MiB limitini aşır';
   }
+
+  @override
+  String get routeVia => 'Bağlantı yolu';
+
+  @override
+  String get routeViaPrivateTip =>
+      'Şəxsi IP — LAN xaricində keçid və ya ehtiyat marşrut lazımdır';
+
+  @override
+  String get routeMultiShort => 'Çoxlu marşrut';
+
+  @override
+  String get routeMultiTitle => 'Çoxlu marşrut (LAN + WAN)';
+
+  @override
+  String get routeMultiDesc =>
+      'Birbaşa LAN-ı saxlayıb Tailscale, jump və ya proksi ehtiyatı əlavə edin';
+
+  @override
+  String get routeGuideTitle => 'Marşrut bələdçisi';
+
+  @override
+  String get routeGuideJumpShort => 'Jump';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'Hədəf şəxsi alt şəbəkədədir və açıq bastion serverindən əlçatandır.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'Bir neçə keçidi zəncirləmək üçün xətt və ya marşrutdakı + düyməsinə toxunun (məs. Proksi → Bastion → Hədəf).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'Eyni zənciri bir neçə serverə tətbiq etmək üçün «Digərlərinə tətbiq et» istifadə edin.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'SSH və ya Monitor-a yerli və ya korporativ SOCKS5 / HTTP proksi ilə qoşulmaq üçün.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'Proksilər paylaşılan qovşaq kimi saxlanır və digər serverlər bir toxunuşla təkrar istifadə edə bilər.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'Sistem Tailscale VPN aktivdirsə Birbaşa saxlayın; sistem VPN yoxdursa və ya Headscale üçün daxili Tailscale seçin.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'Subnet router arxasındakı (peer siyahısında olmayan) hədəflər üçün şlüz vasitəsilə «Server vasitəsilə» seçin.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'Kartları təkrarlamadan bir serverdə çoxlu marşrut qurun (evdə LAN + kənarda Tailscale/jump).';
+
+  @override
+  String get routeGuideMultiDial =>
+      'Ardıcıl xəta olduqda növbətiyə keçir; Yarış bütün aktiv marşrutları paralel yoxlayır və ən sürətlisini seçir.';
+
+  @override
+  String get routeGuideConfigureJump => 'Jump serverini qur';
+
+  @override
+  String get routeGuideConfigureProxy => 'Proksini qur';
+
+  @override
+  String get routeGuideConfigureTs => 'Tailscale qur';
+
+  @override
+  String get routeGuideEnableMulti => 'Ehtiyat marşrut əlavə et (Ətraflı)';
+
+  @override
+  String get routeQuickAddHop => 'Proksi / jump / Tailscale əlavə et';
+
+  @override
+  String get routeSwitchAdvancedTitle => 'Ətraflı rejimə keçildi';
+
+  @override
+  String get routeFailedSetupHop => 'Proksi / jump qur';
+
+  @override
+  String get routeFailedSetupTailscale => 'Tailscale qur';
+
+  @override
+  String get routeFailedAddFallback => 'Ehtiyat marşrut əlavə et';
 }

@@ -13117,6 +13117,156 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Image exceeds {maxMb} MiB limit'**
   String terminalImageTooLarge(int maxMb);
+
+  /// Label for the connection path / hop row in Simple mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Route via'**
+  String get routeVia;
+
+  /// Subtitle on the Route via row when the typed host is a private LAN IP.
+  ///
+  /// In en, this message translates to:
+  /// **'Private IP — add a hop or fallback route outside LAN'**
+  String get routeViaPrivateTip;
+
+  /// Short chip label for configuring multiple routes in Advanced mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Multi-route'**
+  String get routeMultiShort;
+
+  /// Choice title for switching to Advanced mode to add a fallback route.
+  ///
+  /// In en, this message translates to:
+  /// **'Multiple routes (LAN + WAN)'**
+  String get routeMultiTitle;
+
+  /// Subtitle explaining multiple routes in Advanced mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep direct LAN and add a Tailscale, jump, or proxy fallback'**
+  String get routeMultiDesc;
+
+  /// Title for the on-demand routing topology guide sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Routing guide'**
+  String get routeGuideTitle;
+
+  /// Short label for jump server hop.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump'**
+  String get routeGuideJumpShort;
+
+  /// Guide bullet explaining when to use a jump server.
+  ///
+  /// In en, this message translates to:
+  /// **'Target is on a private subnet reachable from a public bastion server.'**
+  String get routeGuideJumpWhen;
+
+  /// Guide bullet explaining multi-hop chaining.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap + on a topology link or route to chain hops (e.g. Proxy → Bastion → Target).'**
+  String get routeGuideJumpChain;
+
+  /// Guide bullet explaining batch applying routes.
+  ///
+  /// In en, this message translates to:
+  /// **'Use \"Apply to others\" to push the same hop chain to multiple servers.'**
+  String get routeGuideJumpBatch;
+
+  /// Guide bullet explaining when to use a network proxy.
+  ///
+  /// In en, this message translates to:
+  /// **'Dial SSH or Monitor through a local or corporate SOCKS5 / HTTP proxy.'**
+  String get routeGuideProxyWhen;
+
+  /// Guide bullet explaining shared proxy reuse.
+  ///
+  /// In en, this message translates to:
+  /// **'Proxies are saved as shared nodes so other servers can reuse them in one tap.'**
+  String get routeGuideProxyReuse;
+
+  /// Guide bullet clarifying built-in Tailscale vs system VPN.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep Direct if system Tailscale VPN is on; pick Built-in Tailscale when no system VPN is running or with Headscale.'**
+  String get routeGuideTsWhen;
+
+  /// Guide bullet explaining subnet router targets.
+  ///
+  /// In en, this message translates to:
+  /// **'For targets behind a subnet router (not in peers), relay through the gateway server instead.'**
+  String get routeGuideTsSubnet;
+
+  /// Guide bullet explaining multi-route setups in Advanced mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure multiple routes on one server (e.g. LAN direct at home + Tailscale or jump away) instead of duplicating cards.'**
+  String get routeGuideMultiWhen;
+
+  /// Guide bullet explaining Sequential vs Race dial modes.
+  ///
+  /// In en, this message translates to:
+  /// **'Sequential fails over in order; Race dials all enabled routes in parallel and uses the fastest.'**
+  String get routeGuideMultiDial;
+
+  /// Primary button in routing guide to set up a jump server.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure jump server'**
+  String get routeGuideConfigureJump;
+
+  /// Primary button in routing guide to set up a proxy.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure proxy'**
+  String get routeGuideConfigureProxy;
+
+  /// Primary button in routing guide to set up Tailscale.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure Tailscale'**
+  String get routeGuideConfigureTs;
+
+  /// Primary button in routing guide to switch to Advanced mode and add a fallback route.
+  ///
+  /// In en, this message translates to:
+  /// **'Add fallback route (Advanced)'**
+  String get routeGuideEnableMulti;
+
+  /// Inline chip label on a direct route row in Advanced mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Add proxy / jump / Tailscale'**
+  String get routeQuickAddHop;
+
+  /// Banner title after auto-switching from Simple to Advanced mode via quick route setup.
+  ///
+  /// In en, this message translates to:
+  /// **'Switched to Advanced mode'**
+  String get routeSwitchAdvancedTitle;
+
+  /// Action button on a failed connection notice to configure a proxy or jump server.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure proxy / jump'**
+  String get routeFailedSetupHop;
+
+  /// Action button on a failed Tailscale connection notice.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure Tailscale'**
+  String get routeFailedSetupTailscale;
+
+  /// Action button on a failed private-LAN connection notice to add a WAN fallback route.
+  ///
+  /// In en, this message translates to:
+  /// **'Add fallback route'**
+  String get routeFailedAddFallback;
 }
 
 class _AppLocalizationsDelegate

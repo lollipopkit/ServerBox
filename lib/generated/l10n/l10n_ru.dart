@@ -7808,4 +7808,90 @@ class AppLocalizationsRu extends AppLocalizations {
   String terminalImageTooLarge(int maxMb) {
     return 'Размер изображения превышает лимит $maxMb МиБ';
   }
+
+  @override
+  String get routeVia => 'Маршрут подключения';
+
+  @override
+  String get routeViaPrivateTip =>
+      'Частный IP — вне локальной сети нужен узел-посредник или запасной маршрут';
+
+  @override
+  String get routeMultiShort => 'Мультимаршрут';
+
+  @override
+  String get routeMultiTitle => 'Несколько маршрутов (LAN + WAN)';
+
+  @override
+  String get routeMultiDesc =>
+      'Сохранить прямое LAN-подключение и добавить резервный Tailscale, jump или прокси';
+
+  @override
+  String get routeGuideTitle => 'Схема маршрутизации';
+
+  @override
+  String get routeGuideJumpShort => 'Jump-хост';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'Цель в частной подсети и доступна через публичный бастион-сервер.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'Нажмите + на связи или маршруте, чтобы собрать цепочку (например, Прокси → Бастион → Цель).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'Через «Применить к другим» можно назначить ту же цепочку сразу группе серверов.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'Подключение SSH или Monitor через локальный или корпоративный SOCKS5 / HTTP прокси.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'Прокси сохраняются как общие узлы — другие серверы могут выбрать их в одно нажатие.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'При включённом системном Tailscale VPN оставьте «Напрямую»; без него или для Headscale выберите встроенный Tailscale.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'Если цель за subnet router (нет в списке пиров), используйте «Через сервер» через шлюз.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'Настройте несколько маршрутов на одном сервере (напр. прямой LAN дома + Tailscale/jump вне дома) без дублирования карточек.';
+
+  @override
+  String get routeGuideMultiDial =>
+      '«Последовательно» переключается по порядку при сбое; «Гонка» подключается параллельно и выбирает самый быстрый.';
+
+  @override
+  String get routeGuideConfigureJump => 'Настроить jump-сервер';
+
+  @override
+  String get routeGuideConfigureProxy => 'Настроить прокси';
+
+  @override
+  String get routeGuideConfigureTs => 'Настроить Tailscale';
+
+  @override
+  String get routeGuideEnableMulti => 'Добавить запасной маршрут (Расширенный)';
+
+  @override
+  String get routeQuickAddHop => 'Добавить прокси / jump / Tailscale';
+
+  @override
+  String get routeSwitchAdvancedTitle => 'Переключено в расширенный режим';
+
+  @override
+  String get routeFailedSetupHop => 'Настроить прокси / jump';
+
+  @override
+  String get routeFailedSetupTailscale => 'Настроить Tailscale';
+
+  @override
+  String get routeFailedAddFallback => 'Добавить запасной маршрут';
 }

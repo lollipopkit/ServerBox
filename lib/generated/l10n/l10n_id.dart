@@ -7691,4 +7691,90 @@ class AppLocalizationsId extends AppLocalizations {
   String terminalImageTooLarge(int maxMb) {
     return 'Gambar melebihi batas $maxMb MiB';
   }
+
+  @override
+  String get routeVia => 'Jalur koneksi';
+
+  @override
+  String get routeViaPrivateTip =>
+      'IP privat — di luar LAN butuh hop atau rute cadangan';
+
+  @override
+  String get routeMultiShort => 'Multi-rute';
+
+  @override
+  String get routeMultiTitle => 'Beberapa rute (LAN + WAN)';
+
+  @override
+  String get routeMultiDesc =>
+      'Pertahankan LAN langsung lalu tambah cadangan Tailscale, jump, atau proksi';
+
+  @override
+  String get routeGuideTitle => 'Panduan rute';
+
+  @override
+  String get routeGuideJumpShort => 'Jump';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'Target berada di subnet privat dan bisa dijangkau melalui server bastion publik.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'Ketuk + pada garis topologi atau baris rute untuk merangkai hop (mis. Proksi → Bastion → Target).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'Gunakan \"Terapkan ke lainnya\" untuk menyalin rangkaian hop ke banyak server.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'Hubungkan SSH atau Monitor melalui proksi SOCKS5 / HTTP lokal atau kantor.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'Proksi disimpan sebagai node bersama agar server lain bisa memakainya dalam sekali ketuk.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'Tetap Langsung jika VPN sistem Tailscale aktif; pilih Tailscale bawaan tanpa VPN sistem atau untuk Headscale.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'Untuk target di balik subnet router (tidak ada di daftar peer), gunakan \"Melalui server\" lewat gateway.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'Atur beberapa rute pada satu server (LAN langsung di rumah + Tailscale/jump di luar) tanpa menggandakan kartu.';
+
+  @override
+  String get routeGuideMultiDial =>
+      'Berurutan beralih otomatis saat gagal; Balapan mencoba semua rute aktif secara paralel dan memakai yang tercepat.';
+
+  @override
+  String get routeGuideConfigureJump => 'Atur server jump';
+
+  @override
+  String get routeGuideConfigureProxy => 'Atur proksi';
+
+  @override
+  String get routeGuideConfigureTs => 'Atur Tailscale';
+
+  @override
+  String get routeGuideEnableMulti => 'Tambah rute cadangan (Lanjutan)';
+
+  @override
+  String get routeQuickAddHop => 'Tambah proksi / jump / Tailscale';
+
+  @override
+  String get routeSwitchAdvancedTitle => 'Beralih ke mode Lanjutan';
+
+  @override
+  String get routeFailedSetupHop => 'Atur proksi / jump';
+
+  @override
+  String get routeFailedSetupTailscale => 'Atur Tailscale';
+
+  @override
+  String get routeFailedAddFallback => 'Tambah rute cadangan';
 }

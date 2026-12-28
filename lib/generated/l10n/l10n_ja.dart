@@ -7425,4 +7425,85 @@ class AppLocalizationsJa extends AppLocalizations {
   String terminalImageTooLarge(int maxMb) {
     return '画像が上限の $maxMb MiB を超えています';
   }
+
+  @override
+  String get routeVia => '接続経路';
+
+  @override
+  String get routeViaPrivateTip => 'プライベート IP — LAN 外からは中継または予備ルートが必要です';
+
+  @override
+  String get routeMultiShort => '複数ルート';
+
+  @override
+  String get routeMultiTitle => '複数ルート（LAN + WAN 切替）';
+
+  @override
+  String get routeMultiDesc => 'LAN 直結を残したまま Tailscale・踏み台・プロキシの予備ルートを追加';
+
+  @override
+  String get routeGuideTitle => 'ルーティングガイド';
+
+  @override
+  String get routeGuideJumpShort => '踏み台';
+
+  @override
+  String get routeGuideJumpWhen => '接続先がプライベートサブネットにあり、公開踏み台サーバー経由で到達する場合。';
+
+  @override
+  String get routeGuideJumpChain =>
+      'トポロジの線やルート行の + から多段中継を連結できます（例: プロキシ → 踏み台 → 接続先）。';
+
+  @override
+  String get routeGuideJumpBatch => '「他のサーバーに適用」で同じ中継構成を複数のサーバーへ一括適用できます。';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'ローカルまたは社内の SOCKS5 / HTTP プロキシ経由で SSH / Monitor に接続する場合。';
+
+  @override
+  String get routeGuideProxyReuse => 'プロキシは共有ノードとして保存され、他のサーバーからワンタップで再利用できます。';
+
+  @override
+  String get routeGuideTsWhen =>
+      'システムの Tailscale VPN が有効なら「直接」のままで接続できます。VPN なしや Headscale では内蔵 Tailscale を選択してください。';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'サブネットルーター配下（ピア一覧にない）ホストへは、ゲートウェイの「サーバー経由」を使用してください。';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'カードを複製せず、1 台のサーバーに複数ルート（自宅 LAN 直結 + 外出時 Tailscale/踏み台）を設定できます。';
+
+  @override
+  String get routeGuideMultiDial =>
+      '「順次」は順番にフェイルオーバーし、「並列競合」は有効なルートを並列試行して最速を採用します。';
+
+  @override
+  String get routeGuideConfigureJump => '踏み台サーバーを設定';
+
+  @override
+  String get routeGuideConfigureProxy => 'プロキシを設定';
+
+  @override
+  String get routeGuideConfigureTs => 'Tailscale を設定';
+
+  @override
+  String get routeGuideEnableMulti => '予備ルートを追加（詳細モード）';
+
+  @override
+  String get routeQuickAddHop => 'プロキシ / 踏み台 / Tailscale を追加';
+
+  @override
+  String get routeSwitchAdvancedTitle => '詳細モードに切り替えました';
+
+  @override
+  String get routeFailedSetupHop => 'プロキシ / 踏み台を設定';
+
+  @override
+  String get routeFailedSetupTailscale => 'Tailscale を設定';
+
+  @override
+  String get routeFailedAddFallback => '予備ルートを追加';
 }

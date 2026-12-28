@@ -7750,4 +7750,90 @@ class AppLocalizationsEn extends AppLocalizations {
   String terminalImageTooLarge(int maxMb) {
     return 'Image exceeds $maxMb MiB limit';
   }
+
+  @override
+  String get routeVia => 'Route via';
+
+  @override
+  String get routeViaPrivateTip =>
+      'Private IP — add a hop or fallback route outside LAN';
+
+  @override
+  String get routeMultiShort => 'Multi-route';
+
+  @override
+  String get routeMultiTitle => 'Multiple routes (LAN + WAN)';
+
+  @override
+  String get routeMultiDesc =>
+      'Keep direct LAN and add a Tailscale, jump, or proxy fallback';
+
+  @override
+  String get routeGuideTitle => 'Routing guide';
+
+  @override
+  String get routeGuideJumpShort => 'Jump';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'Target is on a private subnet reachable from a public bastion server.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'Tap + on a topology link or route to chain hops (e.g. Proxy → Bastion → Target).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'Use \"Apply to others\" to push the same hop chain to multiple servers.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'Dial SSH or Monitor through a local or corporate SOCKS5 / HTTP proxy.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'Proxies are saved as shared nodes so other servers can reuse them in one tap.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'Keep Direct if system Tailscale VPN is on; pick Built-in Tailscale when no system VPN is running or with Headscale.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'For targets behind a subnet router (not in peers), relay through the gateway server instead.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'Configure multiple routes on one server (e.g. LAN direct at home + Tailscale or jump away) instead of duplicating cards.';
+
+  @override
+  String get routeGuideMultiDial =>
+      'Sequential fails over in order; Race dials all enabled routes in parallel and uses the fastest.';
+
+  @override
+  String get routeGuideConfigureJump => 'Configure jump server';
+
+  @override
+  String get routeGuideConfigureProxy => 'Configure proxy';
+
+  @override
+  String get routeGuideConfigureTs => 'Configure Tailscale';
+
+  @override
+  String get routeGuideEnableMulti => 'Add fallback route (Advanced)';
+
+  @override
+  String get routeQuickAddHop => 'Add proxy / jump / Tailscale';
+
+  @override
+  String get routeSwitchAdvancedTitle => 'Switched to Advanced mode';
+
+  @override
+  String get routeFailedSetupHop => 'Configure proxy / jump';
+
+  @override
+  String get routeFailedSetupTailscale => 'Configure Tailscale';
+
+  @override
+  String get routeFailedAddFallback => 'Add fallback route';
 }

@@ -7427,4 +7427,88 @@ class AppLocalizationsKo extends AppLocalizations {
   String terminalImageTooLarge(int maxMb) {
     return '이미지가 $maxMb MiB 제한을 초과합니다';
   }
+
+  @override
+  String get routeVia => '연결 경로';
+
+  @override
+  String get routeViaPrivateTip => '사설 IP — LAN 외부에서는 중계 또는 예비 경로가 필요합니다';
+
+  @override
+  String get routeMultiShort => '다중 경로';
+
+  @override
+  String get routeMultiTitle => '다중 경로 (내부망 + 외부망)';
+
+  @override
+  String get routeMultiDesc => '직접 연결을 유지하고 Tailscale, 점프 서버 또는 프록시 예비 경로 추가';
+
+  @override
+  String get routeGuideTitle => '라우팅 가이드';
+
+  @override
+  String get routeGuideJumpShort => '점프 서버';
+
+  @override
+  String get routeGuideJumpWhen =>
+      '대상이 사설 네트워크에 있고 공개 배스천 서버를 통해 접근할 수 있을 때 사용합니다.';
+
+  @override
+  String get routeGuideJumpChain =>
+      '토폴로지 연결선 또는 경로 행의 +를 눌러 다중 홉을 연결할 수 있습니다(예: 프록시 → 점프 서버 → 대상).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      '\'다른 서버에 적용\'으로 동일한 중계 구성을 여러 서버에 일괄 적용할 수 있습니다.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      '로컬 또는 사내 SOCKS5 / HTTP 프록시를 통해 SSH 또는 Monitor에 연결할 때 사용합니다.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      '프록시는 공유 노드로 저장되어 다른 서버에서 한 번의 탭으로 재사용할 수 있습니다.';
+
+  @override
+  String get routeGuideTsWhen =>
+      '시스템 Tailscale VPN이 켜져 있으면 \'직접 연결\'을 유지하세요. 시스템 VPN이 없거나 Headscale을 쓸 때 내장 Tailscale을 선택합니다.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      '서브넷 라우터 뒤의 대상(피어 목록에 없음)은 게이트웨이 서버를 통한 \'서버 경유\'를 사용하세요.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      '카드를 복제하지 않고 한 서버에 여러 경로(집에서는 LAN 직접 연결 + 외부에서는 Tailscale/점프)를 설정할 수 있습니다.';
+
+  @override
+  String get routeGuideMultiDial =>
+      '\'순차\'는 순서대로 장애 조치하며, \'경합\'은 활성화된 경로를 병렬 시도해 가장 빠른 연결을 사용합니다.';
+
+  @override
+  String get routeGuideConfigureJump => '점프 서버 구성';
+
+  @override
+  String get routeGuideConfigureProxy => '프록시 구성';
+
+  @override
+  String get routeGuideConfigureTs => 'Tailscale 구성';
+
+  @override
+  String get routeGuideEnableMulti => '예비 경로 추가 (고급 모드)';
+
+  @override
+  String get routeQuickAddHop => '프록시 / 점프 / Tailscale 추가';
+
+  @override
+  String get routeSwitchAdvancedTitle => '고급 모드로 전환됨';
+
+  @override
+  String get routeFailedSetupHop => '프록시 / 점프 구성';
+
+  @override
+  String get routeFailedSetupTailscale => 'Tailscale 구성';
+
+  @override
+  String get routeFailedAddFallback => '예비 경로 추가';
 }

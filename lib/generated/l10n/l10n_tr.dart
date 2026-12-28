@@ -7696,4 +7696,90 @@ class AppLocalizationsTr extends AppLocalizations {
   String terminalImageTooLarge(int maxMb) {
     return 'Görüntü $maxMb MiB sınırını aşıyor';
   }
+
+  @override
+  String get routeVia => 'Bağlantı yolu';
+
+  @override
+  String get routeViaPrivateTip =>
+      'Özel IP — yerel ağ dışında atlama noktası veya yedek rota gerekir';
+
+  @override
+  String get routeMultiShort => 'Çoklu rota';
+
+  @override
+  String get routeMultiTitle => 'Çoklu rota (LAN + WAN)';
+
+  @override
+  String get routeMultiDesc =>
+      'Doğrudan LAN\'ı koruyup Tailscale, atlama veya proxy yedeği ekleyin';
+
+  @override
+  String get routeGuideTitle => 'Yönlendirme rehberi';
+
+  @override
+  String get routeGuideJumpShort => 'Atlama';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'Hedef özel alt ağda ve herkese açık bir bastion sunucusu üzerinden erişilebiliyorsa.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'Birden çok atlama zincirlemek için bağlantı çizgisindeki veya rota satırındaki + simgesine dokunun (ör. Proxy → Bastion → Hedef).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'Aynı zinciri birden çok sunucuya uygulamak için «Diğerlerine uygula» seçeneğini kullanın.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'SSH veya Monitor\'e yerel ya da kurumsal SOCKS5 / HTTP proxy üzerinden bağlanmak için.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'Proxy\'ler paylaşılan düğüm olarak kaydedilir; diğer sunucular tek dokunuşla yeniden kullanabilir.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'Sistem Tailscale VPN açıksa Doğrudan kalsın; sistem VPN yoksa veya Headscale için yerleşik Tailscale seçin.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'Alt ağ yönlendiricisi arkasındaki (eş listesinde olmayan) hedefler için ağ geçidi üzerinden «Sunucu aracılığıyla» kullanın.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'Kartları çoğaltmak yerine tek sunucuda birden çok rota tanımlayın (evde LAN + dışarıda Tailscale/atlama).';
+
+  @override
+  String get routeGuideMultiDial =>
+      'Sıralı, hata durumunda sırayla dener; Yarış, etkin rotaları paralel dener ve en hızlısını kullanır.';
+
+  @override
+  String get routeGuideConfigureJump => 'Atlama sunucusu yapılandır';
+
+  @override
+  String get routeGuideConfigureProxy => 'Proxy yapılandır';
+
+  @override
+  String get routeGuideConfigureTs => 'Tailscale yapılandır';
+
+  @override
+  String get routeGuideEnableMulti => 'Yedek rota ekle (Gelişmiş)';
+
+  @override
+  String get routeQuickAddHop => 'Proxy / atlama / Tailscale ekle';
+
+  @override
+  String get routeSwitchAdvancedTitle => 'Gelişmiş moda geçildi';
+
+  @override
+  String get routeFailedSetupHop => 'Proxy / atlama yapılandır';
+
+  @override
+  String get routeFailedSetupTailscale => 'Tailscale yapılandır';
+
+  @override
+  String get routeFailedAddFallback => 'Yedek rota ekle';
 }

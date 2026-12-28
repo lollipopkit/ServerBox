@@ -8,7 +8,6 @@ import 'package:server_box/core/local/server.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/server/ssh_proxy.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
@@ -20,6 +19,7 @@ import 'package:server_box/view/page/server/edit/route_batch_apply.dart';
 import 'package:server_box/view/page/server/edit/route_canvas_layout.dart';
 import 'package:server_box/view/page/server/edit/route_draft.dart';
 import 'package:server_box/view/page/server/edit/route_editor.dart';
+import 'package:server_box/view/page/server/edit/route_guidance.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 
 /// Interactive left-to-right route topology canvas (`This device` -> hops ->
@@ -300,7 +300,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
                                       )),
                             ),
                           ),
-                        for (final edge in layout.edges)
+                        for (final edge in layout.edges) ...[
                           ..._buildConvergedEdgeBadge(
                             ctx,
                             edge: edge,
@@ -315,6 +315,18 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
                             storeCreds: storeCreds,
                             useDockedInspector: useDockedInspector,
                           ),
+                          ..._buildEdgeInsertHopButton(
+                            ctx,
+                            edge: edge,
+                            layout: layout,
+                            workingDraft: workingDraft,
+                            allNodes: merged.nodesById,
+                            allCreds: merged.credsById,
+                            tsAccounts: tsAccounts,
+                            serversById: serversById,
+                            storeNodes: storeNodes,
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -373,7 +385,12 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
                 ),
                 UIs.width7,
                 Expanded(
-                  child: Text(l10n.routeCanvasTitle, style: UIs.text13Bold),
+                  child: Text(
+                    l10n.routeCanvasTitle,
+                    style: UIs.text13Bold,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
                 _zoomPercent.listenVal(
                   (pct) => Padding(
@@ -920,6 +937,82 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
                     fontWeight: FontWeight.w600,
                     color: color,
                   ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> _buildEdgeInsertHopButton(
+    BuildContext context, {
+    required RouteCanvasEdge edge,
+    required RouteCanvasLayout layout,
+    required RouteDraftState workingDraft,
+    required Map<String, Node> allNodes,
+    required Map<String, rc.Credential> allCreds,
+    required Map<String, TailscaleAccount> tsAccounts,
+    required Map<String, Spi> serversById,
+    required Map<String, Node> storeNodes,
+  }) {
+    if (edge.fromId != RouteCanvasLayout.deviceNodeId ||
+        edge.isCycle ||
+        edge.isPending) {
+      return const [];
+    }
+    final to = layout.vertexOf(edge.toId);
+    final targetNode = to?.node;
+    if (to == null ||
+        to.isConverged ||
+        !to.canRewireVia ||
+        targetNode == null) {
+      return const [];
+    }
+
+    final scheme = Theme.of(context).colorScheme;
+    final anchor = RouteCanvasLayout.edgeBadgeAnchor(edge);
+    const hitSize = 32.0;
+    const visualSize = 22.0;
+
+    return [
+      Positioned(
+        left: anchor.center.dx - hitSize / 2,
+        top: anchor.center.dy - hitSize / 2,
+        width: hitSize,
+        height: hitSize,
+        child: Tooltip(
+          message: l10n.routeQuickAddHop,
+          child: GestureDetector(
+            key: ValueKey('canvas_edge_insert_hop_${targetNode.id}'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _rewireNodeVia(
+              targetNode,
+              workingDraft: workingDraft,
+              allNodes: allNodes,
+              allCreds: allCreds,
+              tsAccounts: tsAccounts,
+              serversById: serversById,
+              storeNodes: storeNodes,
+              layout: layout,
+            ),
+            child: Center(
+              child: Container(
+                width: visualSize,
+                height: visualSize,
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLowest,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: scheme.primary.withValues(alpha: 0.72),
+                    width: 1.3,
+                  ),
+                ),
+                child: Icon(
+                  Icons.add,
+                  size: 14,
+                  color: scheme.primary,
                 ),
               ),
             ),
@@ -1572,193 +1665,33 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
       tryAddHop(n);
     }
 
-    final choice = await showRowsSheet<_RewireChoice>(
+    final picked = await pickRouteHopForNode(
       context,
-      title: l10n.routeCanvasChangeHop,
-      rows: (sheetCtx) => [
-        SheetChoiceTile(
-          icon: Icons.computer,
-          title: l10n.thisDevice,
-          subtitle: l10n.sshRouteDirect,
-          selected: effectiveCurrentVia == null,
-          onTap: () => sheetCtx.popSheet(const _RewireDirect()),
-        ),
-        for (final hop in canvasHops)
-          SheetChoiceTile(
-            icon: nodeKindIcon(hop.kind),
-            title: RouteDraftState.describeNode(
-              hop,
-              allCreds: allCreds,
-              tsAccounts: tsAccounts,
-              serversById: serversById,
-            ),
-            subtitle: () {
-              final base = hop.isShared
-                  ? l10n.routeSharedBadge
-                  : nodeKindLabel(hop.kind);
-              final chain = RouteDraftState.hopChainSummary(
-                hop,
-                allNodes: allNodes,
-                allCreds: allCreds,
-                tsAccounts: tsAccounts,
-                serversById: serversById,
-              );
-              return chain == null ? base : '$base · → $chain';
-            }(),
-            selected: effectiveCurrentVia == hop.id,
-            onTap: () => sheetCtx.popSheet(_RewireToNode(hop.id)),
-          ),
-        SheetChoiceTile(
-          icon: Icons.dns_outlined,
-          title: l10n.routeHopThroughServer,
-          selected: false,
-          onTap: () => sheetCtx.popSheet(const _RewirePickServer()),
-        ),
-      ],
+      ref: ref,
+      serverId: widget.serverId,
+      draft: workingDraft,
+      destKind: node.kind,
+      targetNodeId: node.id,
+      targetHost: switch (node) {
+        SshNode(:final host) => host,
+        MonitorNode(:final url) => url.host,
+        _ => null,
+      },
+      currentViaId: effectiveCurrentVia,
+      tailcatAvailable: widget.tailcatAvailable,
+      extraCanvasHops: canvasHops,
     );
-    if (choice == null || !mounted) return;
-
-    String? nextVia;
-    switch (choice) {
-      case _RewireDirect():
-        nextVia = null;
-      case _RewireToNode(:final nodeId):
-        nextVia = nodeId;
-      case _RewirePickServer():
-        final picked = await pickThroughServerHopSheet(
-          context,
-          ref,
-          excludeServerId: widget.serverId,
-          currentViaId: effectiveCurrentVia,
-        );
-        if (picked == null || !mounted) return;
-        if (wouldCycle(picked)) {
-          Toast.error(l10n.routeErrViaCycle);
-          return;
-        }
-        nextVia = picked;
-    }
-
-    final nextViaNode = nextVia == null
-        ? null
-        : (allNodes[nextVia] ?? storeNodes[nextVia]);
-    final isNextTailcat = nextViaNode is TailcatNode;
-    String? nextSshHost;
-    if (node is SshNode) {
-      final wasTailcat =
-          allNodes[effectiveCurrentVia] is TailcatNode ||
-          node.host == TailcatNode.displayHost;
-      if (isNextTailcat) {
-        nextSshHost = TailcatNode.displayHost;
-      } else if (wasTailcat) {
-        final hostCtrl = TextEditingController();
-        final enteredHost = await context.showSheet<String>(
-          title: libL10n.host,
-          child: DisposeWith(
-            notifiers: [hostCtrl],
-            child: Input(
-              controller: hostCtrl,
-              label: libL10n.host,
-              icon: Icons.dns_outlined,
-            ),
-          ),
-          actions: [
-            Btn.cancel(),
-            Btn.ok(
-              onTap: () {
-                final h = hostCtrl.text.trim();
-                if (h.isEmpty ||
-                    !SshProxy.isValidHost(SshProxy.stripBrackets(h))) {
-                  Toast.show(l10n.invalidHostFormat);
-                  return;
-                }
-                context.popSheet(h);
-              },
-            ),
-          ],
-        );
-        if (enteredHost == null || !mounted) return;
-        nextSshHost = enteredHost;
-      } else {
-        nextSshHost = node.host;
-      }
-    }
-
-    final viaChanged = nextVia != effectiveCurrentVia;
-    final updatedNode = switch (node) {
-      SshNode n => n.copyWith(
-        host: nextSshHost ?? n.host,
-        via: () => nextVia,
-        controlPath: () => nextVia == null ? n.controlPath : null,
-      ),
-      MonitorNode n => MonitorNode(
-        id: n.id,
-        name: n.name,
-        ownerServerId: n.ownerServerId,
-        url: n.url,
-        credentialId: n.credentialId,
-        certSha256: viaChanged ? null : n.certSha256,
-        allowInsecure: n.allowInsecure,
-        via: nextVia,
-      ),
-      ProxyNode n => ProxyNode(
-        id: n.id,
-        name: n.name,
-        ownerServerId: n.ownerServerId,
-        type: n.type,
-        host: n.host,
-        port: n.port,
-        credentialId: n.credentialId,
-        via: nextVia,
-      ),
-      _ => node,
-    };
-
-    final nextOwned = Map<String, Node>.from(workingDraft.ownedNodes)
-      ..[node.id] = updatedNode;
-    // If an owned intermediate hop's upstream path changed, clear stale TLS
-    // pins on any downstream owned MonitorNode traversing this hop.
-    if (viaChanged) {
-      bool traversesNode(String startId) {
-        final seen = <String>{};
-        String? cur = startId;
-        while (cur != null && seen.add(cur)) {
-          if (cur == node.id) return true;
-          cur = (nextOwned[cur] ?? allNodes[cur])?.via;
-        }
-        return false;
-      }
-
-      for (final entry in nextOwned.entries.toList()) {
-        final candidate = entry.value;
-        if (candidate is MonitorNode &&
-            candidate.id != node.id &&
-            candidate.certSha256 != null &&
-            candidate.via != null &&
-            traversesNode(candidate.via!)) {
-          nextOwned[entry.key] = MonitorNode(
-            id: candidate.id,
-            name: candidate.name,
-            ownerServerId: candidate.ownerServerId,
-            url: candidate.url,
-            credentialId: candidate.credentialId,
-            certSha256: null,
-            allowInsecure: candidate.allowInsecure,
-            via: candidate.via,
-          );
-        }
-      }
-    }
-    final nextCleared = Set<String>.from(workingDraft.clearedPendingViaNodeIds)
-      ..add(node.id);
-    widget.onChanged(
-      workingDraft
-          .copyWith(
-            ownedNodes: nextOwned,
-            clearedPendingViaNodeIds: nextCleared,
-          )
-          .pruned(storeNodes),
+    if (picked == null || !mounted) return;
+    final updated = await applyRouteHopPickToNode(
+      context,
+      serverId: widget.serverId,
+      targetNode: node,
+      currentDraft: workingDraft,
+      picked: picked,
     );
+    if (updated != null && mounted) {
+      widget.onChanged(updated);
+    }
   }
 
   bool _isOwnedClosureSyncedWithStore(
@@ -2227,21 +2160,4 @@ enum _CanvasVertexActionKind {
   moveDown,
   promote,
   deleteRoute,
-}
-
-sealed class _RewireChoice {
-  const _RewireChoice();
-}
-
-final class _RewireDirect extends _RewireChoice {
-  const _RewireDirect();
-}
-
-final class _RewireToNode extends _RewireChoice {
-  const _RewireToNode(this.nodeId);
-  final String nodeId;
-}
-
-final class _RewirePickServer extends _RewireChoice {
-  const _RewirePickServer();
 }

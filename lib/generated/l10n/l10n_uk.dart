@@ -7802,4 +7802,90 @@ class AppLocalizationsUk extends AppLocalizations {
   String terminalImageTooLarge(int maxMb) {
     return 'Розмір зображення перевищує ліміт $maxMb МіБ';
   }
+
+  @override
+  String get routeVia => 'Шлях підключення';
+
+  @override
+  String get routeViaPrivateTip =>
+      'Приватна IP — поза локальною мережею потрібен посередник або резервний маршрут';
+
+  @override
+  String get routeMultiShort => 'Мультимаршрут';
+
+  @override
+  String get routeMultiTitle => 'Кілька маршрутів (LAN + WAN)';
+
+  @override
+  String get routeMultiDesc =>
+      'Зберегти прямий LAN і додати резервний Tailscale, jump або проксі';
+
+  @override
+  String get routeGuideTitle => 'Схема маршрутизації';
+
+  @override
+  String get routeGuideJumpShort => 'Jump-хост';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'Ціль у приватній підмережі та доступна через публічний бастіон-сервер.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'Натисніть + на лінії чи маршруті, щоб об\'єднати ланцюжок (напр. Проксі → Бастіон → Ціль).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'Через «Застосувати до інших» можна передати той самий ланцюжок групі серверів.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'Підключення SSH або Monitor через локальний чи корпоративний SOCKS5 / HTTP проксі.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'Проксі зберігаються як спільні вузли — інші сервери можуть обрати їх в один дотик.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'Якщо системний Tailscale VPN увімкнено, залиште «Напряму»; без нього або для Headscale оберіть вбудований Tailscale.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'Для цілей за subnet router (немає серед вузлів) скористайтеся «Через сервер» через шлюз.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'Налаштуйте кілька маршрутів на одному сервері (прямий LAN удома + Tailscale/jump зовні) без дублювання карток.';
+
+  @override
+  String get routeGuideMultiDial =>
+      '«Послідовно» перемикається по черзі; «Гонка» підключається паралельно та обирає найшвидший.';
+
+  @override
+  String get routeGuideConfigureJump => 'Налаштувати jump-сервер';
+
+  @override
+  String get routeGuideConfigureProxy => 'Налаштувати проксі';
+
+  @override
+  String get routeGuideConfigureTs => 'Налаштувати Tailscale';
+
+  @override
+  String get routeGuideEnableMulti => 'Додати резервний маршрут (Розширений)';
+
+  @override
+  String get routeQuickAddHop => 'Додати проксі / jump / Tailscale';
+
+  @override
+  String get routeSwitchAdvancedTitle => 'Перемкнуто у розширений режим';
+
+  @override
+  String get routeFailedSetupHop => 'Налаштувати проксі / jump';
+
+  @override
+  String get routeFailedSetupTailscale => 'Налаштувати Tailscale';
+
+  @override
+  String get routeFailedAddFallback => 'Додати резервний маршрут';
 }

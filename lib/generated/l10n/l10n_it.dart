@@ -7829,4 +7829,90 @@ class AppLocalizationsIt extends AppLocalizations {
   String terminalImageTooLarge(int maxMb) {
     return 'L\'immagine supera il limite di $maxMb MiB';
   }
+
+  @override
+  String get routeVia => 'Percorso connessione';
+
+  @override
+  String get routeViaPrivateTip =>
+      'IP privato — fuori dalla LAN serve un hop o una rotta alternativa';
+
+  @override
+  String get routeMultiShort => 'Multi-rotta';
+
+  @override
+  String get routeMultiTitle => 'Più rotte (LAN + WAN)';
+
+  @override
+  String get routeMultiDesc =>
+      'Mantieni la LAN diretta e aggiungi un fallback Tailscale, jump o proxy';
+
+  @override
+  String get routeGuideTitle => 'Guida al routing';
+
+  @override
+  String get routeGuideJumpShort => 'Jump';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'La destinazione è in una sottorete privata raggiungibile da un server bastion pubblico.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'Tocca + su un collegamento o una rotta per concatenare più hop (es. Proxy → Bastion → Destinazione).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'Usa «Applica ad altri» per applicare la stessa catena a più server.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'Connetti SSH o Monitor tramite un proxy SOCKS5 / HTTP locale o aziendale.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'I proxy vengono salvati come nodi condivisi per riutilizzarli con un tocco.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'Mantieni Diretta se la VPN di sistema Tailscale è attiva; scegli Tailscale integrato senza VPN di sistema o con Headscale.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'Per destinazioni dietro un subnet router (non tra i peer), usa «Tramite un server» passando dal gateway.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'Configura più rotte su un solo server (es. LAN diretta a casa + Tailscale/jump fuori) senza duplicare schede.';
+
+  @override
+  String get routeGuideMultiDial =>
+      'Sequenziale passa alla rotta successiva in caso di errore; Competizione tenta le rotte in parallelo e usa la più veloce.';
+
+  @override
+  String get routeGuideConfigureJump => 'Configura server jump';
+
+  @override
+  String get routeGuideConfigureProxy => 'Configura proxy';
+
+  @override
+  String get routeGuideConfigureTs => 'Configura Tailscale';
+
+  @override
+  String get routeGuideEnableMulti => 'Aggiungi rotta alternativa (Avanzata)';
+
+  @override
+  String get routeQuickAddHop => 'Aggiungi proxy / jump / Tailscale';
+
+  @override
+  String get routeSwitchAdvancedTitle => 'Passato alla modalità avanzata';
+
+  @override
+  String get routeFailedSetupHop => 'Configura proxy / jump';
+
+  @override
+  String get routeFailedSetupTailscale => 'Configura Tailscale';
+
+  @override
+  String get routeFailedAddFallback => 'Aggiungi rotta alternativa';
 }

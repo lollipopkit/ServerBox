@@ -30,6 +30,7 @@ import 'package:server_box/view/page/server/edit/edit.dart';
 import 'package:server_box/view/page/server/edit/route_batch_apply.dart';
 import 'package:server_box/view/page/server/edit/route_canvas.dart';
 import 'package:server_box/view/page/server/edit/route_draft.dart';
+import 'package:server_box/view/page/server/edit/route_guidance.dart';
 import 'package:server_box/view/page/tailscale/edit.dart';
 import 'package:server_box/view/widget/cert_sheet.dart';
 import 'package:server_box/view/widget/cloudflare_node_fields.dart';
@@ -279,14 +280,12 @@ class RouteEditorSection extends ConsumerWidget {
             ],
           ],
         ),
-        subtitle: hopChain == null
-            ? null
-            : Text(
-                '→ $hopChain',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: UIs.text12Grey,
-              ),
+        subtitle: _buildRouteRowSubtitle(
+          context,
+          ref,
+          node: node,
+          hopChain: hopChain,
+        ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -328,6 +327,111 @@ class RouteEditorSection extends ConsumerWidget {
         onTap: () => _openEditRoute(context, ref, index),
       ),
     );
+  }
+
+  Widget? _buildRouteRowSubtitle(
+    BuildContext context,
+    WidgetRef ref, {
+    required Node? node,
+    required String? hopChain,
+  }) {
+    final canQuickHop =
+        node != null &&
+        node.isOwned &&
+        node.ownerServerId == serverId &&
+        (node is SshNode || node is MonitorNode);
+    if (!canQuickHop) {
+      if (hopChain == null) return null;
+      return Text(
+        '→ $hopChain',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: UIs.text12Grey,
+      );
+    }
+
+    final scheme = Theme.of(context).colorScheme;
+    final hasHop = hopChain != null;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Material(
+          key: ValueKey('route_row_hop_chip_${node.id}'),
+          color: hasHop
+              ? scheme.surfaceContainerHighest
+              : scheme.primaryContainer.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(999),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => _quickPickHopForRow(context, ref, node),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    hasHop ? Icons.alt_route : Icons.add,
+                    size: 13,
+                    color: hasHop
+                        ? scheme.onSurfaceVariant
+                        : scheme.onPrimaryContainer,
+                  ),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      hasHop ? '→ $hopChain' : l10n.routeQuickAddHop,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: hasHop
+                            ? scheme.onSurfaceVariant
+                            : scheme.onPrimaryContainer,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _quickPickHopForRow(
+    BuildContext context,
+    WidgetRef ref,
+    Node node,
+  ) async {
+    final picked = await pickRouteHopForNode(
+      context,
+      ref: ref,
+      serverId: serverId,
+      draft: draft,
+      destKind: node.kind,
+      targetNodeId: node.id,
+      targetHost: switch (node) {
+        SshNode(:final host) => host,
+        MonitorNode(:final url) => url.host,
+        _ => null,
+      },
+      currentViaId: node.via,
+      tailcatAvailable: tailcatAvailable,
+    );
+    if (picked == null || !context.mounted) return;
+    final updated = await applyRouteHopPickToNode(
+      context,
+      serverId: serverId,
+      targetNode: node,
+      currentDraft: draft,
+      picked: picked,
+    );
+    if (updated != null && context.mounted) {
+      onChanged(updated);
+    }
   }
 
   bool _isOwnedClosureSyncedWithStore(
@@ -518,6 +622,7 @@ Future<RouteDraftState?> showRouteItemEditorSheet(
   required String serverId,
   required RouteDraftState draft,
   required int? routeIndex,
+  NodeKind? initialDestKind,
   String? initialViaNodeId,
   required bool allowLocal,
   required bool tailcatAvailable,
@@ -530,6 +635,7 @@ Future<RouteDraftState?> showRouteItemEditorSheet(
       serverId: serverId,
       initialDraft: draft,
       routeIndex: routeIndex,
+      initialDestKind: initialDestKind,
       initialViaNodeId: initialViaNodeId,
       allowLocal: allowLocal,
       tailcatAvailable: tailcatAvailable,
@@ -543,6 +649,7 @@ class _RouteItemEditorBody extends ConsumerStatefulWidget {
     required this.serverId,
     required this.initialDraft,
     required this.routeIndex,
+    this.initialDestKind,
     this.initialViaNodeId,
     required this.allowLocal,
     required this.tailcatAvailable,
@@ -552,6 +659,7 @@ class _RouteItemEditorBody extends ConsumerStatefulWidget {
   final String serverId;
   final RouteDraftState initialDraft;
   final int? routeIndex;
+  final NodeKind? initialDestKind;
   final String? initialViaNodeId;
   final bool allowLocal;
   final bool tailcatAvailable;
@@ -700,12 +808,19 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
         _destKind = NodeKind.ssh;
       }
     } else {
-      _destKind = NodeKind.ssh;
+      final preferredKind = widget.initialDestKind ?? NodeKind.ssh;
+      _destKind = preferredKind;
       if (widget.initialViaNodeId case final initVia?) {
         final resolvedVia = rekeyedInit.keyRemap[initVia] ?? initVia;
         _viaNodeId = resolvedVia;
         _viaEdited = true;
-        if (merged.nodesById[resolvedVia] is TailcatNode) {
+        final viaNode = merged.nodesById[resolvedVia];
+        if (viaNode is TailcatNode ||
+            viaNode is CommandNode ||
+            viaNode is CloudflareNode) {
+          _destKind = NodeKind.ssh;
+        }
+        if (viaNode is TailcatNode) {
           _hostCtrl.text = TailcatNode.displayHost;
         }
       }

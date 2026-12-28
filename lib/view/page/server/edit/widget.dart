@@ -68,7 +68,7 @@ extension _Widgets on _ServerEditPageState {
   /// Connection header with Simple / Advanced mode toggle and body.
   Widget _buildConnectionSection({required bool otherIsLocal}) {
     return ListenableBuilder(
-      listenable: Listenable.merge([_advancedMode, _routeDraft]),
+      listenable: Listenable.merge([_advancedMode, _routeDraft, _local]),
       builder: (context, _) {
         final advanced = _advancedMode.value;
         return Column(
@@ -78,23 +78,43 @@ extension _Widgets on _ServerEditPageState {
             Row(
               children: [
                 Expanded(child: _buildGroupTitle(l10n.connection)),
-                SegmentedTabs<bool>(
-                  selected: advanced,
-                  onSelected: _switchMode,
-                  segments: [
-                    SegmentedTab(
-                      value: false,
-                      label: l10n.routeEditorSimple,
+                if (advanced || !_local.value)
+                  Btn.icon(
+                    key: const ValueKey('route_guide_btn'),
+                    text: l10n.routeGuideTitle,
+                    padding: const EdgeInsets.all(6),
+                    icon: Icon(
+                      Icons.help_outline,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
-                    SegmentedTab(
-                      value: true,
-                      label: l10n.routeEditorAdvanced,
-                    ),
-                  ],
+                    onTap: _openRouteGuide,
+                  ),
+                Flexible(
+                  flex: 0,
+                  child: SegmentedTabs<bool>(
+                    selected: advanced,
+                    onSelected: _switchMode,
+                    segments: [
+                      SegmentedTab(
+                        value: false,
+                        label: l10n.routeEditorSimple,
+                      ),
+                      SegmentedTab(
+                        value: true,
+                        label: l10n.routeEditorAdvanced,
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
-            if (advanced)
+            if (advanced) ...[
+              _advancedSwitchUndo.listenVal(
+                (prev) => prev == null
+                    ? UIs.placeholder
+                    : _buildAdvancedSwitchUndoBanner(),
+              ),
               RouteEditorSection(
                 serverId: _serverId,
                 draft: _routeDraft.value,
@@ -102,6 +122,7 @@ extension _Widgets on _ServerEditPageState {
                 tailcatAvailable: _tailcatAvailable,
                 persistedCredIdsWithPwd: _persistedCredIdsWithPwd,
                 onChanged: (next) {
+                  _advancedSwitchUndo.value = null;
                   _clearedPendingViaNodeIds.addAll(
                     next.clearedPendingViaNodeIds,
                   );
@@ -138,7 +159,8 @@ extension _Widgets on _ServerEditPageState {
                     spi = fresh;
                   }
                 },
-              )
+              ),
+            ]
             else ...[
               _switchUndo.listenVal(
                 (undo) => undo == null
@@ -169,6 +191,183 @@ extension _Widgets on _ServerEditPageState {
           ],
         );
       },
+    );
+  }
+
+  Widget _buildAdvancedSwitchUndoBanner() {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: CardX(
+        color: scheme.secondaryContainer.withValues(alpha: 0.65),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+          child: Row(
+            children: [
+              Icon(
+                Icons.alt_route,
+                size: 18,
+                color: scheme.onSecondaryContainer,
+              ),
+              UIs.width7,
+              Expanded(
+                child: Text(
+                  l10n.routeSwitchAdvancedTitle,
+                  style: UIs.text13Bold.copyWith(
+                    color: scheme.onSecondaryContainer,
+                  ),
+                ),
+              ),
+              Btn.text(
+                text: l10n.routeSwitchSimpleUndo,
+                onTap: _undoSwitchToAdvanced,
+              ),
+              Btn.icon(
+                text: libL10n.close,
+                icon: Icon(
+                  Icons.close,
+                  size: 18,
+                  color: scheme.onSecondaryContainer,
+                ),
+                onTap: () => _advancedSwitchUndo.value = null,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSimpleViaCard({required bool forMonitor}) {
+    final scheme = Theme.of(context).colorScheme;
+    final raw = forMonitor ? _monitor.addrCtrl.text : _ipController.text;
+    final isPrivate = forMonitor
+        ? isPrivateLanMonitorUrl(raw)
+        : isPrivateLanHost(raw);
+    final isTailscale = forMonitor
+        ? detectMonitorUrlHint(raw)?.kind == SimpleHostHintKind.tailscale
+        : detectSshHostHint(
+                raw,
+                tailcatAvailable: _tailcatAvailable,
+              )?.kind ==
+              SimpleHostHintKind.tailscale;
+
+    Widget quickChip({
+      required Key key,
+      required IconData icon,
+      required String label,
+      required RouteQuickAction action,
+      bool highlighted = false,
+    }) {
+      return Material(
+        key: key,
+        color: highlighted
+            ? scheme.primaryContainer
+            : scheme.surfaceContainerLowest,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(999),
+          side: highlighted
+              ? BorderSide.none
+              : BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.7)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _runRouteQuickAction(action, forMonitor: forMonitor),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 13,
+                  color: highlighted
+                      ? scheme.onPrimaryContainer
+                      : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: highlighted ? FontWeight.w600 : FontWeight.w500,
+                    color: highlighted
+                        ? scheme.onPrimaryContainer
+                        : scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return CardX(
+      key: ValueKey(forMonitor ? 'simple_via_monitor' : 'simple_via_ssh'),
+      color: isPrivate
+          ? scheme.secondaryContainer.withValues(alpha: 0.38)
+          : null,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            leading: Icon(Icons.alt_route, color: scheme.primary),
+            title: Text(l10n.routeVia),
+            subtitle: isPrivate
+                ? Text(l10n.routeViaPrivateTip, style: UIs.text12Grey)
+                : null,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(l10n.sshRouteDirect, style: UIs.text12Grey),
+                const SizedBox(width: 2),
+                const Icon(Icons.keyboard_arrow_right, size: 18),
+              ],
+            ),
+            onTap: () => _runRouteQuickAction(
+              RouteQuickAction.via,
+              forMonitor: forMonitor,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(52, 0, 12, 10),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                quickChip(
+                  key: ValueKey('quick_via_jump_$forMonitor'),
+                  icon: Icons.dns_outlined,
+                  label: l10n.routeGuideJumpShort,
+                  action: RouteQuickAction.jump,
+                  highlighted: isPrivate,
+                ),
+                quickChip(
+                  key: ValueKey('quick_via_proxy_$forMonitor'),
+                  icon: Icons.alt_route,
+                  label: l10n.sshProxy,
+                  action: RouteQuickAction.proxy,
+                ),
+                quickChip(
+                  key: ValueKey('quick_via_ts_$forMonitor'),
+                  icon: Icons.hub_outlined,
+                  label: l10n.tailscaleAccounts,
+                  action: RouteQuickAction.tailscale,
+                  highlighted: isTailscale,
+                ),
+                quickChip(
+                  key: ValueKey('quick_via_multi_$forMonitor'),
+                  icon: Icons.call_split,
+                  label: l10n.routeMultiShort,
+                  action: RouteQuickAction.multiRoute,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1412,6 +1611,7 @@ extension _Widgets on _ServerEditPageState {
               hint: 'root',
               suggestion: false,
             ),
+            _buildSimpleViaCard(forMonitor: false),
           ],
         );
       },
@@ -1599,7 +1799,11 @@ extension _Widgets on _ServerEditPageState {
       tailscaleAccountProvider.select((s) => s.accounts.isNotEmpty),
     );
     return ListenableBuilder(
-      listenable: Listenable.merge([_monitor.addrCtrl, _dismissedMonHintKey]),
+      listenable: Listenable.merge([
+        _monitor.addrCtrl,
+        _dismissedMonHintKey,
+        _useSsh,
+      ]),
       builder: (context, _) {
         final plain =
             _monitor.addrCtrl.text.trim().toLowerCase().startsWith('http://');
@@ -1638,6 +1842,7 @@ extension _Widgets on _ServerEditPageState {
               onReveal: _revealStored(_monitor.pwdCtrl),
               suggestion: false,
             ),
+            if (!_useSsh.value) _buildSimpleViaCard(forMonitor: true),
             if (_monitor.tlsAddr != null) _buildMonitorCert(),
             Reveal(
               open: plain,

@@ -259,6 +259,18 @@ extension on _ServerDetailPageState {
             text: l10n.allowForThisServer,
             onTap: () => _allowInsecure(srv),
           ),
+        if (_failedRouteActionOf(srv, watch: true) case final routeAction?)
+          Btn.text(
+            key: const ValueKey('failed_notice_route_action'),
+            text: _failedRouteActionLabel(routeAction),
+            onTap: () => ServerEditPage.route.go(
+              context,
+              args: ServerEditArgs(
+                srv.spi,
+                initialRouteAction: routeAction,
+              ),
+            ),
+          ),
         edit,
       ],
       // Nothing to do about a machine that is still on its way.
@@ -276,6 +288,28 @@ extension on _ServerDetailPageState {
       ServerNoticeKind.empty => [retry, edit],
     };
   }
+
+  RouteQuickAction? _failedRouteActionOf(
+    ServerState srv, {
+    required bool watch,
+  }) {
+    if (!getIt.isRegistered<NodeStore>()) return null;
+    final routeNodes = watch
+        ? ref.watch(routeNodesProvider)
+        : ref.read(routeNodesProvider);
+    final nodesById = {for (final n in routeNodes) n.id: n};
+    return suggestRouteActionForFailedConnection(
+      err: srv.status.err,
+      spi: srv.spi,
+      nodesById: nodesById,
+    );
+  }
+
+  String _failedRouteActionLabel(RouteQuickAction action) => switch (action) {
+    RouteQuickAction.tailscale => l10n.routeFailedSetupTailscale,
+    RouteQuickAction.multiRoute => l10n.routeFailedAddFallback,
+    _ => l10n.routeFailedSetupHop,
+  };
 
   /// The error as markdown: what to do about it, then what was actually said.
   String _errMarkdown(Err err) {
@@ -431,6 +465,20 @@ ${err.message ?? 'null'}
               _allowInsecure(srv);
             },
             text: l10n.monitorAllowInsecureHttp,
+          ),
+        if (_failedRouteActionOf(srv, watch: false) case final routeAction?)
+          Btn.text(
+            onTap: () {
+              context.popSheet();
+              ServerEditPage.route.go(
+                context,
+                args: ServerEditArgs(
+                  srv.spi,
+                  initialRouteAction: routeAction,
+                ),
+              );
+            },
+            text: _failedRouteActionLabel(routeAction),
           ),
         Btn.text(
           onTap: () => showConnectionTraceSheet(

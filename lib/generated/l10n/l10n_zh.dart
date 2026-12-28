@@ -7317,6 +7317,83 @@ class AppLocalizationsZh extends AppLocalizations {
   String terminalImageTooLarge(int maxMb) {
     return '图片超过 $maxMb MiB 上限';
   }
+
+  @override
+  String get routeVia => '连接路径';
+
+  @override
+  String get routeViaPrivateTip => '内网地址，局域网外需中转或备用路由';
+
+  @override
+  String get routeMultiShort => '多路由';
+
+  @override
+  String get routeMultiTitle => '多条路由（内外网切换）';
+
+  @override
+  String get routeMultiDesc => '保留直连，再添加 Tailscale、跳板或代理备用路线';
+
+  @override
+  String get routeGuideTitle => '路由图解';
+
+  @override
+  String get routeGuideJumpShort => '跳板机';
+
+  @override
+  String get routeGuideJumpWhen => '目标在内网，经由可直连的公网跳板服务器转发。';
+
+  @override
+  String get routeGuideJumpChain => '点击拓扑连线或路由行可串联多跳中继（如 代理 → 跳板机 → 目标）。';
+
+  @override
+  String get routeGuideJumpBatch => '配好后可用「应用到其他服务器」批量套用到整组内网机器。';
+
+  @override
+  String get routeGuideProxyWhen => '经本地或公司 SOCKS5 / HTTP 代理访问受限网络中的服务器。';
+
+  @override
+  String get routeGuideProxyReuse => '代理会保存为共享节点，其他服务器可直接一键复用。';
+
+  @override
+  String get routeGuideTsWhen =>
+      '已开系统 Tailscale VPN 时保持直连即可；未开系统 VPN 或使用 Headscale 时选内置 Tailscale。';
+
+  @override
+  String get routeGuideTsSubnet => '若目标在子网路由后方（不在节点列表中），请改用「通过服务器」经网关中转。';
+
+  @override
+  String get routeGuideMultiWhen =>
+      '同一台服务器可配置多条路由（如在家直连内网 + 外出走 Tailscale 或跳板），无需重复建卡片。';
+
+  @override
+  String get routeGuideMultiDial => '「按顺序」依次故障转移；「竞速」并行拨号并取最快连上的路线。';
+
+  @override
+  String get routeGuideConfigureJump => '配置跳板服务器';
+
+  @override
+  String get routeGuideConfigureProxy => '配置代理';
+
+  @override
+  String get routeGuideConfigureTs => '配置 Tailscale';
+
+  @override
+  String get routeGuideEnableMulti => '添加备用路由（高级模式）';
+
+  @override
+  String get routeQuickAddHop => '添加代理 / 跳板 / Tailscale';
+
+  @override
+  String get routeSwitchAdvancedTitle => '已切换到高级模式';
+
+  @override
+  String get routeFailedSetupHop => '配置代理 / 跳板';
+
+  @override
+  String get routeFailedSetupTailscale => '配置 Tailscale';
+
+  @override
+  String get routeFailedAddFallback => '添加备用路由';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14637,4 +14714,81 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String terminalImageTooLarge(int maxMb) {
     return '圖片超過 $maxMb MiB 上限';
   }
+
+  @override
+  String get routeVia => '連線路徑';
+
+  @override
+  String get routeViaPrivateTip => '內網位址，區域網路外需中繼或備用路由';
+
+  @override
+  String get routeMultiShort => '多路由';
+
+  @override
+  String get routeMultiTitle => '多條路由（內外網切換）';
+
+  @override
+  String get routeMultiDesc => '保留直連，再新增 Tailscale、跳板或代理備用路線';
+
+  @override
+  String get routeGuideTitle => '路由圖解';
+
+  @override
+  String get routeGuideJumpShort => '跳板機';
+
+  @override
+  String get routeGuideJumpWhen => '目標位於內網，經由可直連的公網跳板伺服器轉發。';
+
+  @override
+  String get routeGuideJumpChain => '點擊拓撲連線或路由列可串聯多跳中繼（如 代理 → 跳板機 → 目標）。';
+
+  @override
+  String get routeGuideJumpBatch => '設定完成後可用「套用到其他伺服器」批次套用至整組內網主機。';
+
+  @override
+  String get routeGuideProxyWhen => '經本機或公司 SOCKS5 / HTTP 代理連線至受限網路中的伺服器。';
+
+  @override
+  String get routeGuideProxyReuse => '代理會儲存為共享節點，其他伺服器可直接一鍵複用。';
+
+  @override
+  String get routeGuideTsWhen =>
+      '已開啟系統 Tailscale VPN 時保持直連即可；未開啟或使用 Headscale 時請選內建 Tailscale。';
+
+  @override
+  String get routeGuideTsSubnet => '若目標位於子網路路由後方（不在節點清單中），請改用「透過伺服器」經閘道中繼。';
+
+  @override
+  String get routeGuideMultiWhen =>
+      '同一台伺服器可設定多條路由（如在家直連內網 + 外出走 Tailscale 或跳板），無需重複建立卡片。';
+
+  @override
+  String get routeGuideMultiDial => '「依順序」自動容錯切換；「競速」平行撥號並使用最快連上的路線。';
+
+  @override
+  String get routeGuideConfigureJump => '設定跳板伺服器';
+
+  @override
+  String get routeGuideConfigureProxy => '設定代理';
+
+  @override
+  String get routeGuideConfigureTs => '設定 Tailscale';
+
+  @override
+  String get routeGuideEnableMulti => '新增備用路由（進階模式）';
+
+  @override
+  String get routeQuickAddHop => '新增代理 / 跳板 / Tailscale';
+
+  @override
+  String get routeSwitchAdvancedTitle => '已切換至進階模式';
+
+  @override
+  String get routeFailedSetupHop => '設定代理 / 跳板';
+
+  @override
+  String get routeFailedSetupTailscale => '設定 Tailscale';
+
+  @override
+  String get routeFailedAddFallback => '新增備用路由';
 }

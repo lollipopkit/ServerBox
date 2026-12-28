@@ -7855,4 +7855,90 @@ class AppLocalizationsFr extends AppLocalizations {
   String terminalImageTooLarge(int maxMb) {
     return 'L\'image dépasse la limite de $maxMb MiB';
   }
+
+  @override
+  String get routeVia => 'Chemin de connexion';
+
+  @override
+  String get routeViaPrivateTip =>
+      'IP privée — hors du LAN, un relais ou une route de secours est requis';
+
+  @override
+  String get routeMultiShort => 'Multi-route';
+
+  @override
+  String get routeMultiTitle => 'Plusieurs routes (LAN + WAN)';
+
+  @override
+  String get routeMultiDesc =>
+      'Garder le LAN direct et ajouter un secours Tailscale, rebond ou proxy';
+
+  @override
+  String get routeGuideTitle => 'Guide de routage';
+
+  @override
+  String get routeGuideJumpShort => 'Rebond';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'La cible est sur un sous-réseau privé accessible depuis un bastion public.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'Touchez + sur un lien ou une route pour chaîner des relais (ex. Proxy → Bastion → Cible).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'Utilisez « Appliquer à d\'autres » pour copier la même chaîne sur plusieurs serveurs.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'Connectez SSH ou Monitor via un proxy SOCKS5 / HTTP local ou d\'entreprise.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'Les proxys sont enregistrés en nœuds partagés pour être réutilisés en un geste.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'Gardez Direct si le VPN système Tailscale est actif ; choisissez Tailscale intégré sans VPN système ou avec Headscale.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'Pour une cible derrière un routeur de sous-réseau (absente des pairs), passez par « Via un serveur » sur la passerelle.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'Configurez plusieurs routes sur un seul serveur (ex. LAN direct chez soi + Tailscale/rebond à l\'extérieur) sans dupliquer la carte.';
+
+  @override
+  String get routeGuideMultiDial =>
+      'Séquentiel bascule dans l\'ordre en cas d\'échec ; Course tente les routes actives en parallèle et garde la plus rapide.';
+
+  @override
+  String get routeGuideConfigureJump => 'Configurer un serveur rebond';
+
+  @override
+  String get routeGuideConfigureProxy => 'Configurer un proxy';
+
+  @override
+  String get routeGuideConfigureTs => 'Configurer Tailscale';
+
+  @override
+  String get routeGuideEnableMulti => 'Ajouter une route de secours (Avancé)';
+
+  @override
+  String get routeQuickAddHop => 'Ajouter proxy / rebond / Tailscale';
+
+  @override
+  String get routeSwitchAdvancedTitle => 'Basculé en mode avancé';
+
+  @override
+  String get routeFailedSetupHop => 'Configurer proxy / rebond';
+
+  @override
+  String get routeFailedSetupTailscale => 'Configurer Tailscale';
+
+  @override
+  String get routeFailedAddFallback => 'Ajouter une route de secours';
 }

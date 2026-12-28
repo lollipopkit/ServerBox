@@ -7809,4 +7809,92 @@ class AppLocalizationsNl extends AppLocalizations {
   String terminalImageTooLarge(int maxMb) {
     return 'Afbeelding overschrijdt de limiet van $maxMb MiB';
   }
+
+  @override
+  String get routeVia => 'Verbindingspad';
+
+  @override
+  String get routeViaPrivateTip =>
+      'Privé-IP — buiten het LAN is een hop of alternatieve route nodig';
+
+  @override
+  String get routeMultiShort => 'Multi-route';
+
+  @override
+  String get routeMultiTitle => 'Meerdere routes (LAN + WAN)';
+
+  @override
+  String get routeMultiDesc =>
+      'Behoud directe LAN en voeg een Tailscale-, jump- of proxy-fallback toe';
+
+  @override
+  String get routeGuideTitle => 'Routeringsgids';
+
+  @override
+  String get routeGuideJumpShort => 'Jump';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'Doel staat op een privésubnet bereikbaar via een publieke bastionserver.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'Tik op + op een verbinding of route om hops te schakelen (bijv. Proxy → Bastion → Doel).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'Gebruik \'Toepassen op andere\' om dezelfde hop-keten op meerdere servers toe te passen.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'Verbind SSH of Monitor via een lokale of bedrijfs-SOCKS5-/HTTP-proxy.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'Proxy\'s worden als gedeelde nodes opgeslagen voor hergebruik met één tik.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'Laat Direct staan als systeem-Tailscale VPN actief is; kies ingebouwde Tailscale zonder systeem-VPN of met Headscale.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'Voor doelen achter een subnetrouter (niet in peers), gebruik \'Via een server\' via de gateway.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'Stel meerdere routes op één server in (bijv. LAN thuis + Tailscale/jump onderweg) zonder kaarten te dupliceren.';
+
+  @override
+  String get routeGuideMultiDial =>
+      'Sequentieel schakelt op volgorde door; Race belt alle actieve routes parallel en kiest de snelste.';
+
+  @override
+  String get routeGuideConfigureJump => 'Jump-server instellen';
+
+  @override
+  String get routeGuideConfigureProxy => 'Proxy instellen';
+
+  @override
+  String get routeGuideConfigureTs => 'Tailscale instellen';
+
+  @override
+  String get routeGuideEnableMulti =>
+      'Alternatieve route toevoegen (Geavanceerd)';
+
+  @override
+  String get routeQuickAddHop => 'Proxy / jump / Tailscale toevoegen';
+
+  @override
+  String get routeSwitchAdvancedTitle =>
+      'Overgeschakeld naar geavanceerde modus';
+
+  @override
+  String get routeFailedSetupHop => 'Proxy / jump instellen';
+
+  @override
+  String get routeFailedSetupTailscale => 'Tailscale instellen';
+
+  @override
+  String get routeFailedAddFallback => 'Alternatieve route toevoegen';
 }

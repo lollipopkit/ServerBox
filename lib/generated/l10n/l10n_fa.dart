@@ -7766,4 +7766,90 @@ class AppLocalizationsFa extends AppLocalizations {
   String terminalImageTooLarge(int maxMb) {
     return 'حجم تصویر بیش از سقف $maxMb MiB است';
   }
+
+  @override
+  String get routeVia => 'مسیر اتصال';
+
+  @override
+  String get routeViaPrivateTip =>
+      'آی‌پی خصوصی — خارج از شبکه محلی به میانی یا مسیر جایگزین نیاز است';
+
+  @override
+  String get routeMultiShort => 'چندمسیره';
+
+  @override
+  String get routeMultiTitle => 'چند مسیر (داخلی + بیرونی)';
+
+  @override
+  String get routeMultiDesc =>
+      'اتصال مستقیم شبکه محلی را نگه دارید و مسیر جایگزین Tailscale، جامپ یا پروکسی اضافه کنید';
+
+  @override
+  String get routeGuideTitle => 'راهنمای مسیریابی';
+
+  @override
+  String get routeGuideJumpShort => 'جامپ';
+
+  @override
+  String get routeGuideJumpWhen =>
+      'هدف در شبکه خصوصی است و از طریق سرور واسط عمومی قابل دسترس است.';
+
+  @override
+  String get routeGuideJumpChain =>
+      'روی + در خط توپولوژی یا ردیف مسیر بزنید تا چند میانی زنجیر شوند (مثلاً پروکسی ← واسط ← هدف).';
+
+  @override
+  String get routeGuideJumpBatch =>
+      'با «اعمال به سرورهای دیگر» همین زنجیره را به چند سرور اعمال کنید.';
+
+  @override
+  String get routeGuideProxyWhen =>
+      'اتصال SSH یا Monitor از طریق پروکسی SOCKS5 / HTTP محلی یا سازمانی.';
+
+  @override
+  String get routeGuideProxyReuse =>
+      'پروکسی‌ها به‌عنوان گره اشتراکی ذخیره می‌شوند تا سرورهای دیگر با یک لمس از آن استفاده کنند.';
+
+  @override
+  String get routeGuideTsWhen =>
+      'اگر VPN سیستمی Tailscale روشن است مستقیم بماند؛ بدون VPN سیستمی یا برای Headscale گزینه Tailscale داخلی را انتخاب کنید.';
+
+  @override
+  String get routeGuideTsSubnet =>
+      'برای اهداف پشت subnet router (خارج از فهرست گره‌ها)، از «از طریق سرور» روی دروازه استفاده کنید.';
+
+  @override
+  String get routeGuideMultiWhen =>
+      'به‌جای ساخت کارت تکراری، چند مسیر روی یک سرور تنظیم کنید (مستقیم در خانه + Tailscale یا جامپ بیرون).';
+
+  @override
+  String get routeGuideMultiDial =>
+      '«متوالی» هنگام خطا به مسیر بعدی می‌رود؛ «رقابتی» همه مسیرها را هم‌زمان می‌گیرد و سریع‌ترین را نگه می‌دارد.';
+
+  @override
+  String get routeGuideConfigureJump => 'تنظیم سرور جامپ';
+
+  @override
+  String get routeGuideConfigureProxy => 'تنظیم پروکسی';
+
+  @override
+  String get routeGuideConfigureTs => 'تنظیم Tailscale';
+
+  @override
+  String get routeGuideEnableMulti => 'افزودن مسیر جایگزین (پیشرفته)';
+
+  @override
+  String get routeQuickAddHop => 'افزودن پروکسی / جامپ / Tailscale';
+
+  @override
+  String get routeSwitchAdvancedTitle => 'به حالت پیشرفته تغییر یافت';
+
+  @override
+  String get routeFailedSetupHop => 'تنظیم پروکسی / جامپ';
+
+  @override
+  String get routeFailedSetupTailscale => 'تنظیم Tailscale';
+
+  @override
+  String get routeFailedAddFallback => 'افزودن مسیر جایگزین';
 }

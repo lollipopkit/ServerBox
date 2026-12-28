@@ -66,6 +66,7 @@ import 'package:server_box/view/page/server/custom_cmds.dart';
 import 'package:server_box/view/page/server/edit/host_route_hint.dart';
 import 'package:server_box/view/page/server/edit/route_draft.dart';
 import 'package:server_box/view/page/server/edit/route_editor.dart';
+import 'package:server_box/view/page/server/edit/route_guidance.dart';
 import 'package:server_box/view/page/server/edit/route_switch_sheet.dart';
 import 'package:server_box/view/page/server/edit/sections.dart';
 import 'package:server_box/view/widget/cert_sheet.dart';
@@ -107,14 +108,22 @@ final class ServerEditArgs {
   /// Opened and scrolled to once the page is laid out.
   final ServerEditSection? section;
 
-  const ServerEditArgs(Spi this.spi, {this.section})
-    : draft = null,
-      tailscaleAccountId = null,
-      tailcatAddress = null;
+  /// Optional quick route setup action to launch once the editor opens
+  /// (e.g. from a connection-failed server notice).
+  final RouteQuickAction? initialRouteAction;
+
+  const ServerEditArgs(
+    Spi this.spi, {
+    this.section,
+    this.initialRouteAction,
+  }) : draft = null,
+       tailscaleAccountId = null,
+       tailcatAddress = null;
 
   const ServerEditArgs.draft(
     ServerDraft this.draft, {
     this.tailscaleAccountId,
+    this.initialRouteAction,
   }) : spi = null,
        tailcatAddress = null,
        section = null;
@@ -123,7 +132,8 @@ final class ServerEditArgs {
     : spi = null,
       draft = null,
       tailscaleAccountId = null,
-      section = null;
+      section = null,
+      initialRouteAction = null;
 }
 
 final class _SwitchSimpleUndo {
@@ -146,6 +156,22 @@ final class _SwitchSimpleUndo {
   final bool previousHadSshSecret;
   final bool previousHadMonSecret;
   final String? addedPersistedCredId;
+}
+
+final class _SwitchAdvancedUndo {
+  const _SwitchAdvancedUndo({
+    required this.previousDraft,
+    required this.previousClearedPending,
+    required this.previousIpText,
+    required this.previousMonitorUrl,
+    required this.previousNeedsDirectHost,
+  });
+
+  final RouteDraftState previousDraft;
+  final Set<String> previousClearedPending;
+  final String previousIpText;
+  final String previousMonitorUrl;
+  final bool previousNeedsDirectHost;
 }
 
 class ServerEditPage extends ConsumerStatefulWidget {
@@ -265,6 +291,7 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
   final _local = ValueNotifier(false);
   final _simpleNeedsDirectHost = ValueNotifier(false);
   final _switchUndo = ValueNotifier<_SwitchSimpleUndo?>(null);
+  final _advancedSwitchUndo = ValueNotifier<_SwitchAdvancedUndo?>(null);
   bool _switchingMode = false;
 
   // SshUsage (shared by Simple and Advanced modes)
@@ -448,6 +475,7 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
     _local.dispose();
     _simpleNeedsDirectHost.dispose();
     _switchUndo.dispose();
+    _advancedSwitchUndo.dispose();
     _fileTransport.dispose();
     _moshEnabled.dispose();
     _moshPrediction.dispose();
@@ -612,10 +640,21 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
   }
 
   void _fillIn(BuildContext context) {
+    final initialAction = widget.args?.initialRouteAction;
     if (spi != null) {
       _initWithSpi(spi!);
       if (widget.args?.section case final section?) {
         _openSection(section);
+      } else if (initialAction != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          unawaited(
+            _runRouteQuickAction(
+              initialAction,
+              forMonitor: !_useSsh.value && _useMonitorHttp.value,
+            ),
+          );
+        });
       } else {
         _nameFocus.requestFocus();
       }
@@ -626,7 +665,19 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
         draft,
         tailscaleAccountId: widget.args?.tailscaleAccountId,
       );
-      _nameFocus.requestFocus();
+      if (initialAction != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          unawaited(
+            _runRouteQuickAction(
+              initialAction,
+              forMonitor: !_useSsh.value && _useMonitorHttp.value,
+            ),
+          );
+        });
+      } else {
+        _nameFocus.requestFocus();
+      }
       return;
     }
     if (widget.args?.tailcatAddress != null) {
