@@ -297,8 +297,17 @@ class MetricChart extends StatelessWidget {
                           ),
                         ),
                         UIs.width7,
+                        Flexible(
+                          child: Text(
+                            s.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: UIs.text12Grey,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
                         Text(
-                          '${s.label} ${spec.format(s.latest!)}',
+                          spec.format(s.latest!),
                           style: UIs.text12Grey,
                         ),
                       ],

@@ -1220,7 +1220,13 @@ void main() {
     // Default draws Total only, without a redundant single-series legend.
     expect(currentSpec().series.map((s) => s.label), [libL10n.total]);
     expect(currentSpec().series.single.values, [50.0, 50.0, 50.0]);
-    expect(find.text('${libL10n.total} ${ReadingFmt.pct(50.0)}'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(MetricChart).first,
+        matching: find.text(libL10n.total),
+      ),
+      findsNothing,
+    );
 
     // Open device picker, enable /dev/zram0, then disable Total.
     await tester.tap(find.byType(ServerDetailDeviceButton));
@@ -1249,7 +1255,15 @@ void main() {
     // Close sheet and confirm single-device legend is visible on the chart.
     Navigator.of(tester.element(find.text('/dev/zram0').last)).pop();
     await settle(tester);
-    expect(find.text('/dev/zram0 ${ReadingFmt.pct(75.0)}'), findsOneWidget);
+    final chart = find.byType(MetricChart).first;
+    expect(
+      find.descendant(of: chart, matching: find.text('/dev/zram0')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: chart, matching: find.text(ReadingFmt.pct(75.0))),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -1313,8 +1327,117 @@ void main() {
 
       // Even though 2 series were selected, /swapfile is empty so only
       // /dev/zram0 is rendered — its persistent legend must still appear.
-      expect(find.text('/dev/zram0 ${ReadingFmt.pct(75.0)}'), findsOneWidget);
+      final chart = find.byType(MetricChart).first;
+      expect(
+        find.descendant(of: chart, matching: find.text('/dev/zram0')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: chart, matching: find.text(ReadingFmt.pct(75.0))),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'phone: long single-device swap legend constrains within chart width without overflow',
+    (tester) async {
+      const longPath =
+          '/dev/mapper/production--storage--volume--group-encrypted--swap--logical--volume';
+      await pump(
+        tester,
+        size: const Size(390, 844),
+        status: () {
+          final status = statusOf()
+            ..swap = const Swap(total: 4 << 20, free: 2 << 20, cached: 0)
+            ..swapAreas = const [
+              SwapArea(
+                path: longPath,
+                kind: 'partition',
+                size: 2 << 30,
+                used: 1536 << 20,
+                priority: 100,
+              ),
+              SwapArea(
+                path: '/sw0',
+                kind: 'file',
+                size: 2 << 30,
+                used: 512 << 20,
+                priority: -2,
+              ),
+            ];
+          final now = DateTime.now().millisecondsSinceEpoch;
+          for (var i = 0; i < 3; i++) {
+            status.history.add(
+              StatusHistorySample(
+                timeMs: now - (3 - i) * 3000,
+                cpu: 10,
+                mem: 50,
+                swap: 50,
+                swaps: const {longPath: 75, '/sw0': 25},
+              ),
+            );
+          }
+          return status;
+        },
+      );
+
+      await tester.tap(find.text('Swap').first);
+      await settle(tester);
+      await tester.tap(find.byType(ServerDetailDeviceButton));
+      await settle(tester);
+
+      // Keep short labels side-by-side when Total + /sw0 are selected.
+      await tester.tap(find.text('/sw0'));
+      await settle(tester);
+      Navigator.of(tester.element(find.text('/sw0').last)).pop();
+      await settle(tester);
+
+      final chart = find.byType(MetricChart).first;
+      final totalLegend = find.descendant(
+        of: chart,
+        matching: find.text(libL10n.total),
+      );
+      final shortLegend = find.descendant(
+        of: chart,
+        matching: find.text('/sw0'),
+      );
+      expect(totalLegend, findsOneWidget);
+      expect(shortLegend, findsOneWidget);
+      expect(
+        tester.getTopLeft(totalLegend).dy,
+        tester.getTopLeft(shortLegend).dy,
+      );
+
+      // Now select only the very long LVM swap path at phone width.
+      await tester.tap(find.byType(ServerDetailDeviceButton));
+      await settle(tester);
+      await tester.tap(find.text(longPath));
+      await settle(tester);
+      await tester.tap(find.text(libL10n.total).last);
+      await settle(tester);
+      await tester.tap(find.text('/sw0').last);
+      await settle(tester);
+      Navigator.of(tester.element(find.text(longPath).last)).pop();
+      await settle(tester);
+
+      expect(tester.takeException(), isNull);
+      final chartRect = tester.getRect(chart);
+      final longLabel = find.descendant(
+        of: chart,
+        matching: find.text(longPath),
+      );
+      final pctLabel = find.descendant(
+        of: chart,
+        matching: find.text(ReadingFmt.pct(75.0)),
+      );
+      expect(longLabel, findsOneWidget);
+      expect(pctLabel, findsOneWidget);
+      expect(
+        tester.getRect(pctLabel).right,
+        lessThanOrEqualTo(chartRect.right + 0.5),
+      );
     },
   );
 
