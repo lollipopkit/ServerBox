@@ -254,7 +254,11 @@ Future<void> launchSnippetsRun(
     Toast.show(libL10n.empty);
     return;
   }
-  final chosen = await pickServers(context, title: libL10n.server);
+  final chosen = await pickServers(
+    context,
+    title: libL10n.server,
+    clearable: true,
+  );
   if (chosen == null || chosen.isEmpty || !context.mounted) return;
 
   if (snippets.length == 1 && chosen.length == 1) {

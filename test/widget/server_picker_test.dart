@@ -389,6 +389,51 @@ void main() {
       expect(tickOf(libL10n.all), findsOneWidget);
       await close(tester);
     });
+
+    testWidgets('keep 4px between extras without extra gap around divider', (
+      tester,
+    ) async {
+      await raise(
+        tester,
+        (ctx) => pickServerOr<int>(
+          ctx,
+          extras: [
+            ServerPickerExtra(
+              icon: Icons.smartphone,
+              title: libL10n.device,
+              value: 0,
+            ),
+            ServerPickerExtra(
+              icon: Icons.dns_outlined,
+              title: libL10n.all,
+              value: 1,
+            ),
+          ],
+        ),
+      );
+      final deviceTile = tester.getRect(
+        find.ancestor(
+          of: find.text(libL10n.device),
+          matching: find.byType(ListTile),
+        ),
+      );
+      final allTile = tester.getRect(
+        find.ancestor(
+          of: find.text(libL10n.all),
+          matching: find.byType(ListTile),
+        ),
+      );
+      final alphaTile = tester.getRect(
+        find.ancestor(of: find.text('alpha'), matching: find.byType(ListTile)),
+      );
+      expect(allTile.top - deviceTile.bottom, closeTo(4.0, 0.01));
+      // Divider has 5px top + 5px bottom + Hairline.thickness, no extra 4px.
+      expect(
+        alphaTile.top - allTile.bottom,
+        closeTo(10.0 + Hairline.thickness, 0.1),
+      );
+      await close(tester);
+    });
   });
 
   group('several', () {
@@ -510,6 +555,69 @@ void main() {
     });
 
     testWidgets(
+      'without clearable, Clear stays enabled when multiple are selected and keeps one',
+      (tester) async {
+        await openMany(tester, initial: ['a', 'b', 'c'], clearable: false);
+        expect(find.text(l10n.selected(3)), findsOneWidget);
+        expect(find.text(libL10n.clear), findsOneWidget);
+
+        await tester.tap(find.text(libL10n.clear));
+        await tester.pump();
+        expect(find.text(l10n.selected(1)), findsOneWidget);
+
+        // Narrow to the one remaining selected server: Clear must now be disabled.
+        await tester.tap(find.text(l10n.selected(1)));
+        await tester.pump();
+        final clearBtn = tester.widget<TextButton>(
+          find.ancestor(
+            of: find.text(libL10n.clear),
+            matching: find.byType(TextButton),
+          ),
+        );
+        expect(clearBtn.onPressed, isNull);
+
+        await ok(tester);
+        expect(picked, hasLength(1));
+        await close(tester);
+      },
+    );
+
+    testWidgets('selected rows keep a 4px vertical gap between tiles', (
+      tester,
+    ) async {
+      await openMany(tester, initial: ['a', 'b', 'c'], clearable: true);
+
+      final alphaTile = tester.getRect(
+        find.ancestor(of: find.text('alpha'), matching: find.byType(ListTile)),
+      );
+      final betaTile = tester.getRect(
+        find.ancestor(of: find.text('beta'), matching: find.byType(ListTile)),
+      );
+      expect(betaTile.top - alphaTile.bottom, closeTo(4.0, 0.01));
+      await close(tester);
+    });
+
+    testWidgets(
+      'without clearable, Clear removes a filtered single visible selection while hidden ones remain',
+      (tester) async {
+        await openMany(tester, initial: ['a', 'b'], clearable: false);
+        await type(tester, 'alp');
+        expect(find.text('alpha'), findsOneWidget);
+        expect(find.text('beta'), findsNothing);
+        expect(find.text(libL10n.clear), findsOneWidget);
+
+        await tester.tap(find.text(libL10n.clear));
+        await tester.pump();
+        expect(find.text(l10n.selected(1)), findsOneWidget);
+        expect(tickOf('alpha'), findsNothing);
+
+        await ok(tester);
+        expect(picked?.map((e) => e.id), ['b']);
+        await close(tester);
+      },
+    );
+
+    testWidgets(
       'selected-only filter toggles and auto-resets when cleared',
       (tester) async {
         await openMany(tester, initial: ['a'], clearable: true);
@@ -628,8 +736,8 @@ void main() {
     );
     final listRect = tester.getRect(find.byType(ListView));
     final selectedTileFinder = find.ancestor(
-      of: find.text('alpha'),
-      matching: find.byType(ListTile),
+      of: find.text('alpha', skipOffstage: false),
+      matching: find.byType(ListTile, skipOffstage: false),
     );
     expect(tester.getRect(selectedTileFinder).top, lessThan(listRect.top));
 

@@ -715,19 +715,29 @@ extension _Widgets on _ServerPickerSheetState {
     // Isolate ListTile ink (selectedTileColor, hover/splash) to the list
     // viewport so scrolled tiles cannot paint behind the header or footer.
     return InkBoundary(
-      child: ListView.builder(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        itemCount: lead + shown.length,
-        itemBuilder: (_, i) {
-          if (i < extras.length) return _buildExtra(extras[i]);
-          if (i < lead) {
-            return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-              child: _hairline(),
-            );
-          }
-          return _buildTile(shown[i - lead], registry, ui.chosen);
-        },
+      child: ListTileTheme.merge(
+        visualDensity: VisualDensity.compact,
+        minVerticalPadding: 4,
+        child: ListView.separated(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          itemCount: lead + shown.length,
+          separatorBuilder: (_, i) {
+            if (divided && (i == extras.length - 1 || i == extras.length)) {
+              return const SizedBox.shrink();
+            }
+            return const SizedBox(height: 4);
+          },
+          itemBuilder: (_, i) {
+            if (i < extras.length) return _buildExtra(extras[i]);
+            if (i < lead) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                child: _hairline(),
+              );
+            }
+            return _buildTile(shown[i - lead], registry, ui.chosen);
+          },
+        ),
       ),
     );
   }
@@ -735,9 +745,9 @@ extension _Widgets on _ServerPickerSheetState {
   Widget _buildExtra(_ExtraRow extra) {
     final scheme = Theme.of(context).colorScheme;
     return ListTile(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      shape: const RoundedRectangleBorder(borderRadius: CardX.borderRadius),
       selectedTileColor: scheme.secondaryContainer.withValues(alpha: 0.42),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       leading: Container(
         width: 30,
         height: 30,
@@ -782,9 +792,9 @@ extension _Widgets on _ServerPickerSheetState {
     final hasTrailing = trailing != null || isMulti || selected;
 
     return ListTile(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      shape: const RoundedRectangleBorder(borderRadius: CardX.borderRadius),
       selectedTileColor: scheme.secondaryContainer.withValues(alpha: 0.42),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       leading: mark == null
           ? null
           : SizedBox(
@@ -876,7 +886,7 @@ extension _Widgets on _ServerPickerSheetState {
     final allShownSelected =
         shown.isNotEmpty && shown.every((s) => chosen.contains(s.id));
     final canClearShown =
-        !allShownSelected || multi.clearable || selectedCount > shown.length;
+        !allShownSelected || multi.clearable || selectedCount > 1;
 
     return DecoratedBox(
       decoration: BoxDecoration(
