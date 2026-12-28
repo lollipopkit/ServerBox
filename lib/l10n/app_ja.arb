@@ -2159,5 +2159,9 @@
   "proxyCommandImportTitle": "ProxyCommand の確認",
   "proxyCommandImportDesc": "インポートするホストにローカル ProxyCommand が含まれています。セキュリティのため、デフォルトでは ProxyCommand を除外し、自動実行もしません。",
   "proxyCommandImportInclude": "ProxyCommand を含める（初回接続前に承認が必要）",
-  "proxyCommandRestoreNotice": "このバックアップには {count} 件の ProxyCommand が含まれています。自動実行はされず、初回接続前に承認が必要です。"
+  "proxyCommandRestoreNotice": "このバックアップには {count} 件の ProxyCommand が含まれています。自動実行はされず、初回接続前に承認が必要です。",
+  "terminalImageUploading": "画像をアップロード中...",
+  "terminalImageUploadTimeout": "画像のアップロードがタイムアウトしました",
+  "terminalImageUploadFailed": "画像のアップロードに失敗しました",
+  "terminalImageTooLarge": "画像が上限の {maxMb} MiB を超えています"
 }

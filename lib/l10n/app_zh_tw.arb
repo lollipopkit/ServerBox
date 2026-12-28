@@ -2159,5 +2159,9 @@
   "proxyCommandImportTitle": "檢視 ProxyCommand",
   "proxyCommandImportDesc": "部分匯入的主機包含本機 ProxyCommand。基於安全考量，預設不匯入 ProxyCommand，且不會自動執行。",
   "proxyCommandImportInclude": "保留 ProxyCommand（首次連線前仍需核准）",
-  "proxyCommandRestoreNotice": "此備份包含 {count} 筆 ProxyCommand，還原後不會自動執行，首次連線前需要你確認核准。"
+  "proxyCommandRestoreNotice": "此備份包含 {count} 筆 ProxyCommand，還原後不會自動執行，首次連線前需要你確認核准。",
+  "terminalImageUploading": "正在上傳圖片…",
+  "terminalImageUploadTimeout": "圖片上傳逾時",
+  "terminalImageUploadFailed": "圖片上傳失敗",
+  "terminalImageTooLarge": "圖片超過 {maxMb} MiB 上限"
 }

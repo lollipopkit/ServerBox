@@ -3,17 +3,22 @@ import 'dart:convert' show utf8;
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
 
+import 'package:fl_lib/fl_lib.dart';
+import 'package:fl_lib/generated/l10n/lib_l10n.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/core/extension/context/locale.dart' as app_l10n;
 import 'package:server_box/core/monitor/terminal.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
+import 'package:server_box/data/model/file/file_issue.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
+import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
 import 'package:xterm_plus/core.dart';
 import 'package:xterm_plus/ui.dart';
@@ -62,7 +67,9 @@ final class _FakeRemoteFileBackend implements FileBackend {
     this.windowsPaths = false,
     this.failChmod = false,
     this.failWrite = false,
+    this.writeError,
     this.entriesByDir = const {},
+    this.mkdirGate,
     this.writeGate,
     this.fileChmodGate,
     this.statModified,
@@ -77,7 +84,9 @@ final class _FakeRemoteFileBackend implements FileBackend {
   final bool windowsPaths;
   final bool failChmod;
   final bool failWrite;
+  final Object? writeError;
   final Map<String, List<FileEntry>> entriesByDir;
+  final Completer<void>? mkdirGate;
   final Completer<void>? writeGate;
   final Completer<void>? fileChmodGate;
   final DateTime? statModified;
@@ -134,6 +143,9 @@ final class _FakeRemoteFileBackend implements FileBackend {
 
   @override
   Future<void> mkdir(String path) async {
+    if (mkdirGate != null) {
+      await mkdirGate!.future;
+    }
     for (final ro in readOnlyDirs) {
       final prefix = ro.endsWith('/') ? ro : '$ro/';
       if (path.startsWith(prefix)) {
@@ -193,6 +205,7 @@ final class _FakeRemoteFileBackend implements FileBackend {
       await writeGate!.future;
     }
     if (closed) throw StateError('Backend closed');
+    if (writeError != null) throw writeError!;
     if (failWrite) throw const FileSystemException('disk full');
     final bytes = BytesBuilder(copy: false);
     await for (final chunk in open()) {
@@ -251,12 +264,14 @@ void main() {
   });
 
   tearDown(() async {
+    Toast.dismissAll();
     debugClipboardHasImageOverride = null;
     debugClipboardReadImagePngOverride = null;
     debugClipboardImageParentDirOverride = null;
     debugOpenRemoteFileBackendOverride = null;
     debugRemotePasteTimeoutOverride = null;
     debugRemotePruneTimeoutOverride = null;
+    debugRemotePasteToastDelayOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, null);
     await closeTestDb();
@@ -285,6 +300,7 @@ void main() {
     bool isLocal = true,
     TerminalSession? session,
     Terminal? existingTerminal,
+    bool withToastHost = false,
   }) async {
     final sent = <String>[];
     final copyErrors = <Object>[];
@@ -306,6 +322,16 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        locale: withToastHost ? const Locale('en') : null,
+        localizationsDelegates: withToastHost
+            ? app_l10n.appLocalizationsDelegates
+            : null,
+        supportedLocales: withToastHost
+            ? AppLocalizations.supportedLocales
+            : const <Locale>[Locale('en', 'US')],
+        builder: withToastHost
+            ? (ctx, child) => ToastHost(child: child!)
+            : null,
         home: Actions(
           actions: actions,
           child: Scaffold(
@@ -1517,6 +1543,263 @@ void main() {
         switchShell1.close();
         switchShell2.close();
       } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+
+  testWidgets(
+    'remote image paste shows anti-flicker progress toast with Cancel and surfaces timeout/failure/oversize errors',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      debugRemotePasteToastDelayOverride = const Duration(milliseconds: 50);
+      final remoteSession = TerminalSession(
+        source: ServerSource(
+          seedSshServer(id: 'wsl-ui', name: 'lkd-wsl', host: '192.0.2.21'),
+        ),
+      );
+      addTearDown(remoteSession.dispose);
+      final png = Uint8List.fromList([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+      clipboardImagePng = png;
+      clipboardImagePresent = true;
+
+      Future<void> sendCmdV() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      }
+
+      Future<void> settleToastExit() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+      }
+
+      try {
+        // 1. Fast upload (< 50ms) never flashes a progress toast.
+        final fastBackend = _FakeRemoteFileBackend(existingDirs: {'/tmp'});
+        debugOpenRemoteFileBackendOverride = (_) async => fastBackend;
+        final fast = await pumpTerminal(
+          tester,
+          isLocal: false,
+          session: remoteSession,
+          withToastHost: true,
+        );
+        final ctx = fast.termKey.currentContext!;
+        final strings = AppLocalizations.of(ctx)!;
+        final cancelLabel = LibLocalizations.of(ctx)!.cancel;
+
+        await sendCmdV();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(fast.sent, hasLength(1));
+        expect(find.text(strings.terminalImageUploading), findsNothing);
+
+        // 2. Slow upload past delay shows progress toast, then dismisses it
+        // cleanly once upload succeeds and pastes the remote path.
+        final successGate = Completer<void>();
+        final slowOkBackend = _FakeRemoteFileBackend(
+          existingDirs: {'/tmp'},
+          writeGate: successGate,
+        );
+        debugOpenRemoteFileBackendOverride = (_) async => slowOkBackend;
+        final slowOk = await pumpTerminal(
+          tester,
+          isLocal: false,
+          session: remoteSession,
+          withToastHost: true,
+        );
+        await sendCmdV();
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(find.text(strings.terminalImageUploading), findsNothing);
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text(strings.terminalImageUploading), findsOneWidget);
+        successGate.complete();
+        await settleToastExit();
+        expect(slowOk.sent, hasLength(1));
+        expect(find.text(strings.terminalImageUploading), findsNothing);
+        expect(slowOkBackend.closed, isTrue);
+
+        // 3. Slow upload past delay shows progress toast; tapping Cancel aborts
+        // upload, cleans up remote dir, closes backend, and shows no error toast.
+        final cancelGate = Completer<void>();
+        final slowBackend = _FakeRemoteFileBackend(
+          existingDirs: {'/tmp'},
+          writeGate: cancelGate,
+        );
+        debugOpenRemoteFileBackendOverride = (_) async => slowBackend;
+        final slow = await pumpTerminal(
+          tester,
+          isLocal: false,
+          session: remoteSession,
+          withToastHost: true,
+        );
+        await sendCmdV();
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text(strings.terminalImageUploading), findsOneWidget);
+        expect(find.text(cancelLabel), findsOneWidget);
+
+        await tester.tap(find.text(cancelLabel));
+        await settleToastExit();
+        cancelGate.complete();
+        await tester.pump();
+        expect(slow.sent, isEmpty);
+        expect(slowBackend.createdDirs, hasLength(1));
+        expect(slowBackend.removedPaths, [slowBackend.createdDirs.single]);
+        expect(slowBackend.closed, isTrue);
+        expect(find.text(strings.terminalImageUploading), findsNothing);
+        expect(find.text(strings.terminalImageUploadFailed), findsNothing);
+
+        // 4. Cancel while `mkdir` is still in flight still records the target
+        // dir path and issues bounded cleanup before closing the backend.
+        final mkdirGate = Completer<void>();
+        final mkdirBackend = _FakeRemoteFileBackend(
+          existingDirs: {'/tmp'},
+          mkdirGate: mkdirGate,
+        );
+        debugOpenRemoteFileBackendOverride = (_) async => mkdirBackend;
+        await pumpTerminal(
+          tester,
+          isLocal: false,
+          session: remoteSession,
+          withToastHost: true,
+        );
+        await sendCmdV();
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text(cancelLabel), findsOneWidget);
+        await tester.tap(find.text(cancelLabel));
+        await settleToastExit();
+        expect(mkdirBackend.removedPaths, hasLength(1));
+        expect(mkdirBackend.removedPaths.single, startsWith('/tmp/serverbox-paste-'));
+        expect(mkdirBackend.closed, isTrue);
+        mkdirGate.complete();
+        await tester.pump();
+
+        // 5. Cancel while opening remote FileBackend closes the late backend
+        // without starting an upload or showing an error toast.
+        final openGate = Completer<FileBackend?>();
+        final lateBackend = _FakeRemoteFileBackend(existingDirs: {'/tmp'});
+        debugOpenRemoteFileBackendOverride = (_) => openGate.future;
+        await pumpTerminal(
+          tester,
+          isLocal: false,
+          session: remoteSession,
+          withToastHost: true,
+        );
+        await sendCmdV();
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(find.text(cancelLabel));
+        await settleToastExit();
+        openGate.complete(lateBackend);
+        await tester.pump();
+        expect(lateBackend.closed, isTrue);
+        expect(lateBackend.createdDirs, isEmpty);
+        expect(find.text(strings.terminalImageUploadFailed), findsNothing);
+
+        // 6. Failure after progress toast appears replaces it in-place with the
+        // failure toast (no lingering progress toast, and fast retry clears it).
+        final failGate = Completer<void>();
+        final failBackend = _FakeRemoteFileBackend(
+          existingDirs: {'/tmp'},
+          failWrite: true,
+          writeGate: failGate,
+        );
+        debugOpenRemoteFileBackendOverride = (_) async => failBackend;
+        final failHost = await pumpTerminal(
+          tester,
+          isLocal: false,
+          session: remoteSession,
+          withToastHost: true,
+        );
+        await sendCmdV();
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text(strings.terminalImageUploading), findsOneWidget);
+        failGate.complete();
+        await settleToastExit();
+        expect(failHost.sent, isEmpty);
+        expect(find.text(strings.terminalImageUploading), findsNothing);
+        expect(find.text(strings.terminalImageUploadFailed), findsOneWidget);
+
+        // Fast retry on the same terminal dismisses the lingering error toast.
+        final retryBackend = _FakeRemoteFileBackend(existingDirs: {'/tmp'});
+        debugOpenRemoteFileBackendOverride = (_) async => retryBackend;
+        await sendCmdV();
+        await settleToastExit();
+        expect(failHost.sent, hasLength(1));
+        expect(find.text(strings.terminalImageUploadFailed), findsNothing);
+
+        // 7. Timeout after progress toast appears replaces it with the timeout
+        // toast, and wrapped timeout errors (SftpUnavailable) classify as timeout.
+        debugRemotePasteToastDelayOverride = const Duration(milliseconds: 30);
+        debugRemotePasteTimeoutOverride = const Duration(milliseconds: 100);
+        debugRemotePruneTimeoutOverride = const Duration(milliseconds: 50);
+        final timeoutGate = Completer<void>();
+        final timeoutBackend = _FakeRemoteFileBackend(
+          existingDirs: {'/tmp'},
+          writeGate: timeoutGate,
+        );
+        debugOpenRemoteFileBackendOverride = (_) async => timeoutBackend;
+        await pumpTerminal(
+          tester,
+          isLocal: false,
+          session: remoteSession,
+          withToastHost: true,
+        );
+        await sendCmdV();
+        await tester.pump(const Duration(milliseconds: 40));
+        expect(find.text(strings.terminalImageUploading), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 80));
+        await settleToastExit();
+        expect(find.text(strings.terminalImageUploading), findsNothing);
+        expect(find.text(strings.terminalImageUploadTimeout), findsOneWidget);
+        timeoutGate.complete();
+        await tester.pump();
+
+        Toast.dismissAll();
+        await settleToastExit();
+        debugRemotePasteTimeoutOverride = null;
+        final wrappedTimeoutBackend = _FakeRemoteFileBackend(
+          existingDirs: {'/tmp'},
+          writeError: SftpUnavailable(TimeoutException('sftp stalled')),
+        );
+        debugOpenRemoteFileBackendOverride = (_) async => wrappedTimeoutBackend;
+        await pumpTerminal(
+          tester,
+          isLocal: false,
+          session: remoteSession,
+          withToastHost: true,
+        );
+        await sendCmdV();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text(strings.terminalImageUploadTimeout), findsOneWidget);
+
+        // 8. Oversized image (>16 MiB) shows size-limit error toast directly.
+        Toast.dismissAll();
+        await settleToastExit();
+        debugClipboardReadImagePngOverride = () async =>
+            Uint8List(16 * 1024 * 1024 + 1);
+        await pumpTerminal(
+          tester,
+          isLocal: false,
+          session: remoteSession,
+          withToastHost: true,
+        );
+        await sendCmdV();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text(strings.terminalImageTooLarge(16)), findsOneWidget);
+        // Drain pending auto-dismiss timers before FakeAsync tears down.
+        Toast.dismissAll();
+        await tester.pump(const Duration(seconds: 4));
+      } finally {
+        Toast.dismissAll();
+        debugRemotePasteToastDelayOverride = null;
+        debugRemotePasteTimeoutOverride = null;
+        debugRemotePruneTimeoutOverride = null;
         debugDefaultTargetPlatformOverride = null;
       }
     },

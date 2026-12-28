@@ -7752,4 +7752,18 @@ class AppLocalizationsFa extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return 'این نسخه پشتیبان شامل $count مورد ProxyCommand است. آن‌ها به‌طور خودکار اجرا نمی‌شوند و پیش از نخستین اتصال نیازمند تأیید هستند.';
   }
+
+  @override
+  String get terminalImageUploading => 'در حال بارگذاری تصویر...';
+
+  @override
+  String get terminalImageUploadTimeout => 'زمان بارگذاری تصویر به پایان رسید';
+
+  @override
+  String get terminalImageUploadFailed => 'بارگذاری تصویر ناموفق بود';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return 'حجم تصویر بیش از سقف $maxMb MiB است';
+  }
 }

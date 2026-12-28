@@ -7794,4 +7794,19 @@ class AppLocalizationsNl extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return 'Deze back-up bevat $count ProxyCommand(s). Ze worden niet automatisch uitgevoerd en vereisen goedkeuring vóór de eerste verbinding.';
   }
+
+  @override
+  String get terminalImageUploading => 'Afbeelding uploaden...';
+
+  @override
+  String get terminalImageUploadTimeout =>
+      'Time-out bij uploaden van afbeelding';
+
+  @override
+  String get terminalImageUploadFailed => 'Uploaden van afbeelding mislukt';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return 'Afbeelding overschrijdt de limiet van $maxMb MiB';
+  }
 }

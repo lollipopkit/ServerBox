@@ -7793,4 +7793,19 @@ class AppLocalizationsRu extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return 'Эта резервная копия содержит $count ProxyCommand. Они не будут выполняться автоматически и потребуют подтверждения перед первым подключением.';
   }
+
+  @override
+  String get terminalImageUploading => 'Загрузка изображения...';
+
+  @override
+  String get terminalImageUploadTimeout =>
+      'Превышено время ожидания загрузки изображения';
+
+  @override
+  String get terminalImageUploadFailed => 'Не удалось загрузить изображение';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return 'Размер изображения превышает лимит $maxMb МиБ';
+  }
 }

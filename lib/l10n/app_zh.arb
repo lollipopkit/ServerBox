@@ -2159,5 +2159,9 @@
   "proxyCommandImportTitle": "审阅 ProxyCommand",
   "proxyCommandImportDesc": "部分导入的主机包含本地 ProxyCommand。出于安全考虑，默认不导入 ProxyCommand，且不会自动执行。",
   "proxyCommandImportInclude": "保留 ProxyCommand（首次连接前仍需审批）",
-  "proxyCommandRestoreNotice": "此备份包含 {count} 条 ProxyCommand，恢复后不会自动执行，首次连接前需要你确认批准。"
+  "proxyCommandRestoreNotice": "此备份包含 {count} 条 ProxyCommand，恢复后不会自动执行，首次连接前需要你确认批准。",
+  "terminalImageUploading": "正在上传图片…",
+  "terminalImageUploadTimeout": "图片上传超时",
+  "terminalImageUploadFailed": "图片上传失败",
+  "terminalImageTooLarge": "图片超过 {maxMb} MiB 上限"
 }

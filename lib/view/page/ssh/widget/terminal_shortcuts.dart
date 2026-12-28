@@ -4,10 +4,12 @@ import 'dart:math' show Random;
 
 import 'package:dartssh2/dartssh2.dart' show SSHStateError, SftpStatusError;
 import 'package:fl_lib/fl_lib.dart';
+import 'package:fl_lib/generated/l10n/lib_l10n.dart';
 import 'package:fl_tty/fl_tty.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:server_box/core/extension/context/locale.dart' as app_l10n;
 import 'package:server_box/core/monitor/terminal.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/mosh.dart';
@@ -17,11 +19,13 @@ import 'package:server_box/data/file/backend/ssh.dart';
 import 'package:server_box/data/model/app/error.dart'
     show MonitorHttpErr, MonitorHttpErrType;
 import 'package:server_box/data/model/file/file_backend.dart';
+import 'package:server_box/data/model/file/file_issue.dart';
 import 'package:server_box/data/model/route/server_route.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
+import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/src/rust/api/clipboard.dart';
 import 'package:server_box/src/rust/frb_generated.dart';
 import 'package:xterm_plus/core.dart';
@@ -62,6 +66,9 @@ Duration? debugRemotePasteTimeoutOverride;
 @visibleForTesting
 Duration? debugRemotePruneTimeoutOverride;
 
+@visibleForTesting
+Duration? debugRemotePasteToastDelayOverride;
+
 /// Whether [source] runs directly on this host OS (not a proot rootfs or
 /// remote SSH/Monitor host), so foreground TUIs share the local OS clipboard
 /// and can read local temp files.
@@ -76,6 +83,7 @@ const _pasteTempPrefix = 'serverbox-paste-';
 const _pasteTempTtl = Duration(hours: 24);
 const _remotePasteTimeout = Duration(seconds: 20);
 const _remotePruneTimeout = Duration(seconds: 3);
+const _remotePasteToastDelay = Duration(milliseconds: 250);
 const _maxRemotePruneCount = 10;
 const _maxRemotePasteImageBytes = 16 * 1024 * 1024;
 final _safeBarePosixPathRe = RegExp(r'^[A-Za-z0-9_./:-]+$');
@@ -375,13 +383,36 @@ bool _isRetryableMkdirDirError(Object error) {
   return false;
 }
 
+final class _PasteUploadCancelled implements Exception {
+  const _PasteUploadCancelled();
+}
+
+AppLocalizations _resolvePasteL10n(BuildContext? context) {
+  if (context != null && context.mounted) {
+    final fromCtx = AppLocalizations.of(context);
+    if (fromCtx != null) return fromCtx;
+  }
+  return app_l10n.l10n;
+}
+
+String _resolvePasteCancelLabel(BuildContext? context) {
+  if (context != null && context.mounted) {
+    final fromCtx = LibLocalizations.of(context);
+    if (fromCtx != null) return fromCtx.cancel;
+  }
+  return libL10n.cancel;
+}
+
 Future<T> _awaitWithTimeout<T>(
   Future<T> future,
   Duration timeout, {
+  Future<void>? cancelSignal,
   Future<void> Function(T value)? onLateValue,
-}) => future.timeout(
-  timeout,
-  onTimeout: () {
+}) {
+  final completer = Completer<T>();
+  var settled = false;
+
+  void handleLate() {
     unawaited(
       future.then(
         (late) async {
@@ -394,9 +425,48 @@ Future<T> _awaitWithTimeout<T>(
         onError: (_) {},
       ),
     );
-    throw TimeoutException('Remote clipboard image operation timed out');
-  },
-);
+  }
+
+  final timer = Timer(timeout, () {
+    if (settled) return;
+    settled = true;
+    handleLate();
+    completer.completeError(
+      TimeoutException('Remote clipboard image operation timed out'),
+    );
+  });
+
+  if (cancelSignal != null) {
+    unawaited(
+      cancelSignal.then((_) {
+        if (settled) return;
+        settled = true;
+        timer.cancel();
+        handleLate();
+        completer.completeError(const _PasteUploadCancelled());
+      }),
+    );
+  }
+
+  unawaited(
+    future.then(
+      (value) {
+        if (settled) return;
+        settled = true;
+        timer.cancel();
+        completer.complete(value);
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (settled) return;
+        settled = true;
+        timer.cancel();
+        completer.completeError(error, stackTrace);
+      },
+    ),
+  );
+
+  return completer.future;
+}
 
 Future<bool> _isRemoteDirectory(FileBackend backend, String path) async {
   try {
@@ -568,11 +638,13 @@ uploadRemoteClipboardImage(
   // Refuse remote hosts that cannot enforce private POSIX permissions
   // (e.g. native Windows OpenSSH/Monitor without NTFS ACL support). Linux,
   // WSL, macOS, and BSD hosts expose POSIX paths with `permissions: true`.
+  if (cancel?.cancelled == true) return null;
   if (!backend.traits.permissions || backend.traits.windowsPaths) return null;
 
   final (:candidates, :unconfined) = await _remotePasteBaseDirCandidates(
     backend,
   );
+  if (cancel?.cancelled == true) return null;
 
   ({String baseDir, String dirName, String dirPath})? chosen;
   Object? lastDirError;
@@ -582,13 +654,19 @@ uploadRemoteClipboardImage(
   ) async {
     if (cancel?.cancelled == true) return null;
     if (!await _isRemoteDirectory(backend, baseDir)) return null;
+    if (cancel?.cancelled == true) return null;
     final dirName = '$_pasteTempPrefix${_randomPasteToken()}';
     final dirPath = _joinRemotePosix(baseDir, dirName);
+    // Record before the RPC so cancellation/timeout while `mkdir` is in flight
+    // still attempts bounded cleanup before the backend is closed.
+    cancel?.createdDirPath = dirPath;
     try {
       await backend.mkdir(dirPath);
-      cancel?.createdDirPath = dirPath;
       return (baseDir: baseDir, dirName: dirName, dirPath: dirPath);
     } catch (e) {
+      if (cancel?.createdDirPath == dirPath) {
+        cancel?.createdDirPath = null;
+      }
       if (_isRetryableMkdirDirError(e)) {
         lastDirError = e;
         return null;
@@ -680,6 +758,10 @@ uploadRemoteClipboardImage(
     try {
       remoteNow = (await backend.stat(dirPath))?.modified;
     } catch (_) {}
+    if (cancel?.cancelled == true) {
+      await removeCreatedDir();
+      return null;
+    }
   }
 
   return (
@@ -784,21 +866,33 @@ Future<void> pasteIntoTerminal({
         session.tmux.activePane?.id == expectedTmuxPaneId;
 
     final pngBytes = await _readClipboardImagePng();
-    if (pngBytes == null ||
-        pngBytes.isEmpty ||
-        pngBytes.length > _maxRemotePasteImageBytes) {
-      return;
-    }
+    if (pngBytes == null || pngBytes.isEmpty) return;
 
     // Re-verify the captured terminal, session backend/foreground, and active
     // tmux pane after async PNG decoding so a reconnect or pane/node switch
     // during decoding never uploads clipboard bytes to a different host/pane.
     if (liveState() == null || !sessionMatchesTarget()) return;
 
+    final pasteCtx = termKey.currentContext;
+    final strings = _resolvePasteL10n(pasteCtx);
+    final cancelLabel = _resolvePasteCancelLabel(pasteCtx);
+    final toastTag = 'remote-img-paste-${identityHashCode(expectedTerminal)}';
+    if (pngBytes.length > _maxRemotePasteImageBytes) {
+      Toast.error(
+        strings.terminalImageTooLarge(
+          _maxRemotePasteImageBytes ~/ (1024 * 1024),
+        ),
+        tag: toastTag,
+      );
+      return;
+    }
+
     final totalTimeout =
         debugRemotePasteTimeoutOverride ?? _remotePasteTimeout;
     final pruneTimeout =
         debugRemotePruneTimeoutOverride ?? _remotePruneTimeout;
+    final toastDelay =
+        debugRemotePasteToastDelayOverride ?? _remotePasteToastDelay;
     final elapsed = Stopwatch()..start();
 
     Duration remainingBudget() {
@@ -808,7 +902,56 @@ Future<void> pasteIntoTerminal({
 
     FileBackend? remoteBackend;
     final cancel = RemoteImageUploadCancel();
+    final userCancelled = Completer<void>();
+    final dialCancelled = Completer<void>();
     var handedOffClose = false;
+    var finished = false;
+    var toastShown = false;
+    var errorToastShown = false;
+    var enteredMonitorExecute = false;
+
+    void requestCancel() {
+      if (finished || cancel.cancelled) return;
+      cancel.cancelled = true;
+      if (toastShown) {
+        toastShown = false;
+        Toast.dismiss(toastTag);
+      }
+      if (!userCancelled.isCompleted) {
+        userCancelled.complete();
+      }
+      if (!enteredMonitorExecute && !dialCancelled.isCompleted) {
+        dialCancelled.complete();
+      }
+      final backend = remoteBackend;
+      if (backend is MonitorFileBackend && !enteredMonitorExecute) {
+        unawaited(backend.close().catchError((_) {}));
+      }
+    }
+
+    // Avoid toast flicker on fast LAN/WSL uploads; show a persistent progress
+    // toast with Cancel only if the upload is still running past `toastDelay`.
+    final toastDelayTimer = Timer(toastDelay, () {
+      if (finished ||
+          cancel.cancelled ||
+          liveState() == null ||
+          !sessionMatchesTarget()) {
+        return;
+      }
+      toastShown = true;
+      Toast.show(
+        strings.terminalImageUploading,
+        tag: toastTag,
+        level: ToastLevel.info,
+        duration: Duration.zero,
+        leading: const SizedLoading(
+          16,
+          padding: 0,
+          builder: SizedLoading.circularBuilder,
+        ),
+        action: ToastAction(label: cancelLabel, onTap: requestCancel),
+      );
+    });
 
     Future<void> cleanupDirOn(FileBackend backend, String dirPath) async {
       try {
@@ -820,6 +963,7 @@ Future<void> pasteIntoTerminal({
     }
 
     Future<void> executeOn(FileBackend activeBackend) async {
+      if (cancel.cancelled) throw const _PasteUploadCancelled();
       final budget = remainingBudget();
       if (budget <= Duration.zero) {
         throw TimeoutException('Remote clipboard image upload timed out');
@@ -828,6 +972,7 @@ Future<void> pasteIntoTerminal({
         final uploaded = await _awaitWithTimeout(
           uploadRemoteClipboardImage(activeBackend, pngBytes, cancel: cancel),
           budget,
+          cancelSignal: userCancelled.future,
           onLateValue: (late) async {
             if (late != null) {
               await cleanupDirOn(activeBackend, late.dirPath);
@@ -837,13 +982,19 @@ Future<void> pasteIntoTerminal({
         if (uploaded == null) return;
 
         final target = liveState();
-        if (target == null || !sessionMatchesTarget()) {
+        if (target == null || !sessionMatchesTarget() || cancel.cancelled) {
           cancel.createdDirPath = null;
           await cleanupDirOn(activeBackend, uploaded.dirPath);
           return;
         }
 
         cancel.createdDirPath = null;
+        finished = true;
+        toastDelayTimer.cancel();
+        toastShown = false;
+        // Always dismiss by tag so a fast retry clears any lingering error
+        // toast from a previous failed paste on this terminal.
+        Toast.dismiss(toastTag);
         session.typeAsApp(() => target.paste(uploaded.pastedPath));
         if (identical(activeBackend, remoteBackend)) {
           final backendToClose = activeBackend;
@@ -895,32 +1046,34 @@ Future<void> pasteIntoTerminal({
       remoteBackend = await _awaitWithTimeout(
         openFuture,
         remainingBudget(),
+        cancelSignal: userCancelled.future,
         onLateValue: (late) async {
           await late?.close();
         },
       );
       if (remoteBackend == null) return;
+      if (cancel.cancelled) throw const _PasteUploadCancelled();
 
       if (remoteBackend is MonitorFileBackend) {
         final monitorBackend = remoteBackend;
-        var enteredExecute = false;
         final dialBudget = remainingBudget();
         if (dialBudget <= Duration.zero) {
           throw TimeoutException('Monitor file backend dial timed out');
         }
         final dialTimer = Timer(dialBudget, () {
-          if (!enteredExecute) {
+          if (!enteredMonitorExecute) {
             unawaited(monitorBackend.close().catchError((_) {}));
           }
         });
         try {
           await _awaitWithTimeout(
             monitorBackend.runPinned((pinned) {
-              enteredExecute = true;
+              enteredMonitorExecute = true;
               dialTimer.cancel();
               return executeOn(pinned);
             }),
             dialBudget + pruneTimeout * 2,
+            cancelSignal: dialCancelled.future,
           );
         } finally {
           dialTimer.cancel();
@@ -928,14 +1081,43 @@ Future<void> pasteIntoTerminal({
       } else {
         await executeOn(remoteBackend);
       }
+    } on _PasteUploadCancelled {
+      // User tapped Cancel on the progress toast; cleanup already ran in
+      // `executeOn` or below.
+      final createdDir = cancel.createdDirPath;
+      if (createdDir != null && remoteBackend != null) {
+        cancel.createdDirPath = null;
+        await cleanupDirOn(remoteBackend, createdDir);
+      }
     } catch (e, s) {
       cancel.cancelled = true;
       final createdDir = cancel.createdDirPath;
       if (createdDir != null && remoteBackend != null) {
+        cancel.createdDirPath = null;
         await cleanupDirOn(remoteBackend, createdDir);
       }
+      // If the user cancelled while an underlying RPC (e.g. Monitor dial)
+      // aborted first, treat it as a clean cancellation without warning logs
+      // or an error toast.
+      if (userCancelled.isCompleted) return;
       Loggers.app.warning('Remote clipboard image paste failed', e, s);
+      if (liveState() != null &&
+          session.tmux.activePane?.id == expectedTmuxPaneId) {
+        errorToastShown = true;
+        final isTimeout = classifyFileError(e) == FileIssue.timeout;
+        Toast.error(
+          isTimeout
+              ? strings.terminalImageUploadTimeout
+              : strings.terminalImageUploadFailed,
+          tag: toastTag,
+        );
+      }
     } finally {
+      finished = true;
+      toastDelayTimer.cancel();
+      if (toastShown && !errorToastShown) {
+        Toast.dismiss(toastTag);
+      }
       if (!handedOffClose && remoteBackend != null) {
         try {
           await remoteBackend.close();

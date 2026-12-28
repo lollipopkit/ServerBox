@@ -2159,5 +2159,9 @@
   "proxyCommandImportTitle": "Revisar ProxyCommand",
   "proxyCommandImportDesc": "Alguns hosts importados definem um ProxyCommand local. Por segurança, entradas de ProxyCommand são omitidas por padrão e não são executadas automaticamente.",
   "proxyCommandImportInclude": "Incluir ProxyCommand (requer aprovação antes da primeira conexão)",
-  "proxyCommandRestoreNotice": "Este backup contém {count} ProxyCommand(s). Eles não serão executados automaticamente e exigirão aprovação antes da primeira conexão."
+  "proxyCommandRestoreNotice": "Este backup contém {count} ProxyCommand(s). Eles não serão executados automaticamente e exigirão aprovação antes da primeira conexão.",
+  "terminalImageUploading": "Enviando imagem...",
+  "terminalImageUploadTimeout": "Tempo limite excedido ao enviar a imagem",
+  "terminalImageUploadFailed": "Falha ao enviar a imagem",
+  "terminalImageTooLarge": "A imagem excede o limite de {maxMb} MiB"
 }

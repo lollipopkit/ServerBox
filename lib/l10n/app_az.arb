@@ -2159,5 +2159,9 @@
   "proxyCommandImportTitle": "ProxyCommand yoxlaması",
   "proxyCommandImportDesc": "Bəzi idxal edilən hostlarda yerli ProxyCommand var. Təhlükəsizlik üçün ProxyCommand sətirləri standart olaraq daxil edilmir və avtomatik işə salınmır.",
   "proxyCommandImportInclude": "ProxyCommand daxil et (ilk qoşulmadan əvvəl təsdiq tələb olunur)",
-  "proxyCommandRestoreNotice": "Bu ehtiyat nüsxədə {count} ProxyCommand var. Onlar avtomatik işə salınmayacaq və ilk qoşulmadan əvvəl təsdiqinizi tələb edəcək."
+  "proxyCommandRestoreNotice": "Bu ehtiyat nüsxədə {count} ProxyCommand var. Onlar avtomatik işə salınmayacaq və ilk qoşulmadan əvvəl təsdiqinizi tələb edəcək.",
+  "terminalImageUploading": "Şəkil yüklənir...",
+  "terminalImageUploadTimeout": "Şəklin yüklənmə vaxtı bitdi",
+  "terminalImageUploadFailed": "Şəkil yüklənmədi",
+  "terminalImageTooLarge": "Şəkil {maxMb} MiB limitini aşır"
 }

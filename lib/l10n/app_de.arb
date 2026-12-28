@@ -2159,5 +2159,9 @@
   "proxyCommandImportTitle": "ProxyCommand prüfen",
   "proxyCommandImportDesc": "Einige importierte Hosts definieren einen lokalen ProxyCommand. Aus Sicherheitsgründen werden ProxyCommand-Einträge standardmäßig weggelassen und nicht automatisch ausgeführt.",
   "proxyCommandImportInclude": "ProxyCommand einschließen (erfordert Bestätigung vor der ersten Verbindung)",
-  "proxyCommandRestoreNotice": "Diese Sicherung enthält {count} ProxyCommand(s). Sie werden nicht automatisch ausgeführt und erfordern eine Bestätigung vor der ersten Verbindung."
+  "proxyCommandRestoreNotice": "Diese Sicherung enthält {count} ProxyCommand(s). Sie werden nicht automatisch ausgeführt und erfordern eine Bestätigung vor der ersten Verbindung.",
+  "terminalImageUploading": "Bild wird hochgeladen...",
+  "terminalImageUploadTimeout": "Zeitüberschreitung beim Bild-Upload",
+  "terminalImageUploadFailed": "Bild-Upload fehlgeschlagen",
+  "terminalImageTooLarge": "Bild überschreitet das Limit von {maxMb} MiB"
 }

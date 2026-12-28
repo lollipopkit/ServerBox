@@ -2170,5 +2170,9 @@
   "proxyCommandImportTitle": "بررسی ProxyCommand",
   "proxyCommandImportDesc": "برخی میزبان‌های واردشده دارای ProxyCommand محلی هستند. برای امنیت، ProxyCommand به‌صورت پیش‌فرض حذف می‌شود و به‌طور خودکار اجرا نخواهد شد.",
   "proxyCommandImportInclude": "افزودن ProxyCommand (نیازمند تأیید پیش از نخستین اتصال)",
-  "proxyCommandRestoreNotice": "این نسخه پشتیبان شامل {count} مورد ProxyCommand است. آن‌ها به‌طور خودکار اجرا نمی‌شوند و پیش از نخستین اتصال نیازمند تأیید هستند."
+  "proxyCommandRestoreNotice": "این نسخه پشتیبان شامل {count} مورد ProxyCommand است. آن‌ها به‌طور خودکار اجرا نمی‌شوند و پیش از نخستین اتصال نیازمند تأیید هستند.",
+  "terminalImageUploading": "در حال بارگذاری تصویر...",
+  "terminalImageUploadTimeout": "زمان بارگذاری تصویر به پایان رسید",
+  "terminalImageUploadFailed": "بارگذاری تصویر ناموفق بود",
+  "terminalImageTooLarge": "حجم تصویر بیش از سقف {maxMb} MiB است"
 }

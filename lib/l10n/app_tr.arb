@@ -2159,5 +2159,9 @@
   "proxyCommandImportTitle": "ProxyCommand İncele",
   "proxyCommandImportDesc": "İçe aktarılan bazı sunucular yerel ProxyCommand içeriyor. Güvenlik için ProxyCommand girdileri varsayılan olarak atlanır ve otomatik çalıştırılmaz.",
   "proxyCommandImportInclude": "ProxyCommand dahil et (ilk bağlantıdan önce onay gerekir)",
-  "proxyCommandRestoreNotice": "Bu yedek {count} adet ProxyCommand içeriyor. Otomatik çalıştırılmazlar ve ilk bağlantıdan önce onayınızı gerektirirler."
+  "proxyCommandRestoreNotice": "Bu yedek {count} adet ProxyCommand içeriyor. Otomatik çalıştırılmazlar ve ilk bağlantıdan önce onayınızı gerektirirler.",
+  "terminalImageUploading": "Görüntü yükleniyor...",
+  "terminalImageUploadTimeout": "Görüntü yükleme zaman aşımına uğradı",
+  "terminalImageUploadFailed": "Görüntü yüklenemedi",
+  "terminalImageTooLarge": "Görüntü {maxMb} MiB sınırını aşıyor"
 }

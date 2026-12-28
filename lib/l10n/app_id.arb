@@ -2159,5 +2159,9 @@
   "proxyCommandImportTitle": "Tinjau ProxyCommand",
   "proxyCommandImportDesc": "Beberapa host yang diimpor mendefinisikan ProxyCommand lokal. Demi keamanan, entri ProxyCommand diabaikan secara default dan tidak akan berjalan otomatis.",
   "proxyCommandImportInclude": "Sertakan ProxyCommand (memerlukan persetujuan sebelum koneksi pertama)",
-  "proxyCommandRestoreNotice": "Cadangan ini berisi {count} ProxyCommand. Perintah tersebut tidak akan berjalan otomatis dan memerlukan persetujuan sebelum koneksi pertama."
+  "proxyCommandRestoreNotice": "Cadangan ini berisi {count} ProxyCommand. Perintah tersebut tidak akan berjalan otomatis dan memerlukan persetujuan sebelum koneksi pertama.",
+  "terminalImageUploading": "Mengunggah gambar...",
+  "terminalImageUploadTimeout": "Waktu unggah gambar habis",
+  "terminalImageUploadFailed": "Gagal mengunggah gambar",
+  "terminalImageTooLarge": "Gambar melebihi batas {maxMb} MiB"
 }

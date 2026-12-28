@@ -7682,4 +7682,18 @@ class AppLocalizationsAz extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return 'Bu ehtiyat nüsxədə $count ProxyCommand var. Onlar avtomatik işə salınmayacaq və ilk qoşulmadan əvvəl təsdiqinizi tələb edəcək.';
   }
+
+  @override
+  String get terminalImageUploading => 'Şəkil yüklənir...';
+
+  @override
+  String get terminalImageUploadTimeout => 'Şəklin yüklənmə vaxtı bitdi';
+
+  @override
+  String get terminalImageUploadFailed => 'Şəkil yüklənmədi';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return 'Şəkil $maxMb MiB limitini aşır';
+  }
 }

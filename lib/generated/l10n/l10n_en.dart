@@ -7736,4 +7736,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return 'This backup contains $count ProxyCommand(s). They will not run automatically and require approval before first connection.';
   }
+
+  @override
+  String get terminalImageUploading => 'Uploading image...';
+
+  @override
+  String get terminalImageUploadTimeout => 'Image upload timed out';
+
+  @override
+  String get terminalImageUploadFailed => 'Image upload failed';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return 'Image exceeds $maxMb MiB limit';
+  }
 }

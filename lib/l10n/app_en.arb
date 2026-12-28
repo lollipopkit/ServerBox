@@ -9230,5 +9230,26 @@
         "type": "int"
       }
     }
+  },
+  "terminalImageUploading": "Uploading image...",
+  "@terminalImageUploading": {
+    "description": "Toast shown while uploading a clipboard image to a remote terminal."
+  },
+  "terminalImageUploadTimeout": "Image upload timed out",
+  "@terminalImageUploadTimeout": {
+    "description": "Toast error shown when uploading a clipboard image to a remote terminal times out."
+  },
+  "terminalImageUploadFailed": "Image upload failed",
+  "@terminalImageUploadFailed": {
+    "description": "Toast error shown when uploading a clipboard image to a remote terminal fails."
+  },
+  "terminalImageTooLarge": "Image exceeds {maxMb} MiB limit",
+  "@terminalImageTooLarge": {
+    "description": "Toast error shown when a clipboard image exceeds the remote terminal paste size limit.",
+    "placeholders": {
+      "maxMb": {
+        "type": "int"
+      }
+    }
   }
 }

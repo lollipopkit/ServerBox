@@ -7677,4 +7677,18 @@ class AppLocalizationsId extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return 'Cadangan ini berisi $count ProxyCommand. Perintah tersebut tidak akan berjalan otomatis dan memerlukan persetujuan sebelum koneksi pertama.';
   }
+
+  @override
+  String get terminalImageUploading => 'Mengunggah gambar...';
+
+  @override
+  String get terminalImageUploadTimeout => 'Waktu unggah gambar habis';
+
+  @override
+  String get terminalImageUploadFailed => 'Gagal mengunggah gambar';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return 'Gambar melebihi batas $maxMb MiB';
+  }
 }

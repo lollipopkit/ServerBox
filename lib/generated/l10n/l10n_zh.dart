@@ -7303,6 +7303,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return '此备份包含 $count 条 ProxyCommand，恢复后不会自动执行，首次连接前需要你确认批准。';
   }
+
+  @override
+  String get terminalImageUploading => '正在上传图片…';
+
+  @override
+  String get terminalImageUploadTimeout => '图片上传超时';
+
+  @override
+  String get terminalImageUploadFailed => '图片上传失败';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return '图片超过 $maxMb MiB 上限';
+  }
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14608,5 +14622,19 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   @override
   String proxyCommandRestoreNotice(int count) {
     return '此備份包含 $count 筆 ProxyCommand，還原後不會自動執行，首次連線前需要你確認核准。';
+  }
+
+  @override
+  String get terminalImageUploading => '正在上傳圖片…';
+
+  @override
+  String get terminalImageUploadTimeout => '圖片上傳逾時';
+
+  @override
+  String get terminalImageUploadFailed => '圖片上傳失敗';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return '圖片超過 $maxMb MiB 上限';
   }
 }

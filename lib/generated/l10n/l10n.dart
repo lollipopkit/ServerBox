@@ -13093,6 +13093,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This backup contains {count} ProxyCommand(s). They will not run automatically and require approval before first connection.'**
   String proxyCommandRestoreNotice(int count);
+
+  /// Toast shown while uploading a clipboard image to a remote terminal.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploading image...'**
+  String get terminalImageUploading;
+
+  /// Toast error shown when uploading a clipboard image to a remote terminal times out.
+  ///
+  /// In en, this message translates to:
+  /// **'Image upload timed out'**
+  String get terminalImageUploadTimeout;
+
+  /// Toast error shown when uploading a clipboard image to a remote terminal fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Image upload failed'**
+  String get terminalImageUploadFailed;
+
+  /// Toast error shown when a clipboard image exceeds the remote terminal paste size limit.
+  ///
+  /// In en, this message translates to:
+  /// **'Image exceeds {maxMb} MiB limit'**
+  String terminalImageTooLarge(int maxMb);
 }
 
 class _AppLocalizationsDelegate

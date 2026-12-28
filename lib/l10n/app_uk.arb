@@ -2159,5 +2159,9 @@
   "proxyCommandImportTitle": "Перевірка ProxyCommand",
   "proxyCommandImportDesc": "Деякі імпортовані хости містять локальний ProxyCommand. Задля безпеки записи ProxyCommand типово пропускаються і не запускаються автоматично.",
   "proxyCommandImportInclude": "Включити ProxyCommand (потрібне підтвердження перед першим підключенням)",
-  "proxyCommandRestoreNotice": "Ця резервна копія містить {count} ProxyCommand. Вони не запускатимуться автоматично й вимагатимуть підтвердження перед першим підключенням."
+  "proxyCommandRestoreNotice": "Ця резервна копія містить {count} ProxyCommand. Вони не запускатимуться автоматично й вимагатимуть підтвердження перед першим підключенням.",
+  "terminalImageUploading": "Завантаження зображення...",
+  "terminalImageUploadTimeout": "Час очікування завантаження зображення вичерпано",
+  "terminalImageUploadFailed": "Не вдалося завантажити зображення",
+  "terminalImageTooLarge": "Розмір зображення перевищує ліміт {maxMb} МіБ"
 }

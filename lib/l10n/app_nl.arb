@@ -2159,5 +2159,9 @@
   "proxyCommandImportTitle": "ProxyCommand controleren",
   "proxyCommandImportDesc": "Sommige geïmporteerde hosts bevatten een lokale ProxyCommand. Voor de veiligheid worden ProxyCommand-items standaard weggelaten en niet automatisch uitgevoerd.",
   "proxyCommandImportInclude": "ProxyCommand opnemen (vereist goedkeuring vóór de eerste verbinding)",
-  "proxyCommandRestoreNotice": "Deze back-up bevat {count} ProxyCommand(s). Ze worden niet automatisch uitgevoerd en vereisen goedkeuring vóór de eerste verbinding."
+  "proxyCommandRestoreNotice": "Deze back-up bevat {count} ProxyCommand(s). Ze worden niet automatisch uitgevoerd en vereisen goedkeuring vóór de eerste verbinding.",
+  "terminalImageUploading": "Afbeelding uploaden...",
+  "terminalImageUploadTimeout": "Time-out bij uploaden van afbeelding",
+  "terminalImageUploadFailed": "Uploaden van afbeelding mislukt",
+  "terminalImageTooLarge": "Afbeelding overschrijdt de limiet van {maxMb} MiB"
 }

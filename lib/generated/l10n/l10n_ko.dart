@@ -7413,4 +7413,18 @@ class AppLocalizationsKo extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return '이 백업에는 $count개의 ProxyCommand가 포함되어 있습니다. 자동으로 실행되지 않으며 첫 연결 전에 승인이 필요합니다.';
   }
+
+  @override
+  String get terminalImageUploading => '이미지 업로드 중...';
+
+  @override
+  String get terminalImageUploadTimeout => '이미지 업로드 시간이 초과되었습니다';
+
+  @override
+  String get terminalImageUploadFailed => '이미지 업로드에 실패했습니다';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return '이미지가 $maxMb MiB 제한을 초과합니다';
+  }
 }

@@ -7681,4 +7681,19 @@ class AppLocalizationsTr extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return 'Bu yedek $count adet ProxyCommand içeriyor. Otomatik çalıştırılmazlar ve ilk bağlantıdan önce onayınızı gerektirirler.';
   }
+
+  @override
+  String get terminalImageUploading => 'Görüntü yükleniyor...';
+
+  @override
+  String get terminalImageUploadTimeout =>
+      'Görüntü yükleme zaman aşımına uğradı';
+
+  @override
+  String get terminalImageUploadFailed => 'Görüntü yüklenemedi';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return 'Görüntü $maxMb MiB sınırını aşıyor';
+  }
 }

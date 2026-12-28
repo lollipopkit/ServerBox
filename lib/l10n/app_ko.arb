@@ -2159,5 +2159,9 @@
   "proxyCommandImportTitle": "ProxyCommand 검토",
   "proxyCommandImportDesc": "가져온 일부 호스트에 로컬 ProxyCommand가 정의되어 있습니다. 보안을 위해 기본적으로 ProxyCommand는 제외되며 자동으로 실행되지 않습니다.",
   "proxyCommandImportInclude": "ProxyCommand 포함(첫 연결 전 승인 필요)",
-  "proxyCommandRestoreNotice": "이 백업에는 {count}개의 ProxyCommand가 포함되어 있습니다. 자동으로 실행되지 않으며 첫 연결 전에 승인이 필요합니다."
+  "proxyCommandRestoreNotice": "이 백업에는 {count}개의 ProxyCommand가 포함되어 있습니다. 자동으로 실행되지 않으며 첫 연결 전에 승인이 필요합니다.",
+  "terminalImageUploading": "이미지 업로드 중...",
+  "terminalImageUploadTimeout": "이미지 업로드 시간이 초과되었습니다",
+  "terminalImageUploadFailed": "이미지 업로드에 실패했습니다",
+  "terminalImageTooLarge": "이미지가 {maxMb} MiB 제한을 초과합니다"
 }

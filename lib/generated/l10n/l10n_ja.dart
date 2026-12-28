@@ -7411,4 +7411,18 @@ class AppLocalizationsJa extends AppLocalizations {
   String proxyCommandRestoreNotice(int count) {
     return 'このバックアップには $count 件の ProxyCommand が含まれています。自動実行はされず、初回接続前に承認が必要です。';
   }
+
+  @override
+  String get terminalImageUploading => '画像をアップロード中...';
+
+  @override
+  String get terminalImageUploadTimeout => '画像のアップロードがタイムアウトしました';
+
+  @override
+  String get terminalImageUploadFailed => '画像のアップロードに失敗しました';
+
+  @override
+  String terminalImageTooLarge(int maxMb) {
+    return '画像が上限の $maxMb MiB を超えています';
+  }
 }
