@@ -125,7 +125,7 @@
 
   <rect x="212" y="212" width="600" height="600" rx="166" fill="url(#panelGrad)" filter="url(#panelShadow)"/><rect x="213.5" y="213.5" width="597" height="597" rx="164.5" fill="none" stroke="rgba(255,255,255,0.94)" stroke-width="3"/>
 
-  <g transform="translate(512.0,508.542) scale(0.864525)">
+  <g transform="translate(512.0,508.696) scale(0.826066)">
     <g filter="url(#drop)">
       <rect x="-18" y="-69" width="36" height="36" fill="url(#standStem)"/>
       <rect x="-18" y="-69" width="36" height="14" fill="url(#stemAO)"/>

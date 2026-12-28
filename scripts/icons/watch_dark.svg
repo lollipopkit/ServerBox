@@ -108,7 +108,7 @@
 
   <rect x="0" y="0" width="1024" height="1024" fill="url(#darkCanvas)"/>
 
-  <g transform="translate(512.0,506.494) scale(1.376525)">
+  <g transform="translate(512.0,506.739) scale(1.315289)">
     <g filter="url(#drop)">
       <rect x="-18" y="-69" width="36" height="36" fill="url(#standStem)"/>
       <rect x="-18" y="-69" width="36" height="14" fill="url(#stemAO)"/>

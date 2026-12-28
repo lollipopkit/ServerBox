@@ -9,7 +9,7 @@
     </mask>
   </defs>
   <rect x="0" y="0" width="1024" height="1024" fill="url(#lightCanvas)"/>
-  <g transform="translate(512.0,506.360) scale(1.410098)" fill="#FFFFFF">
+  <g transform="translate(512.0,506.611) scale(1.347368)" fill="#FFFFFF">
     <rect x="-18" y="-69" width="36" height="36"/>
     <rect x="-18" y="111" width="36" height="69"/>
     <rect x="-178" y="162" width="356" height="34" rx="17"/>
