@@ -6,73 +6,73 @@
       "version": "0.2.2",
       "url": "serverbox.battery-0.2.2.fsba",
       "blake3": "eb41acff661a02e4c8077707b7083f4ce1cb70ab13c21dd6053431405620ff72",
-      "inputsBlake3": "d83ff7de9236ff0f6ae5c4979423c78a482cfd41c7147c41c400ca79c868f30b"
+      "inputsBlake3": "0048d05018cad11ee16337517de22c9fc431c763b20b7a4485c1d756dcbe6b77"
     },
     "serverbox.benchmark": {
       "version": "0.2.1",
       "url": "serverbox.benchmark-0.2.1.fsba",
       "blake3": "17ac370061557a63bfba3a69549512c41253de66cfb7426ff339983e9721fae3",
-      "inputsBlake3": "b62754bbeeaa624617d1b7c3cb7e93dea04408602ce2edacbb410985cb6f72cc"
+      "inputsBlake3": "355c6e0546b491aa65ecc583044efec849b9cc36c4c2541f745e2470a2499a0d"
     },
     "serverbox.cron": {
       "version": "0.2.4",
       "url": "serverbox.cron-0.2.4.fsba",
       "blake3": "1e934d6408f73f8a9503fc079ef37f58e058b9fef17c956e0ac526a125505bc7",
-      "inputsBlake3": "f9384a79c451728fb027d93e944330e2baeb227a7c5430cc4673e64037d5836b"
+      "inputsBlake3": "a342002a5e461ddec5f5ad50af08256f59637976461391cf636c9fef7c84168b"
     },
     "serverbox.firewall": {
       "version": "0.2.3",
       "url": "serverbox.firewall-0.2.3.fsba",
       "blake3": "72d3fae54619c6262c37cadf863a0936f700545190282c4e560fa0f46e511e66",
-      "inputsBlake3": "2d5b67a9a5a8033d2e4ce319605fe2b983be0b057b08e273f887fbbacd88845e"
+      "inputsBlake3": "31c874edd5bf76f25046c913e2f033fe3c63fd1ca7ba67e457858bb96bbd5d90"
     },
     "serverbox.gpu": {
       "version": "0.2.3",
       "url": "serverbox.gpu-0.2.3.fsba",
       "blake3": "ef88bd048572cd693d8e2452e2c0ac4fcc8d12b2844472b7870e4f2334c643a7",
-      "inputsBlake3": "cb73eddc77f3061b3953503bcaf41f4f41475200cfeb8d1fe4e80fe95ec237a3"
+      "inputsBlake3": "5866cf78758f9f2fd0a7ba25a3a1209820f7ee2cb86e62411f125809e7457b86"
     },
     "serverbox.iperf": {
       "version": "0.2.3",
       "url": "serverbox.iperf-0.2.3.fsba",
       "blake3": "e4fcd40c008f40aab28e83d76691786eb4ba2458d4a4059426fe94139bc75045",
-      "inputsBlake3": "c0e3293255181b0224279c039e07c21228ddbd3e3ccc7570564e12ef9307939e"
+      "inputsBlake3": "1e6d34f839466eaf76d73cd603c252a22b493bef39f9f8d294050bc89dba5f9d"
     },
     "serverbox.process": {
       "version": "0.2.3",
       "url": "serverbox.process-0.2.3.fsba",
       "blake3": "35eaf4bb065f9496d92d1f0c1014d17abd989c93da8a7289996200b4c7356d6a",
-      "inputsBlake3": "b4a26fe302cb6cc35cd6a36dbd2c3ef807102fd6810aeeb60eca6b36b62b2416"
+      "inputsBlake3": "c6adbed8099135d2296da222973a98ce2665d891e489421c5dd027a4e1b1c8ab"
     },
     "serverbox.sensors": {
       "version": "0.2.4",
       "url": "serverbox.sensors-0.2.4.fsba",
       "blake3": "28d46b0b35c9cc08816c73f10e65cdaa77ba064a04eac7ad8ec15a69a3160853",
-      "inputsBlake3": "9d0a98a52837a71ad61fad73c4814fde3650df7a33fbc679c043fd9928a7654b"
+      "inputsBlake3": "2469adc1ecc12dd5d604860bb66982c18b22547c4621a3128621dbe2c8b544d3"
     },
     "serverbox.services": {
       "version": "0.2.4",
       "url": "serverbox.services-0.2.4.fsba",
       "blake3": "80f648e7f7551c430bbbe5d8fd0a2bddac5ac6f0abf48d58fc5f9023d6714b87",
-      "inputsBlake3": "d77ab593ace72ca88fffdff0ef1045d188e9f82ee11202c2c77ca7f729554960"
+      "inputsBlake3": "e0aeb915b1f68981ba0fb4d6d0f722f6f596eb6ee3062423e2846043357575ff"
     },
     "serverbox.shares": {
       "version": "0.2.3",
       "url": "serverbox.shares-0.2.3.fsba",
       "blake3": "57bd9e6a86bac8425bd205d2782bd2b877756b2d9078d1cc9d4f0988417e6e72",
-      "inputsBlake3": "3e50cf0e030092923f4e31de6fbc8e8b74d7a9e357d2e2809b608e355bc8b171"
+      "inputsBlake3": "6aa4728b1231a9daaba4754e1775c6c29fa0f4ae22183f06b61ec92ca501faf0"
     },
     "serverbox.storage": {
-      "version": "0.2.4",
-      "url": "serverbox.storage-0.2.4.fsba",
-      "blake3": "7490d48a9b108bd27bbcc7183b5597cd7a6f8f837342617b45af9f69741ec515",
-      "inputsBlake3": "910a33ed15b2773434b1d237fb0e148fbed21a0cdd2d68f38a6637aa057f6698"
+      "version": "0.2.5",
+      "url": "serverbox.storage-0.2.5.fsba",
+      "blake3": "b4a0cc10fe2b7378a764e5fe680ff5082978258ed2bc08db43b4d1820cf26d88",
+      "inputsBlake3": "dfe25fb14b1ef005932278a07362341aa5f2642a8c9171081efe9a68d47c841c"
     },
     "serverbox.users": {
       "version": "0.2.4",
       "url": "serverbox.users-0.2.4.fsba",
       "blake3": "5afa8998640609aebed5f077e5f5512126d564da00ce1494f21535d5654177c0",
-      "inputsBlake3": "30486b55d3df4c83f3e3e0c5f892e0708d975e0720358dc6e174dcaf6ee9c455"
+      "inputsBlake3": "c79f9b8c45501e83b1bc644222b4e6f25084189a594090800bf964dd6eaf8e57"
     }
   }
 }
