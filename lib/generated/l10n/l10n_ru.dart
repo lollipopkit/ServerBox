@@ -2239,17 +2239,13 @@ class AppLocalizationsRu extends AppLocalizations {
   String get remoteDesktopPassword => 'Пароль (необязательно)';
 
   @override
-  String get remoteDesktopSavePassword => 'Сохранить пароль';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'Хранится в зашифрованной базе данных. Резервные копии включают сохранённые пароли и всегда зашифрованы.';
-
-  @override
   String get remoteDesktopShareSession => 'Поделиться сеансом';
 
   @override
   String get remoteDesktopProtocol => 'Протокол';
+
+  @override
+  String get remoteDesktopRoute => 'Маршрут';
 
   @override
   String get remoteDesktopUniqueName =>

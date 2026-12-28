@@ -270,9 +270,18 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     final selectedMissing =
         ui.selectedServerId != null &&
         !servers.servers.containsKey(ui.selectedServerId);
-    if (selectedMissing) {
+    final editingMissing =
+        ui.selectedServerId == null &&
+        !ui.addingNewProfile &&
+        ui.editingProfileId != null &&
+        !profiles.any((p) => p.id == ui.editingProfileId);
+    if (selectedMissing || editingMissing) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _ui.selectedServerId == ui.selectedServerId) {
+        if (!mounted) return;
+        if (selectedMissing && _ui.selectedServerId == ui.selectedServerId) {
+          _clearSelection();
+        } else if (editingMissing &&
+            _ui.editingProfileId == ui.editingProfileId) {
           _clearSelection();
         }
       });
@@ -280,17 +289,17 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     return SbPaneList(
       sideBuilder: (_) => _buildRail(ui, state, profiles, servers, groups),
       builder: (_, split) {
-        final surface = _buildSurface(
-          ui,
-          state,
-          profiles,
-          servers,
-          groups,
-          split,
-        );
+        final selectionId = _selectionId(ui, profiles, servers);
+        final surface = selectionId != null
+            ? _buildSelectionSurface(ui, profiles, servers)
+            : NestedNavigator(
+                rootId: _baseSurfaceId(ui, state),
+                rootBuilder: (_) =>
+                    _buildBaseSurface(ui, state, profiles, servers, groups, split),
+              );
         return RemoteDesktopPaneSlide(
           child: NestedNavigator(
-            rootId: _surfaceId(ui, state, servers, split),
+            rootId: selectionId,
             rootBuilder: (_) => surface,
           ),
         );
@@ -298,22 +307,33 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     );
   }
 
-  Object _surfaceId(
+  Object? _selectionId(
+    _RemoteDesktopTabUiState ui,
+    List<RemoteDesktopProfile> profiles,
+    ServersState servers,
+  ) {
+    if (ui.selectedServerId case final id?) {
+      return servers.servers.containsKey(id)
+          ? ('server', id, ui.editToken)
+          : null;
+    }
+    if (ui.addingNewProfile) {
+      return ('standalone-edit', null, ui.editToken);
+    }
+    if (ui.editingProfileId case final id?
+        when profiles.any((p) => p.id == id)) {
+      return ('standalone-edit', id, ui.editToken);
+    }
+    return null;
+  }
+
+  Object? _baseSurfaceId(
     _RemoteDesktopTabUiState ui,
     RemoteDesktopSessionsState state,
-    ServersState servers,
-    bool split,
   ) {
-    if (ui.selectedServerId case final id?
-        when servers.servers.containsKey(id)) {
-      return ('server', id, ui.editToken);
-    }
-    if (ui.addingNewProfile || ui.editingProfileId != null) {
-      return ('standalone-edit', ui.editingProfileId, ui.editToken);
-    }
-    if (ui.showPicker || (!split && state.active == null)) return #picker;
-    if (state.activeId case final id?) return ('session', id);
-    return #empty;
+    if (ui.showPicker) return null;
+    if (state.active case final active?) return ('session', active.id);
+    return null;
   }
 
   Widget _buildRail(
@@ -324,13 +344,10 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     List<TagGroup<String>> groups,
   ) => Scaffold(body: _rail(ui, state, profiles, servers, groups));
 
-  Widget _buildSurface(
+  Widget _buildSelectionSurface(
     _RemoteDesktopTabUiState ui,
-    RemoteDesktopSessionsState state,
     List<RemoteDesktopProfile> profiles,
     ServersState servers,
-    List<TagGroup<String>> groups,
-    bool split,
   ) {
     if (ui.selectedServerId case final serverId?) {
       if (servers.servers[serverId] case final spi?) {
@@ -351,28 +368,28 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
         );
       }
     }
-    if (ui.addingNewProfile || ui.editingProfileId != null) {
-      final editing = ui.editingProfileId == null
-          ? null
-          : profiles.firstWhereOrNull((p) => p.id == ui.editingProfileId);
-      if (!ui.addingNewProfile && editing == null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _ui.editingProfileId == ui.editingProfileId) {
-            _clearSelection();
-          }
-        });
-      } else {
-        return RemoteDesktopProfileEditPage(
-          key: ValueKey(('standalone', ui.editingProfileId, ui.editToken)),
-          args: RemoteDesktopProfileEditArgs(
-            serverId: editing?.serverId,
-            profile: editing,
-            onClose: _clearSelection,
-            onTestSessionOpening: (id) => _testingSessionId = id,
-          ),
-        );
-      }
-    }
+    final editing = ui.editingProfileId == null
+        ? null
+        : profiles.firstWhereOrNull((p) => p.id == ui.editingProfileId);
+    return RemoteDesktopProfileEditPage(
+      key: ValueKey(('standalone', ui.editingProfileId, ui.editToken)),
+      args: RemoteDesktopProfileEditArgs(
+        serverId: editing?.serverId,
+        profile: editing,
+        onClose: _clearSelection,
+        onTestSessionOpening: (id) => _testingSessionId = id,
+      ),
+    );
+  }
+
+  Widget _buildBaseSurface(
+    _RemoteDesktopTabUiState ui,
+    RemoteDesktopSessionsState state,
+    List<RemoteDesktopProfile> profiles,
+    ServersState servers,
+    List<TagGroup<String>> groups,
+    bool split,
+  ) {
     if (!split && (ui.showPicker || state.active == null)) {
       return _buildPicker(state, profiles, servers, groups);
     }

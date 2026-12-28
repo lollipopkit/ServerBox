@@ -2234,17 +2234,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get remoteDesktopPassword => 'Wachtwoord (optioneel)';
 
   @override
-  String get remoteDesktopSavePassword => 'Wachtwoord opslaan';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'Opgeslagen in de versleutelde database. Back-ups bevatten opgeslagen wachtwoorden en zijn altijd versleuteld.';
-
-  @override
   String get remoteDesktopShareSession => 'Sessie delen';
 
   @override
   String get remoteDesktopProtocol => 'Protocol';
+
+  @override
+  String get remoteDesktopRoute => 'Route';
 
   @override
   String get remoteDesktopUniqueName =>

@@ -2233,17 +2233,13 @@ class AppLocalizationsPt extends AppLocalizations {
   String get remoteDesktopPassword => 'Senha (opcional)';
 
   @override
-  String get remoteDesktopSavePassword => 'Salvar senha';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'Armazenada no banco de dados criptografado. Os backups incluem senhas salvas e são sempre criptografados.';
-
-  @override
   String get remoteDesktopShareSession => 'Compartilhar sessão';
 
   @override
   String get remoteDesktopProtocol => 'Protocolo';
+
+  @override
+  String get remoteDesktopRoute => 'Rota';
 
   @override
   String get remoteDesktopUniqueName =>

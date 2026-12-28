@@ -3927,18 +3927,6 @@ abstract class AppLocalizations {
   /// **'Password (optional)'**
   String get remoteDesktopPassword;
 
-  /// No description provided for @remoteDesktopSavePassword.
-  ///
-  /// In en, this message translates to:
-  /// **'Save password'**
-  String get remoteDesktopSavePassword;
-
-  /// No description provided for @remoteDesktopSavePasswordTip.
-  ///
-  /// In en, this message translates to:
-  /// **'Stored in the encrypted database. Backups include saved passwords and are always encrypted.'**
-  String get remoteDesktopSavePasswordTip;
-
   /// No description provided for @remoteDesktopShareSession.
   ///
   /// In en, this message translates to:
@@ -3950,6 +3938,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Protocol'**
   String get remoteDesktopProtocol;
+
+  /// No description provided for @remoteDesktopRoute.
+  ///
+  /// In en, this message translates to:
+  /// **'Route'**
+  String get remoteDesktopRoute;
 
   /// No description provided for @remoteDesktopUniqueName.
   ///

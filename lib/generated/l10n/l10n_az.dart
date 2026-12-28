@@ -2232,17 +2232,13 @@ class AppLocalizationsAz extends AppLocalizations {
   String get remoteDesktopPassword => 'Parol (istəyə bağlı)';
 
   @override
-  String get remoteDesktopSavePassword => 'Parolu yadda saxla';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'Şifrələnmiş verilənlər bazasında saxlanılır. Ehtiyat nüsxələr saxlanılmış parolları ehtiva edir və həmişə şifrələnir.';
-
-  @override
   String get remoteDesktopShareSession => 'Sessiyanı paylaş';
 
   @override
   String get remoteDesktopProtocol => 'Protokol';
+
+  @override
+  String get remoteDesktopRoute => 'Marşrut';
 
   @override
   String get remoteDesktopUniqueName =>

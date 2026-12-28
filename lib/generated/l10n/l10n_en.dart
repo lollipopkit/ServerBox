@@ -2222,17 +2222,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get remoteDesktopPassword => 'Password (optional)';
 
   @override
-  String get remoteDesktopSavePassword => 'Save password';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'Stored in the encrypted database. Backups include saved passwords and are always encrypted.';
-
-  @override
   String get remoteDesktopShareSession => 'Share session';
 
   @override
   String get remoteDesktopProtocol => 'Protocol';
+
+  @override
+  String get remoteDesktopRoute => 'Route';
 
   @override
   String get remoteDesktopUniqueName =>

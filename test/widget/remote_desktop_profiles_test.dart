@@ -18,6 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/core/route.dart';
+import 'package:server_box/core/utils/app_auth.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -26,6 +27,7 @@ import 'package:server_box/data/provider/remote_desktop.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
+import 'package:server_box/generated/l10n/l10n_ru.dart';
 import 'package:server_box/generated/l10n/l10n_zh.dart';
 import 'package:server_box/view/page/remote_desktop/profile_edit.dart';
 import 'package:server_box/view/page/remote_desktop/profiles.dart';
@@ -185,9 +187,9 @@ void main() {
     await tester.tap(find.text(zh.remoteDesktopAddProfile));
     await tester.pumpAndSettle();
     expect(find.text(zh.remoteDesktopAdd), findsOneWidget);
-    expect(find.text(zh.remoteDesktopSavePassword), findsOneWidget);
+    expect(find.text(zh.remoteDesktopRoute), findsOneWidget);
     expect(find.text(zh.remoteDesktopDomain), findsOneWidget);
-    expect(find.text(en.remoteDesktopSavePassword), findsNothing);
+    expect(find.text(en.remoteDesktopRoute), findsNothing);
   });
 
   testWidgets(
@@ -658,14 +660,28 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
 
+      final editor = find.byType(RemoteDesktopProfileEditPage);
       expect(find.byType(GroupTitle), findsNWidgets(3));
+      expect(
+        find.descendant(of: editor, matching: find.byType(CardX)),
+        findsNWidgets(4),
+      );
       expect(find.byType(SegmentedTabs<RemoteDesktopProtocol>), findsOneWidget);
       expect(find.byType(SegmentedButton<RemoteDesktopProtocol>), findsNothing);
-      expect(find.byType(SwitchX), findsNWidgets(2));
+      expect(find.byType(SwitchX), findsOneWidget);
       expect(find.byType(PageColumns), findsNothing);
       expect(find.byType(FloatingActionButton), findsNothing);
       expect(find.widgetWithText(FilledButton, libL10n.save), findsOneWidget);
       expect(find.widgetWithText(TextButton, libL10n.test), findsOneWidget);
+
+      // Switching to VNC adds the shared-session switch while keeping 4 grouped cards.
+      await tester.tap(find.text('VNC'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SwitchX), findsNWidgets(2));
+      expect(
+        find.descendant(of: editor, matching: find.byType(CardX)),
+        findsNWidgets(4),
+      );
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -724,10 +740,8 @@ void main() {
   testWidgets('connecting refuses a password that could not be sent', (
     tester,
   ) async {
-    // Test authenticates with what is typed even when the save
-    // switch is off, so it has to validate that password too. A non-ASCII VNC
-    // password cannot be sent at all, which would present it as a failed
-    // session rather than as the field that has to change.
+    // A non-ASCII VNC password cannot be sent at all, so Test must reject it
+    // before starting a session rather than failing later at authentication.
     Stores.remoteDesktop.put(
       const RemoteDesktopProfile(
         id: 'vnc-1',
@@ -829,4 +843,274 @@ void main() {
       '192.0.2.10',
     );
   });
+
+  testWidgets(
+    'non-empty password saves directly (preserving spaces) and clearing removes it',
+    (tester) async {
+      await pumpPage(
+        tester,
+        width: 834,
+        home: RemoteDesktopProfilesPage(
+          args: SpiRequiredArgs(spi),
+          onBack: () {},
+        ),
+      );
+      await tester.tap(find.widgetWithText(Btn, libL10n.edit));
+      await tester.pumpAndSettle();
+
+      final passwordInput = find.byWidgetPredicate(
+        (widget) =>
+            widget is Input && widget.label == en.remoteDesktopPassword,
+      );
+      expect(tester.widget<Input>(passwordInput).onReveal, isNull);
+
+      await tester.enterText(
+        find.descendant(of: passwordInput, matching: find.byType(TextField)),
+        ' secret-123 ',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, libL10n.save));
+      await tester.pumpAndSettle();
+
+      expect(
+        Stores.remoteDesktop.fetchOneRaw('rdp-1')?.password,
+        ' secret-123 ',
+      );
+
+      await tester.tap(find.widgetWithText(Btn, libL10n.edit));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Input>(passwordInput).onReveal, AppAuth.confirm);
+
+      await tester.enterText(
+        find.descendant(of: passwordInput, matching: find.byType(TextField)),
+        '',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, libL10n.save));
+      await tester.pumpAndSettle();
+
+      expect(Stores.remoteDesktop.fetchOneRaw('rdp-1')?.password, isNull);
+    },
+  );
+
+  testWidgets(
+    'route summary shows only via server, filters out local servers, and clears cert trust on switch',
+    (tester) async {
+      seedSshServer(
+        id: 'srv-other',
+        name: 'bastion',
+        host: '10.0.0.2',
+        autoConnect: false,
+      );
+      seedLocalServer(
+        id: 'srv-local',
+        name: 'this-device',
+        autoConnect: false,
+      );
+      Stores.remoteDesktop.put(
+        const RemoteDesktopProfile(
+          id: 'rdp-1',
+          serverId: sid,
+          name: 'Windows',
+          protocol: RemoteDesktopProtocol.rdp,
+          host: '127.0.0.1',
+          port: 3389,
+          username: 'administrator',
+          trustedCertSha256: 'deadbeef',
+        ),
+      );
+      await pumpPage(
+        tester,
+        width: 834,
+        home: RemoteDesktopProfilesPage(
+          args: SpiRequiredArgs(spi),
+          onBack: () {},
+        ),
+      );
+      await tester.tap(find.widgetWithText(Btn, libL10n.edit));
+      await tester.pumpAndSettle();
+
+      // Via server: GroupTitle right summary and server picker row are shown.
+      expect(find.byKey(const ValueKey('rd:edit:tunnel')), findsOneWidget);
+      expect(find.text('SSH · web → 127.0.0.1:3389'), findsOneWidget);
+      expect(find.byKey(const ValueKey('rd:edit:server-select')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('rd:edit:server-select')));
+      await tester.pumpAndSettle();
+      // Local server cannot relay TCP and must be excluded from the picker.
+      expect(find.text('this-device'), findsNothing);
+      await tester.tap(find.text('bastion'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('SSH · bastion → 127.0.0.1:3389'), findsOneWidget);
+
+      // Clearing host in via-server mode falls back to 127.0.0.1 on save.
+      final hostInput = find.byWidgetPredicate(
+        (widget) => widget is Input && widget.label == libL10n.host,
+      );
+      await tester.enterText(
+        find.descendant(of: hostInput, matching: find.byType(TextField)),
+        '',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, libL10n.save));
+      await tester.pumpAndSettle();
+
+      final saved = Stores.remoteDesktop.fetchOneRaw('rdp-1');
+      expect(saved?.serverId, 'srv-other');
+      expect(saved?.host, '127.0.0.1');
+      expect(saved?.trustedCertSha256, isNull);
+    },
+  );
+
+  testWidgets('deleted serverId hides transport badge and allows recovery', (
+    tester,
+  ) async {
+    const staleProfile = RemoteDesktopProfile(
+      id: 'rdp-stale',
+      serverId: 'deleted-srv',
+      name: 'Orphan',
+      protocol: RemoteDesktopProtocol.rdp,
+      host: '127.0.0.1',
+      port: 3389,
+      username: 'admin',
+    );
+    await pumpPage(
+      tester,
+      width: 834,
+      home: RemoteDesktopProfileEditPage(
+        args: RemoteDesktopProfileEditArgs(
+          profile: staleProfile,
+          onClose: () {},
+        ),
+      ),
+    );
+
+    expect(find.text('SSH'), findsNothing);
+    expect(find.text('deleted-srv → 127.0.0.1:3389'), findsOneWidget);
+    expect(find.text('deleted-srv'), findsOneWidget);
+
+    await tester.tap(find.text(en.remoteDesktopDirect));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('rd:edit:tunnel')), findsNothing);
+    expect(find.byKey(const ValueKey('rd:edit:server-select')), findsNothing);
+  });
+
+  testWidgets(
+    'narrow layout with long server name, long locale, and large text scale does not overflow',
+    (tester) async {
+      final ru = AppLocalizationsRu();
+      final previous = app_locale.l10n;
+      app_locale.l10n = ru;
+      addTearDown(() => app_locale.l10n = previous);
+
+      final longSpi = seedSshServer(
+        id: 'srv-long',
+        name: 'production-eu-west-bastion-very-long-hostname-01',
+        host: '10.0.0.9',
+        autoConnect: false,
+      );
+      Stores.remoteDesktop.put(
+        RemoteDesktopProfile(
+          id: 'rdp-long',
+          serverId: longSpi.id,
+          name: 'Workstation',
+          protocol: RemoteDesktopProtocol.rdp,
+          host: '127.0.0.1',
+          port: 3389,
+          username: 'admin',
+        ),
+      );
+      await pumpPage(
+        tester,
+        width: 320,
+        locale: const Locale('ru'),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 1600),
+            textScaler: TextScaler.linear(1.5),
+          ),
+          child: RemoteDesktopProfileEditPage(
+            args: RemoteDesktopProfileEditArgs(
+              profile: Stores.remoteDesktop.fetchOneRaw('rdp-long'),
+              onClose: () {},
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('VNC'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text(ru.remoteDesktopDirect));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'backing out of standalone editor pops left-to-right back to hub',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      try {
+        await pumpPage(tester, width: 834, home: const RemoteDesktopTabPage());
+
+        // Enter standalone Add editor from Hub: slides in right-to-left.
+        await tester.tap(find.byTooltip(libL10n.add).first);
+        await tester.pump();
+        final editor = find.byType(RemoteDesktopProfileEditPage);
+        expect(editor, findsOneWidget);
+        final enterStartX = tester.getTopLeft(editor).dx;
+        await tester.pumpAndSettle();
+        final restingX = tester.getTopLeft(editor).dx;
+        expect(restingX, lessThan(enterStartX));
+
+        // Back to Hub: editor pops out left-to-right (dx increases).
+        await tester.tap(
+          find.byTooltip(const DefaultMaterialLocalizations().backButtonTooltip),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(tester.getTopLeft(editor).dx, greaterThan(restingX));
+        await tester.pumpAndSettle();
+        expect(editor, findsNothing);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+
+  testWidgets(
+    'backing out of standalone editor pops left-to-right back to active session',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      try {
+        final profile = Stores.remoteDesktop.forServer(sid).single;
+        final session = RemoteDesktopSessionView(profile: profile);
+        await pumpPage(
+          tester,
+          width: 834,
+          home: const RemoteDesktopTabPage(),
+          sessions: RemoteDesktopSessionsState(
+            sessions: {session.id: session},
+            activeId: session.id,
+          ),
+        );
+        await tester.tap(find.byTooltip(libL10n.add).first);
+        await tester.pumpAndSettle();
+        final editor = find.byType(RemoteDesktopProfileEditPage);
+        final sessionRestingX = tester.getTopLeft(editor).dx;
+
+        await tester.tap(
+          find.byTooltip(const DefaultMaterialLocalizations().backButtonTooltip),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(tester.getTopLeft(editor).dx, greaterThan(sessionRestingX));
+        await tester.pumpAndSettle();
+        expect(editor, findsNothing);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
 }

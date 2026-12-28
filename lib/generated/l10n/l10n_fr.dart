@@ -2249,17 +2249,13 @@ class AppLocalizationsFr extends AppLocalizations {
   String get remoteDesktopPassword => 'Mot de passe (facultatif)';
 
   @override
-  String get remoteDesktopSavePassword => 'Enregistrer le mot de passe';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'Stocké dans la base chiffrée. Les sauvegardes incluent les mots de passe enregistrés et sont toujours chiffrées.';
-
-  @override
   String get remoteDesktopShareSession => 'Partager la session';
 
   @override
   String get remoteDesktopProtocol => 'Protocole';
+
+  @override
+  String get remoteDesktopRoute => 'Itinéraire';
 
   @override
   String get remoteDesktopUniqueName =>

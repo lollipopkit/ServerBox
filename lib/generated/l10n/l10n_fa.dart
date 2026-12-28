@@ -2230,17 +2230,13 @@ class AppLocalizationsFa extends AppLocalizations {
   String get remoteDesktopPassword => 'گذرواژه (اختیاری)';
 
   @override
-  String get remoteDesktopSavePassword => 'ذخیره گذرواژه';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'در پایگاه داده رمزگذاری‌شده ذخیره می‌شود. پشتیبان‌ها شامل گذرواژه‌های ذخیره‌شده هستند و همیشه رمزگذاری می‌شوند.';
-
-  @override
   String get remoteDesktopShareSession => 'اشتراک‌گذاری جلسه';
 
   @override
   String get remoteDesktopProtocol => 'پروتکل';
+
+  @override
+  String get remoteDesktopRoute => 'مسیر';
 
   @override
   String get remoteDesktopUniqueName =>

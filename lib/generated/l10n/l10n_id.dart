@@ -2226,17 +2226,13 @@ class AppLocalizationsId extends AppLocalizations {
   String get remoteDesktopPassword => 'Kata sandi (opsional)';
 
   @override
-  String get remoteDesktopSavePassword => 'Simpan kata sandi';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'Disimpan di basis data terenkripsi. Cadangan menyertakan kata sandi tersimpan dan selalu dienkripsi.';
-
-  @override
   String get remoteDesktopShareSession => 'Bagikan sesi';
 
   @override
   String get remoteDesktopProtocol => 'Protokol';
+
+  @override
+  String get remoteDesktopRoute => 'Rute';
 
   @override
   String get remoteDesktopUniqueName =>

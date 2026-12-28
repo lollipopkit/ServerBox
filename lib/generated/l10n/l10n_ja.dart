@@ -2126,17 +2126,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get remoteDesktopPassword => 'パスワード（任意）';
 
   @override
-  String get remoteDesktopSavePassword => 'パスワードを保存';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      '暗号化データベースに保存されます。バックアップには保存済みのパスワードが含まれ、常に暗号化されます。';
-
-  @override
   String get remoteDesktopShareSession => 'セッションを共有';
 
   @override
   String get remoteDesktopProtocol => 'プロトコル';
+
+  @override
+  String get remoteDesktopRoute => 'ルート';
 
   @override
   String get remoteDesktopUniqueName => 'このサーバーではプロファイル名を重複させられません。';

@@ -2079,16 +2079,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get remoteDesktopPassword => '密码（可选）';
 
   @override
-  String get remoteDesktopSavePassword => '保存密码';
-
-  @override
-  String get remoteDesktopSavePasswordTip => '保存在加密数据库中。备份会包含已保存的密码，并始终加密。';
-
-  @override
   String get remoteDesktopShareSession => '共享会话';
 
   @override
   String get remoteDesktopProtocol => '协议';
+
+  @override
+  String get remoteDesktopRoute => '路由';
 
   @override
   String get remoteDesktopUniqueName => '此服务器的配置名称不能重复。';
@@ -9394,16 +9391,13 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get remoteDesktopPassword => '密碼（選填）';
 
   @override
-  String get remoteDesktopSavePassword => '儲存密碼';
-
-  @override
-  String get remoteDesktopSavePasswordTip => '儲存於加密資料庫。備份會包含已儲存的密碼，並一律加密。';
-
-  @override
   String get remoteDesktopShareSession => '共用工作階段';
 
   @override
   String get remoteDesktopProtocol => '通訊協定';
+
+  @override
+  String get remoteDesktopRoute => '路由';
 
   @override
   String get remoteDesktopUniqueName => '此伺服器的設定檔名稱不可重複。';

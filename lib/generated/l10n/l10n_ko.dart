@@ -2128,17 +2128,13 @@ class AppLocalizationsKo extends AppLocalizations {
   String get remoteDesktopPassword => '비밀번호(선택)';
 
   @override
-  String get remoteDesktopSavePassword => '비밀번호 저장';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      '암호화된 데이터베이스에 저장됩니다. 백업에는 저장된 비밀번호가 포함되며 항상 암호화됩니다.';
-
-  @override
   String get remoteDesktopShareSession => '세션 공유';
 
   @override
   String get remoteDesktopProtocol => '프로토콜';
+
+  @override
+  String get remoteDesktopRoute => '경로';
 
   @override
   String get remoteDesktopUniqueName => '이 서버에서는 프로필 이름이 중복될 수 없습니다.';

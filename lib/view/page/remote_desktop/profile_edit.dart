@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +7,8 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/utils/app_auth.dart';
 import 'package:server_box/data/model/app/tab.dart';
+import 'package:server_box/data/model/server/capabilities.dart';
+import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
@@ -15,6 +19,7 @@ import 'package:server_box/src/rust/api/desktop.dart' as ffi;
 import 'package:server_box/view/page/ssh/present_server.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
+import 'package:server_box/view/widget/server_picker.dart';
 
 /// One profile's form: the fields, and the ways out of it.
 ///
@@ -50,6 +55,7 @@ final class RemoteDesktopProfileEditArgs {
 
   /// The profile being edited, or null for one being added.
   final RemoteDesktopProfile? profile;
+
   /// Back to the list.
   final VoidCallback onClose;
   final ValueChanged<String?>? onTestSessionOpening;
@@ -65,7 +71,6 @@ typedef _ProfileFormKey = ({
   RemoteDesktopProtocol protocol,
   bool viewOnly,
   bool shared,
-  bool savePassword,
 });
 
 final class _ProfileFormState {
@@ -74,14 +79,12 @@ final class _ProfileFormState {
     required this.protocol,
     required this.viewOnly,
     required this.shared,
-    required this.savePassword,
   });
 
   final String? serverId;
   final RemoteDesktopProtocol protocol;
   final bool viewOnly;
   final bool shared;
-  final bool savePassword;
 
   static const _unset = Object();
 
@@ -90,13 +93,11 @@ final class _ProfileFormState {
     RemoteDesktopProtocol? protocol,
     bool? viewOnly,
     bool? shared,
-    bool? savePassword,
   }) => _ProfileFormState(
     serverId: identical(serverId, _unset) ? this.serverId : serverId as String?,
     protocol: protocol ?? this.protocol,
     viewOnly: viewOnly ?? this.viewOnly,
     shared: shared ?? this.shared,
-    savePassword: savePassword ?? this.savePassword,
   );
 }
 
@@ -111,7 +112,6 @@ final class _ProfileFormNotifier extends Notifier<_ProfileFormState> {
     protocol: _key.protocol,
     viewOnly: _key.viewOnly,
     shared: _key.shared,
-    savePassword: _key.savePassword,
   );
 
   void setServerId(String? value) => state = state.copyWith(serverId: value);
@@ -119,8 +119,6 @@ final class _ProfileFormNotifier extends Notifier<_ProfileFormState> {
       state = state.copyWith(protocol: value);
   void setViewOnly(bool value) => state = state.copyWith(viewOnly: value);
   void setShared(bool value) => state = state.copyWith(shared: value);
-  void setSavePassword(bool value) =>
-      state = state.copyWith(savePassword: value);
 }
 
 final _profileFormProvider = NotifierProvider.autoDispose
@@ -159,7 +157,6 @@ class _RemoteDesktopProfileEditPageState
       form.protocol,
       form.viewOnly,
       form.shared,
-      form.savePassword,
     ];
   });
 
@@ -175,7 +172,6 @@ class _RemoteDesktopProfileEditPageState
       protocol: protocol,
       viewOnly: existing?.viewOnly ?? false,
       shared: existing?.shared ?? true,
-      savePassword: existing?.password != null,
     );
     _name = TextEditingController(text: existing?.name ?? '');
     _host = TextEditingController(
@@ -240,292 +236,521 @@ class _RemoteDesktopProfileEditPageState
 // --- Widgets ---
 
 extension _Widgets on _RemoteDesktopProfileEditPageState {
+  static const _rowTheme = ListTileThemeData(
+    contentPadding: EdgeInsets.symmetric(horizontal: 14),
+    horizontalTitleGap: 11,
+    minLeadingWidth: 0,
+    minVerticalPadding: 6,
+    minTileHeight: 46,
+  );
+
+  static const _stackBreakpoint = 420.0;
+  static const _routeInlineBreakpoint = 440.0;
+  static const _protocolInlineBreakpoint = 300.0;
+
   Widget _buildForm() {
     final form = ref.watch(_profileFormProvider(_formKey));
     final notifier = ref.read(_profileFormProvider(_formKey).notifier);
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(13, 7, 13, 34),
+      padding: const EdgeInsets.fromLTRB(13, 10, 13, 34),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 620),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Input(
-                controller: _name,
-                label: libL10n.name,
-                icon: Icons.drive_file_rename_outline,
-              ),
-              GroupTitle(
-                context.l10n.connection,
-                right: form.protocol.name.toUpperCase(),
-              ),
-              _buildTunnelStrip(form.serverId, form.protocol),
-              _buildRoutePicker(form.serverId, notifier),
-              _buildProtocolPicker(form.protocol, notifier),
-              Row(
-                children: [
-                  Expanded(
-                    child: Input(
-                      controller: _host,
-                      label: libL10n.host,
-                      icon: Icons.dns_outlined,
-                      suggestion: false,
+          constraints: const BoxConstraints(maxWidth: 580),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final textScale = math.max(
+                1.0,
+                MediaQuery.textScalerOf(context).scale(1.0),
+              );
+              final effectiveWidth = constraints.maxWidth / textScale;
+              final narrow = effectiveWidth < _stackBreakpoint;
+              final compactRoute = effectiveWidth < _routeInlineBreakpoint;
+              final compactProtocol =
+                  effectiveWidth < _protocolInlineBreakpoint;
+              return ListTileTheme.merge(
+                contentPadding: _rowTheme.contentPadding,
+                horizontalTitleGap: _rowTheme.horizontalTitleGap,
+                minLeadingWidth: _rowTheme.minLeadingWidth,
+                minVerticalPadding: _rowTheme.minVerticalPadding,
+                minTileHeight: _rowTheme.minTileHeight,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildIdentityCard(
+                      form.protocol,
+                      notifier,
+                      narrow: narrow,
+                      compactProtocol: compactProtocol,
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 124,
-                    child: Input(
-                      controller: _port,
-                      label: libL10n.port,
-                      type: TextInputType.number,
+                    _buildConnectionHeading(form.serverId, form.protocol),
+                    _buildConnectionCard(
+                      form,
+                      notifier,
+                      compactRoute: compactRoute,
                     ),
-                  ),
-                ],
-              ),
-              GroupTitle(context.l10n.authShort),
-              if (form.protocol == RemoteDesktopProtocol.rdp) ...[
-                Input(
-                  controller: _username,
-                  label: libL10n.user,
-                  icon: Icons.person_outline,
+                    GroupTitle(context.l10n.authShort),
+                    _buildAuthCard(form.protocol, narrow: narrow),
+                    GroupTitle(context.l10n.behaviour),
+                    _buildBehaviourCard(form, notifier),
+                  ],
                 ),
-                Input(
-                  controller: _domain,
-                  label: l10n.remoteDesktopDomain,
-                  icon: Icons.domain_outlined,
-                ),
-              ],
-              Input(
-                controller: _password,
-                label: l10n.remoteDesktopPassword,
-                hint: form.protocol == RemoteDesktopProtocol.vnc
-                    ? l10n.remoteDesktopVncPasswordHint
-                    : null,
-                icon: Icons.password,
-                obscureText: true,
-                onReveal: _storedPassword ? AppAuth.confirm : null,
-                suggestion: false,
-              ),
-              _buildSwitch(
-                title: l10n.remoteDesktopSavePassword,
-                subtitle: l10n.remoteDesktopSavePasswordTip,
-                icon: Icons.save_outlined,
-                value: form.savePassword,
-                onChanged: notifier.setSavePassword,
-              ),
-              GroupTitle(context.l10n.behaviour),
-              _buildSwitch(
-                title: l10n.remoteDesktopViewOnly,
-                icon: Icons.visibility_outlined,
-                value: form.viewOnly,
-                onChanged: notifier.setViewOnly,
-              ),
-              if (form.protocol == RemoteDesktopProtocol.vnc)
-                _buildSwitch(
-                  title: l10n.remoteDesktopShareSession,
-                  icon: Icons.people_outline,
-                  value: form.shared,
-                  onChanged: notifier.setShared,
-                ),
-            ],
+              );
+            },
           ),
         ),
       ),
     );
   }
 
-  Widget _buildTunnelStrip(String? serverId, RemoteDesktopProtocol protocol) {
-    final spi = serverId == null
-        ? null
-        : ref.watch(serversProvider.select((s) => s.servers[serverId]));
-    final effectiveTransport = serverId == null
-        ? null
-        : ref.watchPresentEffectiveTransport(serverId);
+  Widget _buildIdentityCard(
+    RemoteDesktopProtocol protocol,
+    _ProfileFormNotifier notifier, {
+    required bool narrow,
+    required bool compactProtocol,
+  }) {
+    final nameField = _fieldPadding(
+      Input(controller: _name, label: libL10n.name, noWrap: true),
+    );
+    final protocolTabs = _buildProtocolTabs(protocol, notifier);
+    if (narrow) {
+      return _groupedCard([
+        nameField,
+        if (compactProtocol)
+          ListTile(
+            title: Text(l10n.remoteDesktopProtocol),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 7, bottom: 2),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: protocolTabs,
+              ),
+            ),
+          )
+        else
+          ListTile(
+            title: Text(l10n.remoteDesktopProtocol),
+            trailing: protocolTabs,
+          ),
+      ]);
+    }
+    return _groupedCard([
+      Row(
+        children: [
+          Expanded(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: BorderDirectional(
+                  end: BorderSide(
+                    width: Hairline.thickness,
+                    color: Hairline.color(context),
+                  ),
+                ),
+              ),
+              child: nameField,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: protocolTabs,
+          ),
+        ],
+      ),
+    ]);
+  }
+
+  Widget _buildProtocolTabs(
+    RemoteDesktopProtocol protocol,
+    _ProfileFormNotifier notifier,
+  ) => SegmentedTabs<RemoteDesktopProtocol>(
+    trackColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+    segments: const [
+      SegmentedTab(value: RemoteDesktopProtocol.rdp, label: 'RDP'),
+      SegmentedTab(value: RemoteDesktopProtocol.vnc, label: 'VNC'),
+    ],
+    selected: protocol,
+    onSelected: (next) {
+      final oldDefault = protocol.defaultPort.toString();
+      notifier.setProtocol(next);
+      if (_port.text.isEmpty || _port.text == oldDefault) {
+        _port.text = next.defaultPort.toString();
+      }
+    },
+  );
+
+  Widget _buildConnectionHeading(
+    String? serverId,
+    RemoteDesktopProtocol protocol,
+  ) {
+    if (serverId == null) {
+      return GroupTitle(context.l10n.connection);
+    }
+    final spi = ref.watch(serversProvider.select((s) => s.servers[serverId]));
+    final validRelay = spi != null && _canRelayDesktop(spi);
+    final transport = validRelay ? _effectiveTransportOf(serverId, spi) : null;
+    final prefix = transport == null ? null : _transportLabel(transport);
     final serverName = spi?.name ?? serverId;
-    final routeTitle = serverId == null
-        ? l10n.remoteDesktopDirect
-        : switch (effectiveTransport) {
-            ServerTransport.monitorHttp => 'Monitor · $serverName',
-            ServerTransport.local => 'Local · $serverName',
-            ServerTransport.ssh || null => 'SSH · $serverName',
-          };
     final scheme = Theme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: Listenable.merge([_host, _port]),
       builder: (_, _) {
-        final host = _host.text.trim().isEmpty
-            ? (serverId != null ? '127.0.0.1' : '—')
-            : _host.text.trim();
+        final host = _host.text.trim().isEmpty ? '127.0.0.1' : _host.text.trim();
         final port = _port.text.trim().isEmpty
             ? '${protocol.defaultPort}'
             : _port.text.trim();
-        return CardX(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
-            child: Row(
-              key: const ValueKey('rd:edit:tunnel'),
-              children: [
-                Icon(
-                  serverId == null ? Icons.lan_outlined : Icons.shield_outlined,
-                  size: 16,
-                  color: scheme.primary,
-                ),
-                const SizedBox(width: 7),
-                Flexible(
-                  child: Text(
-                    routeTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Icon(
-                    Icons.arrow_forward,
-                    size: 14,
-                    color: scheme.primary,
-                  ),
-                ),
-                Expanded(
-                  child: Text(
-                    '$host:$port',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.end,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+        final routeText = prefix == null
+            ? '$serverName → $host:$port'
+            : '$prefix · $serverName → $host:$port';
+        return GroupTitle(
+          key: const ValueKey('rd:edit:tunnel'),
+          context.l10n.connection,
+          right: routeText,
+          rightColor: validRelay ? null : scheme.error,
         );
       },
     );
   }
 
-  Widget _buildRoutePicker(String? serverId, _ProfileFormNotifier notifier) {
+  Widget _buildConnectionCard(
+    _ProfileFormState form,
+    _ProfileFormNotifier notifier, {
+    required bool compactRoute,
+  }) {
     final servers = ref.watch(serversProvider);
     final available = [
-      for (final id in servers.serverOrder) ?servers.servers[id],
+      for (final id in servers.serverOrder)
+        if (servers.servers[id] case final s? when _canRelayDesktop(s)) s,
     ];
-    final availableById = {for (final s in available) s.id: s};
-    if (available.isEmpty && serverId == null) return const SizedBox.shrink();
+    final serverId = form.serverId;
     final viaServer = serverId != null;
-    final selectedId = availableById.containsKey(serverId) ? serverId : null;
-    return CardX(
-      child: Padding(
-        padding: const EdgeInsets.all(13),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SegmentedTabs<bool>(
-              key: const ValueKey('rd:edit:route-mode'),
-              expand: true,
-              segments: [
-                SegmentedTab(value: false, label: l10n.remoteDesktopDirect),
-                SegmentedTab(value: true, label: l10n.remoteDesktopViaServer),
-              ],
-              selected: viaServer,
-              onSelected: (useTunnel) {
-                if (useTunnel) {
-                  final nextId = selectedId ?? available.firstOrNull?.id;
-                  if (nextId == null) return;
-                  notifier.setServerId(nextId);
-                  if (_host.text.trim().isEmpty) _host.text = '127.0.0.1';
-                } else {
-                  notifier.setServerId(null);
-                  if (_host.text.trim() == '127.0.0.1') _host.clear();
-                }
-              },
-            ),
-            if (viaServer && available.isNotEmpty) ...[
-              const SizedBox(height: 9),
-              InputDropdown<String?>(
-                key: const ValueKey('rd:edit:server-select'),
-                noWrap: true,
-                icon: Icons.dns_outlined,
-                label: libL10n.server,
-                value: selectedId,
-                items: [for (final s in available) s.id],
-                itemText: (id) {
-                  final s = availableById[id];
-                  if (s == null) return id ?? '';
-                  return '${s.name} (${SpiRouteQuery.displayAddrOf(s)})';
-                },
-                onChanged: (value) {
-                  if (value != null && mounted) notifier.setServerId(value);
-                },
+    final selectedSpi = serverId == null ? null : servers.servers[serverId];
+    final validSelected = selectedSpi != null && _canRelayDesktop(selectedSpi);
+    final showRouteMode = available.isNotEmpty || viaServer;
+
+    final rows = <Widget>[
+      if (showRouteMode)
+        _buildRouteRow(
+          viaServer: viaServer,
+          selectedId: validSelected ? selectedSpi.id : null,
+          available: available,
+          notifier: notifier,
+          compact: compactRoute,
+        ),
+      if (viaServer)
+        _buildServerRow(
+          serverId: serverId,
+          spi: selectedSpi,
+          validRelay: validSelected,
+          hasServers: available.isNotEmpty,
+          notifier: notifier,
+        ),
+      _splitFields(
+        first: _fieldPadding(
+          Input(
+            controller: _host,
+            label: libL10n.host,
+            hint: viaServer ? '127.0.0.1' : null,
+            suggestion: false,
+            noWrap: true,
+          ),
+        ),
+        second: _fieldPadding(
+          Input(
+            controller: _port,
+            label: libL10n.port,
+            type: TextInputType.number,
+            noWrap: true,
+          ),
+        ),
+        secondWidth: 112,
+      ),
+    ];
+    return _groupedCard(rows);
+  }
+
+  Widget _buildRouteRow({
+    required bool viaServer,
+    required String? selectedId,
+    required List<Spi> available,
+    required _ProfileFormNotifier notifier,
+    required bool compact,
+  }) {
+    final tabs = SegmentedTabs<bool>(
+      key: const ValueKey('rd:edit:route-mode'),
+      trackColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+      segments: [
+        SegmentedTab(value: false, label: l10n.remoteDesktopDirect),
+        SegmentedTab(value: true, label: l10n.remoteDesktopViaServer),
+      ],
+      selected: viaServer,
+      onSelected: (useTunnel) {
+        if (useTunnel) {
+          final nextId = selectedId ?? available.firstOrNull?.id;
+          if (nextId == null) return;
+          notifier.setServerId(nextId);
+          if (_host.text.trim().isEmpty) _host.text = '127.0.0.1';
+        } else {
+          notifier.setServerId(null);
+          if (_host.text.trim() == '127.0.0.1') _host.clear();
+        }
+      },
+    );
+    if (compact) {
+      return ListTile(
+        title: Text(l10n.remoteDesktopRoute),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 7, bottom: 2),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: tabs,
+          ),
+        ),
+      );
+    }
+    return ListTile(
+      title: Text(l10n.remoteDesktopRoute),
+      trailing: tabs,
+    );
+  }
+
+  Widget _buildServerRow({
+    required String serverId,
+    required Spi? spi,
+    required bool validRelay,
+    required bool hasServers,
+    required _ProfileFormNotifier notifier,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final transport = validRelay ? _effectiveTransportOf(serverId, spi) : null;
+    final transportLabel = transport == null ? null : _transportLabel(transport);
+    final isMonitor = transport == ServerTransport.monitorHttp;
+    final name = spi?.name ?? serverId;
+
+    return InkWell(
+      key: const ValueKey('rd:edit:server-select'),
+      onTap: hasServers
+          ? () async {
+              final picked = await pickServer(
+                context,
+                title: libL10n.server,
+                where: (_, s) => _canRelayDesktop(s),
+                selectedId: validRelay ? spi?.id : null,
+              );
+              if (picked != null && mounted) {
+                notifier.setServerId(picked.id);
+              }
+            }
+          : null,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 46),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              Text(libL10n.server, style: theme.textTheme.bodyLarge),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    if (transportLabel != null) ...[
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: isMonitor
+                              ? scheme.primary.withValues(alpha: 0.14)
+                              : scheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          child: Text(
+                            transportLabel,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: isMonitor
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                    ],
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.end,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: validRelay ? scheme.onSurface : scheme.error,
+                        ),
+                      ),
+                    ),
+                    if (hasServers) ...[
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.chevron_right,
+                        size: 18,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ],
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildSwitch({
+  Widget _buildAuthCard(
+    RemoteDesktopProtocol protocol, {
+    required bool narrow,
+  }) {
+    final isRdp = protocol == RemoteDesktopProtocol.rdp;
+    final rows = <Widget>[
+      if (isRdp) ...[
+        if (narrow) ...[
+          _fieldPadding(
+            Input(controller: _username, label: libL10n.user, noWrap: true),
+          ),
+          _fieldPadding(
+            Input(
+              controller: _domain,
+              label: l10n.remoteDesktopDomain,
+              noWrap: true,
+            ),
+          ),
+        ] else
+          _splitFields(
+            first: _fieldPadding(
+              Input(controller: _username, label: libL10n.user, noWrap: true),
+            ),
+            second: _fieldPadding(
+              Input(
+                controller: _domain,
+                label: l10n.remoteDesktopDomain,
+                noWrap: true,
+              ),
+            ),
+          ),
+      ],
+      _fieldPadding(
+        Input(
+          controller: _password,
+          label: l10n.remoteDesktopPassword,
+          hint: protocol == RemoteDesktopProtocol.vnc
+              ? l10n.remoteDesktopVncPasswordHint
+              : null,
+          obscureText: true,
+          onReveal: _storedPassword ? AppAuth.confirm : null,
+          suggestion: false,
+          noWrap: true,
+        ),
+      ),
+    ];
+    return _groupedCard(rows);
+  }
+
+  Widget _buildBehaviourCard(
+    _ProfileFormState form,
+    _ProfileFormNotifier notifier,
+  ) => _groupedCard([
+    _switchRow(
+      title: l10n.remoteDesktopViewOnly,
+      value: form.viewOnly,
+      onChanged: notifier.setViewOnly,
+    ),
+    if (form.protocol == RemoteDesktopProtocol.vnc)
+      _switchRow(
+        title: l10n.remoteDesktopShareSession,
+        value: form.shared,
+        onChanged: notifier.setShared,
+      ),
+  ]);
+
+  Widget _groupedCard(List<Widget> rows) {
+    final sep = Divider(
+      height: Hairline.thickness,
+      thickness: Hairline.thickness,
+      color: Hairline.color(context),
+    );
+    return CardX(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) sep,
+            rows[i],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _fieldPadding(Widget child) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+    child: child,
+  );
+
+  Widget _splitFields({
+    required Widget first,
+    required Widget second,
+    double? secondWidth,
+  }) => Row(
+    children: [
+      Expanded(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: BorderDirectional(
+              end: BorderSide(
+                width: Hairline.thickness,
+                color: Hairline.color(context),
+              ),
+            ),
+          ),
+          child: first,
+        ),
+      ),
+      if (secondWidth != null)
+        SizedBox(width: secondWidth, child: second)
+      else
+        Expanded(child: second),
+    ],
+  );
+
+  Widget _switchRow({
     required String title,
-    required IconData icon,
     required bool value,
     required ValueChanged<bool> onChanged,
-    String? subtitle,
   }) => ListTile(
-    leading: Icon(icon),
     title: Text(title),
-    subtitle: subtitle == null ? null : Text(subtitle, style: UIs.text12Grey),
     trailing: SwitchX(value: value, onChanged: onChanged),
     onTap: () => onChanged(!value),
-  ).cardx;
+  );
 
-  Widget _buildProtocolPicker(
-    RemoteDesktopProtocol protocol,
-    _ProfileFormNotifier notifier,
-  ) {
-    return CardX(
-      child: Padding(
-        padding: const EdgeInsets.all(13),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.desktop_windows_outlined),
-                const SizedBox(width: 13),
-                Text(l10n.remoteDesktopProtocol),
-              ],
-            ),
-            const SizedBox(height: 8),
-            SegmentedTabs<RemoteDesktopProtocol>(
-              expand: true,
-              segments: const [
-                SegmentedTab(value: RemoteDesktopProtocol.rdp, label: 'RDP'),
-                SegmentedTab(value: RemoteDesktopProtocol.vnc, label: 'VNC'),
-              ],
-              selected: protocol,
-              onSelected: (next) {
-                final oldDefault = protocol.defaultPort.toString();
-                notifier.setProtocol(next);
-                if (_port.text.isEmpty || _port.text == oldDefault) {
-                  _port.text = next.defaultPort.toString();
-                }
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  ServerTransport? _effectiveTransportOf(String serverId, Spi? spi) =>
+      ref.watchPresentEffectiveTransport(serverId) ??
+      (spi == null ? null : SpiRouteQuery.primaryTransportOf(spi));
+
+  String _transportLabel(ServerTransport transport) => switch (transport) {
+    ServerTransport.monitorHttp => 'Monitor',
+    ServerTransport.local => 'Local',
+    ServerTransport.ssh => 'SSH',
+  };
 }
+
+bool _canRelayDesktop(Spi spi) =>
+    ServerCapabilities.ofSpi(spi, granted: MonitorAccess.granted).tcpRelay;
 
 // --- Actions ---
 
@@ -533,10 +758,7 @@ extension _Actions on _RemoteDesktopProfileEditPageState {
   List<Widget> _buildActions() {
     final existing = widget.args.profile;
     return [
-      Btn.text(
-        onTap: _connect,
-        text: libL10n.test,
-      ),
+      Btn.text(onTap: _connect, text: libL10n.test),
       if (existing != null)
         Btn.icon(
           onTap: () => _delete(existing),
@@ -584,6 +806,7 @@ extension _Actions on _RemoteDesktopProfileEditPageState {
       context.showErrSheet(error, stackTrace);
       return;
     }
+    _baseline.mark();
     _leave();
   }
 
@@ -602,20 +825,17 @@ extension _Actions on _RemoteDesktopProfileEditPageState {
       ref.invalidate(remoteDesktopProfilesProvider(sid));
     }
     if (!mounted) return;
+    _baseline.mark();
     _leave();
   }
 
   /// Opens a session for what the fields say right now, saved or not.
   ///
   /// The draft rather than the stored record, so a host can be corrected and
-  /// tried without committing it first. It carries [_id], so saving afterwards updates the
-  /// record the session was opened from.
+  /// tried without committing it first. It carries [_id], so saving afterwards
+  /// updates the record the session was opened from.
   Future<void> _connect() async {
-    // The typed password is validated even when it is not being saved: it is
-    // what this connection authenticates with, and a VNC one that is too long
-    // or not ASCII would otherwise be sent and refused by the server rather
-    // than caught on the field that has to change.
-    final profile = _draft(connecting: true);
+    final profile = _draft();
     if (profile == null || !mounted) return;
 
     // A session for this id may already be open — carrying the host and
@@ -650,32 +870,33 @@ extension _Actions on _RemoteDesktopProfileEditPageState {
 
 extension _Utils on _RemoteDesktopProfileEditPageState {
   /// What the fields say, or null after saying why they say nothing usable.
-  ///
-  /// [connecting] is for Test: it validates the password the typed
-  /// field holds rather than only a saved one, because that is the password the
-  /// session about to open will present. Saving excludes it when the save
-  /// switch is off, which is the whole point of that switch.
-  RemoteDesktopProfile? _draft({bool connecting = false}) {
+  RemoteDesktopProfile? _draft() {
     final form = ref.read(_profileFormProvider(_formKey));
     final port = int.tryParse(_port.text.trim());
-    final withPassword = form.savePassword || connecting;
+    final rawHost = _host.text.trim();
+    final host = rawHost.isEmpty && form.serverId != null
+        ? '127.0.0.1'
+        : rawHost;
     final error = validateRemoteDesktopProfileInput(
       name: _name.text,
-      host: _host.text,
+      host: host,
       port: port,
       protocol: form.protocol,
       username: _username.text,
       domain: _domain.text,
-      password: withPassword ? _password.text : '',
+      password: _password.text,
     );
     if (error != null) {
       Toast.show(error);
       return null;
     }
     final servers = ref.read(serversProvider);
-    if (form.serverId != null && !servers.servers.containsKey(form.serverId)) {
-      Toast.show(libL10n.server);
-      return null;
+    if (form.serverId != null) {
+      final target = servers.servers[form.serverId];
+      if (target == null || !_canRelayDesktop(target)) {
+        Toast.show(libL10n.server);
+        return null;
+      }
     }
     final existing = widget.args.profile;
     return RemoteDesktopProfile(
@@ -683,7 +904,7 @@ extension _Utils on _RemoteDesktopProfileEditPageState {
       serverId: form.serverId,
       name: _name.text.trim(),
       protocol: form.protocol,
-      host: _host.text.trim(),
+      host: host,
       port: port!,
       username: form.protocol == RemoteDesktopProtocol.rdp
           ? _emptyToNull(_username.text)
@@ -691,7 +912,7 @@ extension _Utils on _RemoteDesktopProfileEditPageState {
       domain: form.protocol == RemoteDesktopProtocol.rdp
           ? _emptyToNull(_domain.text)
           : null,
-      password: form.savePassword ? _emptyToNull(_password.text) : null,
+      password: _password.text.isEmpty ? null : _password.text,
       viewOnly: form.viewOnly,
       shared: form.protocol == RemoteDesktopProtocol.vnc ? form.shared : true,
       trustedCertSha256: existing?.trustedCertSha256,
@@ -776,8 +997,7 @@ Future<bool> openRemoteDesktop(
 
 /// The password a profile without a stored one cannot connect without.
 ///
-/// A profile is not edited through a text field for this: the answer is used
-/// once and kept only if the form's save switch says so.
+/// Used once for the session being opened; never persisted to the profile.
 Future<String?> _askPassword(
   BuildContext context,
   RemoteDesktopProfile profile,

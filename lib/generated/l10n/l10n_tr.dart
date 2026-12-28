@@ -2218,17 +2218,13 @@ class AppLocalizationsTr extends AppLocalizations {
   String get remoteDesktopPassword => 'Parola (isteğe bağlı)';
 
   @override
-  String get remoteDesktopSavePassword => 'Parolayı kaydet';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'Şifrelenmiş veritabanında saklanır. Yedekler kaydedilmiş parolaları içerir ve her zaman şifrelenir.';
-
-  @override
   String get remoteDesktopShareSession => 'Oturumu paylaş';
 
   @override
   String get remoteDesktopProtocol => 'Protokol';
+
+  @override
+  String get remoteDesktopRoute => 'Rota';
 
   @override
   String get remoteDesktopUniqueName =>

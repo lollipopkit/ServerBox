@@ -2237,17 +2237,13 @@ class AppLocalizationsUk extends AppLocalizations {
   String get remoteDesktopPassword => 'Пароль (необов\'язково)';
 
   @override
-  String get remoteDesktopSavePassword => 'Зберегти пароль';
-
-  @override
-  String get remoteDesktopSavePasswordTip =>
-      'Зберігається в зашифрованій базі даних. Резервні копії містять збережені паролі й завжди зашифровані.';
-
-  @override
   String get remoteDesktopShareSession => 'Поділитися сеансом';
 
   @override
   String get remoteDesktopProtocol => 'Протокол';
+
+  @override
+  String get remoteDesktopRoute => 'Маршрут';
 
   @override
   String get remoteDesktopUniqueName =>
