@@ -662,6 +662,15 @@ uploadRemoteClipboardImage(
     cancel?.createdDirPath = dirPath;
     try {
       await backend.mkdir(dirPath);
+      if (cancel?.cancelled == true) {
+        if (cancel?.createdDirPath == dirPath) {
+          cancel?.createdDirPath = null;
+        }
+        try {
+          await backend.remove(dirPath, recursive: true);
+        } catch (_) {}
+        return null;
+      }
       return (baseDir: baseDir, dirName: dirName, dirPath: dirPath);
     } catch (e) {
       if (cancel?.createdDirPath == dirPath) {
@@ -677,7 +686,7 @@ uploadRemoteClipboardImage(
 
   for (final baseDir in candidates) {
     chosen = await tryBaseDir(baseDir);
-    if (chosen != null) break;
+    if (chosen != null || cancel?.cancelled == true) break;
   }
 
   // Lazy home fallback for unconfined backends (e.g. Windows OpenSSH without
@@ -696,6 +705,7 @@ uploadRemoteClipboardImage(
   }
 
   if (chosen == null) {
+    if (cancel?.cancelled == true) return null;
     final err = lastDirError;
     if (err != null) throw err;
     return null;
@@ -715,9 +725,13 @@ uploadRemoteClipboardImage(
     return null;
   }
 
+  var dirRemovedByInner = false;
   Future<void> removeCreatedDir() async {
-    if (cancel != null && cancel.createdDirPath != dirPath) return;
-    cancel?.createdDirPath = null;
+    if (dirRemovedByInner) return;
+    dirRemovedByInner = true;
+    if (cancel?.createdDirPath == dirPath) {
+      cancel?.createdDirPath = null;
+    }
     try {
       await backend.remove(dirPath, recursive: true);
     } catch (_) {}

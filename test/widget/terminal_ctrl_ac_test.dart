@@ -143,15 +143,16 @@ final class _FakeRemoteFileBackend implements FileBackend {
 
   @override
   Future<void> mkdir(String path) async {
-    if (mkdirGate != null) {
-      await mkdirGate!.future;
-    }
     for (final ro in readOnlyDirs) {
       final prefix = ro.endsWith('/') ? ro : '$ro/';
       if (path.startsWith(prefix)) {
         throw const FileSystemException('Read-only file system');
       }
     }
+    if (mkdirGate != null) {
+      await mkdirGate!.future;
+    }
+    if (closed) throw StateError('Backend closed');
     if (dirs.contains(path)) {
       throw StateError('Directory already exists: $path');
     }
@@ -1677,6 +1678,75 @@ void main() {
         expect(mkdirBackend.closed, isTrue);
         mkdirGate.complete();
         await tester.pump();
+        expect(
+          mkdirBackend.dirs.where((d) => d.startsWith('/tmp/serverbox-paste-')),
+          isEmpty,
+        );
+
+        // 4b. Direct unit checks:
+        // - If a pending fallback `mkdir` finishes after cancellation cleared
+        //   `createdDirPath` (following an earlier read-only dir error),
+        //   `uploadRemoteClipboardImage` removes the late dir and returns null
+        //   instead of rethrowing the stale directory error.
+        final lateMkdirGate = Completer<void>();
+        final lateMkdirBackend = _FakeRemoteFileBackend(
+          existingDirs: {'/tmp', '/home/alice'},
+          readOnlyDirs: {'/tmp'},
+          mkdirGate: lateMkdirGate,
+        );
+        final lateCancel = RemoteImageUploadCancel();
+        final lateUploadFuture = uploadRemoteClipboardImage(
+          lateMkdirBackend,
+          png,
+          cancel: lateCancel,
+        );
+        await tester.pump();
+        expect(
+          lateCancel.createdDirPath,
+          startsWith('/home/alice/serverbox-paste-'),
+        );
+        lateCancel.cancelled = true;
+        lateCancel.createdDirPath = null;
+        lateMkdirGate.complete();
+        expect(await lateUploadFuture, isNull);
+        expect(lateMkdirBackend.createdDirs, hasLength(1));
+        expect(lateMkdirBackend.removedPaths, lateMkdirBackend.createdDirs);
+        expect(
+          lateMkdirBackend.dirs.where(
+            (d) => d.startsWith('/home/alice/serverbox-paste-'),
+          ),
+          isEmpty,
+        );
+
+        // - If cancellation clears `createdDirPath` while `write` is in flight
+        //   on a still-open backend, `removeCreatedDir` cleans up the dir.
+        final lateWriteGate = Completer<void>();
+        final lateWriteBackend = _FakeRemoteFileBackend(
+          existingDirs: {'/tmp'},
+          writeGate: lateWriteGate,
+        );
+        final lateWriteCancel = RemoteImageUploadCancel();
+        final lateWriteFuture = uploadRemoteClipboardImage(
+          lateWriteBackend,
+          png,
+          cancel: lateWriteCancel,
+        );
+        await tester.pump();
+        expect(
+          lateWriteCancel.createdDirPath,
+          startsWith('/tmp/serverbox-paste-'),
+        );
+        lateWriteCancel.cancelled = true;
+        lateWriteCancel.createdDirPath = null;
+        lateWriteGate.complete();
+        expect(await lateWriteFuture, isNull);
+        expect(lateWriteBackend.removedPaths, lateWriteBackend.createdDirs);
+        expect(
+          lateWriteBackend.dirs.where(
+            (d) => d.startsWith('/tmp/serverbox-paste-'),
+          ),
+          isEmpty,
+        );
 
         // 5. Cancel while opening remote FileBackend closes the late backend
         // without starting an upload or showing an error toast.

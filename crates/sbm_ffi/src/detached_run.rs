@@ -634,23 +634,37 @@ mod tests {
         let sh = |command: &str, stdin: &str| sh_in(bin.path().to_str().unwrap(), command, stdin);
 
         let sleep = format!("sleep {}99", std::process::id());
-        let said = sh(&start_command(SudoEntry::Direct), &format!("echo started; ({sleep}; echo 1) | cat"));
+        let script = format!("({{ {sleep} & pid=$!; echo \"started:$pid\"; wait \"$pid\"; echo 1; }}) | cat");
+        let said = sh(&start_command(SudoEntry::Direct), &script);
         let run = find_run(&said).unwrap_or_else(|| panic!("{said}"));
         let end = Instant::now() + Duration::from_secs(10);
-        loop {
+        let sleep_pid: String = loop {
             let answer = read_poll(&sh(&poll_command(run, 0), "")).unwrap_or_else(|| panic!("no answer"));
             assert_eq!(answer.state, RunState::Running);
-            if answer.output == b"started\n" {
-                break;
+            let out = String::from_utf8_lossy(&answer.output);
+            if let Some((line, _)) = out.split_once('\n') {
+                if let Some(pid) = line.trim().strip_prefix("started:") {
+                    if !pid.is_empty() && pid.chars().all(|c| c.is_ascii_digit()) {
+                        break pid.to_string();
+                    }
+                }
             }
-            assert!(Instant::now() < end);
+            assert!(Instant::now() < end, "timed out waiting for descendant pid; output={out:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        // Wait until the descendant `sleep` has actually exec'd before calling Stop.
+        while !self::sh(&format!("ps -o args= -p {sleep_pid}"), "").lines().any(|args| args.trim() == sleep) {
+            assert!(Instant::now() < end, "descendant pid {sleep_pid} never exec'd `{sleep}`");
+            std::thread::sleep(Duration::from_millis(20));
         }
         let started = Instant::now();
         sh(&stop_command(run, SudoEntry::Direct), "");
         assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
         assert!(!std::path::Path::new(run).exists());
+        let left_pid = self::sh(&format!("ps -o args= -p {sleep_pid}"), "");
+        assert!(!left_pid.lines().any(|args| args.trim() == sleep), "descendant pid {sleep_pid} still running without pgrep");
         let left = self::sh("ps -eo args=", "");
-        assert!(!left.lines().any(|args| args == sleep), "descendant still running without pgrep");
+        assert!(!left.lines().any(|args| args.trim() == sleep), "descendant still running without pgrep");
     }
 
     #[test]
