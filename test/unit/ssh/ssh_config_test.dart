@@ -8,6 +8,7 @@ import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/agent.dart';
 import 'package:server_box/core/ssh/config.dart';
 import 'package:server_box/core/ssh/identities.dart';
+import 'package:server_box/core/ssh_discovery/ssh_host_draft.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
@@ -688,6 +689,66 @@ Host target-dedup-b
       expect(dedupA.jumpServerIds, dedupB.jumpServerIds);
     });
 
+    test('matches OpenSSH ProxyJump URI params, service/signed/empty ports, and slash/query users', () async {
+      await configFile.writeAsString('''
+Host bastion
+  HostName 10.0.0.1
+  Port 2222
+
+Host target-params
+  HostName 10.1.0.1
+  ProxyJump ssh://deploy;fingerprint=abc@bastion.example.com:2200
+
+Host target-encoded-semi
+  HostName 10.1.0.2
+  ProxyJump ssh://deploy%3Bsemi@bastion.example.com:2200
+
+Host target-service-port
+  HostName 10.1.0.3
+  ProxyJump ssh://deploy@bastion.example.com:ssh
+
+Host target-signed-port
+  HostName 10.1.0.4
+  ProxyJump ssh://deploy@bastion.example.com:+2200
+
+Host target-empty-port
+  HostName 10.1.0.5
+  ProxyJump ssh://bastion:
+
+Host target-slash-user-plain
+  HostName 10.1.0.6
+  ProxyJump deploy/ops@bastion.example.com:2200
+
+Host target-slash-user-uri
+  HostName 10.1.0.7
+  ProxyJump ssh://deploy/ops@bastion.example.com:2200
+
+Host target-query-user-uri
+  HostName 10.1.0.8
+  ProxyJump ssh://deploy?tag@bastion.example.com:2200
+''');
+
+      final servers = await SSHConfig.parseConfig(configFile.path);
+      final byId = {for (final s in servers) s.id: s};
+      SshHostDraft jumpOf(String name) =>
+          byId[servers.firstWhere((e) => e.name == name).jumpServerIds.single]!;
+
+      expect(jumpOf('target-params').user, 'deploy');
+      expect(jumpOf('target-params').port, 2200);
+
+      expect(jumpOf('target-encoded-semi').user, 'deploy;semi');
+
+      expect(jumpOf('target-service-port').port, 22);
+      expect(jumpOf('target-signed-port').port, 2200);
+
+      expect(jumpOf('target-empty-port').host, '10.0.0.1');
+      expect(jumpOf('target-empty-port').port, 2222);
+
+      expect(jumpOf('target-slash-user-plain').user, 'deploy/ops');
+      expect(jumpOf('target-slash-user-uri').user, 'deploy/ops');
+      expect(jumpOf('target-query-user-uri').user, 'deploy?tag');
+    });
+
     test('rejects malformed ProxyJump URIs and invalid multi-hop chains', () async {
       await configFile.writeAsString('''
 Host bad-path
@@ -730,10 +791,6 @@ Host bad-port-hex
   HostName 10.0.0.14
   ProxyJump ssh://bastion.example.com:0x16
 
-Host bad-port-plus
-  HostName 10.0.0.15
-  ProxyJump ssh://bastion.example.com:+2200
-
 Host bad-port-space
   HostName 10.0.0.16
   ProxyJump "ssh://bastion.example.com: 22"
@@ -741,6 +798,18 @@ Host bad-port-space
 Host bad-port-range
   HostName 10.0.0.6
   ProxyJump ssh://bastion.example.com:99999
+
+Host bad-plain-port-range
+  HostName 10.0.0.28
+  ProxyJump bastion.example.com:99999
+
+Host bad-bracket-empty-port
+  HostName 10.0.0.29
+  ProxyJump ssh://[::1]:
+
+Host bad-params-only-user
+  HostName 10.0.0.30
+  ProxyJump ssh://;fp=1@bastion.example.com:2200
 
 Host bad-multi-colon
   HostName 10.0.0.17

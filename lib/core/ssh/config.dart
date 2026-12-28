@@ -596,6 +596,11 @@ abstract final class SSHConfig {
           servers.removeAt(i);
           dropped = true;
         } else {
+          final removedCount = jumps.length - filtered.length;
+          Loggers.app.warning(
+            'SSH config host "${servers[i].name}" dropped $removedCount '
+            'invalid ProxyJump hop(s)',
+          );
           servers[i] = servers[i].withJumps(filtered);
         }
       }
@@ -709,11 +714,12 @@ abstract final class SSHConfig {
     invalid: true,
   );
   static final _controlChar = RegExp(r'[\x00-\x1F\x7F]');
-  static final _invalidJumpHostChar = RegExp(r'[\x00-\x20\x7F\[\]]');
-  static final _digitsOnly = RegExp(r'^[0-9]+$');
+  static final _invalidJumpHostChar = RegExp(r'[\x00-\x20\x7F\[\]/\?#]');
+  static final _signedDigitsOnly = RegExp(r'^\+?[0-9]+$');
 
-  static int? _parseDecimalPort(String raw) {
-    if (!_digitsOnly.hasMatch(raw)) return null;
+  static int? _parseJumpPort(String raw) {
+    if (raw == 'ssh') return 22;
+    if (!_signedDigitsOnly.hasMatch(raw)) return null;
     final parsed = int.tryParse(raw);
     if (parsed == null || parsed < 1 || parsed > 65535) return null;
     return parsed;
@@ -724,29 +730,28 @@ abstract final class SSHConfig {
   ) {
     var hostPort = value.trim();
     // OpenSSH accepts the lowercase `ssh://` URI form in `ProxyJump` with an
-    // optional trailing slash, percent-encoded user, and no path/query.
+    // optional trailing slash, optional `;connection-params` and percent-encoded
+    // user, and no path/query/fragment on the host portion.
     final isUri = hostPort.startsWith('ssh://');
     if (isUri) {
       hostPort = hostPort.substring('ssh://'.length);
       if (hostPort.endsWith('/')) {
         hostPort = hostPort.substring(0, hostPort.length - 1);
       }
-      if (hostPort.isEmpty ||
-          hostPort.contains('/') ||
-          hostPort.contains('?') ||
-          hostPort.contains('#')) {
-        return _invalidJumpSpec;
-      }
-    } else if (hostPort.contains('://') || hostPort.contains('/')) {
+      if (hostPort.isEmpty) return _invalidJumpSpec;
+    } else if (hostPort.contains('://')) {
       return _invalidJumpSpec;
     }
 
     String? user;
     final at = hostPort.lastIndexOf('@');
     if (at >= 0) {
-      final rawUser = hostPort.substring(0, at);
+      var rawUser = hostPort.substring(0, at);
       if (isUri) {
-        if (rawUser.isEmpty || rawUser.contains('@')) return _invalidJumpSpec;
+        if (rawUser.contains('@')) return _invalidJumpSpec;
+        final semi = rawUser.indexOf(';');
+        if (semi >= 0) rawUser = rawUser.substring(0, semi);
+        if (rawUser.isEmpty) return _invalidJumpSpec;
         if (rawUser.contains('%')) {
           try {
             user = Uri.decodeComponent(rawUser).selfNotEmptyOrNull;
@@ -768,6 +773,13 @@ abstract final class SSHConfig {
       hostPort = hostPort.substring(at + 1);
     }
 
+    if (hostPort.isEmpty ||
+        hostPort.contains('/') ||
+        hostPort.contains('?') ||
+        hostPort.contains('#')) {
+      return _invalidJumpSpec;
+    }
+
     String host = hostPort;
     int? port;
     if (hostPort.startsWith('[')) {
@@ -776,7 +788,7 @@ abstract final class SSHConfig {
       host = hostPort.substring(1, end);
       if (end + 1 < hostPort.length) {
         if (hostPort[end + 1] != ':') return _invalidJumpSpec;
-        port = _parseDecimalPort(hostPort.substring(end + 2));
+        port = _parseJumpPort(hostPort.substring(end + 2));
         if (port == null) return _invalidJumpSpec;
       }
     } else {
@@ -786,12 +798,11 @@ abstract final class SSHConfig {
         if (hostPort.indexOf(':') != colon) {
           if (isUri) return _invalidJumpSpec;
         } else {
-          final parsed = _parseDecimalPort(hostPort.substring(colon + 1));
-          if (parsed != null) {
-            host = hostPort.substring(0, colon);
-            port = parsed;
-          } else if (isUri) {
-            return _invalidJumpSpec;
+          final rawPort = hostPort.substring(colon + 1);
+          host = hostPort.substring(0, colon);
+          if (rawPort.isNotEmpty) {
+            port = _parseJumpPort(rawPort);
+            if (port == null) return _invalidJumpSpec;
           }
         }
       }
