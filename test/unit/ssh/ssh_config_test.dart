@@ -600,6 +600,23 @@ Host target
       );
     });
 
+    test('imports a ProxyJump URI specification', () async {
+      await configFile.writeAsString('''
+Host target
+  HostName target.example.com
+  ProxyJump ssh://deploy@bastion.example.com:2200
+''');
+
+      final servers = await SSHConfig.parseConfig(configFile.path);
+      final target = servers.firstWhere((e) => e.name == 'target');
+      final jump = servers.firstWhere(
+        (e) => e.id == target.jumpServerIds.single,
+      );
+      expect(jump.host, 'bastion.example.com');
+      expect(jump.user, 'deploy');
+      expect(jump.port, 2200);
+    });
+
     test('removes references to an invalid ProxyJump owner', () async {
       await configFile.writeAsString('''
 Host broken

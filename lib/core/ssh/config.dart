@@ -694,6 +694,15 @@ abstract final class SSHConfig {
 
   static ({String host, String? user, int? port}) _parseJumpSpec(String value) {
     var hostPort = value.trim();
+    // The URI form OpenSSH accepts, `ssh://user@host:port`, is the same
+    // destination without the scheme. Left in, it became part of the user
+    // (`ssh://carol`) or, with no user, of the host itself.
+    if (hostPort.startsWith('ssh://')) {
+      hostPort = hostPort.substring('ssh://'.length);
+      if (hostPort.endsWith('/')) {
+        hostPort = hostPort.substring(0, hostPort.length - 1);
+      }
+    }
     String? user;
     final at = hostPort.lastIndexOf('@');
     if (at >= 0) {
