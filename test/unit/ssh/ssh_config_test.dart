@@ -617,6 +617,192 @@ Host target
       expect(jump.port, 2200);
     });
 
+    test('imports host-only, alias, IPv6, and percent-encoded ProxyJump URIs', () async {
+      await configFile.writeAsString('''
+Host bastion
+  HostName 10.0.0.1
+  User root
+  Port 22
+
+Host target-host-only
+  HostName target1.example.com
+  ProxyJump ssh://jump.example.com/
+
+Host target-alias-exact
+  HostName target2a.example.com
+  ProxyJump ssh://bastion
+
+Host target-alias
+  HostName target2.example.com
+  ProxyJump ssh://ops@bastion:2200
+
+Host target-multi
+  HostName target3.example.com
+  ProxyJump ssh://deploy%40corp@hop1.example.com:2200,ssh://[2001:db8::1]:2222/,ssh://[2001:db8::2]
+
+Host target-dedup-a
+  HostName target4a.example.com
+  ProxyJump ssh://deploy@shared.example.com:2200
+
+Host target-dedup-b
+  HostName target4b.example.com
+  ProxyJump deploy@shared.example.com:2200
+''');
+
+      final servers = await SSHConfig.parseConfig(configFile.path);
+      final byId = {for (final s in servers) s.id: s};
+      final bastion = servers.firstWhere((e) => e.name == 'bastion');
+
+      final hostOnly = servers.firstWhere((e) => e.name == 'target-host-only');
+      final hostOnlyJump = byId[hostOnly.jumpServerIds.single]!;
+      expect(hostOnlyJump.host, 'jump.example.com');
+      expect(hostOnlyJump.user, 'root');
+      expect(hostOnlyJump.port, 22);
+
+      final aliasExact = servers.firstWhere(
+        (e) => e.name == 'target-alias-exact',
+      );
+      expect(aliasExact.jumpServerIds, [bastion.id]);
+
+      final alias = servers.firstWhere((e) => e.name == 'target-alias');
+      final aliasJump = byId[alias.jumpServerIds.single]!;
+      expect(aliasJump.host, '10.0.0.1');
+      expect(aliasJump.user, 'ops');
+      expect(aliasJump.port, 2200);
+
+      final multi = servers.firstWhere((e) => e.name == 'target-multi');
+      expect(multi.jumpServerIds, hasLength(3));
+      final hop1 = byId[multi.jumpServerIds[0]]!;
+      final hop2 = byId[multi.jumpServerIds[1]]!;
+      final hop3 = byId[multi.jumpServerIds[2]]!;
+      expect(hop1.user, 'deploy@corp');
+      expect(hop1.host, 'hop1.example.com');
+      expect(hop1.port, 2200);
+      expect(hop2.host, '2001:db8::1');
+      expect(hop2.port, 2222);
+      expect(hop3.host, '2001:db8::2');
+      expect(hop3.port, 22);
+
+      final dedupA = servers.firstWhere((e) => e.name == 'target-dedup-a');
+      final dedupB = servers.firstWhere((e) => e.name == 'target-dedup-b');
+      expect(dedupA.jumpServerIds, dedupB.jumpServerIds);
+    });
+
+    test('rejects malformed ProxyJump URIs and invalid multi-hop chains', () async {
+      await configFile.writeAsString('''
+Host bad-path
+  HostName 10.0.0.1
+  ProxyJump ssh://bastion.example.com:2200/extra
+
+Host bad-double-slash
+  HostName 10.0.0.10
+  ProxyJump ssh://bastion.example.com//
+
+Host bad-query
+  HostName 10.0.0.2
+  ProxyJump ssh://bastion.example.com:2200?foo=1
+
+Host bad-fragment
+  HostName 10.0.0.11
+  ProxyJump "ssh://bastion.example.com:2200#frag"
+
+Host bad-empty-user
+  HostName 10.0.0.3
+  ProxyJump ssh://@bastion.example.com
+
+Host bad-multi-at
+  HostName 10.0.0.12
+  ProxyJump ssh://a@b@bastion.example.com
+
+Host bad-empty-host
+  HostName 10.0.0.4
+  ProxyJump ssh://:2200
+
+Host bad-port
+  HostName 10.0.0.5
+  ProxyJump ssh://bastion.example.com:abc
+
+Host bad-port-zero
+  HostName 10.0.0.13
+  ProxyJump ssh://bastion.example.com:0
+
+Host bad-port-hex
+  HostName 10.0.0.14
+  ProxyJump ssh://bastion.example.com:0x16
+
+Host bad-port-plus
+  HostName 10.0.0.15
+  ProxyJump ssh://bastion.example.com:+2200
+
+Host bad-port-space
+  HostName 10.0.0.16
+  ProxyJump "ssh://bastion.example.com: 22"
+
+Host bad-port-range
+  HostName 10.0.0.6
+  ProxyJump ssh://bastion.example.com:99999
+
+Host bad-multi-colon
+  HostName 10.0.0.17
+  ProxyJump ssh://bastion.example.com:2200:extra
+
+Host bad-unbracketed-ipv6
+  HostName 10.0.0.18
+  ProxyJump ssh://2001:db8::1
+
+Host bad-brackets
+  HostName 10.0.0.19
+  ProxyJump ssh://[[2001:db8::1]
+
+Host bad-empty-brackets
+  HostName 10.0.0.20
+  ProxyJump ssh://[   ]:2222
+
+Host bad-scheme-upper
+  HostName 10.0.0.21
+  ProxyJump SSH://bastion.example.com:2200
+
+Host bad-scheme-http
+  HostName 10.0.0.22
+  ProxyJump http://bastion.example.com:8080
+
+Host bad-percent
+  HostName 10.0.0.7
+  ProxyJump ssh://user%ZZ@bastion.example.com
+
+Host bad-utf8-percent
+  HostName 10.0.0.23
+  ProxyJump ssh://user%FF@bastion.example.com
+
+Host bad-control
+  HostName 10.0.0.8
+  ProxyJump ssh://user%0A@bastion.example.com
+
+Host bad-nul-user
+  HostName 10.0.0.24
+  ProxyJump ssh://user%00@bastion.example.com
+
+Host bad-space-host
+  HostName 10.0.0.25
+  ProxyJump "ssh://bad host"
+
+Host bad-empty
+  HostName 10.0.0.9
+  ProxyJump ssh:///
+
+Host bad-self
+  HostName 10.0.0.26
+  ProxyJump ssh://bad-self
+
+Host bad-multi-chain
+  HostName 10.0.0.27
+  ProxyJump good.example.com,ssh://second.example.com:99999
+''');
+
+      final servers = await SSHConfig.parseConfig(configFile.path);
+      expect(servers, isEmpty);
+    });
+
     test('removes references to an invalid ProxyJump owner', () async {
       await configFile.writeAsString('''
 Host broken
