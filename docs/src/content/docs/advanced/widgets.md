@@ -35,7 +35,7 @@ Medium widgets show charts for several metrics.
 ### Notes
 
 - Add the server to the App with the Monitor configured.
-- The App, Watch, and widgets apply that server's `allowInsecure` setting. Loopback and Tailscale addresses need no opt-in; use HTTPS for other non-loopback connections.
+- The App applies that server's `allowInsecure` setting. Use HTTPS unless you intentionally need plaintext HTTP for a non-loopback connection.
 - iOS chooses when widgets refresh; it does not guarantee a fixed interval.
 - Add multiple widgets to show different servers.
 
@@ -113,5 +113,5 @@ a server there; it has no separate setting in ServerBox.
 ## Security
 
 - Prefer HTTPS.
-- Plaintext HTTP to loopback or a Tailscale address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`, `*.ts.net`) needs no opt-in. For any other non-loopback address, enable **Allow insecure HTTP** for that server in the App. Widget endpoints (`/api/v1/metrics`, `/api/v1/metrics/history`, and `/api/v1/watch-token`) have no Monitor-side switch; `[remote_access] allow_insecure` gates interactive and mutating remote-access endpoints instead.
+- To use plaintext HTTP with a non-loopback address, enable **Allow insecure HTTP** for that server in the App. Widget endpoints (`/api/v1/metrics`, `/api/v1/metrics/history`, and `/api/v1/watch-token`) have no Monitor-side switch; `[remote_access] allow_insecure` gates interactive and mutating remote-access endpoints instead. The widget runs in its own process with no built-in Tailscale, so a tailnet address needs this setting there even when the App reaches the same Monitor through its own Tailscale account.
 - Keep Monitor credentials and widget tokens out of public documentation and version control.

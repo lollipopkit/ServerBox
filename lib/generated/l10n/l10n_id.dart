@@ -328,7 +328,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get monitorAllowInsecureHttpTip =>
-      'Hanya di jaringan privat tepercaya yang mengenkripsi transportnya sendiri';
+      'Hanya di jaringan privat tepercaya yang mengenkripsi transportnya sendiri, misalnya Tailscale';
 
   @override
   String monitorHttpTip(String url) {
@@ -1897,7 +1897,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get plainHttpEditTip =>
-      'Kredensial dan metrik melintasi jaringan tanpa enkripsi. Batasi pada LAN, atau tempatkan Monitor di belakang TLS.';
+      'Kredensial dan metrik melintasi jaringan tanpa enkripsi. Batasi pada LAN atau alamat Tailscale, atau tempatkan Monitor di belakang TLS.';
 
   @override
   String get behaviour => 'Perilaku';

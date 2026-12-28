@@ -330,7 +330,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get monitorAllowInsecureHttpTip =>
-      'Nur in einem vertrauenswürdigen privaten Netz, das den Transport selbst verschlüsselt';
+      'Nur in einem vertrauenswürdigen privaten Netz, das den Transport selbst verschlüsselt, etwa Tailscale';
 
   @override
   String monitorHttpTip(String url) {
@@ -1912,7 +1912,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get plainHttpEditTip =>
-      'Zugangsdaten und Messwerte gehen unverschlüsselt über das Netz. Beschränken Sie das auf ein LAN, oder stellen Sie den Monitor hinter TLS.';
+      'Zugangsdaten und Messwerte gehen unverschlüsselt über das Netz. Beschränken Sie das auf ein LAN oder eine Tailscale-Adresse, oder stellen Sie den Monitor hinter TLS.';
 
   @override
   String get behaviour => 'Verhalten';

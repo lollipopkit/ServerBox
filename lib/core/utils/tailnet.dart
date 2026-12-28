@@ -1,7 +1,13 @@
 import 'dart:io';
 
-/// Checks whether a host literal or IP address falls in Tailscale's address
+/// Checks whether a host literal or IP address looks like Tailscale's address
 /// space (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`, or `*.ts.net`).
+///
+/// A hint, not a transport guarantee: `100.64.0.0/10` is shared carrier-grade
+/// NAT space, a `*.ts.net` name is only a name, and either can be reached
+/// without the tailnet. Use it to warn about a tailnet-looking destination
+/// dialed without the built-in Tailscale route (`tailnetWithoutTailscaleOrHop`);
+/// whether plaintext is safe is decided by that route, not by this.
 ///
 /// Brackets, a trailing dot and an IPv6 zone id are accepted. The bare
 /// `ts.net` apex is not a host.

@@ -328,7 +328,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get monitorAllowInsecureHttpTip =>
-      'Yalnızca taşımayı kendisi şifreleyen güvenilir özel ağlarda';
+      'Yalnızca taşımayı kendisi şifreleyen güvenilir özel ağlarda, örneğin Tailscale';
 
   @override
   String monitorHttpTip(String url) {
@@ -1889,7 +1889,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get plainHttpEditTip =>
-      'Kimlik bilgileri ve ölçümler ağdan şifrelenmeden geçer. Bunu bir LAN ile sınırlayın ya da Monitor’ü TLS arkasına alın.';
+      'Kimlik bilgileri ve ölçümler ağdan şifrelenmeden geçer. Bunu bir LAN veya Tailscale adresiyle sınırlayın ya da Monitor’ü TLS arkasına alın.';
 
   @override
   String get behaviour => 'Davranış';

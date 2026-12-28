@@ -327,7 +327,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get monitorAllowInsecureHttpTip =>
-      'فقط در یک شبکه خصوصی قابل‌اعتماد که خودِ لایه انتقال را رمزگذاری می‌کند';
+      'فقط در یک شبکه خصوصی قابل‌اعتماد که خودِ لایه انتقال را رمزگذاری می‌کند، مانند Tailscale';
 
   @override
   String monitorHttpTip(String url) {
@@ -1902,7 +1902,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get plainHttpEditTip =>
-      'اطلاعات ورود و آمارها بدون رمزگذاری در شبکه منتقل می‌شوند. آن را به LAN محدود کنید، یا Monitor را پشت TLS قرار دهید.';
+      'اطلاعات ورود و آمارها بدون رمزگذاری در شبکه منتقل می‌شوند. آن را به یک آدرس LAN یا Tailscale محدود کنید، یا Monitor را پشت TLS قرار دهید.';
 
   @override
   String get behaviour => 'رفتار';

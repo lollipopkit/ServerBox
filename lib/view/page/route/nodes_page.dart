@@ -719,8 +719,14 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
       case NodeKind.monitor:
         final rawUrl = _urlCtrl.text.trim();
         final isHttp = rawUrl.toLowerCase().startsWith('http://');
+        final firstHop = _viaNodeId == null
+            ? null
+            : allNodes.firstWhereOrNull((n) => n.id == _viaNodeId);
         final needsInsecure = isHttp &&
-            !isSecureRemoteEndpoint(Uri.tryParse(rawUrl) ?? Uri());
+            !isSecureRemoteEndpoint(
+              Uri.tryParse(rawUrl) ?? Uri(),
+              encryptedTransport: firstHop is TailscaleNode,
+            );
         return [
           Input(
             controller: _urlCtrl,

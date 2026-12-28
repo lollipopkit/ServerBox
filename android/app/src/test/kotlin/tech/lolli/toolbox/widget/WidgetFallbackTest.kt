@@ -160,18 +160,6 @@ class WidgetFallbackTest {
     }
 
     @Test
-    fun tailnetHostsAreSendableWithoutOptIn() {
-        val srv = server(addr = "http://100.64.0.1:3770", allowInsecure = false)
-        assertTrue(WidgetApi.isSendable(srv, URL("http://100.64.0.1:3770/api/v1/metrics")))
-        assertTrue(WidgetApi.isSendable(srv, URL("http://100.127.255.254:3770/api/v1/metrics")))
-        assertTrue(WidgetApi.isSendable(srv, URL("http://[fd7a:115c:a1e0::1]:3770/api/v1/metrics")))
-        assertTrue(WidgetApi.isSendable(srv, URL("http://box.tail1234.ts.net:3770/api/v1/metrics")))
-        assertTrue(WidgetApi.isTailnetHost("::ffff:100.64.0.10"))
-        assertTrue(WidgetApi.isTailnetHost("100.64.0.1."))
-        assertTrue(WidgetApi.isTailnetHost("[FD7A:115C:A1E0::1]"))
-    }
-
-    @Test
     fun loopbackAddressesAreSendableWithoutOptIn() {
         val srv = server(addr = "http://127.0.0.2:3770", allowInsecure = false)
         assertTrue(WidgetApi.isSendable(srv, URL("http://127.0.0.2:3770/api/v1/metrics")))
@@ -182,21 +170,18 @@ class WidgetFallbackTest {
     }
 
     @Test
-    fun nonTailnetPlaintextNeedsOptIn() {
+    fun otherPlaintextNeedsOptIn() {
         val srv = server(addr = "http://example.com:3770", allowInsecure = false)
         assertFalse(WidgetApi.isSendable(srv, URL("http://example.com:3770/api/v1/metrics")))
+        // A tailnet address is not proof of a tailnet link, and this process
+        // has no tailnet of its own: the server's opt-in is still required.
+        assertFalse(WidgetApi.isSendable(srv, URL("http://100.64.0.1:3770/api/v1/metrics")))
         assertFalse(WidgetApi.isSendable(srv, URL("http://100.63.255.255:3770/api/v1/metrics")))
-        assertFalse(WidgetApi.isSendable(srv, URL("http://100.128.0.1:3770/api/v1/metrics")))
-        assertFalse(WidgetApi.isTailnetHost("ts.net"))
-        assertFalse(WidgetApi.isTailnetHost(".ts.net"))
-        assertFalse(WidgetApi.isTailnetHost("a..ts.net"))
-        assertFalse(WidgetApi.isTailnetHost("a.ts.net.example.com"))
-        assertFalse(WidgetApi.isTailnetHost("fd7b:115c:a1e0::1"))
+        assertFalse(WidgetApi.isSendable(srv, URL("http://[fd7a:115c:a1e0::1]:3770/api/v1/metrics")))
+        assertFalse(WidgetApi.isSendable(srv, URL("http://box.tail1234.ts.net:3770/api/v1/metrics")))
         // Canonical spellings only: a leading zero reads as octal to some
-        // resolvers, so it must not be taken for a tailnet or loopback literal.
-        assertFalse(WidgetApi.isTailnetHost("100.64.0.01"))
+        // resolvers, so it must not be taken for a loopback literal.
         assertFalse(WidgetApi.isLoopbackHost("127.0.0.01"))
-        assertFalse(WidgetApi.isTailnetHost("fd7a:zzzz"))
         assertTrue(WidgetApi.isSendable(server(addr = "http://example.com", allowInsecure = true), URL("http://example.com/")))
         assertTrue(WidgetApi.isSendable(srv, URL("https://example.com/")))
     }

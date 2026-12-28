@@ -2396,7 +2396,10 @@ extension _Actions on _ServerEditPageState {
     final needsInsecureOptIn = pruned.routes.any((r) {
       if (!r.enabled) return false;
       final n = merged.nodesById[r.nodeId];
-      return n is MonitorNode && n.needsInsecureOptIn;
+      return n is MonitorNode &&
+          n.needsInsecureOptInVia(
+            n.via == null ? null : merged.nodesById[n.via],
+          );
     });
     if (needsInsecureOptIn) {
       Toast.warn(

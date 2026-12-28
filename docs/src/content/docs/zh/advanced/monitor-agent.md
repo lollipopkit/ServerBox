@@ -50,7 +50,7 @@ https://raw.githubusercontent.com/lollipopkit/ServerBox/main/monitor/install.sh
 请注意：
 
 - Monitor 不设按功能细分的权限开关，登录者拥有 Monitor 运行账户的全部系统权限。请勿为了开启某项功能而直接改用 root 运行；如果当前账户权限不足，请先告知具体缺少哪项权限。
-- 除读取监控指标外，所有操作均要求使用 TLS、由本机回环地址发起请求（同机反向代理转发到 127.0.0.1 / [::1]）、来自 Tailscale 对端（`100.64.0.0/10` 或 `fd7a:115c:a1e0::/48`），或来自 `[server] trusted_proxies` 白名单且携带 `X-Forwarded-Proto: https` / `Forwarded: proto=https` 的反向代理。如果 Monitor 监听在 127.0.0.1，或由同机反向代理经回环地址终结 TLS，则无需额外配置；若反代在 Docker 网桥或独立网关，可将其 IP/CIDR 加入 `[server] trusted_proxies`。仅当通过非 Tailscale 网络跨机器直接使用明文 HTTP 访问时，才需考虑设置 `[remote_access] allow_insecure = true`，操作前请先向我说明风险。
+- 除读取监控指标外，所有操作均要求使用 TLS、由本机回环地址发起请求（同机反向代理转发到 127.0.0.1 / [::1]），或来自 `[server] trusted_proxies` 白名单且携带 `X-Forwarded-Proto: https` / `Forwarded: proto=https` 的反向代理。如果 Monitor 监听在 127.0.0.1，或由同机反向代理经回环地址终结 TLS，则无需额外配置；若反代在 Docker 网桥或独立网关，可将其 IP/CIDR 加入 `[server] trusted_proxies`。仅当跨机器直接通过明文 HTTP 访问时，才需考虑设置 `[remote_access] allow_insecure = true`，操作前请先向我说明风险。
 
 修改 config.toml 后请重启 Monitor，并告知所做的改动。
 ```
@@ -87,9 +87,9 @@ Monitor 仅在启动时加载规则和渠道配置，修改后请重启服务，
 ```text
 ServerBox App 中未显示 <host> 上 Monitor 的 <功能>。请先排查原因并告知结论，暂勿直接修改配置：
 
-- App 根据 Monitor 上报的 capabilities 展示功能。登录后请求 `GET /api/v1/capabilities`，检查 `access.ok` 及 `access.why`（若为 `insecure_transport`，说明需要启用 TLS、走本机回环反代或 Tailscale、将反代 IP/CIDR 加入 `[server] trusted_proxies`，或配置 `[remote_access] allow_insecure`），并查看 `features` 列表。
+- App 根据 Monitor 上报的 capabilities 展示功能。登录后请求 `GET /api/v1/capabilities`，检查 `access.ok` 及 `access.why`（若为 `insecure_transport`，说明需要启用 TLS、走本机回环反代、将反代 IP/CIDR 加入 `[server] trusted_proxies`，或配置 `[remote_access] allow_insecure`），并查看 `features` 列表。
 - 登录后可执行的操作受限于 Monitor 运行所用的系统账户；该账户无权访问的命令、文件或端口均会执行失败。
-- 文件的浏览和传输通过 Monitor 的文件 API 完成，不需要 SSH，与终端一样要求 HTTPS、本机回环或 Tailscale 访问。
+- 文件的浏览和传输通过 Monitor 的文件 API 完成，不需要 SSH，与终端一样要求 HTTPS 或本机回环访问。
 - 旧版 Monitor 若未包含 relay 或监听端点，则不支持端口转发和远程桌面，需升级 Monitor。
 - Monitor 的 SQLite 数据库 `access_log` 表记录了访问时间、来源地址、请求资源与结果（不含敏感凭据），可用于辅助排查。
 ```
@@ -142,7 +142,7 @@ JWT secret、`database_url` 和 `[remote_access]`（是否允许明文、SSH 地
 
 通知渠道、告警规则、采集间隔、数据保留和允许来源需要重启 Monitor 后生效。扩展采集周期和两个闲置暂停设置会立即生效。App 会标明哪些配置需要重启。
 
-如果要让 Tailscale 网络之外的其他设备连接 Monitor，请启用 HTTPS：可配置内置 TLS（`[server.tls]`），也可使用反向代理。自签名证书会在 App 首次连接时显示；信任后只接受这一张证书，证书变化时会再次显示供核对。
+如果要让其他设备连接 Monitor，请启用 HTTPS：可配置内置 TLS（`[server.tls]`），也可使用反向代理。自签名证书会在 App 首次连接时显示；信任后只接受这一张证书，证书变化时会再次显示供核对。
 
 ### 升级
 
@@ -239,7 +239,7 @@ App 的 **Monitor** 标签页显示所有通过 Monitor 添加的服务器。新
 - **概览**：每个 Monitor 是否可连接、它的版本（落后时同时显示最新版本）、正在触发的[告警规则](#告警规则)及当前读数和持续时间，以及未读通知、异常或有更新的 Web 应用的入口。
 - **Web 应用**：见 [Monitor Web 应用](../monitor-apps/#在-serverbox-app-中打开应用)。
 - **通知**：Monitor 报告的事件，按时间倒序，以 App 的语言显示：规则开始触发、Web 应用停止运行、恢复或有更新、磁盘、阵列或存储池异常。已读状态与面板同步。
-- **审计日志**：一次显示一台服务器。包括登录（成功和被拒绝的，以及来源地址）、终端、命令、文件写入、主机管理、部署等，可按类型和结果筛选。只有在 Monitor 允许操作的连接上才会显示（HTTPS、本机回环、Tailscale，或开启了 `allow_insecure`）。
+- **审计日志**：一次显示一台服务器。包括登录（成功和被拒绝的，以及来源地址）、终端、命令、文件写入、主机管理、部署等，可按类型和结果筛选。只有在 Monitor 允许操作的连接上才会显示（HTTPS、本机回环，或开启了 `allow_insecure`）。
 - **会话与设备**：一次显示一台服务器。包括终端会话、经 Monitor 中转的连接（端口转发、远程桌面、控制台）、手表和小组件的令牌，以及用密码登录过的设备。可以结束会话或连接，也可以撤销令牌。忘记设备后，它下次登录会计入账户级的失败尝试限制；这不会让设备退出登录，因为保存了密码的设备会再次登录。要阻止某台设备，请修改密码。
 
 Monitor 版本过旧、不提供某个部分时，该部分会显示提示。
@@ -272,15 +272,11 @@ Monitor 保存的外部凭据（BMC 与 Proxmox VE 密码、Agent 模式的模�
 
 ### 明文 HTTP
 
-除读取监控指标外，所有管理与交互功能均要求满足以下条件之一：Monitor 自身启用 HTTPS、由本机回环地址发起请求（同机反向代理转发到 `127.0.0.1` / `[::1]`）、来自 Tailscale 对端（`100.64.0.0/10` 或 `fd7a:115c:a1e0::/48`），或反向代理来源 IP 命中 `[server] trusted_proxies`（环境变量 `SBM_TRUSTED_PROXIES`，例如反代或 Monitor 运行在 Docker 网桥时配置 `["172.17.0.0/16"]`）且携带 `X-Forwarded-Proto: https` 或 `Forwarded: proto=https`。未列入 `trusted_proxies` 的来源发送的 `X-Forwarded-Proto` 和 `Forwarded` 会被忽略。
+除读取监控指标外，所有管理与交互功能均要求满足以下条件之一：Monitor 自身启用 HTTPS、由本机回环地址发起请求（同机反向代理转发到 `127.0.0.1` / `[::1]`），或反向代理来源 IP 命中 `[server] trusted_proxies`（环境变量 `SBM_TRUSTED_PROXIES`，例如反代或 Monitor 运行在 Docker 网桥时配置 `["172.17.0.0/16"]`）且携带 `X-Forwarded-Proto: https` 或 `Forwarded: proto=https`。未列入 `trusted_proxies` 的来源发送的 `X-Forwarded-Proto` 和 `Forwarded` 会被忽略。
 
-Tailscale 地址（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`）在 Monitor、App 及其手表、小组件扩展中都视为已加密链路，App 侧对 `*.ts.net` 域名同样如此，直接通过明文 HTTP 访问无需开启上述两项配置。其他远程明文地址仍需在配置文件中设置 `[remote_access] allow_insecure = true`，并在 App 中为该服务器开启**允许 HTTP**（两项均需开启）。
+若在已加密的私有网络（如 Tailscale）中直接通过明文 HTTP 访问，需在配置文件中设置 `[remote_access] allow_insecure = true`，并在 App 中为该服务器开启**允许 HTTP**（两项均需开启）。旧版单端点 `[remote_access.terminal] allow_insecure` 和 `[remote_access.fs] allow_insecure` 已废弃，不会再自动开启全局明文放行，启动时会打印告警提示迁移。
 
-Tailscale 判定基于 Monitor 看到的直连 TCP 对端地址。Docker 端口映射或反向代理会让连接来源表现为非 Tailscale 地址（例如 `172.17.x.x`），这些情况仍需 TLS，或使用列入 `[server] trusted_proxies` 且转发 `X-Forwarded-Proto: https` 的反向代理；Monitor 直接监听在宿主机 Tailscale 地址上则不受影响。经子网路由到达时，最后一段无论如何都是明文，且来源地址可能是路由器也可能是客户端，建议为这类 Monitor 启用 TLS。
-
-完整的 `100.64.0.0/10` 网段都按加密链路信任，但它同时是共享的运营商级 NAT 地址段。当 Monitor 自己所在的网络也使用该网段（运营商级 NAT 局域网、Kubernetes Pod 网段、部分托管商的内部网络）时，这一假设不成立：同网段的明文对端会被当成 tailnet 对端并获得操作权限，请改用 TLS。同时列入 `[server] trusted_proxies` 的**非回环**对端按它转发的 `X-Forwarded-Proto` 判断，因此位于 tailnet 上、却以明文转发的反向代理仍会被拒绝；回环对端保留豁免，本机上从不发送该头部的反向代理仍然有效。`*.ts.net` 域名在 App、手表和小组件中按域名直接信任而不做解析，前提是 MagicDNS 会将其路由到 tailnet；Monitor 本身看到的是地址而不是域名。
-
-旧版单端点 `[remote_access.terminal] allow_insecure` 和 `[remote_access.fs] allow_insecure` 已废弃，不会再自动开启全局明文放行，启动时会打印告警提示迁移。
+如果 App 是通过自身内置的 Tailscale 账号（路由的第一跳，而不是系统 VPN）连接 Monitor，明文 HTTP 由 WireGuard 承载，App 侧不需要开启**允许 HTTP**。但 Monitor 仍按上面的规则判断，因为它只看到对端地址：在使用读取指标之外的功能前，仍需设置 `[remote_access] allow_insecure = true`，或为 Monitor 终结 TLS。经子网路由到达时，最后一段到 Monitor 的链路在该局域网内仍是明文，应为 Monitor 配置 TLS。
 
 路径校验、接口行为与错误码说明详见[Monitor API 与访问模型](/docs/zh/development/monitor-agent/)。
 
@@ -421,7 +417,7 @@ threshold = ">=70c"
 
 ## 故障排除
 
-**功能缺失或显示为灰色。** App 显示的是 Monitor 上报的功能。读取监控数据以外的功能都需要 HTTPS、同机调用方或 Tailscale 对端，见[明文 HTTP](#明文-http)。早于某项功能的 Monitor 不会上报它，请更新 Monitor。修改 `config.toml` 后需要重启 Monitor。
+**功能缺失或显示为灰色。** App 显示的是 Monitor 上报的功能。读取监控数据以外的功能都需要 HTTPS 或同机调用方，见[明文 HTTP](#明文-http)。早于某项功能的 Monitor 不会上报它，请更新 Monitor。修改 `config.toml` 后需要重启 Monitor。
 
 **操作因权限不足失败。** Monitor 以它运行的系统账户执行操作，无法访问该账户访问不到的内容。见[访问](#访问)。
 

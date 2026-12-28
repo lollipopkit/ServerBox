@@ -105,13 +105,11 @@ matcher = "disk"
 ssh_addr = "127.0.0.1:22"
 
 # Serve everything beyond reading the numbers — terminals, commands, files,
-# relays — to a caller on a plaintext link. Off, that needs TLS (above), a
-# loopback peer (a reverse proxy on this same host terminating TLS counts), or
-# a direct Tailscale peer (100.64.0.0/10 or fd7a:115c:a1e0::/48), whose tunnel
-# is already encrypted. For plaintext to any other remote address, set this to
-# true; the App must then also enable Allow insecure HTTP for that Monitor
-# connection, and both opt-ins are required. Only for a private network with
-# transport encryption outside HTTP.
+# relays — to a caller on a plaintext link. Off, that needs TLS (above) or a
+# loopback peer: a reverse proxy on this same host terminating TLS counts.
+# Only for a private network with transport encryption outside HTTP, such as
+# Tailscale. The App must also enable Allow insecure HTTP for the individual
+# Monitor connection; both opt-ins are required.
 # allow_insecure = false
 
 # The terminal (the app's and the panel's): capacities.

@@ -351,17 +351,23 @@ object WidgetApi {
         return isSecurePlaintextHost(host)
     }
 
-    /** Loopback or a Tailscale address, mirroring the app's `isTailnetHost`. */
+    /**
+     * Loopback, or the literal name `localhost`.
+     *
+     * The widget has no Tailscale of its own: a `100.64.0.0/10` peer or a
+     * `*.ts.net` name reaches it only over whatever VPN the system runs, which
+     * this process cannot tell from any other network. The app's built-in
+     * tailnet never carries a widget's request, so such addresses still need
+     * the server's own `allowInsecure`.
+     */
     internal fun isSecurePlaintextHost(rawHost: String): Boolean {
         var host = rawHost.trim().lowercase(Locale.ROOT)
         if (host.startsWith("[") && host.endsWith("]") && host.length > 2) {
             host = host.substring(1, host.length - 1)
         }
         if (host.endsWith(".")) host = host.dropLast(1)
-        if (host.isEmpty()) return false
-        return host == "localhost" ||
-            isLoopbackHost(host) ||
-            isTailnetHost(host)
+        if (host.isEmpty) return false
+        return host == "localhost" || isLoopbackHost(host)
     }
 
     /** `127.0.0.0/8`, `::1`, or an IPv4-mapped loopback address. */
@@ -395,47 +401,6 @@ object WidgetApi {
         return octets[0] == 127.toByte()
     }
 
-    /** `100.64.0.0/10`, `fd7a:115c:a1e0::/48`, or `*.ts.net`. */
-    internal fun isTailnetHost(rawHost: String): Boolean {
-        var host = rawHost.trim().lowercase(Locale.ROOT)
-        if (host.startsWith("[") && host.endsWith("]") && host.length > 2) {
-            host = host.substring(1, host.length - 1)
-        }
-        if (host.endsWith(".")) host = host.dropLast(1)
-        if (host.isEmpty()) return false
-        if (host.endsWith(".ts.net") &&
-            host.length > ".ts.net".length &&
-            !host.startsWith(".") &&
-            !host.contains("..")
-        ) {
-            return true
-        }
-        val literal = host.substringBefore('%')
-        if (literal.contains(':')) {
-            if (!IPV6_LITERAL_REGEX.matches(literal)) return false
-            val bytes = try {
-                InetAddress.getByName(literal).address
-            } catch (_: Exception) {
-                return false
-            }
-            if (bytes.size == 4) return isTailnetV4(bytes.toList())
-            if (bytes.size == 16) {
-                val mapped = bytes.take(10).all { it == 0.toByte() } &&
-                    bytes[10] == 0xff.toByte() && bytes[11] == 0xff.toByte()
-                if (mapped) return isTailnetV4(bytes.copyOfRange(12, 16).toList())
-                return bytes[0] == 0xfd.toByte() &&
-                    bytes[1] == 0x7a.toByte() &&
-                    bytes[2] == 0x11.toByte() &&
-                    bytes[3] == 0x5c.toByte() &&
-                    bytes[4] == 0xa1.toByte() &&
-                    bytes[5] == 0xe0.toByte()
-            }
-            return false
-        }
-        val octets = parseIpv4(literal) ?: return false
-        return isTailnetV4(octets)
-    }
-
     private fun parseIpv4(literal: String): List<Byte>? {
         val parts = literal.split('.')
         if (parts.size != 4) return null
@@ -454,11 +419,6 @@ object WidgetApi {
         }
         return octets.toList()
     }
-
-    private fun isTailnetV4(bytes: List<Byte>): Boolean =
-        bytes.size == 4 &&
-            bytes[0] == 100.toByte() &&
-            (bytes[1].toInt() and 0xC0) == 64
 
     /** Which address answered last, per server, tried first next time. */
     private val lastGood = ConcurrentHashMap<String, String>()

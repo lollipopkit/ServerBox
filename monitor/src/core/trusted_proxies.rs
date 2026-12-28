@@ -1,16 +1,10 @@
-//! Canonical loopback and Tailscale peer checks, reverse-proxy trust list
-//! (`[server] trusted_proxies`), and forwarded-scheme parsing.
+//! Canonical loopback checks, reverse-proxy trust list (`[server] trusted_proxies`),
+//! and forwarded-scheme parsing.
 //!
 //! Why this exists:
 //! - Dual-stack listeners (`::`) deliver local IPv4 peers as IPv4-mapped IPv6
 //!   addresses (`::ffff:127.0.0.1`), for which `Ipv6Addr::is_loopback()` returns
-//!   `false`. Always canonicalise before checking loopback, Tailscale or proxy
-//!   CIDRs.
-//! - Tailscale peers arrive from the tailnet address space (`100.64.0.0/10`
-//!   or `fd7a:115c:a1e0::/48`), which is assumed to arrive through an
-//!   encrypted tunnel, so those peers count as secure transport without TLS.
-//!   That range is shared CGNAT space; a network of your own that uses it
-//!   looks the same, so the docs say to use TLS there.
+//!   `false`. Always canonicalise before checking loopback or proxy CIDRs.
 //! - Containerised or gateway reverse proxies (Docker bridge, 1Panel, NPM,
 //!   Caddy, Traefik, cloudflared) connect from a non-loopback peer IP. Rather
 //!   than trusting `X-Forwarded-Proto` from arbitrary peers or forcing users to
@@ -26,22 +20,6 @@ use ntex::http::HeaderMap;
 /// peers identically to `127.0.0.1`.
 pub fn is_loopback_ip(ip: IpAddr) -> bool {
     ip.to_canonical().is_loopback()
-}
-
-/// Whether [ip] is in Tailscale's address space (`100.64.0.0/10` or
-/// `fd7a:115c:a1e0::/48`), canonicalising IPv4-mapped IPv6 addresses
-/// (`::ffff:100.64.0.10`) the same way as loopback checks.
-pub fn is_tailnet_ip(ip: IpAddr) -> bool {
-    match ip.to_canonical() {
-        IpAddr::V4(v4) => {
-            let octets = v4.octets();
-            octets[0] == 100 && (octets[1] & 0xc0) == 64
-        }
-        IpAddr::V6(v6) => {
-            let segments = v6.segments();
-            segments[0] == 0xfd7a && segments[1] == 0x115c && segments[2] == 0xa1e0
-        }
-    }
 }
 
 /// One IP address or CIDR prefix in `[server] trusted_proxies`.
@@ -513,23 +491,6 @@ mod tests {
             client("127.0.0.1", &[("x-forwarded-for", "198.51.100.1"), ("forwarded", "proto=https")]),
             "198.51.100.1"
         );
-    }
-
-    #[test]
-    fn canonical_tailnet_recognises_ipv4_ipv6_and_ipv4_mapped() {
-        assert!(is_tailnet_ip(ip("100.64.0.0")));
-        assert!(is_tailnet_ip(ip("100.100.1.5")));
-        assert!(is_tailnet_ip(ip("100.127.255.255")));
-        assert!(is_tailnet_ip(ip("::ffff:100.64.0.10")));
-        assert!(is_tailnet_ip(ip("fd7a:115c:a1e0::1")));
-        assert!(is_tailnet_ip(ip("fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff")));
-        assert!(!is_tailnet_ip(ip("100.63.255.255")));
-        assert!(!is_tailnet_ip(ip("100.128.0.0")));
-        assert!(!is_tailnet_ip(ip("101.64.0.1")));
-        assert!(!is_tailnet_ip(ip("::ffff:100.128.0.1")));
-        assert!(!is_tailnet_ip(ip("fd7a:115c:a1e1::1")));
-        assert!(!is_tailnet_ip(ip("fd00::1")));
-        assert!(!is_tailnet_ip(ip("192.168.1.10")));
     }
 
     #[test]

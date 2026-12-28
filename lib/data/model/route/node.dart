@@ -332,6 +332,15 @@ final class MonitorNode extends Node {
       !isSecureRemoteEndpoint(url) &&
       isSecureRemoteEndpoint(url, allowInsecure: true);
 
+  /// [needsInsecureOptIn] for this node when [firstHop] is its `via`.
+  ///
+  /// A `TailscaleNode` first hop is the App's own userspace tailnet: the route
+  /// layer dials this node inside WireGuard, so a plaintext URL there does not
+  /// leave the device unencrypted and needs no per-server opt-in, whatever the
+  /// address names.
+  bool needsInsecureOptInVia(Node? firstHop) =>
+      firstHop is! TailscaleNode && needsInsecureOptIn;
+
   @override
   String derivedLabel({
     String? sshUser,

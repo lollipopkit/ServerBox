@@ -46,24 +46,12 @@ void main() {
     final notice = ServerNotice.of(
       state(
         url: 'https://a.example:3770',
-        fallbackUrl: 'http://10.0.0.1:3770',
-        err: failed,
-      ),
-    );
-    expect(notice.kind, ServerNoticeKind.failed);
-    expect(notice.mono, 'Connection refused');
-    expect(notice.hint, '${l10n.plainHttpTitle}: http://10.0.0.1:3770');
-  });
-
-  test('a Tailscale fallback needs no plaintext opt-in', () {
-    final notice = ServerNotice.of(
-      state(
-        url: 'https://a.example:3770',
         fallbackUrl: 'http://100.64.0.1:3770',
         err: failed,
       ),
     );
     expect(notice.kind, ServerNoticeKind.failed);
-    expect(notice.hint, isEmpty);
+    expect(notice.mono, 'Connection refused');
+    expect(notice.hint, '${l10n.plainHttpTitle}: http://100.64.0.1:3770');
   });
 }

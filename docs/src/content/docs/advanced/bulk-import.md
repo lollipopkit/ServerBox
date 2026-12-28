@@ -99,9 +99,8 @@ A server needs at least one connection method. If both `ssh` and
 `monitorHttp` are omitted, the imported record cannot connect to a host.
 
 `allowInsecure` defaults to `false`. Set it only if you intend this Monitor
-connection to use plaintext HTTP to a non-loopback address outside Tailscale;
-loopback and Tailscale addresses (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`,
-`*.ts.net`) are accepted without it. The Monitor separately enforces its own
+connection to use plaintext HTTP, including when the address is a private
+non-loopback IP. The Monitor separately enforces its own
 `allow_insecure` setting for sensitive endpoints.
 
 ## Import steps

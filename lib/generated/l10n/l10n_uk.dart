@@ -329,7 +329,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get monitorAllowInsecureHttpTip =>
-      'Лише в довіреній приватній мережі, що сама шифрує транспорт';
+      'Лише в довіреній приватній мережі, що сама шифрує транспорт, наприклад Tailscale';
 
   @override
   String monitorHttpTip(String url) {
@@ -1904,7 +1904,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get plainHttpEditTip =>
-      'Облікові дані й показники йдуть мережею без шифрування. Обмежтеся локальною мережею або поставте Monitor за TLS.';
+      'Облікові дані й показники йдуть мережею без шифрування. Обмежтеся локальною мережею чи адресою Tailscale або поставте Monitor за TLS.';
 
   @override
   String get behaviour => 'Поведінка';

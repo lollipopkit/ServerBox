@@ -1892,7 +1892,7 @@ extension _Widgets on _ServerEditPageState {
   ///
   /// `Allow HTTP` is not a setting that happens to sit near a warning — it *is*
   /// the warning's answer, and the app refuses to call a plain-http URL
-  /// outside loopback and Tailscale without it. Separated, the switch read as
+  /// outside loopback without it. Separated, the switch read as
   /// an option and the warning read as something that had already been decided.
   Widget _buildPlainHttpCallout() {
     final scheme = Theme.of(context).colorScheme;

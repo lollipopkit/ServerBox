@@ -313,7 +313,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get copyConnectionTrace => '接続トレースをコピー';
 
   @override
-  String get monitorAllowInsecureHttpTip => '通信自体が暗号化される信頼できるプライベートネットワークでのみ';
+  String get monitorAllowInsecureHttpTip =>
+      'HTTP 以外で通信自体が暗号化される信頼できるプライベートネットワークでのみ。たとえば Tailscale';
 
   @override
   String monitorHttpTip(String url) {
@@ -1802,7 +1803,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get plainHttpEditTip =>
-      '認証情報と計測値が暗号化されずにネットワークを通ります。LAN に限定するか、Monitor を TLS の背後に置いてください。';
+      '認証情報と計測値が暗号化されずにネットワークを通ります。LAN か Tailscale のアドレスに限定するか、Monitor を TLS の背後に置いてください。';
 
   @override
   String get behaviour => '動作';

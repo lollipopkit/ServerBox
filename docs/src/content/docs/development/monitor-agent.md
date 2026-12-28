@@ -46,9 +46,9 @@ The App calls `GET /api/v1/capabilities` to learn which features a Monitor
 supports and whether the signed-in caller may use them. The response includes:
 
 - `access`: `ok`, and when it is false, `why`. `insecure_transport` means
-  the request needs TLS, a loopback or Tailscale caller, a `[server]
-  trusted_proxies` proxy forwarding HTTPS, or `[remote_access] allow_insecure`.
-  For a watch token `access` is `{"ok": false}`.
+  the request needs TLS, a loopback caller, a `[server] trusted_proxies`
+  proxy forwarding HTTPS, or `[remote_access] allow_insecure`. For a watch
+  token `access` is `{"ok": false}`.
 - `features`: the machine-management endpoints the Monitor serves, such as
   `power`. A client offers a page when its name is listed and `access.ok`.
   `container_exec`, `iperf`, and `tmux` are terminal targets rather than
@@ -225,9 +225,8 @@ Permissions default open — all scopes enabled and `allow_all` commands — and
 can be narrowed at three intersected layers: `config.toml` (`[mcp]`), the
 UI-managed global policy (`mcp_policy`), and each token's own permissions.
 There is no scope for managing tokens or the account itself. A token requires
-TLS, a loopback caller or a Tailscale caller as acting does; a password change
-deletes every token, and the list records each token's last use (at most once a
-minute).
+TLS or a loopback caller as acting does; a password change deletes every token,
+and the list records each token's last use (at most once a minute).
 
 The protocol, the token format, the scopes, the tool catalog and the tools any
 machine reached through a shell answers (containers,
@@ -302,24 +301,15 @@ the Monitor restarts.
 ### Transport
 
 Everything beyond reading needs TLS, a loopback caller (including IPv4-mapped
-IPv6 `::ffff:127.0.0.0/104` on dual-stack listeners), a Tailscale peer
-(`100.64.0.0/10` or `fd7a:115c:a1e0::/48`), or a peer matching
+IPv6 `::ffff:127.0.0.0/104` on dual-stack listeners), or a peer matching
 `[server] trusted_proxies` forwarding `X-Forwarded-Proto: https` /
 `Forwarded: proto=https`, unless `[remote_access] allow_insecure = true`.
 Legacy per-endpoint `[remote_access.terminal] allow_insecure` and
 `[remote_access.fs] allow_insecure` keys are no longer accepted and warn at
-startup instead of silently widening plaintext access to every endpoint. A
-plaintext connection from the App, watch, or widget extensions to other remote
-addresses also needs **Allow insecure HTTP** for that server; loopback and
-Tailscale addresses (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`, `*.ts.net`) are
-allowed by default. Tailnet trust uses the Monitor's direct TCP peer address,
-so Docker port mapping or a reverse proxy appears as a non-tailnet peer and
-still needs TLS or `trusted_proxies` forwarding HTTPS; a subnet router is
-plaintext on its last hop either way. A non-loopback peer also listed in
-`trusted_proxies` is judged by `X-Forwarded-Proto`, so a tailnet proxy relaying
-plaintext is refused; a loopback proxy that never sets the header still counts.
-Without one of those, capabilities report `access` with
-`why: insecure_transport`, and the endpoints answer `forbidden`.
+startup instead of silently widening plaintext access to every endpoint. A plaintext connection from
+the App also needs **Allow insecure HTTP** for that server. Without either,
+capabilities report `access` with `why: insecure_transport`, and the
+endpoints answer `forbidden`.
 
 ### Monitor tab endpoints
 

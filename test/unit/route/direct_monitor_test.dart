@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/node_dialers.dart';
@@ -226,6 +227,45 @@ void main() {
     await expectLater(
       opener(Uri.parse('http://100.64.0.1:3770/api/v1/health'), const Duration(seconds: 1), null),
       throwsA(isA<RouteConfigurationException>()),
+    );
+  });
+
+  test('a built-in Tailscale first hop is an encrypted transport', () {
+    MonitorHttpClient build(String? via, Map<String, Node> nodes) =>
+        buildMonitorClientForNode(
+      MonitorNode(
+        id: 'mon',
+        url: Uri.parse('http://100.64.0.1:3770'),
+        credentialId: 'cred',
+        via: via,
+      ),
+      context: RouteDialContext(
+        spi: const Spi(id: 's', name: 's'),
+        nodesById: nodes,
+        credentialsById: const {},
+      ),
+    );
+
+    // The route layer dials this node inside WireGuard, so its plaintext URL
+    // needs no per-server opt-in.
+    expect(
+      build(
+        'ts',
+        const {'ts': TailscaleNode(id: 'ts', accountId: 'acct')},
+      ).transportEncrypted,
+      isTrue,
+    );
+    // Looking like a tailnet address, or hopping through anything else, is not
+    // the same thing.
+    expect(build(null, const {}).transportEncrypted, isFalse);
+    expect(
+      build(
+        'jump',
+        const {
+          'jump': SshNode(id: 'jump', host: '10.0.0.2', credentialId: 'c'),
+        },
+      ).transportEncrypted,
+      isFalse,
     );
   });
 

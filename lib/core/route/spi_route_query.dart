@@ -388,7 +388,9 @@ abstract final class SpiRouteQuery {
     final nodes = enabledMonitorNodesOf(spi, nodesById: nodesById);
     for (var i = 0; i < nodes.length; i++) {
       final node = nodes[i];
-      if (node.needsInsecureOptIn) {
+      if (node.needsInsecureOptInVia(
+        node.via == null ? null : nodesById?[node.via],
+      )) {
         return (addr: node.url.toString(), isPrimary: i == 0);
       }
     }

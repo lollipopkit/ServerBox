@@ -165,8 +165,8 @@ object WidgetStore {
          * in the manifest lets this *process* speak plaintext at all; it says
          * nothing about whether a given server's owner agreed to put a bearer
          * token on an unencrypted wire. That answer is
-         * `MonitorHttpCredential.allowInsecure` (loopback and Tailscale
-         * addresses need no opt-in), and this is it.
+         * `MonitorHttpCredential.allowInsecure` (loopback needs no opt-in),
+         * and this is it.
          */
         val allowInsecure: Boolean,
         /** When the stored token lapses, seconds since epoch. Zero means there

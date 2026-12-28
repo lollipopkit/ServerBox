@@ -28,7 +28,7 @@ iOS 小组件需要 iOS 17 或更新版本。
 ### 注意事项
 
 - 在 App 中添加已配置 Monitor 的服务器。
-- App、手表和小组件都会应用该服务器的 `allowInsecure` 设置。本机回环和 Tailscale 地址无需开启；其他非 loopback 连接请使用 HTTPS。
+- App 会应用该服务器的 `allowInsecure` 设置。除非确实需要让非 loopback 连接使用明文 HTTP，否则请使用 HTTPS。
 - iOS 决定小组件的刷新时间，不保证固定间隔。
 - 可以添加多个小组件，分别显示不同服务器。
 
@@ -99,5 +99,5 @@ Watch App 中服务器页面按名称排序，与 App 中服务器列表的顺�
 ## 安全性
 
 - 优先使用 HTTPS。
-- 本机回环或 Tailscale 地址（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`、`*.ts.net`）的明文 HTTP 无需开启该选项。其他非 loopback 地址使用明文 HTTP 时，必须在 App 中为该服务器开启**允许不安全 HTTP**。小组件 endpoint（`/api/v1/metrics`、`/api/v1/metrics/history`、`/api/v1/watch-token`）没有对应的 Monitor 开关；`[remote_access] allow_insecure` 仅控制交互与写操作类的远程访问端点。
+- 非 loopback 地址使用明文 HTTP 时，必须在 App 中为该服务器开启**允许不安全 HTTP**。小组件 endpoint（`/api/v1/metrics`、`/api/v1/metrics/history`、`/api/v1/watch-token`）没有对应的 Monitor 开关；`[remote_access] allow_insecure` 仅控制交互与写操作类的远程访问端点。小组件在独立进程中运行，没有内置 Tailscale，因此即使 App 通过自己的 Tailscale 账号连接同一台 Monitor，这里也仍需开启该选项。
 - 不要将 Monitor 凭据或小组件 token 写入公开文档或提交到版本控制。

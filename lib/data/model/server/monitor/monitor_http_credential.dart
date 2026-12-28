@@ -30,8 +30,7 @@ final class MonitorHttpCredential {
   /// certificate is refused and shown for review rather than trusted.
   final String? certSha256;
 
-  /// Permit this connection to use plaintext HTTP away from loopback and
-  /// Tailscale.
+  /// Permit this connection to use plaintext HTTP away from loopback.
   ///
   /// Off by default: a private address does not prove a link cannot be read or
   /// redirected. The monitor must independently allow any sensitive endpoint

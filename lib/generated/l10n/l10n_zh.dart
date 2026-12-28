@@ -308,7 +308,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get copyConnectionTrace => '复制诊断信息';
 
   @override
-  String get monitorAllowInsecureHttpTip => '仅建议在已具备传输层加密的可信专网中开启';
+  String get monitorAllowInsecureHttpTip => '仅建议在已具备传输层加密的可信专网（如 Tailscale）中开启';
 
   @override
   String monitorHttpTip(String url) {
@@ -1762,7 +1762,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get plainHttpEditTip =>
-      '密码与监控数据将以明文在网络中传输。仅建议在局域网等可信网络中开启，或为 Monitor 配置 HTTPS。';
+      '密码与监控数据将以明文在网络中传输。仅建议在局域网、Tailscale 等可信网络中开启，或为 Monitor 配置 HTTPS。';
 
   @override
   String get behaviour => '行为';
@@ -7696,7 +7696,8 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get copyConnectionTrace => '複製診斷資訊';
 
   @override
-  String get monitorAllowInsecureHttpTip => '僅應在具備傳輸加密的可信私有網路中開啟';
+  String get monitorAllowInsecureHttpTip =>
+      '僅應在 HTTP 之外具備傳輸加密的可信私有網路中開啟，例如 Tailscale';
 
   @override
   String monitorHttpTip(String url) {
@@ -9150,7 +9151,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get plainHttpEditTip =>
-      '憑證和指標會以明文穿過網路。請限制在區域網路等可信網路內，或者把 Monitor 放到 TLS 後面。';
+      '憑證和指標會以明文穿過網路。請限制在區域網路或 Tailscale 位址內，或者把 Monitor 放到 TLS 後面。';
 
   @override
   String get behaviour => '行為';

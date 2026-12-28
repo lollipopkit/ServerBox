@@ -77,6 +77,7 @@ class MonitorHttpClient {
     this.node, {
     this.pwd,
     this.transportOpener,
+    this.transportEncrypted = false,
     this.connectTimeout = kConnectTimeout,
     int? deviceGeneration,
   }) : _legacyUser = null,
@@ -93,6 +94,7 @@ class MonitorHttpClient {
     this.pwd,
     this._legacyUser,
     this.transportOpener,
+    this.transportEncrypted = false,
   }) : connectTimeout = kConnectTimeout,
        _protocolChecked = true,
        _initialDeviceGen = MonitorLoginDevices.generationOf(node.id);
@@ -125,6 +127,12 @@ class MonitorHttpClient {
 
   /// Opens the connection when [node] is reached through hops (#2107).
   final MonitorTransportOpener? transportOpener;
+
+  /// Whether the connection [transportOpener] opens is itself encrypted below
+  /// HTTP — the App's built-in Tailscale, dialled inside WireGuard. Set by the
+  /// route layer from the node's first hop; plaintext HTTP to [node] then
+  /// needs no per-server opt-in.
+  final bool transportEncrypted;
 
   /// How long opening a connection may take, hops included.
   final Duration connectTimeout;
@@ -168,7 +176,11 @@ class MonitorHttpClient {
 
   /// [_addr], refused when this connection may not use it in plaintext.
   String _checkedAddr() {
-    if (!isSecureRemoteEndpoint(node.url, allowInsecure: node.allowInsecure)) {
+    if (!isSecureRemoteEndpoint(
+      node.url,
+      allowInsecure: node.allowInsecure,
+      encryptedTransport: transportEncrypted,
+    )) {
       throw MonitorHttpErr(
         type: MonitorHttpErrType.net,
         message: l10n.monitorHttpsRequired,

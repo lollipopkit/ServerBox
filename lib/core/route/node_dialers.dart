@@ -2221,6 +2221,10 @@ MonitorHttpClient buildMonitorClientForNode(
   node,
   pwd: context.monitorCredentialOf(node)?.pwd,
   connectTimeout: context.timeout,
+  // A `TailscaleNode` first hop is the built-in tailnet: the chain dials this
+  // node inside WireGuard, so a plaintext URL needs no per-server opt-in.
+  transportEncrypted:
+      node.via != null && context.nodesById[node.via] is TailscaleNode,
   transportOpener: node.via == null
       ? null
       : (uri, timeout, cancel) async {

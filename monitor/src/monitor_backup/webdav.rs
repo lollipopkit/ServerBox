@@ -92,31 +92,21 @@ pub struct Entry {
 }
 
 /// The folder [url] names, if this monitor may send credentials there: HTTPS,
-/// plain HTTP to this machine or a Tailscale address, or plain HTTP the
-/// operator allowed. No credentials, query or fragment in the address itself.
-///
-/// The tailnet check here is on the address, not on a MagicDNS name, so a
-/// `*.ts.net` backup destination still needs `allow_insecure`.
+/// plain HTTP to this machine, or plain HTTP the operator allowed. No
+/// credentials, query or fragment in the address itself.
 pub fn folder_url(url: &str, allow_insecure: bool) -> Result<Url, DavError> {
     let mut parsed = Url::parse(url.trim()).map_err(|_| DavError::InvalidUrl)?;
-    let (loopback, tailnet) = match parsed.host() {
-        Some(url::Host::Domain(d)) => (d.eq_ignore_ascii_case("localhost"), false),
-        Some(url::Host::Ipv4(ip)) => (
-            ip.is_loopback(),
-            crate::core::trusted_proxies::is_tailnet_ip(std::net::IpAddr::V4(ip)),
-        ),
+    let loopback = match parsed.host() {
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
         Some(url::Host::Ipv6(ip)) => {
-            let ip = std::net::IpAddr::V6(ip);
-            (
-                crate::core::trusted_proxies::is_loopback_ip(ip),
-                crate::core::trusted_proxies::is_tailnet_ip(ip),
-            )
+            crate::core::trusted_proxies::is_loopback_ip(std::net::IpAddr::V6(ip))
         }
         None => return Err(DavError::InvalidUrl),
     };
     let scheme_ok = match parsed.scheme() {
         "https" => true,
-        "http" => loopback || tailnet || allow_insecure,
+        "http" => loopback || allow_insecure,
         _ => false,
     };
     if !scheme_ok
@@ -456,12 +446,6 @@ mod tests {
         assert_eq!(folder_url("https://dav.example.com/backups", false).unwrap().as_str(), "https://dav.example.com/backups/");
         assert!(folder_url("http://127.0.0.1:8080/dav/", false).is_ok());
         assert!(folder_url("http://localhost/dav/", false).is_ok());
-        // A direct Tailscale peer rides an encrypted tunnel, as loopback stays local.
-        assert!(folder_url("http://100.64.0.10:8080/dav/", false).is_ok());
-        assert!(folder_url("http://[fd7a:115c:a1e0::1]:8080/dav/", false).is_ok());
-        assert_eq!(folder_url("http://100.128.0.1/dav/", false), Err(DavError::InvalidUrl));
-        // The Monitor sees addresses, not MagicDNS names.
-        assert_eq!(folder_url("http://nas.example.ts.net/dav/", false), Err(DavError::InvalidUrl));
         assert_eq!(folder_url("http://nas.lan/dav/", false), Err(DavError::InvalidUrl));
         assert!(folder_url("http://nas.lan/dav/", true).is_ok());
         for bad in ["https://me:pw@dav.example.com/", "https://dav.example.com/?a=1", "ftp://dav.example.com/", "dav.example.com", "https://dav.example.com/#x"] {

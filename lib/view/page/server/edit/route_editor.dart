@@ -1221,8 +1221,15 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
     // Monitor destination
     final rawUrl = _urlCtrl.text.trim();
     final isHttp = rawUrl.toLowerCase().startsWith('http://');
+    final viaId = _viaNodeId;
+    final firstHop = viaId == null
+        ? null
+        : (mergedNodes[viaId] ?? mergedNodes[keyRemap[viaId]]);
     final needsInsecure = isHttp &&
-        !isSecureRemoteEndpoint(Uri.tryParse(rawUrl) ?? Uri());
+        !isSecureRemoteEndpoint(
+          Uri.tryParse(rawUrl) ?? Uri(),
+          encryptedTransport: firstHop is TailscaleNode,
+        );
     return [
       Input(
         controller: _urlCtrl,

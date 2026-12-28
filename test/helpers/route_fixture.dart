@@ -581,10 +581,12 @@ MonitorNode monitorNodeAt(
   String id = 'agent',
   String? certSha256,
   bool allowInsecure = false,
+  String? via,
 }) => MonitorNode(
   id: id,
   url: Uri.parse(url),
   credentialId: '$id-cred',
   certSha256: certSha256,
   allowInsecure: allowInsecure,
+  via: via,
 );

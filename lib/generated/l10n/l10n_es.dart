@@ -330,7 +330,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get monitorAllowInsecureHttpTip =>
-      'Solo en una red privada de confianza que cifre el transporte por sí misma';
+      'Solo en una red privada de confianza que cifre el transporte por sí misma, como Tailscale';
 
   @override
   String monitorHttpTip(String url) {
@@ -1919,7 +1919,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get plainHttpEditTip =>
-      'Las credenciales y las métricas cruzan la red sin cifrar. Limítalo a una LAN, o pon el Monitor detrás de TLS.';
+      'Las credenciales y las métricas cruzan la red sin cifrar. Limítalo a una LAN o a una dirección de Tailscale, o pon el Monitor detrás de TLS.';
 
   @override
   String get behaviour => 'Comportamiento';
