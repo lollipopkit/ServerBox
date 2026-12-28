@@ -266,6 +266,7 @@ class MetricWindow {
     netTx: [for (final s in samples) s.netTx],
     temp: [for (final s in samples) s.temp],
     tempsByDevice: _deviceSeriesOf(samples, (s) => s.temps),
+    swapsByDevice: _deviceSeriesOf(samples, (s) => s.swaps),
     netRxByDevice: _deviceSeriesOf(samples, (s) => s.netRxs),
     netTxByDevice: _deviceSeriesOf(samples, (s) => s.netTxs),
     mounts: _aggregateMounts(samples),
@@ -503,10 +504,13 @@ List<DetailMetric> serverDetailMetrics(
     views.add(
       DetailMetric.fromMetric(
         m,
+        sparkSamples: w.swap,
         stats: [
           (k: 'cached', v: ReadingFmt.pct(ss.swap.cached / ss.swap.total * 100)),
         ],
-        series: [HistorySeries(m.label, ChartPalette.accent, w.swap)],
+        series:
+            deviceSeries(ServerMetricKind.swap) ??
+            [HistorySeries(m.label, ChartPalette.accent, w.swap)],
       ),
     );
   } else if (_sectionErr(ss, ServerMetricKind.swap) case final err?) {

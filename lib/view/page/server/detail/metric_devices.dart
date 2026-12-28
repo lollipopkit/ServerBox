@@ -1,6 +1,7 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/server/status/net_speed.dart';
+import 'package:server_box/data/model/server/status/swap_area.dart';
 import 'package:server_box/data/provider/server/metric.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/provider/server/single.dart';
@@ -184,7 +185,11 @@ class MetricDevices {
       case ServerMetricKind.swap:
         // By priority, the order the kernel fills them in: fixed, so an area
         // keeps its place and colour as the usage moves.
-        final areas = [...ss.swapAreas]..sort((a, b) => b.priority.compareTo(a.priority));
+        final areas = [...ss.swapAreas]
+          ..sort((a, b) {
+            final cmp = b.priority.compareTo(a.priority);
+            return cmp != 0 ? cmp : a.path.compareTo(b.path);
+          });
         if (areas.length < 2) return null;
         final total = libL10n.total;
         final byPath = {for (final a in areas) a.path: a};
@@ -199,12 +204,7 @@ class MetricDevices {
               return '${ReadingFmt.pct(ss.swap.usedPercent * 100)} · '
                   '${ReadingFmt.size(ss.swap.total * 1024.0)}';
             }
-            return '${ReadingFmt.pct(switch (a.usedPercent) {
-              final p? => p * 100,
-              null => null,
-            })} · '
-                '${ReadingFmt.size(a.used.toDouble())} / ${ReadingFmt.size(a.size.toDouble())} · '
-                '${l10n.priority} ${a.priority}';
+            return swapAreaSubtitle(a);
           },
         );
       case ServerMetricKind.cpu:
@@ -214,6 +214,18 @@ class MetricDevices {
     }
   }
 }
+
+/// Summary line for one [SwapArea]: usage percentage, used/total bytes,
+/// optional type (`partition`/`file`), and kernel priority.
+String swapAreaSubtitle(SwapArea area) => [
+  ReadingFmt.pct(switch (area.usedPercent) {
+    final p? => p * 100,
+    null => null,
+  }),
+  '${ReadingFmt.size(area.used.toDouble())} / ${ReadingFmt.size(area.size.toDouble())}',
+  if (area.kind.isNotEmpty) area.kind,
+  '${l10n.priority} ${area.priority}',
+].join(' · ');
 
 /// The interfaces behind the network's speed or traffic, by [busy].
 ///

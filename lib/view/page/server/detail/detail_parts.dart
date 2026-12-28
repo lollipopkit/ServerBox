@@ -716,6 +716,7 @@ class DetailMatrixCharts extends StatelessWidget {
               height: 120,
               fill: false,
               animate: false,
+              singleLegendExcept: {m.label, libL10n.total},
             ),
           ),
         );

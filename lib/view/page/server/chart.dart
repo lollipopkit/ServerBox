@@ -123,6 +123,12 @@ class MetricChartSpec {
   /// updates do not spin concurrent 120fps lerp tickers during scroll.
   final bool animate;
 
+  /// When non-null, draws the legend even for a single rendered series unless
+  /// that series' label is in this set (e.g. the card's own label or `Total`).
+  /// Evaluated against the post-filtered `activeSeries` so a multi-selection
+  /// with empty series still labels the lone drawn device line.
+  final Set<String>? singleLegendExcept;
+
   const MetricChartSpec({
     required this.series,
     required this.format,
@@ -137,6 +143,7 @@ class MetricChartSpec {
     this.showEndDot = false,
     this.yMax,
     this.animate = true,
+    this.singleLegendExcept,
   });
 
   bool get hasData => series.any((s) => s.hasSpots);
@@ -214,7 +221,12 @@ class MetricChart extends StatelessWidget {
         ),
     ];
 
-    final hasLegend = activeSeries.length > 1 && spec.axis >= 1;
+    final hasLegend =
+        spec.axis >= 1 &&
+        (activeSeries.length > 1 ||
+            (activeSeries.length == 1 &&
+                spec.singleLegendExcept != null &&
+                !spec.singleLegendExcept!.contains(activeSeries.single.label)));
     final body = Padding(
       // The extra bottom allowance is only for the axis' own overflow: fl_chart
       // centres the lowest label on the bottom gridline, so roughly half of it
