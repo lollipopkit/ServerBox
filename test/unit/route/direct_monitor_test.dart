@@ -230,7 +230,7 @@ void main() {
     );
   });
 
-  test('a built-in Tailscale first hop is an encrypted transport', () {
+  test('a built-in Tailscale first hop defers plaintext to the peer check', () {
     MonitorHttpClient build(String? via, Map<String, Node> nodes) =>
         buildMonitorClientForNode(
       MonitorNode(
@@ -246,8 +246,8 @@ void main() {
       ),
     );
 
-    // The route layer dials this node inside WireGuard, so its plaintext URL
-    // needs no per-server opt-in.
+    // The attempt is allowed; the opener then refuses a destination that is
+    // not one of the account's peers, before any request or token is sent.
     expect(
       build(
         'ts',

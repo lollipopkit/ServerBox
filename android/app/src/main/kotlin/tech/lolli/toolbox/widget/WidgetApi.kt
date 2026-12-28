@@ -361,24 +361,27 @@ object WidgetApi {
      * the server's own `allowInsecure`.
      */
     internal fun isSecurePlaintextHost(rawHost: String): Boolean {
+        val host = normalizeHost(rawHost)
+        return host == "localhost" || isLoopbackHost(host)
+    }
+
+    /** Lowercased, without IPv6 brackets or a trailing dot. */
+    private fun normalizeHost(rawHost: String): String {
         var host = rawHost.trim().lowercase(Locale.ROOT)
         if (host.startsWith("[") && host.endsWith("]") && host.length > 2) {
             host = host.substring(1, host.length - 1)
         }
         if (host.endsWith(".")) host = host.dropLast(1)
-        if (host.isEmpty) return false
-        return host == "localhost" || isLoopbackHost(host)
+        return host
     }
 
     /** `127.0.0.0/8`, `::1`, or an IPv4-mapped loopback address. */
     internal fun isLoopbackHost(rawHost: String): Boolean {
-        var host = rawHost.trim().lowercase(Locale.ROOT)
-        if (host.startsWith("[") && host.endsWith("]") && host.length > 2) {
-            host = host.substring(1, host.length - 1)
-        }
-        if (host.endsWith(".")) host = host.dropLast(1)
+        val host = normalizeHost(rawHost)
         if (host.isEmpty()) return false
-        val literal = host.substringBefore('%')
+        // A zone id belongs to an IPv6 literal only: `127.0.0.1%en0` is a name,
+        // not loopback, so its suffix must not be stripped.
+        val literal = if (host.contains(':')) host.substringBefore('%') else host
         if (literal.contains(':')) {
             if (!IPV6_LITERAL_REGEX.matches(literal)) return false
             val bytes = try {

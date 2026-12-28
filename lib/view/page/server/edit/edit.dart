@@ -27,7 +27,6 @@ import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/core/tailscale/tailcat_addr.dart';
 import 'package:server_box/core/utils/app_auth.dart';
 import 'package:server_box/core/utils/cert_fingerprint.dart';
-import 'package:server_box/core/utils/secure_endpoint.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/app/feature.dart';
 import 'package:server_box/data/model/app/scripts/cmd_types.dart';

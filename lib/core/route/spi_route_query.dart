@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:meta/meta.dart';
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
+import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
@@ -379,17 +380,36 @@ abstract final class SpiRouteQuery {
       if (node is MonitorNode) node,
   ];
 
-  /// First enabled [MonitorNode] of [spi] whose URL is plaintext HTTP without
-  /// `allowInsecure`, along with whether it is the leading Monitor route.
+  /// First enabled [MonitorNode] of [spi] whose URL is plaintext HTTP that
+  /// still needs `allowInsecure`, along with whether it is the leading Monitor
+  /// route.
+  ///
+  /// [tailscalePeerHostsByAccountId] defaults to the last status snapshot: a
+  /// plaintext route through the built-in tailnet needs no opt-in only while
+  /// its destination is one of that account's peers.
   static ({String addr, bool isPrimary})? insecureMonitorEndpointOf(
     Spi spi, {
     Map<String, Node>? nodesById,
+    Map<String, Set<String>>? tailscalePeerHostsByAccountId,
   }) {
+    final peerHosts =
+        tailscalePeerHostsByAccountId ??
+        TailscaleManager.shared.cachedPeerHostsByAccount;
+    final hasNodeStore = nodesById == null && getIt.isRegistered<NodeStore>();
     final nodes = enabledMonitorNodesOf(spi, nodesById: nodesById);
     for (var i = 0; i < nodes.length; i++) {
       final node = nodes[i];
+      final via = node.via;
+      final firstHop = via == null
+          ? null
+          : _lookupNode(
+              via,
+              nodesById: nodesById,
+              hasNodeStore: hasNodeStore,
+            );
       if (node.needsInsecureOptInVia(
-        node.via == null ? null : nodesById?[node.via],
+        firstHop,
+        tailscalePeerHostsByAccountId: peerHosts,
       )) {
         return (addr: node.url.toString(), isPrimary: i == 0);
       }

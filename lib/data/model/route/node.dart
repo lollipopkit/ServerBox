@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:server_box/core/utils/secure_endpoint.dart';
+import 'package:server_box/core/utils/tailnet.dart' show isTailnetPeerHost;
 import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/server/ssh_proxy.dart' show SshProxyType;
 
@@ -327,19 +328,27 @@ final class MonitorNode extends Node {
 
   /// Whether [url] is refused for being plaintext, and turning
   /// [allowInsecure] on is what would let it through.
-  bool get needsInsecureOptIn =>
-      !allowInsecure &&
-      !isSecureRemoteEndpoint(url) &&
-      isSecureRemoteEndpoint(url, allowInsecure: true);
+  bool get needsInsecureOptIn => plaintextNeedsOptIn(
+    url,
+    allowInsecure: allowInsecure,
+  );
 
   /// [needsInsecureOptIn] for this node when [firstHop] is its `via`.
   ///
-  /// A `TailscaleNode` first hop is the App's own userspace tailnet: the route
-  /// layer dials this node inside WireGuard, so a plaintext URL there does not
-  /// leave the device unencrypted and needs no per-server opt-in, whatever the
-  /// address names.
-  bool needsInsecureOptInVia(Node? firstHop) =>
-      firstHop is! TailscaleNode && needsInsecureOptIn;
+  /// A `TailscaleNode` first hop is the App's own userspace tailnet, but the
+  /// route layer only keeps plaintext inside WireGuard when the destination is
+  /// one of that account's peers ([tailscalePeerHostsByAccountId]); any other
+  /// address falls back to the host network, so it still needs the opt-in.
+  /// An empty map means the peers are unknown: fail closed.
+  bool needsInsecureOptInVia(
+    Node? firstHop, {
+    Map<String, Set<String>> tailscalePeerHostsByAccountId = const {},
+  }) => plaintextNeedsOptIn(
+    url,
+    allowInsecure: allowInsecure,
+    firstHop: firstHop,
+    tailscalePeerHostsByAccountId: tailscalePeerHostsByAccountId,
+  );
 
   @override
   String derivedLabel({
@@ -426,6 +435,29 @@ final class MonitorNode extends Node {
 
   @override
   String toString() => 'MonitorNode($id, $url, via=$via)';
+}
+
+/// Whether plaintext [url] still needs a per-server opt-in.
+///
+/// True only when an opt-in is what would let [url] through: HTTPS, loopback,
+/// a malformed URL and a non-HTTP scheme all answer `false`. A `TailscaleNode`
+/// [firstHop] removes the need only when [url]'s host is one of that account's
+/// peers ([tailscalePeerHostsByAccountId]); every other destination leaves the
+/// netstack for the host network, where plaintext is not encrypted.
+bool plaintextNeedsOptIn(
+  Uri url, {
+  bool allowInsecure = false,
+  Node? firstHop,
+  Map<String, Set<String>> tailscalePeerHostsByAccountId = const {},
+}) {
+  if (isSecureRemoteEndpoint(url, allowInsecure: allowInsecure)) return false;
+  if (!isSecureRemoteEndpoint(url, allowInsecure: true)) return false;
+  final hop = firstHop;
+  return hop is! TailscaleNode ||
+      !isTailnetPeerHost(
+        url.host,
+        tailscalePeerHostsByAccountId[hop.accountId] ?? const {},
+      );
 }
 
 /// SOCKS5 or HTTP CONNECT proxy hop.

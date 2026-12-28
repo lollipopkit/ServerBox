@@ -10,7 +10,6 @@ import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/core/tailscale/tailcat_addr.dart';
 import 'package:server_box/core/utils/app_auth.dart';
-import 'package:server_box/core/utils/secure_endpoint.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
 
 import 'package:server_box/data/model/route/node.dart';
@@ -1222,14 +1221,14 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
     final rawUrl = _urlCtrl.text.trim();
     final isHttp = rawUrl.toLowerCase().startsWith('http://');
     final viaId = _viaNodeId;
-    final firstHop = viaId == null
-        ? null
-        : (mergedNodes[viaId] ?? mergedNodes[keyRemap[viaId]]);
-    final needsInsecure = isHttp &&
-        !isSecureRemoteEndpoint(
-          Uri.tryParse(rawUrl) ?? Uri(),
-          encryptedTransport: firstHop is TailscaleNode,
-        );
+    final needsInsecure = plaintextNeedsOptIn(
+      Uri.tryParse(rawUrl) ?? Uri(),
+      firstHop: viaId == null
+          ? null
+          : (mergedNodes[viaId] ?? mergedNodes[keyRemap[viaId]]),
+      tailscalePeerHostsByAccountId:
+          TailscaleManager.shared.cachedPeerHostsByAccount,
+    );
     return [
       Input(
         controller: _urlCtrl,

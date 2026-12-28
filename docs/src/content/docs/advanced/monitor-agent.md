@@ -483,14 +483,15 @@ this server in the App; both are required. Legacy per-endpoint
 than silently enabling plaintext across every endpoint.
 
 Reaching the Monitor through the App's own Tailscale account — the route's
-first hop, not the system VPN — is different: the App dials it inside
-WireGuard, so plaintext HTTP there does not need **Allow insecure HTTP**
-in the App. The Monitor still applies the rule above, because it only sees the
-peer address, so set `[remote_access] allow_insecure = true` (or terminate TLS
-on the Monitor) before using anything beyond reading the numbers. A subnet
-route reaches the Monitor over the tailnet but sends its last hop to the
-Monitor in plaintext on that LAN, so use TLS when the Monitor is reached
-through one.
+first hop, not the system VPN — is different, but only while the Monitor's
+address is one of that account's tailnet peers. The App dials a peer inside
+WireGuard, so plaintext HTTP there does not need **Allow insecure HTTP** in the
+App. Any other address — a LAN or subnet address, a public host, or a name
+MagicDNS does not answer — is not carried by the tailnet (the embedded node
+falls back to the host network), so the App refuses plaintext to it unless the
+setting is on. The Monitor still applies the rule above, because it only sees
+the peer address, so set `[remote_access] allow_insecure = true` (or terminate
+TLS on the Monitor) before using anything beyond reading the numbers.
 
 For path validation, endpoint behavior, and error codes, see
 [Monitor API and access model](/docs/development/monitor-agent/).

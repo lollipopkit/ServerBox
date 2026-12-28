@@ -12,6 +12,7 @@ import 'package:server_box/core/tailscale/errors.dart';
 import 'package:server_box/core/tailscale/peers.dart';
 import 'package:server_box/core/tailscale/socket.dart';
 import 'package:server_box/core/tailscale/tailcat_addr.dart';
+import 'package:server_box/core/utils/tailnet.dart' show normalizeHost;
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/src/rust/api/tailscale.dart' as ts_ffi;
 
@@ -671,6 +672,50 @@ final class TailscaleManager {
       if (peer.name.isNotEmpty) addrs.add(peer.name);
     }
     return addrs;
+  }
+
+  /// Peer addresses that prove a plaintext connection stays inside the tailnet:
+  /// tailnet IPs, plus MagicDNS names while MagicDNS is on.
+  ///
+  /// Unlike [peerAddressesForSave], the bare host name is left out: it is not a
+  /// name MagicDNS is guaranteed to answer, so `tsnet` may resolve it with the
+  /// host resolver and dial it outside the tailnet.
+  static Set<String> _safePeerHostsOf(TailscaleTailnetStatus? status) {
+    if (status == null) return const {};
+    final hosts = <String>{};
+    for (final peer in status.peers) {
+      if (peer.ipv4 case final v4? when v4.isNotEmpty) {
+        hosts.add(normalizeHost(v4));
+      }
+      if (peer.ipv6 case final v6? when v6.isNotEmpty) {
+        hosts.add(normalizeHost(v6));
+      }
+      if (status.magicDnsEnabled && peer.hasMagicDns) {
+        hosts.add(normalizeHost(peer.dnsName!));
+      }
+    }
+    return hosts;
+  }
+
+  /// [TailscaleAccount.id] -> [peerHostsForDial]'s addresses from the last
+  /// status snapshot. Empty until a status has been seen, so callers fail
+  /// closed rather than trusting an address they cannot check.
+  Map<String, Set<String>> get cachedPeerHostsByAccount => {
+    for (final entry in _cachedStatus.entries)
+      entry.key: _safePeerHostsOf(entry.value),
+  };
+
+  /// [account]'s peer addresses, queried fresh.
+  ///
+  /// Call after the node is running (a dial that just succeeded has started
+  /// it): a cached snapshot may still list a peer that has been removed, and
+  /// removing the fallback to the host network is exactly the point.
+  Future<Set<String>> peerHostsForDial(
+    TailscaleAccount account, {
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
+    final status = await fetchStatus(account, timeout: timeout);
+    return _safePeerHostsOf(status);
   }
 
   static ts_ffi.TailscaleStatusItem _parseStatus(String raw) =>

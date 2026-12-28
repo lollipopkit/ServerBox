@@ -2393,12 +2393,15 @@ extension _Actions on _ServerEditPageState {
 
     // Warn when an enabled Monitor route uses plaintext HTTP that needs the
     // per-server opt-in.
+    final tailscalePeerHostsByAccountId =
+        TailscaleManager.shared.cachedPeerHostsByAccount;
     final needsInsecureOptIn = pruned.routes.any((r) {
       if (!r.enabled) return false;
       final n = merged.nodesById[r.nodeId];
       return n is MonitorNode &&
           n.needsInsecureOptInVia(
             n.via == null ? null : merged.nodesById[n.via],
+            tailscalePeerHostsByAccountId: tailscalePeerHostsByAccountId,
           );
     });
     if (needsInsecureOptIn) {

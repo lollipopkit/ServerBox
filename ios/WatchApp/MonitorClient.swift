@@ -189,12 +189,16 @@ final class MonitorClient: NSObject {
         if host.hasSuffix(".") { host.removeLast() }
         if host.isEmpty { return false }
         if host == "localhost" { return true }
-        let literal = host.split(separator: "%", maxSplits: 1).first.map { String($0) } ?? host
         var v4 = in_addr()
-        if inet_pton(AF_INET, literal, &v4) == 1 {
+        if inet_pton(AF_INET, host, &v4) == 1 {
             let bytes = withUnsafeBytes(of: &v4) { Array($0) }
             return bytes[0] == 127
         }
+        // A zone id belongs to an IPv6 literal only: `127.0.0.1%en0` is a name,
+        // not loopback, so its suffix must not be stripped.
+        let literal = host.contains(":")
+            ? (host.split(separator: "%", maxSplits: 1).first.map { String($0) } ?? host)
+            : host
         var v6 = in6_addr()
         if inet_pton(AF_INET6, literal, &v6) == 1 {
             let bytes = withUnsafeBytes(of: &v6) { Array($0) }

@@ -483,7 +483,11 @@ extension _Grid on _ServerPageState {
     final base = switch (item) {
       ServerCardItem(:final id) => () {
         final srv = ref.read(serverProvider(id));
-        if (ServerNotice.onCard(srv, bmcPower: _linkedBmcPower(srv)) != null) {
+        if (ServerNotice.onCard(
+              srv,
+              bmcPower: _linkedBmcPower(srv),
+            ) !=
+            null) {
           return ServerListDensity.cardServerFailed;
         }
         if (!serverCardHasBody(srv)) {

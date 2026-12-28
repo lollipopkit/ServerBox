@@ -34,21 +34,52 @@ void main() {
       }
     });
 
-    test('a built-in Tailscale first hop needs no opt-in', () {
+    test('a built-in Tailscale first hop needs no opt-in only for a peer', () {
       const hop = TailscaleNode(id: 'ts', accountId: 'acct');
+      const peers = {
+        '100.64.0.10',
+        'fd7a:115c:a1e0::10',
+        'box.tail1234.ts.net',
+      };
       for (final url in [
         'http://100.64.0.10:3770',
+        'http://[fd7a:115c:a1e0::10]:3770',
         'http://box.tail1234.ts.net:3770',
-        'http://10.0.0.1:3770',
       ]) {
         final node = monitorNodeAt(url, via: hop.id);
         expect(node.needsInsecureOptIn, isTrue, reason: url);
         expect(
-          node.needsInsecureOptInVia(hop),
+          node.needsInsecureOptInVia(
+            hop,
+            tailscalePeerHostsByAccountId: const {'acct': peers},
+          ),
           isFalse,
           reason: url,
         );
       }
+      // A destination that is not one of the account's peers is dialled over
+      // the host network, where plaintext is not encrypted; it keeps the
+      // opt-in even though the address may look like a tailnet one.
+      for (final url in [
+        'http://100.64.0.10:3770',
+        'http://10.0.0.1:3770',
+        'http://example.com:3770',
+      ]) {
+        final node = monitorNodeAt(url, via: hop.id);
+        expect(
+          node.needsInsecureOptInVia(
+            hop,
+            tailscalePeerHostsByAccountId: const {
+              'acct': {'100.64.0.11'},
+            },
+          ),
+          isTrue,
+          reason: url,
+        );
+      }
+      // Peers unknown: fail closed.
+      final node = monitorNodeAt('http://100.64.0.10:3770', via: hop.id);
+      expect(node.needsInsecureOptInVia(hop), isTrue);
     });
 
     test('any other first hop still needs it', () {

@@ -325,15 +325,22 @@ ${err.message ?? 'null'}
   /// Permits plaintext HTTP on this server's enabled plaintext Monitor routes
   /// and refreshes the connection.
   Future<void> _allowInsecure(ServerState srv) async {
-    final routeNodes =
-        srv.spi.routes.isNotEmpty && getIt.isRegistered<NodeStore>()
-        ? SpiRouteQuery.enabledMonitorNodesOf(srv.spi)
-        : const <MonitorNode>[];
+    if (srv.spi.routes.isEmpty || !getIt.isRegistered<NodeStore>()) return;
+    final nodesById = {for (final n in Stores.node.fetch()) n.id: n};
+    final routeNodes = SpiRouteQuery.enabledMonitorNodesOf(
+      srv.spi,
+      nodesById: nodesById,
+    );
     if (routeNodes.isEmpty) return;
     try {
+      final peersByAccount = TailscaleManager.shared.cachedPeerHostsByAccount;
       final insecure = [
         for (final n in routeNodes)
-          if (n.needsInsecureOptIn) n,
+          if (n.needsInsecureOptInVia(
+            n.via == null ? null : nodesById[n.via],
+            tailscalePeerHostsByAccountId: peersByAccount,
+          ))
+            n,
       ];
       final targets = insecure.isNotEmpty ? insecure : routeNodes;
       for (final node in targets) {

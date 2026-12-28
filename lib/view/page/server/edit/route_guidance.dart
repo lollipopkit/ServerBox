@@ -7,9 +7,8 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/core/tailscale/tailcat_addr.dart';
+import 'package:server_box/core/utils/tailnet.dart' show isTailnetHost;
 import 'package:server_box/data/model/app/error.dart';
-import 'package:server_box/data/model/route/legacy_spi.dart'
-    show isTailnetHost;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';

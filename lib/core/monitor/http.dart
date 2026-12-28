@@ -82,7 +82,12 @@ class MonitorHttpClient {
     int? deviceGeneration,
   }) : _legacyUser = null,
        _initialDeviceGen =
-           deviceGeneration ?? MonitorLoginDevices.generationOf(node.id);
+           deviceGeneration ?? MonitorLoginDevices.generationOf(node.id) {
+    assert(
+      !transportEncrypted || transportOpener != null,
+      'transportEncrypted needs the opener that keeps the link encrypted',
+    );
+  }
 
   /// For updating an agent too old for this app, which refuses it otherwise:
   /// signs in without asking its protocol, as [legacyUser] when given. Ask it
@@ -97,7 +102,12 @@ class MonitorHttpClient {
     this.transportEncrypted = false,
   }) : connectTimeout = kConnectTimeout,
        _protocolChecked = true,
-       _initialDeviceGen = MonitorLoginDevices.generationOf(node.id);
+       _initialDeviceGen = MonitorLoginDevices.generationOf(node.id) {
+    assert(
+      !transportEncrypted || transportOpener != null,
+      'transportEncrypted needs the opener that keeps the link encrypted',
+    );
+  }
 
   static const _sendTimeout = Duration(seconds: 30);
   static const _receiveTimeout = Duration(seconds: 30);
@@ -128,10 +138,11 @@ class MonitorHttpClient {
   /// Opens the connection when [node] is reached through hops (#2107).
   final MonitorTransportOpener? transportOpener;
 
-  /// Whether the connection [transportOpener] opens is itself encrypted below
-  /// HTTP — the App's built-in Tailscale, dialled inside WireGuard. Set by the
-  /// route layer from the node's first hop; plaintext HTTP to [node] then
-  /// needs no per-server opt-in.
+  /// Whether the connection [transportOpener] opens stays encrypted below HTTP
+  /// — the App's built-in Tailscale. Set by the route layer from the node's
+  /// first hop, only when that hop is a [TailscaleNode]; the opener refuses a
+  /// destination that is not one of the account's peers, so plaintext HTTP to
+  /// [node] needs no per-server opt-in only when it really stays in WireGuard.
   final bool transportEncrypted;
 
   /// How long opening a connection may take, hops included.

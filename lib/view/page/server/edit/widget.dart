@@ -1825,8 +1825,9 @@ extension _Widgets on _ServerEditPageState {
       builder: (context, _) {
         final rawAddr = _monitor.addrCtrl.text.trim();
         final isHttp = rawAddr.toLowerCase().startsWith('http://');
-        final needsInsecure =
-            isHttp && !isSecureRemoteEndpoint(Uri.tryParse(rawAddr) ?? Uri());
+        final needsInsecure = plaintextNeedsOptIn(
+          Uri.tryParse(rawAddr) ?? Uri(),
+        );
         final plain =
             isHttp && (needsInsecure || _monitor.allowInsecure.value);
         final monHint = detectMonitorUrlHint(_monitor.addrCtrl.text);
