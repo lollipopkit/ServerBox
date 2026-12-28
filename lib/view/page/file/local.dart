@@ -90,7 +90,7 @@ class _LocalFilePageState extends ConsumerState<LocalFilePage> {
         );
 
   List<BarAction> _actions(FileBrowserHandle handle) => [
-    if (isDesktop || isIOS)
+    if (isDesktop)
       BarAction(
         icon: Icons.folder_open_outlined,
         label: libL10n.open,

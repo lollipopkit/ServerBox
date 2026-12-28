@@ -307,34 +307,14 @@ class _Launchpad extends StatelessWidget {
 
   Widget _buildDeviceHeading({required bool first}) {
     final top = first ? 4.0 : 16.0;
+    final padding = EdgeInsets.fromLTRB(3, top, 3, 7);
     if (!Rootfs.isAvailable) {
-      return GroupTitle(
-        libL10n.device,
-        padding: EdgeInsets.fromLTRB(3, top, 3, 7),
-      );
+      return GroupTitle(libL10n.device, padding: padding);
     }
-    return Padding(
-      padding: EdgeInsets.fromLTRB(3, top, 3, 7),
-      child: Row(
-        children: [
-          Flexible(
-            child: MarkedTitle(
-              LocalShellBackend.isSupported
-                  ? '${libL10n.device} & Linux'.toUpperCase()
-                  : 'LINUX',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 0.9,
-                color: UIs.textGrey.color,
-              ),
-              mark: Feature.linux.mark(),
-            ),
-          ),
-          const SizedBox(width: 9),
-          const Expanded(child: Divider(height: 1)),
-        ],
-      ),
+    return GroupTitle(
+      LocalShellBackend.isSupported ? '${libL10n.device} & Linux' : 'Linux',
+      mark: Feature.linux.mark(),
+      padding: padding,
     );
   }
 
