@@ -14,6 +14,7 @@ import 'package:server_box/core/motion.dart';
 import 'package:server_box/core/service/diagnostics_upload.dart';
 import 'package:server_box/core/ssh_discovery/sources.dart';
 import 'package:server_box/core/ssh_discovery/ssh_discovery.dart';
+import 'package:server_box/core/utils/hardware_modifiers.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/data/res/chart_palette.dart';
@@ -78,11 +79,7 @@ ThemeData _theme({Color? seed, Brightness? brightness}) {
     brightness,
   );
   if (_themeCache[key] case final cached?) return cached;
-  final built = buildAppTheme(
-    source,
-    seed: seed,
-    brightness: brightness,
-  );
+  final built = buildAppTheme(source, seed: seed, brightness: brightness);
   if (_themeCache.length >= _kThemeCacheLimit) {
     _themeCache.remove(_themeCache.keys.first);
   }
@@ -96,12 +93,32 @@ class MyApp extends ConsumerStatefulWidget {
   ConsumerState<MyApp> createState() => _MyAppState();
 }
 
-class _MyAppState extends ConsumerState<MyApp> {
+class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
   late final bool _needsIntro = _IntroPage.needsIntroSync;
-  late final Future<List<IntroPageBuilder>>? _introFuture =
-      _needsIntro ? _IntroPage.builders : null;
+  late final Future<List<IntroPageBuilder>>? _introFuture = _needsIntro
+      ? _IntroPage.builders
+      : null;
   bool _transparentNavBarConfigured = false;
   String? _lastPluginLocale;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    // TODO(#2423): remove once flutter/flutter#99330 is fixed upstream.
+    releaseStaleModifiersForLifecycle(state);
+  }
 
   void _syncLocale(AppLocalizations? appL10n) {
     if (appL10n == null) return;

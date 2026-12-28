@@ -13,6 +13,7 @@ import 'package:server_box/core/extension/context/locale.dart' as app_l10n;
 import 'package:server_box/core/monitor/terminal.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/mosh.dart';
+import 'package:server_box/core/utils/hardware_modifiers.dart';
 import 'package:server_box/data/file/backend/monitor.dart';
 import 'package:server_box/data/file/backend/scp.dart' show ScpShellException;
 import 'package:server_box/data/file/backend/ssh.dart';
@@ -1214,16 +1215,6 @@ final class TerminalCtrlACHandler {
     return false;
   }
 
-  static bool _isModifierKey(LogicalKeyboardKey key) =>
-      key == LogicalKeyboardKey.controlLeft ||
-      key == LogicalKeyboardKey.controlRight ||
-      key == LogicalKeyboardKey.shiftLeft ||
-      key == LogicalKeyboardKey.shiftRight ||
-      key == LogicalKeyboardKey.altLeft ||
-      key == LogicalKeyboardKey.altRight ||
-      key == LogicalKeyboardKey.metaLeft ||
-      key == LogicalKeyboardKey.metaRight;
-
   /// Releases any active global listeners. Must be called from the host's
   /// `State.dispose`.
   void dispose() => _disarmCtrlCRepeatGuard();
@@ -1270,7 +1261,7 @@ final class TerminalCtrlACHandler {
     // Keep the repeat guard intact across transient modifier changes while `C`
     // is still held so releasing Shift mid-hold does not send accidental ^C.
     if (hw.isShiftPressed || hw.isAltPressed || hw.isMetaPressed) {
-      if (event is KeyDownEvent && !_isModifierKey(key)) {
+      if (event is KeyDownEvent && !isHardwareModifierKey(key)) {
         _disarmCtrlCRepeatGuard();
       }
       return KeyEventResult.ignored;
@@ -1283,7 +1274,7 @@ final class TerminalCtrlACHandler {
         if (activator.accepts(event, hw)) {
           final action = Actions.maybeFind<Intent>(ctx, intent: intent);
           if (action != null && action.isEnabled(intent)) {
-            if (event is KeyDownEvent && !_isModifierKey(key)) {
+            if (event is KeyDownEvent && !isHardwareModifierKey(key)) {
               _disarmCtrlCRepeatGuard();
             }
             return KeyEventResult.ignored;
@@ -1311,7 +1302,7 @@ final class TerminalCtrlACHandler {
       return KeyEventResult.ignored;
     }
 
-    if (event is KeyDownEvent && !_isModifierKey(key)) {
+    if (event is KeyDownEvent && !isHardwareModifierKey(key)) {
       _disarmCtrlCRepeatGuard();
     }
 
