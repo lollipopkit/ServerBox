@@ -7773,4 +7773,16 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Tambah rute cadangan';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Autentikasi sudo gagal atau akun ini tidak diizinkan menjalankan sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Autentikasi sudo gagal atau akun $user tidak diizinkan menjalankan sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo tidak tersedia di host ini.';
 }

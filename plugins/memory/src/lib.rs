@@ -12,7 +12,7 @@
 
 pub mod model;
 
-use model::{MemoryInventory, MemorySlot, format_bytes, format_voltage};
+use model::{MemoryInventory, MemorySlot, format_bytes, format_voltage, sanitize_username};
 use sbm_plugin_sdk::{
     UiActionResult, UiActionSpec, UiDerived, UiDerivedOp, UiHeaderAction, UiNode, UiOption,
     UiSheetSpec, UiSpec, UiTone,
@@ -28,6 +28,40 @@ fn patch_from(obj: Value) -> UiActionResult {
 
 pub use sbm_plugin_sdk::text::truncate_utf8;
 
+fn default_locked_hint(lang: Lang) -> &'static str {
+    pick_zh_tw(
+        lang,
+        "Root privileges are required to read physical memory modules.",
+        "读取物理内存条信息需要 root 权限。",
+        "讀取實體記憶體條資訊需要 root 權限。",
+    )
+}
+
+pub fn dmi_access_hint(locked_user: Option<&str>, lang: Lang) -> String {
+    if let Some(user) = locked_user.and_then(sanitize_username) {
+        // Linux sysfs (`kernfs`) supports chgrp/chmod on /sys/firmware/dmi/tables/DMI
+        // (unlike POSIX ACL `setfacl`, which kernfs rejects with EOPNOTSUPP).
+        return match lang {
+            Lang::Zh => format!(
+                "请以 root 运行、配置 sudo，或为 {user} 授予 /sys/firmware/dmi/tables/DMI 只读权限（如 chgrp {user} && chmod 0440）。"
+            ),
+            Lang::ZhTw => format!(
+                "請以 root 執行、設定 sudo，或為 {user} 授予 /sys/firmware/dmi/tables/DMI 唯讀權限（如 chgrp {user} && chmod 0440）。"
+            ),
+            _ => format!(
+                "Run as root, configure sudo, or grant {user} read access to /sys/firmware/dmi/tables/DMI (e.g. chgrp {user} && chmod 0440)."
+            ),
+        };
+    }
+    pick_zh_tw(
+        lang,
+        "Run as root or connect with an account that has sudo privileges.",
+        "请以 root 运行，或使用具备 sudo 权限的账号连接。",
+        "請以 root 執行，或使用具備 sudo 權限的帳號連接。",
+    )
+    .to_string()
+}
+
 pub fn build_spec(lang: Lang) -> UiSpec {
     let root = UiNode::cond("dmiLocked")
         .truthy(true)
@@ -38,16 +72,11 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 "需要 root 权限",
                 "需要 root 權限",
             ))
-            .subtitle(pick_zh_tw(
-                lang,
-                "Root privileges are required to read physical memory modules.",
-                "读取物理内存条信息需要 root 权限。",
-                "讀取實體記憶體條資訊需要 root 權限。",
-            ))
+            .subtitle_key("lockedHint")
             .icon("lock")
             .action(
                 pick_zh_tw(lang, "Unlock", "解锁", "解鎖"),
-                UiActionSpec::remote("load_root"),
+                UiActionSpec::remote("load_root").with_send_keys(["lockedUser"]),
             )
             .build(),
         ])
@@ -153,6 +182,8 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .state("query", json!(""))
         .state("slotFilter", json!("all"))
         .state("dmiLocked", json!(false))
+        .state("lockedUser", json!(""))
+        .state("lockedHint", json!(default_locked_hint(lang)))
         .state("slotsValue", json!("--"))
         .state("slotsDelta", json!(""))
         .state("capacityValue", json!("--"))
@@ -398,8 +429,11 @@ pub fn build_refresh_patch(inv: &MemoryInventory, lang: Lang) -> UiActionResult 
     let mut bounded = inv.clone();
     bounded.slots.truncate(MAX_UI_SLOTS);
     let raw_json = serde_json::to_string(&bounded).unwrap_or_else(|_| "{}".into());
+    let locked = inv.requires_root && installed == 0;
     patch_from(json!({
-        "dmiLocked": inv.requires_root && installed == 0,
+        "dmiLocked": locked,
+        "lockedUser": if locked { inv.locked_user.as_deref().unwrap_or("") } else { "" },
+        "lockedHint": default_locked_hint(lang),
         "slotsValue": slots_value,
         "slotsDelta": slots_delta,
         "capacityValue": capacity_value,
@@ -824,6 +858,9 @@ mod guest {
                     {
                         return Err(Error::PermissionDenied(msg));
                     }
+                    // User cancelled the sudo password prompt: leave the locked
+                    // screen unchanged without showing an error toast.
+                    Err(Error::Cancelled) => UiActionResult::new(),
                     Err(err) => {
                         let msg = match &err {
                             Error::InvalidArgument(m)
@@ -842,9 +879,6 @@ mod guest {
                             Error::DeadlineExceeded => {
                                 pick_zh_tw(lang, "Timed out", "执行超时", "執行逾時").to_string()
                             }
-                            Error::Cancelled => {
-                                pick_zh_tw(lang, "Cancelled", "已取消", "已取消").to_string()
-                            }
                             _ => pick_zh_tw(
                                 lang,
                                 "Failed to read memory hardware as root",
@@ -853,7 +887,21 @@ mod guest {
                             )
                             .to_string(),
                         };
-                        UiActionResult::new().toast(UiTone::Danger, truncate_utf8(&msg, 240))
+                        let mut res =
+                            UiActionResult::new().toast(UiTone::Danger, truncate_utf8(&msg, 240));
+                        if matches!(err, Error::PermissionDenied(_)) {
+                            let locked_user = payload
+                                .get("lockedUser")
+                                .and_then(Value::as_str)
+                                .or_else(|| {
+                                    payload
+                                        .get("state")
+                                        .and_then(|s| s.get("lockedUser"))
+                                        .and_then(Value::as_str)
+                                });
+                            res = res.set("lockedHint", dmi_access_hint(locked_user, lang));
+                        }
+                        res
                     }
                 },
                 "inspect_slot" => build_inspect_patch(&payload, lang),
@@ -1032,6 +1080,18 @@ mod tests {
                 .expect("zh-tw")
                 .contains("記憶體模組")
         );
+        assert!(
+            dmi_access_hint(Some("sbm"), Lang::En)
+                .contains("chgrp sbm && chmod 0440")
+        );
+        assert!(
+            !dmi_access_hint(Some("-R"), Lang::Zh)
+                .contains("/sys/firmware/dmi/tables/DMI")
+        );
+        assert!(
+            !dmi_access_hint(None, Lang::En)
+                .contains("/sys/firmware/dmi/tables/DMI")
+        );
     }
 
     #[test]
@@ -1070,6 +1130,7 @@ mod tests {
                 },
             ],
             requires_root: false,
+            locked_user: None,
         };
         let refresh = build_refresh_patch(&inv, Lang::En);
         assert_eq!(refresh.patch["slotsValue"], "2 / 4");

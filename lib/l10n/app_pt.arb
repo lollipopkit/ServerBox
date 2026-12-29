@@ -2187,5 +2187,8 @@
   "routeSwitchAdvancedTitle": "Alternado para modo avançado",
   "routeFailedSetupHop": "Configurar proxy / salto",
   "routeFailedSetupTailscale": "Configurar Tailscale",
-  "routeFailedAddFallback": "Adicionar rota alternativa"
+  "routeFailedAddFallback": "Adicionar rota alternativa",
+  "pluginSudoAuthFailed": "Falha na autenticação sudo ou esta conta não tem permissão para executar sudo.",
+  "pluginSudoAuthFailedFor": "Falha na autenticação sudo ou a conta {user} não tem permissão para executar sudo.",
+  "pluginSudoUnavailable": "sudo não está disponível neste host."
 }

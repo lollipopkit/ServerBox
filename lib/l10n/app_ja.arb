@@ -2187,5 +2187,8 @@
   "routeSwitchAdvancedTitle": "詳細モードに切り替えました",
   "routeFailedSetupHop": "プロキシ / 踏み台を設定",
   "routeFailedSetupTailscale": "Tailscale を設定",
-  "routeFailedAddFallback": "予備ルートを追加"
+  "routeFailedAddFallback": "予備ルートを追加",
+  "pluginSudoAuthFailed": "sudo 認証に失敗したか、このアカウントに sudo 権限がありません。",
+  "pluginSudoAuthFailedFor": "sudo 認証に失敗したか、アカウント {user} に sudo 権限がありません。",
+  "pluginSudoUnavailable": "このホストでは sudo を利用できません。"
 }

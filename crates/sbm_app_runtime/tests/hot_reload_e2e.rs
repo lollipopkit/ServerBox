@@ -2384,7 +2384,7 @@ async fn bundled_serverbox_memory_plugin_runs_end_to_end_in_wasmtime() {
     assert_eq!(empty_host.root_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 
     let host = Arc::new(MockMemoryHost {
-        non_root_out: std::sync::Mutex::new("__SBM_DMI_LOCKED__\n".into()),
+        non_root_out: std::sync::Mutex::new("__SBM_DMI_LOCKED__:sbm\n".into()),
         root_out: std::sync::Mutex::new(Err(AppError::PermissionDenied("sudo".into()))),
         root_calls: std::sync::atomic::AtomicUsize::new(0),
         metrics: Arc::new(MetricStore::new()),
@@ -2422,6 +2422,7 @@ async fn bundled_serverbox_memory_plugin_runs_end_to_end_in_wasmtime() {
     let init_res =
         sbm_app_runtime::ui::parse_ui_action_result_str(init_val.as_str().unwrap()).unwrap();
     assert_eq!(init_res.patch["dmiLocked"], json!(true));
+    assert_eq!(init_res.patch["lockedUser"], json!("sbm"));
     assert_eq!(host.root_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 
     // 4. load_root must propagate Monitor sudo PermissionDenied sentinel so Web Panel prompts.
@@ -2430,7 +2431,7 @@ async fn bundled_serverbox_memory_plugin_runs_end_to_end_in_wasmtime() {
             "serverbox.memory",
             ExportKind::Ui,
             "action",
-            &json!({"actionId": "load_root", "payload": "{}"}),
+            &json!({"actionId": "load_root", "payload": "{\"lockedUser\":\"sbm\"}"}),
             host.clone(),
         )
         .await
@@ -2444,6 +2445,47 @@ async fn bundled_serverbox_memory_plugin_runs_end_to_end_in_wasmtime() {
         "expected Monitor sudo PermissionDenied sentinel, got: {sudo_err:?}"
     );
     assert_eq!(host.root_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    // 4b. Cancelled sudo prompt leaves locked screen clean with zero toast or hint overwrite.
+    *host.root_out.lock().unwrap() = Err(AppError::Cancelled);
+    let cancel_val = mgr
+        .invoke(
+            "serverbox.memory",
+            ExportKind::Ui,
+            "action",
+            &json!({"actionId": "load_root", "payload": "{\"lockedUser\":\"sbm\"}"}),
+            host.clone(),
+        )
+        .await
+        .unwrap();
+    let cancel_res =
+        sbm_app_runtime::ui::parse_ui_action_result_str(cancel_val.as_str().unwrap()).unwrap();
+    assert!(cancel_res.patch.is_empty());
+    assert!(cancel_res.effects.is_empty());
+
+    // 4c. Non-Monitor sudo rejection (e.g. restricted `sbm` service user) surfaces
+    // localized host error as toast and updates lockedHint with sysfs chgrp/chmod guidance.
+    *host.root_out.lock().unwrap() =
+        Err(AppError::PermissionDenied("Sudo authentication failed for sbm".into()));
+    let denied_val = mgr
+        .invoke(
+            "serverbox.memory",
+            ExportKind::Ui,
+            "action",
+            &json!({"actionId": "load_root", "payload": "{\"lockedUser\":\"sbm\"}"}),
+            host.clone(),
+        )
+        .await
+        .unwrap();
+    let denied_res =
+        sbm_app_runtime::ui::parse_ui_action_result_str(denied_val.as_str().unwrap()).unwrap();
+    assert!(
+        denied_res.patch["lockedHint"]
+            .as_str()
+            .is_some_and(|s| s.contains("chgrp sbm && chmod 0440")),
+        "expected sysfs chgrp/chmod guidance for sbm, got: {:?}",
+        denied_res.patch
+    );
 
     // 5. Successful root elevation populates slots, stats, metrics, and DIMM inspector sheet.
     *host.root_out.lock().unwrap() = Ok(concat!(

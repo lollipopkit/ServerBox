@@ -2187,5 +2187,8 @@
   "routeSwitchAdvancedTitle": "고급 모드로 전환됨",
   "routeFailedSetupHop": "프록시 / 점프 구성",
   "routeFailedSetupTailscale": "Tailscale 구성",
-  "routeFailedAddFallback": "예비 경로 추가"
+  "routeFailedAddFallback": "예비 경로 추가",
+  "pluginSudoAuthFailed": "sudo 인증에 실패했거나 이 계정에 sudo 권한이 없습니다.",
+  "pluginSudoAuthFailedFor": "sudo 인증에 실패했거나 {user} 계정에 sudo 권한이 없습니다.",
+  "pluginSudoUnavailable": "이 호스트에서는 sudo를 사용할 수 없습니다."
 }

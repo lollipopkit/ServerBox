@@ -7391,6 +7391,17 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => '添加备用路由';
+
+  @override
+  String get pluginSudoAuthFailed => 'sudo 认证失败，或当前账号无 sudo 权限。';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo 认证失败，或账号 $user 无 sudo 权限。';
+  }
+
+  @override
+  String get pluginSudoUnavailable => '此主机无法使用 sudo。';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14785,4 +14796,15 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get routeFailedAddFallback => '新增備用路由';
+
+  @override
+  String get pluginSudoAuthFailed => 'sudo 驗證失敗，或目前帳號無 sudo 權限。';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo 驗證失敗，或帳號 $user 無 sudo 權限。';
+  }
+
+  @override
+  String get pluginSudoUnavailable => '此主機無法使用 sudo。';
 }

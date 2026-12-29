@@ -7502,4 +7502,15 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => '予備ルートを追加';
+
+  @override
+  String get pluginSudoAuthFailed => 'sudo 認証に失敗したか、このアカウントに sudo 権限がありません。';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo 認証に失敗したか、アカウント $user に sudo 権限がありません。';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'このホストでは sudo を利用できません。';
 }

@@ -7911,4 +7911,16 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Aggiungi rotta alternativa';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Autenticazione sudo non riuscita o questo account non è autorizzato a usare sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Autenticazione sudo non riuscita o l\'account $user non è autorizzato a usare sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo non è disponibile su questo host.';
 }

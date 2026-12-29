@@ -7896,4 +7896,16 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Adicionar rota alternativa';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Falha na autenticação sudo ou esta conta não tem permissão para executar sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Falha na autenticação sudo ou a conta $user não tem permissão para executar sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo não está disponível neste host.';
 }

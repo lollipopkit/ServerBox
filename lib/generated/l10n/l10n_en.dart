@@ -7832,4 +7832,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Add fallback route';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Sudo authentication failed or this account is not allowed to run sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Sudo authentication failed, or account $user is not allowed to run sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'Sudo is unavailable on this host.';
 }

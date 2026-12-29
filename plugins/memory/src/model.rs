@@ -32,7 +32,7 @@ const MAX_PLAUSIBLE_CAPACITY_BYTES: u64 = 1u64 << 50;
 /// auth failure emails; emits `DMI_LOCKED_MARKER` only when running non-root
 /// and `/sys/firmware/dmi/tables/DMI` exists, avoiding false positives on ARM
 /// SBCs / containers; falls back to `powershell.exe` on WSL2).
-pub const LINUX_MEM_HW_CMD: &str = r#"(PATH="$PATH:/usr/sbin:/sbin"; if [ -r /sys/firmware/dmi/tables/DMI ] && command -v base64 >/dev/null 2>&1 && b64=$(dd if=/sys/firmware/dmi/tables/DMI bs=1024 count=256 2>/dev/null | base64 2>/dev/null) && [ -n "$b64" ]; then printf '__SBM_DMI_B64__\n%s\n' "$b64"; elif out=$(dmidecode -t 16,17 2>/dev/null) && [ -n "$out" ]; then printf '%s\n' "$out"; elif [ "$(id -u)" != 0 ] && [ -e /sys/firmware/dmi/tables/DMI ]; then printf '__SBM_DMI_LOCKED__\n'; elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -NonInteractive -Command "@{arrays=@(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Select-Object Use,MemoryDevices,MaxCapacity,MaxCapacityEx,MemoryErrorCorrection);modules=@(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Select-Object DeviceLocator,BankLabel,Manufacturer,PartNumber,Capacity,ConfiguredClockSpeed,Speed,SMBIOSMemoryType,MemoryType,FormFactor,ConfiguredVoltage)} | ConvertTo-Json -Depth 3 -Compress" 2>/dev/null || true; fi)"#;
+pub const LINUX_MEM_HW_CMD: &str = r#"(PATH="$PATH:/usr/sbin:/sbin"; if [ -r /sys/firmware/dmi/tables/DMI ] && command -v base64 >/dev/null 2>&1 && b64=$(dd if=/sys/firmware/dmi/tables/DMI bs=1024 count=256 2>/dev/null | base64 2>/dev/null) && [ -n "$b64" ]; then printf '__SBM_DMI_B64__\n%s\n' "$b64"; elif out=$(dmidecode -t 16,17 2>/dev/null) && [ -n "$out" ]; then printf '%s\n' "$out"; elif [ "$(id -u)" != 0 ] && [ -e /sys/firmware/dmi/tables/DMI ]; then printf '__SBM_DMI_LOCKED__:%s\n' "$(id -un 2>/dev/null || true)"; elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -NonInteractive -Command "@{arrays=@(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Select-Object Use,MemoryDevices,MaxCapacity,MaxCapacityEx,MemoryErrorCorrection);modules=@(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Select-Object DeviceLocator,BankLabel,Manufacturer,PartNumber,Capacity,ConfiguredClockSpeed,Speed,SMBIOSMemoryType,MemoryType,FormFactor,ConfiguredVoltage)} | ConvertTo-Json -Depth 3 -Compress" 2>/dev/null || true; fi)"#;
 
 /// Privileged Linux/BSD probe invoked only via `root::exec` on explicit user
 /// action from the Memory plugin detail page.
@@ -47,7 +47,7 @@ pub const DARWIN_MEM_HW_CMD: &str =
 pub const WINDOWS_MEM_HW_CMD: &str = r#"powershell -NoProfile -NonInteractive -Command "@{arrays=@(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Select-Object Use,MemoryDevices,MaxCapacity,MaxCapacityEx,MemoryErrorCorrection);modules=@(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Select-Object DeviceLocator,BankLabel,Manufacturer,PartNumber,Capacity,ConfiguredClockSpeed,Speed,SMBIOSMemoryType,MemoryType,FormFactor,ConfiguredVoltage)} | ConvertTo-Json -Depth 3 -Compress""#;
 
 /// Single-RTT non-root POSIX probe supporting macOS, Linux/BSD, and WSL/Windows.
-pub const LIVE_POSIX_MEM_HW_CMD: &str = r#"(PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin"; if [ "$(uname)" = "Darwin" ]; then system_profiler SPMemoryDataType -json 2>/dev/null || true; elif [ -r /sys/firmware/dmi/tables/DMI ] && command -v base64 >/dev/null 2>&1 && b64=$(dd if=/sys/firmware/dmi/tables/DMI bs=1024 count=256 2>/dev/null | base64 2>/dev/null) && [ -n "$b64" ]; then printf '__SBM_DMI_B64__\n%s\n' "$b64"; elif out=$(dmidecode -t 16,17 2>/dev/null) && [ -n "$out" ]; then printf '%s\n' "$out"; elif [ "$(id -u)" != 0 ] && { [ -e /sys/firmware/dmi/tables/DMI ] || { [ "$(uname)" != "Linux" ] && [ -e /dev/mem ] && command -v dmidecode >/dev/null 2>&1; }; }; then printf '__SBM_DMI_LOCKED__\n'; elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -NonInteractive -Command "@{arrays=@(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Select-Object Use,MemoryDevices,MaxCapacity,MaxCapacityEx,MemoryErrorCorrection);modules=@(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Select-Object DeviceLocator,BankLabel,Manufacturer,PartNumber,Capacity,ConfiguredClockSpeed,Speed,SMBIOSMemoryType,MemoryType,FormFactor,ConfiguredVoltage)} | ConvertTo-Json -Depth 3 -Compress" 2>/dev/null || true; fi)"#;
+pub const LIVE_POSIX_MEM_HW_CMD: &str = r#"(PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin"; if [ "$(uname)" = "Darwin" ]; then system_profiler SPMemoryDataType -json 2>/dev/null || true; elif [ -r /sys/firmware/dmi/tables/DMI ] && command -v base64 >/dev/null 2>&1 && b64=$(dd if=/sys/firmware/dmi/tables/DMI bs=1024 count=256 2>/dev/null | base64 2>/dev/null) && [ -n "$b64" ]; then printf '__SBM_DMI_B64__\n%s\n' "$b64"; elif out=$(dmidecode -t 16,17 2>/dev/null) && [ -n "$out" ]; then printf '%s\n' "$out"; elif [ "$(id -u)" != 0 ] && [ -e /sys/firmware/dmi/tables/DMI ]; then printf '__SBM_DMI_LOCKED__:%s\n' "$(id -un 2>/dev/null || true)"; elif [ "$(id -u)" != 0 ] && [ "$(uname)" != "Linux" ] && [ -e /dev/mem ] && command -v dmidecode >/dev/null 2>&1; then printf '__SBM_DMI_LOCKED__\n'; elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -NonInteractive -Command "@{arrays=@(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Select-Object Use,MemoryDevices,MaxCapacity,MaxCapacityEx,MemoryErrorCorrection);modules=@(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Select-Object DeviceLocator,BankLabel,Manufacturer,PartNumber,Capacity,ConfiguredClockSpeed,Speed,SMBIOSMemoryType,MemoryType,FormFactor,ConfiguredVoltage)} | ConvertTo-Json -Depth 3 -Compress" 2>/dev/null || true; fi)"#;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -95,6 +95,9 @@ pub struct MemoryInventory {
     /// True when DMI/dmidecode is present on the host but requires root.
     #[serde(default)]
     pub requires_root: bool,
+    /// Optional non-root OS username reported alongside `DMI_LOCKED_MARKER`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_user: Option<String>,
 }
 
 impl MemoryInventory {
@@ -204,6 +207,15 @@ pub fn parse_auto(raw: &str) -> MemoryInventory {
     if trimmed == DMI_LOCKED_MARKER {
         return MemoryInventory {
             requires_root: true,
+            ..MemoryInventory::default()
+        };
+    }
+    if let Some(rest) = trimmed.strip_prefix(DMI_LOCKED_MARKER)
+        && let Some(user_raw) = rest.strip_prefix(':')
+    {
+        return MemoryInventory {
+            requires_root: true,
+            locked_user: sanitize_username(user_raw),
             ..MemoryInventory::default()
         };
     }
@@ -960,6 +972,7 @@ fn finalize_inventory(
         ecc,
         slots,
         requires_root: false,
+        locked_user: None,
     })
 }
 
@@ -1112,6 +1125,26 @@ fn parse_voltage_mv(raw: &str) -> Option<u32> {
 fn clean_voltage_mv(mv: u32) -> Option<u32> {
     // Plausible DRAM voltage: 0.50 V – 5.00 V.
     (500..=5000).contains(&mv).then_some(mv)
+}
+
+/// Sanitizes a POSIX username reported alongside `DMI_LOCKED_MARKER`.
+/// Requires an alphanumeric or `_` leading byte to prevent option injection (`-R`, `.`, `..`).
+pub fn sanitize_username(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 {
+        return None;
+    }
+    if !(bytes[0].is_ascii_alphanumeric() || bytes[0] == b'_') {
+        return None;
+    }
+    if !bytes[1..]
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    {
+        return None;
+    }
+    Some(s.to_string())
 }
 
 fn clean_slot_count(n: u32) -> Option<u32> {
@@ -1603,7 +1636,21 @@ mod tests {
     fn dmi_locked_marker_sets_requires_root() {
         let inv = parse_auto("__SBM_DMI_LOCKED__\n");
         assert!(inv.requires_root);
+        assert_eq!(inv.locked_user, None);
         assert_eq!(inv.populated_count(), 0);
+
+        let with_user = parse_auto("__SBM_DMI_LOCKED__:sbm\n");
+        assert!(with_user.requires_root);
+        assert_eq!(with_user.locked_user.as_deref(), Some("sbm"));
+
+        let bad_user = parse_auto("__SBM_DMI_LOCKED__:sbm; rm -rf /\n");
+        assert!(bad_user.requires_root);
+        assert_eq!(bad_user.locked_user, None);
+
+        assert_eq!(sanitize_username("-R"), None);
+        assert_eq!(sanitize_username("."), None);
+        assert_eq!(sanitize_username(".."), None);
+        assert_eq!(sanitize_username("_svc-1.a").as_deref(), Some("_svc-1.a"));
     }
 
     #[test]

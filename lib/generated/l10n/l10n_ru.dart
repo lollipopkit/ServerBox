@@ -7890,4 +7890,16 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Добавить запасной маршрут';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Ошибка аутентификации sudo или у этой учётной записи нет прав sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Ошибка аутентификации sudo или у учётной записи $user нет прав sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo недоступен на этом хосте.';
 }

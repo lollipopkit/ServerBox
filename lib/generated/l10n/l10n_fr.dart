@@ -7937,4 +7937,17 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Ajouter une route de secours';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Échec de l\'authentification sudo ou ce compte n\'est pas autorisé à utiliser sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Échec de l\'authentification sudo ou le compte $user n\'est pas autorisé à utiliser sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable =>
+      'sudo n\'est pas disponible sur cet hôte.';
 }

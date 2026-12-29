@@ -2187,5 +2187,8 @@
   "routeSwitchAdvancedTitle": "Overgeschakeld naar geavanceerde modus",
   "routeFailedSetupHop": "Proxy / jump instellen",
   "routeFailedSetupTailscale": "Tailscale instellen",
-  "routeFailedAddFallback": "Alternatieve route toevoegen"
+  "routeFailedAddFallback": "Alternatieve route toevoegen",
+  "pluginSudoAuthFailed": "Sudo-authenticatie is mislukt of dit account mag sudo niet uitvoeren.",
+  "pluginSudoAuthFailedFor": "Sudo-authenticatie is mislukt of account {user} mag sudo niet uitvoeren.",
+  "pluginSudoUnavailable": "sudo is niet beschikbaar op deze host."
 }

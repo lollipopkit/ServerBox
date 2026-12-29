@@ -7884,4 +7884,16 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Додати резервний маршрут';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Помилка автентифікації sudo або цей обліковий запис не має прав sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Помилка автентифікації sudo або обліковий запис $user не має прав sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo недоступний на цьому хості.';
 }

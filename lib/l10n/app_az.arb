@@ -2187,5 +2187,8 @@
   "routeSwitchAdvancedTitle": "Ətraflı rejimə keçildi",
   "routeFailedSetupHop": "Proksi / jump qur",
   "routeFailedSetupTailscale": "Tailscale qur",
-  "routeFailedAddFallback": "Ehtiyat marşrut əlavə et"
+  "routeFailedAddFallback": "Ehtiyat marşrut əlavə et",
+  "pluginSudoAuthFailed": "sudo autentifikasiyası uğursuz oldu və ya bu hesabın sudo icazəsi yoxdur.",
+  "pluginSudoAuthFailedFor": "sudo autentifikasiyası uğursuz oldu və ya {user} hesabının sudo icazəsi yoxdur.",
+  "pluginSudoUnavailable": "Bu hostda sudo əlçatan deyil."
 }

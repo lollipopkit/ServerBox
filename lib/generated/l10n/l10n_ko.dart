@@ -7507,4 +7507,15 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => '예비 경로 추가';
+
+  @override
+  String get pluginSudoAuthFailed => 'sudo 인증에 실패했거나 이 계정에 sudo 권한이 없습니다.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo 인증에 실패했거나 $user 계정에 sudo 권한이 없습니다.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => '이 호스트에서는 sudo를 사용할 수 없습니다.';
 }

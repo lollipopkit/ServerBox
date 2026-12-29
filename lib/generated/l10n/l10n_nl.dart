@@ -7893,4 +7893,16 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Alternatieve route toevoegen';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Sudo-authenticatie is mislukt of dit account mag sudo niet uitvoeren.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Sudo-authenticatie is mislukt of account $user mag sudo niet uitvoeren.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo is niet beschikbaar op deze host.';
 }

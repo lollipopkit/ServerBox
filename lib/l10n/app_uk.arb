@@ -2187,5 +2187,8 @@
   "routeSwitchAdvancedTitle": "Перемкнуто у розширений режим",
   "routeFailedSetupHop": "Налаштувати проксі / jump",
   "routeFailedSetupTailscale": "Налаштувати Tailscale",
-  "routeFailedAddFallback": "Додати резервний маршрут"
+  "routeFailedAddFallback": "Додати резервний маршрут",
+  "pluginSudoAuthFailed": "Помилка автентифікації sudo або цей обліковий запис не має прав sudo.",
+  "pluginSudoAuthFailedFor": "Помилка автентифікації sudo або обліковий запис {user} не має прав sudo.",
+  "pluginSudoUnavailable": "sudo недоступний на цьому хості."
 }

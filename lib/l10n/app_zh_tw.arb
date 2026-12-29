@@ -2187,5 +2187,8 @@
   "routeSwitchAdvancedTitle": "已切換至進階模式",
   "routeFailedSetupHop": "設定代理 / 跳板",
   "routeFailedSetupTailscale": "設定 Tailscale",
-  "routeFailedAddFallback": "新增備用路由"
+  "routeFailedAddFallback": "新增備用路由",
+  "pluginSudoAuthFailed": "sudo 驗證失敗，或目前帳號無 sudo 權限。",
+  "pluginSudoAuthFailedFor": "sudo 驗證失敗，或帳號 {user} 無 sudo 權限。",
+  "pluginSudoUnavailable": "此主機無法使用 sudo。"
 }

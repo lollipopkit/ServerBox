@@ -7848,4 +7848,16 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'افزودن مسیر جایگزین';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'احراز هویت sudo ناموفق بود یا این حساب مجوز اجرای sudo را ندارد.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'احراز هویت sudo ناموفق بود یا حساب $user مجوز اجرای sudo را ندارد.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo در این میزبان در دسترس نیست.';
 }

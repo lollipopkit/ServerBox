@@ -2187,5 +2187,8 @@
   "routeSwitchAdvancedTitle": "已切换到高级模式",
   "routeFailedSetupHop": "配置代理 / 跳板",
   "routeFailedSetupTailscale": "配置 Tailscale",
-  "routeFailedAddFallback": "添加备用路由"
+  "routeFailedAddFallback": "添加备用路由",
+  "pluginSudoAuthFailed": "sudo 认证失败，或当前账号无 sudo 权限。",
+  "pluginSudoAuthFailedFor": "sudo 认证失败，或账号 {user} 无 sudo 权限。",
+  "pluginSudoUnavailable": "此主机无法使用 sudo。"
 }

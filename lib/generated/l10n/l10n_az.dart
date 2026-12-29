@@ -7778,4 +7778,16 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Ehtiyat marşrut əlavə et';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'sudo autentifikasiyası uğursuz oldu və ya bu hesabın sudo icazəsi yoxdur.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo autentifikasiyası uğursuz oldu və ya $user hesabının sudo icazəsi yoxdur.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'Bu hostda sudo əlçatan deyil.';
 }

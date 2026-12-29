@@ -2187,5 +2187,8 @@
   "routeSwitchAdvancedTitle": "Beralih ke mode Lanjutan",
   "routeFailedSetupHop": "Atur proksi / jump",
   "routeFailedSetupTailscale": "Atur Tailscale",
-  "routeFailedAddFallback": "Tambah rute cadangan"
+  "routeFailedAddFallback": "Tambah rute cadangan",
+  "pluginSudoAuthFailed": "Autentikasi sudo gagal atau akun ini tidak diizinkan menjalankan sudo.",
+  "pluginSudoAuthFailedFor": "Autentikasi sudo gagal atau akun {user} tidak diizinkan menjalankan sudo.",
+  "pluginSudoUnavailable": "sudo tidak tersedia di host ini."
 }
