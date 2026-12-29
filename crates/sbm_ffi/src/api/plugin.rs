@@ -1964,7 +1964,16 @@ async fn run_local_probe_cmd(cmd: &str, timeout: Duration) -> ProbePayload {
 
         let mut command = tokio::process::Command::new("sh");
         command.env_clear();
-        for key in ["PATH", "HOME", "USER", "LANG", "TMPDIR", "TZ"] {
+        for key in [
+            "PATH",
+            "HOME",
+            "USER",
+            "LANG",
+            "TMPDIR",
+            "TZ",
+            "WSL_INTEROP",
+            "WSL_DISTRO_NAME",
+        ] {
             if let Some(val) = std::env::var_os(key) {
                 command.env(key, val);
             }

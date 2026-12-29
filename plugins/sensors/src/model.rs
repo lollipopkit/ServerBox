@@ -7,27 +7,52 @@ use serde_json::Value;
 
 macro_rules! linux_sysfs_fallback {
     () => {
-        r#"for d in /sys/class/hwmon/hwmon*; do [ -d "$d" ] || continue; name=""; { read -r name < "$d/name" || [ -n "$name" ]; } 2>/dev/null; [ -n "$name" ] || name="${d##*/}"; blk=""; for f in "$d"/temp*_input; do [ -r "$f" ] || continue; v=""; { read -r v < "$f" || [ -n "$v" ]; } 2>/dev/null || continue; case "${v#-}" in ''|*[!0-9]*) continue;; esac; base="${f%_input}"; lbl=""; { read -r lbl < "${base}_label" || [ -n "$lbl" ]; } 2>/dev/null; [ -n "$lbl" ] || lbl="${base##*/}"; sign='+'; n="$v"; case "$n" in -*) sign='-'; n="${n#-}";; esac; z=${n%%[!0]*}; n=${n#"$z"}; [ -n "$n" ] || n=0; blk="${blk}${lbl}: ${sign}$((n/1000)).$(((n%1000)/100))°C
-"; done; for f in "$d"/fan*_input; do [ -r "$f" ] || continue; v=""; { read -r v < "$f" || [ -n "$v" ]; } 2>/dev/null || continue; case "$v" in ''|*[!0-9]*) continue;; esac; z=${v%%[!0]*}; n=${v#"$z"}; [ -n "$n" ] || n=0; base="${f%_input}"; lbl=""; { read -r lbl < "${base}_label" || [ -n "$lbl" ]; } 2>/dev/null; [ -n "$lbl" ] || lbl="${base##*/}"; blk="${blk}${lbl}: ${n} RPM
-"; done; for f in "$d"/in*_input; do [ -r "$f" ] || continue; v=""; { read -r v < "$f" || [ -n "$v" ]; } 2>/dev/null || continue; case "${v#-}" in ''|*[!0-9]*) continue;; esac; sign='+'; n="$v"; case "$n" in -*) sign='-'; n="${n#-}";; esac; z=${n%%[!0]*}; n=${n#"$z"}; [ -n "$n" ] || n=0; base="${f%_input}"; lbl=""; { read -r lbl < "${base}_label" || [ -n "$lbl" ]; } 2>/dev/null; [ -n "$lbl" ] || lbl="${base##*/}"; mv=$(( (n%1000)/10 )); [ "$mv" -lt 10 ] && mv="0$mv"; blk="${blk}${lbl}: ${sign}$((n/1000)).${mv} V
-"; done; seen_p="|"; for f in "$d"/power*_average "$d"/power*_input; do [ -r "$f" ] || continue; base="${f%_average}"; base="${base%_input}"; case "$seen_p" in *"|${base}|"*) continue;; esac; v=""; { read -r v < "$f" || [ -n "$v" ]; } 2>/dev/null || continue; case "$v" in ''|*[!0-9]*) continue;; esac; z=${v%%[!0]*}; n=${v#"$z"}; [ -n "$n" ] || n=0; seen_p="${seen_p}${base}|"; lbl=""; { read -r lbl < "${base}_label" || [ -n "$lbl" ]; } 2>/dev/null; [ -n "$lbl" ] || lbl="${base##*/}"; mw=$(( (n%1000000)/10000 )); [ "$mw" -lt 10 ] && mw="0$mw"; blk="${blk}${lbl}: $((n/1000000)).${mw} W
-"; done; if [ -n "$blk" ]; then found=1; printf '%s\nAdapter: sysfs\n%s\n' "$name" "$blk"; fi; done; if [ "$found" -eq 0 ]; then for z in /sys/class/thermal/thermal_zone*; do [ -r "$z/temp" ] || continue; v=""; { read -r v < "$z/temp" || [ -n "$v" ]; } 2>/dev/null || continue; case "${v#-}" in ''|*[!0-9]*) continue;; esac; t=""; { read -r t < "$z/type" || [ -n "$t" ]; } 2>/dev/null; [ -n "$t" ] || t="${z##*/}"; sign='+'; n="$v"; case "$n" in -*) sign='-'; n="${n#-}";; esac; lz=${n%%[!0]*}; n=${n#"$lz"}; [ -n "$n" ] || n=0; found=1; printf '%s\nAdapter: thermal\ntemp1: %s%d.%d°C\n\n' "$t" "$sign" "$((n/1000))" "$(((n%1000)/100))"; done; fi"#
+        r#"_r1(){ _x=""; { read -r _x < "$1" || [ -n "$_x" ]; } 2>/dev/null; }; _lb(){ _r1 "${1}_label"; lbl="$_x"; [ -n "$lbl" ] || lbl="${1##*/}"; }; _sn(){ sign='+'; n="$1"; case "$n" in -*) sign='-'; n="${n#-}";; esac; _z=${n%%[!0]*}; n=${n#"$_z"}; [ -n "$n" ] || n=0; }; for d in /sys/class/hwmon/hwmon*; do [ -d "$d" ] || continue; _r1 "$d/name"; name="$_x"; [ -n "$name" ] || name="${d##*/}"; blk=""; for f in "$d"/temp*_input; do [ -r "$f" ] && _r1 "$f" || continue; case "${_x#-}" in ''|*[!0-9]*) continue;; esac; _sn "$_x"; _lb "${f%_input}"; blk="${blk}${lbl}: ${sign}$((n/1000)).$(((n%1000)/100))°C
+"; done; for f in "$d"/fan*_input; do [ -r "$f" ] && _r1 "$f" || continue; case "$_x" in ''|*[!0-9]*) continue;; esac; _sn "$_x"; _lb "${f%_input}"; blk="${blk}${lbl}: ${n} RPM
+"; done; for f in "$d"/in*_input; do [ -r "$f" ] && _r1 "$f" || continue; case "${_x#-}" in ''|*[!0-9]*) continue;; esac; _sn "$_x"; _lb "${f%_input}"; mv=$(( (n%1000)/10 )); [ "$mv" -lt 10 ] && mv="0$mv"; blk="${blk}${lbl}: ${sign}$((n/1000)).${mv} V
+"; done; seen_p="|"; for f in "$d"/power*_average "$d"/power*_input; do [ -r "$f" ] || continue; base="${f%_average}"; base="${base%_input}"; case "$seen_p" in *"|${base}|"*) continue;; esac; _r1 "$f" || continue; case "$_x" in ''|*[!0-9]*) continue;; esac; _sn "$_x"; seen_p="${seen_p}${base}|"; _lb "$base"; mw=$(( (n%1000000)/10000 )); [ "$mw" -lt 10 ] && mw="0$mw"; blk="${blk}${lbl}: $((n/1000000)).${mw} W
+"; done; if [ -n "$blk" ]; then found=1; printf '%s\nAdapter: sysfs\n%s\n' "$name" "$blk"; fi; done; if [ "$found" -eq 0 ]; then for z in /sys/class/thermal/thermal_zone*; do [ -r "$z/temp" ] && _r1 "$z/temp" || continue; case "${_x#-}" in ''|*[!0-9]*) continue;; esac; _sn "$_x"; _r1 "$z/type"; t="$_x"; [ -n "$t" ] || t="${z##*/}"; found=1; printf '%s\nAdapter: thermal\ntemp1: %s%d.%d°C\n\n' "$t" "$sign" "$((n/1000))" "$(((n%1000)/100))"; done; fi"#
+    };
+}
+
+macro_rules! ps_sensors_expr {
+    () => {
+        r#"Get-CimInstance Win32_TemperatureProbe -ErrorAction SilentlyContinue | Select-Object Name,CurrentReading | ConvertTo-Json -Compress"#
+    };
+}
+
+macro_rules! wsl_ps_sensors_fallback {
+    () => {
+        concat!(
+            r#"if [ "$found" -eq 0 ] && { grep -qx enabled /proc/sys/fs/binfmt_misc/WSLInterop /proc/sys/fs/binfmt_misc/WSLInterop-late 2>/dev/null || command -v powershell.exe >/dev/null 2>&1 || command -v pwsh.exe >/dev/null 2>&1; }; then _ps=$(command -v powershell.exe 2>/dev/null || command -v pwsh.exe 2>/dev/null || true); for _d in /mnt/c /c; do [ -n "$_ps" ] || [ ! -x "$_d/Windows/System32/WindowsPowerShell/v1.0/powershell.exe" ] || _ps="$_d/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"; done; if [ -n "$_ps" ]; then _pc='"#,
+            ps_sensors_expr!(),
+            r#"'; _rw(){ "$_ps" -NoProfile -NonInteractive -InputFormat None -Command "$_pc" </dev/null 2>/dev/null; }; if [ ! -S "${WSL_INTEROP:-}" ] && [ -d /run/WSL ]; then _ws=$(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 1); [ -S "$_ws" ] && WSL_INTEROP="$_ws" && export WSL_INTEROP; fi; _pw=$(_rw); _rc=$?; if [ "$_rc" -ne 0 ] && [ -d /run/WSL ]; then for _ws in $(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 3); do [ -S "$_ws" ] && [ "$_ws" != "${WSL_INTEROP:-}" ] || continue; if _pw=$(WSL_INTEROP="$_ws"; export WSL_INTEROP; _rw); then _rc=0; break; fi; done; fi; [ "$_rc" -eq 0 ] && [ -n "$_pw" ] && printf '%s\n' "$_pw" || true; fi; fi"#,
+        )
     };
 }
 
 pub const LINUX_SENSORS_CMD: &str = concat!(
-    r#"if command -v sensors >/dev/null 2>&1; then out=$(LC_ALL=C sensors 2>/dev/null); case "$out" in *Adapter:*) printf '%s\n' "$out"; exit 0;; esac; fi; found=0; "#,
+    r#"(if command -v sensors >/dev/null 2>&1; then out=$(LC_ALL=C sensors 2>/dev/null); case "$out" in *Adapter:*) printf '%s\n' "$out"; exit 0;; esac; fi; found=0; "#,
     linux_sysfs_fallback!(),
+    r#"; "#,
+    wsl_ps_sensors_fallback!(),
+    r#")"#,
 );
-pub const WINDOWS_SENSORS_CMD: &str = r#"powershell -NoProfile -NonInteractive -Command "Get-CimInstance Win32_TemperatureProbe -ErrorAction SilentlyContinue | Select-Object Name,CurrentReading | ConvertTo-Json -Compress""#;
+pub const WINDOWS_SENSORS_CMD: &str = concat!(
+    r#"powershell -NoProfile -NonInteractive -InputFormat None -Command ""#,
+    ps_sensors_expr!(),
+    r#"""#,
+);
 /// Single-RTT POSIX shell command for live refresh: tries `lm-sensors`, falls
 /// back to Linux sysfs (`/sys/class/hwmon` / `/sys/class/thermal`), and if
 /// nothing was found (e.g. Windows/WSL2 with empty sysfs) tries `powershell.exe`.
 pub const LIVE_SENSORS_CMD: &str = concat!(
-    r#"if command -v sensors >/dev/null 2>&1; then out=$(LC_ALL=C sensors 2>/dev/null); case "$out" in *Adapter:*) printf '%s\n' "$out"; exit 0;; esac; fi; "#,
+    r#"(if command -v sensors >/dev/null 2>&1; then out=$(LC_ALL=C sensors 2>/dev/null); case "$out" in *Adapter:*) printf '%s\n' "$out"; exit 0;; esac; fi; "#,
     r#"found=0; if [ -d /sys/class/hwmon ] || [ -d /sys/class/thermal ]; then "#,
     linux_sysfs_fallback!(),
-    r#"; fi; if [ "$found" -eq 0 ] && command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -NonInteractive -Command "Get-CimInstance Win32_TemperatureProbe -ErrorAction SilentlyContinue | Select-Object Name,CurrentReading | ConvertTo-Json -Compress" 2>/dev/null; fi"#,
+    r#"; fi; "#,
+    wsl_ps_sensors_fallback!(),
+    r#")"#,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,7 +160,7 @@ pub fn parse_lm_sensors(raw: &str) -> Vec<SensorChip> {
 ///
 /// `CurrentReading` is reported in tenths of Kelvin per WMI specification.
 pub fn parse_windows_probes(raw: &str) -> Vec<SensorChip> {
-    let trimmed = raw.trim();
+    let trimmed = raw.trim_start_matches('\u{FEFF}').trim();
     if trimmed.is_empty() {
         return Vec::new();
     }
@@ -383,7 +408,7 @@ temp1: +54.0°C
 
     #[test]
     fn parses_windows_wmi_temperature_probes() {
-        let raw = r#"[{"Name":"System Board","CurrentReading":3182},{"Name":"Bogus","CurrentReading":0}]"#;
+        let raw = "\u{FEFF}[{\"Name\":\"System Board\",\"CurrentReading\":3182},{\"Name\":\"Bogus\",\"CurrentReading\":0}]";
         let chips = parse_windows_probes(raw);
         assert_eq!(chips.len(), 1);
         assert_eq!(chips[0].device, "System Board");
@@ -400,5 +425,88 @@ temp1: +54.0°C
         assert_eq!(classify_reading("120 uW"), (SensorKind::Power, None, Some(120.0)));
         assert_eq!(classify_reading("300 \u{039C}W"), (SensorKind::Power, None, Some(300.0)));
         assert_eq!(classify_reading("300 \u{039C}w"), (SensorKind::Power, None, Some(300.0)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn posix_sensors_commands_parse_cleanly_under_sh_and_fit_probe_limit() {
+        const MAX_CMD_LEN: usize = 4096;
+        for (name, cmd) in [
+            ("LINUX_SENSORS_CMD", LINUX_SENSORS_CMD),
+            ("WINDOWS_SENSORS_CMD", WINDOWS_SENSORS_CMD),
+            ("LIVE_SENSORS_CMD", LIVE_SENSORS_CMD),
+        ] {
+            assert!(
+                cmd.len() <= MAX_CMD_LEN,
+                "{name} length {} exceeds MAX_CMD_LEN ({MAX_CMD_LEN})",
+                cmd.len()
+            );
+        }
+        for (name, cmd) in [
+            ("LINUX_SENSORS_CMD", LINUX_SENSORS_CMD),
+            ("LIVE_SENSORS_CMD", LIVE_SENSORS_CMD),
+        ] {
+            let status = std::process::Command::new("/bin/sh")
+                .args(["-n", "-c", cmd])
+                .status()
+                .expect("spawn /bin/sh");
+            assert!(status.success(), "{name} failed `/bin/sh -n` syntax check");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wsl_fallback_recovers_from_dead_interop_socket() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixListener;
+
+        let base = std::env::temp_dir().join(format!("sbm_sw_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let empty_dir = base.join("empty");
+        let binfmt = base.join("bf");
+        let wsl_run = base.join("r");
+        let ps_bin_dir = base.join("mntc/Windows/System32/WindowsPowerShell/v1.0");
+        std::fs::create_dir_all(&empty_dir).unwrap();
+        std::fs::create_dir_all(&binfmt).unwrap();
+        std::fs::create_dir_all(&wsl_run).unwrap();
+        std::fs::create_dir_all(&ps_bin_dir).unwrap();
+        std::fs::write(binfmt.join("WSLInterop"), "enabled\n").unwrap();
+
+        let dead_sock = wsl_run.join("1_interop");
+        let live_sock = wsl_run.join("2_interop");
+        let _l1 = UnixListener::bind(&dead_sock).unwrap();
+        let _l2 = UnixListener::bind(&live_sock).unwrap();
+
+        let stub_ps = ps_bin_dir.join("powershell.exe");
+        std::fs::write(
+            &stub_ps,
+            format!(
+                "#!/bin/sh\nif [ \"${{WSL_INTEROP:-}}\" = \"{}\" ]; then printf '%s\\n' '{{\"Name\":\"WSL Board\",\"CurrentReading\":3182}}'; exit 0; fi\nexit 1\n",
+                live_sock.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub_ps, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let cmd = LINUX_SENSORS_CMD
+            .replace("/sys/class/hwmon", empty_dir.to_str().unwrap())
+            .replace("/sys/class/thermal", empty_dir.to_str().unwrap())
+            .replace("/proc/sys/fs/binfmt_misc", binfmt.to_str().unwrap())
+            .replace("/mnt/c", base.join("mntc").to_str().unwrap())
+            .replace("/run/WSL", wsl_run.to_str().unwrap());
+
+        let out = std::process::Command::new("/bin/sh")
+            .env("PATH", "/usr/bin:/bin")
+            .env("WSL_INTEROP", dead_sock.to_str().unwrap())
+            .args(["-c", &cmd])
+            .output()
+            .expect("run sh");
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+        let chips = parse_windows_probes(&String::from_utf8_lossy(&out.stdout));
+        assert_eq!(chips.len(), 1);
+        assert_eq!(chips[0].device, "WSL Board");
+        let c = chips[0].readings[0].celsius.unwrap();
+        assert!((c - 45.05).abs() < 0.05);
     }
 }

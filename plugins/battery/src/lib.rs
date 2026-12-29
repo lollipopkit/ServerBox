@@ -26,6 +26,8 @@ const MAX_UI_BATTERIES: usize = 32;
 const MAX_METRIC_BATTERIES: usize = 16;
 #[cfg(target_arch = "wasm32")]
 const MAX_LABEL_BYTES: usize = 64;
+#[cfg(target_arch = "wasm32")]
+const BATTERY_PROBE_VER: f64 = 2.0;
 
 fn patch_from(obj: Value) -> UiActionResult {
     UiActionResult::from_object(obj)
@@ -226,13 +228,13 @@ mod guest {
     fn probe_live_batteries() -> Result<Vec<BatteryItem>, Error> {
         let out = shell::exec(model::LIVE_BATTERY_CMD, None)?;
         let stdout = String::from_utf8_lossy(&out.stdout);
-        let trimmed = stdout.trim();
+        let trimmed = stdout.trim_start_matches('\u{FEFF}').trim();
         if trimmed.is_empty() {
             if out.status != 0 {
                 // Fallback for native Windows hosts (`cmd.exe` rejects POSIX syntax).
                 let win_out = shell::exec(model::WINDOWS_BATTERY_CMD, None)?;
                 let win_stdout = String::from_utf8_lossy(&win_out.stdout);
-                let win_trimmed = win_stdout.trim();
+                let win_trimmed = win_stdout.trim_start_matches('\u{FEFF}').trim();
                 if win_trimmed.is_empty() {
                     if win_out.status != 0 {
                         return Err(Error::Internal("battery live probe failed".into()));
@@ -259,6 +261,13 @@ mod guest {
             key: "plugin.serverbox.battery.count".into(),
             labels: Vec::new(),
             value: metrics::MetricValue::Gauge(count as f64),
+            ts_ms: 0,
+            unit: None,
+        });
+        samples.push(metrics::MetricSample {
+            key: "plugin.serverbox.battery.probe_ver".into(),
+            labels: Vec::new(),
+            value: metrics::MetricValue::Gauge(BATTERY_PROBE_VER),
             ts_ms: 0,
             unit: None,
         });
@@ -341,30 +350,48 @@ mod guest {
                 });
                 if let Some((count, batch_ts)) = count_sample {
                     if count == 0 {
-                        return serde_json::to_string(&UiNode::hidden())
+                        // Only trust a cached 0 written by the current probe version
+                        // (which includes WSL2 Windows fallback), avoiding stale 0.2.2
+                        // caches on WSL2 hosts after upgrading.
+                        let has_current_ver = samples.iter().any(|s| {
+                            s.key == "plugin.serverbox.battery.probe_ver"
+                                && s.ts_ms >= batch_ts
+                                && matches!(
+                                    s.value,
+                                    metrics::MetricValue::Gauge(v) if v >= BATTERY_PROBE_VER
+                                )
+                        });
+                        if has_current_ver {
+                            return serde_json::to_string(&UiNode::hidden())
+                                .map_err(|e| Error::Internal(e.to_string()));
+                        }
+                    } else {
+                        let mut percent: Option<f64> = None;
+                        let mut state_label: Option<String> = None;
+                        for s in &samples {
+                            if s.ts_ms < batch_ts {
+                                continue;
+                            }
+                            match (&s.key[..], &s.value) {
+                                (
+                                    "plugin.serverbox.battery.percent",
+                                    metrics::MetricValue::Gauge(v),
+                                ) if v.is_finite() => {
+                                    percent = Some(*v);
+                                }
+                                (
+                                    "plugin.serverbox.battery.state",
+                                    metrics::MetricValue::State(st),
+                                ) => {
+                                    state_label = Some(st.clone());
+                                }
+                                _ => {}
+                            }
+                        }
+                        let node = build_card_node(count, percent, state_label.as_deref(), lang);
+                        return serde_json::to_string(&node)
                             .map_err(|e| Error::Internal(e.to_string()));
                     }
-                    let mut percent: Option<f64> = None;
-                    let mut state_label: Option<String> = None;
-                    for s in &samples {
-                        if s.ts_ms < batch_ts {
-                            continue;
-                        }
-                        match (&s.key[..], &s.value) {
-                            ("plugin.serverbox.battery.percent", metrics::MetricValue::Gauge(v))
-                                if v.is_finite() =>
-                            {
-                                percent = Some(*v);
-                            }
-                            ("plugin.serverbox.battery.state", metrics::MetricValue::State(st)) => {
-                                state_label = Some(st.clone());
-                            }
-                            _ => {}
-                        }
-                    }
-                    let node = build_card_node(count, percent, state_label.as_deref(), lang);
-                    return serde_json::to_string(&node)
-                        .map_err(|e| Error::Internal(e.to_string()));
                 }
             }
 
@@ -390,7 +417,7 @@ mod guest {
                     priority: 75,
                     dedup_key: Some("linux:power-supply".into()),
                     requires_root: false,
-                    timeout_ms: 3000,
+                    timeout_ms: 8000,
                 },
                 probes::ProbeDef {
                     id: "battery-darwin".into(),
@@ -410,7 +437,7 @@ mod guest {
                     priority: 75,
                     dedup_key: Some("windows:wmi-battery".into()),
                     requires_root: false,
-                    timeout_ms: 4000,
+                    timeout_ms: 8000,
                 },
             ])
         }
@@ -428,10 +455,17 @@ mod guest {
                         }
                         saw_ok = true;
                         let stdout = String::from_utf8_lossy(&out.stdout);
+                        let trimmed = stdout.trim_start_matches('\u{FEFF}').trim();
                         match item.probe_id.as_str() {
-                            "battery-linux" => bats.extend(model::parse_linux_batteries(&stdout)),
+                            "battery-linux" => {
+                                if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                                    bats.extend(model::parse_windows_batteries(trimmed));
+                                } else {
+                                    bats.extend(model::parse_linux_batteries(&stdout));
+                                }
+                            }
                             "battery-darwin" => bats.extend(model::parse_darwin_pmset(&stdout)),
-                            "battery-win" => bats.extend(model::parse_windows_batteries(&stdout)),
+                            "battery-win" => bats.extend(model::parse_windows_batteries(trimmed)),
                             _ => {}
                         }
                     }

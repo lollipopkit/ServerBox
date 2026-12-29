@@ -72,6 +72,8 @@ const MINIMAL_ALLOWLIST: &[&str] = &[
     "TMPDIR",
     "XDG_RUNTIME_DIR",
     "DBUS_SESSION_BUS_ADDRESS",
+    "WSL_INTEROP",
+    "WSL_DISTRO_NAME",
 ];
 
 #[cfg(windows)]
@@ -213,8 +215,25 @@ mod tests {
             assert!(is_sensitive_env_key(sensitive), "expected sensitive: {sensitive}");
         }
 
-        for safe in ["PATH", "HOME", "USER", "SHELL", "TERM", "LANG", "LC_ALL", "TZ", "TMPDIR"] {
+        for safe in [
+            "PATH",
+            "HOME",
+            "USER",
+            "SHELL",
+            "TERM",
+            "LANG",
+            "LC_ALL",
+            "TZ",
+            "TMPDIR",
+            "WSL_INTEROP",
+            "WSL_DISTRO_NAME",
+        ] {
             assert!(!is_sensitive_env_key(safe), "expected safe: {safe}");
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(MINIMAL_ALLOWLIST.contains(&"WSL_INTEROP"));
+            assert!(MINIMAL_ALLOWLIST.contains(&"WSL_DISTRO_NAME"));
         }
     }
 

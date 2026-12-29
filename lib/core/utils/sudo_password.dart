@@ -104,6 +104,7 @@ abstract final class SudoPassword {
     required Future<T?> Function(String? password) attempt,
     required bool Function(T result) rejected,
     String? label,
+    Future<String?> Function()? resolveLabel,
   }) async {
     var result = await attempt(null);
     if (result == null || !rejected(result)) return result;
@@ -113,7 +114,16 @@ abstract final class SudoPassword {
       forget(serverId, onlyIf: pwd);
     }
     if (!context.mounted) return null;
-    final pwd = await ask(context, serverId, label: label);
+    String? resolvedLabel;
+    if (resolveLabel != null) {
+      try {
+        resolvedLabel = await resolveLabel();
+      } catch (_) {
+        resolvedLabel = null;
+      }
+    }
+    if (!context.mounted) return null;
+    final pwd = await ask(context, serverId, label: resolvedLabel ?? label);
     if (pwd == null) return null;
     result = await attempt(pwd);
     if (result != null && rejected(result)) forget(serverId, onlyIf: pwd);

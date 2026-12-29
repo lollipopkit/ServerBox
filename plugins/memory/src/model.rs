@@ -28,11 +28,32 @@ const MAX_META_BYTES: usize = 128;
 /// Upper bound on plausible system max memory capacity (1 PiB).
 const MAX_PLAUSIBLE_CAPACITY_BYTES: u64 = 1u64 << 50;
 
+macro_rules! ps_mem_hw_expr {
+    () => {
+        r#"@{arrays=@(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Select-Object Use,MemoryDevices,MaxCapacity,MaxCapacityEx,MemoryErrorCorrection);modules=@(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Select-Object DeviceLocator,BankLabel,Manufacturer,PartNumber,Capacity,ConfiguredClockSpeed,Speed,SMBIOSMemoryType,MemoryType,FormFactor,ConfiguredVoltage)} | ConvertTo-Json -Depth 3 -Compress"#
+    };
+}
+
+macro_rules! wsl_ps_mem_hw_branch {
+    () => {
+        concat!(
+            r#"elif grep -qx enabled /proc/sys/fs/binfmt_misc/WSLInterop /proc/sys/fs/binfmt_misc/WSLInterop-late 2>/dev/null || command -v powershell.exe >/dev/null 2>&1 || command -v pwsh.exe >/dev/null 2>&1; then _ps=$(command -v powershell.exe 2>/dev/null || command -v pwsh.exe 2>/dev/null || true); for _d in /mnt/c /c; do [ -n "$_ps" ] || [ ! -x "$_d/Windows/System32/WindowsPowerShell/v1.0/powershell.exe" ] || _ps="$_d/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"; done; if [ -n "$_ps" ]; then _pc='"#,
+            ps_mem_hw_expr!(),
+            r#"'; _rw(){ "$_ps" -NoProfile -NonInteractive -InputFormat None -Command "$_pc" </dev/null 2>/dev/null; }; if [ ! -S "${WSL_INTEROP:-}" ] && [ -d /run/WSL ]; then _ws=$(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 1); [ -S "$_ws" ] && WSL_INTEROP="$_ws" && export WSL_INTEROP; fi; _pw=$(_rw); _rc=$?; if [ "$_rc" -ne 0 ] && [ -d /run/WSL ]; then for _ws in $(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 3); do [ -S "$_ws" ] && [ "$_ws" != "${WSL_INTEROP:-}" ] || continue; if _pw=$(WSL_INTEROP="$_ws"; export WSL_INTEROP; _rw); then _rc=0; break; fi; done; fi; [ "$_rc" -eq 0 ] && [ -n "$_pw" ] && printf '%s\n' "$_pw" || true; fi"#,
+        )
+    };
+}
+
 /// Non-root Linux probe (never invokes `sudo` so unprivileged hosts never emit
 /// auth failure emails; emits `DMI_LOCKED_MARKER` only when running non-root
 /// and `/sys/firmware/dmi/tables/DMI` exists, avoiding false positives on ARM
-/// SBCs / containers; falls back to `powershell.exe` on WSL2).
-pub const LINUX_MEM_HW_CMD: &str = r#"(PATH="$PATH:/usr/sbin:/sbin"; if [ -r /sys/firmware/dmi/tables/DMI ] && command -v base64 >/dev/null 2>&1 && b64=$(dd if=/sys/firmware/dmi/tables/DMI bs=1024 count=256 2>/dev/null | base64 2>/dev/null) && [ -n "$b64" ]; then printf '__SBM_DMI_B64__\n%s\n' "$b64"; elif out=$(dmidecode -t 16,17 2>/dev/null) && [ -n "$out" ]; then printf '%s\n' "$out"; elif [ "$(id -u)" != 0 ] && [ -e /sys/firmware/dmi/tables/DMI ]; then printf '__SBM_DMI_LOCKED__:%s\n' "$(id -un 2>/dev/null || true)"; elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -NonInteractive -Command "@{arrays=@(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Select-Object Use,MemoryDevices,MaxCapacity,MaxCapacityEx,MemoryErrorCorrection);modules=@(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Select-Object DeviceLocator,BankLabel,Manufacturer,PartNumber,Capacity,ConfiguredClockSpeed,Speed,SMBIOSMemoryType,MemoryType,FormFactor,ConfiguredVoltage)} | ConvertTo-Json -Depth 3 -Compress" 2>/dev/null || true; fi)"#;
+/// SBCs / containers; falls back to Windows `powershell.exe` on WSL2 even when
+/// Windows directories or `WSL_INTEROP` are absent or stale in systemd's env).
+pub const LINUX_MEM_HW_CMD: &str = concat!(
+    r#"(PATH="$PATH:/usr/sbin:/sbin"; if [ -r /sys/firmware/dmi/tables/DMI ] && command -v base64 >/dev/null 2>&1 && b64=$(dd if=/sys/firmware/dmi/tables/DMI bs=1024 count=256 2>/dev/null | base64 2>/dev/null) && [ -n "$b64" ]; then printf '__SBM_DMI_B64__\n%s\n' "$b64"; elif out=$(dmidecode -t 16,17 2>/dev/null) && [ -n "$out" ]; then printf '%s\n' "$out"; elif [ "$(id -u)" != 0 ] && [ -e /sys/firmware/dmi/tables/DMI ]; then printf '__SBM_DMI_LOCKED__:%s\n' "$(id -un 2>/dev/null || true)"; "#,
+    wsl_ps_mem_hw_branch!(),
+    r#"; fi)"#,
+);
 
 /// Privileged Linux/BSD probe invoked only via `root::exec` on explicit user
 /// action from the Memory plugin detail page.
@@ -44,10 +65,18 @@ pub const DARWIN_MEM_HW_CMD: &str =
 
 /// Windows PowerShell probe (works without Administrator privileges; avoids `$`
 /// tokens so it succeeds under both `cmd.exe` and PowerShell/pwsh OpenSSH shells).
-pub const WINDOWS_MEM_HW_CMD: &str = r#"powershell -NoProfile -NonInteractive -Command "@{arrays=@(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Select-Object Use,MemoryDevices,MaxCapacity,MaxCapacityEx,MemoryErrorCorrection);modules=@(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Select-Object DeviceLocator,BankLabel,Manufacturer,PartNumber,Capacity,ConfiguredClockSpeed,Speed,SMBIOSMemoryType,MemoryType,FormFactor,ConfiguredVoltage)} | ConvertTo-Json -Depth 3 -Compress""#;
+pub const WINDOWS_MEM_HW_CMD: &str = concat!(
+    r#"powershell -NoProfile -NonInteractive -InputFormat None -Command ""#,
+    ps_mem_hw_expr!(),
+    r#"""#,
+);
 
 /// Single-RTT non-root POSIX probe supporting macOS, Linux/BSD, and WSL/Windows.
-pub const LIVE_POSIX_MEM_HW_CMD: &str = r#"(PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin"; if [ "$(uname)" = "Darwin" ]; then system_profiler SPMemoryDataType -json 2>/dev/null || true; elif [ -r /sys/firmware/dmi/tables/DMI ] && command -v base64 >/dev/null 2>&1 && b64=$(dd if=/sys/firmware/dmi/tables/DMI bs=1024 count=256 2>/dev/null | base64 2>/dev/null) && [ -n "$b64" ]; then printf '__SBM_DMI_B64__\n%s\n' "$b64"; elif out=$(dmidecode -t 16,17 2>/dev/null) && [ -n "$out" ]; then printf '%s\n' "$out"; elif [ "$(id -u)" != 0 ] && [ -e /sys/firmware/dmi/tables/DMI ]; then printf '__SBM_DMI_LOCKED__:%s\n' "$(id -un 2>/dev/null || true)"; elif [ "$(id -u)" != 0 ] && [ "$(uname)" != "Linux" ] && [ -e /dev/mem ] && command -v dmidecode >/dev/null 2>&1; then printf '__SBM_DMI_LOCKED__\n'; elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -NonInteractive -Command "@{arrays=@(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Select-Object Use,MemoryDevices,MaxCapacity,MaxCapacityEx,MemoryErrorCorrection);modules=@(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Select-Object DeviceLocator,BankLabel,Manufacturer,PartNumber,Capacity,ConfiguredClockSpeed,Speed,SMBIOSMemoryType,MemoryType,FormFactor,ConfiguredVoltage)} | ConvertTo-Json -Depth 3 -Compress" 2>/dev/null || true; fi)"#;
+pub const LIVE_POSIX_MEM_HW_CMD: &str = concat!(
+    r#"(PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin"; if [ "$(uname)" = "Darwin" ]; then system_profiler SPMemoryDataType -json 2>/dev/null || true; elif [ -r /sys/firmware/dmi/tables/DMI ] && command -v base64 >/dev/null 2>&1 && b64=$(dd if=/sys/firmware/dmi/tables/DMI bs=1024 count=256 2>/dev/null | base64 2>/dev/null) && [ -n "$b64" ]; then printf '__SBM_DMI_B64__\n%s\n' "$b64"; elif out=$(dmidecode -t 16,17 2>/dev/null) && [ -n "$out" ]; then printf '%s\n' "$out"; elif [ "$(id -u)" != 0 ] && [ -e /sys/firmware/dmi/tables/DMI ]; then printf '__SBM_DMI_LOCKED__:%s\n' "$(id -un 2>/dev/null || true)"; elif [ "$(id -u)" != 0 ] && [ "$(uname)" != "Linux" ] && [ -e /dev/mem ] && command -v dmidecode >/dev/null 2>&1; then printf '__SBM_DMI_LOCKED__\n'; "#,
+    wsl_ps_mem_hw_branch!(),
+    r#"; fi)"#,
+);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1651,6 +1680,91 @@ mod tests {
         assert_eq!(sanitize_username("."), None);
         assert_eq!(sanitize_username(".."), None);
         assert_eq!(sanitize_username("_svc-1.a").as_deref(), Some("_svc-1.a"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn posix_probe_commands_parse_cleanly_under_sh() {
+        const MAX_CMD_LEN: usize = 4096;
+        for (name, cmd) in [
+            ("LINUX_MEM_HW_CMD", LINUX_MEM_HW_CMD),
+            ("LINUX_ROOT_MEM_HW_CMD", LINUX_ROOT_MEM_HW_CMD),
+            ("DARWIN_MEM_HW_CMD", DARWIN_MEM_HW_CMD),
+            ("WINDOWS_MEM_HW_CMD", WINDOWS_MEM_HW_CMD),
+            ("LIVE_POSIX_MEM_HW_CMD", LIVE_POSIX_MEM_HW_CMD),
+        ] {
+            assert!(
+                cmd.len() <= MAX_CMD_LEN,
+                "{name} length {} exceeds MAX_CMD_LEN ({MAX_CMD_LEN})",
+                cmd.len()
+            );
+        }
+        for (name, cmd) in [
+            ("LINUX_MEM_HW_CMD", LINUX_MEM_HW_CMD),
+            ("LINUX_ROOT_MEM_HW_CMD", LINUX_ROOT_MEM_HW_CMD),
+            ("DARWIN_MEM_HW_CMD", DARWIN_MEM_HW_CMD),
+            ("LIVE_POSIX_MEM_HW_CMD", LIVE_POSIX_MEM_HW_CMD),
+        ] {
+            let status = std::process::Command::new("/bin/sh")
+                .args(["-n", "-c", cmd])
+                .status()
+                .expect("spawn /bin/sh");
+            assert!(status.success(), "{name} failed `/bin/sh -n` syntax check");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wsl_fallback_recovers_from_dead_interop_socket() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixListener;
+
+        let base = std::env::temp_dir().join(format!("sbm_mw_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let no_dmi = base.join("no-dmi");
+        let binfmt = base.join("bf");
+        let wsl_run = base.join("r");
+        let ps_bin_dir = base.join("mntc/Windows/System32/WindowsPowerShell/v1.0");
+        std::fs::create_dir_all(&binfmt).unwrap();
+        std::fs::create_dir_all(&wsl_run).unwrap();
+        std::fs::create_dir_all(&ps_bin_dir).unwrap();
+        std::fs::write(binfmt.join("WSLInterop"), "enabled\n").unwrap();
+
+        let dead_sock = wsl_run.join("1_interop");
+        let live_sock = wsl_run.join("2_interop");
+        let _l1 = UnixListener::bind(&dead_sock).unwrap();
+        let _l2 = UnixListener::bind(&live_sock).unwrap();
+
+        let stub_ps = ps_bin_dir.join("powershell.exe");
+        std::fs::write(
+            &stub_ps,
+            format!(
+                "#!/bin/sh\nif [ \"${{WSL_INTEROP:-}}\" = \"{}\" ]; then printf '%s\\n' '{{\"arrays\":[{{\"Use\":3,\"MemoryDevices\":2}}],\"modules\":[{{\"DeviceLocator\":\"DIMM_A1\",\"Manufacturer\":\"Samsung\",\"Capacity\":17179869184,\"ConfiguredClockSpeed\":5600,\"SMBIOSMemoryType\":34}}]}}'; exit 0; fi\nexit 1\n",
+                live_sock.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub_ps, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let cmd = LINUX_MEM_HW_CMD
+            .replace("/sys/firmware/dmi/tables/DMI", no_dmi.to_str().unwrap())
+            .replace("/proc/sys/fs/binfmt_misc", binfmt.to_str().unwrap())
+            .replace("/mnt/c", base.join("mntc").to_str().unwrap())
+            .replace("/run/WSL", wsl_run.to_str().unwrap());
+
+        let out = std::process::Command::new("/bin/sh")
+            .env("PATH", "/usr/bin:/bin")
+            .env("WSL_INTEROP", dead_sock.to_str().unwrap())
+            .args(["-c", &cmd])
+            .output()
+            .expect("run sh");
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+        let inv = parse_auto(&String::from_utf8_lossy(&out.stdout));
+        assert_eq!(inv.total_slots, Some(2));
+        assert_eq!(inv.populated_count(), 1);
+        assert_eq!(inv.slots[0].manufacturer.as_deref(), Some("Samsung"));
+        assert_eq!(inv.slots[0].speed_mts, Some(5600));
     }
 
     #[test]

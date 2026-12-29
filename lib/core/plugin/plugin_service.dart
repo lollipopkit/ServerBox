@@ -550,7 +550,7 @@ final class PluginService {
   static const _maxExecOutputBytes = 8 * 1024 * 1024;
   static const _defaultHttpTimeoutSecs = 30;
   static const _maxHttpTimeoutSecs = 60;
-  static const _probeBatchTimeout = Duration(seconds: 20);
+  static const _probeBatchTimeout = Duration(seconds: 30);
 
   final PluginFfiAdapter _ffi;
   final Dio _dio;
@@ -2431,118 +2431,20 @@ final class PluginService {
 
   /// Resolves the target [CommandExec] and optional server metadata shared by
   /// `_handleExec`, `_handleJobRun`, and `_handleExecRoot`.
-  static final Expando<Future<({bool isRoot, String? user})?>>
-  _execIdentityCache = Expando<Future<({bool isRoot, String? user})?>>(
-    'pluginExecIdentity',
-  );
-  static Future<({bool isRoot, String? user})?>? _localIdentityCache;
-  static const _identityProbeTimeout = Duration(seconds: 5);
-  static final _validPosixUserRe = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$');
-
-  /// Resolves the live OS identity (`uid == 0` and username) for root-elevated
-  /// plugin execution rather than assuming an unrelated SSH route's username.
-  ///
-  /// - [SshExec]: reads the live authenticated `SSHClient.username`.
-  /// - `MonitorExec` / [LocalExec]: probes `id -u` / `id -un` once per exec
-  ///   instance (or once per process for `#local`), caching only successful
-  ///   probes so transient failures recover.
+  /// Delegates to [PrivilegedExec.resolveIdentity] so plugin, container, and
+  /// power flows share the same live OS identity probe and cache.
   @visibleForTesting
   static Future<({bool isRoot, String? user})> resolveExecIdentityForRoot(
     CommandExec exec, {
     Spi? spi,
     Future<void>? cancel,
     Duration? probeTimeout,
-  }) async {
-    if (exec is SshExec) {
-      final liveUser = exec.client.username.trim();
-      final user = liveUser.isNotEmpty
-          ? liveUser
-          : (spi != null ? SpiRouteQuery.primarySshUserOf(spi)?.trim() : null);
-      final normalized =
-          (user != null && _validPosixUserRe.hasMatch(user)) ? user : null;
-      return (isRoot: normalized == 'root', user: normalized);
-    }
-    final cacheLocal = exec is LocalExec && !exec.inRootfs;
-    if (exec is LocalExec && Platform.isWindows) {
-      final raw = Platform.environment['USERNAME']?.trim();
-      final normalized =
-          (raw != null && _validPosixUserRe.hasMatch(raw)) ? raw : null;
-      return (isRoot: false, user: normalized);
-    }
-
-    Future<({bool isRoot, String? user})?> future;
-    final cached = cacheLocal ? _localIdentityCache : _execIdentityCache[exec];
-    if (cached != null) {
-      future = cached;
-    } else {
-      future = _probePosixIdentity(
-        exec,
-        timeout: probeTimeout ?? _identityProbeTimeout,
-      );
-      if (cacheLocal) {
-        _localIdentityCache = future;
-      } else {
-        _execIdentityCache[exec] = future;
-      }
-      unawaited(
-        future.then((res) {
-          if (res != null) return;
-          if (cacheLocal) {
-            if (identical(_localIdentityCache, future)) {
-              _localIdentityCache = null;
-            }
-          } else if (identical(_execIdentityCache[exec], future)) {
-            _execIdentityCache[exec] = null;
-          }
-        }),
-      );
-    }
-
-    final probed = cancel == null
-        ? await future
-        : await Future.any<({bool isRoot, String? user})?>([
-            future,
-            cancel.then((_) => null),
-          ]);
-    return probed ?? (isRoot: false, user: null);
-  }
-
-  static Future<({bool isRoot, String? user})?> _probePosixIdentity(
-    CommandExec exec, {
-    required Duration timeout,
-  }) async {
-    final probeCancel = Completer<void>();
-    final timer = Timer(timeout, () {
-      if (!probeCancel.isCompleted) probeCancel.complete();
-    });
-    try {
-      final res = await _runPosixSh(
-        exec,
-        'id -u 2>/dev/null && (id -un 2>/dev/null || true)',
-        cancel: probeCancel.future,
-      ).timeout(timeout);
-      if (!res.succeeded) return null;
-      final lines = const LineSplitter()
-          .convert(res.stdout)
-          .map((l) => l.trim())
-          .where((l) => l.isNotEmpty)
-          .toList(growable: false);
-      if (lines.isEmpty) return null;
-      final uid = int.tryParse(lines.first);
-      if (uid == null || uid < 0) return null;
-      final rawUser = lines.length > 1 ? lines[1] : (uid == 0 ? 'root' : null);
-      final user =
-          (rawUser != null && _validPosixUserRe.hasMatch(rawUser))
-          ? rawUser
-          : null;
-      return (isRoot: uid == 0, user: user);
-    } catch (_) {
-      if (!probeCancel.isCompleted) probeCancel.complete();
-      return null;
-    } finally {
-      timer.cancel();
-    }
-  }
+  }) => PrivilegedExec.resolveIdentity(
+    exec,
+    spi: spi,
+    cancel: cancel,
+    probeTimeout: probeTimeout,
+  );
 
   Future<
     ({

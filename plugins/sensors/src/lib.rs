@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 #[cfg(target_arch = "wasm32")]
 const MAX_METRIC_SENSORS: usize = 32;
 #[cfg(target_arch = "wasm32")]
-const SENSORS_PROBE_VER: f64 = 2.0;
+const SENSORS_PROBE_VER: f64 = 3.0;
 
 fn patch_from(obj: Value) -> UiActionResult {
     UiActionResult::from_object(obj)
@@ -257,7 +257,7 @@ mod guest {
     fn probe_live_chips() -> Result<Vec<SensorChip>, Error> {
         let out = shell::exec(model::LIVE_SENSORS_CMD, None)?;
         let stdout = String::from_utf8_lossy(&out.stdout);
-        let trimmed = stdout.trim();
+        let trimmed = stdout.trim_start_matches('\u{FEFF}').trim();
         if out.status != 0 {
             if trimmed.is_empty() {
                 // Fallback for native Windows hosts (`cmd.exe` rejects POSIX syntax).
@@ -266,7 +266,7 @@ mod guest {
                     return Err(Error::Internal("sensors live probe failed".into()));
                 }
                 let win_stdout = String::from_utf8_lossy(&win_out.stdout);
-                let win_trimmed = win_stdout.trim();
+                let win_trimmed = win_stdout.trim_start_matches('\u{FEFF}').trim();
                 if win_trimmed.is_empty() {
                     return Ok(Vec::new());
                 }
@@ -470,7 +470,7 @@ mod guest {
                     priority: 90,
                     dedup_key: Some("linux:lm-sensors".into()),
                     requires_root: false,
-                    timeout_ms: 4000,
+                    timeout_ms: 8000,
                 },
                 probes::ProbeDef {
                     id: "win-sensors".into(),
@@ -480,7 +480,7 @@ mod guest {
                     priority: 90,
                     dedup_key: Some("windows:wmi-temp-probe".into()),
                     requires_root: false,
-                    timeout_ms: 5000,
+                    timeout_ms: 8000,
                 },
             ])
         }
@@ -494,9 +494,16 @@ mod guest {
                     continue;
                 }
                 let stdout = String::from_utf8_lossy(&out.stdout);
+                let trimmed = stdout.trim_start_matches('\u{FEFF}').trim();
                 let chips = match item.probe_id.as_str() {
-                    "lm-sensors" => model::parse_lm_sensors(&stdout),
-                    "win-sensors" => model::parse_windows_probes(&stdout),
+                    "lm-sensors" => {
+                        if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                            model::parse_windows_probes(trimmed)
+                        } else {
+                            model::parse_lm_sensors(&stdout)
+                        }
+                    }
+                    "win-sensors" => model::parse_windows_probes(trimmed),
                     _ => continue,
                 };
                 publish_chips(&chips)?;

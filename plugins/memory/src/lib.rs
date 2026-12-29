@@ -21,6 +21,8 @@ use sbm_plugin_sdk::{
 use serde_json::{Value, json};
 
 const MAX_UI_SLOTS: usize = 256;
+#[cfg(target_arch = "wasm32")]
+const MEMORY_PROBE_VER: f64 = 2.0;
 
 fn patch_from(obj: Value) -> UiActionResult {
     UiActionResult::from_object(obj)
@@ -672,12 +674,12 @@ mod guest {
     fn probe_live_non_root() -> Result<MemoryInventory, Error> {
         let out = shell::exec(model::LIVE_POSIX_MEM_HW_CMD, None)?;
         let stdout = String::from_utf8_lossy(&out.stdout);
-        let trimmed = stdout.trim();
+        let trimmed = stdout.trim_start_matches('\u{FEFF}').trim();
         if trimmed.is_empty() && out.status != 0 {
             // Fallback for native Windows hosts where `cmd.exe` rejects POSIX syntax.
             let win_out = shell::exec(model::WINDOWS_MEM_HW_CMD, None)?;
             let win_stdout = String::from_utf8_lossy(&win_out.stdout);
-            if win_stdout.trim().is_empty() && win_out.status != 0 {
+            if win_stdout.trim_start_matches('\u{FEFF}').trim().is_empty() && win_out.status != 0 {
                 return Err(Error::Internal("memory live probe failed".into()));
             }
             return Ok(model::parse_auto(&win_stdout));
@@ -688,7 +690,7 @@ mod guest {
     fn probe_live_root() -> Result<MemoryInventory, Error> {
         let out = root::exec(model::LINUX_ROOT_MEM_HW_CMD)?;
         let stdout = String::from_utf8_lossy(&out.stdout);
-        if stdout.trim().is_empty() && out.status != 0 {
+        if stdout.trim_start_matches('\u{FEFF}').trim().is_empty() && out.status != 0 {
             let stderr = String::from_utf8_lossy(&out.stderr);
             let msg = stderr.trim();
             return Err(Error::Internal(if msg.is_empty() {
@@ -707,6 +709,13 @@ mod guest {
                 key: "plugin.serverbox.memory.installed_count".into(),
                 labels: Vec::new(),
                 value: metrics::MetricValue::Gauge(installed as f64),
+                ts_ms: 0,
+                unit: None,
+            },
+            metrics::MetricSample {
+                key: "plugin.serverbox.memory.probe_ver".into(),
+                labels: Vec::new(),
+                value: metrics::MetricValue::Gauge(MEMORY_PROBE_VER),
                 ts_ms: 0,
                 unit: None,
             },
@@ -928,11 +937,17 @@ mod guest {
                     let mut total_bytes: u64 = 0;
                     let mut summary: Option<String> = None;
                     let mut requires_root = false;
+                    let mut has_current_ver = false;
                     for s in &samples {
                         if s.ts_ms < batch_ts {
                             continue;
                         }
                         match (s.key.as_str(), &s.value) {
+                            ("plugin.serverbox.memory.probe_ver", metrics::MetricValue::Gauge(v))
+                                if v.is_finite() && *v >= MEMORY_PROBE_VER =>
+                            {
+                                has_current_ver = true;
+                            }
                             ("plugin.serverbox.memory.total_slots", metrics::MetricValue::Gauge(v))
                                 if v.is_finite() && *v > 0.0 =>
                             {
@@ -955,16 +970,20 @@ mod guest {
                             _ => {}
                         }
                     }
-                    let node = build_card_node(
-                        installed,
-                        total_slots,
-                        total_bytes,
-                        summary.as_deref(),
-                        requires_root,
-                        lang,
-                    );
-                    return serde_json::to_string(&node)
-                        .map_err(|e| Error::Internal(e.to_string()));
+                    // Only honor a cached empty non-root result when it was written
+                    // by the current probe version (which includes WSL2 fallback).
+                    if installed > 0 || requires_root || has_current_ver {
+                        let node = build_card_node(
+                            installed,
+                            total_slots,
+                            total_bytes,
+                            summary.as_deref(),
+                            requires_root,
+                            lang,
+                        );
+                        return serde_json::to_string(&node)
+                            .map_err(|e| Error::Internal(e.to_string()));
+                    }
                 }
             }
 
@@ -997,7 +1016,7 @@ mod guest {
                     priority: 70,
                     dedup_key: Some("linux:dmi-memory".into()),
                     requires_root: false,
-                    timeout_ms: 4000,
+                    timeout_ms: 8000,
                 },
                 probes::ProbeDef {
                     id: "memory-darwin".into(),
@@ -1017,7 +1036,7 @@ mod guest {
                     priority: 70,
                     dedup_key: Some("windows:wmi-memory".into()),
                     requires_root: false,
-                    timeout_ms: 6000,
+                    timeout_ms: 8000,
                 },
             ])
         }
