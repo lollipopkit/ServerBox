@@ -62,10 +62,12 @@ class PluginL10nAuditTest(unittest.TestCase):
             self.assertEqual(chk.find_unused_plugin_keys(str(toml_path), [str(pdir / "src")]), [])
             self.assertEqual(chk.find_legacy_plugin_l10n_calls([str(pdir)]), [])
 
-            # Commented-out, literal-embedded, or wrong-arity calls do not count as usage.
+            # Commented-out, literal-embedded, unrelated-receiver, CommonL10n, or wrong-arity calls do not count as usage.
             (pdir / "src" / "lib.rs").write_text(
                 'fn f<\'a>(t: L10n) {\n'
-                '    let _ = other.title(123);\n'
+                '    let _ = other.title();\n'
+                '    let _ = CommonL10n(lang).title();\n'
+                '    let _ = t.title(123);\n'
                 '    let _ = "t.title()";\n'
                 '    let _ = r#"t.count_msg(1)"#;\n'
                 '    /* t.count_msg(1) */\n'
@@ -76,6 +78,19 @@ class PluginL10nAuditTest(unittest.TestCase):
                 chk.find_unused_plugin_keys(str(toml_path), [str(pdir / "src")]),
                 ["title", "count_msg"],
             )
+
+            # Inline `L10n(...)` (including nested calls) and `l10n` receivers are accepted.
+            (pdir / "src" / "lib.rs").write_text(
+                'fn f(lang: Lang) {\n'
+                '    let l10n = L10n(lang);\n'
+                '    let _ = (\n'
+                '        L10n(Lang::from_tag(&sbm::app::host::locale())).title(),\n'
+                '        l10n.count_msg(2),\n'
+                '    );\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(chk.find_unused_plugin_keys(str(toml_path), [str(pdir / "src")]), [])
 
             # Real legacy call reports accurate line number past multiline raw string.
             (pdir / "src" / "lib.rs").write_text(

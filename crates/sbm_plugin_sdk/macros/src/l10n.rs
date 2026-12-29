@@ -73,11 +73,13 @@ pub fn normalize_rel_path(raw: &str) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
-/// Parses a Rust string or raw-string literal token (`"..."` or `r#"..."#`).
+/// Parses a Rust string or raw-string literal token (`"..."` or `r#"..."#`),
+/// decoding all valid Rust string escapes (`\\`, `\"`, `\'`, `\n`, `\r`, `\t`,
+/// `\0`, `\xHH`, `\u{...}`, and `\<newline>` string continuations).
 pub fn parse_rust_str_lit(raw: &str) -> Option<String> {
     if let Some(rest) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
         let mut out = String::with_capacity(rest.len());
-        let mut chars = rest.chars();
+        let mut chars = rest.chars().peekable();
         while let Some(c) = chars.next() {
             if c == '\\' {
                 match chars.next()? {
@@ -87,8 +89,72 @@ pub fn parse_rust_str_lit(raw: &str) -> Option<String> {
                     'n' => out.push('\n'),
                     'r' => out.push('\r'),
                     't' => out.push('\t'),
+                    '0' => out.push('\0'),
+                    'x' => {
+                        let h1 = chars.next()?;
+                        let h2 = chars.next()?;
+                        if !h1.is_ascii_hexdigit() || !h2.is_ascii_hexdigit() {
+                            return None;
+                        }
+                        let mut buf = [0u8; 2];
+                        buf[0] = h1 as u8;
+                        buf[1] = h2 as u8;
+                        let val = u8::from_str_radix(std::str::from_utf8(&buf).ok()?, 16).ok()?;
+                        // Rust string literals only allow 7-bit ASCII `\x00`..=`\x7F`.
+                        if val > 0x7f {
+                            return None;
+                        }
+                        out.push(val as char);
+                    }
+                    'u' => {
+                        if chars.next()? != '{' {
+                            return None;
+                        }
+                        let mut hex = String::with_capacity(6);
+                        let mut first = true;
+                        loop {
+                            let ch = chars.next()?;
+                            if ch == '}' {
+                                break;
+                            }
+                            if ch == '_' {
+                                // Underscores are only valid after the first hex digit.
+                                if first {
+                                    return None;
+                                }
+                                continue;
+                            }
+                            if !ch.is_ascii_hexdigit() || hex.len() >= 6 {
+                                return None;
+                            }
+                            hex.push(ch);
+                            first = false;
+                        }
+                        if hex.is_empty() {
+                            return None;
+                        }
+                        let code = u32::from_str_radix(&hex, 16).ok()?;
+                        out.push(char::from_u32(code)?);
+                    }
+                    '\n' => {
+                        skip_rust_string_continuation(&mut chars)?;
+                    }
+                    '\r' => {
+                        if chars.next()? != '\n' {
+                            return None;
+                        }
+                        skip_rust_string_continuation(&mut chars)?;
+                    }
                     _ => return None,
                 }
+            } else if c == '"' {
+                // Unescaped quote inside body means multiple tokens (e.g. `"a"b"`).
+                return None;
+            } else if c == '\r' {
+                if chars.next()? != '\n' {
+                    return None;
+                }
+                out.push('\n');
             } else {
                 out.push(c);
             }
@@ -101,9 +167,48 @@ pub fn parse_rust_str_lit(raw: &str) -> Option<String> {
         let body = body.strip_prefix('"')?;
         let suffix = format!("\"{}", "#".repeat(hashes));
         let body = body.strip_suffix(&suffix)?;
-        return Some(body.to_owned());
+        if body.contains(&suffix) {
+            return None;
+        }
+        return normalize_rust_raw_crlf(body);
     }
     None
+}
+
+fn normalize_rust_raw_crlf(s: &str) -> Option<String> {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\r' {
+            if chars.next()? != '\n' {
+                return None;
+            }
+            out.push('\n');
+        } else {
+            out.push(c);
+        }
+    }
+    Some(out)
+}
+
+fn skip_rust_string_continuation(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+) -> Option<()> {
+    while let Some(&next) = chars.peek() {
+        match next {
+            ' ' | '\t' | '\n' => {
+                chars.next();
+            }
+            '\r' => {
+                chars.next();
+                if chars.next()? != '\n' {
+                    return None;
+                }
+            }
+            _ => break,
+        }
+    }
+    Some(())
 }
 
 pub fn is_valid_snake_ident(s: &str) -> bool {
@@ -832,14 +937,52 @@ mod tests {
     fn parses_rust_str_lit_and_rejects_backslashes_and_non_strings() {
         assert_eq!(parse_rust_str_lit(r#""l10n.toml""#).as_deref(), Some("l10n.toml"));
         assert_eq!(parse_rust_str_lit(r#""a\'b\"c\\d""#).as_deref(), Some("a'b\"c\\d"));
+        assert_eq!(parse_rust_str_lit(r#""a\0b""#).as_deref(), Some("a\0b"));
         assert_eq!(parse_rust_str_lit("r#\"dir/l10n.toml\"#").as_deref(), Some("dir/l10n.toml"));
         assert_eq!(parse_rust_str_lit("b\"l10n.toml\""), None);
         assert_eq!(parse_rust_str_lit("c\"l10n.toml\""), None);
         assert_eq!(parse_rust_str_lit("123"), None);
 
+        // Hex, Unicode, and line-continuation escapes resolve identically to plain paths.
+        let plain = normalize_rel_path(&parse_rust_str_lit(r#""l10n.toml""#).unwrap()).unwrap();
+        for escaped in [
+            r#""l10n\x2etoml""#,
+            r#""l10n\u{2e}toml""#,
+            r#""l10n\u{00_2E}toml""#,
+            "\"l10n\\\n    .toml\"",
+            "\"l10n\\\r\n\t\n  .toml\"",
+        ] {
+            let decoded = parse_rust_str_lit(escaped)
+                .unwrap_or_else(|| panic!("expected valid Rust string escape: {escaped}"));
+            assert_eq!(normalize_rel_path(&decoded).unwrap(), plain);
+        }
+
+        // Unescaped CRLF is normalized to LF in both regular and raw strings.
+        assert_eq!(parse_rust_str_lit("\"a\r\nb\"").as_deref(), Some("a\nb"));
+        assert_eq!(parse_rust_str_lit("r#\"a\r\nb\"#").as_deref(), Some("a\nb"));
+
+        // Invalid Rust string escapes, bare CR, and unescaped inner delimiters are rejected.
+        for bad in [
+            r#""\x80""#,
+            r#""\x2""#,
+            r#""\xZZ""#,
+            r#""\u{}""#,
+            r#""\u{_41}""#,
+            r#""\u{D800}""#,
+            r#""\u{110000}""#,
+            r#""\u{0000041}""#,
+            "\"a\\\r b\"",
+            "\"a\rb\"",
+            "r\"a\rb\"",
+            "\"a\"b\"",
+            "r\"a\"b\"",
+        ] {
+            assert_eq!(parse_rust_str_lit(bad), None, "expected None for {bad}");
+        }
+
         assert!(normalize_rel_path(r"i18n\l10n.toml").is_err());
         assert!(normalize_rel_path(r"..\secret.toml").is_err());
-        assert!(normalize_rel_path("a\0b.toml").is_err());
+        assert!(normalize_rel_path(&parse_rust_str_lit(r#""a\0b.toml""#).unwrap()).is_err());
     }
 
     #[test]

@@ -6096,6 +6096,25 @@ uk = "Невідома дія: {action}"
 # Busy reasons, validation errors & safety refusals (`model.rs`)
 # ---------------------------------------------------------------------------
 
+[busy_swap]
+en = "Swap"
+zh = "交换空间"
+zh-TW = "交換空間"
+az = "Swap sahəsi"
+de = "Auslagerungsspeicher"
+es = "Memoria de intercambio"
+fa = "حافظه swap"
+fr = "Mémoire d’échange"
+id = "Memori swap"
+it = "Memoria di scambio"
+ja = "スワップ"
+ko = "스왑"
+nl = "Wisselgeheugen"
+pt = "Memória swap"
+ru = "Подкачка"
+tr = "Takas"
+uk = "Підкачка"
+
 [busy_raid_member]
 en = "RAID member"
 zh = "RAID 成员"

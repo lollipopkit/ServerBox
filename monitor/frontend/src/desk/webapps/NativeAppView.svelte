@@ -108,7 +108,10 @@
         resetAssetCache()
         depsReport = null
         depsProbeState = 'idle'
+        depsModalPending = false
         depsModalOpen = false
+        depsError = null
+        depsErrorPreselect = []
         void load(true)
         void loadDeps()
       })
@@ -147,6 +150,7 @@
   let depsReport = $state<AppDepCheckReport | null>(null)
   let depsProbeState = $state<'idle' | 'loading' | 'loaded' | 'none' | 'error'>('idle')
   let depsModalOpen = $state(false)
+  let depsModalPending = false
   let depsPreselect = $state<string[]>([])
   let depsError = $state<string | null>(null)
   let depsErrorPreselect = $state<string[]>([])
@@ -321,6 +325,8 @@
   async function loadDeps(surfaceError = false) {
     if (!supportsAppDeps) {
       depsSeq += 1
+      depsModalPending = false
+      depsModalOpen = false
       depsReport = null
       depsProbeState = 'none'
       depsError = null
@@ -334,10 +340,21 @@
       depsReport = rep
       depsProbeState = rep ? 'loaded' : 'none'
       depsError = null
+      if (!rep) {
+        depsModalOpen = false
+      }
+      if (depsModalPending) {
+        depsModalPending = false
+        if (rep) {
+          depsModalOpen = true
+        }
+      }
     } catch (e) {
       if (destroyed || mySeq !== depsSeq) return
+      const pending = depsModalPending
+      depsModalPending = false
       depsProbeState = 'error'
-      if (surfaceError) {
+      if (surfaceError || pending) {
         depsError = errorText(e)
       }
       // Background dependency probing stays non-fatal and never blocks the plugin UI.
@@ -348,12 +365,13 @@
     depsPreselect = preselect
     depsErrorPreselect = preselect
     depsError = null
-    if (!depsReport) {
-      await loadDeps(true)
-    }
-    if (!destroyed && depsReport) {
+    if (depsReport) {
+      depsModalPending = false
       depsModalOpen = true
+      return
     }
+    depsModalPending = true
+    await loadDeps(true)
   }
 
   async function handleToolbarRefresh() {
@@ -627,6 +645,7 @@
   onDestroy(() => {
     destroyed = true
     seq += 1
+    depsModalPending = false
     stopJobPoll()
     clearSudoPrompt()
     for (const url of ownedObjectUrls) {

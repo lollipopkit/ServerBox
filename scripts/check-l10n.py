@@ -505,10 +505,11 @@ def find_unused_plugin_keys(toml_path, search_dirs, *, is_sdk_common=False):
                 with open(full, encoding="utf-8") as rf:
                     corpus_parts.append(strip_rust_comments_and_literals(rf.read()))
     corpus = "\n".join(corpus_parts)
+    balanced_args = r"(?:[^()]|\((?:[^()]|\([^()]*\))*\))*"
     receiver = (
-        r"(?:common\s*\(\s*\)|CommonL10n\s*\([^)]*\)|\b(?:c|common))\s*\."
+        rf"\b(?:common\s*\(\s*\)|CommonL10n\s*\({balanced_args}\)|c|common)\s*\."
         if is_sdk_common
-        else r"\."
+        else rf"\b(?:L10n\s*\({balanced_args}\)|t|l10n)\s*\."
     )
     unused = []
     for key, table in data.items():

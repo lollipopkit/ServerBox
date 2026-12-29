@@ -2224,7 +2224,7 @@ pub fn busy_reason_label(code: &str, lang: Lang) -> &'static str {
     let t = L10n(lang);
     match code {
         "mounted" => t.mounted(),
-        "swap" => "Swap",
+        "swap" => t.busy_swap(),
         "raidMember" => t.busy_raid_member(),
         "poolMember" => t.busy_pool_member(),
         "systemPartition" => t.busy_system_partition(),
