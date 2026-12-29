@@ -18,7 +18,6 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/status/cpu.dart';
 import 'package:server_box/data/model/server/status/disk.dart';
 import 'package:server_box/data/model/server/status/memory.dart';
-import 'package:server_box/data/model/server/status/memory_hardware.dart';
 import 'package:server_box/data/model/server/status/status_history.dart';
 import 'package:server_box/data/model/server/status/swap_area.dart';
 import 'package:server_box/data/model/server/system.dart';
@@ -1662,95 +1661,6 @@ void main() {
     expect(find.textContaining('-2'), findsOneWidget);
     // Read-only detail row has no selection check icon.
     expect(find.byIcon(Icons.check), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('physical memory modules expose slot button and detail sheet (#2436)', (
-    tester,
-  ) async {
-    await pump(
-      tester,
-      size: const Size(1200, 900),
-      status: () {
-        final status = statusOf()
-          ..mem = const Memory(total: 64 << 20, free: 32 << 20, avail: 40 << 20)
-          ..memHw = const MemoryHardware(
-            totalSlots: 4,
-            modules: [
-              MemoryModule(
-                locator: 'DIMM_A2',
-                manufacturer: 'Samsung',
-                partNumber: 'M323R4GA3BB0-CQKOL',
-                memType: 'DDR5',
-                sizeBytes: 32 << 30,
-                speedMts: 4800,
-              ),
-              MemoryModule(
-                locator: 'DIMM_B2',
-                manufacturer: 'SK Hynix',
-                memType: 'DDR5',
-                sizeBytes: 32 << 30,
-                speedMts: 4800,
-              ),
-            ],
-          );
-        final now = DateTime.now().millisecondsSinceEpoch;
-        for (var i = 0; i < 2; i++) {
-          status.history.add(
-            StatusHistorySample(
-              timeMs: now - (2 - i) * 3000,
-              cpu: 10,
-              mem: 38,
-            ),
-          );
-        }
-        return status;
-      },
-    );
-
-    await tester.tap(find.text(libL10n.memory).first);
-    await settle(tester);
-
-    expect(find.byType(ServerDetailDeviceButton), findsOneWidget);
-    expect(find.text('2/4 slots'), findsOneWidget);
-
-    await tester.tap(find.byType(ServerDetailDeviceButton));
-    await settle(tester);
-
-    expect(find.text('Samsung · M323R4GA3BB0-CQKOL'), findsOneWidget);
-    expect(find.textContaining('DDR5 · 4800 MT/s · DIMM_A2'), findsOneWidget);
-    expect(find.text('SK Hynix'), findsOneWidget);
-    expect(find.textContaining('DDR5 · 4800 MT/s · DIMM_B2'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('memory focus hides slot button when physical module info is unavailable (#2436)', (
-    tester,
-  ) async {
-    await pump(
-      tester,
-      size: const Size(1200, 900),
-      status: () {
-        final status = statusOf()
-          ..mem = const Memory(total: 16 << 20, free: 8 << 20, avail: 10 << 20);
-        final now = DateTime.now().millisecondsSinceEpoch;
-        for (var i = 0; i < 2; i++) {
-          status.history.add(
-            StatusHistorySample(
-              timeMs: now - (2 - i) * 3000,
-              cpu: 10,
-              mem: 38,
-            ),
-          );
-        }
-        return status;
-      },
-    );
-
-    await tester.tap(find.text(libL10n.memory).first);
-    await settle(tester);
-
-    expect(find.byType(ServerDetailDeviceButton), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

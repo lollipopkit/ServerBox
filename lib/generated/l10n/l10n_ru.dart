@@ -7890,9 +7890,4 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Добавить запасной маршрут';
-
-  @override
-  String memSlotsFmt(int populated, int total) {
-    return '$populated/$total слотов';
-  }
 }

@@ -9,9 +9,6 @@ export interface SystemMetrics {
   // index identifies the core because the wire format has no ID or label.
   cpu_cores?: { used: number; total: number; usage_percent: number | null }[];
   memory: MemoryMetrics;
-  // Physical memory inventory (slots, vendor, capacity, speed). Absent on older
-  // agents or hosts without readable SMBIOS/hardware tables.
-  mem_hw?: MemoryHardware;
   swap: SwapMetrics;
   // Each area `swap` adds up (Linux). Absent on older agents.
   swap_areas?: SwapArea[];
@@ -47,20 +44,6 @@ export interface SystemMetrics {
   custom_cmds?: CustomCmdOutput[];
   /// Top CPU-consuming processes sampled with metrics.
   top_procs?: TopProcess[];
-}
-
-export interface MemoryModule {
-  locator?: string | null;
-  manufacturer?: string | null;
-  part_number?: string | null;
-  mem_type?: string | null;
-  size_bytes: number;
-  speed_mts?: number | null;
-}
-
-export interface MemoryHardware {
-  total_slots?: number | null;
-  modules: MemoryModule[];
 }
 
 export interface TopProcess {

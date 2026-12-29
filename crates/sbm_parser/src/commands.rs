@@ -32,9 +32,6 @@ pub const DISKIO: &str = "diskio";
 /// The machine's own interface addresses, so a server reached at a private
 /// address can still say where it is — see `common::parse_ips`
 pub const IP: &str = "ip";
-/// Physical memory inventory (slots, vendor, capacity, speed) — collected on
-/// the slow extended cadence because DIMM topology is static hardware.
-pub const MEM_HW: &str = "memHw";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandSpec {
@@ -51,7 +48,7 @@ pub struct CommandSpec {
 ///
 /// Both callers refresh these on a slow cadence instead: the app on a timer
 /// (minutes), the monitor on its extended cycle.
-pub const EXTENDED: &[&str] = &[IP, MEM_HW];
+pub const EXTENDED: &[&str] = &[IP];
 
 impl CommandSpec {
     /// Whether this command belongs to the extended function rather than the
@@ -186,13 +183,6 @@ pub const LINUX: &[CommandSpec] = &[
         // asking for less output is free.
         cmd: "ip -o addr show scope global 2>/dev/null || ifconfig 2>/dev/null || hostname -I 2>/dev/null",
     },
-    CommandSpec {
-        key: MEM_HW,
-        // Prefer direct sysfs SMBIOS bytes (no dmidecode binary required when
-        // readable); fall back to dmidecode or passwordless `sudo -n dmidecode`
-        // with sbin directories on PATH for non-root SSH sessions.
-        cmd: r#"(PATH="$PATH:/usr/sbin:/sbin"; if [ -r /sys/firmware/dmi/tables/DMI ] && command -v base64 >/dev/null 2>&1 && b64=$(dd if=/sys/firmware/dmi/tables/DMI bs=1024 count=256 2>/dev/null | base64 2>/dev/null) && [ -n "$b64" ]; then printf '__SBM_DMI_B64__\n%s\n' "$b64"; else dmidecode -t 16,17 2>/dev/null || sudo -n dmidecode -t 16,17 2>/dev/null || true; fi)"#,
-    },
 ];
 
 /// BSD/macOS(App `BSDStatusCmdType`)
@@ -243,10 +233,6 @@ pub const BSD: &[CommandSpec] = &[
     // both Darwin and FreeBSD have. Its output carries netmasks and MAC
     // addresses too, which the parser is written to discard.
     CommandSpec { key: IP, cmd: "ifconfig 2>/dev/null" },
-    CommandSpec {
-        key: MEM_HW,
-        cmd: r#"(PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin"; if [ "$(uname)" = "Darwin" ]; then system_profiler SPMemoryDataType -json 2>/dev/null || true; else dmidecode -t 16,17 2>/dev/null || sudo -n dmidecode -t 16,17 2>/dev/null || true; fi)"#,
-    },
 ];
 
 /// Windows PowerShell(App `WindowsStatusCmdType`)
@@ -316,10 +302,6 @@ $cpus | ConvertTo-Json"#,
     CommandSpec {
         key: IP,
         cmd: "Get-NetIPAddress | Select-Object -ExpandProperty IPAddress",
-    },
-    CommandSpec {
-        key: MEM_HW,
-        cmd: r#"@{slots=@(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Where-Object { $_.Use -eq 3 -or $null -eq $_.Use } | ForEach-Object { $_.MemoryDevices });modules=@(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Select-Object DeviceLocator,BankLabel,Manufacturer,PartNumber,Capacity,ConfiguredClockSpeed,Speed,SMBIOSMemoryType,MemoryType)} | ConvertTo-Json -Depth 3 -Compress"#,
     },
 ];
 

@@ -7924,9 +7924,4 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Ausweichroute hinzufügen';
-
-  @override
-  String memSlotsFmt(int populated, int total) {
-    return '$populated/$total Steckplätze';
-  }
 }

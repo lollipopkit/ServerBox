@@ -2187,6 +2187,5 @@
   "routeSwitchAdvancedTitle": "Basculé en mode avancé",
   "routeFailedSetupHop": "Configurer proxy / rebond",
   "routeFailedSetupTailscale": "Configurer Tailscale",
-  "routeFailedAddFallback": "Ajouter une route de secours",
-  "memSlotsFmt": "{populated}/{total} emplacements"
+  "routeFailedAddFallback": "Ajouter une route de secours"
 }

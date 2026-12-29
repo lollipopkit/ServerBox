@@ -7391,11 +7391,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => '添加备用路由';
-
-  @override
-  String memSlotsFmt(int populated, int total) {
-    return '$populated/$total 插槽';
-  }
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14790,9 +14785,4 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get routeFailedAddFallback => '新增備用路由';
-
-  @override
-  String memSlotsFmt(int populated, int total) {
-    return '$populated/$total 插槽';
-  }
 }

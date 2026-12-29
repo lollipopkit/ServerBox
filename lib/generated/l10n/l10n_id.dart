@@ -7773,9 +7773,4 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Tambah rute cadangan';
-
-  @override
-  String memSlotsFmt(int populated, int total) {
-    return '$populated/$total slot';
-  }
 }

@@ -2187,6 +2187,5 @@
   "routeSwitchAdvancedTitle": "已切換至進階模式",
   "routeFailedSetupHop": "設定代理 / 跳板",
   "routeFailedSetupTailscale": "設定 Tailscale",
-  "routeFailedAddFallback": "新增備用路由",
-  "memSlotsFmt": "{populated}/{total} 插槽"
+  "routeFailedAddFallback": "新增備用路由"
 }

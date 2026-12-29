@@ -7931,9 +7931,4 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Añadir ruta alternativa';
-
-  @override
-  String memSlotsFmt(int populated, int total) {
-    return '$populated/$total ranuras';
-  }
 }

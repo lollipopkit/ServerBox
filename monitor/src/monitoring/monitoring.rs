@@ -564,9 +564,6 @@ pub(super) async fn collect_metrics(
             if status.conn.is_none() {
                 status.conn = scripted.conn;
             }
-            if status.mem_hw.is_none() {
-                status.mem_hw = scripted.mem_hw;
-            }
         } else {
             status = scripted;
         }

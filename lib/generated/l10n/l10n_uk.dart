@@ -7884,9 +7884,4 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Додати резервний маршрут';
-
-  @override
-  String memSlotsFmt(int populated, int total) {
-    return '$populated/$total слотів';
-  }
 }

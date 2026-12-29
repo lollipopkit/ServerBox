@@ -26,8 +26,6 @@ use sbm_parser::{ServerStatus, SystemType};
 #[cfg(target_os = "linux")]
 mod linux;
 
-mod mem_hw;
-
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod sysinfo_backend;
 
@@ -59,8 +57,6 @@ pub struct NativeState {
     /// once per sample.
     #[cfg(target_os = "linux")]
     device_tree: Vec<sbm_parser::types::BlockDevice>,
-    /// Static physical memory inventory probed once per monitor process.
-    mem_hw: Option<Option<sbm_parser::types::MemoryHardware>>,
     procs: Option<procs::State>,
 }
 
@@ -76,7 +72,6 @@ impl NativeState {
 /// downstream merging code doesn't need to distinguish the two sources.
 pub fn sample(state: &mut NativeState, system: SystemType) -> ServerStatus {
     let mut status = sample_backend(state, system);
-    status.mem_hw = state.mem_hw.get_or_insert_with(mem_hw::probe).clone();
     #[cfg(target_os = "linux")]
     {
         let procs = state.procs.get_or_insert_with(procs::State::new);

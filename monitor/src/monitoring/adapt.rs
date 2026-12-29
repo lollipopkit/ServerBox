@@ -136,10 +136,6 @@ pub(super) fn adapt_status(
         cpu_usage,
         cpu_cores,
         memory,
-        mem_hw: carry_forward_opt(
-            status.mem_hw,
-            prev_metrics.and_then(|p| p.mem_hw.clone()),
-        ),
         swap,
         swap_areas: status.swap_areas,
         disk,

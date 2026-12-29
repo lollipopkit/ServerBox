@@ -19642,12 +19642,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  MemoryHardware dco_decode_box_autoadd_memory_hardware(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return dco_decode_memory_hardware(raw);
-  }
-
-  @protected
   MoshBridgeEvent dco_decode_box_autoadd_mosh_bridge_event(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_mosh_bridge_event(raw);
@@ -21407,12 +21401,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<MemoryModule> dco_decode_list_memory_module(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return (raw as List<dynamic>).map(dco_decode_memory_module).toList();
-  }
-
-  @protected
   List<MoshPredictedCell> dco_decode_list_mosh_predicted_cell(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_mosh_predicted_cell).toList();
@@ -21873,34 +21861,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       total: dco_decode_u_64(arr[0]),
       free: dco_decode_u_64(arr[1]),
       avail: dco_decode_u_64(arr[2]),
-    );
-  }
-
-  @protected
-  MemoryHardware dco_decode_memory_hardware(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
-    return MemoryHardware(
-      totalSlots: dco_decode_opt_box_autoadd_u_32(arr[0]),
-      modules: dco_decode_list_memory_module(arr[1]),
-    );
-  }
-
-  @protected
-  MemoryModule dco_decode_memory_module(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
-    return MemoryModule(
-      locator: dco_decode_opt_String(arr[0]),
-      manufacturer: dco_decode_opt_String(arr[1]),
-      partNumber: dco_decode_opt_String(arr[2]),
-      memType: dco_decode_opt_String(arr[3]),
-      sizeBytes: dco_decode_u_64(arr[4]),
-      speedMts: dco_decode_opt_box_autoadd_u_32(arr[5]),
     );
   }
 
@@ -22382,12 +22342,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Memory? dco_decode_opt_box_autoadd_memory(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_memory(raw);
-  }
-
-  @protected
-  MemoryHardware? dco_decode_opt_box_autoadd_memory_hardware(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return raw == null ? null : dco_decode_box_autoadd_memory_hardware(raw);
   }
 
   @protected
@@ -24242,38 +24196,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StatusReport dco_decode_status_report(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 29)
-      throw Exception('unexpected arr length: expect 29 but see ${arr.length}');
+    if (arr.length != 28)
+      throw Exception('unexpected arr length: expect 28 but see ${arr.length}');
     return StatusReport(
       cpu: dco_decode_list_cpu_core(arr[0]),
       cpuBrand: dco_decode_list_record_string_u_32(arr[1]),
       mem: dco_decode_opt_box_autoadd_memory(arr[2]),
-      memHw: dco_decode_opt_box_autoadd_memory_hardware(arr[3]),
-      swap: dco_decode_opt_box_autoadd_swap(arr[4]),
-      swapAreas: dco_decode_list_swap_area(arr[5]),
-      disks: dco_decode_list_disk(arr[6]),
-      diskUsed: dco_decode_u_64(arr[7]),
-      diskSize: dco_decode_u_64(arr[8]),
-      blockDevices: dco_decode_list_status_block_device(arr[9]),
-      net: dco_decode_list_net_iface(arr[10]),
-      temps: dco_decode_list_record_string_f_64(arr[11]),
-      conn: dco_decode_opt_box_autoadd_conn(arr[12]),
-      uptime: dco_decode_opt_String(arr[13]),
-      sys: dco_decode_opt_String(arr[14]),
-      osId: dco_decode_opt_String(arr[15]),
-      osIdLike: dco_decode_list_String(arr[16]),
-      host: dco_decode_opt_String(arr[17]),
-      ips: dco_decode_list_String(arr[18]),
-      diskio: dco_decode_list_disk_io_piece(arr[19]),
-      loadAvg: dco_decode_opt_list_prim_f_64_strict(arr[20]),
-      cpuFreqMhz: dco_decode_opt_box_autoadd_f_64(arr[21]),
-      kernel: dco_decode_opt_String(arr[22]),
-      arch: dco_decode_opt_String(arr[23]),
-      topProcs: dco_decode_list_top_process(arr[24]),
-      procSample: dco_decode_opt_box_autoadd_proc_sample(arr[25]),
-      tcpStates: dco_decode_list_record_string_u_64(arr[26]),
-      ifaceAddrs: dco_decode_list_record_string_string(arr[27]),
-      ifaceSpeeds: dco_decode_opt_list_record_string_u_64(arr[28]),
+      swap: dco_decode_opt_box_autoadd_swap(arr[3]),
+      swapAreas: dco_decode_list_swap_area(arr[4]),
+      disks: dco_decode_list_disk(arr[5]),
+      diskUsed: dco_decode_u_64(arr[6]),
+      diskSize: dco_decode_u_64(arr[7]),
+      blockDevices: dco_decode_list_status_block_device(arr[8]),
+      net: dco_decode_list_net_iface(arr[9]),
+      temps: dco_decode_list_record_string_f_64(arr[10]),
+      conn: dco_decode_opt_box_autoadd_conn(arr[11]),
+      uptime: dco_decode_opt_String(arr[12]),
+      sys: dco_decode_opt_String(arr[13]),
+      osId: dco_decode_opt_String(arr[14]),
+      osIdLike: dco_decode_list_String(arr[15]),
+      host: dco_decode_opt_String(arr[16]),
+      ips: dco_decode_list_String(arr[17]),
+      diskio: dco_decode_list_disk_io_piece(arr[18]),
+      loadAvg: dco_decode_opt_list_prim_f_64_strict(arr[19]),
+      cpuFreqMhz: dco_decode_opt_box_autoadd_f_64(arr[20]),
+      kernel: dco_decode_opt_String(arr[21]),
+      arch: dco_decode_opt_String(arr[22]),
+      topProcs: dco_decode_list_top_process(arr[23]),
+      procSample: dco_decode_opt_box_autoadd_proc_sample(arr[24]),
+      tcpStates: dco_decode_list_record_string_u_64(arr[25]),
+      ifaceAddrs: dco_decode_list_record_string_string(arr[26]),
+      ifaceSpeeds: dco_decode_opt_list_record_string_u_64(arr[27]),
     );
   }
 
@@ -26946,14 +26899,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  MemoryHardware sse_decode_box_autoadd_memory_hardware(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    return (sse_decode_memory_hardware(deserializer));
-  }
-
-  @protected
   MoshBridgeEvent sse_decode_box_autoadd_mosh_bridge_event(
     SseDeserializer deserializer,
   ) {
@@ -29236,20 +29181,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<MemoryModule> sse_decode_list_memory_module(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    var len_ = sse_decode_i_32(deserializer);
-    var ans_ = <MemoryModule>[];
-    for (var idx_ = 0; idx_ < len_; ++idx_) {
-      ans_.add(sse_decode_memory_module(deserializer));
-    }
-    return ans_;
-  }
-
-  @protected
   List<MoshPredictedCell> sse_decode_list_mosh_predicted_cell(
     SseDeserializer deserializer,
   ) {
@@ -30126,33 +30057,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  MemoryHardware sse_decode_memory_hardware(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_totalSlots = sse_decode_opt_box_autoadd_u_32(deserializer);
-    var var_modules = sse_decode_list_memory_module(deserializer);
-    return MemoryHardware(totalSlots: var_totalSlots, modules: var_modules);
-  }
-
-  @protected
-  MemoryModule sse_decode_memory_module(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_locator = sse_decode_opt_String(deserializer);
-    var var_manufacturer = sse_decode_opt_String(deserializer);
-    var var_partNumber = sse_decode_opt_String(deserializer);
-    var var_memType = sse_decode_opt_String(deserializer);
-    var var_sizeBytes = sse_decode_u_64(deserializer);
-    var var_speedMts = sse_decode_opt_box_autoadd_u_32(deserializer);
-    return MemoryModule(
-      locator: var_locator,
-      manufacturer: var_manufacturer,
-      partNumber: var_partNumber,
-      memType: var_memType,
-      sizeBytes: var_sizeBytes,
-      speedMts: var_speedMts,
-    );
-  }
-
-  @protected
   MlKem1024Encapsulation sse_decode_ml_kem_1024_encapsulation(
     SseDeserializer deserializer,
   ) {
@@ -30804,19 +30708,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_memory(deserializer));
-    } else {
-      return null;
-    }
-  }
-
-  @protected
-  MemoryHardware? sse_decode_opt_box_autoadd_memory_hardware(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    if (sse_decode_bool(deserializer)) {
-      return (sse_decode_box_autoadd_memory_hardware(deserializer));
     } else {
       return null;
     }
@@ -33277,7 +33168,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_cpu = sse_decode_list_cpu_core(deserializer);
     var var_cpuBrand = sse_decode_list_record_string_u_32(deserializer);
     var var_mem = sse_decode_opt_box_autoadd_memory(deserializer);
-    var var_memHw = sse_decode_opt_box_autoadd_memory_hardware(deserializer);
     var var_swap = sse_decode_opt_box_autoadd_swap(deserializer);
     var var_swapAreas = sse_decode_list_swap_area(deserializer);
     var var_disks = sse_decode_list_disk(deserializer);
@@ -33307,7 +33197,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       cpu: var_cpu,
       cpuBrand: var_cpuBrand,
       mem: var_mem,
-      memHw: var_memHw,
       swap: var_swap,
       swapAreas: var_swapAreas,
       disks: var_disks,
@@ -36307,15 +36196,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_box_autoadd_memory_hardware(
-    MemoryHardware self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_memory_hardware(self, serializer);
-  }
-
-  @protected
   void sse_encode_box_autoadd_mosh_bridge_event(
     MoshBridgeEvent self,
     SseSerializer serializer,
@@ -38238,18 +38118,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_list_memory_module(
-    List<MemoryModule> self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_i_32(self.length, serializer);
-    for (final item in self) {
-      sse_encode_memory_module(item, serializer);
-    }
-  }
-
-  @protected
   void sse_encode_list_mosh_predicted_cell(
     List<MoshPredictedCell> self,
     SseSerializer serializer,
@@ -39013,27 +38881,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_memory_hardware(
-    MemoryHardware self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_opt_box_autoadd_u_32(self.totalSlots, serializer);
-    sse_encode_list_memory_module(self.modules, serializer);
-  }
-
-  @protected
-  void sse_encode_memory_module(MemoryModule self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_opt_String(self.locator, serializer);
-    sse_encode_opt_String(self.manufacturer, serializer);
-    sse_encode_opt_String(self.partNumber, serializer);
-    sse_encode_opt_String(self.memType, serializer);
-    sse_encode_u_64(self.sizeBytes, serializer);
-    sse_encode_opt_box_autoadd_u_32(self.speedMts, serializer);
-  }
-
-  @protected
   void sse_encode_ml_kem_1024_encapsulation(
     MlKem1024Encapsulation self,
     SseSerializer serializer,
@@ -39633,19 +39480,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_memory(self, serializer);
-    }
-  }
-
-  @protected
-  void sse_encode_opt_box_autoadd_memory_hardware(
-    MemoryHardware? self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    sse_encode_bool(self != null, serializer);
-    if (self != null) {
-      sse_encode_box_autoadd_memory_hardware(self, serializer);
     }
   }
 
@@ -41811,7 +41645,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_cpu_core(self.cpu, serializer);
     sse_encode_list_record_string_u_32(self.cpuBrand, serializer);
     sse_encode_opt_box_autoadd_memory(self.mem, serializer);
-    sse_encode_opt_box_autoadd_memory_hardware(self.memHw, serializer);
     sse_encode_opt_box_autoadd_swap(self.swap, serializer);
     sse_encode_list_swap_area(self.swapAreas, serializer);
     sse_encode_list_disk(self.disks, serializer);

@@ -702,9 +702,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Memory dco_decode_box_autoadd_memory(dynamic raw);
 
   @protected
-  MemoryHardware dco_decode_box_autoadd_memory_hardware(dynamic raw);
-
-  @protected
   MoshBridgeEvent dco_decode_box_autoadd_mosh_bridge_event(dynamic raw);
 
   @protected
@@ -1218,9 +1215,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MediaSlot> dco_decode_list_media_slot(dynamic raw);
 
   @protected
-  List<MemoryModule> dco_decode_list_memory_module(dynamic raw);
-
-  @protected
   List<MoshPredictedCell> dco_decode_list_mosh_predicted_cell(dynamic raw);
 
   @protected
@@ -1425,12 +1419,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Memory dco_decode_memory(dynamic raw);
 
   @protected
-  MemoryHardware dco_decode_memory_hardware(dynamic raw);
-
-  @protected
-  MemoryModule dco_decode_memory_module(dynamic raw);
-
-  @protected
   MlKem1024Encapsulation dco_decode_ml_kem_1024_encapsulation(dynamic raw);
 
   @protected
@@ -1584,9 +1572,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Memory? dco_decode_opt_box_autoadd_memory(dynamic raw);
-
-  @protected
-  MemoryHardware? dco_decode_opt_box_autoadd_memory_hardware(dynamic raw);
 
   @protected
   MoshBridgeEvent? dco_decode_opt_box_autoadd_mosh_bridge_event(dynamic raw);
@@ -2824,11 +2809,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Memory sse_decode_box_autoadd_memory(SseDeserializer deserializer);
 
   @protected
-  MemoryHardware sse_decode_box_autoadd_memory_hardware(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   MoshBridgeEvent sse_decode_box_autoadd_mosh_bridge_event(
     SseDeserializer deserializer,
   );
@@ -3454,11 +3434,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MediaSlot> sse_decode_list_media_slot(SseDeserializer deserializer);
 
   @protected
-  List<MemoryModule> sse_decode_list_memory_module(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<MoshPredictedCell> sse_decode_list_mosh_predicted_cell(
     SseDeserializer deserializer,
   );
@@ -3725,12 +3700,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Memory sse_decode_memory(SseDeserializer deserializer);
 
   @protected
-  MemoryHardware sse_decode_memory_hardware(SseDeserializer deserializer);
-
-  @protected
-  MemoryModule sse_decode_memory_module(SseDeserializer deserializer);
-
-  @protected
   MlKem1024Encapsulation sse_decode_ml_kem_1024_encapsulation(
     SseDeserializer deserializer,
   );
@@ -3920,11 +3889,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Memory? sse_decode_opt_box_autoadd_memory(SseDeserializer deserializer);
-
-  @protected
-  MemoryHardware? sse_decode_opt_box_autoadd_memory_hardware(
-    SseDeserializer deserializer,
-  );
 
   @protected
   MoshBridgeEvent? sse_decode_opt_box_autoadd_mosh_bridge_event(
@@ -5441,12 +5405,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_memory(Memory self, SseSerializer serializer);
 
   @protected
-  void sse_encode_box_autoadd_memory_hardware(
-    MemoryHardware self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_box_autoadd_mosh_bridge_event(
     MoshBridgeEvent self,
     SseSerializer serializer,
@@ -6230,12 +6188,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_memory_module(
-    List<MemoryModule> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_mosh_predicted_cell(
     List<MoshPredictedCell> self,
     SseSerializer serializer,
@@ -6581,15 +6533,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_memory(Memory self, SseSerializer serializer);
 
   @protected
-  void sse_encode_memory_hardware(
-    MemoryHardware self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_memory_module(MemoryModule self, SseSerializer serializer);
-
-  @protected
   void sse_encode_ml_kem_1024_encapsulation(
     MlKem1024Encapsulation self,
     SseSerializer serializer,
@@ -6837,12 +6780,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_memory(
     Memory? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_box_autoadd_memory_hardware(
-    MemoryHardware? self,
     SseSerializer serializer,
   );
 

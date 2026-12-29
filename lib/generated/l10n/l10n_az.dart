@@ -7778,9 +7778,4 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Ehtiyat marşrut əlavə et';
-
-  @override
-  String memSlotsFmt(int populated, int total) {
-    return '$populated/$total yuva';
-  }
 }

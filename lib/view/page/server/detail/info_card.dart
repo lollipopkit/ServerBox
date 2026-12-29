@@ -62,26 +62,17 @@ class ServerDetailInfoCard extends StatelessWidget {
     ];
   }
 
-  static String? _memoryValue(ServerState srv) {
-    final ss = srv.status;
-    if (ss.mem.total <= 0) return null;
-    final size = (ss.mem.total * 1024).bytes2Str;
-    final hw = ss.memHw?.compactSummary;
-    return hw == null ? size : '$size · $hw';
-  }
-
   /// The Hardware card's rows: what the machine is built of.
   static List<ServerInfoRow> hardwareRows(ServerState srv) {
     final ss = srv.status;
     final cores = ss.cpu.coresCount;
     final usage = ss.diskUsage;
-    final memValue = _memoryValue(srv);
     return <ServerInfoRow>[
       if (ss.cpu.brandLabel case final brand?)
         (k: 'CPU', v: brand, secret: false),
       if (cores > 0) (k: l10n.cores, v: '×$cores', secret: false),
-      if (memValue != null)
-        (k: libL10n.memory, v: memValue, secret: false),
+      if (ss.mem.total > 0)
+        (k: libL10n.memory, v: (ss.mem.total * 1024).bytes2Str, secret: false),
       if (ss.swap.total > 0)
         (k: l10n.swap, v: (ss.swap.total * 1024).bytes2Str, secret: false),
       if (usage != null)
@@ -130,7 +121,9 @@ class ServerDetailInfoCard extends StatelessWidget {
       ?brand,
       if (cores > 0 && !brandHasCores) '(${cores}t)',
     ].join(' ');
-    final memValue = _memoryValue(srv);
+    final memValue = ss.mem.total > 0
+        ? (ss.mem.total * 1024).bytes2Str
+        : null;
 
     addMore(StatusCmdType.sys);
     if (ss.kernel case final k? when k.isNotEmpty) {

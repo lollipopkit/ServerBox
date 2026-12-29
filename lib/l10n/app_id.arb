@@ -2187,6 +2187,5 @@
   "routeSwitchAdvancedTitle": "Beralih ke mode Lanjutan",
   "routeFailedSetupHop": "Atur proksi / jump",
   "routeFailedSetupTailscale": "Atur Tailscale",
-  "routeFailedAddFallback": "Tambah rute cadangan",
-  "memSlotsFmt": "{populated}/{total} slot"
+  "routeFailedAddFallback": "Tambah rute cadangan"
 }

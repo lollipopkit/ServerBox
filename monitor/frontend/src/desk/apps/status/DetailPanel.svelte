@@ -289,36 +289,6 @@
               )}
             {/each}
           {/if}
-          {#if m.mem_hw?.modules?.length}
-            {@const slots = m.mem_hw.total_slots && m.mem_hw.total_slots > 0 ? Math.max(m.mem_hw.total_slots, m.mem_hw.modules.length) : null}
-            <div class="pt-[8px] border-t border-(--border-hairline) space-y-[8px]">
-              {#if slots != null}
-                <div class="flex items-center justify-between text-[12px] text-(--text-secondary)">
-                  <span>{$LL.memory()}</span>
-                  <span class="lk-num">{m.mem_hw.modules.length} / {slots}</span>
-                </div>
-              {/if}
-              <div class="space-y-[6px]">
-                {#each m.mem_hw.modules as mod, idx (`${mod.locator ?? ''}-${idx}`)}
-                  {@const vendorPart = [mod.manufacturer, mod.part_number].filter(Boolean).join(' · ')}
-                  {@const titleSrc = vendorPart ? 'vendor' : mod.locator ? 'locator' : mod.mem_type ? 'type' : mod.size_bytes > 0 ? 'size' : 'none'}
-                  {@const title = vendorPart || mod.locator || mod.mem_type || (mod.size_bytes > 0 ? fmtBytes(mod.size_bytes) : '--')}
-                  {@const meta = [
-                    titleSrc !== 'size' && mod.size_bytes > 0 ? fmtBytes(mod.size_bytes) : null,
-                    titleSrc !== 'type' ? mod.mem_type : null,
-                    mod.speed_mts ? `${mod.speed_mts} MT/s` : null,
-                    titleSrc !== 'locator' ? mod.locator : null,
-                  ].filter(Boolean).join(' · ')}
-                  <div class="flex flex-wrap items-baseline justify-between gap-x-[12px] gap-y-[2px] text-[12.5px]">
-                    <span class="min-w-0 max-w-full font-medium text-(--text-primary) truncate">{title}</span>
-                    {#if meta}
-                      <span class="lk-num text-[12px] text-(--text-secondary)">{meta}</span>
-                    {/if}
-                  </div>
-                {/each}
-              </div>
-            </div>
-          {/if}
         </div>
       </Card>
     {/if}

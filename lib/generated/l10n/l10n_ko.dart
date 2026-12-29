@@ -7507,9 +7507,4 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => '예비 경로 추가';
-
-  @override
-  String memSlotsFmt(int populated, int total) {
-    return '$populated/$total 슬롯';
-  }
 }

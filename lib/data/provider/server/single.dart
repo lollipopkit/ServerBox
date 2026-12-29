@@ -676,7 +676,6 @@ class ServerNotifier extends _$ServerNotifier
     );
     status.diskUsage = source.diskUsage;
     status.blockDevices = source.blockDevices;
-    status.memHw = source.memHw;
     status.swapAreas = source.swapAreas;
     status.osId = source.osId;
     status.osIdLike = source.osIdLike;
@@ -791,9 +790,7 @@ class ServerNotifier extends _$ServerNotifier
     _usePersistentShellForStatus = true;
     state = state.copyWith(
       spi: spi,
-      // Clear cached static memory hardware when destination changes so Host A's
-      // DIMM inventory is never inherited by Host B.
-      status: _copyStatus(state.status, err: null, setErr: true)..memHw = null,
+      status: _copyStatus(state.status, err: null, setErr: true),
       client: null,
       clientViaHop: false,
       conn: ServerConn.disconnected,

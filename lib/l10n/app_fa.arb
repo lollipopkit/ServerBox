@@ -2198,6 +2198,5 @@
   "routeSwitchAdvancedTitle": "به حالت پیشرفته تغییر یافت",
   "routeFailedSetupHop": "تنظیم پروکسی / جامپ",
   "routeFailedSetupTailscale": "تنظیم Tailscale",
-  "routeFailedAddFallback": "افزودن مسیر جایگزین",
-  "memSlotsFmt": "{populated}/{total} اسلات"
+  "routeFailedAddFallback": "افزودن مسیر جایگزین"
 }

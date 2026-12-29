@@ -2187,6 +2187,5 @@
   "routeSwitchAdvancedTitle": "Cambiado a modo avanzado",
   "routeFailedSetupHop": "Configurar proxy / salto",
   "routeFailedSetupTailscale": "Configurar Tailscale",
-  "routeFailedAddFallback": "Añadir ruta alternativa",
-  "memSlotsFmt": "{populated}/{total} ranuras"
+  "routeFailedAddFallback": "Añadir ruta alternativa"
 }

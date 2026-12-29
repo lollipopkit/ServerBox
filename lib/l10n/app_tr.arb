@@ -2187,6 +2187,5 @@
   "routeSwitchAdvancedTitle": "Gelişmiş moda geçildi",
   "routeFailedSetupHop": "Proxy / atlama yapılandır",
   "routeFailedSetupTailscale": "Tailscale yapılandır",
-  "routeFailedAddFallback": "Yedek rota ekle",
-  "memSlotsFmt": "{populated}/{total} yuva"
+  "routeFailedAddFallback": "Yedek rota ekle"
 }

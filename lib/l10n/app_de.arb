@@ -2187,6 +2187,5 @@
   "routeSwitchAdvancedTitle": "In den erweiterten Modus gewechselt",
   "routeFailedSetupHop": "Proxy / Jump einrichten",
   "routeFailedSetupTailscale": "Tailscale einrichten",
-  "routeFailedAddFallback": "Ausweichroute hinzufügen",
-  "memSlotsFmt": "{populated}/{total} Steckplätze"
+  "routeFailedAddFallback": "Ausweichroute hinzufügen"
 }

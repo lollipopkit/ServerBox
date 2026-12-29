@@ -2187,6 +2187,5 @@
   "routeSwitchAdvancedTitle": "고급 모드로 전환됨",
   "routeFailedSetupHop": "프록시 / 점프 구성",
   "routeFailedSetupTailscale": "Tailscale 구성",
-  "routeFailedAddFallback": "예비 경로 추가",
-  "memSlotsFmt": "{populated}/{total} 슬롯"
+  "routeFailedAddFallback": "예비 경로 추가"
 }

@@ -39,7 +39,6 @@ fn sample_metrics() -> SystemMetrics {
         disk_details: vec![],
         block_devices: vec![],
         swap_areas: vec![],
-        mem_hw: None,
         ifaces: vec![],
         uptime: None,
         conn: None,

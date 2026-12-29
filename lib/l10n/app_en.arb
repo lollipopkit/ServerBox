@@ -9350,17 +9350,5 @@
   "routeFailedAddFallback": "Add fallback route",
   "@routeFailedAddFallback": {
     "description": "Action button on a failed private-LAN connection notice to add a WAN fallback route."
-  },
-  "memSlotsFmt": "{populated}/{total} slots",
-  "@memSlotsFmt": {
-    "description": "Populated versus total physical memory slots.",
-    "placeholders": {
-      "populated": {
-        "type": "int"
-      },
-      "total": {
-        "type": "int"
-      }
-    }
   }
 }

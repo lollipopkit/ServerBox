@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use flutter_rust_bridge::frb;
 use sbm_parser::types;
 pub use sbm_parser::types::{
-    Conn, CpuCore, Disk, DiskIoPiece, Memory, MemoryHardware, MemoryModule, NetIface, ProcSample,
-    ProcTicks, Swap, SwapArea, TopProcess,
+    Conn, CpuCore, Disk, DiskIoPiece, Memory, NetIface, Swap, SwapArea, TopProcess, ProcSample,
+    ProcTicks,
 };
 
 /// Collection command, single source of truth shared with the app's script generation
@@ -40,7 +40,6 @@ pub struct StatusReport {
     /// Each CPU model and how many cores carry it.
     pub cpu_brand: Vec<(String, u32)>,
     pub mem: Option<Memory>,
-    pub mem_hw: Option<MemoryHardware>,
     pub swap: Option<Swap>,
     pub swap_areas: Vec<SwapArea>,
     pub disks: Vec<Disk>,
@@ -117,7 +116,6 @@ pub fn parse_status(system: SystemType, raw: HashMap<String, String>, temp_divis
         cpu: status.cpu,
         cpu_brand: status.cpu_brand,
         mem: status.mem,
-        mem_hw: status.mem_hw,
         swap: status.swap,
         swap_areas: status.swap_areas,
         disks: status.disks,
@@ -188,22 +186,6 @@ pub struct _Memory {
     pub total: u64,
     pub free: u64,
     pub avail: u64,
-}
-
-#[frb(mirror(MemoryModule))]
-pub struct _MemoryModule {
-    pub locator: Option<String>,
-    pub manufacturer: Option<String>,
-    pub part_number: Option<String>,
-    pub mem_type: Option<String>,
-    pub size_bytes: u64,
-    pub speed_mts: Option<u32>,
-}
-
-#[frb(mirror(MemoryHardware))]
-pub struct _MemoryHardware {
-    pub total_slots: Option<u32>,
-    pub modules: Vec<MemoryModule>,
 }
 
 #[frb(mirror(Swap))]

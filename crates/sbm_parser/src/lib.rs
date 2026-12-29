@@ -26,7 +26,6 @@ pub mod files;
 pub mod inference;
 pub mod kernel;
 pub mod linux;
-pub mod mem_hw;
 pub mod monitor_agent;
 pub mod output;
 pub mod proxy;
@@ -67,9 +66,6 @@ pub struct ServerStatus {
     /// CPU model → logical core count (keeping first-seen order)
     pub cpu_brand: Vec<(String, u32)>,
     pub mem: Option<Memory>,
-    /// Physical memory inventory (slots, vendor, capacity, speed), when readable.
-    #[serde(default)]
-    pub mem_hw: Option<MemoryHardware>,
     pub swap: Option<Swap>,
     /// Each swap area [`swap`](ServerStatus::swap) adds up (Linux
     /// `/proc/swaps`). Sizes in bytes.
@@ -191,7 +187,6 @@ pub fn parse_status_opts(
         // and one tolerant parser reads all three.
         ips: common::parse_ips(get(commands::IP)),
         iface_addrs: common::parse_iface_addrs(get(commands::IP)),
-        mem_hw: mem_hw::parse_mem_hw(system, get(commands::MEM_HW)),
         kernel,
         arch,
         ..ServerStatus::default()
