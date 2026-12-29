@@ -244,6 +244,10 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                         "請透過 apt、dnf、apk 或 brew 在此主機上安裝 iperf3。",
                     ))
                     .icon("speed")
+                    .action(
+                        pick_zh_tw(lang, "Install", "安装", "安裝"),
+                        UiActionSpec::open_deps(["iperf3"]),
+                    )
                     .build(),
                 ])
                 .otherwise(vec![

@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "gpu",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -66,5 +66,26 @@
   "hosts": [
     "app",
     "monitor"
+  ],
+  "dependencies": [
+    {
+      "tool": "lspci",
+      "os": ["linux"],
+      "purpose": {
+        "en": "Identify AMD and Intel GPU model names from PCI devices",
+        "zh": "通过 PCI 设备识别 AMD 与 Intel GPU 型号名称",
+        "zh-TW": "透過 PCI 裝置識別 AMD 與 Intel GPU 型號名稱"
+      }
+    },
+    {
+      "tool": "intel_gpu_top",
+      "os": ["linux"],
+      "manualOnly": true,
+      "purpose": {
+        "en": "Sample Intel GPU engine utilization",
+        "zh": "采集 Intel GPU 引擎利用率",
+        "zh-TW": "擷取 Intel GPU 引擎使用率"
+      }
+    }
   ]
 }

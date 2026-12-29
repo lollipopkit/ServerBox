@@ -138,6 +138,10 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     UiNode::empty_builder(pick_zh_tw(lang, "mdadm not installed", "未安装 mdadm", "未安裝 mdadm"))
                         .subtitle(pick_zh_tw(lang, "mdadm is not installed on this host.", "此主机未安装 mdadm。", "此主機未安裝 mdadm。"))
                         .icon("layers")
+                        .action(
+                            pick_zh_tw(lang, "Install", "安装", "安裝"),
+                            UiActionSpec::open_deps(["mdadm"]),
+                        )
                         .build(),
                 ])
                 .otherwise(vec![
@@ -202,6 +206,10 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     UiNode::empty_builder(pick_zh_tw(lang, "zpool not installed", "未安装 zpool", "未安裝 zpool"))
                         .subtitle(pick_zh_tw(lang, "zpool is not installed on this host.", "此主机未安装 zpool。", "此主機未安裝 zpool。"))
                         .icon("layers")
+                        .action(
+                            pick_zh_tw(lang, "Install guide", "安装说明", "安裝說明"),
+                            UiActionSpec::open_deps(["zpool"]),
+                        )
                         .build(),
                 ])
                 .otherwise(vec![

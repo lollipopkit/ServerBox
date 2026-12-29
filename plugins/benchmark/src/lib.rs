@@ -876,6 +876,7 @@ mod wasm {
                                     "YABS 需要 bash，目前主機未安裝 bash（例如 Alpine 請先安裝 bash）。",
                                 ),
                             )
+                            .open_deps(["bash"])
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     }

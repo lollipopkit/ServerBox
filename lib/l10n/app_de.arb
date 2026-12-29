@@ -2187,5 +2187,22 @@
   "routeSwitchAdvancedTitle": "In den erweiterten Modus gewechselt",
   "routeFailedSetupHop": "Proxy / Jump einrichten",
   "routeFailedSetupTailscale": "Tailscale einrichten",
-  "routeFailedAddFallback": "Ausweichroute hinzufügen"
+  "routeFailedAddFallback": "Ausweichroute hinzufügen",
+  "pluginDeps": "Abhängigkeiten",
+  "pluginDepsMissingRequired": "Erforderliche Tools fehlen: {tools}",
+  "pluginDepsMissingOptionalCount": "{count, plural, =1{1 optionales Tool fehlt} other{{count} optionale Tools fehlen}}",
+  "pluginDepsOutdatedRequired": "Veraltetes Tool: {tool}",
+  "pluginDepsInstalled": "Installiert",
+  "pluginDepsOutdated": "Veraltet",
+  "pluginDepsManual": "Manuell",
+  "pluginDepsRequired": "Erforderlich",
+  "pluginDepsOptional": "Optional",
+  "pluginDepsRecommended": "Empfohlen",
+  "pluginDepsCommand": "Exakter Befehl",
+  "pluginDepsInstallCount": "Installieren ({count})",
+  "pluginDepsDeduplicated": "{count} Pakete",
+  "pluginDepsManualOnly": "Nur manuell",
+  "pluginDepsInstallFailedHint": "Repository evtl. nicht erreichbar oder EOL — Befehl kopieren und im Terminal prüfen.",
+  "pluginDepsOpenTerminal": "Terminal",
+  "pluginDepsAllInstalled": "Alle Abhängigkeiten installiert"
 }

@@ -97,6 +97,8 @@ typedef PluginRunJobExecutor =
       String? title,
     );
 
+typedef PluginOpenDepsCallback = Future<void> Function(List<String> tools);
+
 class PluginReactiveView extends ConsumerStatefulWidget {
   final String sessionId;
   final PluginUiSpec spec;
@@ -107,6 +109,7 @@ class PluginReactiveView extends ConsumerStatefulWidget {
   final List<String> httpAllow;
   final PluginRemoteActionExecutor onRemoteAction;
   final PluginRunJobExecutor? onRunJob;
+  final PluginOpenDepsCallback? onOpenDeps;
   final PluginReactiveController? controller;
   final bool preserveStateOnSpecUpdate;
 
@@ -129,6 +132,7 @@ class PluginReactiveView extends ConsumerStatefulWidget {
     this.httpAllow = const [],
     required this.onRemoteAction,
     this.onRunJob,
+    this.onOpenDeps,
     this.controller,
     this.preserveStateOnSpecUpdate = true,
     this.scrollable = false,
@@ -405,6 +409,11 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
         final resolved = interpolatePluginTemplate(ref, sid, text, row: row);
         Pfs.copy(resolved);
         Toast.show(libL10n.copy);
+      case PluginUiActionOpenDeps(:final tools):
+        final opener = widget.onOpenDeps;
+        if (opener != null) {
+          unawaited(opener(tools));
+        }
       case PluginUiActionRemote(
         :final action,
         :final sendKeys,
@@ -591,6 +600,11 @@ class _PluginReactiveViewState extends ConsumerState<PluginReactiveView>
               ? interpolatePluginTemplate(ref, sid, title)
               : null;
           unawaited(runner(method, args, resolvedTitle));
+        }
+      case PluginUiEffectOpenDeps(:final tools):
+        final opener = widget.onOpenDeps;
+        if (opener != null) {
+          unawaited(opener(tools));
         }
     }
   }

@@ -127,7 +127,7 @@ pub enum PluginSource {
     DevDir { dir: PathBuf },
 }
 
-const CACHED_META_SCHEMA_VERSION: u32 = 5;
+const CACHED_META_SCHEMA_VERSION: u32 = 6;
 const CACHED_META_RUNTIME_ABI: &str = concat!(env!("CARGO_PKG_VERSION"), ":wit-app-0.1.0");
 
 /// Cached manifest and export metadata persisted inside `registry.json` so
@@ -346,6 +346,7 @@ pub struct PluginSnapshot {
     pub has_hooks: bool,
     pub subscribed_hooks: Vec<HookKind>,
     pub has_web_ui: bool,
+    pub has_dependencies: bool,
     pub methods: Vec<ExportedMethod>,
     pub source_path: String,
 }
@@ -696,6 +697,7 @@ impl LivePlugin {
             has_hooks: self.has_hooks,
             subscribed_hooks: self.subscribed_hooks.clone().unwrap_or_default(),
             has_web_ui: self.has_web_ui,
+            has_dependencies: !self.manifest.dependencies.is_empty(),
             methods: self.methods.clone(),
             source_path,
         }
@@ -2779,6 +2781,39 @@ impl PluginManager {
             .unwrap_or_default()
     }
 
+    /// Returns the `(generation, dependencies)` declared by an enabled,
+    /// approved, non-withdrawn plugin [id].
+    pub fn dependencies(
+        &self,
+        id: &str,
+    ) -> Result<(u64, Vec<crate::deps::ManifestDependency>), ManagerError> {
+        let withdrawn_check = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let plugin = st
+                .plugins
+                .get(id)
+                .ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+            if plugin.withdrawn {
+                Some((plugin.manifest.clone(), plugin.publisher_key.clone()))
+            } else {
+                if !plugin.enabled {
+                    return Err(ManagerError::Disabled(id.to_string()));
+                }
+                if !plugin.pending_permissions().is_empty() {
+                    return Err(ManagerError::PermissionsChanged);
+                }
+                return Ok((plugin.generation, plugin.manifest.dependencies.clone()));
+            }
+        };
+        if let Some((manifest, pub_key)) = withdrawn_check {
+            let reason = self
+                .revoked_reason(&manifest, pub_key.as_deref(), "en")
+                .unwrap_or_else(|| "plugin withdrawn".to_string());
+            return Err(ManagerError::Revoked { reason });
+        }
+        Err(ManagerError::NotFound(id.to_string()))
+    }
+
     /// Evicts idle resident Wasmtime Stores older than [max_age] across all
     /// loaded plugins (or all idle Stores when `max_age` is zero).
     pub fn trim_idle_instances(&self, max_age: std::time::Duration) -> usize {
@@ -3917,7 +3952,7 @@ mod archive_safety_tests {
             &["loopback".to_string()],
         );
         assert_eq!(net_dropped, vec!["status"]);
-        assert_eq!(CACHED_META_SCHEMA_VERSION, 5);
+        assert_eq!(CACHED_META_SCHEMA_VERSION, 6);
     }
 
     #[test]

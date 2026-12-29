@@ -177,6 +177,9 @@ pub fn check_manifest(m: &Manifest, first_party: bool) -> Result<(), Refusal> {
     if sbm_app_runtime::net::validate_http_allow(&m.http_allow).is_err() {
         return Err(refused("invalidHttpAllow"));
     }
+    if sbm_app_runtime::deps::validate_dependencies(&m.dependencies).is_err() {
+        return Err(refused("invalidDependencies"));
+    }
     if m.instances.is_some_and(|n| !(1..=8).contains(&n)) {
         return Err(refused("invalidInstances"));
     }
@@ -2376,6 +2379,7 @@ mod tests {
             card_slot: None,
             exec_allow: Vec::new(),
             http_allow: Vec::new(),
+            dependencies: Vec::new(),
         }
     }
 
@@ -2434,6 +2438,20 @@ mod tests {
             (|m| m.max_host_version = [("monitor".into(), "0.0.1".into())].into(), "unsupportedHostVersion"),
             (|m| m.http_allow = vec!["169.254.169.254".into()], "invalidHttpAllow"),
             (|m| m.http_allow = vec!["*".into()], "invalidHttpAllow"),
+            (
+                |m| {
+                    m.dependencies = vec![sbm_app_runtime::deps::ManifestDependency {
+                        tool: "smartctl;id".into(),
+                        required: false,
+                        group: None,
+                        purpose: None,
+                        os: Vec::new(),
+                        packages: BTreeMap::new(),
+                        manual_only: false,
+                    }]
+                },
+                "invalidDependencies",
+            ),
         ];
         for (change, code) in cases {
             let mut m = manifest();

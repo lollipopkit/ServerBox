@@ -54,6 +54,7 @@ my-plugin/
 | `hosts` | 可选目标宿主运行时数组（`"app"`、`"monitor"`）。留空或省略时保持向后兼容（`"web"` 推断支持 `"monitor"`，`"wasm"` 推断支持两者）。包含 `hosts` 或 `cardSlot` 的包需要 Monitor >= 0.6.0。 |
 | `minHostVersion`、`maxHostVersion` | 可选，各宿主支持的最低与最高版本（含边界），格式为 `major.minor.patch`：`{"app": "1.0.2206", "monitor": "0.7.0"}`。在安装或更新前检查；已安装的插件继续运行。早于该字段的 App 版本与 Monitor 0.6.x 会忽略它；Monitor < 0.6.0 会拒绝未知 manifest 字段。 |
 | `cardSlot` | 可选详情页默认槽位：`"compute"`、`"storage"`、`"network"`、`"hardware"`、`"system"` 或 `"card"`（独立卡片）。 |
+| `dependencies` | 可选，插件依赖的宿主机 CLI 工具列表（最多 32 项，含 `tool`、`required`、`group`、`purpose`、`os`、`packages`、`manualOnly`）。宿主以非 root 方式探测缺失或过旧的工具、预览发行版包管理命令，并在用户确认后完成提权安装，插件无需为装依赖额外申请 `root` 权限。插件可通过 `UiActionSpec::open_deps` 或 `UiEffect::open_deps` 唤起宿主的依赖安装弹窗（若输出 `openDeps`，需设置 `minHostVersion` 为 `app: "1.0.2304"` / `monitor: "0.7.0"`）。 |
 
 ## WIT 契约（`sbm:app@0.1.0` 与 `sbm:monitor@0.1.0`）
 

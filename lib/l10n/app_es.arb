@@ -2187,5 +2187,22 @@
   "routeSwitchAdvancedTitle": "Cambiado a modo avanzado",
   "routeFailedSetupHop": "Configurar proxy / salto",
   "routeFailedSetupTailscale": "Configurar Tailscale",
-  "routeFailedAddFallback": "Añadir ruta alternativa"
+  "routeFailedAddFallback": "Añadir ruta alternativa",
+  "pluginDeps": "Dependencias",
+  "pluginDepsMissingRequired": "Faltan herramientas requeridas: {tools}",
+  "pluginDepsMissingOptionalCount": "{count, plural, =1{Falta 1 herramienta opcional} other{Faltan {count} herramientas opcionales}}",
+  "pluginDepsOutdatedRequired": "Herramienta desactualizada: {tool}",
+  "pluginDepsInstalled": "Instalado",
+  "pluginDepsOutdated": "Desactualizado",
+  "pluginDepsManual": "Manual",
+  "pluginDepsRequired": "Requerido",
+  "pluginDepsOptional": "Opcional",
+  "pluginDepsRecommended": "Recomendado",
+  "pluginDepsCommand": "Comando exacto",
+  "pluginDepsInstallCount": "Instalar ({count})",
+  "pluginDepsDeduplicated": "{count} paq.",
+  "pluginDepsManualOnly": "Solo manual",
+  "pluginDepsInstallFailedHint": "El repositorio puede estar inaccesible o EOL — copia el comando para revisarlo en la terminal.",
+  "pluginDepsOpenTerminal": "Terminal",
+  "pluginDepsAllInstalled": "Todas las dependencias instaladas"
 }

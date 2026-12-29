@@ -365,6 +365,9 @@ pub fn configure_api(cfg: &mut web::ServiceConfig<Agent>) {
                     .route(web::post().to(crate::api::app_backend::start_job)),
             )
             .service(web::resource("/apps/{id}/jobs/cancel").route(web::post().to(crate::api::app_backend::cancel_job)))
+            .service(web::resource("/apps/{id}/deps").route(web::get().to(crate::api::app_backend::deps_check)))
+            .service(web::resource("/apps/{id}/deps/plan").route(web::post().to(crate::api::app_backend::deps_plan)))
+            .service(web::resource("/apps/{id}/deps/install").route(web::post().to(crate::api::app_backend::deps_install)))
             .service(
                 web::resource("/apps/{id}/schedules")
                     .route(web::get().to(crate::api::app_backend::list_schedules))

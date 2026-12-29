@@ -2187,5 +2187,22 @@
   "routeSwitchAdvancedTitle": "已切換至進階模式",
   "routeFailedSetupHop": "設定代理 / 跳板",
   "routeFailedSetupTailscale": "設定 Tailscale",
-  "routeFailedAddFallback": "新增備用路由"
+  "routeFailedAddFallback": "新增備用路由",
+  "pluginDeps": "依賴元件",
+  "pluginDepsMissingRequired": "缺少必需元件：{tools}",
+  "pluginDepsMissingOptionalCount": "缺少 {count} 個可選元件",
+  "pluginDepsOutdatedRequired": "元件版本過舊：{tool}",
+  "pluginDepsInstalled": "已安裝",
+  "pluginDepsOutdated": "版本過舊",
+  "pluginDepsManual": "需手動",
+  "pluginDepsRequired": "必需",
+  "pluginDepsOptional": "可選",
+  "pluginDepsRecommended": "推薦",
+  "pluginDepsCommand": "將執行的精確命令",
+  "pluginDepsInstallCount": "安裝 ({count})",
+  "pluginDepsDeduplicated": "合併為 {count} 個套件",
+  "pluginDepsManualOnly": "僅手動",
+  "pluginDepsInstallFailedHint": "軟體源可能已過期或無法連線，可複製命令在終端機手動處理。",
+  "pluginDepsOpenTerminal": "終端機",
+  "pluginDepsAllInstalled": "所有依賴元件已就緒"
 }

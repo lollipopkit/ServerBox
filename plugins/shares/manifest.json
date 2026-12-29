@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "shares",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -65,5 +65,29 @@
   "hosts": [
     "app",
     "monitor"
+  ],
+  "minHostVersion": {
+    "app": "1.0.2304",
+    "monitor": "0.7.0"
+  },
+  "dependencies": [
+    {
+      "tool": "smbd",
+      "os": ["linux"],
+      "purpose": {
+        "en": "Serve Samba (SMB/CIFS) file shares",
+        "zh": "提供 Samba (SMB/CIFS) 文件共享服务",
+        "zh-TW": "提供 Samba (SMB/CIFS) 檔案共用服務"
+      }
+    },
+    {
+      "tool": "exportfs",
+      "os": ["linux"],
+      "purpose": {
+        "en": "Serve NFS network exports",
+        "zh": "提供 NFS 网络导出服务",
+        "zh-TW": "提供 NFS 網路匯出服務"
+      }
+    }
   ]
 }

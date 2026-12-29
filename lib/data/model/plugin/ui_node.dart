@@ -124,6 +124,7 @@ sealed class PluginUiActionSpec {
       ),
       'popPage' => const PluginUiActionPopPage(),
       'copy' => PluginUiActionCopy(text: _str(map, 'text')),
+      'openDeps' => PluginUiActionOpenDeps(tools: _stringList(map['tools'])),
       'remote' => PluginUiActionRemote(
         action: _str(map, 'action'),
         sendKeys: _stringList(map['sendKeys']),
@@ -183,6 +184,11 @@ final class PluginUiActionPopPage extends PluginUiActionSpec {
 final class PluginUiActionCopy extends PluginUiActionSpec {
   final String text;
   const PluginUiActionCopy({required this.text});
+}
+
+final class PluginUiActionOpenDeps extends PluginUiActionSpec {
+  final List<String> tools;
+  const PluginUiActionOpenDeps({this.tools = const []});
 }
 
 final class PluginUiActionRemote extends PluginUiActionSpec {
@@ -1485,6 +1491,7 @@ sealed class PluginUiEffect {
           args: _objectMap(map['args']),
           title: _optStr(map, 'title'),
         ),
+        'openDeps' => PluginUiEffectOpenDeps(tools: _stringList(map['tools'])),
         final type => throw FormatException('Unsupported UI effect: $type'),
       };
 }
@@ -1532,6 +1539,11 @@ final class PluginUiEffectRunJob extends PluginUiEffect {
     this.args = const {},
     this.title,
   });
+}
+
+final class PluginUiEffectOpenDeps extends PluginUiEffect {
+  final List<String> tools;
+  const PluginUiEffectOpenDeps({this.tools = const []});
 }
 
 /// Sparse state patch + host side effects returned by `ui.action`.

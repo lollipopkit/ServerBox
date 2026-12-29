@@ -2198,5 +2198,22 @@
   "routeSwitchAdvancedTitle": "به حالت پیشرفته تغییر یافت",
   "routeFailedSetupHop": "تنظیم پروکسی / جامپ",
   "routeFailedSetupTailscale": "تنظیم Tailscale",
-  "routeFailedAddFallback": "افزودن مسیر جایگزین"
+  "routeFailedAddFallback": "افزودن مسیر جایگزین",
+  "pluginDeps": "وابستگی‌ها",
+  "pluginDepsMissingRequired": "ابزارهای ضروری یافت نشد: {tools}",
+  "pluginDepsMissingOptionalCount": "{count} ابزار اختیاری نصب نیست",
+  "pluginDepsOutdatedRequired": "ابزار قدیمی: {tool}",
+  "pluginDepsInstalled": "نصب‌شده",
+  "pluginDepsOutdated": "قدیمی",
+  "pluginDepsManual": "دستی",
+  "pluginDepsRequired": "ضروری",
+  "pluginDepsOptional": "اختیاری",
+  "pluginDepsRecommended": "پیشنهادی",
+  "pluginDepsCommand": "دستور دقیق",
+  "pluginDepsInstallCount": "نصب ({count})",
+  "pluginDepsDeduplicated": "{count} بسته",
+  "pluginDepsManualOnly": "فقط دستی",
+  "pluginDepsInstallFailedHint": "مخزن ممکن است در دسترس نباشد یا منقضی شده باشد — دستور را برای اجرا در ترمینال کپی کنید.",
+  "pluginDepsOpenTerminal": "ترمینال",
+  "pluginDepsAllInstalled": "همه وابستگی‌ها نصب شده‌اند"
 }

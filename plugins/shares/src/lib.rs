@@ -48,7 +48,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     .icon("folder")
                     .action(
                         pick_zh_tw(lang, "Install", "安装", "安裝"),
-                        UiActionSpec::remote("install").with_arg("nfs", false),
+                        UiActionSpec::open_deps(["smbd"]),
                     )
                     .build(),
                 ])
@@ -188,7 +188,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     .icon("folder")
                     .action(
                         pick_zh_tw(lang, "Install", "安装", "安裝"),
-                        UiActionSpec::remote("install").with_arg("nfs", true),
+                        UiActionSpec::open_deps(["exportfs"]),
                     )
                     .build(),
                 ])
@@ -1113,24 +1113,12 @@ mod wasm_entry {
 
     impl jobs::Guest for SharesPlugin {
         fn install_samba() -> Result<i32, Error> {
-            let lang = Lang::from_tag(&sbm::app::host::locale());
-            job::line(pick_zh_tw(
-                lang,
-                "Installing Samba...",
-                "正在安装 Samba...",
-                "正在安裝 Samba...",
-            ));
+            // Do not emit job::line before job::run_root so Monitor's sudo retry
+            // guard (which requires zero prior output) stays armed.
             job::run_root(&model::install_script(false))
         }
 
         fn install_nfs() -> Result<i32, Error> {
-            let lang = Lang::from_tag(&sbm::app::host::locale());
-            job::line(pick_zh_tw(
-                lang,
-                "Installing NFS server...",
-                "正在安装 NFS 服务端...",
-                "正在安裝 NFS 伺服端...",
-            ));
             job::run_root(&model::install_script(true))
         }
     }
@@ -1149,19 +1137,12 @@ mod wasm_entry {
             let result = match action_id.as_str() {
                 "load" => load_full_ui(lang)?,
                 "install" => {
-                    let nfs = bool_field(&payload, "nfs");
-                    let (method, title) = if nfs {
-                        (
-                            "installNfs",
-                            pick_zh_tw(lang, "Install NFS Server", "安装 NFS 服务端", "安裝 NFS 伺服端"),
-                        )
+                    let tool = if bool_field(&payload, "nfs") {
+                        "exportfs"
                     } else {
-                        (
-                            "installSamba",
-                            pick_zh_tw(lang, "Install Samba", "安装 Samba", "安裝 Samba"),
-                        )
+                        "smbd"
                     };
-                    UiActionResult::new().run_job(method, None, Some(title.into()))
+                    UiActionResult::new().open_deps([tool])
                 }
                 "load_connections" => {
                     let out = match exec_root_shell(model::CONNECTIONS_COMMAND) {

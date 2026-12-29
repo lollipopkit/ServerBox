@@ -34,7 +34,7 @@ use crate::utils::lock::LockExt;
 pub use sbm_app_runtime::runtime::{AppError, CALL_WALL, HOOK_WALL, MAX_MEMORY};
 
 /// A job's script's longest run: an install over a slow line.
-const JOB_SCRIPT_TIMEOUT: Duration = Duration::from_secs(3 * 3600);
+pub(crate) const JOB_SCRIPT_TIMEOUT: Duration = Duration::from_secs(3 * 3600);
 /// What a script's output may hold, each stream.
 const MAX_OUTPUT: usize = 8 << 20;
 /// A log line from an app.
@@ -1134,7 +1134,7 @@ impl Ctx {
 /// Writes [script] to a `0600` private file (auto-removed on drop) so secrets
 /// never appear in `/proc/<pid>/cmdline` or sudo logs.
 #[cfg(unix)]
-fn private_script_invocation(
+pub(crate) fn private_script_invocation(
     script: &str,
 ) -> Result<(crate::api::machine::PrivateScript, String), AppError> {
     let file = crate::api::machine::PrivateScript::write(script)
@@ -1145,7 +1145,7 @@ fn private_script_invocation(
 
 /// Runs [script] as the account, or as root with [password] (`sudo -S`, an
 /// empty one for root and `NOPASSWD`); each line to [on_line].
-async fn streamed(
+pub(crate) async fn streamed(
     password: Option<Zeroizing<String>>,
     script: &str,
     stdin: Option<&[u8]>,

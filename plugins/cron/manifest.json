@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "cron",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -61,5 +61,17 @@
   "hosts": [
     "app",
     "monitor"
+  ],
+  "dependencies": [
+    {
+      "tool": "crontab",
+      "required": true,
+      "os": ["linux"],
+      "purpose": {
+        "en": "Read and update user cron schedules",
+        "zh": "读取与更新用户 cron 定时任务",
+        "zh-TW": "讀取與更新使用者 cron 排程工作"
+      }
+    }
   ]
 }

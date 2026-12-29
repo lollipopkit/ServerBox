@@ -54,6 +54,7 @@ my-plugin/
 | `hosts` | Optional target host runtimes (`"app"`, `"monitor"`). Empty or omitted keeps backward compatibility (inferred as `["monitor"]` for `"web"`, or both for `"wasm"`). Packages declaring `hosts` or `cardSlot` require Monitor >= 0.6.0. |
 | `minHostVersion`, `maxHostVersion` | Optional oldest and newest release of each host, both included, as `major.minor.patch`: `{"app": "1.0.2206", "monitor": "0.7.0"}`. Checked before an install or update; an installed plugin goes on running. Older App releases and Monitor 0.6.x ignore them; Monitor < 0.6.0 rejects unknown manifest fields. |
 | `cardSlot` | Optional server-detail placement: `"compute"`, `"storage"`, `"network"`, `"hardware"`, `"system"`, or `"card"` (standalone). |
+| `dependencies` | Optional list (max 32) of server-side CLI tools the plugin uses (`tool`, `required`, `group`, `purpose`, `os`, `packages`, `manualOnly`). The host probes missing/outdated tools without root, previews the distro package manager command, and handles privileged installation with user confirmation so plugins do not need `root` permission just to install prerequisites. Plugins can open the host dependency sheet via `UiActionSpec::open_deps` or `UiEffect::open_deps` (set `minHostVersion` to `app: "1.0.2304"` / `monitor: "0.7.0"` when emitting `openDeps`). |
 
 ## WIT contracts (`sbm:app@0.1.0` & `sbm:monitor@0.1.0`)
 

@@ -2187,5 +2187,22 @@
   "routeSwitchAdvancedTitle": "Beralih ke mode Lanjutan",
   "routeFailedSetupHop": "Atur proksi / jump",
   "routeFailedSetupTailscale": "Atur Tailscale",
-  "routeFailedAddFallback": "Tambah rute cadangan"
+  "routeFailedAddFallback": "Tambah rute cadangan",
+  "pluginDeps": "Dependensi",
+  "pluginDepsMissingRequired": "Alat wajib tidak ditemukan: {tools}",
+  "pluginDepsMissingOptionalCount": "{count} alat opsional belum terpasang",
+  "pluginDepsOutdatedRequired": "Alat terlalu lama: {tool}",
+  "pluginDepsInstalled": "Terpasang",
+  "pluginDepsOutdated": "Kedaluwarsa",
+  "pluginDepsManual": "Manual",
+  "pluginDepsRequired": "Wajib",
+  "pluginDepsOptional": "Opsional",
+  "pluginDepsRecommended": "Disarankan",
+  "pluginDepsCommand": "Perintah persis",
+  "pluginDepsInstallCount": "Pasang ({count})",
+  "pluginDepsDeduplicated": "{count} paket",
+  "pluginDepsManualOnly": "Hanya manual",
+  "pluginDepsInstallFailedHint": "Repositori mungkin tidak dapat dijangkau atau EOL — salin perintah untuk dijalankan di terminal.",
+  "pluginDepsOpenTerminal": "Terminal",
+  "pluginDepsAllInstalled": "Semua dependensi terpasang"
 }

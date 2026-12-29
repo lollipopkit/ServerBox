@@ -132,6 +132,7 @@ void main() {
       PluginUiActionPushPage,
       PluginUiActionPopPage,
       PluginUiActionCopy,
+      PluginUiActionOpenDeps,
       PluginUiActionRemote,
     ]));
 
@@ -158,6 +159,7 @@ void main() {
       PluginUiEffectCopy,
       PluginUiEffectTrigger,
       PluginUiEffectRunJob,
+      PluginUiEffectOpenDeps,
     ]));
 
     expect(spec.initAction, 'init');

@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "firewall",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -65,5 +65,33 @@
   "hosts": [
     "app",
     "monitor"
+  ],
+  "minHostVersion": {
+    "app": "1.0.2304",
+    "monitor": "0.7.0"
+  },
+  "dependencies": [
+    {
+      "tool": "ufw",
+      "required": true,
+      "group": "firewall",
+      "os": ["linux"],
+      "purpose": {
+        "en": "Uncomplicated Firewall (recommended on Debian/Ubuntu/Alpine)",
+        "zh": "简易防火墙（Debian/Ubuntu/Alpine 推荐）",
+        "zh-TW": "簡易防火牆（Debian/Ubuntu/Alpine 推薦）"
+      }
+    },
+    {
+      "tool": "firewalld",
+      "required": true,
+      "group": "firewall",
+      "os": ["linux"],
+      "purpose": {
+        "en": "Zone-based firewall daemon (recommended on RHEL/Fedora/openSUSE)",
+        "zh": "基于区域的防火墙（RHEL/Fedora/openSUSE 推荐）",
+        "zh-TW": "基於區域的防火牆（RHEL/Fedora/openSUSE 推薦）"
+      }
+    }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "sensors",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -65,5 +65,16 @@
   "hosts": [
     "app",
     "monitor"
+  ],
+  "dependencies": [
+    {
+      "tool": "sensors",
+      "os": ["linux"],
+      "purpose": {
+        "en": "Read detailed hardware temperatures, fan speeds, voltages, and power",
+        "zh": "读取详细硬件温度、风扇转速、电压与功耗",
+        "zh-TW": "讀取詳細硬體溫度、風扇轉速、電壓與功耗"
+      }
+    }
   ]
 }

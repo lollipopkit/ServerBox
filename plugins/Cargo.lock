@@ -132,7 +132,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-benchmark"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-cron"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -152,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-firewall"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -162,7 +162,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-gpu"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "roxmltree",
  "sbm_plugin_sdk",
@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-iperf"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -193,7 +193,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-sensors"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-shares"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -223,7 +223,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-storage"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",

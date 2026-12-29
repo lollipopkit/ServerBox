@@ -2187,5 +2187,22 @@
   "routeSwitchAdvancedTitle": "詳細モードに切り替えました",
   "routeFailedSetupHop": "プロキシ / 踏み台を設定",
   "routeFailedSetupTailscale": "Tailscale を設定",
-  "routeFailedAddFallback": "予備ルートを追加"
+  "routeFailedAddFallback": "予備ルートを追加",
+  "pluginDeps": "依存コンポーネント",
+  "pluginDepsMissingRequired": "必須ツールが不足しています: {tools}",
+  "pluginDepsMissingOptionalCount": "オプションツール {count} 件が未インストール",
+  "pluginDepsOutdatedRequired": "バージョンが古すぎます: {tool}",
+  "pluginDepsInstalled": "導入済み",
+  "pluginDepsOutdated": "古いバージョン",
+  "pluginDepsManual": "手動",
+  "pluginDepsRequired": "必須",
+  "pluginDepsOptional": "任意",
+  "pluginDepsRecommended": "推奨",
+  "pluginDepsCommand": "実行するコマンド",
+  "pluginDepsInstallCount": "インストール ({count})",
+  "pluginDepsDeduplicated": "{count} パッケージ",
+  "pluginDepsManualOnly": "手動のみ",
+  "pluginDepsInstallFailedHint": "リポジトリに到達できないか EOL の可能性があります。コマンドをコピーしてターミナルで確認してください。",
+  "pluginDepsOpenTerminal": "ターミナル",
+  "pluginDepsAllInstalled": "すべての依存コンポーネントが揃っています"
 }

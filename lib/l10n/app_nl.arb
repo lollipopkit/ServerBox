@@ -2187,5 +2187,22 @@
   "routeSwitchAdvancedTitle": "Overgeschakeld naar geavanceerde modus",
   "routeFailedSetupHop": "Proxy / jump instellen",
   "routeFailedSetupTailscale": "Tailscale instellen",
-  "routeFailedAddFallback": "Alternatieve route toevoegen"
+  "routeFailedAddFallback": "Alternatieve route toevoegen",
+  "pluginDeps": "Afhankelijkheden",
+  "pluginDepsMissingRequired": "Vereiste tools ontbreken: {tools}",
+  "pluginDepsMissingOptionalCount": "{count, plural, =1{1 optionele tool ontbreekt} other{{count} optionele tools ontbreken}}",
+  "pluginDepsOutdatedRequired": "Verouderde tool: {tool}",
+  "pluginDepsInstalled": "Geïnstalleerd",
+  "pluginDepsOutdated": "Verouderd",
+  "pluginDepsManual": "Handmatig",
+  "pluginDepsRequired": "Vereist",
+  "pluginDepsOptional": "Optioneel",
+  "pluginDepsRecommended": "Aanbevolen",
+  "pluginDepsCommand": "Exact commando",
+  "pluginDepsInstallCount": "Installeren ({count})",
+  "pluginDepsDeduplicated": "{count} pakketten",
+  "pluginDepsManualOnly": "Alleen handmatig",
+  "pluginDepsInstallFailedHint": "Repository mogelijk onbereikbaar of EOL — kopieer het commando om in de terminal te controleren.",
+  "pluginDepsOpenTerminal": "Terminal",
+  "pluginDepsAllInstalled": "Alle afhankelijkheden geïnstalleerd"
 }

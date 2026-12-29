@@ -34,7 +34,7 @@ final class BundledPluginDef {
 const kBundledPlugins = <BundledPluginDef>[
   BundledPluginDef(
     id: 'serverbox.cron',
-    version: '0.2.4',
+    version: '0.2.5',
     assetPath: 'assets/plugins/serverbox.cron.fsba',
   ),
   BundledPluginDef(
@@ -49,22 +49,22 @@ const kBundledPlugins = <BundledPluginDef>[
   ),
   BundledPluginDef(
     id: 'serverbox.firewall',
-    version: '0.2.3',
+    version: '0.2.4',
     assetPath: 'assets/plugins/serverbox.firewall.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.storage',
-    version: '0.2.5',
+    version: '0.2.6',
     assetPath: 'assets/plugins/serverbox.storage.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.sensors',
-    version: '0.2.4',
+    version: '0.2.5',
     assetPath: 'assets/plugins/serverbox.sensors.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.gpu',
-    version: '0.2.3',
+    version: '0.2.4',
     assetPath: 'assets/plugins/serverbox.gpu.fsba',
   ),
   BundledPluginDef(
@@ -74,12 +74,12 @@ const kBundledPlugins = <BundledPluginDef>[
   ),
   BundledPluginDef(
     id: 'serverbox.shares',
-    version: '0.2.3',
+    version: '0.2.4',
     assetPath: 'assets/plugins/serverbox.shares.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.iperf',
-    version: '0.2.3',
+    version: '0.2.4',
     assetPath: 'assets/plugins/serverbox.iperf.fsba',
   ),
   BundledPluginDef(
@@ -89,7 +89,7 @@ const kBundledPlugins = <BundledPluginDef>[
   ),
   BundledPluginDef(
     id: 'serverbox.benchmark',
-    version: '0.2.1',
+    version: '0.2.2',
     assetPath: 'assets/plugins/serverbox.benchmark.fsba',
   ),
 ];

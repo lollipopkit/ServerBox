@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "iperf",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -65,5 +65,21 @@
   "hosts": [
     "app",
     "monitor"
+  ],
+  "minHostVersion": {
+    "app": "1.0.2304",
+    "monitor": "0.7.0"
+  },
+  "dependencies": [
+    {
+      "tool": "iperf3",
+      "required": true,
+      "os": ["linux", "macos"],
+      "purpose": {
+        "en": "Run TCP/UDP bandwidth and latency tests",
+        "zh": "运行 TCP/UDP 带宽与延迟测试",
+        "zh-TW": "執行 TCP/UDP 頻寬與延遲測試"
+      }
+    }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "storage",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -74,5 +74,103 @@
   "hosts": [
     "app",
     "monitor"
+  ],
+  "minHostVersion": {
+    "app": "1.0.2304",
+    "monitor": "0.7.0"
+  },
+  "dependencies": [
+    {
+      "tool": "lsblk",
+      "required": true,
+      "os": ["linux"],
+      "purpose": {
+        "en": "List block devices, partitions, and mount points",
+        "zh": "列出块设备、分区与挂载点",
+        "zh-TW": "列出區塊裝置、分割區與掛載點"
+      }
+    },
+    {
+      "tool": "smartctl",
+      "os": ["linux", "macos"],
+      "purpose": {
+        "en": "Inspect S.M.A.R.T. disk health, temperature, and self-tests",
+        "zh": "检测 S.M.A.R.T. 磁盘健康、温度与自检",
+        "zh-TW": "檢測 S.M.A.R.T. 磁碟健康、溫度與自我測試"
+      }
+    },
+    {
+      "tool": "mdadm",
+      "os": ["linux"],
+      "purpose": {
+        "en": "Create and manage Linux software RAID arrays",
+        "zh": "创建与管理 Linux 软件 RAID 阵列",
+        "zh-TW": "建立與管理 Linux 軟體 RAID 陣列"
+      }
+    },
+    {
+      "tool": "cryptsetup",
+      "os": ["linux"],
+      "purpose": {
+        "en": "Unlock, lock, and format LUKS encrypted volumes",
+        "zh": "解锁、锁定与格式化 LUKS 加密卷",
+        "zh-TW": "解鎖、鎖定與格式化 LUKS 加密卷"
+      }
+    },
+    {
+      "tool": "sfdisk",
+      "os": ["linux"],
+      "purpose": {
+        "en": "Create, delete, and resize disk partitions",
+        "zh": "创建、删除与调整磁盘分区",
+        "zh-TW": "建立、刪除與調整磁碟分割區"
+      }
+    },
+    {
+      "tool": "wipefs",
+      "os": ["linux"],
+      "purpose": {
+        "en": "Wipe filesystem and partition signatures",
+        "zh": "清除文件系统与分区签名",
+        "zh-TW": "清除檔案系統與分割區簽章"
+      }
+    },
+    {
+      "tool": "mkfs.ext4",
+      "os": ["linux"],
+      "purpose": {
+        "en": "Format ext4 filesystems",
+        "zh": "格式化 ext4 文件系统",
+        "zh-TW": "格式化 ext4 檔案系統"
+      }
+    },
+    {
+      "tool": "mkfs.xfs",
+      "os": ["linux"],
+      "purpose": {
+        "en": "Format XFS filesystems",
+        "zh": "格式化 XFS 文件系统",
+        "zh-TW": "格式化 XFS 檔案系統"
+      }
+    },
+    {
+      "tool": "mkfs.btrfs",
+      "os": ["linux"],
+      "purpose": {
+        "en": "Format Btrfs filesystems",
+        "zh": "格式化 Btrfs 文件系统",
+        "zh-TW": "格式化 Btrfs 檔案系統"
+      }
+    },
+    {
+      "tool": "zpool",
+      "os": ["linux"],
+      "manualOnly": true,
+      "purpose": {
+        "en": "Manage OpenZFS storage pools and scrubs",
+        "zh": "管理 OpenZFS 存储池与校验",
+        "zh-TW": "管理 OpenZFS 儲存池與校驗"
+      }
+    }
   ]
 }

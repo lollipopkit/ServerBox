@@ -90,7 +90,7 @@ describe('shared UiNode golden JSON contract', () => {
       expect(nodeTypes.has(t), `missing node type: ${t}`).toBe(true)
     }
 
-    for (const k of ['set', 'toggle', 'openSheet', 'closeSheet', 'pushPage', 'popPage', 'copy', 'remote']) {
+    for (const k of ['set', 'toggle', 'openSheet', 'closeSheet', 'pushPage', 'popPage', 'copy', 'openDeps', 'remote']) {
       expect(actionKinds.has(k), `missing action kind: ${k}`).toBe(true)
     }
 
@@ -100,7 +100,7 @@ describe('shared UiNode golden JSON contract', () => {
     }
 
     const effectTypes = new Set<string>((raw.actionResult.effects ?? []).map((e) => e.type))
-    for (const et of ['toast', 'openSheet', 'closeSheet', 'pushPage', 'popPage', 'copy', 'trigger', 'runJob']) {
+    for (const et of ['toast', 'openSheet', 'closeSheet', 'pushPage', 'popPage', 'copy', 'trigger', 'runJob', 'openDeps']) {
       expect(effectTypes.has(et), `missing effect type: ${et}`).toBe(true)
     }
 

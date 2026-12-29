@@ -35,6 +35,7 @@ ffi.PluginInfo hookedPlugin(
   hasHooks: true,
   subscribedHooks: kinds,
   hasWebUi: false,
+  hasDependencies: false,
   methods: const [],
   sourcePath: '/tmp/h',
 );
