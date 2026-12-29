@@ -1,4 +1,5 @@
-//! Pure hardware sensor parsers (`lm-sensors` on Linux, `Win32_TemperatureProbe` on Windows).
+//! Pure hardware sensor parsers (`lm-sensors`/sysfs on Linux, WMI thermal zones
+//! and `Win32_TemperatureProbe` on Windows/WSL2).
 //!
 //! Zero host crate dependencies and zero `regex` dependency.
 
@@ -17,7 +18,7 @@ macro_rules! linux_sysfs_fallback {
 
 macro_rules! ps_sensors_expr {
     () => {
-        r#"Get-CimInstance Win32_TemperatureProbe -ErrorAction SilentlyContinue | Select-Object Name,CurrentReading | ConvertTo-Json -Compress"#
+        r#"@(Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction SilentlyContinue | Select-Object Name,HighPrecisionTemperature,Temperature) + @(Get-CimInstance -Namespace root/wmi MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue | Select-Object InstanceName,CurrentTemperature) + @(Get-CimInstance Win32_TemperatureProbe -ErrorAction SilentlyContinue | Select-Object Name,CurrentReading) | ConvertTo-Json -Compress"#
     };
 }
 
@@ -26,7 +27,7 @@ macro_rules! wsl_ps_sensors_fallback {
         concat!(
             r#"if [ "$found" -eq 0 ] && { grep -qx enabled /proc/sys/fs/binfmt_misc/WSLInterop /proc/sys/fs/binfmt_misc/WSLInterop-late 2>/dev/null || command -v powershell.exe >/dev/null 2>&1 || command -v pwsh.exe >/dev/null 2>&1; }; then _ps=$(command -v powershell.exe 2>/dev/null || command -v pwsh.exe 2>/dev/null || true); for _d in /mnt/c /c; do [ -n "$_ps" ] || [ ! -x "$_d/Windows/System32/WindowsPowerShell/v1.0/powershell.exe" ] || _ps="$_d/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"; done; if [ -n "$_ps" ]; then _pc='"#,
             ps_sensors_expr!(),
-            r#"'; _rw(){ "$_ps" -NoProfile -NonInteractive -InputFormat None -Command "$_pc" </dev/null 2>/dev/null; }; if [ ! -S "${WSL_INTEROP:-}" ] && [ -d /run/WSL ]; then _ws=$(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 1); [ -S "$_ws" ] && WSL_INTEROP="$_ws" && export WSL_INTEROP; fi; _pw=$(_rw); _rc=$?; if [ "$_rc" -ne 0 ] && [ -d /run/WSL ]; then for _ws in $(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 3); do [ -S "$_ws" ] && [ "$_ws" != "${WSL_INTEROP:-}" ] || continue; if _pw=$(WSL_INTEROP="$_ws"; export WSL_INTEROP; _rw); then _rc=0; break; fi; done; fi; [ "$_rc" -eq 0 ] && [ -n "$_pw" ] && printf '%s\n' "$_pw" || true; fi; fi"#,
+            r#"'; _rw(){ "$_ps" -NoProfile -NonInteractive -InputFormat None -Command "$_pc" </dev/null 2>/dev/null; }; if [ ! -S "${WSL_INTEROP:-}" ] && [ -d /run/WSL ]; then _ws=$(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 1); [ -S "$_ws" ] && WSL_INTEROP="$_ws" && export WSL_INTEROP; fi; _pw=$(_rw); _rc=$?; if [ "$_rc" -ne 0 ] && [ -d /run/WSL ]; then for _ws in $(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 3); do [ -S "$_ws" ] && [ "$_ws" != "${WSL_INTEROP:-}" ] || continue; if _pw=$(WSL_INTEROP="$_ws"; export WSL_INTEROP; _rw); then _rc=0; break; fi; done; fi; if [ "$_rc" -eq 0 ]; then [ -z "$_pw" ] || printf '%s\n' "$_pw"; else exit "$_rc"; fi; fi; fi"#,
         )
     };
 }
@@ -156,9 +157,14 @@ pub fn parse_lm_sensors(raw: &str) -> Vec<SensorChip> {
         .collect()
 }
 
-/// Parses Windows `Get-CimInstance Win32_TemperatureProbe` JSON output.
+/// Parses Windows WMI thermal JSON output from:
+/// 1. `Win32_PerfFormattedData_Counters_ThermalZoneInformation`
+///    (`HighPrecisionTemperature` in tenths of Kelvin, or `Temperature` in Kelvin)
+/// 2. `root/wmi` `MSAcpi_ThermalZoneTemperature` (`CurrentTemperature` in tenths of Kelvin)
+/// 3. `Win32_TemperatureProbe` (`CurrentReading` in tenths of degrees Celsius)
 ///
-/// `CurrentReading` is reported in tenths of Kelvin per WMI specification.
+/// Prefers the first source tier with valid readings so elevated hosts do not
+/// duplicate ACPI thermal zones across both `root/cimv2` and `root/wmi`.
 pub fn parse_windows_probes(raw: &str) -> Vec<SensorChip> {
     let trimmed = raw.trim_start_matches('\u{FEFF}').trim();
     if trimmed.is_empty() {
@@ -172,35 +178,91 @@ pub fn parse_windows_probes(raw: &str) -> Vec<SensorChip> {
         Value::Object(_) => vec![&val],
         _ => return Vec::new(),
     };
-    items
-        .into_iter()
-        .filter_map(|p| {
-            let reading = p["CurrentReading"].as_f64()?;
-            if !reading.is_finite() {
-                return None;
+    let make_chip = |name: &str, celsius: f64| SensorChip {
+        device: name.to_string(),
+        adapter: "WMI".to_string(),
+        readings: vec![SensorReading {
+            label: "temp1".to_string(),
+            raw_value: format!("{celsius:.1}°C"),
+            kind: SensorKind::Temp,
+            celsius: Some(celsius),
+            numeric: Some(celsius),
+        }],
+    };
+    let mut tz_chips = Vec::new();
+    let mut acpi_chips = Vec::new();
+    let mut probe_chips = Vec::new();
+    for p in items {
+        let Some(obj) = p.as_object() else {
+            continue;
+        };
+        if obj.contains_key("HighPrecisionTemperature") || obj.contains_key("Temperature") {
+            let celsius = obj
+                .get("HighPrecisionTemperature")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(|v| v / 10.0 - 273.15)
+                .filter(|c| (-100.0..=300.0).contains(c))
+                .or_else(|| {
+                    obj.get("Temperature")
+                        .and_then(Value::as_f64)
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                        .map(|v| v - 273.15)
+                        .filter(|c| (-100.0..=300.0).contains(c))
+                });
+            if let Some(c) = celsius {
+                let name = obj
+                    .get("Name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Thermal Zone");
+                tz_chips.push(make_chip(name, c));
             }
-            let celsius = reading / 10.0 - 273.15;
-            if !(-100.0..=300.0).contains(&celsius) {
-                return None;
+            continue;
+        }
+        if obj.contains_key("CurrentTemperature") {
+            let celsius = obj
+                .get("CurrentTemperature")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(|v| v / 10.0 - 273.15)
+                .filter(|c| (-100.0..=300.0).contains(c));
+            if let Some(c) = celsius {
+                let name = obj
+                    .get("InstanceName")
+                    .or_else(|| obj.get("Name"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Thermal Zone");
+                acpi_chips.push(make_chip(name, c));
             }
-            let name = p["Name"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Temperature Probe");
-            Some(SensorChip {
-                device: name.to_string(),
-                adapter: "WMI".to_string(),
-                readings: vec![SensorReading {
-                    label: "temp1".to_string(),
-                    raw_value: format!("{celsius:.1}°C"),
-                    kind: SensorKind::Temp,
-                    celsius: Some(celsius),
-                    numeric: Some(celsius),
-                }],
-            })
-        })
-        .collect()
+            continue;
+        }
+        if let Some(reading) = obj.get("CurrentReading").and_then(Value::as_f64)
+            && reading.is_finite()
+        {
+            // Per CIM Win32_TemperatureProbe.CurrentReading: tenths of degrees Celsius.
+            let celsius = reading / 10.0;
+            if (-100.0..=300.0).contains(&celsius) {
+                let name = obj
+                    .get("Name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Temperature Probe");
+                probe_chips.push(make_chip(name, celsius));
+            }
+        }
+    }
+    if !tz_chips.is_empty() {
+        tz_chips
+    } else if !acpi_chips.is_empty() {
+        acpi_chips
+    } else {
+        probe_chips
+    }
 }
 
 /// Classifies a sensor value string and extracts the leading numeric reading.
@@ -408,12 +470,34 @@ temp1: +54.0°C
 
     #[test]
     fn parses_windows_wmi_temperature_probes() {
-        let raw = "\u{FEFF}[{\"Name\":\"System Board\",\"CurrentReading\":3182},{\"Name\":\"Bogus\",\"CurrentReading\":0}]";
-        let chips = parse_windows_probes(raw);
-        assert_eq!(chips.len(), 1);
-        assert_eq!(chips[0].device, "System Board");
-        let c = chips[0].readings[0].celsius.unwrap();
-        assert!((c - 45.05).abs() < 0.05);
+        // Win32_PerfFormattedData_Counters_ThermalZoneInformation (tenths of Kelvin / Kelvin)
+        // takes precedence over duplicated MSAcpi_ThermalZoneTemperature records.
+        let tz_raw = "\u{FEFF}[\
+            {\"Name\":\"\\\\_TZ.THRM\",\"HighPrecisionTemperature\":3182,\"Temperature\":318},\
+            {\"Name\":\"\\\\_TZ.TZ01\",\"HighPrecisionTemperature\":0,\"Temperature\":310},\
+            {\"Name\":\"\\\\_TZ.BAD\",\"HighPrecisionTemperature\":0,\"Temperature\":0},\
+            {\"InstanceName\":\"ACPI\\\\ThermalZone\\\\THRM_0\",\"CurrentTemperature\":3182}\
+        ]";
+        let tz_chips = parse_windows_probes(tz_raw);
+        assert_eq!(tz_chips.len(), 2);
+        assert_eq!(tz_chips[0].device, "\\_TZ.THRM");
+        assert!((tz_chips[0].readings[0].celsius.unwrap() - 45.05).abs() < 0.05);
+        assert_eq!(tz_chips[1].device, "\\_TZ.TZ01");
+        assert!((tz_chips[1].readings[0].celsius.unwrap() - 36.85).abs() < 0.05);
+
+        // MSAcpi_ThermalZoneTemperature fallback (tenths of Kelvin).
+        let acpi_raw = r#"[{"InstanceName":"ACPI\\ThermalZone\\TZ00_0","CurrentTemperature":3202},{"InstanceName":"Zero","CurrentTemperature":0}]"#;
+        let acpi_chips = parse_windows_probes(acpi_raw);
+        assert_eq!(acpi_chips.len(), 1);
+        assert_eq!(acpi_chips[0].device, "ACPI\\ThermalZone\\TZ00_0");
+        assert!((acpi_chips[0].readings[0].celsius.unwrap() - 47.05).abs() < 0.05);
+
+        // Win32_TemperatureProbe.CurrentReading is tenths of degrees Celsius.
+        let probe_raw = "\u{FEFF}[{\"Name\":\"System Board\",\"CurrentReading\":450},{\"Name\":\"OutOfRange\",\"CurrentReading\":4000},{\"Name\":\"Null\",\"CurrentReading\":null}]";
+        let probe_chips = parse_windows_probes(probe_raw);
+        assert_eq!(probe_chips.len(), 1);
+        assert_eq!(probe_chips[0].device, "System Board");
+        assert!((probe_chips[0].readings[0].celsius.unwrap() - 45.0).abs() < 0.01);
     }
 
     #[test]
@@ -465,12 +549,19 @@ temp1: +54.0°C
         let empty_dir = base.join("empty");
         let binfmt = base.join("bf");
         let wsl_run = base.join("r");
+        let stub_bin = base.join("bin");
         let ps_bin_dir = base.join("mntc/Windows/System32/WindowsPowerShell/v1.0");
         std::fs::create_dir_all(&empty_dir).unwrap();
         std::fs::create_dir_all(&binfmt).unwrap();
         std::fs::create_dir_all(&wsl_run).unwrap();
+        std::fs::create_dir_all(&stub_bin).unwrap();
         std::fs::create_dir_all(&ps_bin_dir).unwrap();
         std::fs::write(binfmt.join("WSLInterop"), "enabled\n").unwrap();
+        // Shadow any host `sensors` binary so the test deterministically reaches
+        // the WSL PowerShell fallback on Linux machines with lm-sensors.
+        let stub_sensors = stub_bin.join("sensors");
+        std::fs::write(&stub_sensors, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&stub_sensors, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let dead_sock = wsl_run.join("1_interop");
         let live_sock = wsl_run.join("2_interop");
@@ -481,7 +572,7 @@ temp1: +54.0°C
         std::fs::write(
             &stub_ps,
             format!(
-                "#!/bin/sh\nif [ \"${{WSL_INTEROP:-}}\" = \"{}\" ]; then printf '%s\\n' '{{\"Name\":\"WSL Board\",\"CurrentReading\":3182}}'; exit 0; fi\nexit 1\n",
+                "#!/bin/sh\nif [ \"${{WSL_INTEROP:-}}\" = \"{}\" ]; then printf '%s\\n' '{{\"Name\":\"WSL Thermal\",\"HighPrecisionTemperature\":3182,\"Temperature\":318}}'; exit 0; fi\nexit 1\n",
                 live_sock.display()
             ),
         )
@@ -494,19 +585,31 @@ temp1: +54.0°C
             .replace("/proc/sys/fs/binfmt_misc", binfmt.to_str().unwrap())
             .replace("/mnt/c", base.join("mntc").to_str().unwrap())
             .replace("/run/WSL", wsl_run.to_str().unwrap());
+        let path_env = format!("{}:/usr/bin:/bin", stub_bin.display());
 
         let out = std::process::Command::new("/bin/sh")
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", &path_env)
+            .env("WSL_INTEROP", dead_sock.to_str().unwrap())
+            .args(["-c", &cmd])
+            .output()
+            .expect("run sh");
+        assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+        let chips = parse_windows_probes(&String::from_utf8_lossy(&out.stdout));
+        assert_eq!(chips.len(), 1);
+        assert_eq!(chips[0].device, "WSL Thermal");
+        let c = chips[0].readings[0].celsius.unwrap();
+        assert!((c - 45.05).abs() < 0.05);
+
+        // Exhausted socket failures propagate non-zero exit status.
+        std::fs::write(&stub_ps, "#!/bin/sh\nexit 42\n").unwrap();
+        let failed = std::process::Command::new("/bin/sh")
+            .env("PATH", &path_env)
             .env("WSL_INTEROP", dead_sock.to_str().unwrap())
             .args(["-c", &cmd])
             .output()
             .expect("run sh");
         let _ = std::fs::remove_dir_all(&base);
-        assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
-        let chips = parse_windows_probes(&String::from_utf8_lossy(&out.stdout));
-        assert_eq!(chips.len(), 1);
-        assert_eq!(chips[0].device, "WSL Board");
-        let c = chips[0].readings[0].celsius.unwrap();
-        assert!((c - 45.05).abs() < 0.05);
+        assert_eq!(failed.status.code(), Some(42));
+        assert!(failed.stdout.is_empty());
     }
 }

@@ -39,7 +39,7 @@ macro_rules! wsl_ps_mem_hw_branch {
         concat!(
             r#"elif grep -qx enabled /proc/sys/fs/binfmt_misc/WSLInterop /proc/sys/fs/binfmt_misc/WSLInterop-late 2>/dev/null || command -v powershell.exe >/dev/null 2>&1 || command -v pwsh.exe >/dev/null 2>&1; then _ps=$(command -v powershell.exe 2>/dev/null || command -v pwsh.exe 2>/dev/null || true); for _d in /mnt/c /c; do [ -n "$_ps" ] || [ ! -x "$_d/Windows/System32/WindowsPowerShell/v1.0/powershell.exe" ] || _ps="$_d/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"; done; if [ -n "$_ps" ]; then _pc='"#,
             ps_mem_hw_expr!(),
-            r#"'; _rw(){ "$_ps" -NoProfile -NonInteractive -InputFormat None -Command "$_pc" </dev/null 2>/dev/null; }; if [ ! -S "${WSL_INTEROP:-}" ] && [ -d /run/WSL ]; then _ws=$(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 1); [ -S "$_ws" ] && WSL_INTEROP="$_ws" && export WSL_INTEROP; fi; _pw=$(_rw); _rc=$?; if [ "$_rc" -ne 0 ] && [ -d /run/WSL ]; then for _ws in $(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 3); do [ -S "$_ws" ] && [ "$_ws" != "${WSL_INTEROP:-}" ] || continue; if _pw=$(WSL_INTEROP="$_ws"; export WSL_INTEROP; _rw); then _rc=0; break; fi; done; fi; [ "$_rc" -eq 0 ] && [ -n "$_pw" ] && printf '%s\n' "$_pw" || true; fi"#,
+            r#"'; _rw(){ "$_ps" -NoProfile -NonInteractive -InputFormat None -Command "$_pc" </dev/null 2>/dev/null; }; if [ ! -S "${WSL_INTEROP:-}" ] && [ -d /run/WSL ]; then _ws=$(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 1); [ -S "$_ws" ] && WSL_INTEROP="$_ws" && export WSL_INTEROP; fi; _pw=$(_rw); _rc=$?; if [ "$_rc" -ne 0 ] && [ -d /run/WSL ]; then for _ws in $(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 3); do [ -S "$_ws" ] && [ "$_ws" != "${WSL_INTEROP:-}" ] || continue; if _pw=$(WSL_INTEROP="$_ws"; export WSL_INTEROP; _rw); then _rc=0; break; fi; done; fi; if [ "$_rc" -eq 0 ]; then [ -z "$_pw" ] || printf '%s\n' "$_pw"; else exit "$_rc"; fi; fi"#,
         )
     };
 }
@@ -1724,11 +1724,18 @@ mod tests {
         let no_dmi = base.join("no-dmi");
         let binfmt = base.join("bf");
         let wsl_run = base.join("r");
+        let stub_bin = base.join("bin");
         let ps_bin_dir = base.join("mntc/Windows/System32/WindowsPowerShell/v1.0");
         std::fs::create_dir_all(&binfmt).unwrap();
         std::fs::create_dir_all(&wsl_run).unwrap();
+        std::fs::create_dir_all(&stub_bin).unwrap();
         std::fs::create_dir_all(&ps_bin_dir).unwrap();
         std::fs::write(binfmt.join("WSLInterop"), "enabled\n").unwrap();
+        // Shadow any host `dmidecode` so the test deterministically exercises
+        // the WSL PowerShell fallback on Linux machines with dmidecode.
+        let stub_dmi = stub_bin.join("dmidecode");
+        std::fs::write(&stub_dmi, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&stub_dmi, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let dead_sock = wsl_run.join("1_interop");
         let live_sock = wsl_run.join("2_interop");
@@ -1751,20 +1758,32 @@ mod tests {
             .replace("/proc/sys/fs/binfmt_misc", binfmt.to_str().unwrap())
             .replace("/mnt/c", base.join("mntc").to_str().unwrap())
             .replace("/run/WSL", wsl_run.to_str().unwrap());
+        let path_env = format!("{}:/usr/bin:/bin", stub_bin.display());
 
         let out = std::process::Command::new("/bin/sh")
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", &path_env)
             .env("WSL_INTEROP", dead_sock.to_str().unwrap())
             .args(["-c", &cmd])
             .output()
             .expect("run sh");
-        let _ = std::fs::remove_dir_all(&base);
         assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
         let inv = parse_auto(&String::from_utf8_lossy(&out.stdout));
         assert_eq!(inv.total_slots, Some(2));
         assert_eq!(inv.populated_count(), 1);
         assert_eq!(inv.slots[0].manufacturer.as_deref(), Some("Samsung"));
         assert_eq!(inv.slots[0].speed_mts, Some(5600));
+
+        // Exhausted socket failures propagate non-zero exit status.
+        std::fs::write(&stub_ps, "#!/bin/sh\nexit 42\n").unwrap();
+        let failed = std::process::Command::new("/bin/sh")
+            .env("PATH", &path_env)
+            .env("WSL_INTEROP", dead_sock.to_str().unwrap())
+            .args(["-c", &cmd])
+            .output()
+            .expect("run sh");
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(failed.status.code(), Some(42));
+        assert!(failed.stdout.is_empty());
     }
 
     #[test]

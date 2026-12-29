@@ -260,7 +260,9 @@ class ContainerNotifier extends _$ContainerNotifier {
       exec = isAuto
           ? await serverNotifier.ensureUnattendedExec()
           : await serverNotifier.ensureExec();
-      _lastExec = exec;
+      if (identical(_sudoCompleters[target], completer)) {
+        _lastExec = exec;
+      }
     } catch (e, trace) {
       Loggers.app.warning('Container sudo check skipped: exec unavailable', e, trace);
       if (identical(_sudoCompleters[target], completer)) {

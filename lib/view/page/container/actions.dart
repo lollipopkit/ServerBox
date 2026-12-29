@@ -45,6 +45,7 @@ extension on _ContainerPageState {
     var (result, err) = await context.showLoadingSheet<ContainerErr?>(
       fn: () async {
         final res = await action();
+        if (!mounted) return res;
         if (_needsSudoPrompt(res)) {
           sudoLabel = await _containerNotifier.resolveSudoLabel();
         }
@@ -504,6 +505,7 @@ extension on _ContainerPageState {
     }) async {
       Future<ContainerErr?> work() async {
         final res = await action(password: password);
+        if (!mounted) return res;
         if (resolveSudo && _needsSudoPrompt(res)) {
           sudoLabel = await _containerNotifier.resolveSudoLabel();
         }

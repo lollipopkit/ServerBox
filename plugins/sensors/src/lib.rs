@@ -1,7 +1,8 @@
 //! Standalone `serverbox.sensors` plugin for ServerBox App & Monitor.
 //!
-//! Zero host crate dependencies: collects Linux `lm-sensors` and Windows WMI
-//! `Win32_TemperatureProbe` readings via host-orchestrated probes, publishes
+//! Zero host crate dependencies: collects Linux `lm-sensors`/sysfs and Windows
+//! WMI thermal zone / `Win32_TemperatureProbe` readings via host-orchestrated
+//! probes, publishes
 //! numeric temperature series (`plugin.serverbox.sensors.*`), auto-hides `card()` on
 //! hosts without hardware sensors, and renders a reactive sensor explorer with
 //! multi-day history charts on Monitor-backed hosts.

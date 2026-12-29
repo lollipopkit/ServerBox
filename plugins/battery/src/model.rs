@@ -19,7 +19,7 @@ macro_rules! wsl_ps_battery_fallback {
         concat!(
             r#"if [ "$found" -eq 0 ] && { grep -qx enabled /proc/sys/fs/binfmt_misc/WSLInterop /proc/sys/fs/binfmt_misc/WSLInterop-late 2>/dev/null || command -v powershell.exe >/dev/null 2>&1 || command -v pwsh.exe >/dev/null 2>&1; }; then _ps=$(command -v powershell.exe 2>/dev/null || command -v pwsh.exe 2>/dev/null || true); for _d in /mnt/c /c; do [ -n "$_ps" ] || [ ! -x "$_d/Windows/System32/WindowsPowerShell/v1.0/powershell.exe" ] || _ps="$_d/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"; done; if [ -n "$_ps" ]; then _pc='"#,
             ps_battery_expr!(),
-            r#"'; _rw(){ "$_ps" -NoProfile -NonInteractive -InputFormat None -Command "$_pc" </dev/null 2>/dev/null; }; if [ ! -S "${WSL_INTEROP:-}" ] && [ -d /run/WSL ]; then _ws=$(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 1); [ -S "$_ws" ] && WSL_INTEROP="$_ws" && export WSL_INTEROP; fi; _pw=$(_rw); _rc=$?; if [ "$_rc" -ne 0 ] && [ -d /run/WSL ]; then for _ws in $(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 3); do [ -S "$_ws" ] && [ "$_ws" != "${WSL_INTEROP:-}" ] || continue; if _pw=$(WSL_INTEROP="$_ws"; export WSL_INTEROP; _rw); then _rc=0; break; fi; done; fi; [ "$_rc" -eq 0 ] && [ -n "$_pw" ] && printf '%s\n' "$_pw" || true; fi; fi"#,
+            r#"'; _rw(){ "$_ps" -NoProfile -NonInteractive -InputFormat None -Command "$_pc" </dev/null 2>/dev/null; }; if [ ! -S "${WSL_INTEROP:-}" ] && [ -d /run/WSL ]; then _ws=$(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 1); [ -S "$_ws" ] && WSL_INTEROP="$_ws" && export WSL_INTEROP; fi; _pw=$(_rw); _rc=$?; if [ "$_rc" -ne 0 ] && [ -d /run/WSL ]; then for _ws in $(ls -dt /run/WSL/*_interop 2>/dev/null | head -n 3); do [ -S "$_ws" ] && [ "$_ws" != "${WSL_INTEROP:-}" ] || continue; if _pw=$(WSL_INTEROP="$_ws"; export WSL_INTEROP; _rw); then _rc=0; break; fi; done; fi; if [ "$_rc" -eq 0 ]; then [ -z "$_pw" ] || printf '%s\n' "$_pw"; else exit "$_rc"; fi; fi; fi"#,
         )
     };
 }
@@ -450,13 +450,25 @@ Now drawing from 'Battery Power'
             .args(["-c", &cmd])
             .output()
             .expect("run sh");
-        let _ = std::fs::remove_dir_all(&base);
         assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
         let bats = parse_windows_batteries(&String::from_utf8_lossy(&out.stdout));
         assert_eq!(bats.len(), 1);
         assert_eq!(bats[0].name, "WSL-BAT");
         assert_eq!(bats[0].percent, Some(91));
         assert_eq!(bats[0].status, BatteryStatus::Charging);
+
+        // When every PowerShell attempt fails, propagate non-zero status so
+        // callers do not overwrite cached metrics with an empty battery list.
+        std::fs::write(&stub_ps, "#!/bin/sh\nexit 42\n").unwrap();
+        let failed = std::process::Command::new("/bin/sh")
+            .env("PATH", "/usr/bin:/bin")
+            .env("WSL_INTEROP", dead_sock.to_str().unwrap())
+            .args(["-c", &cmd])
+            .output()
+            .expect("run sh");
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(failed.status.code(), Some(42));
+        assert!(failed.stdout.is_empty());
     }
 
     #[cfg(unix)]
