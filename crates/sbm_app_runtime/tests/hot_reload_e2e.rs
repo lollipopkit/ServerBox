@@ -2396,7 +2396,8 @@ async fn bundled_serverbox_memory_plugin_runs_end_to_end_in_wasmtime() {
         .await
         .unwrap();
     let spec = sbm_app_runtime::ui::parse_ui_spec_str(spec_val.as_str().unwrap()).unwrap();
-    assert_eq!(spec.init_action.as_deref(), Some("refresh"));
+    assert_eq!(spec.init_action.as_deref(), Some("init"));
+    assert_eq!(spec.refresh_action.as_deref(), Some("refresh"));
 
     // 2. Card must be strictly non-root and show lock badge when DMI is locked.
     let card_val = mgr
@@ -2407,20 +2408,20 @@ async fn bundled_serverbox_memory_plugin_runs_end_to_end_in_wasmtime() {
     assert!(!matches!(card_node, sbm_app_runtime::ui::UiNode::Hidden));
     assert_eq!(host.root_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 
-    // 3. Initial non-root refresh exposes dmiLocked banner without calling root.
-    let refresh_val = mgr
+    // 3. Initial non-root init exposes centered dmiLocked empty state without calling root.
+    let init_val = mgr
         .invoke(
             "serverbox.memory",
             ExportKind::Ui,
             "action",
-            &json!({"actionId": "refresh", "payload": "{}"}),
+            &json!({"actionId": "init", "payload": "{}"}),
             host.clone(),
         )
         .await
         .unwrap();
-    let refresh_res =
-        sbm_app_runtime::ui::parse_ui_action_result_str(refresh_val.as_str().unwrap()).unwrap();
-    assert_eq!(refresh_res.patch["dmiLocked"], json!(true));
+    let init_res =
+        sbm_app_runtime::ui::parse_ui_action_result_str(init_val.as_str().unwrap()).unwrap();
+    assert_eq!(init_res.patch["dmiLocked"], json!(true));
     assert_eq!(host.root_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 
     // 4. load_root must propagate Monitor sudo PermissionDenied sentinel so Web Panel prompts.
@@ -2435,8 +2436,12 @@ async fn bundled_serverbox_memory_plugin_runs_end_to_end_in_wasmtime() {
         .await
         .unwrap_err();
     assert!(
-        format!("{sudo_err:?}").contains("sudo"),
-        "expected Monitor sudo sentinel propagation, got: {sudo_err:?}"
+        matches!(
+            sudo_err,
+            InvokeFailure::Invoke(InvokeError::App(AppError::PermissionDenied(ref m)))
+                if m == "sudo"
+        ),
+        "expected Monitor sudo PermissionDenied sentinel, got: {sudo_err:?}"
     );
     assert_eq!(host.root_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
 
@@ -2489,8 +2494,8 @@ async fn bundled_serverbox_memory_plugin_runs_end_to_end_in_wasmtime() {
     assert_eq!(root_res.patch["speedValue"], json!("4800 MT/s"));
     assert_eq!(root_res.patch["rows"].as_array().unwrap().len(), 2);
 
-    // Non-root refresh afterward must NOT clobber unlocked metrics in MetricStore.
-    let _ = mgr
+    // Non-root refresh afterward must NOT clobber unlocked page state or MetricStore.
+    let after_refresh_val = mgr
         .invoke(
             "serverbox.memory",
             ExportKind::Ui,
@@ -2500,6 +2505,14 @@ async fn bundled_serverbox_memory_plugin_runs_end_to_end_in_wasmtime() {
         )
         .await
         .unwrap();
+    let after_refresh_res =
+        sbm_app_runtime::ui::parse_ui_action_result_str(after_refresh_val.as_str().unwrap())
+            .unwrap();
+    assert!(
+        after_refresh_res.patch.is_empty(),
+        "expected non-root refresh to preserve unlocked page state, got: {:?}",
+        after_refresh_res.patch
+    );
     let stored = host.metrics.host_query_latest("srv-mem", "plugin.serverbox.memory.");
     assert!(
         stored.iter().any(|s| s.key == "plugin.serverbox.memory.installed_count"

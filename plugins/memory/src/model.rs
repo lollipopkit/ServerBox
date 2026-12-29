@@ -379,9 +379,9 @@ pub fn parse_smbios_memory(bytes: &[u8]) -> Option<MemoryInventory> {
             } else {
                 None
             };
-            // DSP0134 Table 75: `size_raw == 0xFFFF` means installed with unknown size.
-            let unknown_size_installed = size_raw == 0xFFFF
-                && (mem_type.is_some() || manufacturer.is_some() || part_number.is_some());
+            // DSP0134 Table 75: `size_raw == 0xFFFF` means installed with unknown size;
+            // `0x0000` means no module installed.
+            let unknown_size_installed = size_raw == 0xFFFF;
 
             let slot = if size_bytes > 0 || unknown_size_installed {
                 let rated_speed = if slen >= 0x17 {
@@ -574,6 +574,7 @@ pub fn parse_dmidecode_memory(raw: &str) -> Option<MemoryInventory> {
         } else if title == "Memory Device" {
             let mut array_handle: Option<String> = None;
             let mut size_bytes: u64 = 0;
+            let mut unknown_size_installed = false;
             let mut locator: Option<String> = None;
             let mut bank_locator: Option<String> = None;
             let mut form_factor: Option<String> = None;
@@ -588,7 +589,15 @@ pub fn parse_dmidecode_memory(raw: &str) -> Option<MemoryInventory> {
                 if let Some((k, v)) = split_kv(line) {
                     match k {
                         "Array Handle" => array_handle = Some(v.to_ascii_lowercase()),
-                        "Size" => size_bytes = parse_size_bytes(v).unwrap_or(0),
+                        "Size" => {
+                            if v.eq_ignore_ascii_case("Unknown") {
+                                unknown_size_installed = true;
+                                size_bytes = 0;
+                            } else {
+                                unknown_size_installed = false;
+                                size_bytes = parse_size_bytes(v).unwrap_or(0);
+                            }
+                        }
                         "Locator" => locator = clean_locator(v),
                         "Bank Locator" => bank_locator = clean_locator(v),
                         "Form Factor" => form_factor = clean_field(v),
@@ -607,7 +616,7 @@ pub fn parse_dmidecode_memory(raw: &str) -> Option<MemoryInventory> {
 
             let speed_mts = configured_speed.or(speed);
             let distinct_rated = speed.filter(|&r| Some(r) != speed_mts);
-            let slot = if size_bytes > 0 {
+            let slot = if size_bytes > 0 || unknown_size_installed {
                 MemorySlot {
                     id: String::new(),
                     locator,
@@ -1679,6 +1688,31 @@ mod tests {
         assert_eq!(sentinel_inv.total_slots, Some(1));
         assert_eq!(sentinel_inv.max_capacity_bytes, None);
 
+        // SMBIOS Type 17 `size_raw == 0xFFFF` (unknown size) marks installed even without metadata.
+        let mut unknown_size_table = Vec::new();
+        push_smbios_struct(
+            &mut unknown_size_table,
+            &make_type16(0x0010, 0x03, 0x03, 0, 2),
+            &[],
+        );
+        push_smbios_struct(
+            &mut unknown_size_table,
+            &make_type17(0x0011, 0x0010, 0xFFFF, 0, 0x09, 1, 0, 0x02, 0, 0, 0, 0, 0),
+            &["DIMM_A1"],
+        );
+        push_smbios_struct(
+            &mut unknown_size_table,
+            &make_type17(0x0012, 0x0010, 0, 0, 0x09, 1, 0, 0x02, 0, 0, 0, 0, 0),
+            &["DIMM_A2"],
+        );
+        push_smbios_struct(&mut unknown_size_table, &[127, 4, 0xFF, 0xFF], &[]);
+        let unknown_bin = parse_smbios_memory(&unknown_size_table).unwrap();
+        assert_eq!(unknown_bin.populated_count(), 1);
+        assert_eq!(unknown_bin.empty_count(), 1);
+        assert!(unknown_bin.slots[0].populated);
+        assert_eq!(unknown_bin.slots[0].size_bytes, 0);
+        assert!(!unknown_bin.slots[1].populated);
+
         let dmi_text = r#"# dmidecode 3.5
 Handle 0x0010, DMI type 16, 23 bytes
 Physical Memory Array
@@ -1686,7 +1720,7 @@ Physical Memory Array
 	Use: System Memory
 	Error Correction Type: None
 	Maximum Capacity: 128 GB
-	Number Of Devices: 2
+	Number Of Devices: 3
 
 Handle 0x0011, DMI type 17, 92 bytes
 Memory Device
@@ -1705,13 +1739,22 @@ Memory Device
 Handle 0x0012, DMI type 17, 92 bytes
 Memory Device
 	Array Handle: 0x0010
-	Size: No Module Installed
+	Size: Unknown
 	Form Factor: SODIMM
 	Locator: DIMM 1
+	Type: DDR5
+	Manufacturer: Samsung
+
+Handle 0x0013, DMI type 17, 92 bytes
+Memory Device
+	Array Handle: 0x0010
+	Size: No Module Installed
+	Form Factor: SODIMM
+	Locator: DIMM 2
 "#;
         let dmi = parse_auto(dmi_text);
-        assert_eq!(dmi.total_slots, Some(2));
-        assert_eq!(dmi.populated_count(), 1);
+        assert_eq!(dmi.total_slots, Some(3));
+        assert_eq!(dmi.populated_count(), 2);
         assert_eq!(dmi.empty_count(), 1);
         assert_eq!(dmi.ecc.as_deref(), Some("None"));
         assert_eq!(dmi.max_capacity_bytes, Some(128 * 1024 * 1024 * 1024));
@@ -1719,6 +1762,9 @@ Memory Device
         assert_eq!(dmi.slots[0].speed_mts, Some(5200));
         assert_eq!(dmi.slots[0].rated_speed_mts, Some(5600));
         assert_eq!(dmi.slots[0].voltage_mv, Some(1100));
-        assert!(!dmi.slots[1].populated);
+        assert!(dmi.slots[1].populated);
+        assert_eq!(dmi.slots[1].size_bytes, 0);
+        assert_eq!(dmi.slots[1].manufacturer.as_deref(), Some("Samsung"));
+        assert!(!dmi.slots[2].populated);
     }
 }

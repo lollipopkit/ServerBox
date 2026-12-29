@@ -29,97 +29,98 @@ fn patch_from(obj: Value) -> UiActionResult {
 pub use sbm_plugin_sdk::text::truncate_utf8;
 
 pub fn build_spec(lang: Lang) -> UiSpec {
-    let root = UiNode::column(
-        10.0,
-        vec![
-            UiNode::row(
-                8.0,
-                vec![
-                    UiNode::stat(pick_zh_tw(lang, "Slots", "插槽", "插槽"))
-                        .value_key("slotsValue")
-                        .delta_key("slotsDelta")
-                        .build(),
-                    UiNode::stat(pick_zh_tw(lang, "Capacity", "容量", "容量"))
-                        .value_key("capacityValue")
-                        .delta_key("capacityDelta")
-                        .build(),
-                    UiNode::stat(pick_zh_tw(lang, "Speed", "频率", "頻率"))
-                        .value_key("speedValue")
-                        .delta_key("speedDelta")
-                        .build(),
-                ],
-            ),
-            UiNode::cond("dmiLocked")
-                .truthy(true)
-                .then(vec![
-                    UiNode::banner("DMI / SMBIOS")
-                        .icon("lock")
-                        .title(pick_zh_tw(
-                            lang,
-                            "Root privileges required to read physical memory modules",
-                            "读取物理内存条信息需要 root 权限",
-                            "讀取實體記憶體條資訊需要 root 權限",
-                        ))
-                        .trailing(pick_zh_tw(
-                            lang,
-                            "Read with root",
-                            "以 root 读取",
-                            "以 root 讀取",
-                        ))
-                        .tone(UiTone::Warning)
-                        .action(UiActionSpec::remote("load_root"))
-                        .build(),
-                ])
-                .build(),
-            UiNode::search_bar(
-                "mem_search",
-                "query",
-                pick_zh_tw(
-                    lang,
-                    "Filter by vendor, model, locator, or type...",
-                    "按厂商、型号、插槽或规格筛选...",
-                    "依廠商、型號、插槽或規格篩選...",
-                ),
-            ),
-            UiNode::chip_group(
-                "slot_filter",
-                vec![
-                    UiOption::new("all", pick_zh_tw(lang, "All", "全部", "全部")),
-                    UiOption::new(
-                        "installed",
-                        pick_zh_tw(lang, "Installed", "已安装", "已安裝"),
-                    ),
-                    UiOption::new("empty", pick_zh_tw(lang, "Empty", "空插槽", "空插槽")),
-                ],
+    let root = UiNode::cond("dmiLocked")
+        .truthy(true)
+        .then(vec![
+            UiNode::empty_builder(pick_zh_tw(
+                lang,
+                "Root required",
+                "需要 root 权限",
+                "需要 root 權限",
+            ))
+            .subtitle(pick_zh_tw(
+                lang,
+                "Root privileges are required to read physical memory modules.",
+                "读取物理内存条信息需要 root 权限。",
+                "讀取實體記憶體條資訊需要 root 權限。",
+            ))
+            .icon("lock")
+            .action(
+                pick_zh_tw(lang, "Unlock", "解锁", "解鎖"),
+                UiActionSpec::remote("load_root"),
             )
-            .selected(["all"])
-            .bind("slotFilter")
             .build(),
-            UiNode::section_header_bound(
-                pick_zh_tw(lang, "Memory Modules", "内存条", "記憶體模組"),
-                "filteredCount",
-            ),
-            UiNode::item_list("mem_slot_list", "filteredRows", "id", "title")
-                .subtitle_field("subtitle")
-                .subtitle_monospace(true)
-                .badge_field("badge")
-                .tag_field("tag")
-                .meta_field("meta")
-                .row_action(
-                    UiActionSpec::remote("inspect_slot")
-                        .with_from_row("id", "id")
-                        .with_send_keys(["rawInventoryJson"]),
+        ])
+        .otherwise(vec![UiNode::column(
+            10.0,
+            vec![
+                UiNode::row(
+                    8.0,
+                    vec![
+                        UiNode::stat(pick_zh_tw(lang, "Slots", "插槽", "插槽"))
+                            .value_key("slotsValue")
+                            .delta_key("slotsDelta")
+                            .build(),
+                        UiNode::stat(pick_zh_tw(lang, "Capacity", "容量", "容量"))
+                            .value_key("capacityValue")
+                            .delta_key("capacityDelta")
+                            .build(),
+                        UiNode::stat(pick_zh_tw(lang, "Speed", "频率", "頻率"))
+                            .value_key("speedValue")
+                            .delta_key("speedDelta")
+                            .build(),
+                    ],
+                ),
+                UiNode::search_bar(
+                    "mem_search",
+                    "query",
+                    pick_zh_tw(
+                        lang,
+                        "Filter by vendor, model, locator, or type...",
+                        "按厂商、型号、插槽或规格筛选...",
+                        "依廠商、型號、插槽或規格篩選...",
+                    ),
+                ),
+                UiNode::chip_group(
+                    "slot_filter",
+                    vec![
+                        UiOption::new("all", pick_zh_tw(lang, "All", "全部", "全部")),
+                        UiOption::new(
+                            "installed",
+                            pick_zh_tw(lang, "Installed", "已安装", "已安裝"),
+                        ),
+                        UiOption::new("empty", pick_zh_tw(lang, "Empty", "空插槽", "空插槽")),
+                    ],
                 )
-                .empty_text(pick_zh_tw(
-                    lang,
-                    "No physical memory module data available on this host",
-                    "此主机无可用物理内存条信息",
-                    "此主機無可用實體記憶體條資訊",
-                ))
-                .empty_icon("memory_alt")
+                .selected(["all"])
+                .bind("slotFilter")
                 .build(),
-        ],
-    );
+                UiNode::section_header_bound(
+                    pick_zh_tw(lang, "Memory Modules", "内存条", "記憶體模組"),
+                    "filteredCount",
+                ),
+                UiNode::item_list("mem_slot_list", "filteredRows", "id", "title")
+                    .subtitle_field("subtitle")
+                    .subtitle_monospace(true)
+                    .badge_field("badge")
+                    .tag_field("tag")
+                    .meta_field("meta")
+                    .row_action(
+                        UiActionSpec::remote("inspect_slot")
+                            .with_from_row("id", "id")
+                            .with_send_keys(["rawInventoryJson"]),
+                    )
+                    .empty_text(pick_zh_tw(
+                        lang,
+                        "No physical memory module data available on this host",
+                        "此主机无可用物理内存条信息",
+                        "此主機無可用實體記憶體條資訊",
+                    ))
+                    .empty_icon("memory_alt")
+                    .build(),
+            ],
+        )])
+        .build();
 
     let inspect_sheet = UiSheetSpec::new(
         pick_zh_tw(lang, "Memory Module", "内存条详情", "記憶體模組詳情"),
@@ -141,7 +142,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
     );
 
     UiSpec::new(root)
-        .init_action("refresh")
+        .init_action("init")
         .refresh_action("refresh")
         .header_action(UiHeaderAction::new(
             "refresh",
@@ -726,18 +727,35 @@ mod guest {
         metrics::publish(&samples)
     }
 
+    fn has_unlocked_metrics() -> bool {
+        metrics::query_latest("plugin.serverbox.memory.installed_count")
+            .ok()
+            .is_some_and(|existing| {
+                existing.iter().any(|s| {
+                    s.key == "plugin.serverbox.memory.installed_count"
+                        && matches!(s.value, metrics::MetricValue::Gauge(v) if v >= 1.0)
+                })
+            })
+    }
+
+    fn payload_has_populated_inventory(payload: &Value) -> bool {
+        payload
+            .get("rawInventoryJson")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                payload
+                    .get("state")
+                    .and_then(|s| s.get("rawInventoryJson"))
+                    .and_then(Value::as_str)
+            })
+            .and_then(|raw| serde_json::from_str::<MemoryInventory>(raw).ok())
+            .is_some_and(|inv| inv.populated_count() > 0)
+    }
+
     /// Publishes inventory metrics without clobbering previously unlocked root
     /// data when a subsequent non-root probe reports `requires_root`.
     fn publish_inventory_non_root(inv: &MemoryInventory) -> Result<(), Error> {
-        if inv.populated_count() == 0
-            && inv.requires_root
-            && let Ok(existing) =
-                metrics::query_latest("plugin.serverbox.memory.installed_count")
-            && existing.iter().any(|s| {
-                s.key == "plugin.serverbox.memory.installed_count"
-                    && matches!(s.value, metrics::MetricValue::Gauge(v) if v >= 1.0)
-            })
-        {
+        if inv.populated_count() == 0 && inv.requires_root && has_unlocked_metrics() {
             return Ok(());
         }
         publish_inventory(inv)
@@ -763,10 +781,24 @@ mod guest {
             let payload: Value =
                 serde_json::from_str(&payload_json).unwrap_or(Value::Object(Default::default()));
             let res = match action_id.as_str() {
-                "refresh" => {
+                "init" => {
                     let inv = probe_live_non_root()?;
                     let _ = publish_inventory_non_root(&inv);
                     build_refresh_patch(&inv, lang)
+                }
+                "refresh" => {
+                    let inv = probe_live_non_root()?;
+                    let _ = publish_inventory_non_root(&inv);
+                    // Preserve already-unlocked page state (and current locked prompt)
+                    // when a manual non-root refresh hits DMI lock after root unlock.
+                    if inv.populated_count() == 0
+                        && inv.requires_root
+                        && (payload_has_populated_inventory(&payload) || has_unlocked_metrics())
+                    {
+                        UiActionResult::new()
+                    } else {
+                        build_refresh_patch(&inv, lang)
+                    }
                 }
                 "load_root" => match probe_live_root() {
                     Ok(inv) => {
@@ -968,7 +1000,8 @@ mod tests {
     fn spec_roundtrips_and_card_handles_states() {
         let json_str = build_spec(Lang::En).to_json().expect("spec json");
         let parsed: Value = serde_json::from_str(&json_str).expect("valid json");
-        assert_eq!(parsed["initAction"], "refresh");
+        assert_eq!(parsed["initAction"], "init");
+        assert_eq!(parsed["refreshAction"], "refresh");
 
         // Hidden when no modules and not root-locked.
         assert_eq!(
