@@ -251,6 +251,32 @@ void main() {
     expect(iosCalls.last.active, isFalse);
   });
 
+  test('registerPending tracks in-flight starts without activating keep-alive and cancels them on stopAll', () {
+    var cancelledA = 0;
+    var cancelledB = 0;
+    final releaseA = PortForwardKeepAlive.registerPending(() => cancelledA++);
+    final releaseB = PortForwardKeepAlive.registerPending(() => cancelledB++);
+
+    // Pending starts must not activate keep-alive, FGS, or iOS bg tasks yet.
+    expect(PortForwardKeepAlive.hasActive, isFalse);
+    expect(InFlightWork.holds, 0);
+    expect(TermSessionManager.serviceWantedForTesting, isFalse);
+    expect(iosCalls, isEmpty);
+
+    // Releasing A (idempotently) removes it before stopAll.
+    releaseA();
+    releaseA();
+
+    PortForwardKeepAlive.stopAll();
+    expect(cancelledA, 0);
+    expect(cancelledB, 1);
+
+    // Subsequent stopAll and late releaseB are no-ops.
+    PortForwardKeepAlive.stopAll();
+    releaseB();
+    expect(cancelledB, 1);
+  });
+
   test('MethodChans.registerHandler dispatches portForwardBgCancelled to callback', () async {
     var cancelled = false;
     MethodChans.registerHandler(onPortForwardBgCancelled: () => cancelled = true);

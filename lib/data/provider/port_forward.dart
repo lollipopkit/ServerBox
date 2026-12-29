@@ -81,7 +81,9 @@ class PortForwardNotifier extends _$PortForwardNotifier {
   final Map<String, Future<void>> _remoteReclaims = {};
   final Map<String, Object> _stops = {};
   Future<void>? _clearFuture;
+  Future<void>? _renameFuture;
   var _clearing = false;
+  var _renaming = false;
 
   /// Set once, by [dispose], and never unset.
   var _disposed = false;
@@ -160,7 +162,11 @@ class PortForwardNotifier extends _$PortForwardNotifier {
   String get _serverId => state.serverId;
 
   bool _isCurrent(String id, CancelScope scope) =>
-      !_disposed && !_clearing && !scope.isCanceled && identical(_scopes[id], scope);
+      !_disposed &&
+      !_clearing &&
+      !_renaming &&
+      !scope.isCanceled &&
+      identical(_scopes[id], scope);
 
   void _trackRemoteReclaim(String id, CancelScope scope) {
     final pending = _remoteReclaims[id];
@@ -219,19 +225,42 @@ class PortForwardNotifier extends _$PortForwardNotifier {
   /// Stops every active forward on this server without deleting saved DB
   /// configurations (used when a server ID is renamed so migrated rules do not
   /// collide with orphaned listeners or keep-alive entries).
-  Future<void> _stopAllActive() async {
-    if (_disposed || _clearing) return;
+  Future<void> _stopAllActive() {
+    final existing = _renameFuture;
+    if (existing != null) return existing;
+    if (_disposed) return Future.value();
+    if (_clearing) return _clearFuture ?? Future.value();
+
+    late final Future<void> rename;
+    rename = _doStopAllActive().whenComplete(() {
+      if (identical(_renameFuture, rename)) _renameFuture = null;
+    });
+    _renameFuture = rename;
+    return rename;
+  }
+
+  Future<void> _doStopAllActive() async {
+    _renaming = true;
     _stops.clear();
     final entries = _scopes.entries.toList();
     _scopes.clear();
     _forwards.clear();
     _releaseAllKeepAlives();
-    await Future.wait([
-      for (final pending in _localTeardowns.values) ...pending,
-      for (final MapEntry(:key, :value) in entries) _cancelScope(key, value),
-    ]);
-    if (!ref.mounted || _disposed) return;
-    state = state.copyWith(activeForwards: {});
+    try {
+      await Future.wait([
+        for (final pending in _localTeardowns.values) ...pending,
+        for (final MapEntry(:key, :value) in entries) _cancelScope(key, value),
+      ]);
+      if (!ref.mounted || _disposed || _clearing) return;
+      state = state.copyWith(
+        activeForwards: {
+          for (final e in state.activeForwards.entries)
+            if (_scopes.containsKey(e.key)) e.key: e.value,
+        },
+      );
+    } finally {
+      _renaming = false;
+    }
   }
 
   Future<void> _cancelScope(String id, CancelScope scope) {
@@ -314,6 +343,7 @@ class PortForwardNotifier extends _$PortForwardNotifier {
   bool get _isInactive =>
       _disposed ||
       _clearing ||
+      _renaming ||
       !ref.mounted ||
       ref.read(serverLifecycleProvider).isDeleting(_serverId);
 
@@ -342,8 +372,9 @@ class PortForwardNotifier extends _$PortForwardNotifier {
   }
 
   Future<void> removeConfig(String id) async {
+    if (_isInactive) return;
     await stopForward(id);
-    if (!ref.mounted) return;
+    if (_isInactive) return;
     final config = state.configs.firstWhereOrNull((c) => c.id == id);
     if (config != null) {
       Stores.portForward.delete(config);
@@ -363,13 +394,21 @@ class PortForwardNotifier extends _$PortForwardNotifier {
       return start.future;
     }
     _stops.remove(id);
-    // Register a fresh scope synchronously before the first await so `stop` or
-    // `clear` can immediately cancel this start and supersede any prior scope.
+    // Register a fresh scope synchronously before the first await so `stop`,
+    // `clear`, or `Stop All` can immediately cancel this start and supersede
+    // any prior scope.
     final prior = _scopes[id];
     final scope = CancelScope();
     _scopes[id] = scope;
+    final releasePending = PortForwardKeepAlive.registerPending(() {
+      if (identical(_scopes[id], scope)) {
+        unawaited(stopForward(id));
+      }
+    });
+    scope.onLocalDispose(releasePending);
     late final Future<void> future;
     future = _startForward(id, scope, prior: prior).whenComplete(() {
+      releasePending();
       if (identical(_starts[id]?.future, future)) _starts.remove(id);
     });
     _starts[id] = (scope: scope, future: future);
@@ -911,7 +950,7 @@ class PortForwardNotifier extends _$PortForwardNotifier {
   }
 
   Future<void> stopForward(String id) async {
-    if (_disposed || _clearing) return;
+    if (_disposed || _clearing || _renaming) return;
     final stop = _stops[id] = Object();
     _releaseKeepAlive(id);
     final scope = _scopes.remove(id);
@@ -927,7 +966,7 @@ class PortForwardNotifier extends _$PortForwardNotifier {
     }
     if (!identical(_stops[id], stop)) return;
     _stops.remove(id);
-    if (_disposed || _clearing || _scopes.containsKey(id)) return;
+    if (_disposed || _clearing || _renaming || !ref.mounted || _scopes.containsKey(id)) return;
     _updateStatus(id, PortForwardStatus(id: id, isActive: false));
   }
 

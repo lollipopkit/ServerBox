@@ -71,6 +71,7 @@ typedef PortForwardBgTaskSync =
 ///   system-UI cancellation via [MethodChans.syncPortForwardBgTask].
 abstract final class PortForwardKeepAlive {
   static final _entries = <String, ({Object token, PortForwardSessionInfo info})>{};
+  static final _pendingCancels = <Object, VoidCallback>{};
   static VoidCallback? _inFlightRelease;
   static int _transferredBytes = 0;
   static Timer? _bytesTimer;
@@ -106,6 +107,20 @@ abstract final class PortForwardKeepAlive {
 
   @visibleForTesting
   static set clock(DateTime Function() fn) => _clock = fn;
+
+  /// Tracks an in-flight port-forward start without activating background
+  /// keep-alive yet, so [stopAll] / Android "Stop All" cancels pending
+  /// connection attempts before they can bind or register afterward.
+  static VoidCallback registerPending(VoidCallback cancel) {
+    final token = Object();
+    _pendingCancels[token] = cancel;
+    var released = false;
+    return () {
+      if (released) return;
+      released = true;
+      _pendingCancels.remove(token);
+    };
+  }
 
   /// Registers an active port forward and returns an idempotent release handle.
   ///
@@ -207,12 +222,17 @@ abstract final class PortForwardKeepAlive {
     });
   }
 
-  /// Clears all keep-alive entries and returns their stop callbacks without
-  /// invoking them yet, so callers like `TermSessionManager.stopAllConnections`
-  /// can finish updating global state before running re-entrant teardowns.
+  /// Clears all keep-alive entries and pending starts, returning their stop/
+  /// cancel callbacks without invoking them yet, so callers like
+  /// `TermSessionManager.stopAllConnections` can finish updating global state
+  /// before running re-entrant teardowns.
   static List<VoidCallback> detachAllStops() {
-    final stops = [for (final e in _entries.values) e.info.stop];
+    final stops = [
+      for (final e in _entries.values) e.info.stop,
+      ..._pendingCancels.values,
+    ];
     _entries.clear();
+    _pendingCancels.clear();
     _releaseWhenEmpty();
     _syncIosBgTask();
     return stops;
@@ -285,6 +305,7 @@ abstract final class PortForwardKeepAlive {
   @visibleForTesting
   static void reset() {
     _entries.clear();
+    _pendingCancels.clear();
     _releaseWhenEmpty();
     _clock = DateTime.now;
     _iosBgSync = MethodChans.syncPortForwardBgTask;
