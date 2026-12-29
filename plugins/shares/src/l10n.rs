@@ -62,31 +62,6 @@ impl L10n {
         T[self.0.index()]
     }
 
-    // Install
-    #[inline]
-    pub const fn install(self) -> &'static str {
-        const T: [&str; LANG_COUNT] = [
-            "Install",
-            "安装",
-            "安裝",
-            "Quraşdır",
-            "Installieren",
-            "Instalar",
-            "نصب",
-            "Installer",
-            "Pasang",
-            "Installa",
-            "インストール",
-            "설치",
-            "Installeren",
-            "Instalar",
-            "Установить",
-            "Kur",
-            "Встановити",
-        ];
-        T[self.0.index()]
-    }
-
     // Add SMB share
     #[inline]
     pub const fn add_smb_share(self) -> &'static str {
@@ -1785,106 +1760,6 @@ impl L10n {
             "Команда завершилася з кодом {code}",
         ];
         sbm_plugin_sdk::i18n::format_display(T[self.0.index()], &[("code", &code)])
-    }
-
-    // Installing Samba...
-    #[inline]
-    pub const fn installing_samba(self) -> &'static str {
-        const T: [&str; LANG_COUNT] = [
-            "Installing Samba...",
-            "正在安装 Samba...",
-            "正在安裝 Samba...",
-            "Samba quraşdırılır...",
-            "Samba wird installiert...",
-            "Instalando Samba...",
-            "در حال نصب Samba...",
-            "Installation de Samba...",
-            "Memasang Samba...",
-            "Installazione di Samba...",
-            "Samba をインストールしています...",
-            "Samba 설치 중...",
-            "Samba installeren...",
-            "Instalando Samba...",
-            "Установка Samba...",
-            "Samba kuruluyor...",
-            "Встановлення Samba...",
-        ];
-        T[self.0.index()]
-    }
-
-    // Installing NFS server...
-    #[inline]
-    pub const fn installing_nfs(self) -> &'static str {
-        const T: [&str; LANG_COUNT] = [
-            "Installing NFS server...",
-            "正在安装 NFS 服务端...",
-            "正在安裝 NFS 伺服端...",
-            "NFS serveri quraşdırılır...",
-            "NFS-Server wird installiert...",
-            "Instalando servidor NFS...",
-            "در حال نصب سرور NFS...",
-            "Installation du serveur NFS...",
-            "Memasang server NFS...",
-            "Installazione del server NFS...",
-            "NFS サーバーをインストールしています...",
-            "NFS 서버 설치 중...",
-            "NFS-server installeren...",
-            "Instalando servidor NFS...",
-            "Установка сервера NFS...",
-            "NFS sunucusu kuruluyor...",
-            "Встановлення сервера NFS...",
-        ];
-        T[self.0.index()]
-    }
-
-    // Install NFS Server
-    #[inline]
-    pub const fn install_nfs_title(self) -> &'static str {
-        const T: [&str; LANG_COUNT] = [
-            "Install NFS Server",
-            "安装 NFS 服务端",
-            "安裝 NFS 伺服端",
-            "NFS serverini quraşdır",
-            "NFS-Server installieren",
-            "Instalar servidor NFS",
-            "نصب سرور NFS",
-            "Installer le serveur NFS",
-            "Pasang Server NFS",
-            "Installa server NFS",
-            "NFS サーバーをインストール",
-            "NFS 서버 설치",
-            "NFS-server installeren",
-            "Instalar servidor NFS",
-            "Установить сервер NFS",
-            "NFS Sunucusunu Kur",
-            "Встановити сервер NFS",
-        ];
-        T[self.0.index()]
-    }
-
-    // Install Samba
-    #[inline]
-    pub const fn install_samba_title(self) -> &'static str {
-        const T: [&str; LANG_COUNT] = [
-            "Install Samba",
-            "安装 Samba",
-            "安裝 Samba",
-            "Samba quraşdır",
-            "Samba installieren",
-            "Instalar Samba",
-            "نصب Samba",
-            "Installer Samba",
-            "Pasang Samba",
-            "Installa Samba",
-            "Samba をインストール",
-            "Samba 설치",
-            "Samba installeren",
-            "Instalar Samba",
-            "Установить Samba",
-            "Samba Kur",
-            "Встановити Samba",
-        ];
-        T[self.0.index()]
     }
 
     // Connections unavailable: {err}

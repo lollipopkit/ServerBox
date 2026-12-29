@@ -2192,5 +2192,22 @@
   "smoothChartTip": "Gambar garis riwayat metrik dengan kurva halus, bukan segmen garis lurus",
   "pluginSudoAuthFailed": "Autentikasi sudo gagal atau akun ini tidak diizinkan menjalankan sudo.",
   "pluginSudoAuthFailedFor": "Autentikasi sudo gagal atau akun {user} tidak diizinkan menjalankan sudo.",
-  "pluginSudoUnavailable": "sudo tidak tersedia di host ini."
+  "pluginSudoUnavailable": "sudo tidak tersedia di host ini.",
+  "pluginDeps": "Dependensi",
+  "pluginDepsMissingRequired": "Alat wajib tidak ditemukan: {tools}",
+  "pluginDepsMissingOptionalCount": "{count} alat opsional belum terpasang",
+  "pluginDepsOutdatedRequired": "Alat terlalu lama: {tool}",
+  "pluginDepsInstalled": "Terpasang",
+  "pluginDepsOutdated": "Kedaluwarsa",
+  "pluginDepsManual": "Manual",
+  "pluginDepsRequired": "Wajib",
+  "pluginDepsOptional": "Opsional",
+  "pluginDepsRecommended": "Disarankan",
+  "pluginDepsCommand": "Perintah persis",
+  "pluginDepsInstallCount": "Pasang ({count})",
+  "pluginDepsDeduplicated": "{count} paket",
+  "pluginDepsManualOnly": "Hanya manual",
+  "pluginDepsInstallFailedHint": "Repositori mungkin tidak dapat dijangkau atau EOL — salin perintah untuk dijalankan di terminal.",
+  "pluginDepsOpenTerminal": "Terminal",
+  "pluginDepsAllInstalled": "Semua dependensi terpasang"
 }

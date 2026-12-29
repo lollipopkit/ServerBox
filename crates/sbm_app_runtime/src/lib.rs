@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 pub mod background;
 pub mod breaker;
 pub mod clock;
+pub mod deps;
 pub mod engine;
 pub mod hooks;
 pub mod image;

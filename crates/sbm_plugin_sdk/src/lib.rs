@@ -183,6 +183,12 @@ pub enum UiActionSpec {
     /// Copy text (supports `{{key}}` interpolation from store/row) to clipboard.
     #[non_exhaustive]
     Copy { text: String },
+    /// Open the host-mediated dependency manager sheet, optionally pre-selecting `tools`.
+    #[non_exhaustive]
+    OpenDeps {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tools: Vec<String>,
+    },
     /// Invoke Wasm `ui.action`, slicing only `send_keys` from the host store.
     #[non_exhaustive]
     Remote {
@@ -234,6 +240,14 @@ impl UiActionSpec {
 
     pub fn copy(text: impl Into<String>) -> Self {
         Self::Copy { text: text.into() }
+    }
+
+    pub fn open_deps<I, S>(tools: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self::OpenDeps { tools: tools.into_iter().map(Into::into).collect() }
     }
 
     pub fn remote(action: impl Into<String>) -> Self {
@@ -1361,6 +1375,12 @@ pub enum UiEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
     },
+    /// Opens the host-mediated dependency manager sheet, optionally pre-selecting `tools`.
+    #[non_exhaustive]
+    OpenDeps {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tools: Vec<String>,
+    },
 }
 
 impl UiEffect {
@@ -1394,6 +1414,14 @@ impl UiEffect {
 
     pub fn run_job(method: impl Into<String>) -> Self {
         Self::RunJob { method: method.into(), args: None, title: None }
+    }
+
+    pub fn open_deps<I, S>(tools: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self::OpenDeps { tools: tools.into_iter().map(Into::into).collect() }
     }
 
     pub fn with_args(mut self, args: Value) -> Self {
@@ -1562,6 +1590,14 @@ impl UiActionResult {
             eff = eff.with_title(t);
         }
         self.effect(eff)
+    }
+
+    pub fn open_deps<I, S>(self, tools: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.effect(UiEffect::open_deps(tools))
     }
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {

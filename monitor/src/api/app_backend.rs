@@ -688,3 +688,485 @@ pub async fn run_schedule_now(
         Err(e) => Ok(app_err_response(e)),
     }
 }
+
+#[derive(Deserialize)]
+pub struct DepsQuery {
+    #[serde(default)]
+    locale: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DepsPlanBody {
+    tools: Vec<String>,
+    #[serde(default)]
+    locale: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DepsInstallBody {
+    tools: Vec<String>,
+    #[serde(default)]
+    locale: Option<String>,
+    #[serde(default)]
+    sudo: Option<Sudo>,
+    #[serde(default)]
+    expected_packages: Option<Vec<String>>,
+}
+
+async fn load_app_dependencies(
+    state: &AppState,
+    id: &str,
+) -> Result<Vec<sbm_app_runtime::deps::ManifestDependency>, HttpResponse> {
+    if state.apps.revoked(id).is_some() {
+        return Err(refusal(403, "appRevoked", ""));
+    }
+    if state.apps.stopped(id).is_some() {
+        return Err(refusal(503, "appStopped", ""));
+    }
+    let row: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT manifest, approved_permissions FROM desk_app_package WHERE app_id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| super::respond::internal(&e))?;
+    let Some((manifest_raw, approved_perms)) = row else {
+        return Err(refusal(404, "notFound", ""));
+    };
+    if approved_perms.is_none() {
+        return Err(refusal(403, "permissionDenied", "notApproved"));
+    }
+    let manifest: sbm_app_runtime::package::Manifest = serde_json::from_str(&manifest_raw)
+        .map_err(|_| refusal(500, "internal", "invalidManifest"))?;
+    sbm_app_runtime::deps::validate_dependencies(&manifest.dependencies)
+        .map_err(|e| refusal(422, "invalidDependencies", e))?;
+    Ok(manifest.dependencies)
+}
+
+async fn probe_local_dependencies(
+    state: &AppState,
+    deps: &[sbm_app_runtime::deps::ManifestDependency],
+    locale: &str,
+) -> Result<sbm_app_runtime::deps::DepCheckReport, HttpResponse> {
+    #[cfg(windows)]
+    {
+        let _ = state;
+        sbm_app_runtime::deps::non_posix_report(deps, "windows", "Windows", locale)
+            .map_err(|e| refusal(500, "internal", e))
+    }
+    #[cfg(not(windows))]
+    {
+        let script = sbm_app_runtime::deps::build_probe_script(deps)
+            .map_err(|e| refusal(400, "invalidArgument", e))?;
+        let out = super::machine::as_self(&script, &state.remote_access.exec)
+            .await
+            .map_err(|e| refusal(503, "unavailable", e.to_string()))?;
+        sbm_app_runtime::deps::parse_probe_output(deps, &out.stdout, locale)
+            .map_err(|e| refusal(500, "internal", e))
+    }
+}
+
+/// Validates a requested dependency installation against both the freshly
+/// probed `report` status (`Missing` + `can_auto_install`) and the manifest,
+/// plus optional `expected_packages` from the user's previewed plan.
+fn plan_validated_deps_install(
+    deps: &[sbm_app_runtime::deps::ManifestDependency],
+    report: &sbm_app_runtime::deps::DepCheckReport,
+    tools: &[String],
+    expected_packages: Option<&[String]>,
+) -> Result<(sbm_app_runtime::deps::DepInstallPlan, String), HttpResponse> {
+    let preview = sbm_app_runtime::deps::plan_install(report, tools)
+        .map_err(|e| refusal(400, "invalidArgument", e))?;
+    if !preview.can_auto_install {
+        return Err(refusal(400, "invalidArgument", "manualOnly"));
+    }
+    let plan = sbm_app_runtime::deps::plan_auto_install_from_manifest(deps, &report.host, tools)
+        .map_err(|e| refusal(400, "invalidArgument", e))?;
+    if let Some(expected) = expected_packages
+        && plan.packages != expected
+    {
+        return Err(refusal(409, "conflict", "planChanged"));
+    }
+    let Some(root_script) = plan.root_script.clone() else {
+        return Err(refusal(400, "invalidArgument", "manualOnly"));
+    };
+    Ok((plan, root_script))
+}
+
+/// `GET /api/v1/apps/{id}/deps`: probes server-side CLI dependencies declared
+/// in an approved app's `manifest.json` using a single non-root host command.
+pub async fn deps_check(
+    req: HttpRequest,
+    id: web::types::Path<String>,
+    query: web::types::Query<DepsQuery>,
+    state: Arc<AppState>,
+) -> Result<HttpResponse, WebError> {
+    // Runs a host shell probe via `machine::as_self`, so require acting_caller.
+    require!(authz::acting_caller(&req, &state).await);
+    let deps = match load_app_dependencies(&state, &id).await {
+        Ok(d) => d,
+        Err(r) => return Ok(r),
+    };
+    if deps.is_empty() {
+        return Ok(HttpResponse::Ok().json(&json!({ "report": Value::Null })));
+    }
+    let Ok(_permit) = state.apps.calls.clone().try_acquire_owned() else {
+        return Ok(refusal(429, "unavailable", "busy"));
+    };
+    let locale = query.locale.as_deref().unwrap_or("en");
+    let report = match probe_local_dependencies(&state, &deps, locale).await {
+        Ok(r) => r,
+        Err(r) => return Ok(r),
+    };
+    Ok(HttpResponse::Ok().json(&json!({ "report": report })))
+}
+
+/// `POST /api/v1/apps/{id}/deps/plan`: returns the exact preview command and
+/// deduplicated package list for the caller's selected `tools`.
+pub async fn deps_plan(
+    req: HttpRequest,
+    id: web::types::Path<String>,
+    body: Json<DepsPlanBody, Max<8192>>,
+    state: Arc<AppState>,
+) -> Result<HttpResponse, WebError> {
+    require!(authz::acting_caller(&req, &state).await);
+    let deps = match load_app_dependencies(&state, &id).await {
+        Ok(d) => d,
+        Err(r) => return Ok(r),
+    };
+    let Ok(_permit) = state.apps.calls.clone().try_acquire_owned() else {
+        return Ok(refusal(429, "unavailable", "busy"));
+    };
+    let body = body.into_inner();
+    let locale = body.locale.as_deref().unwrap_or("en");
+    let report = match probe_local_dependencies(&state, &deps, locale).await {
+        Ok(r) => r,
+        Err(r) => return Ok(r),
+    };
+    let preview = match sbm_app_runtime::deps::plan_install(&report, &body.tools) {
+        Ok(p) => p,
+        Err(e) => return Ok(refusal(400, "invalidArgument", e)),
+    };
+    let mut plan = if preview.can_auto_install {
+        match sbm_app_runtime::deps::plan_auto_install_from_manifest(
+            &deps,
+            &report.host,
+            &body.tools,
+        ) {
+            Ok(p) => p,
+            Err(e) => return Ok(refusal(400, "invalidArgument", e)),
+        }
+    } else {
+        preview
+    };
+    plan.root_script = None;
+    Ok(HttpResponse::Ok().json(&json!({ "plan": plan })))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DepsSudoProbeOutcome {
+    Ready,
+    PasswordRequired,
+    Unavailable,
+}
+
+fn classify_deps_sudo_probe(exit_code: Option<i32>, stderr: &str) -> DepsSudoProbeOutcome {
+    if exit_code == Some(0) {
+        DepsSudoProbeOutcome::Ready
+    } else if sbm_parser::script::sudo_password_rejected(stderr) {
+        DepsSudoProbeOutcome::PasswordRequired
+    } else {
+        DepsSudoProbeOutcome::Unavailable
+    }
+}
+
+/// `POST /api/v1/apps/{id}/deps/install`: installs selected manifest-declared
+/// dependencies as a host-mediated streaming job without granting the plugin
+/// `root` permission.
+pub async fn deps_install(
+    req: HttpRequest,
+    id: web::types::Path<String>,
+    body: Json<DepsInstallBody, Max<8192>>,
+    state: Arc<AppState>,
+) -> Result<HttpResponse, WebError> {
+    let caller = match authz::acting_caller(&req, &state).await {
+        Ok(c) => c,
+        Err(r) => return Ok(r),
+    };
+    let epoch = state.apps.probe_app_epoch(&id);
+    let deps = match load_app_dependencies(&state, &id).await {
+        Ok(d) => d,
+        Err(r) => return Ok(r),
+    };
+    let mut body = body.into_inner();
+    let locale = body.locale.as_deref().unwrap_or("en");
+    let report = {
+        let Ok(_permit) = state.apps.calls.clone().try_acquire_owned() else {
+            return Ok(refusal(429, "unavailable", "busy"));
+        };
+        match probe_local_dependencies(&state, &deps, locale).await {
+            Ok(r) => r,
+            Err(r) => return Ok(r),
+        }
+    };
+    let (plan, root_script) = match plan_validated_deps_install(
+        &deps,
+        &report,
+        &body.tools,
+        body.expected_packages.as_deref(),
+    ) {
+        Ok(v) => v,
+        Err(r) => return Ok(r),
+    };
+
+    // Host-mediated sudo resolution (never requires the plugin itself to hold `root`).
+    let sudo_pw: Option<Zeroizing<String>> = if report.host.is_root {
+        Some(Zeroizing::new(String::new()))
+    } else if body.sudo.is_some() {
+        match password(&state, caller.id, body.sudo.take()).await {
+            Ok(pw) => pw,
+            Err(r) => return Ok(r),
+        }
+    } else {
+        // Honor a remembered sudo password or passwordless sudo. Distinguish
+        // password-rejected / password-required from a missing or unusable `sudo`
+        // binary (e.g. `sudo: not found`, non-sudoers, `no_new_privs`) so missing
+        // `sudo` returns `sudo_unavailable` directly without wiping any remembered
+        // password, while a stale remembered password is forgotten cleanly.
+        let remembered = state.agent.sudo_password(caller.id);
+        match super::machine::as_root(
+            "true",
+            remembered.as_deref().map(String::as_str),
+            &state.remote_access.exec,
+        )
+        .await
+        {
+            Ok(out) => match classify_deps_sudo_probe(out.exit_code, &out.stderr) {
+                DepsSudoProbeOutcome::Ready => Some(remembered.unwrap_or_default()),
+                DepsSudoProbeOutcome::PasswordRequired => {
+                    if remembered.is_some() {
+                        state.agent.remember_sudo(caller.id, None);
+                    }
+                    return Ok(refusal(403, "permissionDenied", "sudo"));
+                }
+                DepsSudoProbeOutcome::Unavailable => {
+                    let detail = out.stderr.trim();
+                    tracing::warn!(exit = ?out.exit_code, %detail, "deps install sudo unavailable");
+                    return Ok(super::respond::error_u16(403, "sudo_unavailable"));
+                }
+            },
+            Err(e) => {
+                tracing::warn!("deps install root probe did not run: {e}");
+                return Ok(super::respond::error_u16(403, "sudo_unavailable"));
+            }
+        }
+    };
+
+    if state.apps.probe_app_epoch(&id) != epoch {
+        return Ok(refusal(404, "notFound", ""));
+    }
+    let Ok(slot) = state.apps.job_slots.clone().try_acquire_owned() else {
+        return Ok(refusal(429, "unavailable", "busy"));
+    };
+    let app_job = match state.apps.begin_if_epoch(&id, "installDeps", epoch) {
+        Ok(job) => job,
+        Err(BeginError::StaleEpoch) => return Ok(refusal(404, "notFound", "")),
+        Err(BeginError::Busy) => return Ok(refusal(409, "unavailable", "busy")),
+    };
+
+    record(
+        &req,
+        &state,
+        format!("app {} install deps: {}", id.as_str(), plan.packages.join(" ")),
+    )
+    .await;
+
+    let run = app_job.clone();
+    let display_cmd = plan.display_command;
+    tokio::spawn(async move {
+        let _slot = slot;
+        run.record_output(format!("$ {display_cmd}"));
+        #[cfg(unix)]
+        let prepared = {
+            let script_owned = root_script;
+            match tokio::task::spawn_blocking(move || {
+                crate::apps::runtime::private_script_invocation(&script_owned)
+            })
+            .await
+            {
+                Ok(res) => res,
+                Err(e) => Err(sbm_app_runtime::runtime::AppError::Internal(e.to_string())),
+            }
+        };
+        #[cfg(not(unix))]
+        let prepared: Result<((), String), sbm_app_runtime::runtime::AppError> =
+            Ok(((), root_script));
+
+        let (state_out, outcome) = match prepared {
+            Ok((_guard, invocation)) => {
+                match crate::apps::runtime::streamed(
+                    sudo_pw,
+                    &invocation,
+                    None,
+                    crate::apps::runtime::JOB_SCRIPT_TIMEOUT,
+                    run.job.cancel_token(),
+                    |_, line| run.record_output(line),
+                )
+                .await
+                {
+                    Ok(0) => (
+                        JobState::Succeeded,
+                        Outcome { value: Some(json!(0)), error: None },
+                    ),
+                    Ok(code) => {
+                        let msg = format!("exit {code}");
+                        run.job.push(format!("✕ {msg}"));
+                        (
+                            JobState::Failed,
+                            Outcome {
+                                value: Some(json!(code)),
+                                error: Some(Refusal { error: "installFailed".into(), message: msg }),
+                            },
+                        )
+                    }
+                    Err(e) => {
+                        let cancelled = matches!(e, sbm_app_runtime::runtime::AppError::Cancelled);
+                        let (_, r) = failure(Failure::App(e));
+                        run.job.push(format!(
+                            "✕ {}{}",
+                            r.error,
+                            if r.message.is_empty() {
+                                String::new()
+                            } else {
+                                format!(": {}", r.message)
+                            }
+                        ));
+                        (
+                            if cancelled { JobState::Cancelled } else { JobState::Failed },
+                            Outcome { value: None, error: Some(r) },
+                        )
+                    }
+                }
+            }
+            Err(e) => {
+                let (_, r) = failure(Failure::App(e));
+                run.job.push(format!("✕ {}: {}", r.error, r.message));
+                (JobState::Failed, Outcome { value: None, error: Some(r) })
+            }
+        };
+        let error = outcome.error.as_ref().map(|e| e.error.clone());
+        *run.outcome.lock().unwrap_or_else(|p| p.into_inner()) = Some(outcome);
+        run.job.finish(state_out, error);
+    });
+
+    Ok(HttpResponse::Accepted().json(&app_job.view(0)))
+}
+
+#[cfg(test)]
+mod deps_tests {
+    use std::collections::BTreeMap;
+
+    use sbm_app_runtime::deps::{ManifestDependency, parse_probe_output};
+
+    use super::*;
+
+    fn dep(tool: &str, required: bool, manual_only: bool) -> ManifestDependency {
+        ManifestDependency {
+            tool: tool.into(),
+            required,
+            group: None,
+            purpose: None,
+            os: vec!["linux".into()],
+            packages: BTreeMap::new(),
+            manual_only,
+        }
+    }
+
+    #[test]
+    fn plan_validated_deps_install_rejects_outdated_manual_and_package_drift() {
+        let deps = vec![
+            dep("lsblk", true, false),
+            dep("smartctl", false, false),
+            dep("zpool", false, true),
+        ];
+        let stdout = "\
+### os
+Linux
+### uid
+0
+### os_release
+ID=debian
+PRETTY_NAME=\"Debian 12\"
+### pm
+apt-get
+### tools
+ok lsblk
+missing smartctl
+missing zpool
+### checks
+lsblk outdated
+### end
+";
+        let report = parse_probe_output(&deps, stdout, "en").expect("probe parse");
+
+        // Outdated tool must be refused even though it is declared in manifest.
+        let outdated_err =
+            plan_validated_deps_install(&deps, &report, &["lsblk".into()], None).unwrap_err();
+        assert_eq!(outdated_err.status().as_u16(), 400);
+
+        // Manual-only tool must be refused.
+        let manual_err =
+            plan_validated_deps_install(&deps, &report, &["zpool".into()], None).unwrap_err();
+        assert_eq!(manual_err.status().as_u16(), 400);
+
+        // Expected packages drift (TOCTOU guard) returns 409 conflict.
+        let drift_err = plan_validated_deps_install(
+            &deps,
+            &report,
+            &["smartctl".into()],
+            Some(&["other-pkg".into()]),
+        )
+        .unwrap_err();
+        assert_eq!(drift_err.status().as_u16(), 409);
+
+        // Valid missing auto-installable tool succeeds with matching expected packages.
+        let (plan, script) = plan_validated_deps_install(
+            &deps,
+            &report,
+            &["smartctl".into()],
+            Some(&["smartmontools".into()]),
+        )
+        .expect("valid auto install");
+        assert_eq!(plan.packages, vec!["smartmontools"]);
+        assert!(script.contains("apt-get install -y -- smartmontools"));
+    }
+
+    #[test]
+    fn classify_deps_sudo_probe_distinguishes_missing_sudo_from_password_rejection() {
+        assert_eq!(
+            classify_deps_sudo_probe(Some(0), ""),
+            DepsSudoProbeOutcome::Ready
+        );
+        assert_eq!(
+            classify_deps_sudo_probe(Some(1), "sudo: a password is required\n"),
+            DepsSudoProbeOutcome::PasswordRequired
+        );
+        assert_eq!(
+            classify_deps_sudo_probe(
+                Some(1),
+                "Sorry, try again.\nsudo: 1 incorrect password attempt\n"
+            ),
+            DepsSudoProbeOutcome::PasswordRequired
+        );
+        assert_eq!(
+            classify_deps_sudo_probe(Some(127), "env: 'sudo': No such file or directory\n"),
+            DepsSudoProbeOutcome::Unavailable
+        );
+        assert_eq!(
+            classify_deps_sudo_probe(Some(1), "e2e is not in the sudoers file.\n"),
+            DepsSudoProbeOutcome::Unavailable
+        );
+    }
+}

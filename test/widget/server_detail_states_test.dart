@@ -459,6 +459,7 @@ void main() {
             hasHooks: false,
             subscribedHooks: const [],
             hasWebUi: false,
+            hasDependencies: false,
             methods: const [
               ffi.PluginMethodInfo(
                 kind: ffi.PluginExportKind.ui,

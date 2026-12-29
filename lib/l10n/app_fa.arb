@@ -2203,5 +2203,22 @@
   "smoothChartTip": "رسم خطوط تاریخچه معیارها با منحنی‌های نرم به‌جای پاره‌خط‌های مستقیم",
   "pluginSudoAuthFailed": "احراز هویت sudo ناموفق بود یا این حساب مجوز اجرای sudo را ندارد.",
   "pluginSudoAuthFailedFor": "احراز هویت sudo ناموفق بود یا حساب {user} مجوز اجرای sudo را ندارد.",
-  "pluginSudoUnavailable": "sudo در این میزبان در دسترس نیست."
+  "pluginSudoUnavailable": "sudo در این میزبان در دسترس نیست.",
+  "pluginDeps": "وابستگی‌ها",
+  "pluginDepsMissingRequired": "ابزارهای ضروری یافت نشد: {tools}",
+  "pluginDepsMissingOptionalCount": "{count} ابزار اختیاری نصب نیست",
+  "pluginDepsOutdatedRequired": "ابزار قدیمی: {tool}",
+  "pluginDepsInstalled": "نصب‌شده",
+  "pluginDepsOutdated": "قدیمی",
+  "pluginDepsManual": "دستی",
+  "pluginDepsRequired": "ضروری",
+  "pluginDepsOptional": "اختیاری",
+  "pluginDepsRecommended": "پیشنهادی",
+  "pluginDepsCommand": "دستور دقیق",
+  "pluginDepsInstallCount": "نصب ({count})",
+  "pluginDepsDeduplicated": "{count} بسته",
+  "pluginDepsManualOnly": "فقط دستی",
+  "pluginDepsInstallFailedHint": "مخزن ممکن است در دسترس نباشد یا منقضی شده باشد — دستور را برای اجرا در ترمینال کپی کنید.",
+  "pluginDepsOpenTerminal": "ترمینال",
+  "pluginDepsAllInstalled": "همه وابستگی‌ها نصب شده‌اند"
 }

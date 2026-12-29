@@ -7851,4 +7851,72 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pluginSudoUnavailable => 'Sudo is unavailable on this host.';
+
+  @override
+  String get pluginDeps => 'Dependencies';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Missing required tools: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count optional tools missing',
+      one: '1 optional tool missing',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Outdated tool: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Installed';
+
+  @override
+  String get pluginDepsOutdated => 'Outdated';
+
+  @override
+  String get pluginDepsManual => 'Manual';
+
+  @override
+  String get pluginDepsRequired => 'Required';
+
+  @override
+  String get pluginDepsOptional => 'Optional';
+
+  @override
+  String get pluginDepsRecommended => 'Recommended';
+
+  @override
+  String get pluginDepsCommand => 'Exact command';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Install ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count pkg';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Manual only';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Repository may be unreachable or EOL — copy the command to troubleshoot in terminal.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'All dependencies installed';
 }

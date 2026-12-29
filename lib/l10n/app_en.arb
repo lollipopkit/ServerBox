@@ -9375,5 +9375,57 @@
   "pluginSudoUnavailable": "Sudo is unavailable on this host.",
   "@pluginSudoUnavailable": {
     "description": "Error when sudo cannot be executed on the target host for a plugin root command."
-  }
+  },
+  "pluginDeps": "Dependencies",
+  "pluginDepsMissingRequired": "Missing required tools: {tools}",
+  "@pluginDepsMissingRequired": {
+    "placeholders": {
+      "tools": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginDepsMissingOptionalCount": "{count, plural, =1{1 optional tool missing} other{{count} optional tools missing}}",
+  "@pluginDepsMissingOptionalCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pluginDepsOutdatedRequired": "Outdated tool: {tool}",
+  "@pluginDepsOutdatedRequired": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginDepsInstalled": "Installed",
+  "pluginDepsOutdated": "Outdated",
+  "pluginDepsManual": "Manual",
+  "pluginDepsRequired": "Required",
+  "pluginDepsOptional": "Optional",
+  "pluginDepsRecommended": "Recommended",
+  "pluginDepsCommand": "Exact command",
+  "pluginDepsInstallCount": "Install ({count})",
+  "@pluginDepsInstallCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pluginDepsDeduplicated": "{count} pkg",
+  "@pluginDepsDeduplicated": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pluginDepsManualOnly": "Manual only",
+  "pluginDepsInstallFailedHint": "Repository may be unreachable or EOL — copy the command to troubleshoot in terminal.",
+  "pluginDepsOpenTerminal": "Terminal",
+  "pluginDepsAllInstalled": "All dependencies installed"
 }

@@ -764,6 +764,7 @@ mod wasm {
                     if !probe.lines().any(|l| l.trim() == BASH_PRESENT) {
                         return UiActionResult::new()
                             .toast(UiTone::Danger, t.toast_requires_bash())
+                            .open_deps(["bash"])
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     }

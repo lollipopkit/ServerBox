@@ -299,22 +299,33 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                         UiActionSpec::remote("load").with_send_keys(["requestedKind", "fwdZone"]),
                     )
                     .build()])
-                .otherwise(vec![UiNode::cond("unsupportedText")
+                .otherwise(vec![UiNode::cond("canInstallFw")
                     .truthy(true)
-                    .then(vec![UiNode::empty_builder(c.unavailable())
+                    .then(vec![UiNode::empty_builder(t.not_installed())
                         .subtitle_key("unsupportedText")
                         .icon("shield")
+                        .action(
+                            c.install(),
+                            UiActionSpec::open_deps(["ufw", "firewalld"]),
+                        )
                         .build()])
-                    .otherwise(vec![
-                        UiNode::cond("kind")
-                            .equals(json!("ufw"))
-                            .then(vec![ufw_section])
-                            .build(),
-                        UiNode::cond("kind")
-                            .equals(json!("firewalld"))
-                            .then(vec![fwd_section])
-                            .build(),
-                    ])
+                    .otherwise(vec![UiNode::cond("unsupportedText")
+                        .truthy(true)
+                        .then(vec![UiNode::empty_builder(c.unavailable())
+                            .subtitle_key("unsupportedText")
+                            .icon("shield")
+                            .build()])
+                        .otherwise(vec![
+                            UiNode::cond("kind")
+                                .equals(json!("ufw"))
+                                .then(vec![ufw_section])
+                                .build(),
+                            UiNode::cond("kind")
+                                .equals(json!("firewalld"))
+                                .then(vec![fwd_section])
+                                .build(),
+                        ])
+                        .build()])
                     .build()])
                 .build(),
         ],
@@ -723,6 +734,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .state("noticeTitle", "")
         .state("noticeDetail", "")
         .state("unsupportedText", "")
+        .state("canInstallFw", false)
         .state("needsRoot", false)
         .state("isActive", false)
         .state("query", "")
@@ -1007,6 +1019,7 @@ pub fn build_ufw_patch(
         .set("noticeTitle", notice_title)
         .set("noticeDetail", notice_detail)
         .set("unsupportedText", "")
+        .set("canInstallFw", false)
         .set("needsRoot", false)
         .set("isActive", active)
         .set("ufwIncoming", incoming.name())
@@ -1331,6 +1344,7 @@ pub fn build_firewalld_patch(
         .set("noticeTitle", notice_title)
         .set("noticeDetail", notice_detail)
         .set("unsupportedText", "")
+        .set("canInstallFw", false)
         .set("needsRoot", false)
         .set("isActive", snap.running)
         .set("fwdPanic", snap.panic)
@@ -1835,6 +1849,7 @@ mod guest {
                 .set("noticeTitle", "")
                 .set("noticeDetail", "")
                 .set("needsRoot", false)
+                .set("canInstallFw", false)
                 .set("unsupportedText", t.linux_only()));
         }
         let Some(preferred) = probe.preferred() else {
@@ -1848,6 +1863,7 @@ mod guest {
                 .set("noticeTitle", "")
                 .set("noticeDetail", "")
                 .set("needsRoot", false)
+                .set("canInstallFw", true)
                 .set("unsupportedText", t.none_installed()));
         };
         let requested = payload
@@ -1893,6 +1909,7 @@ mod guest {
                     .set("noticeTitle", "")
                     .set("noticeDetail", "")
                     .set("unsupportedText", "")
+                    .set("canInstallFw", false)
                     .set("needsRoot", true));
             }
             Err(err) => return Err(err),

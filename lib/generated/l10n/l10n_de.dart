@@ -7944,4 +7944,72 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get pluginSudoUnavailable =>
       'sudo ist auf diesem Host nicht verfügbar.';
+
+  @override
+  String get pluginDeps => 'Abhängigkeiten';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Erforderliche Tools fehlen: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count optionale Tools fehlen',
+      one: '1 optionales Tool fehlt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Veraltetes Tool: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Installiert';
+
+  @override
+  String get pluginDepsOutdated => 'Veraltet';
+
+  @override
+  String get pluginDepsManual => 'Manuell';
+
+  @override
+  String get pluginDepsRequired => 'Erforderlich';
+
+  @override
+  String get pluginDepsOptional => 'Optional';
+
+  @override
+  String get pluginDepsRecommended => 'Empfohlen';
+
+  @override
+  String get pluginDepsCommand => 'Exakter Befehl';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Installieren ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count Pakete';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Nur manuell';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Repository evtl. nicht erreichbar oder EOL — Befehl kopieren und im Terminal prüfen.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'Alle Abhängigkeiten installiert';
 }

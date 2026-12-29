@@ -9,6 +9,7 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
+import 'package:server_box/data/model/plugin/deps.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
@@ -16,6 +17,7 @@ import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/plugin/error.dart';
 import 'package:server_box/view/widget/actions_sink.dart';
+import 'package:server_box/view/widget/plugin_deps_sheet.dart';
 import 'package:server_box/view/widget/plugin_diagnostics_sheet.dart';
 import 'package:server_box/view/widget/plugin_glyph.dart';
 import 'package:server_box/view/widget/plugin_job_sheet.dart';
@@ -69,6 +71,13 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
   BigInt? _uiTreeGeneration;
   String? _uiError;
   bool _loadingUi = false;
+
+  // Host-mediated dependency probe state
+  (String, String, BigInt, String?, String)? _attemptedDepsKey;
+  int _depsRequestSeq = 0;
+  PluginDepCheckReport? _depsReport;
+  (String, String, BigInt, String?, String)? _depsReportKey;
+  bool _openingDepsSheet = false;
 
   // Cached reactive `PluginUiSpec`s scoped per `PluginService` (only specs with
   // `initAction != null` so non-reactive specs embedding live data directly in
@@ -175,6 +184,10 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
       _uiTreeGeneration = null;
       _uiError = null;
       _loadingUi = false;
+      _attemptedDepsKey = null;
+      _depsRequestSeq++;
+      _depsReport = null;
+      _depsReportKey = null;
       _sinkHeaderActions = const [];
       _sinkHasRefresh = false;
       _sinkHasPlugin = false;
@@ -234,7 +247,20 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
           icon: Icons.refresh,
           label: libL10n.refresh,
           loading: busy,
-          onTap: busy ? null : _reactiveController.refresh,
+          onTap: busy
+              ? null
+              : () {
+                  final latest = ref
+                      .read(pluginsProvider)
+                      .asData
+                      ?.value
+                      .byId(_pluginId);
+                  if (latest != null) {
+                    unawaited(_handleRefreshWithDeps(latest));
+                  } else {
+                    unawaited(_reactiveController.refresh());
+                  }
+                },
         ),
       if (_sinkHasPlugin)
         BarAction(
@@ -356,6 +382,178 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
       for (final p in method.params)
         if (candidates.containsKey(p)) p: candidates[p],
     };
+  }
+
+  (String, String, BigInt, String?, String) _depsIdentityKey(
+    ffi.PluginInfo plugin,
+    String? serverId,
+    String locale,
+  ) => (plugin.id, plugin.wasmDigest, plugin.generation, serverId, locale);
+
+  PluginDepCheckReport? _matchingDepsReport(
+    ffi.PluginInfo plugin,
+    String? serverId,
+    String locale,
+  ) {
+    final key = _depsIdentityKey(plugin, serverId, locale);
+    return _depsReportKey == key ? _depsReport : null;
+  }
+
+  Future<void> _loadDeps(
+    ffi.PluginInfo plugin, {
+    bool forceRefresh = false,
+  }) async {
+    if (!plugin.enabled || !plugin.hasDependencies) return;
+    final targetServerId = _serverId;
+    if (targetServerId == null || targetServerId.isEmpty) return;
+    final locale = Localizations.localeOf(context).toLanguageTag();
+    final key = _depsIdentityKey(plugin, targetServerId, locale);
+    _attemptedDepsKey = key;
+    final reqSeq = ++_depsRequestSeq;
+    try {
+      final report = await ref
+          .read(pluginServiceProvider)
+          .checkDependencies(
+            container: ProviderScope.containerOf(context, listen: false),
+            pluginId: plugin.id,
+            serverId: targetServerId,
+            locale: locale,
+            forceRefresh: forceRefresh,
+          );
+      if (!mounted ||
+          reqSeq != _depsRequestSeq ||
+          _pluginId != plugin.id ||
+          _serverId != targetServerId) {
+        return;
+      }
+      final live = ref.read(pluginsProvider).asData?.value.byId(plugin.id);
+      if (live == null ||
+          live.wasmDigest != plugin.wasmDigest ||
+          live.generation != plugin.generation) {
+        return;
+      }
+      setState(() {
+        _depsReport = report;
+        _depsReportKey = key;
+      });
+    } catch (_) {
+      // Non-fatal: dependency probing never blocks rendering the plugin UI.
+    }
+  }
+
+  Future<void> _openDepsSheet(
+    ffi.PluginInfo plugin, {
+    List<String> preselectTools = const [],
+  }) async {
+    if (_openingDepsSheet || !mounted) return;
+    final targetServerId = _serverId;
+    if (targetServerId == null || targetServerId.isEmpty) {
+      Toast.error(l10n.pluginServerUnavailable);
+      return;
+    }
+    _openingDepsSheet = true;
+    try {
+      final locale = Localizations.localeOf(context).toLanguageTag();
+      final key = _depsIdentityKey(plugin, targetServerId, locale);
+      PluginDepCheckReport? report = _matchingDepsReport(
+        plugin,
+        targetServerId,
+        locale,
+      );
+      if (report == null) {
+        final reqSeq = ++_depsRequestSeq;
+        try {
+          report = await ref
+              .read(pluginServiceProvider)
+              .checkDependencies(
+                container: ProviderScope.containerOf(context, listen: false),
+                pluginId: plugin.id,
+                serverId: targetServerId,
+                locale: locale,
+                forceRefresh: true,
+                throwOnError: true,
+              );
+        } on ffi.PluginBridgeError catch (e) {
+          if (mounted) Toast.error(formatPluginBridgeError(e));
+          return;
+        } catch (e) {
+          if (mounted) Toast.error(e.toString());
+          return;
+        }
+        if (!mounted ||
+            reqSeq != _depsRequestSeq ||
+            _pluginId != plugin.id ||
+            _serverId != targetServerId) {
+          return;
+        }
+        final live = ref.read(pluginsProvider).asData?.value.byId(plugin.id);
+        if (live == null ||
+            live.wasmDigest != plugin.wasmDigest ||
+            live.generation != plugin.generation) {
+          return;
+        }
+        if (report != null) {
+          setState(() {
+            _depsReport = report;
+            _depsReportKey = key;
+          });
+        }
+      }
+      if (!mounted ||
+          _pluginId != plugin.id ||
+          _serverId != targetServerId) {
+        return;
+      }
+      if (report == null) {
+        Toast.show(l10n.pluginDepsAllInstalled);
+        return;
+      }
+      var refreshedAfterInstall = false;
+      void handleInstalled() {
+        if (refreshedAfterInstall || !mounted) return;
+        if (_pluginId != plugin.id || _serverId != targetServerId) return;
+        final live = ref.read(pluginsProvider).asData?.value.byId(plugin.id);
+        if (live == null || !live.enabled) return;
+        refreshedAfterInstall = true;
+        unawaited(_loadDeps(live, forceRefresh: true));
+        unawaited(_reactiveController.refresh());
+      }
+
+      void handleExecutionFinished() {
+        if (refreshedAfterInstall || !mounted) return;
+        if (_pluginId != plugin.id || _serverId != targetServerId) return;
+        final live = ref.read(pluginsProvider).asData?.value.byId(plugin.id);
+        if (live == null || !live.enabled) return;
+        // Re-probe after failed or cancelled attempts too, since a package
+        // manager may have partially installed packages before aborting.
+        unawaited(_loadDeps(live, forceRefresh: true));
+      }
+
+      final installed = await showPluginDepsSheet(
+        context,
+        pluginId: plugin.id,
+        pluginTitle: plugin.title,
+        serverId: targetServerId,
+        report: report,
+        expectedGeneration: plugin.generation,
+        preselectTools: preselectTools,
+        sudoPrompt: _sudoPrompt,
+        onInstalled: handleInstalled,
+        onExecutionFinished: handleExecutionFinished,
+      );
+      if (installed) {
+        handleInstalled();
+      }
+    } finally {
+      _openingDepsSheet = false;
+    }
+  }
+
+  Future<void> _handleRefreshWithDeps(ffi.PluginInfo plugin) async {
+    if (plugin.hasDependencies) {
+      unawaited(_loadDeps(plugin, forceRefresh: true));
+    }
+    await _reactiveController.refresh();
   }
 
   Future<void> _renderUi(ffi.PluginInfo plugin) async {
@@ -689,6 +887,10 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
       _uiTreeGeneration = null;
       _uiError = null;
       _loadingUi = false;
+      _attemptedDepsKey = null;
+      _depsRequestSeq++;
+      _depsReport = null;
+      _depsReportKey = null;
       _apiRequestSeq++;
       _callingApiSeq = null;
       _calling = false;
@@ -828,6 +1030,22 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
             trailing: Text(selectedLabel ?? '', style: UIs.text12Grey),
             onTap: () => sheetCtx.popSheet('server'),
           ),
+        if (plugin.hasDependencies)
+          ListTile(
+            leading: const Icon(Icons.inventory_2_outlined),
+            title: Text(l10n.pluginDeps),
+            trailing: () {
+              final locale = Localizations.localeOf(context).toLanguageTag();
+              final rep = _matchingDepsReport(plugin, _serverId, locale);
+              if (rep == null) return null;
+              final count = rep.actionableCount;
+              return Text(
+                count > 0 ? '$count' : l10n.pluginDepsInstalled,
+                style: UIs.text12Grey,
+              );
+            }(),
+            onTap: () => sheetCtx.popSheet('deps'),
+          ),
         ListTile(
           leading: const Icon(Icons.shield_outlined),
           title: Text(l10n.pluginPermissions),
@@ -922,6 +1140,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     switch (action) {
       case 'server':
         await _pickServer(plugin);
+      case 'deps':
+        await _openDepsSheet(plugin);
       case 'perms':
         await _approvePendingPermissions(plugin);
       case 'scope':
@@ -1178,6 +1398,42 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
       }
     }
 
+    if (plugin != null &&
+        plugin.hasDependencies &&
+        plugin.enabled &&
+        _serverId != null) {
+      final locale = Localizations.localeOf(context).toLanguageTag();
+      final scheduledPluginId = plugin.id;
+      final scheduledServerId = _serverId;
+      final depsKey = (
+        plugin.id,
+        plugin.wasmDigest,
+        plugin.generation,
+        scheduledServerId,
+        locale,
+      );
+      if (_attemptedDepsKey != depsKey) {
+        _attemptedDepsKey = depsKey;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted ||
+              _pluginId != scheduledPluginId ||
+              _serverId != scheduledServerId) {
+            return;
+          }
+          final fresh = ref
+              .read(pluginsProvider)
+              .asData
+              ?.value
+              .byId(scheduledPluginId);
+          if (fresh == null || !fresh.enabled || !fresh.hasDependencies) {
+            if (_attemptedDepsKey == depsKey) _attemptedDepsKey = null;
+            return;
+          }
+          unawaited(_loadDeps(fresh));
+        });
+      }
+    }
+
     final selectedLabel = choices.isEmpty
         ? null
         : choices
@@ -1280,7 +1536,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
                                   Btn.icon(
                                     icon: const Icon(Icons.refresh, size: 18),
                                     text: libL10n.refresh,
-                                    onTap: _reactiveController.refresh,
+                                    onTap: () =>
+                                        _handleRefreshWithDeps(plugin!),
                                   ),
                             ],
                           );
@@ -1345,6 +1602,18 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
               ),
             ),
           );
+    final currentDepsReport = _matchingDepsReport(
+      plugin,
+      _serverId,
+      Localizations.localeOf(context).toLanguageTag(),
+    );
+    final depsBanner =
+        currentDepsReport != null && currentDepsReport.hasAnyBanner
+        ? PluginDepsBanner(
+            report: currentDepsReport,
+            onOpenSheet: () => unawaited(_openDepsSheet(plugin)),
+          )
+        : null;
     final uiErrorCard = _uiError == null
         ? null
         : CardX(
@@ -1370,6 +1639,11 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
             padding: const EdgeInsets.only(bottom: 10),
             sliver: SliverToBoxAdapter(child: pendingPermsCard),
           ),
+        if (depsBanner != null)
+          SliverPadding(
+            padding: const EdgeInsets.only(bottom: 10),
+            sliver: SliverToBoxAdapter(child: depsBanner),
+          ),
         if (uiErrorCard != null)
           SliverPadding(
             padding: const EdgeInsets.only(bottom: 10),
@@ -1393,7 +1667,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
             ? const AlwaysScrollableScrollPhysics()
             : null,
         onRefresh: currentSpec.refreshAction != null
-            ? _reactiveController.refresh
+            ? () => _handleRefreshWithDeps(plugin)
             : null,
         onRunJob: (method, args, title) => showPluginJobSheet(
           context,
@@ -1404,6 +1678,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
           serverId: _serverId,
           sudoPrompt: _sudoPrompt,
         ),
+        onOpenDeps: (tools) => _openDepsSheet(plugin, preselectTools: tools),
         onRemoteAction: (actionId, payload, {required isPoll}) =>
             _onReactiveAction(
               plugin,

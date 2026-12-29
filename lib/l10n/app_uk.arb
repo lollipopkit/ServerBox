@@ -2192,5 +2192,22 @@
   "smoothChartTip": "Малювати лінії історії метрик плавними кривими замість прямих відрізків",
   "pluginSudoAuthFailed": "Помилка автентифікації sudo або цей обліковий запис не має прав sudo.",
   "pluginSudoAuthFailedFor": "Помилка автентифікації sudo або обліковий запис {user} не має прав sudo.",
-  "pluginSudoUnavailable": "sudo недоступний на цьому хості."
+  "pluginSudoUnavailable": "sudo недоступний на цьому хості.",
+  "pluginDeps": "Залежності",
+  "pluginDepsMissingRequired": "Відсутні обов'язкові утиліти: {tools}",
+  "pluginDepsMissingOptionalCount": "Відсутньо опціональних утиліт: {count}",
+  "pluginDepsOutdatedRequired": "Застаріла утиліта: {tool}",
+  "pluginDepsInstalled": "Встановлено",
+  "pluginDepsOutdated": "Застаріла",
+  "pluginDepsManual": "Вручну",
+  "pluginDepsRequired": "Обов'язково",
+  "pluginDepsOptional": "Опціонально",
+  "pluginDepsRecommended": "Рекомендовано",
+  "pluginDepsCommand": "Точна команда",
+  "pluginDepsInstallCount": "Встановити ({count})",
+  "pluginDepsDeduplicated": "{count} пак.",
+  "pluginDepsManualOnly": "Лише вручну",
+  "pluginDepsInstallFailedHint": "Репозиторій може бути недоступний або застарілий (EOL) — скопіюйте команду для виконання в терміналі.",
+  "pluginDepsOpenTerminal": "Термінал",
+  "pluginDepsAllInstalled": "Усі залежності встановлено"
 }

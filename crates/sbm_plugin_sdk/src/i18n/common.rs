@@ -906,4 +906,29 @@ impl CommonL10n {
         ];
         T[self.0.index()]
     }
+
+    // Install
+    #[inline]
+    pub const fn install(self) -> &'static str {
+        const T: [&str; LANG_COUNT] = [
+            "Install",
+            "安装",
+            "安裝",
+            "Quraşdır",
+            "Installieren",
+            "Instalar",
+            "نصب",
+            "Installer",
+            "Pasang",
+            "Installa",
+            "インストール",
+            "설치",
+            "Installeren",
+            "Instalar",
+            "Установить",
+            "Kur",
+            "Встановити",
+        ];
+        T[self.0.index()]
+    }
 }

@@ -171,6 +171,10 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     UiNode::empty_builder(t.iperf3_not_installed())
                         .subtitle(t.iperf3_install_hint())
                         .icon("speed")
+                        .action(
+                            c.install(),
+                            UiActionSpec::open_deps(["iperf3", "iperf"]),
+                        )
                         .build(),
                 ])
                 .otherwise(vec![

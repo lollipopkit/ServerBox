@@ -8343,6 +8343,92 @@ type RootTranslation = {
 	 * S​o​r​t​ ​a​s​c​e​n​d​i​n​g
 	 */
 	deskUiSortAscending: string
+	/**
+	 * D​e​p​e​n​d​e​n​c​i​e​s
+	 */
+	deskDeps: string
+	/**
+	 * M​i​s​s​i​n​g​ ​r​e​q​u​i​r​e​d​ ​t​o​o​l​s​:​ ​{​t​o​o​l​s​}
+	 * @param {string} tools
+	 */
+	deskDepsMissingRequired: RequiredParams<'tools'>
+	/**
+	 * {​c​o​u​n​t​}​ ​o​p​t​i​o​n​a​l​ ​t​o​o​l​(​s​)​ ​m​i​s​s​i​n​g
+	 * @param {number} count
+	 */
+	deskDepsMissingOptional: RequiredParams<'count'>
+	/**
+	 * O​u​t​d​a​t​e​d​ ​t​o​o​l​:​ ​{​t​o​o​l​}
+	 * @param {string} tool
+	 */
+	deskDepsOutdatedRequired: RequiredParams<'tool'>
+	/**
+	 * I​n​s​t​a​l​l​e​d
+	 */
+	deskDepsInstalled: string
+	/**
+	 * O​u​t​d​a​t​e​d
+	 */
+	deskDepsOutdated: string
+	/**
+	 * M​a​n​u​a​l
+	 */
+	deskDepsManual: string
+	/**
+	 * R​e​q​u​i​r​e​d
+	 */
+	deskDepsRequired: string
+	/**
+	 * O​p​t​i​o​n​a​l
+	 */
+	deskDepsOptional: string
+	/**
+	 * R​e​c​o​m​m​e​n​d​e​d
+	 */
+	deskDepsRecommended: string
+	/**
+	 * E​x​a​c​t​ ​c​o​m​m​a​n​d
+	 */
+	deskDepsCommand: string
+	/**
+	 * I​n​s​t​a​l​l​ ​(​{​c​o​u​n​t​}​)
+	 * @param {number} count
+	 */
+	deskDepsInstallCount: RequiredParams<'count'>
+	/**
+	 * {​c​o​u​n​t​}​ ​p​k​g
+	 * @param {number} count
+	 */
+	deskDepsDeduplicated: RequiredParams<'count'>
+	/**
+	 * M​a​n​u​a​l​ ​o​n​l​y
+	 */
+	deskDepsManualOnly: string
+	/**
+	 * C​o​p​y
+	 */
+	deskDepsCopy: string
+	/**
+	 * C​o​p​i​e​d
+	 */
+	deskDepsCopied: string
+	/**
+	 * A​l​l​ ​d​e​p​e​n​d​e​n​c​i​e​s​ ​i​n​s​t​a​l​l​e​d
+	 */
+	deskDepsAllInstalled: string
+	/**
+	 * R​e​p​o​s​i​t​o​r​y​ ​m​a​y​ ​b​e​ ​u​n​r​e​a​c​h​a​b​l​e​ ​o​r​ ​E​O​L​ ​—​ ​c​o​p​y​ ​t​h​e​ ​c​o​m​m​a​n​d​ ​t​o​ ​t​r​o​u​b​l​e​s​h​o​o​t​ ​i​n​ ​t​e​r​m​i​n​a​l​.
+	 */
+	deskDepsInstallFailedHint: string
+	/**
+	 * J​o​b​ ​e​n​d​e​d​ ​o​r​ ​M​o​n​i​t​o​r​ ​r​e​s​t​a​r​t​e​d
+	 */
+	deskJobEnded: string
+	/**
+	 * C​o​n​n​e​c​t​i​o​n​ ​i​n​t​e​r​r​u​p​t​e​d​,​ ​r​e​t​r​y​i​n​g​.​.​.​ ​(​{​e​r​r​o​r​}​)
+	 * @param {string} error
+	 */
+	deskJobRetrying: RequiredParams<'error'>
 }
 
 export type TranslationFunctions = {
@@ -16390,6 +16476,86 @@ pveum acl modify / --tokens 'root@pam!serverbox' --roles PVEAuditor,PVEVMAdmin
 	 * Sort ascending
 	 */
 	deskUiSortAscending: () => LocalizedString
+	/**
+	 * Dependencies
+	 */
+	deskDeps: () => LocalizedString
+	/**
+	 * Missing required tools: {tools}
+	 */
+	deskDepsMissingRequired: (arg: { tools: string }) => LocalizedString
+	/**
+	 * {count} optional tool(s) missing
+	 */
+	deskDepsMissingOptional: (arg: { count: number }) => LocalizedString
+	/**
+	 * Outdated tool: {tool}
+	 */
+	deskDepsOutdatedRequired: (arg: { tool: string }) => LocalizedString
+	/**
+	 * Installed
+	 */
+	deskDepsInstalled: () => LocalizedString
+	/**
+	 * Outdated
+	 */
+	deskDepsOutdated: () => LocalizedString
+	/**
+	 * Manual
+	 */
+	deskDepsManual: () => LocalizedString
+	/**
+	 * Required
+	 */
+	deskDepsRequired: () => LocalizedString
+	/**
+	 * Optional
+	 */
+	deskDepsOptional: () => LocalizedString
+	/**
+	 * Recommended
+	 */
+	deskDepsRecommended: () => LocalizedString
+	/**
+	 * Exact command
+	 */
+	deskDepsCommand: () => LocalizedString
+	/**
+	 * Install ({count})
+	 */
+	deskDepsInstallCount: (arg: { count: number }) => LocalizedString
+	/**
+	 * {count} pkg
+	 */
+	deskDepsDeduplicated: (arg: { count: number }) => LocalizedString
+	/**
+	 * Manual only
+	 */
+	deskDepsManualOnly: () => LocalizedString
+	/**
+	 * Copy
+	 */
+	deskDepsCopy: () => LocalizedString
+	/**
+	 * Copied
+	 */
+	deskDepsCopied: () => LocalizedString
+	/**
+	 * All dependencies installed
+	 */
+	deskDepsAllInstalled: () => LocalizedString
+	/**
+	 * Repository may be unreachable or EOL — copy the command to troubleshoot in terminal.
+	 */
+	deskDepsInstallFailedHint: () => LocalizedString
+	/**
+	 * Job ended or Monitor restarted
+	 */
+	deskJobEnded: () => LocalizedString
+	/**
+	 * Connection interrupted, retrying... ({error})
+	 */
+	deskJobRetrying: (arg: { error: string }) => LocalizedString
 }
 
 export type Formatters = {}

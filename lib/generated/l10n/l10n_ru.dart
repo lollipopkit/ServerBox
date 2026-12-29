@@ -7909,4 +7909,66 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pluginSudoUnavailable => 'sudo недоступен на этом хосте.';
+
+  @override
+  String get pluginDeps => 'Зависимости';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Отсутствуют обязательные утилиты: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return 'Отсутствует опциональных утилит: $count';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Устаревшая утилита: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Установлено';
+
+  @override
+  String get pluginDepsOutdated => 'Устарело';
+
+  @override
+  String get pluginDepsManual => 'Вручную';
+
+  @override
+  String get pluginDepsRequired => 'Обязательно';
+
+  @override
+  String get pluginDepsOptional => 'Опционально';
+
+  @override
+  String get pluginDepsRecommended => 'Рекомендуется';
+
+  @override
+  String get pluginDepsCommand => 'Точная команда';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Установить ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count пак.';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Только вручную';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Репозиторий может быть недоступен или устарел (EOL) — скопируйте команду для запуска в терминале.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Терминал';
+
+  @override
+  String get pluginDepsAllInstalled => 'Все зависимости установлены';
 }

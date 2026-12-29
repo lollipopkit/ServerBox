@@ -2192,5 +2192,22 @@
   "smoothChartTip": "Teken historische metrieklijnen met vloeiende curven in plaats van rechte lijnstukken",
   "pluginSudoAuthFailed": "Sudo-authenticatie is mislukt of dit account mag sudo niet uitvoeren.",
   "pluginSudoAuthFailedFor": "Sudo-authenticatie is mislukt of account {user} mag sudo niet uitvoeren.",
-  "pluginSudoUnavailable": "sudo is niet beschikbaar op deze host."
+  "pluginSudoUnavailable": "sudo is niet beschikbaar op deze host.",
+  "pluginDeps": "Afhankelijkheden",
+  "pluginDepsMissingRequired": "Vereiste tools ontbreken: {tools}",
+  "pluginDepsMissingOptionalCount": "{count, plural, =1{1 optionele tool ontbreekt} other{{count} optionele tools ontbreken}}",
+  "pluginDepsOutdatedRequired": "Verouderde tool: {tool}",
+  "pluginDepsInstalled": "Geïnstalleerd",
+  "pluginDepsOutdated": "Verouderd",
+  "pluginDepsManual": "Handmatig",
+  "pluginDepsRequired": "Vereist",
+  "pluginDepsOptional": "Optioneel",
+  "pluginDepsRecommended": "Aanbevolen",
+  "pluginDepsCommand": "Exact commando",
+  "pluginDepsInstallCount": "Installeren ({count})",
+  "pluginDepsDeduplicated": "{count} pakketten",
+  "pluginDepsManualOnly": "Alleen handmatig",
+  "pluginDepsInstallFailedHint": "Repository mogelijk onbereikbaar of EOL — kopieer het commando om in de terminal te controleren.",
+  "pluginDepsOpenTerminal": "Terminal",
+  "pluginDepsAllInstalled": "Alle afhankelijkheden geïnstalleerd"
 }

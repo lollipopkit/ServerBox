@@ -31,6 +31,7 @@ import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/utils/privileged_exec.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/app/error.dart';
+import 'package:server_box/data/model/plugin/deps.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server.dart';
@@ -283,6 +284,15 @@ abstract interface class PluginFfiAdapter {
   });
   Future<void> removeProbeTarget(String targetId);
   Future<ffi.PluginAsset> readAsset(String pluginId, String path);
+  Future<String?> depsProbeScript(String pluginId);
+  Future<String> depsParseProbe(String pluginId, String stdout, String locale);
+  Future<String> depsPlanInstall(
+    String pluginId,
+    String reportJson,
+    List<String> selectedTools, {
+    bool requireAuto = false,
+    BigInt? expectedGeneration,
+  });
 }
 
 final class _RealPluginFfiAdapter implements PluginFfiAdapter {
@@ -518,6 +528,58 @@ final class _RealPluginFfiAdapter implements PluginFfiAdapter {
   @override
   Future<ffi.PluginAsset> readAsset(String pluginId, String path) =>
       ffi.pluginReadAsset(pluginId: pluginId, path: path);
+
+  @override
+  Future<String?> depsProbeScript(String pluginId) =>
+      ffi.pluginDepsProbeScript(pluginId: pluginId);
+
+  @override
+  Future<String> depsParseProbe(
+    String pluginId,
+    String stdout,
+    String locale,
+  ) => ffi.pluginDepsParseProbe(
+    pluginId: pluginId,
+    stdout: stdout,
+    locale: locale,
+  );
+
+  @override
+  Future<String> depsPlanInstall(
+    String pluginId,
+    String reportJson,
+    List<String> selectedTools, {
+    bool requireAuto = false,
+    BigInt? expectedGeneration,
+  }) => ffi.pluginDepsPlanInstall(
+    pluginId: pluginId,
+    reportJson: reportJson,
+    selectedTools: selectedTools,
+    requireAuto: requireAuto,
+    expectedGeneration: expectedGeneration,
+  );
+}
+
+final class _LocalPluginCancelHandle implements PluginCancelHandle {
+  final Completer<void> _cancelled = Completer<void>();
+  bool _disposed = false;
+
+  @override
+  bool get isCancelled => _disposed || _cancelled.isCompleted;
+
+  @override
+  Future<void> get onCancel => _cancelled.future;
+
+  @override
+  void cancel() {
+    if (!_cancelled.isCompleted) _cancelled.complete();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    cancel();
+  }
 }
 
 /// Structured log/trap entry streamed to connected mobile dev reload clients.
@@ -563,11 +625,15 @@ final class PluginService {
   final Map<String, int> _focusedProbeTargets = <String, int>{};
   final Map<String, int> _probeTargetEpochs = <String, int>{};
   final Set<String> _probesInFlight = <String>{};
+  final Map<(String, String, String?, String), PluginDepCheckReport>
+  _depsCache = <(String, String, String?, String), PluginDepCheckReport>{};
+  int _depsCacheGen = 0;
   Directory? _rootDir;
   PluginStore? _store;
   BundledPluginTracker? _bundledTracker;
   Future<void>? _bundledSeedFuture;
   Future<void>? _initFuture;
+  bool _initialized = false;
   final PluginDiagnostics diagnostics = PluginDiagnostics();
 
   static const _allowedHttpMethods = <String>{
@@ -619,6 +685,8 @@ final class PluginService {
 
   /// Releases the dev log broadcast stream and internally owned HTTP client.
   void dispose() {
+    _depsCache.clear();
+    _depsCacheGen++;
     PluginBackup.detachService(this);
     if (!_devLogs.isClosed) {
       unawaited(_devLogs.close());
@@ -662,6 +730,7 @@ final class PluginService {
 
   /// Idempotent and concurrency-safe initialization.
   Future<void> init({Directory? rootDir}) {
+    if (_initialized) return Future<void>.value();
     final existing = _initFuture;
     if (existing != null) return existing;
     final future = _doInit(rootDir: rootDir);
@@ -696,6 +765,7 @@ final class PluginService {
     _bundledTracker = BundledPluginTracker(dir.path);
     await _ffi.init(dir.path);
     PluginBackup.attachService(this);
+    _initialized = true;
   }
 
   Future<ffi.PluginEventCursor> subscribeEvents() => _ffi.subscribeEvents();
@@ -744,6 +814,7 @@ final class PluginService {
       // silently grants permissions on a non-bundled package.
       await _bundledTracker?.markAutoGranted(info.id);
     }
+    invalidateDependenciesCache(pluginId: info.id);
     PluginBackup.touchUpdatedAt();
     return info;
   }
@@ -872,6 +943,7 @@ final class PluginService {
             locale,
             approvePermissions: shouldAutoApprove,
           );
+          invalidateDependenciesCache(pluginId: def.id);
           if (shouldAutoApprove) {
             latestAutoGranted.add(def.id);
             await tracker.markAutoGranted(def.id);
@@ -934,17 +1006,24 @@ final class PluginService {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
-  }) => _ffi.mountDevDir(
-    dir,
-    locale,
-    approvePermissions: approvePermissions,
-    reviewedPermissions: reviewedPermissions,
-    reviewedExecAllow: reviewedExecAllow,
-    reviewedHttpAllow: reviewedHttpAllow,
-  );
+  }) async {
+    final info = await _ffi.mountDevDir(
+      dir,
+      locale,
+      approvePermissions: approvePermissions,
+      reviewedPermissions: reviewedPermissions,
+      reviewedExecAllow: reviewedExecAllow,
+      reviewedHttpAllow: reviewedHttpAllow,
+    );
+    invalidateDependenciesCache(pluginId: info.id);
+    return info;
+  }
 
-  Future<ffi.PluginInfo> reload(String id, {String locale = 'en'}) =>
-      _ffi.reload(id, locale);
+  Future<ffi.PluginInfo> reload(String id, {String locale = 'en'}) async {
+    final info = await _ffi.reload(id, locale);
+    invalidateDependenciesCache(pluginId: id);
+    return info;
+  }
 
   /// Takes in the official catalog's list of withdrawn plugins ([raw], its
   /// JSON), which Rust checks: one that does not hold changes nothing.
@@ -969,6 +1048,8 @@ final class PluginService {
       locale,
       expectedVersion: expectedVersion,
     );
+    invalidateDependenciesCache(pluginId: id);
+    invalidateDependenciesCache(pluginId: info.id);
     PluginBackup.touchUpdatedAt();
     return info;
   }
@@ -1014,6 +1095,7 @@ final class PluginService {
     }
     try {
       await _ffi.remove(id);
+      invalidateDependenciesCache(pluginId: id);
     } catch (_) {
       if (newlyDismissed) {
         await _bundledTracker?.clearDismissed(id);
@@ -1551,6 +1633,7 @@ final class PluginService {
     bool clearFocus = false,
   }) async {
     _probeTargetEpochs[serverId] = (_probeTargetEpochs[serverId] ?? 0) + 1;
+    invalidateDependenciesCache(serverId: serverId);
     if (clearFocus) {
       _focusedProbeTargets.remove(serverId);
     }
@@ -1806,6 +1889,220 @@ final class PluginService {
       sudoPrompt: sudoPrompt,
     );
     return PluginUiActionResult.fromMap(await _decodeJsonObject(raw));
+  }
+
+  /// Drops cached dependency probe results matching [pluginId] and/or [serverId].
+  void invalidateDependenciesCache({String? pluginId, String? serverId}) {
+    _depsCacheGen++;
+    _depsCache.removeWhere(
+      (k, _) =>
+          (pluginId == null || k.$1 == pluginId) &&
+          (serverId == null || k.$2 == serverId),
+    );
+  }
+
+  /// Probes server-side CLI dependencies declared in [pluginId]'s manifest
+  /// using a single non-root host command. Returns `null` when the plugin
+  /// declares no dependencies or when a non-interactive probe cannot parse
+  /// (e.g. non-POSIX Windows target) and [throwOnError] is false.
+  Future<PluginDepCheckReport?> checkDependencies({
+    required ProviderContainer container,
+    required String pluginId,
+    required String? serverId,
+    required String locale,
+    bool forceRefresh = false,
+    bool throwOnError = false,
+  }) async {
+    if (serverId == null || serverId.isEmpty) return null;
+    if (!isServerAllowed(pluginId, serverId)) {
+      if (throwOnError) {
+        throw ffi.PluginBridgeError.permissionDenied(
+          permission: 'server:$serverId',
+        );
+      }
+      return null;
+    }
+    await init();
+    final scope = _residentScopeFor(container, serverId);
+    final cacheKey = (pluginId, serverId, scope, locale);
+    if (!forceRefresh) {
+      final cached = _depsCache[cacheKey];
+      if (cached != null) return cached;
+    }
+    final probeGen = _depsCacheGen;
+    final script = await _ffi.depsProbeScript(pluginId);
+    if (script == null || script.isEmpty) return null;
+
+    final reply = await _handleExec(
+      container,
+      serverId,
+      script,
+      null,
+      pluginId: pluginId,
+      auditKind: 'deps-probe',
+    );
+    switch (reply) {
+      case ffi.PluginHostReply_Exec(:final stdout):
+        final text = utf8.decode(stdout, allowMalformed: true);
+        try {
+          final jsonStr = await _ffi.depsParseProbe(pluginId, text, locale);
+          final report = PluginDepCheckReport.parseJson(jsonStr);
+          // Only cache if no invalidation (install, reload, server edit) occurred
+          // while this probe was in flight.
+          if (_depsCacheGen == probeGen) {
+            _depsCache[cacheKey] = report;
+          }
+          return report;
+        } on ffi.PluginBridgeError {
+          if (throwOnError) rethrow;
+          return null;
+        }
+      case ffi.PluginHostReply_PermissionDenied(:final detail):
+        if (throwOnError) {
+          throw ffi.PluginBridgeError.permissionDenied(permission: detail);
+        }
+        return null;
+      case ffi.PluginHostReply_Cancelled():
+        if (throwOnError) throw const ffi.PluginBridgeError.cancelled();
+        return null;
+      case ffi.PluginHostReply_Unavailable(:final detail):
+      case ffi.PluginHostReply_Internal(:final detail):
+      case ffi.PluginHostReply_InvalidArgument(:final detail):
+      case ffi.PluginHostReply_FailedPrecondition(:final detail):
+      case ffi.PluginHostReply_ResourceExhausted(:final detail):
+      case ffi.PluginHostReply_Unimplemented(:final detail):
+        if (throwOnError) {
+          throw ffi.PluginBridgeError.appError(
+            code: 'unavailable',
+            message: detail,
+          );
+        }
+        return null;
+      case ffi.PluginHostReply_DeadlineExceeded():
+        if (throwOnError) throw const ffi.PluginBridgeError.deadlineExceeded();
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  /// Plans a validated install command (and optional root script) for
+  /// [selectedTools] via `sbm_app_runtime::deps`.
+  Future<PluginDepInstallPlan> planDependencyInstall({
+    required String pluginId,
+    required PluginDepCheckReport report,
+    required List<String> selectedTools,
+    bool requireAuto = false,
+    BigInt? expectedGeneration,
+  }) async {
+    await init();
+    final jsonStr = await _ffi.depsPlanInstall(
+      pluginId,
+      report.rawJson,
+      selectedTools,
+      requireAuto: requireAuto,
+      expectedGeneration: expectedGeneration,
+    );
+    return PluginDepInstallPlan.parseJson(jsonStr);
+  }
+
+  /// Executes a host-mediated, manifest-validated package installation as root
+  /// with live streamed stdout/stderr lines and cooperative cancellation.
+  ///
+  /// The plugin itself never holds `root` permission and never sees sudo
+  /// credentials; every package name is re-verified in Rust against the loaded
+  /// manifest before running.
+  ({PluginCancelHandle cancel, Future<int> exitCode}) startInstallDependencies({
+    required ProviderContainer container,
+    required String pluginId,
+    required String? serverId,
+    required PluginDepCheckReport report,
+    required List<String> selectedTools,
+    BigInt? expectedGeneration,
+    PluginSudoPrompt? sudoPrompt,
+    PluginJobLineCallback? onLine,
+  }) {
+    final cancel = _LocalPluginCancelHandle();
+    final future = () async {
+      if (cancel.isCancelled) {
+        throw const ffi.PluginBridgeError.cancelled();
+      }
+      if (serverId == null || serverId.isEmpty) {
+        throw const ffi.PluginBridgeError.invalidArguments(
+          detail: 'No target server selected',
+        );
+      }
+      if (!isServerAllowed(pluginId, serverId)) {
+        throw ffi.PluginBridgeError.permissionDenied(
+          permission: 'server:$serverId',
+        );
+      }
+      final plan = await planDependencyInstall(
+        pluginId: pluginId,
+        report: report,
+        selectedTools: selectedTools,
+        requireAuto: true,
+        expectedGeneration: expectedGeneration,
+      );
+      final rootScript = plan.rootScript;
+      if (!plan.canAutoInstall || rootScript == null || rootScript.isEmpty) {
+        throw const ffi.PluginBridgeError.invalidArguments(
+          detail: 'Selected dependencies require manual installation',
+        );
+      }
+      if (cancel.isCancelled) {
+        throw const ffi.PluginBridgeError.cancelled();
+      }
+      onLine?.call(
+        report.host.isRoot
+            ? '# ${plan.displayCommand}'
+            : '\$ ${plan.displayCommand}',
+      );
+      final ffi.PluginHostReply reply;
+      try {
+        reply = await _handleExecRoot(
+          container,
+          serverId,
+          rootScript,
+          pluginId: pluginId,
+          sudoPrompt: sudoPrompt,
+          exitCodeOnly: true,
+          emitCommandHeader: false,
+          onJobLine: onLine,
+          cancel: cancel,
+        );
+      } finally {
+        // Any root execution attempt (including partial failure, cancel, or
+        // timeout) may have installed some packages on this host.
+        invalidateDependenciesCache(serverId: serverId);
+      }
+      switch (reply) {
+        case ffi.PluginHostReply_ExitCode(:final status):
+          return status;
+        case ffi.PluginHostReply_Cancelled():
+          throw const ffi.PluginBridgeError.cancelled();
+        case ffi.PluginHostReply_PermissionDenied(:final detail):
+          throw ffi.PluginBridgeError.permissionDenied(permission: detail);
+        case ffi.PluginHostReply_DeadlineExceeded():
+          throw const ffi.PluginBridgeError.deadlineExceeded();
+        case ffi.PluginHostReply_Unavailable(:final detail):
+        case ffi.PluginHostReply_Internal(:final detail):
+        case ffi.PluginHostReply_InvalidArgument(:final detail):
+        case ffi.PluginHostReply_FailedPrecondition(:final detail):
+        case ffi.PluginHostReply_ResourceExhausted(:final detail):
+        case ffi.PluginHostReply_Unimplemented(:final detail):
+          throw ffi.PluginBridgeError.appError(
+            code: 'install_failed',
+            message: detail,
+          );
+        default:
+          throw const ffi.PluginBridgeError.appError(
+            code: 'install_failed',
+            message: 'Unexpected host reply',
+          );
+      }
+    }();
+    return (cancel: cancel, exitCode: future);
   }
 
   /// Starts a streaming `jobs.<method>` execution with cooperative cancellation
@@ -2869,6 +3166,7 @@ final class PluginService {
     String? pluginId,
     PluginSudoPrompt? sudoPrompt,
     bool exitCodeOnly = false,
+    bool emitCommandHeader = true,
     PluginJobLineCallback? onJobLine,
     PluginCancelHandle? cancel,
   }) async {
@@ -2935,7 +3233,7 @@ final class PluginService {
 
       if (isRoot) {
         if (exitCodeOnly) {
-          onJobLine?.call('# $script');
+          if (emitCommandHeader) onJobLine?.call('# $script');
           final code = await PrivilegedExec.streamVerified(
             exec,
             script,
@@ -3076,7 +3374,7 @@ final class PluginService {
 
       // 2. Run the actual plugin script exactly once with the verified auth.
       if (exitCodeOnly) {
-        onJobLine?.call('# $script');
+        if (emitCommandHeader) onJobLine?.call('# $script');
         final code = await PrivilegedExec.streamVerified(
           exec,
           script,

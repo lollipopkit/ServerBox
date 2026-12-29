@@ -7408,6 +7408,67 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pluginSudoUnavailable => '此主机无法使用 sudo。';
+
+  @override
+  String get pluginDeps => '依赖组件';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return '缺少必需组件：$tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '缺少 $count 个可选组件';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return '组件版本过老：$tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => '已安装';
+
+  @override
+  String get pluginDepsOutdated => '版本过老';
+
+  @override
+  String get pluginDepsManual => '需手动';
+
+  @override
+  String get pluginDepsRequired => '必需';
+
+  @override
+  String get pluginDepsOptional => '可选';
+
+  @override
+  String get pluginDepsRecommended => '推荐';
+
+  @override
+  String get pluginDepsCommand => '将执行的精确命令';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return '安装 ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '合并为 $count 个包';
+  }
+
+  @override
+  String get pluginDepsManualOnly => '仅手动';
+
+  @override
+  String get pluginDepsInstallFailedHint => '软件源可能已过期或不可达，可复制命令在终端手动处理。';
+
+  @override
+  String get pluginDepsOpenTerminal => '终端';
+
+  @override
+  String get pluginDepsAllInstalled => '所有依赖组件已就绪';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14819,4 +14880,65 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get pluginSudoUnavailable => '此主機無法使用 sudo。';
+
+  @override
+  String get pluginDeps => '依賴元件';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return '缺少必需元件：$tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '缺少 $count 個可選元件';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return '元件版本過舊：$tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => '已安裝';
+
+  @override
+  String get pluginDepsOutdated => '版本過舊';
+
+  @override
+  String get pluginDepsManual => '需手動';
+
+  @override
+  String get pluginDepsRequired => '必需';
+
+  @override
+  String get pluginDepsOptional => '可選';
+
+  @override
+  String get pluginDepsRecommended => '推薦';
+
+  @override
+  String get pluginDepsCommand => '將執行的精確命令';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return '安裝 ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '合併為 $count 個套件';
+  }
+
+  @override
+  String get pluginDepsManualOnly => '僅手動';
+
+  @override
+  String get pluginDepsInstallFailedHint => '軟體源可能已過期或無法連線，可複製命令在終端機手動處理。';
+
+  @override
+  String get pluginDepsOpenTerminal => '終端機';
+
+  @override
+  String get pluginDepsAllInstalled => '所有依賴元件已就緒';
 }

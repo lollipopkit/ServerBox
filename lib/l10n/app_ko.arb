@@ -2192,5 +2192,22 @@
   "smoothChartTip": "메트릭 기록 선을 직선 구간 대신 부드러운 곡선으로 그립니다",
   "pluginSudoAuthFailed": "sudo 인증에 실패했거나 이 계정에 sudo 권한이 없습니다.",
   "pluginSudoAuthFailedFor": "sudo 인증에 실패했거나 {user} 계정에 sudo 권한이 없습니다.",
-  "pluginSudoUnavailable": "이 호스트에서는 sudo를 사용할 수 없습니다."
+  "pluginSudoUnavailable": "이 호스트에서는 sudo를 사용할 수 없습니다.",
+  "pluginDeps": "의존성",
+  "pluginDepsMissingRequired": "필수 도구가 없습니다: {tools}",
+  "pluginDepsMissingOptionalCount": "선택 도구 {count}개 미설치",
+  "pluginDepsOutdatedRequired": "도구 버전이 오래되었습니다: {tool}",
+  "pluginDepsInstalled": "설치됨",
+  "pluginDepsOutdated": "구버전",
+  "pluginDepsManual": "수동",
+  "pluginDepsRequired": "필수",
+  "pluginDepsOptional": "선택",
+  "pluginDepsRecommended": "권장",
+  "pluginDepsCommand": "실행할 명령",
+  "pluginDepsInstallCount": "설치 ({count})",
+  "pluginDepsDeduplicated": "{count}개 패키지",
+  "pluginDepsManualOnly": "수동 전용",
+  "pluginDepsInstallFailedHint": "저장소에 연결할 수 없거나 EOL일 수 있습니다. 명령을 복사해 터미널에서 확인하세요.",
+  "pluginDepsOpenTerminal": "터미널",
+  "pluginDepsAllInstalled": "모든 의존성이 설치되었습니다"
 }

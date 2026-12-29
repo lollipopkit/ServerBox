@@ -2192,5 +2192,22 @@
   "smoothChartTip": "Verlaufslinien von Metriken mit weichen Kurven statt gerader Segmente zeichnen",
   "pluginSudoAuthFailed": "Die sudo-Authentifizierung ist fehlgeschlagen oder dieses Konto darf sudo nicht ausführen.",
   "pluginSudoAuthFailedFor": "Die sudo-Authentifizierung ist fehlgeschlagen oder das Konto {user} darf sudo nicht ausführen.",
-  "pluginSudoUnavailable": "sudo ist auf diesem Host nicht verfügbar."
+  "pluginSudoUnavailable": "sudo ist auf diesem Host nicht verfügbar.",
+  "pluginDeps": "Abhängigkeiten",
+  "pluginDepsMissingRequired": "Erforderliche Tools fehlen: {tools}",
+  "pluginDepsMissingOptionalCount": "{count, plural, =1{1 optionales Tool fehlt} other{{count} optionale Tools fehlen}}",
+  "pluginDepsOutdatedRequired": "Veraltetes Tool: {tool}",
+  "pluginDepsInstalled": "Installiert",
+  "pluginDepsOutdated": "Veraltet",
+  "pluginDepsManual": "Manuell",
+  "pluginDepsRequired": "Erforderlich",
+  "pluginDepsOptional": "Optional",
+  "pluginDepsRecommended": "Empfohlen",
+  "pluginDepsCommand": "Exakter Befehl",
+  "pluginDepsInstallCount": "Installieren ({count})",
+  "pluginDepsDeduplicated": "{count} Pakete",
+  "pluginDepsManualOnly": "Nur manuell",
+  "pluginDepsInstallFailedHint": "Repository evtl. nicht erreichbar oder EOL — Befehl kopieren und im Terminal prüfen.",
+  "pluginDepsOpenTerminal": "Terminal",
+  "pluginDepsAllInstalled": "Alle Abhängigkeiten installiert"
 }

@@ -509,6 +509,7 @@ pub struct PluginInfo {
     pub has_hooks: bool,
     pub subscribed_hooks: Vec<PluginHookKind>,
     pub has_web_ui: bool,
+    pub has_dependencies: bool,
     pub methods: Vec<PluginMethodInfo>,
     pub source_path: String,
 }
@@ -546,6 +547,7 @@ impl From<PluginSnapshot> for PluginInfo {
             has_hooks: s.has_hooks,
             subscribed_hooks: s.subscribed_hooks.into_iter().map(Into::into).collect(),
             has_web_ui: s.has_web_ui,
+            has_dependencies: s.has_dependencies,
             methods: s.methods.into_iter().map(Into::into).collect(),
             source_path: s.source_path,
         }
@@ -2353,6 +2355,91 @@ pub fn plugin_validate_ui_json(json_str: String) -> Result<String, PluginBridgeE
     let tree = parse_ui_tree_str(&json_str)
         .map_err(|detail| PluginBridgeError::InvalidUiTree { detail })?;
     serde_json::to_string(&tree).map_err(|e| PluginBridgeError::InvalidUiTree { detail: e.to_string() })
+}
+
+/// Returns the non-root single-RTT dependency probe script for [plugin_id],
+/// or `None` when the plugin declares no `manifest.dependencies`.
+pub async fn plugin_deps_probe_script(
+    plugin_id: String,
+) -> Result<Option<String>, PluginBridgeError> {
+    let mgr = get_manager().await?;
+    let (_, deps) = mgr.dependencies(&plugin_id)?;
+    if deps.is_empty() {
+        return Ok(None);
+    }
+    let script = sbm_app_runtime::deps::build_probe_script(&deps)
+        .map_err(|detail| PluginBridgeError::InvalidManifest { detail })?;
+    Ok(Some(script))
+}
+
+/// Parses stdout from [`plugin_deps_probe_script`] into a canonical
+/// `sbm_app_runtime::deps::DepCheckReport` JSON payload.
+pub async fn plugin_deps_parse_probe(
+    plugin_id: String,
+    stdout: String,
+    locale: String,
+) -> Result<String, PluginBridgeError> {
+    let mgr = get_manager().await?;
+    let (_, deps) = mgr.dependencies(&plugin_id)?;
+    let report = sbm_app_runtime::deps::parse_probe_output(&deps, &stdout, &locale)
+        .map_err(|detail| PluginBridgeError::InvalidArguments { detail })?;
+    serde_json::to_string(&report)
+        .map_err(|e| PluginBridgeError::Io { detail: e.to_string() })
+}
+
+/// Plans a dependency installation command and (when automated install is
+/// allowed) a verified non-interactive root script for [selected_tools].
+///
+/// Automated scripts are always re-verified strictly against the loaded
+/// manifest's validated dependencies AND against `report` status (`Missing`),
+/// and when `expected_generation` is provided, refused if the plugin reloaded
+/// or updated after the user reviewed the dependency dialog.
+pub async fn plugin_deps_plan_install(
+    plugin_id: String,
+    report_json: String,
+    selected_tools: Vec<String>,
+    require_auto: bool,
+    expected_generation: Option<u64>,
+) -> Result<String, PluginBridgeError> {
+    let mgr = get_manager().await?;
+    let (generation, deps) = mgr.dependencies(&plugin_id)?;
+    if let Some(expected) = expected_generation {
+        if generation != expected {
+            return Err(PluginBridgeError::InvalidArguments {
+                detail: "plugin updated since dependency preview; reopen dependencies to review".into(),
+            });
+        }
+    }
+    let report: sbm_app_runtime::deps::DepCheckReport = serde_json::from_str(&report_json)
+        .map_err(|e| PluginBridgeError::InvalidArguments { detail: e.to_string() })?;
+    // Always validate against `report` first so `Outdated` and `Installed` tools
+    // can never be passed into an automated install plan.
+    let preview = sbm_app_runtime::deps::plan_install(&report, &selected_tools)
+        .map_err(|detail| PluginBridgeError::InvalidArguments { detail })?;
+    let plan = if require_auto {
+        if !preview.can_auto_install {
+            return Err(PluginBridgeError::InvalidArguments {
+                detail: "selected dependencies require manual installation".into(),
+            });
+        }
+        sbm_app_runtime::deps::plan_auto_install_from_manifest(
+            &deps,
+            &report.host,
+            &selected_tools,
+        )
+        .map_err(|detail| PluginBridgeError::InvalidArguments { detail })?
+    } else if preview.can_auto_install {
+        sbm_app_runtime::deps::plan_auto_install_from_manifest(
+            &deps,
+            &report.host,
+            &selected_tools,
+        )
+        .map_err(|detail| PluginBridgeError::InvalidArguments { detail })?
+    } else {
+        preview
+    };
+    serde_json::to_string(&plan)
+        .map_err(|e| PluginBridgeError::Io { detail: e.to_string() })
 }
 
 #[cfg(test)]

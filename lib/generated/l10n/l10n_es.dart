@@ -7950,4 +7950,72 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get pluginSudoUnavailable => 'sudo no está disponible en este host.';
+
+  @override
+  String get pluginDeps => 'Dependencias';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Faltan herramientas requeridas: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Faltan $count herramientas opcionales',
+      one: 'Falta 1 herramienta opcional',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Herramienta desactualizada: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Instalado';
+
+  @override
+  String get pluginDepsOutdated => 'Desactualizado';
+
+  @override
+  String get pluginDepsManual => 'Manual';
+
+  @override
+  String get pluginDepsRequired => 'Requerido';
+
+  @override
+  String get pluginDepsOptional => 'Opcional';
+
+  @override
+  String get pluginDepsRecommended => 'Recomendado';
+
+  @override
+  String get pluginDepsCommand => 'Comando exacto';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Instalar ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count paq.';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Solo manual';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'El repositorio puede estar inaccesible o EOL — copia el comando para revisarlo en la terminal.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'Todas las dependencias instaladas';
 }

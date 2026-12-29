@@ -69,6 +69,60 @@ describe('the desk Dialog', () => {
     expect(onclose).not.toHaveBeenCalled()
     expect(screen.getByRole('dialog', { name: 'Dialog' })).toBeInTheDocument()
   })
+
+  it('keeps focus on a successor dialog when handing off synchronously', async () => {
+    render(DialogHarness, { showHandoff: true })
+    const opener = screen.getByRole('button', { name: 'Open' })
+    opener.focus()
+    await fireEvent.click(opener)
+
+    const handoff = screen.getByRole('button', { name: 'Handoff' })
+    handoff.focus()
+    await fireEvent.click(handoff)
+    expect(screen.queryByRole('dialog', { name: 'Dialog' })).not.toBeInTheDocument()
+    const successor = screen.getByRole('dialog', { name: 'Successor dialog' })
+    expect(successor).toHaveFocus()
+
+    await fireEvent.keyDown(successor, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Successor dialog' })).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
+  })
+
+  it('hands off opener across the dialog stack when a successor mounts before predecessor cleanup', async () => {
+    render(DialogHarness, { showHandoff: true })
+    const opener = screen.getByRole('button', { name: 'Open' })
+    opener.focus()
+    await fireEvent.click(opener)
+
+    // Pre-declared successor dialog mounts and focuses before predecessor cleanup runs.
+    const handoffPrior = screen.getByRole('button', { name: 'Handoff prior' })
+    handoffPrior.focus()
+    await fireEvent.click(handoffPrior)
+    expect(screen.queryByRole('dialog', { name: 'Dialog' })).not.toBeInTheDocument()
+    const prior = screen.getByRole('dialog', { name: 'Prior successor dialog' })
+    expect(prior).toHaveFocus()
+
+    await fireEvent.keyDown(prior, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Prior successor dialog' })).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
+
+    // Overlapping lifecycle: successor opens while predecessor is still on the
+    // stack, then predecessor closes before successor does.
+    await fireEvent.click(opener)
+    const openPrior = screen.getByRole('button', { name: 'Open prior' })
+    openPrior.focus()
+    await fireEvent.click(openPrior)
+    const overlapping = screen.getByRole('dialog', { name: 'Prior successor dialog' })
+    expect(overlapping).toHaveFocus()
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Close outer' }))
+    expect(screen.queryByRole('dialog', { name: 'Dialog' })).not.toBeInTheDocument()
+    expect(overlapping).toHaveFocus()
+
+    await fireEvent.keyDown(overlapping, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Prior successor dialog' })).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
+  })
 })
 
 describe('LineChart', () => {

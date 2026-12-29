@@ -2192,5 +2192,22 @@
   "smoothChartTip": "Metrika tarixçəsi xətlərini düz parçalar əvəzinə hamar əyrilərlə çək",
   "pluginSudoAuthFailed": "sudo autentifikasiyası uğursuz oldu və ya bu hesabın sudo icazəsi yoxdur.",
   "pluginSudoAuthFailedFor": "sudo autentifikasiyası uğursuz oldu və ya {user} hesabının sudo icazəsi yoxdur.",
-  "pluginSudoUnavailable": "Bu hostda sudo əlçatan deyil."
+  "pluginSudoUnavailable": "Bu hostda sudo əlçatan deyil.",
+  "pluginDeps": "Asılılıqlar",
+  "pluginDepsMissingRequired": "Tələb olunan alətlər çatışmır: {tools}",
+  "pluginDepsMissingOptionalCount": "{count} isteğe bağlı alət çatışmır",
+  "pluginDepsOutdatedRequired": "Köhnəlmiş alət: {tool}",
+  "pluginDepsInstalled": "Quraşdırılıb",
+  "pluginDepsOutdated": "Köhnəlmiş",
+  "pluginDepsManual": "Əl ilə",
+  "pluginDepsRequired": "Tələb olunur",
+  "pluginDepsOptional": "İsteğe bağlı",
+  "pluginDepsRecommended": "Tövsiyə edilir",
+  "pluginDepsCommand": "Dəqiq əmr",
+  "pluginDepsInstallCount": "Quraşdır ({count})",
+  "pluginDepsDeduplicated": "{count} paket",
+  "pluginDepsManualOnly": "Yalnız əl ilə",
+  "pluginDepsInstallFailedHint": "Repozitoriya əlçatmaz və ya köhnəlmiş ola bilər — əmri terminalda yoxlamaq üçün kopyalayın.",
+  "pluginDepsOpenTerminal": "Terminal",
+  "pluginDepsAllInstalled": "Bütün asılılıqlar quraşdırılıb"
 }

@@ -64,6 +64,15 @@
           "set": { "selectedId": "row-1" },
           "fromRow": { "selectedId": "id" }
         }
+      },
+      {
+        "id": "hdr_deps",
+        "label": "Deps",
+        "icon": "build",
+        "action": {
+          "kind": "openDeps",
+          "tools": ["smartctl"]
+        }
       }
     ],
     "fab": {
@@ -372,7 +381,8 @@
       { "type": "popPage" },
       { "type": "copy", "text": "hello" },
       { "type": "trigger", "action": "refresh" },
-      { "type": "runJob", "method": "reindex", "args": { "force": true }, "title": "Reindexing" }
+      { "type": "runJob", "method": "reindex", "args": { "force": true }, "title": "Reindexing" },
+      { "type": "openDeps", "tools": ["smartctl"] }
     ]
   }
 }

@@ -7524,4 +7524,66 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get pluginSudoUnavailable => '이 호스트에서는 sudo를 사용할 수 없습니다.';
+
+  @override
+  String get pluginDeps => '의존성';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return '필수 도구가 없습니다: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '선택 도구 $count개 미설치';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return '도구 버전이 오래되었습니다: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => '설치됨';
+
+  @override
+  String get pluginDepsOutdated => '구버전';
+
+  @override
+  String get pluginDepsManual => '수동';
+
+  @override
+  String get pluginDepsRequired => '필수';
+
+  @override
+  String get pluginDepsOptional => '선택';
+
+  @override
+  String get pluginDepsRecommended => '권장';
+
+  @override
+  String get pluginDepsCommand => '실행할 명령';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return '설치 ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count개 패키지';
+  }
+
+  @override
+  String get pluginDepsManualOnly => '수동 전용';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      '저장소에 연결할 수 없거나 EOL일 수 있습니다. 명령을 복사해 터미널에서 확인하세요.';
+
+  @override
+  String get pluginDepsOpenTerminal => '터미널';
+
+  @override
+  String get pluginDepsAllInstalled => '모든 의존성이 설치되었습니다';
 }

@@ -2192,5 +2192,22 @@
   "smoothChartTip": "Disegna le linee della cronologia delle metriche con curve morbide anziché segmenti dritti",
   "pluginSudoAuthFailed": "Autenticazione sudo non riuscita o questo account non è autorizzato a usare sudo.",
   "pluginSudoAuthFailedFor": "Autenticazione sudo non riuscita o l'account {user} non è autorizzato a usare sudo.",
-  "pluginSudoUnavailable": "sudo non è disponibile su questo host."
+  "pluginSudoUnavailable": "sudo non è disponibile su questo host.",
+  "pluginDeps": "Dipendenze",
+  "pluginDepsMissingRequired": "Strumenti richiesti mancanti: {tools}",
+  "pluginDepsMissingOptionalCount": "{count, plural, =1{1 strumento opzionale mancante} other{{count} strumenti opzionali mancanti}}",
+  "pluginDepsOutdatedRequired": "Strumento obsoleto: {tool}",
+  "pluginDepsInstalled": "Installato",
+  "pluginDepsOutdated": "Obsoleto",
+  "pluginDepsManual": "Manuale",
+  "pluginDepsRequired": "Richiesto",
+  "pluginDepsOptional": "Opzionale",
+  "pluginDepsRecommended": "Consigliato",
+  "pluginDepsCommand": "Comando esatto",
+  "pluginDepsInstallCount": "Installa ({count})",
+  "pluginDepsDeduplicated": "{count} pacchetti",
+  "pluginDepsManualOnly": "Solo manuale",
+  "pluginDepsInstallFailedHint": "Il repository potrebbe essere irraggiungibile o EOL — copia il comando per risolverlo da terminale.",
+  "pluginDepsOpenTerminal": "Terminale",
+  "pluginDepsAllInstalled": "Tutte le dipendenze sono installate"
 }

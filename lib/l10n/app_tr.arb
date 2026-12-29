@@ -2192,5 +2192,22 @@
   "smoothChartTip": "Metrik geçmişi çizgilerini düz parçalar yerine yumuşak eğrilerle çiz",
   "pluginSudoAuthFailed": "sudo kimlik doğrulaması başarısız oldu veya bu hesabın sudo yetkisi yok.",
   "pluginSudoAuthFailedFor": "sudo kimlik doğrulaması başarısız oldu veya {user} hesabının sudo yetkisi yok.",
-  "pluginSudoUnavailable": "Bu ana bilgisayarda sudo kullanılamıyor."
+  "pluginSudoUnavailable": "Bu ana bilgisayarda sudo kullanılamıyor.",
+  "pluginDeps": "Bağımlılıklar",
+  "pluginDepsMissingRequired": "Gerekli araçlar eksik: {tools}",
+  "pluginDepsMissingOptionalCount": "{count} isteğe bağlı araç eksik",
+  "pluginDepsOutdatedRequired": "Eski araç sürümü: {tool}",
+  "pluginDepsInstalled": "Kurulu",
+  "pluginDepsOutdated": "Eski",
+  "pluginDepsManual": "Manuel",
+  "pluginDepsRequired": "Gerekli",
+  "pluginDepsOptional": "İsteğe bağlı",
+  "pluginDepsRecommended": "Önerilen",
+  "pluginDepsCommand": "Tam komut",
+  "pluginDepsInstallCount": "Kur ({count})",
+  "pluginDepsDeduplicated": "{count} paket",
+  "pluginDepsManualOnly": "Yalnızca manuel",
+  "pluginDepsInstallFailedHint": "Depo erişilemiyor veya destek süresi dolmuş olabilir — terminalde incelemek için komutu kopyalayın.",
+  "pluginDepsOpenTerminal": "Terminal",
+  "pluginDepsAllInstalled": "Tüm bağımlılıklar kurulu"
 }

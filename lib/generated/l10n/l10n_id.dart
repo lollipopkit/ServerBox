@@ -7792,4 +7792,66 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get pluginSudoUnavailable => 'sudo tidak tersedia di host ini.';
+
+  @override
+  String get pluginDeps => 'Dependensi';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Alat wajib tidak ditemukan: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '$count alat opsional belum terpasang';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Alat terlalu lama: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Terpasang';
+
+  @override
+  String get pluginDepsOutdated => 'Kedaluwarsa';
+
+  @override
+  String get pluginDepsManual => 'Manual';
+
+  @override
+  String get pluginDepsRequired => 'Wajib';
+
+  @override
+  String get pluginDepsOptional => 'Opsional';
+
+  @override
+  String get pluginDepsRecommended => 'Disarankan';
+
+  @override
+  String get pluginDepsCommand => 'Perintah persis';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Pasang ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count paket';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Hanya manual';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Repositori mungkin tidak dapat dijangkau atau EOL — salin perintah untuk dijalankan di terminal.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'Semua dependensi terpasang';
 }

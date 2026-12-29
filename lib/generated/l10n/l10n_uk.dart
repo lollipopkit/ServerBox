@@ -7903,4 +7903,66 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get pluginSudoUnavailable => 'sudo недоступний на цьому хості.';
+
+  @override
+  String get pluginDeps => 'Залежності';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Відсутні обов\'язкові утиліти: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return 'Відсутньо опціональних утиліт: $count';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Застаріла утиліта: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Встановлено';
+
+  @override
+  String get pluginDepsOutdated => 'Застаріла';
+
+  @override
+  String get pluginDepsManual => 'Вручну';
+
+  @override
+  String get pluginDepsRequired => 'Обов\'язково';
+
+  @override
+  String get pluginDepsOptional => 'Опціонально';
+
+  @override
+  String get pluginDepsRecommended => 'Рекомендовано';
+
+  @override
+  String get pluginDepsCommand => 'Точна команда';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Встановити ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count пак.';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Лише вручну';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Репозиторій може бути недоступний або застарілий (EOL) — скопіюйте команду для виконання в терміналі.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Термінал';
+
+  @override
+  String get pluginDepsAllInstalled => 'Усі залежності встановлено';
 }

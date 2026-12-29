@@ -7797,4 +7797,66 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get pluginSudoUnavailable => 'Bu hostda sudo əlçatan deyil.';
+
+  @override
+  String get pluginDeps => 'Asılılıqlar';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Tələb olunan alətlər çatışmır: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '$count isteğe bağlı alət çatışmır';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Köhnəlmiş alət: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Quraşdırılıb';
+
+  @override
+  String get pluginDepsOutdated => 'Köhnəlmiş';
+
+  @override
+  String get pluginDepsManual => 'Əl ilə';
+
+  @override
+  String get pluginDepsRequired => 'Tələb olunur';
+
+  @override
+  String get pluginDepsOptional => 'İsteğe bağlı';
+
+  @override
+  String get pluginDepsRecommended => 'Tövsiyə edilir';
+
+  @override
+  String get pluginDepsCommand => 'Dəqiq əmr';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Quraşdır ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count paket';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Yalnız əl ilə';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Repozitoriya əlçatmaz və ya köhnəlmiş ola bilər — əmri terminalda yoxlamaq üçün kopyalayın.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'Bütün asılılıqlar quraşdırılıb';
 }

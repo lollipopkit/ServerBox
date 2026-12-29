@@ -274,6 +274,25 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   @override
   Future<ffi.PluginAsset> readAsset(String pluginId, String path) async =>
       throw UnimplementedError();
+
+  @override
+  Future<String?> depsProbeScript(String pluginId) async => null;
+
+  @override
+  Future<String> depsParseProbe(
+    String pluginId,
+    String stdout,
+    String locale,
+  ) => throw UnimplementedError();
+
+  @override
+  Future<String> depsPlanInstall(
+    String pluginId,
+    String reportJson,
+    List<String> selectedTools, {
+    bool requireAuto = false,
+    BigInt? expectedGeneration,
+  }) => throw UnimplementedError();
 }
 
 void main() {
@@ -1024,6 +1043,7 @@ void main() {
         hasHooks: false,
         subscribedHooks: const [],
         hasWebUi: false,
+        hasDependencies: false,
         methods: const [
           ffi.PluginMethodInfo(
             kind: ffi.PluginExportKind.api,
@@ -1109,6 +1129,7 @@ void main() {
             hasHooks: false,
             subscribedHooks: const [],
             hasWebUi: false,
+            hasDependencies: false,
             methods: const [],
             sourcePath: '/tmp/demo.fsba',
           );
@@ -3051,6 +3072,7 @@ ffi.PluginInfo _stubPluginInfo({
   hasHooks: false,
   subscribedHooks: const [],
   hasWebUi: false,
+  hasDependencies: false,
   methods: const [],
   sourcePath: sourcePath ?? '/tmp/$id.fsba',
 );

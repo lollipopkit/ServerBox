@@ -2192,5 +2192,22 @@
   "smoothChartTip": "使用平滑曲線繪製指標歷史折線，而非直線連接",
   "pluginSudoAuthFailed": "sudo 驗證失敗，或目前帳號無 sudo 權限。",
   "pluginSudoAuthFailedFor": "sudo 驗證失敗，或帳號 {user} 無 sudo 權限。",
-  "pluginSudoUnavailable": "此主機無法使用 sudo。"
+  "pluginSudoUnavailable": "此主機無法使用 sudo。",
+  "pluginDeps": "依賴元件",
+  "pluginDepsMissingRequired": "缺少必需元件：{tools}",
+  "pluginDepsMissingOptionalCount": "缺少 {count} 個可選元件",
+  "pluginDepsOutdatedRequired": "元件版本過舊：{tool}",
+  "pluginDepsInstalled": "已安裝",
+  "pluginDepsOutdated": "版本過舊",
+  "pluginDepsManual": "需手動",
+  "pluginDepsRequired": "必需",
+  "pluginDepsOptional": "可選",
+  "pluginDepsRecommended": "推薦",
+  "pluginDepsCommand": "將執行的精確命令",
+  "pluginDepsInstallCount": "安裝 ({count})",
+  "pluginDepsDeduplicated": "合併為 {count} 個套件",
+  "pluginDepsManualOnly": "僅手動",
+  "pluginDepsInstallFailedHint": "軟體源可能已過期或無法連線，可複製命令在終端機手動處理。",
+  "pluginDepsOpenTerminal": "終端機",
+  "pluginDepsAllInstalled": "所有依賴元件已就緒"
 }

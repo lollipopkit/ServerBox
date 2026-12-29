@@ -2192,5 +2192,22 @@
   "smoothChartTip": "使用平滑曲线绘制指标历史折线，而非直线连接",
   "pluginSudoAuthFailed": "sudo 认证失败，或当前账号无 sudo 权限。",
   "pluginSudoAuthFailedFor": "sudo 认证失败，或账号 {user} 无 sudo 权限。",
-  "pluginSudoUnavailable": "此主机无法使用 sudo。"
+  "pluginSudoUnavailable": "此主机无法使用 sudo。",
+  "pluginDeps": "依赖组件",
+  "pluginDepsMissingRequired": "缺少必需组件：{tools}",
+  "pluginDepsMissingOptionalCount": "缺少 {count} 个可选组件",
+  "pluginDepsOutdatedRequired": "组件版本过老：{tool}",
+  "pluginDepsInstalled": "已安装",
+  "pluginDepsOutdated": "版本过老",
+  "pluginDepsManual": "需手动",
+  "pluginDepsRequired": "必需",
+  "pluginDepsOptional": "可选",
+  "pluginDepsRecommended": "推荐",
+  "pluginDepsCommand": "将执行的精确命令",
+  "pluginDepsInstallCount": "安装 ({count})",
+  "pluginDepsDeduplicated": "合并为 {count} 个包",
+  "pluginDepsManualOnly": "仅手动",
+  "pluginDepsInstallFailedHint": "软件源可能已过期或不可达，可复制命令在终端手动处理。",
+  "pluginDepsOpenTerminal": "终端",
+  "pluginDepsAllInstalled": "所有依赖组件已就绪"
 }

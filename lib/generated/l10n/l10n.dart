@@ -13291,6 +13291,108 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sudo is unavailable on this host.'**
   String get pluginSudoUnavailable;
+
+  /// No description provided for @pluginDeps.
+  ///
+  /// In en, this message translates to:
+  /// **'Dependencies'**
+  String get pluginDeps;
+
+  /// No description provided for @pluginDepsMissingRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing required tools: {tools}'**
+  String pluginDepsMissingRequired(String tools);
+
+  /// No description provided for @pluginDepsMissingOptionalCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 optional tool missing} other{{count} optional tools missing}}'**
+  String pluginDepsMissingOptionalCount(int count);
+
+  /// No description provided for @pluginDepsOutdatedRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Outdated tool: {tool}'**
+  String pluginDepsOutdatedRequired(String tool);
+
+  /// No description provided for @pluginDepsInstalled.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed'**
+  String get pluginDepsInstalled;
+
+  /// No description provided for @pluginDepsOutdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Outdated'**
+  String get pluginDepsOutdated;
+
+  /// No description provided for @pluginDepsManual.
+  ///
+  /// In en, this message translates to:
+  /// **'Manual'**
+  String get pluginDepsManual;
+
+  /// No description provided for @pluginDepsRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Required'**
+  String get pluginDepsRequired;
+
+  /// No description provided for @pluginDepsOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'Optional'**
+  String get pluginDepsOptional;
+
+  /// No description provided for @pluginDepsRecommended.
+  ///
+  /// In en, this message translates to:
+  /// **'Recommended'**
+  String get pluginDepsRecommended;
+
+  /// No description provided for @pluginDepsCommand.
+  ///
+  /// In en, this message translates to:
+  /// **'Exact command'**
+  String get pluginDepsCommand;
+
+  /// No description provided for @pluginDepsInstallCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Install ({count})'**
+  String pluginDepsInstallCount(int count);
+
+  /// No description provided for @pluginDepsDeduplicated.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} pkg'**
+  String pluginDepsDeduplicated(int count);
+
+  /// No description provided for @pluginDepsManualOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Manual only'**
+  String get pluginDepsManualOnly;
+
+  /// No description provided for @pluginDepsInstallFailedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Repository may be unreachable or EOL — copy the command to troubleshoot in terminal.'**
+  String get pluginDepsInstallFailedHint;
+
+  /// No description provided for @pluginDepsOpenTerminal.
+  ///
+  /// In en, this message translates to:
+  /// **'Terminal'**
+  String get pluginDepsOpenTerminal;
+
+  /// No description provided for @pluginDepsAllInstalled.
+  ///
+  /// In en, this message translates to:
+  /// **'All dependencies installed'**
+  String get pluginDepsAllInstalled;
 }
 
 class _AppLocalizationsDelegate

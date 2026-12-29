@@ -8536,4 +8536,29 @@ impl L10n {
         ];
         T[self.0.index()]
     }
+
+    // Install guide
+    #[inline]
+    pub const fn install_guide(self) -> &'static str {
+        const T: [&str; LANG_COUNT] = [
+            "Install guide",
+            "安装说明",
+            "安裝說明",
+            "Quraşdırma təlimatı",
+            "Installationsanleitung",
+            "Guía de instalación",
+            "راهنمای نصب",
+            "Guide d'installation",
+            "Panduan pemasangan",
+            "Guida all'installazione",
+            "インストール手順",
+            "설치 안내",
+            "Installatiehandleiding",
+            "Guia de instalação",
+            "Руководство по установке",
+            "Kurulum kılavuzu",
+            "Посібник зі встановлення",
+        ];
+        T[self.0.index()]
+    }
 }

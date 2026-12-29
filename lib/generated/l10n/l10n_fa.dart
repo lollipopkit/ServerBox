@@ -7867,4 +7867,66 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get pluginSudoUnavailable => 'sudo در این میزبان در دسترس نیست.';
+
+  @override
+  String get pluginDeps => 'وابستگی‌ها';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'ابزارهای ضروری یافت نشد: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '$count ابزار اختیاری نصب نیست';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'ابزار قدیمی: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'نصب‌شده';
+
+  @override
+  String get pluginDepsOutdated => 'قدیمی';
+
+  @override
+  String get pluginDepsManual => 'دستی';
+
+  @override
+  String get pluginDepsRequired => 'ضروری';
+
+  @override
+  String get pluginDepsOptional => 'اختیاری';
+
+  @override
+  String get pluginDepsRecommended => 'پیشنهادی';
+
+  @override
+  String get pluginDepsCommand => 'دستور دقیق';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'نصب ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count بسته';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'فقط دستی';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'مخزن ممکن است در دسترس نباشد یا منقضی شده باشد — دستور را برای اجرا در ترمینال کپی کنید.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'ترمینال';
+
+  @override
+  String get pluginDepsAllInstalled => 'همه وابستگی‌ها نصب شده‌اند';
 }

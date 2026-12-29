@@ -7519,4 +7519,66 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get pluginSudoUnavailable => 'このホストでは sudo を利用できません。';
+
+  @override
+  String get pluginDeps => '依存コンポーネント';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return '必須ツールが不足しています: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return 'オプションツール $count 件が未インストール';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'バージョンが古すぎます: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => '導入済み';
+
+  @override
+  String get pluginDepsOutdated => '古いバージョン';
+
+  @override
+  String get pluginDepsManual => '手動';
+
+  @override
+  String get pluginDepsRequired => '必須';
+
+  @override
+  String get pluginDepsOptional => '任意';
+
+  @override
+  String get pluginDepsRecommended => '推奨';
+
+  @override
+  String get pluginDepsCommand => '実行するコマンド';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'インストール ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count パッケージ';
+  }
+
+  @override
+  String get pluginDepsManualOnly => '手動のみ';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'リポジトリに到達できないか EOL の可能性があります。コマンドをコピーしてターミナルで確認してください。';
+
+  @override
+  String get pluginDepsOpenTerminal => 'ターミナル';
+
+  @override
+  String get pluginDepsAllInstalled => 'すべての依存コンポーネントが揃っています';
 }

@@ -7798,4 +7798,66 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get pluginSudoUnavailable =>
       'Bu ana bilgisayarda sudo kullanılamıyor.';
+
+  @override
+  String get pluginDeps => 'Bağımlılıklar';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Gerekli araçlar eksik: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '$count isteğe bağlı araç eksik';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Eski araç sürümü: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Kurulu';
+
+  @override
+  String get pluginDepsOutdated => 'Eski';
+
+  @override
+  String get pluginDepsManual => 'Manuel';
+
+  @override
+  String get pluginDepsRequired => 'Gerekli';
+
+  @override
+  String get pluginDepsOptional => 'İsteğe bağlı';
+
+  @override
+  String get pluginDepsRecommended => 'Önerilen';
+
+  @override
+  String get pluginDepsCommand => 'Tam komut';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Kur ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count paket';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Yalnızca manuel';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Depo erişilemiyor veya destek süresi dolmuş olabilir — terminalde incelemek için komutu kopyalayın.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'Tüm bağımlılıklar kurulu';
 }

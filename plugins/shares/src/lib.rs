@@ -42,8 +42,8 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                         .subtitle(t.smb_not_installed_subtitle())
                         .icon("folder")
                         .action(
-                            t.install(),
-                            UiActionSpec::remote("install").with_arg("nfs", false),
+                            c.install(),
+                            UiActionSpec::open_deps(["smbd"]),
                         )
                         .build(),
                 ])
@@ -129,8 +129,8 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                         .subtitle(t.nfs_not_installed_subtitle())
                         .icon("folder")
                         .action(
-                            t.install(),
-                            UiActionSpec::remote("install").with_arg("nfs", true),
+                            c.install(),
+                            UiActionSpec::open_deps(["exportfs"]),
                         )
                         .build(),
                 ])
@@ -857,14 +857,12 @@ mod wasm_entry {
 
     impl jobs::Guest for SharesPlugin {
         fn install_samba() -> Result<i32, Error> {
-            let lang = Lang::from_tag(&sbm::app::host::locale());
-            job::line(L10n(lang).installing_samba());
+            // Do not emit job::line before job::run_root so Monitor's sudo retry
+            // guard (which requires zero prior output) stays armed.
             job::run_root(&model::install_script(false))
         }
 
         fn install_nfs() -> Result<i32, Error> {
-            let lang = Lang::from_tag(&sbm::app::host::locale());
-            job::line(L10n(lang).installing_nfs());
             job::run_root(&model::install_script(true))
         }
     }
@@ -884,13 +882,12 @@ mod wasm_entry {
             let result = match action_id.as_str() {
                 "load" => load_full_ui(lang)?,
                 "install" => {
-                    let nfs = bool_field(&payload, "nfs");
-                    let (method, title) = if nfs {
-                        ("installNfs", t.install_nfs_title())
+                    let tool = if bool_field(&payload, "nfs") {
+                        "exportfs"
                     } else {
-                        ("installSamba", t.install_samba_title())
+                        "smbd"
                     };
-                    UiActionResult::new().run_job(method, None, Some(title.into()))
+                    UiActionResult::new().open_deps([tool])
                 }
                 "load_connections" => {
                     let out = match exec_root_shell(model::CONNECTIONS_COMMAND) {

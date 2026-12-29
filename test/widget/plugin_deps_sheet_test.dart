@@ -1,0 +1,385 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/data/model/plugin/deps.dart';
+import 'package:server_box/data/model/plugin/ui_node.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
+import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/generated/l10n/l10n.dart';
+import 'package:server_box/view/widget/plugin_deps_sheet.dart';
+import 'package:server_box/view/widget/plugin_reactive_view.dart';
+
+final class _SheetFfiAdapter implements PluginFfiAdapter {
+  final List<List<String>> plannedTools = [];
+
+  @override
+  Future<void> init(String rootDir) async {}
+
+  @override
+  Future<String> depsPlanInstall(
+    String pluginId,
+    String reportJson,
+    List<String> selectedTools, {
+    bool requireAuto = false,
+    BigInt? expectedGeneration,
+  }) async {
+    plannedTools.add(List<String>.from(selectedTools));
+    final packages = selectedTools.length >= 2
+        ? const ['util-linux']
+        : selectedTools;
+    return jsonEncode({
+      'packages': packages,
+      'displayCommand': 'sudo apt-get install -y -- ${packages.join(' ')}',
+      'rootScript': 'apt-get install -y -- ${packages.join(' ')}',
+      'canAutoInstall': true,
+    });
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
+PluginDepCheckReport _report({
+  required List<Map<String, Object?>> items,
+  int missingRequired = 0,
+  int outdatedRequired = 0,
+  int missingOptional = 0,
+  bool canAutoInstall = true,
+  String? packageManager = 'apt',
+}) => PluginDepCheckReport.parseJson(
+  jsonEncode({
+    'host': {
+      'os': 'linux',
+      'osRaw': 'Linux',
+      'distroId': 'debian',
+      'distroName': 'Debian GNU/Linux 12 (bookworm)',
+      'packageManager': packageManager,
+      'isRoot': false,
+      'canAutoInstall': canAutoInstall,
+    },
+    'items': items,
+    'missingRequiredCount': missingRequired,
+    'outdatedRequiredCount': outdatedRequired,
+    'missingOptionalCount': missingOptional,
+  }),
+);
+
+final class _EmptyServersNotifier extends ServersNotifier {
+  @override
+  ServersState build() => const ServersState();
+}
+
+Widget _wrapApp(Widget child, {PluginService? service}) {
+  return ProviderScope(
+    overrides: [
+      serversProvider.overrideWith(_EmptyServersNotifier.new),
+      if (service != null) pluginServiceProvider.overrideWithValue(service),
+    ],
+    child: MaterialApp(
+      localizationsDelegates: const [...app_locale.appLocalizationsDelegates],
+      supportedLocales: AppLocalizations.supportedLocales,
+      builder: ResponsivePoints.builder,
+      home: Builder(
+        builder: (context) {
+          app_locale.l10n = AppLocalizations.of(context)!;
+          context.setLibL10n();
+          return Scaffold(body: child);
+        },
+      ),
+    ),
+  );
+}
+
+void main() {
+  group('PluginDepsBanner', () {
+    testWidgets(
+      'stays hidden when all tools installed or only manualOnly optional tools are missing',
+      (tester) async {
+        final onlyManual = _report(
+          items: [
+            {
+              'tool': 'lsblk',
+              'required': true,
+              'groupSatisfied': false,
+              'recommended': false,
+              'status': {'kind': 'installed'},
+              'packages': ['util-linux'],
+              'manualOnly': false,
+            },
+            {
+              'tool': 'zpool',
+              'required': false,
+              'groupSatisfied': false,
+              'recommended': false,
+              'status': {'kind': 'missing'},
+              'packages': ['zfsutils-linux'],
+              'manualOnly': true,
+              'manualCommand': 'sudo apt-get install -y zfsutils-linux',
+            },
+          ],
+          missingOptional: 0,
+        );
+
+        await tester.pumpWidget(
+          _wrapApp(PluginDepsBanner(report: onlyManual, onOpenSheet: () {})),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CardX), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'renders danger banner for outdated required tool, warning banner for missing required tool, and Option A compact strip for missing optional tools',
+      (tester) async {
+        var opened = 0;
+
+        final outdated = _report(
+          items: [
+            {
+              'tool': 'lsblk',
+              'required': true,
+              'groupSatisfied': false,
+              'recommended': false,
+              'status': {
+                'kind': 'outdated',
+                'reason': 'lsblk lacks -J and -P output',
+              },
+              'packages': ['util-linux'],
+              'manualOnly': false,
+            },
+          ],
+          outdatedRequired: 1,
+        );
+        await tester.pumpWidget(
+          _wrapApp(
+            PluginDepsBanner(report: outdated, onOpenSheet: () => opened++),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('lsblk'), findsWidgets);
+        await tester.tap(find.byType(ListTile));
+        expect(opened, 1);
+
+        final missingReq = _report(
+          items: [
+            {
+              'tool': 'iperf3',
+              'required': true,
+              'groupSatisfied': false,
+              'recommended': false,
+              'status': {'kind': 'missing'},
+              'packages': ['iperf3'],
+              'manualOnly': false,
+            },
+          ],
+          missingRequired: 1,
+        );
+        await tester.pumpWidget(
+          _wrapApp(
+            PluginDepsBanner(report: missingReq, onOpenSheet: () => opened++),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('iperf3'), findsOneWidget);
+
+        final missingOpt = _report(
+          items: [
+            for (final tool in ['smartctl', 'mdadm', 'cryptsetup', 'sfdisk'])
+              {
+                'tool': tool,
+                'required': false,
+                'groupSatisfied': false,
+                'recommended': false,
+                'status': {'kind': 'missing'},
+                'packages': [tool],
+                'manualOnly': false,
+              },
+          ],
+          missingOptional: 4,
+        );
+        await tester.pumpWidget(
+          _wrapApp(
+            PluginDepsBanner(report: missingOpt, onOpenSheet: () => opened++),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('smartctl'), findsOneWidget);
+        expect(find.text('mdadm'), findsOneWidget);
+        expect(find.text('cryptsetup'), findsOneWidget);
+        expect(find.text('+1'), findsOneWidget);
+      },
+    );
+  });
+
+  group('showPluginDepsSheet', () {
+    testWidgets(
+      'enforces radio exclusivity for preselected groups and shows inline manual commands',
+      (tester) async {
+        final adapter = _SheetFfiAdapter();
+        final svc = PluginService(ffiAdapter: adapter);
+        final tmp = Directory.systemTemp.createTempSync('sbm_deps_sheet_');
+        addTearDown(() {
+          svc.dispose();
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+        await tester.runAsync(() => svc.init(rootDir: tmp));
+
+        final fwReport = _report(
+          items: [
+            {
+              'tool': 'ufw',
+              'required': true,
+              'group': 'firewall',
+              'groupSatisfied': false,
+              'recommended': true,
+              'purpose': 'Uncomplicated Firewall',
+              'status': {'kind': 'missing'},
+              'packages': ['ufw'],
+              'manualOnly': false,
+            },
+            {
+              'tool': 'firewalld',
+              'required': true,
+              'group': 'firewall',
+              'groupSatisfied': false,
+              'recommended': false,
+              'purpose': 'Zone-based firewall',
+              'status': {'kind': 'missing'},
+              'packages': ['firewalld'],
+              'manualOnly': false,
+            },
+            {
+              'tool': 'zpool',
+              'required': false,
+              'group': null,
+              'groupSatisfied': false,
+              'recommended': false,
+              'purpose': 'OpenZFS pools',
+              'status': {'kind': 'missing'},
+              'packages': ['zfsutils-linux'],
+              'manualOnly': true,
+              'manualCommand': 'sudo apt-get install -y zfsutils-linux',
+            },
+          ],
+          missingRequired: 1,
+        );
+
+        await tester.pumpWidget(
+          _wrapApp(
+            Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showPluginDepsSheet(
+                  context,
+                  pluginId: 'serverbox.firewall',
+                  pluginTitle: 'Firewall',
+                  serverId: 'srv-1',
+                  report: fwReport,
+                  preselectTools: const ['ufw', 'firewalld'],
+                ),
+                child: const Text('Open sheet'),
+              ),
+            ),
+            service: svc,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Open sheet'));
+        await tester.pumpAndSettle();
+
+        // Group exclusivity: even when both ufw & firewalld were preselected, only recommended ufw is planned.
+        expect(adapter.plannedTools.last, ['ufw']);
+        // Inline manual command is rendered for zpool.
+        expect(
+          find.text('sudo apt-get install -y zfsutils-linux'),
+          findsOneWidget,
+        );
+
+        // Tapping firewalld switches selection exclusively to firewalld.
+        await tester.tap(find.text('firewalld'));
+        await tester.pumpAndSettle();
+        expect(adapter.plannedTools.last, ['firewalld']);
+      },
+    );
+  });
+
+  group('PluginReactiveView openDeps wiring', () {
+    testWidgets(
+      'dispatches both PluginUiActionOpenDeps and PluginUiEffectOpenDeps to onOpenDeps',
+      (tester) async {
+        final openedTools = <List<String>>[];
+        final spec = PluginUiSpec.fromMap({
+          'version': 1,
+          'initialState': const <String, Object?>{},
+          'root': {
+            'type': 'column',
+            'children': [
+              {
+                'type': 'button',
+                'id': 'btn_direct',
+                'label': 'Install mdadm',
+                'action': {
+                  'kind': 'openDeps',
+                  'tools': ['mdadm'],
+                },
+              },
+              {
+                'type': 'button',
+                'id': 'btn_effect',
+                'label': 'Start YABS',
+                'action': {'kind': 'remote', 'action': 'start_yabs'},
+              },
+            ],
+          },
+        });
+
+        await tester.pumpWidget(
+          _wrapApp(
+            PluginReactiveView(
+              sessionId: 'test-open-deps',
+              spec: spec,
+              onRemoteAction: (actionId, payload, {required isPoll}) async {
+                if (actionId == 'start_yabs') {
+                  return PluginUiActionResult.fromMap({
+                    'effects': [
+                      {
+                        'type': 'openDeps',
+                        'tools': ['bash'],
+                      },
+                    ],
+                  });
+                }
+                return const PluginUiActionResult();
+              },
+              onOpenDeps: (tools) async {
+                openedTools.add(tools);
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Install mdadm'));
+        await tester.pumpAndSettle();
+        expect(openedTools, [
+          ['mdadm'],
+        ]);
+
+        await tester.tap(find.text('Start YABS'));
+        await tester.pumpAndSettle();
+        expect(openedTools, [
+          ['mdadm'],
+          ['bash'],
+        ]);
+      },
+    );
+  });
+}

@@ -128,6 +128,10 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     UiNode::empty_builder(t.mdadm_not_installed())
                         .subtitle(t.mdadm_not_installed_sub())
                         .icon("layers")
+                        .action(
+                            c.install(),
+                            UiActionSpec::open_deps(["mdadm"]),
+                        )
                         .build(),
                 ])
                 .otherwise(vec![
@@ -186,6 +190,10 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     UiNode::empty_builder(t.zpool_not_installed())
                         .subtitle(t.zpool_not_installed_sub())
                         .icon("layers")
+                        .action(
+                            t.install_guide(),
+                            UiActionSpec::open_deps(["zpool"]),
+                        )
                         .build(),
                 ])
                 .otherwise(vec![
