@@ -73,6 +73,11 @@ const kBundledPlugins = <BundledPluginDef>[
     assetPath: 'assets/plugins/serverbox.battery.fsba',
   ),
   BundledPluginDef(
+    id: 'serverbox.memory',
+    version: '0.1.0',
+    assetPath: 'assets/plugins/serverbox.memory.fsba',
+  ),
+  BundledPluginDef(
     id: 'serverbox.shares',
     version: '0.2.3',
     assetPath: 'assets/plugins/serverbox.shares.fsba',

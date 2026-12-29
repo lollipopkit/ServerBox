@@ -9,7 +9,7 @@ Plugins execute inside a sandboxed `wasmtime` runtime — using Cranelift in Mon
 
 ## Built-in plugins
 
-ServerBox ships with 12 first-party plugins installed on first launch:
+ServerBox ships with 13 first-party plugins installed on first launch:
 
 | Plugin | ID | Default detail slot | Purpose |
 |---|---|---|---|
@@ -21,6 +21,7 @@ ServerBox ships with 12 first-party plugins installed on first launch:
 | Sensors | `serverbox.sensors` | `hardware` | Hardware temperatures, fan speeds, voltages, and power (`lm-sensors`, sysfs, WMI) |
 | GPU | `serverbox.gpu` | `hardware` | NVIDIA, AMD, and Intel GPU utilization, VRAM, and thermals |
 | Battery | `serverbox.battery` | `hardware` | Laptop and UPS battery health and charge state |
+| Memory | `serverbox.memory` | `hardware` | Inspect physical memory slots, DIMM vendor, part number, capacity, speed, ECC, and voltage |
 | File Shares | `serverbox.shares` | `storage` | Manage SMB and NFS exports |
 | iPerf | `serverbox.iperf` | `network` | Run `iperf3` throughput tests |
 | Processes | `serverbox.process` | `compute` | Search, sort, and signal live processes |

@@ -92,7 +92,7 @@ class PluginGlyphBadge extends StatelessWidget {
     'cleaning_services' || 'delete_sweep' => Icons.cleaning_services_outlined,
     'network_check' || 'network' || 'lan' || 'iperf' => Icons.lan_outlined,
     'speed' || 'benchmark' => Icons.speed_rounded,
-    'memory' || 'process' || 'activity' => Icons.memory_rounded,
+    'memory' || 'memory_alt' || 'process' || 'activity' => Icons.memory_rounded,
     'list' => Icons.format_list_bulleted_rounded,
     'smart_toy' => Icons.smart_toy_outlined,
     'neurology' => Icons.psychology_outlined,

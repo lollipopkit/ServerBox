@@ -11,6 +11,7 @@ members = [
     "firewall",
     "gpu",
     "iperf",
+    "memory",
     "process",
     "sensors",
     "services",

@@ -2489,7 +2489,7 @@ mod tests {
             );
             checked += 1;
         }
-        assert!(checked >= 12, "expected bundled plugins under plugins/, found {checked}");
+        assert!(checked >= 13, "expected bundled plugins under plugins/, found {checked}");
     }
 
     #[test]
