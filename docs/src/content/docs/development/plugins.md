@@ -54,6 +54,7 @@ my-plugin/
 | `hosts` | Optional target host runtimes (`"app"`, `"monitor"`). Empty or omitted keeps backward compatibility (inferred as `["monitor"]` for `"web"`, or both for `"wasm"`). Packages declaring `hosts` or `cardSlot` require Monitor >= 0.6.0. |
 | `minHostVersion`, `maxHostVersion` | Optional oldest and newest release of each host, both included, as `major.minor.patch`: `{"app": "1.0.2206", "monitor": "0.7.0"}`. Checked before an install or update; an installed plugin goes on running. Older App releases and Monitor 0.6.x ignore them; Monitor < 0.6.0 rejects unknown manifest fields. |
 | `cardSlot` | Optional server-detail placement: `"compute"`, `"storage"`, `"network"`, `"hardware"`, `"system"`, or `"card"` (standalone). |
+| `dependencies` | Optional list (max 32) of server-side CLI tools the plugin uses (`tool`, `required`, `group`, `purpose`, `os`, `packages`, `manualOnly`). The host probes missing/outdated tools without root, previews the distro package manager command, and handles privileged installation with user confirmation so plugins do not need `root` permission just to install prerequisites. Plugins can open the host dependency sheet via `UiActionSpec::open_deps` or `UiEffect::open_deps` (set `minHostVersion` to `app: "1.0.2304"` / `monitor: "0.7.0"` when emitting `openDeps`). |
 
 ## WIT contracts (`sbm:app@0.1.0` & `sbm:monitor@0.1.0`)
 
@@ -142,6 +143,25 @@ Depend on `crates/sbm_plugin_sdk` (`0.2+`, zero host dependencies) to return typ
 - Use `UiNode::item_list(...)` or `UiNode::data_table(...)` for long lists — the Flutter App virtualizes them directly into full-page slivers without nested scroll caps.
 - Use trailing `UiNode::empty_builder(title).subtitle(...).action(label, action).build()` for blocking states such as missing tools or `Root required` prompts so the host centers them cleanly.
 - Use `sbm_plugin_sdk::define_store!` for typed default-bucket and named-bucket access over `sbm:app/store`.
+
+### Localization (`l10n.toml`)
+
+Read the active host locale via `Lang::from_tag(&host::locale())` (`sbm_plugin_sdk::i18n::Lang` supports all 17 ServerBox locales). Plugins store all 17 translations in `l10n.toml` (with `{name}` placeholders and `{{`/`}}` escapes for literal braces) and load them directly at compile time via `sbm_plugin_sdk::define_l10n!` — no generated Rust files to commit, zero runtime TOML overhead, and automatic rebuilds whenever `l10n.toml` changes:
+
+```rust
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
+
+let t = l10n::L10n(lang);
+let c = t.common(); // shared UI strings from crates/sbm_plugin_sdk/l10n.toml
+```
+
+Missing locales, unknown locales, invalid identifiers, and placeholder mismatches fail compilation immediately. For first-party bundled plugins, also audit glossary compliance, unused keys, manifest translations, and legacy calls with:
+
+```sh
+python3 scripts/check-l10n.py --plugins-only
+```
 
 ## Build, test, package, and hot reload
 

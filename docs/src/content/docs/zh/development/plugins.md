@@ -54,6 +54,7 @@ my-plugin/
 | `hosts` | 可选目标宿主运行时数组（`"app"`、`"monitor"`）。留空或省略时保持向后兼容（`"web"` 推断支持 `"monitor"`，`"wasm"` 推断支持两者）。包含 `hosts` 或 `cardSlot` 的包需要 Monitor >= 0.6.0。 |
 | `minHostVersion`、`maxHostVersion` | 可选，各宿主支持的最低与最高版本（含边界），格式为 `major.minor.patch`：`{"app": "1.0.2206", "monitor": "0.7.0"}`。在安装或更新前检查；已安装的插件继续运行。早于该字段的 App 版本与 Monitor 0.6.x 会忽略它；Monitor < 0.6.0 会拒绝未知 manifest 字段。 |
 | `cardSlot` | 可选详情页默认槽位：`"compute"`、`"storage"`、`"network"`、`"hardware"`、`"system"` 或 `"card"`（独立卡片）。 |
+| `dependencies` | 可选，插件依赖的宿主机 CLI 工具列表（最多 32 项，含 `tool`、`required`、`group`、`purpose`、`os`、`packages`、`manualOnly`）。宿主以非 root 方式探测缺失或过旧的工具、预览发行版包管理命令，并在用户确认后完成提权安装，插件无需为装依赖额外申请 `root` 权限。插件可通过 `UiActionSpec::open_deps` 或 `UiEffect::open_deps` 唤起宿主的依赖安装弹窗（若输出 `openDeps`，需设置 `minHostVersion` 为 `app: "1.0.2304"` / `monitor: "0.7.0"`）。 |
 
 ## WIT 契约（`sbm:app@0.1.0` 与 `sbm:monitor@0.1.0`）
 
@@ -142,6 +143,25 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 - 长列表优先使用 `UiNode::item_list(...)` 或 `UiNode::data_table(...)`，App 会自动虚拟化为整页 Sliver 滚动，无嵌套固定高度截断。
 - 缺少依赖工具或需要 `Root` 解锁等阻塞态，请使用末尾的 `UiNode::empty_builder(title).subtitle(...).action(label, action).build()`，宿主会自动居中展示。
 - 持久化配置与缓存推荐使用 `sbm_plugin_sdk::define_store!` 封装 `sbm:app/store`。
+
+### 国际化（`l10n.toml`）
+
+通过 `Lang::from_tag(&host::locale())` 读取宿主当前语言（`sbm_plugin_sdk::i18n::Lang` 支持全部 17 种 ServerBox 语言）。插件将全部 17 种语言词条写在 `l10n.toml` 中（支持 `{name}` 占位符与 `{{`/`}}` 字面花括号转义），并通过 `sbm_plugin_sdk::define_l10n!` 在编译期直接加载——无需提交生成的 Rust 代码、零运行时 TOML 解析开销，且修改 `l10n.toml` 会自动触发重编译：
+
+```rust
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
+
+let t = l10n::L10n(lang);
+let c = t.common(); // 复用 crates/sbm_plugin_sdk/l10n.toml 中的共享 UI 词条
+```
+
+缺失语言、未知语言、非法标识符或占位符不一致会在编译期直接报错。内置插件还可通过以下命令对照 `lib/l10n/glossary.json` 审计词条质量、未用 key、manifest 翻译完整性与遗留调用：
+
+```sh
+python3 scripts/check-l10n.py --plugins-only
+```
 
 ## 构建、测试、打包与热重载
 

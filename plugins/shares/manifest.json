@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "shares",
-  "version": "0.2.3",
+  "version": "0.2.5",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -65,5 +65,57 @@
   "hosts": [
     "app",
     "monitor"
+  ],
+  "minHostVersion": {
+    "app": "1.0.2304",
+    "monitor": "0.7.0"
+  },
+  "dependencies": [
+    {
+      "tool": "smbd",
+      "os": ["linux"],
+      "purpose": {
+        "en": "Serve Samba (SMB/CIFS) file shares",
+        "zh": "提供 Samba (SMB/CIFS) 文件共享服务",
+        "zh-TW": "提供 Samba (SMB/CIFS) 檔案共用服務",
+        "az": "Samba (SMB/CIFS) fayl paylaşımları təqdim edin",
+        "de": "Samba-(SMB/CIFS)-Dateifreigaben bereitstellen",
+        "es": "Servir recursos compartidos Samba (SMB/CIFS)",
+        "fa": "ارائه اشتراک فایل Samba (SMB/CIFS)",
+        "fr": "Partager des fichiers via Samba (SMB/CIFS)",
+        "id": "Sediakan berbagi file Samba (SMB/CIFS)",
+        "it": "Offri condivisioni file Samba (SMB/CIFS)",
+        "ja": "Samba (SMB/CIFS) ファイル共有を提供",
+        "ko": "Samba (SMB/CIFS) 파일 공유 제공",
+        "nl": "Samba (SMB/CIFS)-bestandsdeling aanbieden",
+        "pt": "Servir compartilhamentos de arquivos Samba (SMB/CIFS)",
+        "ru": "Предоставление общих папок Samba (SMB/CIFS)",
+        "tr": "Samba (SMB/CIFS) dosya paylaşımları sun",
+        "uk": "Надання спільних папок Samba (SMB/CIFS)"
+      }
+    },
+    {
+      "tool": "exportfs",
+      "os": ["linux"],
+      "purpose": {
+        "en": "Serve NFS network exports",
+        "zh": "提供 NFS 网络导出服务",
+        "zh-TW": "提供 NFS 網路匯出服務",
+        "az": "NFS şəbəkə ixracları təqdim edin",
+        "de": "NFS-Netzwerkfreigaben bereitstellen",
+        "es": "Servir exportaciones de red NFS",
+        "fa": "ارائه خروجی‌های شبکه NFS",
+        "fr": "Partager des exports réseau NFS",
+        "id": "Sediakan ekspor jaringan NFS",
+        "it": "Offri esportazioni di rete NFS",
+        "ja": "NFS ネットワークエクスポートを提供",
+        "ko": "NFS 네트워크 내보내기 제공",
+        "nl": "NFS-netwerkexports aanbieden",
+        "pt": "Servir exportações de rede NFS",
+        "ru": "Предоставление сетевых экспортов NFS",
+        "tr": "NFS ağ dışa aktarımları sun",
+        "uk": "Надання мережевих експортів NFS"
+      }
+    }
   ]
 }

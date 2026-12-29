@@ -34,9 +34,10 @@
       isPoll: boolean,
     ) => Promise<UiActionResult>
     onrunjob?: (method: string, args: Record<string, unknown>, title?: string) => Promise<void>
+    onopendeps?: (tools: string[]) => void
   }
 
-  let { spec, allowNetwork = false, resolveAsset, visible = true, onaction, onrunjob }: Props = $props()
+  let { spec, allowNetwork = false, resolveAsset, visible = true, onaction, onrunjob, onopendeps }: Props = $props()
 
   let store = $state<Record<string, unknown>>({})
   let computed = $derived.by(() => evalDerivedMap(spec.derived, store))
@@ -288,6 +289,12 @@
         }
         break
       }
+      case 'openDeps': {
+        if (onopendeps && !destroyed) {
+          onopendeps(action.tools ?? [])
+        }
+        break
+      }
       case 'remote': {
         if (action.confirm) {
           const ok = await askConfirm({
@@ -385,6 +392,11 @@
         if (onrunjob && !destroyed && ownerSeq === actionSeq) {
           const title = eff.title ? interpolateTemplate(eff.title, store, computed) : undefined
           void onrunjob(eff.method, eff.args ?? {}, title)
+        }
+        break
+      case 'openDeps':
+        if (onopendeps && !destroyed && ownerSeq === actionSeq) {
+          onopendeps(eff.tools ?? [])
         }
         break
     }

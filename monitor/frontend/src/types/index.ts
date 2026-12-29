@@ -226,6 +226,8 @@ export type MachineFeature =
   | 'lkc'
   /// Admin-managed third-party plugin catalog sources (`/apps/catalog/sources`).
   | 'catalog_sources'
+  /// Server-side CLI dependency probe and install for native apps (`/apps/{id}/deps*`).
+  | 'app_deps'
 
 export type PowerAction = 'shutdown' | 'reboot' | 'suspend'
 

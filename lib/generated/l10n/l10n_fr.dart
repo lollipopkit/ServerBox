@@ -7942,4 +7942,114 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Ajouter une route de secours';
+
+  @override
+  String get smoothChart => 'Graphiques lissés';
+
+  @override
+  String get smoothChartTip =>
+      'Tracer les lignes d’historique des métriques avec des courbes lissées plutôt que des segments droits';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Échec de l\'authentification sudo ou ce compte n\'est pas autorisé à utiliser sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Échec de l\'authentification sudo ou le compte $user n\'est pas autorisé à utiliser sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable =>
+      'sudo n\'est pas disponible sur cet hôte.';
+
+  @override
+  String get pluginDeps => 'Dépendances';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Outils requis manquants : $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count outils optionnels manquants',
+      one: '1 outil optionnel manquant',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Outil obsolète : $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Installé';
+
+  @override
+  String get pluginDepsOutdated => 'Obsolète';
+
+  @override
+  String get pluginDepsManual => 'Manuel';
+
+  @override
+  String get pluginDepsRequired => 'Requis';
+
+  @override
+  String get pluginDepsOptional => 'Optionnel';
+
+  @override
+  String get pluginDepsRecommended => 'Recommandé';
+
+  @override
+  String get pluginDepsCommand => 'Commande exacte';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Installer ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count paquets';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Manuel uniquement';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Le dépôt est peut-être inaccessible ou en fin de vie — copiez la commande pour l\'exécuter dans le terminal.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'Toutes les dépendances sont installées';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'La configuration du serveur cible a changé ; revérifiez les dépendances avant d\'installer.';
+
+  @override
+  String get drive => 'Lecteur';
+
+  @override
+  String get interface => 'Interface';
+
+  @override
+  String get link => 'Lien';
+
+  @override
+  String get metric => 'Métrique';
+
+  @override
+  String get detail => 'Détail';
+
+  @override
+  String get guest => 'Invité';
 }

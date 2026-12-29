@@ -7,7 +7,6 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/ai/agent_command.dart';
-import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/data/provider/ai/adhoc_ssh.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
@@ -19,6 +18,7 @@ import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/view/agent/app_tools.dart';
 import 'package:server_box/view/agent/plugin_tools.dart';
+import 'package:server_box/view/agent/tool_helpers.dart' as tool_helpers;
 import 'package:server_box/view/agent/tool_preview.dart';
 
 part 'tools_server.dart';
@@ -109,22 +109,13 @@ abstract final class AgentTools {
 
   /// Strips C0/C1 control characters and Unicode BiDi overrides from
   /// model-supplied or stored labels before displaying them in approval cards.
-  static String sanitizeDisplayLabel(String raw) => raw
-      .replaceAll(
-        RegExp(r'[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+'),
-        ' ',
-      )
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
+  static String sanitizeDisplayLabel(String raw) =>
+      tool_helpers.sanitizeDisplayLabel(raw);
 
   /// Human-readable server name for [id], disambiguated with its id when
   /// multiple configured servers share the same display name.
-  static String serverDisplayName(String id) {
-    if (id == LocalDevice.id) return l10n.agentThisDevice;
-    final servers = AppContainer.maybeContainer?.read(serversProvider).servers;
-    final label = sanitizeDisplayLabel(_serverName(servers, id));
-    return label.isNotEmpty ? label : sanitizeDisplayLabel(id);
-  }
+  static String serverDisplayName(String id) =>
+      tool_helpers.serverDisplayName(id);
 
   /// The machine [command] is for, as the user knows it. What the model sent
   /// is an id, right or wrong, and says nothing to them. Null for a call that
@@ -159,32 +150,11 @@ abstract final class AgentTools {
     return target.isEmpty ? null : target.join(' · ');
   }
 
-  /// With its id where another has the same name, or there is none with it.
-  static String _serverName(Map<String, Spi>? servers, String id) {
-    final name = servers?[id]?.name;
-    if (name == null) return id;
-    final shared = servers!.values.where((spi) => spi.name == name).length > 1;
-    return shared ? '$name ($id)' : name;
-  }
-
-  /// Ends the call when the user stops the reply, not when [run] does: a
-  /// command the server will not let go of would otherwise hold the reply
-  /// until it finishes on its own or times out. [run] winds down behind it,
-  /// stopped by [cancel] itself — handed to it rather than pulled through
-  /// state shared with the next call, which may have started by then.
+  /// Ends the call when the user stops the reply, not when [run] does.
   static Future<T> cancellable<T>(
     LlmCancelToken cancel,
     Future<T> Function() run,
-  ) async {
-    if (cancel.isCancelled) throw const LlmException('Cancelled');
-    final task = run();
-    return Future.any([
-      task,
-      cancel.whenCancelled.then<T>(
-        (_) => throw const LlmException('Cancelled'),
-      ),
-    ]);
-  }
+  ) => tool_helpers.cancellable(cancel, run);
 }
 
 /// Shared schema properties for tools targeting a configured server or ad-hoc

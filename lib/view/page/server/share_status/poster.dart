@@ -1,7 +1,7 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/view/page/server/chart.dart';
-import 'package:server_box/view/page/server/detail/detail_parts.dart';
+import 'package:server_box/view/page/server/detail/detail_providers.dart';
 import 'package:server_box/view/page/server/detail/readout.dart';
 import 'package:server_box/view/page/server/share_status/data.dart';
 
@@ -367,6 +367,7 @@ class _MatrixTile extends StatelessWidget {
             binaryScale: b.sparkline!.binaryScale,
             height: 36,
             axis: 0,
+            animate: false,
           )
         : null;
 
@@ -483,6 +484,7 @@ class _Section extends StatelessWidget {
             times: b.chart!.times,
             binaryScale: b.chart!.binaryScale,
             height: b.chart!.height,
+            animate: false,
           )
         : null;
 

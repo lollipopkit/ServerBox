@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:fl_chart/fl_chart.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -404,11 +403,9 @@ void main() {
       expect(find.byType(MetricChart), findsNothing);
       final without = tester.getSize(find.byType(ServerCard)).height;
 
-      LineChartBarData bar() => tester
-          .widget<LineChart>(find.byType(LineChart))
-          .data
-          .lineBarsData
-          .single;
+      MetricChartPlotData plotData() => tester
+          .widget<MetricChartPlot>(find.byType(MetricChartPlot))
+          .data;
 
       // One poll is enough, and the card grows for it. A line cannot be drawn
       // through one sample, so it is a point — holding out for the line was a
@@ -416,13 +413,13 @@ void main() {
       await pump(tester, promoted: null, onPromote: (_) {}, samples: 1);
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.byType(MetricChart), findsOneWidget);
-      expect(bar().spots, hasLength(1));
-      expect(bar().dotData.show, isTrue);
+      final lone = plotData();
+      expect(lone.series.single.points, hasLength(1));
+      expect(lone.showsDots, isTrue);
       // In the middle. An axis that is one instant wide puts everything on it
       // at its left edge, which is half of the point outside the plot.
-      final lone = tester.widget<LineChart>(find.byType(LineChart)).data;
       expect(lone.maxX, greaterThan(lone.minX));
-      expect((lone.minX + lone.maxX) / 2, bar().spots.single.x);
+      expect((lone.minX + lone.maxX) / 2, lone.series.single.points.single.dx);
       expect(
         tester.getSize(find.byType(ServerCard)).height - without,
         moreOrLessEquals(
@@ -434,8 +431,9 @@ void main() {
       // From two on it is the line, with no dots on it.
       await pump(tester, promoted: null, onPromote: (_) {}, samples: 2);
       await tester.pump(const Duration(milliseconds: 600));
-      expect(bar().spots, hasLength(2));
-      expect(bar().dotData.show, isFalse);
+      final two = plotData();
+      expect(two.series.single.points, hasLength(2));
+      expect(two.showsDots, isFalse);
       expect(tester.takeException(), isNull);
     });
 
@@ -451,11 +449,13 @@ void main() {
         samples: 5,
         differenced: true,
       );
-      final data = tester.widget<LineChart>(find.byType(LineChart)).data;
-      final spots = data.lineBarsData.single.spots;
-      expect(spots, hasLength(4));
-      expect(data.minX, spots.first.x);
-      expect(data.maxX, spots.last.x);
+      final data = tester
+          .widget<MetricChartPlot>(find.byType(MetricChartPlot))
+          .data;
+      final points = data.series.single.points.toList();
+      expect(points, hasLength(4));
+      expect(data.minX, points.first.dx);
+      expect(data.maxX, points.last.dx);
     });
 
     testWidgets('and runs on to now once the readings have stopped', (
@@ -471,9 +471,11 @@ void main() {
         samples: 5,
         lastAgo: const Duration(minutes: 5),
       );
-      final data = tester.widget<LineChart>(find.byType(LineChart)).data;
-      final spots = data.lineBarsData.single.spots;
-      expect(data.minX, spots.first.x);
+      final data = tester
+          .widget<MetricChartPlot>(find.byType(MetricChartPlot))
+          .data;
+      final points = data.series.single.points.toList();
+      expect(data.minX, points.first.dx);
       expect(data.maxX, greaterThanOrEqualTo(before));
     });
 

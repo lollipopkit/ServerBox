@@ -9,7 +9,7 @@ import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/src/rust/api/digest.dart' as digest_ffi;
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
-import 'package:server_box/view/agent/tools.dart';
+import 'package:server_box/view/agent/tool_helpers.dart';
 import 'package:server_box/view/page/plugin/error.dart';
 
 /// Dynamically exposes enabled Wasm plugins' `api` exports as AI Agent tools.
@@ -155,7 +155,7 @@ final class PluginAgentTool extends ToolFunc {
         ? rawServer.trim()
         : null;
     final target = server != null
-        ? '${plugin.title}.${method.name} @ ${AgentTools.serverDisplayName(server)}'
+        ? '${plugin.title}.${method.name} @ ${serverDisplayName(server)}'
         : '${plugin.title}.${method.name}';
     final paramPairs = <String>[
       for (final p in method.params)
@@ -201,7 +201,7 @@ final class PluginAgentTool extends ToolFunc {
         if (args.containsKey(param)) param: _coerceArg(args[param]),
     };
 
-    return AgentTools.cancellable(ctx.cancel, () async {
+    return cancellable(ctx.cancel, () async {
       try {
         final raw = await svc.invoke(
           container: container,

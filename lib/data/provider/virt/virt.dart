@@ -558,19 +558,21 @@ class VirtHostNotifier extends _$VirtHostNotifier {
       pveConfigsProvider.select((m) => m.containsKey(serverId)),
     );
     final pve = isPve ? ref.read(pveConfigsProvider)[serverId] : null;
-    final backend = pve != null
-        ? PveBackend.of(ref, spi, pve)
-        : LibvirtBackend.of(ref, serverId);
-    _backendOrNull = backend;
-    if (backend is PveBackend) {
+    final VirtBackend backend;
+    if (pve != null) {
+      final pveBackend = PveBackend.of(ref, spi, pve);
+      backend = pveBackend;
       ref.listen(pveConfigsProvider.select((m) => m[serverId]), (_, next) {
-        if (next == null || next == backend.config) return;
-        backend.updateConfig(next);
+        if (next == null || next == pveBackend.config) return;
+        pveBackend.updateConfig(next);
         // What was read from the old address or login is not the new one's.
         state = state.copyWith(endpoint: ++_endpoint);
         unawaited(refresh());
       });
+    } else {
+      backend = LibvirtBackend.of(ref, serverId);
     }
+    _backendOrNull = backend;
     ref.onDispose(() {
       _timer?.cancel();
       _timer = null;
@@ -664,11 +666,7 @@ class VirtHostNotifier extends _$VirtHostNotifier {
     if (!auto) state = state.copyWith(loading: true);
     try {
       final snapshot = auto
-          ? switch (backend) {
-              final LibvirtBackend b => await b.loadUnattended(),
-              final PveBackend b => await b.loadUnattended(),
-              _ => await backend.load(),
-            }
+          ? await backend.loadUnattended()
           : await backend.load();
       if (!ref.mounted || !identical(backend, _backendOrNull)) return;
       state = state.copyWith(
@@ -1061,54 +1059,74 @@ class VirtHostNotifier extends _$VirtHostNotifier {
     (guest) => _backend.makeTemplate(guest),
   );
 
-  /// See [VirtBackend.backups].
-  Future<List<VirtBackup>> backups(String guestId) =>
-      _backend.backups(_guest(guestId));
+  VirtBackupBackend? get _backupBackendOrNull => switch (_backend) {
+    final VirtBackupBackend b => b,
+    _ => null,
+  };
 
-  /// See [VirtBackend.backupJobs].
-  Future<List<VirtBackupJob>> backupJobs(String guestId) =>
-      _backend.backupJobs(_guest(guestId));
+  VirtBackupBackend get _backupBackend =>
+      _backupBackendOrNull ??
+      (throw const VirtErr(type: VirtErrType.unsupported));
 
-  /// See [VirtBackend.allBackupJobs].
-  Future<List<VirtBackupJob>> allBackupJobs() => _backend.allBackupJobs();
+  /// See [VirtBackupBackend.backups].
+  Future<List<VirtBackup>> backups(String guestId) async =>
+      _backupBackend.backups(_guest(guestId));
 
-  /// See [VirtBackend.allBackupStorages].
-  Future<List<VirtStoragePool>> allBackupStorages() =>
-      _backend.allBackupStorages();
+  /// See [VirtBackupBackend.backupJobs].
+  Future<List<VirtBackupJob>> backupJobs(String guestId) async {
+    final b = _backupBackendOrNull;
+    final guest = _guest(guestId);
+    return b == null ? const [] : b.backupJobs(guest);
+  }
 
-  /// See [VirtBackend.editBackupJob]: makes or edits a scheduled job, then
-  /// has the list read again.
+  /// See [VirtBackupBackend.allBackupJobs].
+  Future<List<VirtBackupJob>> allBackupJobs() async {
+    final b = _backupBackendOrNull;
+    return b == null ? const [] : b.allBackupJobs();
+  }
+
+  /// See [VirtBackupBackend.allBackupStorages].
+  Future<List<VirtStoragePool>> allBackupStorages() async {
+    final b = _backupBackendOrNull;
+    return b == null ? const [] : b.allBackupStorages();
+  }
+
+  /// See [VirtBackupBackend.editBackupJob]: makes or edits a scheduled job,
+  /// then has the list read again.
   Future<void> editBackupJob(VirtBackupJobEdit edit) => _held(() async {
-    await _backend.editBackupJob(edit);
+    await _backupBackend.editBackupJob(edit);
     if (ref.mounted) _bump(VirtRevision.backupJobs);
   });
 
-  /// See [VirtBackend.deleteBackupJob], then has the list read again.
+  /// See [VirtBackupBackend.deleteBackupJob], then has the list read again.
   Future<void> deleteBackupJob(VirtBackupJob job) => _held(() async {
-    await _backend.deleteBackupJob(job);
+    await _backupBackend.deleteBackupJob(job);
     if (ref.mounted) _bump(VirtRevision.backupJobs);
   });
 
-  /// See [VirtBackend.runBackupJob]. The guest reads as backing up meanwhile,
-  /// as a backup of it does: [`VirtHostState.copyOps`] has no entry for a job
-  /// that takes several guests, so nothing is marked busy.
+  /// See [VirtBackupBackend.runBackupJob]. The guest reads as backing up
+  /// meanwhile, as a backup of it does: [`VirtHostState.copyOps`] has no entry
+  /// for a job that takes several guests, so nothing is marked busy.
   Future<void> runBackupJob(VirtBackupJob job) =>
-      _held(() => _backend.runBackupJob(job));
+      _held(() async => _backupBackend.runBackupJob(job));
 
-  /// See [VirtBackend.checkSchedule].
-  Future<VirtScheduleCheck> checkSchedule(String schedule) =>
-      _backend.checkSchedule(schedule);
+  /// See [VirtBackupBackend.checkSchedule].
+  Future<VirtScheduleCheck> checkSchedule(String schedule) async =>
+      _backupBackend.checkSchedule(schedule);
 
-  /// See [VirtBackend.backupStorages].
-  Future<List<VirtStoragePool>> backupStorages(String guestId) =>
-      _backend.backupStorages(_guest(guestId));
+  /// See [VirtBackupBackend.backupStorages].
+  Future<List<VirtStoragePool>> backupStorages(String guestId) async {
+    final b = _backupBackendOrNull;
+    final guest = _guest(guestId);
+    return b == null ? const [] : b.backupStorages(guest);
+  }
 
   /// Backs [guestId] up now. The guest reads as backing up meanwhile.
   Future<void> backup(String guestId, VirtBackupRequest request) =>
       _copyOp(
         guestId,
         VirtCopyOp.backup,
-        (guest) => _backend.backup(guest, request),
+        (guest) async => _backupBackend.backup(guest, request),
       );
 
   /// Restores [backup] over [guestId], or as a new guest [vmid], onto
@@ -1121,15 +1139,16 @@ class VirtHostNotifier extends _$VirtHostNotifier {
   }) => _copyOp(
     guestId,
     VirtCopyOp.restore,
-    (guest) => _backend.restoreBackup(guest, backup, vmid: vmid, storage: storage),
+    (guest) async =>
+        _backupBackend.restoreBackup(guest, backup, vmid: vmid, storage: storage),
   );
 
   /// Writes [edit] to [backup] — its notes and its protection.
   Future<void> editBackup(VirtBackup backup, VirtBackupEdit edit) =>
-      _held(() => _backend.editBackup(backup, edit));
+      _held(() async => _backupBackend.editBackup(backup, edit));
 
   Future<void> deleteBackup(String guestId, VirtBackup backup) =>
-      _held(() => _backend.deleteBackup(_guest(guestId), backup));
+      _held(() async => _backupBackend.deleteBackup(_guest(guestId), backup));
 
   /// One operation per guest at a time, as the others.
   Future<T> _copyOp<T>(
@@ -1285,13 +1304,8 @@ class VirtHostNotifier extends _$VirtHostNotifier {
       _backend.console(_guest(guestId), kind);
 
   /// Opens a [PveConsole] over the host's transport and login.
-  Future<PveConsoleLink> openPveConsole(PveConsole console) {
-    final backend = _backend;
-    if (backend is! PveBackend) {
-      throw const VirtErr(type: VirtErrType.unsupported);
-    }
-    return backend.openConsole(console);
-  }
+  Future<PveConsoleLink> openPveConsole(PveConsole console) =>
+      _backend.openConsole(console);
 
   /// Usage over [window]: the host's stored history where it keeps one,
   /// otherwise this session's [VirtHostState.samples].
@@ -1306,13 +1320,12 @@ class VirtHostNotifier extends _$VirtHostNotifier {
   /// Answers [VirtErrType.needTfa], then loads.
   Future<void> submitTfa(String code) async {
     final backend = _backend;
-    if (backend is! PveBackend) {
-      throw const VirtErr(type: VirtErrType.unsupported);
-    }
     try {
       await backend.submitTfa(code);
     } on VirtErr catch (e) {
-      if (ref.mounted && identical(backend, _backendOrNull)) {
+      if (e.type != VirtErrType.unsupported &&
+          ref.mounted &&
+          identical(backend, _backendOrNull)) {
         state = state.copyWith(error: e);
       }
       rethrow;
@@ -1322,11 +1335,7 @@ class VirtHostNotifier extends _$VirtHostNotifier {
 
   /// Pins [fingerprint] (from [VirtErr.cert]) and loads.
   Future<void> confirmCert(String fingerprint) async {
-    final backend = _backend;
-    if (backend is! PveBackend) {
-      throw const VirtErr(type: VirtErrType.unsupported);
-    }
-    await backend.confirmCert(fingerprint);
+    await _backend.confirmCert(fingerprint);
     await refresh();
   }
 
@@ -1336,11 +1345,8 @@ class VirtHostNotifier extends _$VirtHostNotifier {
   /// and for everything else in the app that runs sudo on this server.
   Future<void> provideSudoPassword(String password) async {
     final backend = _backend;
-    if (backend is! LibvirtBackend) {
-      throw const VirtErr(type: VirtErrType.unsupported);
-    }
-    SudoPassword.remember(serverId, password);
     backend.provideSudoPassword(password);
+    SudoPassword.remember(serverId, password);
     try {
       await refresh();
     } finally {

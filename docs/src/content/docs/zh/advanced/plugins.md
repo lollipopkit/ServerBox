@@ -9,7 +9,7 @@ ServerBox 内置了 App 端与 [ServerBox Monitor](/docs/zh/advanced/monitor-age
 
 ## 内置插件
 
-ServerBox 首次启动默认安装 12 款官方内置插件：
+ServerBox 首次启动默认安装 13 款官方内置插件：
 
 | 插件 | ID | 默认详情页槽位 | 用途 |
 |---|---|---|---|
@@ -21,6 +21,7 @@ ServerBox 首次启动默认安装 12 款官方内置插件：
 | 传感器 | `serverbox.sensors` | `hardware` | 采集温度、风扇、电压与功耗（`lm-sensors`、sysfs、WMI） |
 | GPU | `serverbox.gpu` | `hardware` | 查看 NVIDIA / AMD / Intel 显卡占用、显存与温度 |
 | 电池 | `serverbox.battery` | `hardware` | 查看笔记本与 UPS 电池健康与电量 |
+| 内存硬件 | `serverbox.memory` | `hardware` | 查看物理内存插槽、内存条厂商、型号、容量、频率、ECC 与电压 |
 | 网络共享 | `serverbox.shares` | `storage` | 管理 SMB 与 NFS 共享 |
 | iPerf | `serverbox.iperf` | `network` | 运行 `iperf3` 网络吞吐测速 |
 | 进程 | `serverbox.process` | `compute` | 搜索、排序与管理实时进程 |

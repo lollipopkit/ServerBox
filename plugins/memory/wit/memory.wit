@@ -1,0 +1,18 @@
+package serverbox:memory@0.1.0;
+
+interface api {
+    use sbm:app/types@0.1.0.{error};
+
+    /// Reads physical memory inventory (slots, modules, ECC, max capacity) as JSON.
+    get-memory-hardware: func() -> result<string, error>;
+}
+
+world memory {
+    import sbm:app/host@0.1.0;
+    import sbm:app/metrics@0.1.0;
+    import sbm:app/root@0.1.0;
+    import sbm:app/shell@0.1.0;
+    export api;
+    export sbm:app/ui@0.1.0;
+    export sbm:app/probes@0.1.0;
+}

@@ -7507,4 +7507,105 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => '予備ルートを追加';
+
+  @override
+  String get smoothChart => '滑らかなグラフ';
+
+  @override
+  String get smoothChartTip => 'メトリクス履歴の折れ線を直線ではなく滑らかな曲線で描画する';
+
+  @override
+  String get pluginSudoAuthFailed => 'sudo 認証に失敗したか、このアカウントに sudo 権限がありません。';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo 認証に失敗したか、アカウント $user に sudo 権限がありません。';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'このホストでは sudo を利用できません。';
+
+  @override
+  String get pluginDeps => '依存コンポーネント';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return '必須ツールが不足しています: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return 'オプションツール $count 件が未インストール';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'バージョンが古すぎます: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => '導入済み';
+
+  @override
+  String get pluginDepsOutdated => '古いバージョン';
+
+  @override
+  String get pluginDepsManual => '手動';
+
+  @override
+  String get pluginDepsRequired => '必須';
+
+  @override
+  String get pluginDepsOptional => '任意';
+
+  @override
+  String get pluginDepsRecommended => '推奨';
+
+  @override
+  String get pluginDepsCommand => '実行するコマンド';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'インストール ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count パッケージ';
+  }
+
+  @override
+  String get pluginDepsManualOnly => '手動のみ';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'リポジトリに到達できないか EOL の可能性があります。コマンドをコピーしてターミナルで確認してください。';
+
+  @override
+  String get pluginDepsOpenTerminal => 'ターミナル';
+
+  @override
+  String get pluginDepsAllInstalled => 'すべての依存コンポーネントが揃っています';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      '対象サーバーの構成が変更されました。インストール前に依存関係を再確認してください。';
+
+  @override
+  String get drive => 'ドライブ';
+
+  @override
+  String get interface => 'インターフェース';
+
+  @override
+  String get link => 'リンク';
+
+  @override
+  String get metric => 'メトリック';
+
+  @override
+  String get detail => '詳細';
+
+  @override
+  String get guest => 'ゲスト';
 }

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart' show listEquals, setEquals;
@@ -151,9 +150,9 @@ final class EntityRecords implements SyncTableRecords {
         c,
       ))[id];
       if (pending != null && !_isSuperseded(c, pending)) return pending.data;
-      final item = store.fetchOneRaw(id);
-      if (item == null) return null;
-      final json = SyncRecords.plain(store.toJson(item));
+      final rawJson = store.readJsonById(id);
+      if (rawJson == null) return null;
+      final json = SyncRecords.plain(rawJson);
       if (c != Stores.server.table) return json;
       return {
         'spi': json,
@@ -211,7 +210,7 @@ final class EntityRecords implements SyncTableRecords {
     final orderedOps = _orderBatchOps(ops);
 
     final touched = <String>{};
-    final linked = <(EntityStore, Object, String)>[];
+    final linked = <(EntityStore<Object>, void Function(), String)>[];
     final legacyProxyDeleted = <String>{};
 
     for (final op in orderedOps) {
@@ -230,8 +229,8 @@ final class EntityRecords implements SyncTableRecords {
       touched.add(store.table);
 
       SyncRecorder.receiving(op.h, () {
-        final item = _entity(store, op, touched);
-        if (item != null) linked.add((store, item, op.h));
+        final writeLinks = _entity(store, op, touched);
+        if (writeLinks != null) linked.add((store, writeLinks, op.h));
       });
     }
 
@@ -241,8 +240,8 @@ final class EntityRecords implements SyncTableRecords {
     linked.sort(
       (a, b) => _linkPriority(a.$1.table).compareTo(_linkPriority(b.$1.table)),
     );
-    for (final (store, item, h) in linked) {
-      SyncRecorder.receiving(h, () => store.writeLinks(item));
+    for (final (store, writeLinks, h) in linked) {
+      SyncRecorder.receiving(h, writeLinks);
       store.dropCache();
     }
 
@@ -450,7 +449,7 @@ final class EntityRecords implements SyncTableRecords {
     return true;
   }
 
-  static void _deleteOrHold(EntityStore store, String id) {
+  static void _deleteOrHold(EntityStore<Object> store, String id) {
     final db = store.db;
     PendingRefs.clearForRecord(db, store.table, id);
     final sshNodesToForget = <String>{};
@@ -509,8 +508,12 @@ final class EntityRecords implements SyncTableRecords {
     }
   }
 
-  /// Writes one entity op; the item to link once all are written, if any.
-  static Object? _entity(EntityStore store, SyncOp op, Set<String> touched) {
+  /// Writes one entity op; returns its deferred `writeLinks` callback, if any.
+  static void Function()? _entity(
+    EntityStore<Object> store,
+    SyncOp op,
+    Set<String> touched,
+  ) {
     final isServer = store == Stores.server;
     final d = op.d;
     // The record this device holds the op's under ([_aliasOf]).
@@ -530,7 +533,8 @@ final class EntityRecords implements SyncTableRecords {
     // Pre-v53 legacy server op: lift deterministically without overwriting any
     // object promoted to shared or superseded by a newer stamp/tombstone.
     if (isServer && _isLegacyServerPayload(map)) {
-      return _applyLegacyServerOp(op, id, map, d, touched);
+      final spi = _applyLegacyServerOp(op, id, map, d, touched);
+      return spi == null ? null : () => Stores.server.writeLinks(spi);
     }
 
     // Rewrite foreign-key IDs through recorded aliases before checking parents.
@@ -590,17 +594,13 @@ final class EntityRecords implements SyncTableRecords {
       }
     }
 
-    final item = store.fromJson(map);
-    if (item == null) return null;
+    final decoded = store.decodeForSync(map);
+    if (decoded == null) return null;
 
     try {
       runStoreTransaction(() {
         yielded();
-        if (store == Stores.bmcTarget) {
-          Stores.bmcTarget.withoutDisplacedStamp(() => store.write(item));
-        } else {
-          store.write(item);
-        }
+        decoded.write();
         store.synced.stamp(id);
         if (id != op.id) SyncRecorder.record(op.c, op.id);
         PendingRefs.clearPending(store.db, store.table, id);
@@ -620,7 +620,7 @@ final class EntityRecords implements SyncTableRecords {
       Loggers.app.warning('Sync skipped ${op.c}/${op.id}', e);
       return null;
     }
-    return item;
+    return decoded.writeLinks;
   }
 
   static bool _isLegacyServerPayload(Map<String, dynamic> map) {
@@ -1574,13 +1574,16 @@ final class EntityRecords implements SyncTableRecords {
           PendingRefs.clearPending(db, table, rec.id);
           final hlc = rec.hlc;
           if (superseded || hlc == null || !serverHere) continue;
-          Object? materialized;
+          var materialized = false;
           SyncRecorder.receiving(hlc, () {
             final op = (c: table, id: rec.id, h: hlc, d: rec.data);
-            materialized = _entity(store, op, touched);
-            if (materialized case final item?) store.writeLinks(item);
+            final writeLinks = _entity(store, op, touched);
+            if (writeLinks != null) {
+              writeLinks();
+              materialized = true;
+            }
           });
-          if (materialized != null) {
+          if (materialized) {
             store.dropCache();
             touched.add(table);
             progress = true;
@@ -1646,7 +1649,7 @@ final class EntityRecords implements SyncTableRecords {
   /// field but the id, as two devices that each restored a backup written
   /// before ids existed hold one: the op's id then names it from now on.
   static void Function()? _yieldName(
-    EntityStore store,
+    EntityStore<Object> store,
     String c,
     String id,
     String h,
@@ -1686,16 +1689,10 @@ final class EntityRecords implements SyncTableRecords {
 
   /// Whether [holder] is [map] in every field but the id.
   static bool _sameBut(
-    EntityStore store,
+    EntityStore<Object> store,
     String holder,
     Map<String, dynamic> map,
-  ) {
-    final item = store.fetchOneRaw(holder);
-    final incoming = store.fromJson({...map, 'id': holder});
-    if (item == null || incoming == null) return false;
-    return jsonEncode(store.toJson(item)) ==
-        jsonEncode(store.toValueJson(incoming));
-  }
+  ) => store.matchesValueJson(holder, map);
 
   /// The id this device holds another device's record [id] under, the same
   /// record made under two ids ([_yieldName]).
@@ -1716,7 +1713,7 @@ final class EntityRecords implements SyncTableRecords {
   );
 
   static String _suffixed(
-    EntityStore store,
+    EntityStore<Object> store,
     String name,
     String id,
     ({String scope, String scopeJson})? scope,

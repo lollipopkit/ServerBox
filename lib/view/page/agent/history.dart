@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show Chats, ChatMeta, Llm, LlmStores;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/monitor/http_agent.dart';
 import 'package:server_box/data/model/server/monitor/monitor_agent.dart';
 import 'package:server_box/data/provider/ai/agent_chat_archive.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
@@ -211,6 +213,19 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
   final _known = <String>{};
   final _arriving = <String>{};
   bool _primed = false;
+  bool _primeScheduled = false;
+  bool _clearArrivingScheduled = false;
+  bool _loadMoreCheckScheduled = false;
+  int _generation = 0;
+
+  late Listenable _listenable;
+  late final ProviderSubscription<_AgentHistorySearchState> _searchSub;
+  String? _untitledTitle;
+  ScrollMetrics? _lastScrollMetrics;
+  Map<String, String> _lastMore = const {};
+  List<String> _lastUnread = const [];
+
+  static const _loadMoreThreshold = 250.0;
 
   /// Shared across sidebar and sheet instances so concurrent imports or exports
   /// cannot overlap from two open history panels.
@@ -241,19 +256,192 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
 
   bool _running(ChatMeta chat) => Chats.openOf(chat.id)?.running.value ?? false;
 
+  Listenable _buildListenable() => Listenable.merge([
+    LlmStores.chat.changes,
+    AgentChats.of(_scope),
+    _search,
+    Chats.openChanges,
+    Chats.runningChanges,
+    if (_withRemote) ...[
+      RemoteAgentTasks.tasks,
+      RemoteAgentTasks.more,
+      RemoteAgentTasks.loading,
+      RemoteAgentTasks.selected,
+      AgentHistorySource.shown,
+    ],
+  ]);
+
+  bool _followingRemote = false;
+
   @override
   void initState() {
     super.initState();
     _search.addListener(_searchChanged);
-    if (_withRemote) RemoteAgentTasks.follow();
+    if (_withRemote) {
+      _followingRemote = true;
+      RemoteAgentTasks.follow();
+    }
+    _lastMore = _withRemote ? RemoteAgentTasks.more.value : const {};
+    _listenable = _buildListenable();
+    _listenable.addListener(_onSourcesChanged);
+    _searchSub = ref.listenManual(
+      _agentHistorySearchProvider(_stateKey),
+      (_, next) => _syncRows(next),
+    );
+    _syncRows(const _AgentHistorySearchState());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _untitledTitle = context.l10n.askAiUntitledConversation;
+  }
+
+  @override
+  void didUpdateWidget(covariant AgentHistoryPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scope == widget.scope) return;
+    _listenable.removeListener(_onSourcesChanged);
+    _listenable = _buildListenable();
+    _listenable.addListener(_onSourcesChanged);
+    _generation++;
+    _known.clear();
+    _arriving.clear();
+    _primed = false;
+    _primeScheduled = false;
+    _clearArrivingScheduled = false;
+    _loadMoreCheckScheduled = false;
+    _lastScrollMetrics = null;
+    _lastMore = _withRemote ? RemoteAgentTasks.more.value : const {};
+    _lastUnread = const [];
+    if (_withRemote != _followingRemote) {
+      final gen = _generation;
+      scheduleMicrotask(() {
+        if (!mounted || _generation != gen) return;
+        if (_withRemote && !_followingRemote) {
+          _followingRemote = true;
+          RemoteAgentTasks.follow();
+        } else if (!_withRemote && _followingRemote) {
+          _followingRemote = false;
+          RemoteAgentTasks.unfollow();
+        }
+      });
+    }
+    if (_search.needle.isNotEmpty) {
+      final gen = _generation;
+      scheduleMicrotask(() {
+        if (!mounted || _generation != gen) return;
+        _searchChanged();
+      });
+      _syncRows(const _AgentHistorySearchState());
+    } else {
+      _syncRows(ref.read(_agentHistorySearchProvider(_stateKey)));
+    }
   }
 
   @override
   void dispose() {
+    _generation++;
+    _searchSub.close();
+    _listenable.removeListener(_onSourcesChanged);
     _search.removeListener(_searchChanged);
     _search.dispose();
-    if (_withRemote) RemoteAgentTasks.unfollow();
+    if (_followingRemote) {
+      _followingRemote = false;
+      RemoteAgentTasks.unfollow();
+    }
     super.dispose();
+  }
+
+  void _onSourcesChanged() {
+    if (!mounted) return;
+    _syncRows(ref.read(_agentHistorySearchProvider(_stateKey)));
+  }
+
+  void _syncRows(_AgentHistorySearchState searchState) {
+    final view = _computeVisibleRows(
+      searchState,
+      untitledTitle: _untitledTitle,
+    );
+    var arrived = false;
+    for (final row in view.rows) {
+      if (_known.add(row.key) && _primed) {
+        _arriving.add(row.key);
+        arrived = true;
+      }
+    }
+    // Only what arrives on screen moves: one below the fold is simply
+    // there when it is scrolled to.
+    if (arrived && !_clearArrivingScheduled) {
+      _clearArrivingScheduled = true;
+      final gen = _generation;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _generation != gen) return;
+        _clearArrivingScheduled = false;
+        _arriving.clear();
+      });
+    }
+    // What the panel opened with is there: from now on a row is new.
+    if (!_primed && view.rows.isNotEmpty && !_primeScheduled) {
+      _primeScheduled = true;
+      final gen = _generation;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _generation != gen) return;
+        _primeScheduled = false;
+        _primed = true;
+      });
+    }
+    if (_withRemote) {
+      final moreNow = RemoteAgentTasks.more.value;
+      final moreChanged = !identical(_lastMore, moreNow);
+      final unreadChanged = !listEquals(_lastUnread, view.unread);
+      _lastMore = moreNow;
+      _lastUnread = view.unread;
+      if ((moreChanged || unreadChanged) && view.unread.isNotEmpty) {
+        _scheduleLoadMoreCheck();
+      }
+    }
+  }
+
+  void _scheduleLoadMoreCheck() {
+    if (_loadMoreCheckScheduled) return;
+    _loadMoreCheckScheduled = true;
+    final gen = _generation;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _generation != gen) return;
+      scheduleMicrotask(() {
+        if (!mounted || _generation != gen) return;
+        _loadMoreCheckScheduled = false;
+        _maybeLoadMore();
+      });
+    });
+  }
+
+  bool _onScrollNotification(Notification notification) {
+    final ScrollMetrics? metrics = switch (notification) {
+      ScrollNotification(:final metrics, :final depth) when depth == 0 => metrics,
+      ScrollMetricsNotification(:final metrics, :final depth) when depth == 0 => metrics,
+      _ => null,
+    };
+    if (metrics == null || metrics.axis != Axis.vertical) return false;
+    _lastScrollMetrics = metrics;
+    _maybeLoadMore(metrics);
+    return false;
+  }
+
+  void _maybeLoadMore([ScrollMetrics? metrics]) {
+    if (!_withRemote ||
+        _search.needle.isNotEmpty ||
+        RemoteAgentTasks.more.value.isEmpty) {
+      return;
+    }
+    final current = metrics ?? _lastScrollMetrics;
+    if (current == null || current.extentAfter > _loadMoreThreshold) return;
+    final remoteServers = RemoteAgentTasks.servers();
+    final source = _activeSource(_localChats(), remoteServers);
+    for (final id in _unreadRemoteServers(remoteServers, source)) {
+      unawaited(RemoteAgentTasks.loadMore(id));
+    }
   }
 
   void _searchChanged() {
@@ -592,6 +780,155 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
     return AgentScope.terminalServerOf(chat) == source;
   }
 
+  /// Active source filter, falling back to All when a previously selected
+  /// server is no longer present in the list. Context-free so [initState] and
+  /// lifecycle listeners share the same logic as [build].
+  String? _activeSource(
+    List<ChatMeta> chats,
+    List<({String id, String name})> remoteServers,
+  ) {
+    final shown = AgentHistorySource.shown.value;
+    if (shown == null || shown == AgentHistorySource.device) return shown;
+    if (!_withRemote) return null;
+    if (remoteServers.any((s) => s.id == shown)) return shown;
+    if (chats.any((chat) => AgentScope.terminalServerOf(chat) == shown)) {
+      return shown;
+    }
+    return null;
+  }
+
+  static bool _chatTitleMatches(
+    ChatMeta chat,
+    String needle,
+    String? untitledTitle,
+  ) {
+    final title = switch (chat.title) {
+      final t? when t.isNotEmpty => t,
+      _ => untitledTitle,
+    };
+    return title != null && title.toLowerCase().contains(needle);
+  }
+
+  List<String> _unreadRemoteServers(
+    List<({String id, String name})> remoteServers,
+    String? source,
+  ) {
+    if (!_withRemote || _search.needle.isNotEmpty) return const [];
+    return [
+      for (final server in remoteServers)
+        if ((source == null || source == server.id) &&
+            RemoteAgentTasks.more.value.containsKey(server.id))
+          server.id,
+    ];
+  }
+
+  /// Computes visible rows and unread remote server ids without touching
+  /// [BuildContext], so [initState], listeners, and [build] stay consistent.
+  ({
+    List<ChatMeta> chats,
+    List<({String id, String name})> remoteServers,
+    String? source,
+    List<_Row> rows,
+    List<String> unread,
+  })
+  _computeVisibleRows(
+    _AgentHistorySearchState searchState, {
+    String? untitledTitle,
+  }) {
+    final chats = _localChats();
+    final needle = _search.needle;
+    final found = searchState.found;
+    final remoteFound = searchState.remoteFound;
+    final remoteServers = _withRemote
+        ? RemoteAgentTasks.servers()
+        : const <({String id, String name})>[];
+    final source = _activeSource(chats, remoteServers);
+    final rows = <_Row>[
+      for (final chat in chats)
+        if (_localVisible(chat, source) &&
+            (needle.isEmpty ||
+                _chatTitleMatches(chat, needle, untitledTitle) ||
+                (found?.contains(chat.id) ?? false)))
+          _LocalRow(chat),
+      for (final server in remoteServers)
+        if (source == null || source == server.id)
+          // Typed: what the agent found in all its tasks, once it has
+          // answered; the pages read until then.
+          ...switch (remoteFound?[server.id]) {
+            final found? when needle.isNotEmpty => [
+              for (final flow in found.flows)
+                _RemoteRow(
+                  server.id,
+                  server.name,
+                  flow,
+                  found.agentEndpoints,
+                ),
+            ],
+            _ => [
+              for (final f in RemoteAgentTasks.tasks.value[server.id] ??
+                  const <MonitorAgentFlow>[])
+                if (needle.isEmpty || f.title.toLowerCase().contains(needle))
+                  _RemoteRow(
+                    server.id,
+                    server.name,
+                    f,
+                    RemoteAgentTasks.agentEndpointsOf(server.id),
+                  ),
+            ],
+          },
+    ]..sort((a, b) => b.at.compareTo(a.at));
+    // A server with pages not read yet may have tasks between the rows
+    // shown: nothing older than its oldest read is shown until they are.
+    final unread = _unreadRemoteServers(remoteServers, source);
+    DateTime? horizon;
+    for (final id in unread) {
+      final oldest = RemoteAgentTasks.tasks.value[id]?.lastOrNull?.updatedAt;
+      if (oldest != null && (horizon == null || oldest.isAfter(horizon))) {
+        horizon = oldest;
+      }
+    }
+    // Only remote rows: a local chat must not disappear behind a server
+    // that still has pages unread.
+    if (horizon != null) {
+      rows.removeWhere((r) => r is _RemoteRow && r.at.isBefore(horizon!));
+    }
+    return (
+      chats: chats,
+      remoteServers: remoteServers,
+      source: source,
+      rows: rows,
+      unread: unread,
+    );
+  }
+
+  List<({String id, String name})> _filterServers(
+    BuildContext context,
+    List<ChatMeta> chats,
+    List<({String id, String name})> remoteServers,
+  ) {
+    final servers = <({String id, String name})>[...remoteServers];
+    if (!_withRemote) return servers;
+    final seenIds = {for (final s in servers) s.id};
+    final unknownIds = <String>[];
+    for (final chat in chats) {
+      final id = AgentScope.terminalServerOf(chat);
+      if (id == null || !seenIds.add(id)) continue;
+      final knownName = Stores.server.fetchOneRaw(id)?.name;
+      if (knownName != null) {
+        servers.add((id: id, name: knownName));
+      } else {
+        unknownIds.add(id);
+      }
+    }
+    for (final id in unknownIds) {
+      final label = unknownIds.length == 1
+          ? context.l10n.agentSshTerminal
+          : '${context.l10n.agentSshTerminal} ($id)';
+      servers.add((id: id, name: label));
+    }
+    return servers;
+  }
+
   // -------------------------------------------------------------------- build
 
   @override
@@ -599,113 +936,26 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
     final theme = Theme.of(context);
     final current = AgentChats.of(_scope);
     final searchState = ref.watch(_agentHistorySearchProvider(_stateKey));
+    final untitledTitle = context.l10n.askAiUntitledConversation;
     // The same rail as the terminal and file tabs: a right-aligned row of
     // actions, a heading with a rule running to the edge, and one line per
     // entry. Transparent, so it shows the `Scaffold`'s background in a column
     // and the sheet's in a sheet — both slots an AMOLED theme overrides.
     return ListenableBuilder(
-      listenable: Listenable.merge([
-        LlmStores.chat.changes,
-        current,
-        _search,
-        Chats.openChanges,
-        Chats.runningChanges,
-        if (_withRemote) ...[
-          RemoteAgentTasks.tasks,
-          RemoteAgentTasks.more,
-          RemoteAgentTasks.loading,
-          RemoteAgentTasks.selected,
-          AgentHistorySource.shown,
-        ],
-      ]),
+      listenable: _listenable,
       builder: (context, _) {
-        final chats = _localChats();
+        final view = _computeVisibleRows(
+          searchState,
+          untitledTitle: untitledTitle,
+        );
+        final chats = view.chats;
         final needle = _search.needle;
-        final found = searchState.found;
-        final remoteFound = searchState.remoteFound;
         final searching = searchState.searching;
-        final remoteServers = _withRemote
-            ? RemoteAgentTasks.servers()
-            : const <({String id, String name})>[];
-        final servers = <({String id, String name})>[...remoteServers];
-        if (_withRemote) {
-          final seenIds = {for (final s in servers) s.id};
-          final unknownIds = <String>[];
-          for (final chat in chats) {
-            final id = AgentScope.terminalServerOf(chat);
-            if (id == null || !seenIds.add(id)) continue;
-            final knownName = Stores.server.fetchOneRaw(id)?.name;
-            if (knownName != null) {
-              servers.add((id: id, name: knownName));
-            } else {
-              unknownIds.add(id);
-            }
-          }
-          for (final id in unknownIds) {
-            final label = unknownIds.length == 1
-                ? context.l10n.agentSshTerminal
-                : '${context.l10n.agentSshTerminal} ($id)';
-            servers.add((id: id, name: label));
-          }
-        }
-        // A server that left the list is no filter any more.
-        final source = switch (AgentHistorySource.shown.value) {
-          final id? when id != AgentHistorySource.device && !servers.any((s) => s.id == id) => null,
-          final v => v,
-        };
-        final rows = <_Row>[
-          for (final chat in chats)
-            if (_localVisible(chat, source) &&
-                (needle.isEmpty ||
-                    _titleOf(chat).toLowerCase().contains(needle) ||
-                    (found?.contains(chat.id) ?? false)))
-              _LocalRow(chat),
-          for (final server in remoteServers)
-            if (source == null || source == server.id)
-              // Typed: what the agent found in all its tasks, once it has
-              // answered; the pages read until then.
-              ...switch (remoteFound?[server.id]) {
-                final found? when needle.isNotEmpty => [
-                  for (final flow in found.flows)
-                    _RemoteRow(
-                      server.id,
-                      server.name,
-                      flow,
-                      found.agentEndpoints,
-                    ),
-                ],
-                _ => [
-                  for (final f in RemoteAgentTasks.tasks.value[server.id] ??
-                      const <MonitorAgentFlow>[])
-                    if (needle.isEmpty ||
-                        f.title.toLowerCase().contains(needle))
-                      _RemoteRow(
-                        server.id,
-                        server.name,
-                        f,
-                        RemoteAgentTasks.agentEndpointsOf(server.id),
-                      ),
-                ],
-              },
-        ]..sort((a, b) => b.at.compareTo(a.at));
-        // A server with pages not read yet may have tasks between the rows
-        // shown: nothing older than its oldest read is shown until they are.
-        final unread = [
-          if (needle.isEmpty)
-            for (final server in remoteServers)
-              if ((source == null || source == server.id) && RemoteAgentTasks.more.value.containsKey(server.id))
-                server.id,
-        ];
-        DateTime? horizon;
-        for (final id in unread) {
-          final oldest = RemoteAgentTasks.tasks.value[id]?.lastOrNull?.updatedAt;
-          if (oldest != null && (horizon == null || oldest.isAfter(horizon))) horizon = oldest;
-        }
-        // Only remote rows: a local chat must not disappear behind a server
-        // that still has pages unread.
-        if (horizon != null) {
-          rows.removeWhere((r) => r is _RemoteRow && r.at.isBefore(horizon!));
-        }
+        final remoteServers = view.remoteServers;
+        final servers = _filterServers(context, chats, remoteServers);
+        final source = view.source;
+        final rows = view.rows;
+        final unread = view.unread;
         final visibleLocal = [for (final r in rows) if (r is _LocalRow) r.chat];
         final busy = chats.any(_running);
         final remoteLoading = remoteServers.any(
@@ -800,45 +1050,32 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
                 ),
         ];
         final loader = unread.isNotEmpty;
-        for (final row in rows) {
-          if (_known.add(row.key) && _primed) _arriving.add(row.key);
-        }
-        // Only what arrives on screen moves: one below the fold is simply
-        // there when it is scrolled to.
-        if (_arriving.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _arriving.clear());
-        // What the panel opened with is there: from now on a row is new.
-        if (!_primed && rows.isNotEmpty) {
-          WidgetsBinding.instance.addPostFrameCallback((_) => _primed = true);
-        }
         return Material(
           type: MaterialType.transparency,
           // Built as it scrolls: a server keeps hundreds of tasks.
-          child: SideBarList.builder(
-            actions: actions,
-            search: _search,
-            itemCount: head.length + rows.length + (loader ? 1 : 0),
-            itemBuilder: (context, i) {
-              if (i < head.length) return head[i];
-              final r = i - head.length;
-              if (r < rows.length) {
-                final row = rows[r];
-                return _Arrive(
-                  key: ValueKey(row.key),
-                  animate: _arriving.remove(row.key),
-                  child: _tile(row, current.value, theme),
-                );
-              }
-              // The end of what was read: read on.
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                for (final id in unread) {
-                  unawaited(RemoteAgentTasks.loadMore(id));
+          child: NotificationListener<Notification>(
+            onNotification: _onScrollNotification,
+            child: SideBarList.builder(
+              actions: actions,
+              search: _search,
+              itemCount: head.length + rows.length + (loader ? 1 : 0),
+              itemBuilder: (context, i) {
+                if (i < head.length) return head[i];
+                final r = i - head.length;
+                if (r < rows.length) {
+                  final row = rows[r];
+                  return _Arrive(
+                    key: ValueKey(row.key),
+                    animate: _arriving.contains(row.key),
+                    child: _tile(row, current.value, theme),
+                  );
                 }
-              });
-              return const Padding(
-                padding: EdgeInsets.all(13),
-                child: Center(child: SizedLoading(20, padding: 2, builder: SizedLoading.circularBuilder)),
-              );
-            },
+                return const Padding(
+                  padding: EdgeInsets.all(13),
+                  child: Center(child: SizedLoading(20, padding: 2, builder: SizedLoading.circularBuilder)),
+                );
+              },
+            ),
           ),
         );
       },

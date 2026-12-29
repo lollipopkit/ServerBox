@@ -22,6 +22,7 @@ import 'package:server_box/core/plugin/plugin_store.dart';
 import 'package:server_box/core/plugin/plugin_web_preview.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
+import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/provider/plugin/plugin_store.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -273,6 +274,25 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   @override
   Future<ffi.PluginAsset> readAsset(String pluginId, String path) async =>
       throw UnimplementedError();
+
+  @override
+  Future<String?> depsProbeScript(String pluginId) async => null;
+
+  @override
+  Future<String> depsParseProbe(
+    String pluginId,
+    String stdout,
+    String locale,
+  ) => throw UnimplementedError();
+
+  @override
+  Future<String> depsPlanInstall(
+    String pluginId,
+    String reportJson,
+    List<String> selectedTools, {
+    bool requireAuto = false,
+    BigInt? expectedGeneration,
+  }) => throw UnimplementedError();
 }
 
 void main() {
@@ -1023,6 +1043,7 @@ void main() {
         hasHooks: false,
         subscribedHooks: const [],
         hasWebUi: false,
+        hasDependencies: false,
         methods: const [
           ffi.PluginMethodInfo(
             kind: ffi.PluginExportKind.api,
@@ -1108,6 +1129,7 @@ void main() {
             hasHooks: false,
             subscribedHooks: const [],
             hasWebUi: false,
+            hasDependencies: false,
             methods: const [],
             sourcePath: '/tmp/demo.fsba',
           );
@@ -2372,7 +2394,10 @@ void main() {
 
       // Verify probe scheduling forwards excludedPlugins and records per-plugin timing.
       final probeFake = _ProbeTestFfiAdapter();
-      final probeSvc = PluginService(ffiAdapter: probeFake);
+      final probeSvc = PluginService(
+        ffiAdapter: probeFake,
+        isLocalOffered: () => true,
+      );
       addTearDown(probeSvc.dispose);
       await probeSvc.init(rootDir: tmp);
       await probeSvc.runScheduledLocalProbes(
@@ -2419,7 +2444,11 @@ void main() {
           blockLocal: gate,
           onLocalRev: (id, rev) => metrics.record(id, rev, 'serverbox.process'),
         );
-        final svc = PluginService(ffiAdapter: adapter, bundledDefs: const []);
+        final svc = PluginService(
+          ffiAdapter: adapter,
+          bundledDefs: const [],
+          isLocalOffered: () => true,
+        );
         final tmp = await Directory.systemTemp.createTemp('sbm_probe_svc_');
         addTearDown(() => tmp.delete(recursive: true));
         await svc.init(rootDir: tmp);
@@ -2467,7 +2496,11 @@ void main() {
         // In-flight probe interrupted by `removeProbeTarget` must not resurrect revision.
         final gate2 = Completer<void>();
         final adapter2 = _ProbeTestFfiAdapter(blockLocal: gate2);
-        final svc2 = PluginService(ffiAdapter: adapter2, bundledDefs: const []);
+        final svc2 = PluginService(
+          ffiAdapter: adapter2,
+          bundledDefs: const [],
+          isLocalOffered: () => true,
+        );
         await svc2.init(rootDir: tmp);
         final inFlight = svc2.runScheduledLocalProbes(
           container: container,
@@ -2480,8 +2513,24 @@ void main() {
         await inFlight;
         expect(container.read(pluginMetricsRevisionProvider('srv-2')), 0);
 
+        // Local probes are blocked when local execution is not offered.
+        final gatedAdapter = _ProbeTestFfiAdapter();
+        final gatedSvc = PluginService(
+          ffiAdapter: gatedAdapter,
+          bundledDefs: const [],
+          isLocalOffered: () => false,
+        );
+        await gatedSvc.init(rootDir: tmp);
+        await gatedSvc.runScheduledLocalProbes(
+          container: container,
+          serverId: 'srv-gated',
+          targetOs: 'linux',
+        );
+        expect(gatedAdapter.localCalls, 0);
+
         svc.dispose();
         svc2.dispose();
+        gatedSvc.dispose();
       },
     );
 
@@ -2855,7 +2904,159 @@ void main() {
         isFalse,
       );
     });
+
+    test('resolveExecIdentityForRoot probes live POSIX identity, caches success, and recovers after failure', () async {
+      final nonRootExec = _FakeIdentityExec([
+        const ExecResult(exitCode: 0, stdout: '1002\nsbm\n', stderr: ''),
+      ]);
+      final id1 = await PluginService.resolveExecIdentityForRoot(nonRootExec);
+      expect(nonRootExec.lastEntry, 'sh');
+      expect(id1.isRoot, isFalse);
+      expect(id1.user, 'sbm');
+      // Second call reuses the cached identity for the same exec instance.
+      final id2 = await PluginService.resolveExecIdentityForRoot(nonRootExec);
+      expect(id2, equals(id1));
+      expect(nonRootExec.calls, 1);
+
+      final rootExec = _FakeIdentityExec([
+        const ExecResult(exitCode: 0, stdout: '0\nroot\n', stderr: ''),
+      ]);
+      final rootId = await PluginService.resolveExecIdentityForRoot(rootExec);
+      expect(rootId.isRoot, isTrue);
+      expect(rootId.user, 'root');
+
+      // Transient probe failure must not be cached.
+      final flakyExec = _FakeIdentityExec([
+        const ExecResult(exitCode: 1, stdout: '', stderr: 'temporary error'),
+        const ExecResult(exitCode: 0, stdout: '1000\nlk\n', stderr: ''),
+      ]);
+      final failed = await PluginService.resolveExecIdentityForRoot(flakyExec);
+      expect(failed.isRoot, isFalse);
+      expect(failed.user, isNull);
+      final recovered = await PluginService.resolveExecIdentityForRoot(
+        flakyExec,
+      );
+      expect(recovered.isRoot, isFalse);
+      expect(recovered.user, 'lk');
+      expect(flakyExec.calls, 2);
+
+      // Missing /etc/passwd entry (uid 0 with no username) falls back to root,
+      // and unsafe usernames (leading dash / spaces) are rejected.
+      final uidOnlyRoot = _FakeIdentityExec([
+        const ExecResult(exitCode: 0, stdout: '0\n', stderr: ''),
+      ]);
+      final uidOnlyRes = await PluginService.resolveExecIdentityForRoot(
+        uidOnlyRoot,
+      );
+      expect(uidOnlyRes.isRoot, isTrue);
+      expect(uidOnlyRes.user, 'root');
+
+      final unsafeUserExec = _FakeIdentityExec([
+        const ExecResult(exitCode: 0, stdout: '1002\n-bad user\n', stderr: ''),
+      ]);
+      final unsafeRes = await PluginService.resolveExecIdentityForRoot(
+        unsafeUserExec,
+      );
+      expect(unsafeRes.isRoot, isFalse);
+      expect(unsafeRes.user, isNull);
+
+      // Probe timeout cancels the underlying command and does not poison cache.
+      final hangingExec = _HangingIdentityExec();
+      final timedOut = await PluginService.resolveExecIdentityForRoot(
+        hangingExec,
+        probeTimeout: const Duration(milliseconds: 30),
+      );
+      expect(timedOut.isRoot, isFalse);
+      expect(timedOut.user, isNull);
+      await Future<void>.microtask(() {});
+      expect(hangingExec.cancelFired, isTrue);
+
+      // Cancelling one caller does not abort the shared probe for a concurrent caller.
+      final slowExec = _DeferredIdentityExec();
+      final caller1Cancel = Completer<void>();
+      final f1 = PluginService.resolveExecIdentityForRoot(
+        slowExec,
+        cancel: caller1Cancel.future,
+      );
+      final f2 = PluginService.resolveExecIdentityForRoot(slowExec);
+      caller1Cancel.complete();
+      final r1 = await f1;
+      expect(r1.user, isNull);
+      slowExec.complete(
+        const ExecResult(exitCode: 0, stdout: '1002\nsbm\n', stderr: ''),
+      );
+      final r2 = await f2;
+      expect(r2.isRoot, isFalse);
+      expect(r2.user, 'sbm');
+      expect(slowExec.calls, 1);
+    });
   });
+}
+
+final class _FakeIdentityExec implements CommandExec {
+  final List<ExecResult> _responses;
+  int calls = 0;
+  String? lastEntry;
+
+  _FakeIdentityExec(this._responses);
+
+  @override
+  Future<ExecResult> run(
+    String script, {
+    String? entry,
+    Map<String, String>? env,
+    String? stdin,
+    OnExecOutput? onStdout,
+    OnExecOutput? onStderr,
+    Future<void>? cancel,
+  }) async {
+    lastEntry = entry;
+    final idx = calls < _responses.length ? calls : _responses.length - 1;
+    calls++;
+    return _responses[idx];
+  }
+}
+
+final class _HangingIdentityExec implements CommandExec {
+  bool cancelFired = false;
+
+  @override
+  Future<ExecResult> run(
+    String script, {
+    String? entry,
+    Map<String, String>? env,
+    String? stdin,
+    OnExecOutput? onStdout,
+    OnExecOutput? onStderr,
+    Future<void>? cancel,
+  }) {
+    final completer = Completer<ExecResult>();
+    cancel?.then((_) {
+      cancelFired = true;
+    });
+    return completer.future;
+  }
+}
+
+final class _DeferredIdentityExec implements CommandExec {
+  final _completer = Completer<ExecResult>();
+  int calls = 0;
+
+  void complete(ExecResult res) => _completer.complete(res);
+
+  @override
+  Future<ExecResult> run(
+    String script, {
+    String? entry,
+    Map<String, String>? env,
+    String? stdin,
+    OnExecOutput? onStdout,
+    OnExecOutput? onStderr,
+    Future<void>? cancel,
+  }) {
+    calls++;
+    return _completer.future;
+  }
 }
 
 final class _FixedPluginsNotifier extends PluginsNotifier {
@@ -2898,6 +3099,7 @@ ffi.PluginInfo _stubPluginInfo({
   hasHooks: false,
   subscribedHooks: const [],
   hasWebUi: false,
+  hasDependencies: false,
   methods: const [],
   sourcePath: sourcePath ?? '/tmp/$id.fsba',
 );

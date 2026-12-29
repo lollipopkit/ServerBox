@@ -13267,6 +13267,180 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Add fallback route'**
   String get routeFailedAddFallback;
+
+  /// Setting title for drawing metric history charts with smooth curves.
+  ///
+  /// In en, this message translates to:
+  /// **'Smooth charts'**
+  String get smoothChart;
+
+  /// Help text for the smooth charts setting.
+  ///
+  /// In en, this message translates to:
+  /// **'Draw metric history lines with smooth curves instead of straight segments'**
+  String get smoothChartTip;
+
+  /// Error when sudo authentication fails or the account lacks sudo privileges for a plugin root command.
+  ///
+  /// In en, this message translates to:
+  /// **'Sudo authentication failed or this account is not allowed to run sudo.'**
+  String get pluginSudoAuthFailed;
+
+  /// Error when sudo authentication fails or the named OS account lacks sudo privileges for a plugin root command.
+  ///
+  /// In en, this message translates to:
+  /// **'Sudo authentication failed, or account {user} is not allowed to run sudo.'**
+  String pluginSudoAuthFailedFor(String user);
+
+  /// Error when sudo cannot be executed on the target host for a plugin root command.
+  ///
+  /// In en, this message translates to:
+  /// **'Sudo is unavailable on this host.'**
+  String get pluginSudoUnavailable;
+
+  /// No description provided for @pluginDeps.
+  ///
+  /// In en, this message translates to:
+  /// **'Dependencies'**
+  String get pluginDeps;
+
+  /// No description provided for @pluginDepsMissingRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing required tools: {tools}'**
+  String pluginDepsMissingRequired(String tools);
+
+  /// No description provided for @pluginDepsMissingOptionalCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 optional tool missing} other{{count} optional tools missing}}'**
+  String pluginDepsMissingOptionalCount(int count);
+
+  /// No description provided for @pluginDepsOutdatedRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Outdated tool: {tool}'**
+  String pluginDepsOutdatedRequired(String tool);
+
+  /// No description provided for @pluginDepsInstalled.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed'**
+  String get pluginDepsInstalled;
+
+  /// No description provided for @pluginDepsOutdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Outdated'**
+  String get pluginDepsOutdated;
+
+  /// No description provided for @pluginDepsManual.
+  ///
+  /// In en, this message translates to:
+  /// **'Manual'**
+  String get pluginDepsManual;
+
+  /// No description provided for @pluginDepsRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Required'**
+  String get pluginDepsRequired;
+
+  /// No description provided for @pluginDepsOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'Optional'**
+  String get pluginDepsOptional;
+
+  /// No description provided for @pluginDepsRecommended.
+  ///
+  /// In en, this message translates to:
+  /// **'Recommended'**
+  String get pluginDepsRecommended;
+
+  /// No description provided for @pluginDepsCommand.
+  ///
+  /// In en, this message translates to:
+  /// **'Exact command'**
+  String get pluginDepsCommand;
+
+  /// No description provided for @pluginDepsInstallCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Install ({count})'**
+  String pluginDepsInstallCount(int count);
+
+  /// No description provided for @pluginDepsDeduplicated.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} pkg'**
+  String pluginDepsDeduplicated(int count);
+
+  /// No description provided for @pluginDepsManualOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Manual only'**
+  String get pluginDepsManualOnly;
+
+  /// No description provided for @pluginDepsInstallFailedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Repository may be unreachable or EOL — copy the command to troubleshoot in terminal.'**
+  String get pluginDepsInstallFailedHint;
+
+  /// No description provided for @pluginDepsOpenTerminal.
+  ///
+  /// In en, this message translates to:
+  /// **'Terminal'**
+  String get pluginDepsOpenTerminal;
+
+  /// No description provided for @pluginDepsAllInstalled.
+  ///
+  /// In en, this message translates to:
+  /// **'All dependencies installed'**
+  String get pluginDepsAllInstalled;
+
+  /// No description provided for @pluginDepsTargetChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Target server configuration changed; re-probe dependencies before installing.'**
+  String get pluginDepsTargetChanged;
+
+  /// Column header for a block device in the disk device table.
+  ///
+  /// In en, this message translates to:
+  /// **'Drive'**
+  String get drive;
+
+  /// Column header for the network interface name.
+  ///
+  /// In en, this message translates to:
+  /// **'Interface'**
+  String get interface;
+
+  /// Column header for the network interface link speed or medium badge.
+  ///
+  /// In en, this message translates to:
+  /// **'Link'**
+  String get link;
+
+  /// Column header for the metric name in the resource breakdown table.
+  ///
+  /// In en, this message translates to:
+  /// **'Metric'**
+  String get metric;
+
+  /// Column header for the metric detail in the resource breakdown table.
+  ///
+  /// In en, this message translates to:
+  /// **'Detail'**
+  String get detail;
+
+  /// Column header for a virtual machine or container in the guest list.
+  ///
+  /// In en, this message translates to:
+  /// **'Guest'**
+  String get guest;
 }
 
 class _AppLocalizationsDelegate

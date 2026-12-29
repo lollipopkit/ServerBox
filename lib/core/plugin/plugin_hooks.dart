@@ -5,12 +5,36 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart' show Err;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/provider/app_container.dart';
-import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
+
+/// Reads currently loaded plugins from [container] without eagerly booting
+/// the plugin runtime when uninitialized.
+typedef LoadedPluginsReader = List<ffi.PluginInfo> Function(
+  ProviderContainer container,
+);
+
+/// Reads plugin IDs excluded from targeting [serverId] in [container], or
+/// returns `null` if the container is disposed.
+typedef ExcludedPluginsForServerReader = List<String>? Function(
+  ProviderContainer container,
+  String serverId,
+);
+
+/// Dispatches a hook event through the host plugin service in [container].
+typedef PluginHookDispatchFn = Future<void> Function({
+  required ProviderContainer container,
+  required ffi.PluginHookEvent event,
+  String? only,
+  List<String>? excludedPlugins,
+});
+
+/// Resolves the container-scoped [PluginHookDispatcher] for [tellPlugins].
+typedef PluginHookDispatcherResolver = PluginHookDispatcher Function(
+  ProviderContainer container,
+);
 
 /// Container-scoped dispatcher coordinating throttled, deduplicated lifecycle
 /// hook dispatch from host server events to enabled plugins without eagerly
@@ -22,6 +46,35 @@ final class PluginHookDispatcher {
   /// How long a plugin being turned off has for `pluginDisabling`.
   static const lastCall = Duration(seconds: 3);
   static final _log = Logger('PluginHooks');
+
+  static LoadedPluginsReader? _defaultReadPlugins;
+  static ExcludedPluginsForServerReader? _defaultReadExcludedPlugins;
+  static PluginHookDispatchFn? _defaultDispatchHook;
+  static PluginHookDispatcherResolver? _dispatcherResolver;
+
+  /// Registers the provider-layer callbacks used by zero-arg
+  /// [PluginHookDispatcher] instances and [tellPlugins].
+  static void registerHostBridge({
+    required LoadedPluginsReader readPlugins,
+    required ExcludedPluginsForServerReader readExcludedPlugins,
+    required PluginHookDispatchFn dispatchHook,
+    required PluginHookDispatcherResolver dispatcherOf,
+  }) {
+    _defaultReadPlugins = readPlugins;
+    _defaultReadExcludedPlugins = readExcludedPlugins;
+    _defaultDispatchHook = dispatchHook;
+    _dispatcherResolver = dispatcherOf;
+  }
+
+  final LoadedPluginsReader? _readPlugins;
+  final ExcludedPluginsForServerReader? _readExcludedPlugins;
+  final PluginHookDispatchFn? _dispatchHook;
+
+  PluginHookDispatcher({
+    this._readPlugins,
+    this._readExcludedPlugins,
+    this._dispatchHook,
+  });
 
   final Map<String, DateTime> _lastStatusAt = {};
 
@@ -197,28 +250,21 @@ final class PluginHookDispatcher {
       plugins,
       ffi.PluginHookKind.serverAdded,
     );
-    PluginService? svc;
-    if (hasRemoved || hasAdded) {
-      try {
-        svc = container.read(pluginServiceProvider);
-      } on StateError {
-        return;
-      }
-    }
+    final readExcluded = _readExcludedPlugins ?? _defaultReadExcludedPlugins;
     final tasks = <Future<void>>[];
     for (final id in removed) {
       _connected.remove(id);
       _failing.remove(id);
       _lastStatusAt.remove(id);
-      if (!hasRemoved || svc == null) continue;
+      if (!hasRemoved || readExcluded == null) continue;
       // Snapshot per-server exclusions now while the removed server is still in
       // scope, then queue delivery serially per server so rapid add/remove
       // transitions are never coalesced away.
-      final excluded = svc.excludedPluginsForServer(id);
+      final excluded = readExcluded(container, id);
+      if (excluded == null) return;
       tasks.add(
         _enqueueInventory(
           container: container,
-          svc: svc,
           serverId: id,
           event: ffi.PluginHookEvent.serverRemoved(serverId: id),
           excludedPlugins: excluded,
@@ -226,12 +272,12 @@ final class PluginHookDispatcher {
       );
     }
     for (final id in added) {
-      if (!hasAdded || svc == null) continue;
-      final excluded = svc.excludedPluginsForServer(id);
+      if (!hasAdded || readExcluded == null) continue;
+      final excluded = readExcluded(container, id);
+      if (excluded == null) return;
       tasks.add(
         _enqueueInventory(
           container: container,
-          svc: svc,
           serverId: id,
           event: ffi.PluginHookEvent.serverAdded(serverId: id),
           excludedPlugins: excluded,
@@ -245,7 +291,6 @@ final class PluginHookDispatcher {
 
   Future<void> _enqueueInventory({
     required ProviderContainer container,
-    required PluginService svc,
     required String serverId,
     required ffi.PluginHookEvent event,
     required List<String> excludedPlugins,
@@ -253,8 +298,10 @@ final class PluginHookDispatcher {
     final prev = _inventoryQueue[serverId];
     Future<void> run() async {
       if (_disposed) return;
+      final dispatch = _dispatchHook ?? _defaultDispatchHook;
+      if (dispatch == null) return;
       try {
-        await svc.dispatchHook(
+        await dispatch(
           container: container,
           event: event,
           excludedPlugins: excludedPlugins,
@@ -278,14 +325,11 @@ final class PluginHookDispatcher {
   }
 
   /// The loaded plugins, without bootstrapping the Wasmtime runtime when
-  /// [pluginsProvider] has never been initialized.
-  static List<ffi.PluginInfo> _pluginsOf(ProviderContainer container) {
-    try {
-      if (!container.read(pluginsProvider.exists)) return const [];
-      return container.read(pluginsProvider).asData?.value.plugins ?? const [];
-    } on StateError {
-      return const [];
-    }
+  /// the plugin provider has never been initialized.
+  List<ffi.PluginInfo> _pluginsOf(ProviderContainer container) {
+    final reader = _readPlugins ?? _defaultReadPlugins;
+    if (reader == null) return const [];
+    return reader(container);
   }
 
   Future<void> _dispatchIfSubscribed({
@@ -469,10 +513,10 @@ final class PluginHookDispatcher {
     String? only,
   }) async {
     if (_disposed) return;
+    final dispatch = _dispatchHook ?? _defaultDispatchHook;
+    if (dispatch == null) return;
     try {
-      await container
-          .read(pluginServiceProvider)
-          .dispatchHook(container: container, event: event, only: only);
+      await dispatch(container: container, event: event, only: only);
     } on StateError {
       // Container was disposed while the hook was running.
     } catch (e, s) {
@@ -499,13 +543,10 @@ final class PluginHookDispatcher {
 /// the app's providers are not up.
 void tellPlugins(ffi.PluginHookEvent event) {
   final container = AppContainer.maybeContainer;
-  if (container == null) return;
+  final resolve = PluginHookDispatcher._dispatcherResolver;
+  if (container == null || resolve == null) return;
   try {
-    unawaited(
-      container
-          .read(pluginHookDispatcherProvider)
-          .tell(container: container, event: event),
-    );
+    unawaited(resolve(container).tell(container: container, event: event));
   } on StateError {
     // Container was disposed before the event could be dispatched.
   }

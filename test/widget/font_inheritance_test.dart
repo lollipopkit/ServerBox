@@ -1,5 +1,5 @@
-import 'package:fl_chart/fl_chart.dart';
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -54,22 +54,31 @@ void main() {
       format: (value) => '$value°C',
     ))));
     await tester.pumpAndSettle();
-    final data = tester.widget<LineChart>(find.byType(LineChart)).data;
-    final bar = data.lineBarsData.single;
-    final items = data.lineTouchData.touchTooltipData.getTooltipItems([
-      LineBarSpot(bar, 0, bar.spots.first),
-    ]);
-    final tooltip = items.single!;
-    expect(tooltip.text, contains('温度'));
-    expect(tooltip.textStyle.fontFamily, 'Test UI');
-    expect(tooltip.textStyle.fontFamilyFallback, _fallback);
-    expect(tooltip.textStyle.fontSize, 11);
-    expect(tooltip.textStyle.color, Colors.white);
+    final plot = tester.widget<MetricChartPlot>(find.byType(MetricChartPlot));
+    final tooltipStyle = plot.data.tooltipTextStyle;
+    expect(tooltipStyle.fontFamily, 'Test UI');
+    expect(tooltipStyle.fontFamilyFallback, _fallback);
+    expect(tooltipStyle.fontSize, 11);
+    expect(tooltipStyle.color, Colors.white);
     // The families come from the theme and the metrics do not: `bodyMedium`'s
     // line height (1.43) and tracking (0.25) are a 14pt body's, and a tooltip
     // is 11.
-    expect(tooltip.textStyle.height, isNull);
-    expect(tooltip.textStyle.letterSpacing, isNull);
+    expect(tooltipStyle.height, isNull);
+    expect(tooltipStyle.letterSpacing, isNull);
+
+    // Also verify the rendered tooltip widget on hover carries the same style.
+    final rect = tester.getRect(find.byType(MetricChartPlot));
+    final pointer = TestPointer(1, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(pointer.addPointer());
+    await tester.sendEventToBinding(pointer.hover(rect.center));
+    await tester.pump();
+    final tip = find.byWidgetPredicate(
+      (w) => w is RichText && w.text.toPlainText().contains('温度'),
+    );
+    expect(tip, findsOneWidget);
+    final renderedStyle = tester.renderObject<RenderParagraph>(tip).text.style!;
+    expect(renderedStyle.fontFamily, 'Test UI');
+    expect(renderedStyle.fontFamilyFallback, _fallback);
   });
 
   testWidgets('Markdown prose and code retain the shared font fallback', (tester) async {

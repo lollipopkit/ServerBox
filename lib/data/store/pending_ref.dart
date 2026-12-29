@@ -1,8 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:server_box/data/store/entity_store.dart';
-import 'package:server_box/data/store/server_dependents.dart';
+import 'package:server_box/data/store/node_cleanup.dart';
+import 'package:server_box/data/store/store_tx.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 /// A single unresolved route entry kept in `sync_state` when its destination
@@ -776,7 +776,7 @@ abstract final class HeldRows {
       // across peers without emitting a synthetic settings sync op.
       afterStoreCommit(() {
         for (final nid in sshSnapshot) {
-          ServerDependents.forgetHostKeysIfGone(nid, stamp: false);
+          forgetHostKeysIfGone(nid, stamp: false);
         }
       });
     }
@@ -784,7 +784,7 @@ abstract final class HeldRows {
       final snapshot = Map<String, String?>.of(droppedMonitorNodes);
       afterStoreCommit(() {
         for (final entry in snapshot.entries) {
-          ServerDependents.dropMonitorDevicesIfGone(
+          dropMonitorDevicesIfGone(
             entry.key,
             oldEndpoint: entry.value,
           );

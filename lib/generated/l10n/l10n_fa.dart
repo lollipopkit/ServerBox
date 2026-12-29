@@ -7853,4 +7853,107 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'افزودن مسیر جایگزین';
+
+  @override
+  String get smoothChart => 'نمودارهای نرم';
+
+  @override
+  String get smoothChartTip =>
+      'رسم خطوط تاریخچه معیارها با منحنی‌های نرم به‌جای پاره‌خط‌های مستقیم';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'احراز هویت sudo ناموفق بود یا این حساب مجوز اجرای sudo را ندارد.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'احراز هویت sudo ناموفق بود یا حساب $user مجوز اجرای sudo را ندارد.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo در این میزبان در دسترس نیست.';
+
+  @override
+  String get pluginDeps => 'وابستگی‌ها';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'ابزارهای ضروری یافت نشد: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '$count ابزار اختیاری نصب نیست';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'ابزار قدیمی: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'نصب‌شده';
+
+  @override
+  String get pluginDepsOutdated => 'قدیمی';
+
+  @override
+  String get pluginDepsManual => 'دستی';
+
+  @override
+  String get pluginDepsRequired => 'ضروری';
+
+  @override
+  String get pluginDepsOptional => 'اختیاری';
+
+  @override
+  String get pluginDepsRecommended => 'پیشنهادی';
+
+  @override
+  String get pluginDepsCommand => 'دستور دقیق';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'نصب ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count بسته';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'فقط دستی';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'مخزن ممکن است در دسترس نباشد یا منقضی شده باشد — دستور را برای اجرا در ترمینال کپی کنید.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'ترمینال';
+
+  @override
+  String get pluginDepsAllInstalled => 'همه وابستگی‌ها نصب شده‌اند';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'پیکربندی سرور مقصد تغییر کرده است؛ پیش از نصب، وابستگی‌ها را دوباره بررسی کنید.';
+
+  @override
+  String get drive => 'درایو';
+
+  @override
+  String get interface => 'رابط';
+
+  @override
+  String get link => 'اتصال';
+
+  @override
+  String get metric => 'معیار';
+
+  @override
+  String get detail => 'جزئیات';
+
+  @override
+  String get guest => 'مهمان';
 }

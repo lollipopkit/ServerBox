@@ -122,26 +122,6 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-battery"
-version = "0.2.2"
-dependencies = [
- "sbm_plugin_sdk",
- "serde",
- "serde_json",
- "wit-bindgen",
-]
-
-[[package]]
-name = "sbm-plugin-benchmark"
-version = "0.2.1"
-dependencies = [
- "sbm_plugin_sdk",
- "serde",
- "serde_json",
- "wit-bindgen",
-]
-
-[[package]]
-name = "sbm-plugin-cron"
 version = "0.2.4"
 dependencies = [
  "sbm_plugin_sdk",
@@ -151,7 +131,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sbm-plugin-firewall"
+name = "sbm-plugin-benchmark"
 version = "0.2.3"
 dependencies = [
  "sbm_plugin_sdk",
@@ -161,8 +141,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "sbm-plugin-cron"
+version = "0.2.6"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "sbm-plugin-firewall"
+version = "0.2.5"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
 name = "sbm-plugin-gpu"
-version = "0.2.3"
+version = "0.2.5"
 dependencies = [
  "roxmltree",
  "sbm_plugin_sdk",
@@ -173,7 +173,17 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-iperf"
-version = "0.2.3"
+version = "0.2.6"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "sbm-plugin-memory"
+version = "0.1.1"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -183,7 +193,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-process"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -193,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-sensors"
-version = "0.2.4"
+version = "0.2.7"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -203,26 +213,6 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-services"
-version = "0.2.4"
-dependencies = [
- "sbm_plugin_sdk",
- "serde",
- "serde_json",
- "wit-bindgen",
-]
-
-[[package]]
-name = "sbm-plugin-shares"
-version = "0.2.3"
-dependencies = [
- "sbm_plugin_sdk",
- "serde",
- "serde_json",
- "wit-bindgen",
-]
-
-[[package]]
-name = "sbm-plugin-storage"
 version = "0.2.5"
 dependencies = [
  "sbm_plugin_sdk",
@@ -232,8 +222,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "sbm-plugin-shares"
+version = "0.2.5"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "sbm-plugin-storage"
+version = "0.2.7"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
 name = "sbm-plugin-users"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -245,9 +255,14 @@ dependencies = [
 name = "sbm_plugin_sdk"
 version = "0.2.0"
 dependencies = [
+ "sbm_plugin_sdk_macros",
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "sbm_plugin_sdk_macros"
+version = "0.2.0"
 
 [[package]]
 name = "semver"

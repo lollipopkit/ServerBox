@@ -2304,3 +2304,346 @@ async fn dispatch_hook_filtered_skips_excluded_plugins() {
         .await;
     assert!(out.is_empty());
 }
+
+#[tokio::test]
+async fn bundled_serverbox_memory_plugin_runs_end_to_end_in_wasmtime() {
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let fsba_path = repo_root.join("assets/plugins/serverbox.memory.fsba");
+    if !fsba_path.exists() {
+        eprintln!(
+            "skipping serverbox.memory e2e: {} not built (run `python3 scripts/plugin-dev.py build-bundled --docker`)",
+            fsba_path.display()
+        );
+        return;
+    }
+
+    struct MockMemoryHost {
+        non_root_out: std::sync::Mutex<String>,
+        root_out: std::sync::Mutex<Result<String, AppError>>,
+        root_calls: std::sync::atomic::AtomicUsize,
+        metrics: Arc<MetricStore>,
+    }
+
+    #[async_trait]
+    impl AppHost for MockMemoryHost {
+        fn plugin_id(&self) -> Option<&str> {
+            Some("serverbox.memory")
+        }
+
+        fn metric_target(&self) -> Option<String> {
+            Some("srv-mem".into())
+        }
+
+        fn metric_store(&self) -> Option<Arc<MetricStore>> {
+            Some(self.metrics.clone())
+        }
+
+        async fn exec(&self, _cmd: String, _stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
+            let stdout = self.non_root_out.lock().unwrap().clone();
+            Ok(ExecOutput { status: 0, stdout: stdout.into_bytes(), stderr: Vec::new() })
+        }
+
+        async fn exec_root(&self, _cmd: String) -> Result<ExecOutput, AppError> {
+            self.root_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let res = self.root_out.lock().unwrap().clone();
+            match res {
+                Ok(stdout) => {
+                    Ok(ExecOutput { status: 0, stdout: stdout.into_bytes(), stderr: Vec::new() })
+                }
+                Err(err) => Err(err),
+            }
+        }
+    }
+
+    let td = tempfile::tempdir().unwrap();
+    let mgr = PluginManager::new(td.path().to_path_buf()).unwrap();
+    let bytes = std::fs::read(&fsba_path).unwrap();
+    let snap = mgr.install_fsba(&bytes, "en", true).unwrap();
+    assert_eq!(snap.id, "serverbox.memory");
+    assert!(snap.has_native_ui);
+    assert!(snap.has_probes);
+
+    // 0. Host with no DMI/memory hardware hides the card without calling root.
+    let empty_host = Arc::new(MockMemoryHost {
+        non_root_out: std::sync::Mutex::new(String::new()),
+        root_out: std::sync::Mutex::new(Ok(String::new())),
+        root_calls: std::sync::atomic::AtomicUsize::new(0),
+        metrics: Arc::new(MetricStore::new()),
+    });
+    let hidden_card_val = mgr
+        .invoke("serverbox.memory", ExportKind::Ui, "card", &json!({}), empty_host.clone())
+        .await
+        .unwrap();
+    let hidden_card =
+        sbm_app_runtime::ui::parse_ui_tree_str(hidden_card_val.as_str().unwrap()).unwrap();
+    assert!(matches!(hidden_card, sbm_app_runtime::ui::UiNode::Hidden));
+    assert_eq!(empty_host.root_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    let host = Arc::new(MockMemoryHost {
+        non_root_out: std::sync::Mutex::new("__SBM_DMI_LOCKED__:sbm\n".into()),
+        root_out: std::sync::Mutex::new(Err(AppError::PermissionDenied("sudo".into()))),
+        root_calls: std::sync::atomic::AtomicUsize::new(0),
+        metrics: Arc::new(MetricStore::new()),
+    });
+
+    // 1. Validate reactive UI spec against host bounds.
+    let spec_val = mgr
+        .invoke("serverbox.memory", ExportKind::Ui, "spec", &json!({}), host.clone())
+        .await
+        .unwrap();
+    let spec = sbm_app_runtime::ui::parse_ui_spec_str(spec_val.as_str().unwrap()).unwrap();
+    assert_eq!(spec.init_action.as_deref(), Some("init"));
+    assert_eq!(spec.refresh_action.as_deref(), Some("refresh"));
+
+    // 2. Card must be strictly non-root and show lock badge when DMI is locked.
+    let card_val = mgr
+        .invoke("serverbox.memory", ExportKind::Ui, "card", &json!({}), host.clone())
+        .await
+        .unwrap();
+    let card_node = sbm_app_runtime::ui::parse_ui_tree_str(card_val.as_str().unwrap()).unwrap();
+    assert!(!matches!(card_node, sbm_app_runtime::ui::UiNode::Hidden));
+    assert_eq!(host.root_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    // 3. Initial non-root init exposes centered dmiLocked empty state without calling root.
+    let init_val = mgr
+        .invoke(
+            "serverbox.memory",
+            ExportKind::Ui,
+            "action",
+            &json!({"actionId": "init", "payload": "{}"}),
+            host.clone(),
+        )
+        .await
+        .unwrap();
+    let init_res =
+        sbm_app_runtime::ui::parse_ui_action_result_str(init_val.as_str().unwrap()).unwrap();
+    assert_eq!(init_res.patch["dmiLocked"], json!(true));
+    assert_eq!(init_res.patch["lockedUser"], json!("sbm"));
+    assert_eq!(host.root_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    // 4. load_root must propagate Monitor sudo PermissionDenied sentinel so Web Panel prompts.
+    let sudo_err = mgr
+        .invoke(
+            "serverbox.memory",
+            ExportKind::Ui,
+            "action",
+            &json!({"actionId": "load_root", "payload": "{\"lockedUser\":\"sbm\"}"}),
+            host.clone(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            sudo_err,
+            InvokeFailure::Invoke(InvokeError::App(AppError::PermissionDenied(ref m)))
+                if m == "sudo"
+        ),
+        "expected Monitor sudo PermissionDenied sentinel, got: {sudo_err:?}"
+    );
+    assert_eq!(host.root_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    // 4b. Cancelled sudo prompt leaves locked screen clean with zero toast or hint overwrite.
+    *host.root_out.lock().unwrap() = Err(AppError::Cancelled);
+    let cancel_val = mgr
+        .invoke(
+            "serverbox.memory",
+            ExportKind::Ui,
+            "action",
+            &json!({"actionId": "load_root", "payload": "{\"lockedUser\":\"sbm\"}"}),
+            host.clone(),
+        )
+        .await
+        .unwrap();
+    let cancel_res =
+        sbm_app_runtime::ui::parse_ui_action_result_str(cancel_val.as_str().unwrap()).unwrap();
+    assert!(cancel_res.patch.is_empty());
+    assert!(cancel_res.effects.is_empty());
+
+    // 4c. Non-Monitor sudo rejection (e.g. restricted `sbm` service user) surfaces
+    // localized host error as toast and updates lockedHint with sysfs chgrp/chmod guidance.
+    *host.root_out.lock().unwrap() =
+        Err(AppError::PermissionDenied("Sudo authentication failed for sbm".into()));
+    let denied_val = mgr
+        .invoke(
+            "serverbox.memory",
+            ExportKind::Ui,
+            "action",
+            &json!({"actionId": "load_root", "payload": "{\"lockedUser\":\"sbm\"}"}),
+            host.clone(),
+        )
+        .await
+        .unwrap();
+    let denied_res =
+        sbm_app_runtime::ui::parse_ui_action_result_str(denied_val.as_str().unwrap()).unwrap();
+    assert!(
+        denied_res.patch["lockedHint"]
+            .as_str()
+            .is_some_and(|s| s.contains("sbm")
+                && s.contains(
+                    "chgrp <group> /sys/firmware/dmi/tables/DMI && chmod 0440 /sys/firmware/dmi/tables/DMI"
+                )),
+        "expected sysfs chgrp/chmod guidance for sbm, got: {:?}",
+        denied_res.patch
+    );
+
+    // 5. Successful root elevation populates slots, stats, metrics, and DIMM inspector sheet.
+    *host.root_out.lock().unwrap() = Ok(concat!(
+        "Handle 0x0010, DMI type 16, 23 bytes\n",
+        "Physical Memory Array\n",
+        "\tUse: System Memory\n",
+        "\tError Correction Type: Multi-bit ECC\n",
+        "\tMaximum Capacity: 128 GB\n",
+        "\tNumber Of Devices: 2\n",
+        "\n",
+        "Handle 0x0011, DMI type 17, 92 bytes\n",
+        "Memory Device\n",
+        "\tArray Handle: 0x0010\n",
+        "\tSize: 32 GB\n",
+        "\tForm Factor: DIMM\n",
+        "\tLocator: DIMM_A2\n",
+        "\tBank Locator: BANK 0\n",
+        "\tType: DDR5\n",
+        "\tSpeed: 5600 MT/s\n",
+        "\tManufacturer: 0x80CE\n",
+        "\tPart Number: M323R4GA3BB0-CQKOL\n",
+        "\tConfigured Memory Speed: 4800 MT/s\n",
+        "\tConfigured Voltage: 1.1 V\n",
+        "\n",
+        "Handle 0x0012, DMI type 17, 92 bytes\n",
+        "Memory Device\n",
+        "\tArray Handle: 0x0010\n",
+        "\tSize: No Module Installed\n",
+        "\tForm Factor: DIMM\n",
+        "\tLocator: DIMM_A1\n",
+    )
+    .into());
+    let root_val = mgr
+        .invoke(
+            "serverbox.memory",
+            ExportKind::Ui,
+            "action",
+            &json!({"actionId": "load_root", "payload": "{}"}),
+            host.clone(),
+        )
+        .await
+        .unwrap();
+    let root_res =
+        sbm_app_runtime::ui::parse_ui_action_result_str(root_val.as_str().unwrap()).unwrap();
+    assert_eq!(root_res.patch["dmiLocked"], json!(false));
+    assert_eq!(root_res.patch["slotsValue"], json!("1 / 2"));
+    assert_eq!(root_res.patch["capacityValue"], json!("32 GiB"));
+    assert_eq!(root_res.patch["speedValue"], json!("4800 MT/s"));
+    assert_eq!(root_res.patch["rows"].as_array().unwrap().len(), 2);
+
+    // Non-root refresh afterward must NOT clobber unlocked page state or MetricStore.
+    let after_refresh_val = mgr
+        .invoke(
+            "serverbox.memory",
+            ExportKind::Ui,
+            "action",
+            &json!({"actionId": "refresh", "payload": "{}"}),
+            host.clone(),
+        )
+        .await
+        .unwrap();
+    let after_refresh_res =
+        sbm_app_runtime::ui::parse_ui_action_result_str(after_refresh_val.as_str().unwrap())
+            .unwrap();
+    assert!(
+        after_refresh_res.patch.is_empty(),
+        "expected non-root refresh to preserve unlocked page state, got: {:?}",
+        after_refresh_res.patch
+    );
+    let stored = host.metrics.host_query_latest("srv-mem", "plugin.serverbox.memory.");
+    assert!(
+        stored.iter().any(|s| s.key == "plugin.serverbox.memory.installed_count"
+            && matches!(s.value, MetricValue::Gauge(v) if (v - 1.0).abs() < 0.01)),
+        "expected unlocked installed_count=1 preserved after non-root refresh, got: {stored:?}"
+    );
+    let unlocked_card_val = mgr
+        .invoke("serverbox.memory", ExportKind::Ui, "card", &json!({}), host.clone())
+        .await
+        .unwrap();
+    assert!(unlocked_card_val.as_str().unwrap().contains("32 GiB"));
+
+    let inspect_val = mgr
+        .invoke(
+            "serverbox.memory",
+            ExportKind::Ui,
+            "action",
+            &json!({
+                "actionId": "inspect_slot",
+                "payload": json!({
+                    "id": "slot:0",
+                    "rawInventoryJson": root_res.patch["rawInventoryJson"],
+                }).to_string(),
+            }),
+            host.clone(),
+        )
+        .await
+        .unwrap();
+    let inspect_res =
+        sbm_app_runtime::ui::parse_ui_action_result_str(inspect_val.as_str().unwrap()).unwrap();
+    assert_eq!(inspect_res.patch["sheetTitle"], json!("Samsung · M323R4GA3BB0-CQKOL"));
+    assert!(!inspect_res.effects.is_empty());
+
+    // 6. Probes export declares non-root OS probes and parses macOS payload into MetricStore.
+    let darwin_plan = mgr.plan_probes("srv-mac", "darwin", true, 10_000).await;
+    assert_eq!(darwin_plan.items.len(), 1);
+    assert!(!darwin_plan.items[0].required_permissions.iter().any(|p| p == "root"));
+    let linux_plan = mgr.plan_probes("srv-lin", "linux", true, 10_000).await;
+    assert_eq!(linux_plan.items.len(), 1);
+    assert!(!linux_plan.items[0].required_permissions.iter().any(|p| p == "root"));
+    let win_plan = mgr.plan_probes("srv-win", "windows", true, 10_000).await;
+    assert_eq!(win_plan.items.len(), 1);
+    assert!(!win_plan.items[0].required_permissions.iter().any(|p| p == "root"));
+
+    let probe_host = Arc::new(MockMemoryHost {
+        non_root_out: std::sync::Mutex::new(String::new()),
+        root_out: std::sync::Mutex::new(Ok(String::new())),
+        root_calls: std::sync::atomic::AtomicUsize::new(0),
+        metrics: Arc::new(MetricStore::new()),
+    });
+    let macos_payload =
+        r#"{"SPMemoryDataType":[{"dimm_manufacturer":"Micron","dimm_type":"LPDDR5","SPMemoryDataType":"64 GB"}]}"#;
+    mgr.invoke_probe_parse(
+        "serverbox.memory",
+        None,
+        &[sbm_app_runtime::probes::ProbeResult {
+            probe_id: "memory-darwin".into(),
+            payload: sbm_app_runtime::probes::ProbePayload::CmdOutput(
+                sbm_app_runtime::probes::ProbeCmdOutput {
+                    status: 0,
+                    stdout: macos_payload.as_bytes().to_vec(),
+                    stderr: Vec::new(),
+                },
+            ),
+        }],
+        probe_host.clone(),
+        None,
+    )
+    .await
+    .unwrap();
+    let probe_metrics =
+        probe_host.metrics.host_query_latest("srv-mem", "plugin.serverbox.memory.");
+    assert!(
+        probe_metrics.iter().any(|s| s.key == "plugin.serverbox.memory.summary"
+            && matches!(&s.value, MetricValue::State(v) if v == "LPDDR5")),
+        "expected LPDDR5 summary from probes.parse, got: {probe_metrics:?}"
+    );
+
+    // 7. API export handles macOS Apple Silicon JSON cleanly.
+    *host.non_root_out.lock().unwrap() = macos_payload.into();
+    let api_val = mgr
+        .invoke("serverbox.memory", ExportKind::Api, "getMemoryHardware", &json!({}), host.clone())
+        .await
+        .unwrap();
+    let api_json: serde_json::Value = serde_json::from_str(api_val.as_str().unwrap()).unwrap();
+    assert!(api_json.get("totalSlots").is_none());
+    assert_eq!(api_json["slots"][0]["manufacturer"], json!("Micron"));
+    assert_eq!(api_json["slots"][0]["memType"], json!("LPDDR5"));
+}

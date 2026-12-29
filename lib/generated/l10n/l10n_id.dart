@@ -7778,4 +7778,107 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Tambah rute cadangan';
+
+  @override
+  String get smoothChart => 'Grafik halus';
+
+  @override
+  String get smoothChartTip =>
+      'Gambar garis riwayat metrik dengan kurva halus, bukan segmen garis lurus';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Autentikasi sudo gagal atau akun ini tidak diizinkan menjalankan sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Autentikasi sudo gagal atau akun $user tidak diizinkan menjalankan sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo tidak tersedia di host ini.';
+
+  @override
+  String get pluginDeps => 'Dependensi';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Alat wajib tidak ditemukan: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '$count alat opsional belum terpasang';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Alat terlalu lama: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Terpasang';
+
+  @override
+  String get pluginDepsOutdated => 'Kedaluwarsa';
+
+  @override
+  String get pluginDepsManual => 'Manual';
+
+  @override
+  String get pluginDepsRequired => 'Wajib';
+
+  @override
+  String get pluginDepsOptional => 'Opsional';
+
+  @override
+  String get pluginDepsRecommended => 'Disarankan';
+
+  @override
+  String get pluginDepsCommand => 'Perintah persis';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Pasang ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count paket';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Hanya manual';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Repositori mungkin tidak dapat dijangkau atau EOL — salin perintah untuk dijalankan di terminal.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'Semua dependensi terpasang';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'Konfigurasi server tujuan telah berubah; periksa ulang dependensi sebelum menginstal.';
+
+  @override
+  String get drive => 'Disk';
+
+  @override
+  String get interface => 'Antarmuka';
+
+  @override
+  String get link => 'Koneksi';
+
+  @override
+  String get metric => 'Metrik';
+
+  @override
+  String get detail => 'Rincian';
+
+  @override
+  String get guest => 'Guest';
 }

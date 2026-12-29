@@ -12,16 +12,20 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/virt/virt.dart';
+import 'package:server_box/data/model/virt/virt_backup.dart';
+import 'package:server_box/data/model/virt/virt_console.dart';
 import 'package:server_box/data/model/virt/virt_hardware.dart';
 import 'package:server_box/data/model/virt/virt_manage.dart';
 import 'package:server_box/data/model/virt/virt_resources.dart';
 import 'package:server_box/data/provider/server/single.dart';
+import 'package:server_box/data/provider/virt/backend.dart';
 import 'package:server_box/data/provider/virt/pve_backend.dart';
 import 'package:server_box/data/provider/virt/virt.dart';
 import 'package:server_box/data/res/status.dart';
@@ -1053,6 +1057,112 @@ void main() {
     expect(c.read(provider).error, isNull);
     expect(c.read(provider).data?.guests, hasLength(3));
     expect(exec.calls.last.stdin, 'pw\n');
+  });
+
+  group('backend capability separation and defaults', () {
+    final unsupported = isA<VirtErr>().having(
+      (e) => e.type,
+      'type',
+      VirtErrType.unsupported,
+    );
+
+    test('libvirt host uses VirtBackend defaults and VirtBackupBackend capability checks', () async {
+      _seedSpi('kvm');
+      final c = container({'kvm': _Exec((_) => _ok(_overview()))});
+      final provider = virtHostProvider('kvm');
+      final sub = c.listen(provider, (_, _) {});
+      addTearDown(sub.close);
+      await _until(() => c.read(provider).data != null);
+
+      final notifier = c.read(provider.notifier);
+      expect(notifier.backend, isNot(isA<VirtBackupBackend>()));
+
+      // Default capability methods inherited from VirtBackend.
+      expect(await notifier.nextVmid(), isNull);
+      expect(await notifier.networkChanges(), isEmpty);
+      await expectLater(notifier.makeTemplate(_run), throwsA(unsupported));
+
+      // Backup read-only listings return empty; backup actions fail unsupported.
+      expect(await notifier.backupJobs(_run), isEmpty);
+      expect(await notifier.allBackupJobs(), isEmpty);
+      expect(await notifier.backupStorages(_run), isEmpty);
+      expect(await notifier.allBackupStorages(), isEmpty);
+
+      const job = VirtBackupJob(id: 'j1');
+      const jobEdit = VirtBackupJobEdit(
+        node: 'pve',
+        storage: 'local',
+        schedule: 'daily',
+      );
+      const backup = VirtBackup(
+        id: 'local:backup/vzdump-qemu-100.vma.zst',
+        storage: 'local',
+        node: 'pve',
+      );
+      for (final call in [
+        () => notifier.backups(_run),
+        () => notifier.checkSchedule('daily'),
+        () => notifier.editBackupJob(jobEdit),
+        () => notifier.deleteBackupJob(job),
+        () => notifier.runBackupJob(job),
+        () => notifier.backup(_run, const VirtBackupRequest(storage: 'local')),
+        () => notifier.restoreBackup(_run, backup),
+        () => notifier.editBackup(
+          backup,
+          const VirtBackupEdit(notes: 'n', protected: false),
+        ),
+        () => notifier.deleteBackup(_run, backup),
+      ]) {
+        await expectLater(call(), throwsA(unsupported));
+      }
+
+      // PVE-only interactive and console methods fail unsupported without
+      // clobbering host error state.
+      await expectLater(notifier.submitTfa('123456'), throwsA(unsupported));
+      expect(c.read(provider).error, isNull);
+      await expectLater(notifier.confirmCert('aa' * 32), throwsA(unsupported));
+      await expectLater(
+        notifier.openPveConsole(
+          const PveTermConsole(
+            node: 'pve',
+            guestKind: VirtGuestKind.qemu,
+            vmid: 100,
+            port: 5900,
+            ticket: 't',
+            user: 'root@pam',
+          ),
+        ),
+        throwsA(unsupported),
+      );
+    });
+
+    test('PVE host implements VirtBackupBackend and rejects libvirt-only defaults', () async {
+      _seedSpi('pve');
+      Stores.pve.put('pve', const PveConfig(addr: 'https://127.0.0.1:1'));
+      final c = container({'pve': _Exec((_) => fail('not probed'))});
+      final provider = virtHostProvider('pve');
+      final sub = c.listen(provider, (_, _) {});
+      addTearDown(sub.close);
+
+      final notifier = c.read(provider.notifier);
+      expect(notifier.backend, isA<VirtBackupBackend>());
+
+      await expectLater(
+        notifier.backend.snapshotChain(
+          const VirtGuest(
+            id: 'qemu/100',
+            name: 'vm',
+            kind: VirtGuestKind.qemu,
+            state: VirtGuestState.running,
+          ),
+        ),
+        throwsA(unsupported),
+      );
+
+      SudoPassword.forget('pve');
+      await expectLater(notifier.provideSudoPassword('secret'), throwsA(unsupported));
+      expect(SudoPassword.typed('pve'), isNull);
+    });
   });
 }
 

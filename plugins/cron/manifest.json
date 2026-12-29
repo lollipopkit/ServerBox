@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "cron",
-  "version": "0.2.4",
+  "version": "0.2.6",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -61,5 +61,31 @@
   "hosts": [
     "app",
     "monitor"
+  ],
+  "dependencies": [
+    {
+      "tool": "crontab",
+      "required": true,
+      "os": ["linux"],
+      "purpose": {
+        "en": "Read and update user cron schedules",
+        "zh": "读取与更新用户 cron 定时任务",
+        "zh-TW": "讀取與更新使用者 cron 排程工作",
+        "az": "İstifadəçi cron cədvəllərini oxuyun və yeniləyin",
+        "de": "Benutzer-Cron-Zeitpläne lesen und aktualisieren",
+        "es": "Leer y actualizar tareas cron del usuario",
+        "fa": "خواندن و به‌روزرسانی زمان‌بندی‌های cron کاربر",
+        "fr": "Lire et mettre à jour les tâches cron utilisateur",
+        "id": "Baca dan perbarui jadwal cron pengguna",
+        "it": "Leggi e aggiorna le pianificazioni cron utente",
+        "ja": "ユーザーの cron スケジュールを読み取り・更新",
+        "ko": "사용자 cron 일정 읽기 및 업데이트",
+        "nl": "Cron-taken van gebruiker lezen en bijwerken",
+        "pt": "Ler e atualizar agendamentos cron do usuário",
+        "ru": "Чтение и обновление задач cron пользователя",
+        "tr": "Kullanıcı cron zamanlamalarını oku ve güncelle",
+        "uk": "Читання та оновлення завдань cron користувача"
+      }
+    }
   ]
 }

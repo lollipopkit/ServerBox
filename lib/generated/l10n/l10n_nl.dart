@@ -7898,4 +7898,113 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Alternatieve route toevoegen';
+
+  @override
+  String get smoothChart => 'Vloeiende grafieken';
+
+  @override
+  String get smoothChartTip =>
+      'Teken historische metrieklijnen met vloeiende curven in plaats van rechte lijnstukken';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Sudo-authenticatie is mislukt of dit account mag sudo niet uitvoeren.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Sudo-authenticatie is mislukt of account $user mag sudo niet uitvoeren.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo is niet beschikbaar op deze host.';
+
+  @override
+  String get pluginDeps => 'Afhankelijkheden';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Vereiste tools ontbreken: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count optionele tools ontbreken',
+      one: '1 optionele tool ontbreekt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Verouderde tool: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Geïnstalleerd';
+
+  @override
+  String get pluginDepsOutdated => 'Verouderd';
+
+  @override
+  String get pluginDepsManual => 'Handmatig';
+
+  @override
+  String get pluginDepsRequired => 'Vereist';
+
+  @override
+  String get pluginDepsOptional => 'Optioneel';
+
+  @override
+  String get pluginDepsRecommended => 'Aanbevolen';
+
+  @override
+  String get pluginDepsCommand => 'Exact commando';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Installeren ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count pakketten';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Alleen handmatig';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Repository mogelijk onbereikbaar of EOL — kopieer het commando om in de terminal te controleren.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'Alle afhankelijkheden geïnstalleerd';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'De configuratie van de doelserver is gewijzigd; controleer afhankelijkheden opnieuw voordat je installeert.';
+
+  @override
+  String get drive => 'Schijf';
+
+  @override
+  String get interface => 'Interface';
+
+  @override
+  String get link => 'Verbinding';
+
+  @override
+  String get metric => 'Metriek';
+
+  @override
+  String get detail => 'Details';
+
+  @override
+  String get guest => 'Gast';
 }

@@ -44,6 +44,7 @@ export type UiActionSpec =
     }
   | { kind: 'popPage' }
   | { kind: 'copy'; text: string }
+  | { kind: 'openDeps'; tools?: string[] }
   | {
       kind: 'remote'
       action: string
@@ -373,6 +374,7 @@ export type UiEffect =
   | { type: 'copy'; text: string }
   | { type: 'trigger'; action: string }
   | { type: 'runJob'; method: string; args?: Record<string, unknown>; title?: string }
+  | { type: 'openDeps'; tools?: string[] }
 
 export interface UiActionResult {
   patch: Record<string, unknown>

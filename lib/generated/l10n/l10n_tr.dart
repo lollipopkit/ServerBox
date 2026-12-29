@@ -7783,4 +7783,108 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Yedek rota ekle';
+
+  @override
+  String get smoothChart => 'Yumuşak grafikler';
+
+  @override
+  String get smoothChartTip =>
+      'Metrik geçmişi çizgilerini düz parçalar yerine yumuşak eğrilerle çiz';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'sudo kimlik doğrulaması başarısız oldu veya bu hesabın sudo yetkisi yok.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo kimlik doğrulaması başarısız oldu veya $user hesabının sudo yetkisi yok.';
+  }
+
+  @override
+  String get pluginSudoUnavailable =>
+      'Bu ana bilgisayarda sudo kullanılamıyor.';
+
+  @override
+  String get pluginDeps => 'Bağımlılıklar';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Gerekli araçlar eksik: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '$count isteğe bağlı araç eksik';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Eski araç sürümü: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Kurulu';
+
+  @override
+  String get pluginDepsOutdated => 'Eski';
+
+  @override
+  String get pluginDepsManual => 'Manuel';
+
+  @override
+  String get pluginDepsRequired => 'Gerekli';
+
+  @override
+  String get pluginDepsOptional => 'İsteğe bağlı';
+
+  @override
+  String get pluginDepsRecommended => 'Önerilen';
+
+  @override
+  String get pluginDepsCommand => 'Tam komut';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Kur ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count paket';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Yalnızca manuel';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Depo erişilemiyor veya destek süresi dolmuş olabilir — terminalde incelemek için komutu kopyalayın.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'Tüm bağımlılıklar kurulu';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'Hedef sunucu yapılandırması değişti; yüklemeden önce bağımlılıkları yeniden denetleyin.';
+
+  @override
+  String get drive => 'Sürücü';
+
+  @override
+  String get interface => 'Arayüz';
+
+  @override
+  String get link => 'Bağlantı';
+
+  @override
+  String get metric => 'Metrik';
+
+  @override
+  String get detail => 'Ayrıntı';
+
+  @override
+  String get guest => 'Konuk';
 }

@@ -7783,4 +7783,107 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Ehtiyat marşrut əlavə et';
+
+  @override
+  String get smoothChart => 'Hamar qrafiklər';
+
+  @override
+  String get smoothChartTip =>
+      'Metrika tarixçəsi xətlərini düz parçalar əvəzinə hamar əyrilərlə çək';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'sudo autentifikasiyası uğursuz oldu və ya bu hesabın sudo icazəsi yoxdur.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo autentifikasiyası uğursuz oldu və ya $user hesabının sudo icazəsi yoxdur.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'Bu hostda sudo əlçatan deyil.';
+
+  @override
+  String get pluginDeps => 'Asılılıqlar';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Tələb olunan alətlər çatışmır: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '$count isteğe bağlı alət çatışmır';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Köhnəlmiş alət: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Quraşdırılıb';
+
+  @override
+  String get pluginDepsOutdated => 'Köhnəlmiş';
+
+  @override
+  String get pluginDepsManual => 'Əl ilə';
+
+  @override
+  String get pluginDepsRequired => 'Tələb olunur';
+
+  @override
+  String get pluginDepsOptional => 'İsteğe bağlı';
+
+  @override
+  String get pluginDepsRecommended => 'Tövsiyə edilir';
+
+  @override
+  String get pluginDepsCommand => 'Dəqiq əmr';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Quraşdır ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count paket';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Yalnız əl ilə';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Repozitoriya əlçatmaz və ya köhnəlmiş ola bilər — əmri terminalda yoxlamaq üçün kopyalayın.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'Bütün asılılıqlar quraşdırılıb';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'Hədəf server konfiqurasiyası dəyişib; quraşdırmadan əvvəl asılılıqları yenidən yoxlayın.';
+
+  @override
+  String get drive => 'Disk';
+
+  @override
+  String get interface => 'İnterfeys';
+
+  @override
+  String get link => 'Bağlantı';
+
+  @override
+  String get metric => 'Metrika';
+
+  @override
+  String get detail => 'Təfərrüat';
+
+  @override
+  String get guest => 'Qonaq';
 }

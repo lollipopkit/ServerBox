@@ -1,12 +1,13 @@
 import 'package:flutter/widgets.dart';
 import 'package:server_box/view/page/file/args.dart';
+import 'package:server_box/view/page/server/edit/edit_args.dart';
 import 'package:server_box/view/page/ssh/page/args.dart';
 
 /// Peer-page navigation delegates registered at app startup (`installAppRoutes`).
 ///
 /// Keeps mutual page transitions (`SFTP <-> SSH`, `TransferList -> LocalFile`,
-/// `sendTo -> LocalFile/ServerFile`) acyclic without losing `AppRoute.go`
-/// behavior or predictive-back transitions.
+/// `sendTo -> LocalFile/ServerFile`, `Route/Tailscale -> ServerEdit`) acyclic
+/// without losing `AppRoute.go` behavior or predictive-back transitions.
 abstract final class AppRoutes {
   static Future<void> Function(BuildContext context, SshPageArgs args)?
   _openSsh;
@@ -14,6 +15,8 @@ abstract final class AppRoutes {
   _openLocalFiles;
   static Future<String?> Function(BuildContext context, ServerFilePageArgs args)?
   _openServerFiles;
+  static Future<bool?> Function(BuildContext context, ServerEditArgs? args)?
+  _openServerEdit;
 
   static void register({
     required Future<void> Function(BuildContext context, SshPageArgs args)
@@ -25,10 +28,13 @@ abstract final class AppRoutes {
     openLocalFiles,
     required Future<String?> Function(BuildContext context, ServerFilePageArgs args)
     openServerFiles,
+    required Future<bool?> Function(BuildContext context, ServerEditArgs? args)
+    openServerEdit,
   }) {
     _openSsh = openSsh;
     _openLocalFiles = openLocalFiles;
     _openServerFiles = openServerFiles;
+    _openServerEdit = openServerEdit;
   }
 
   static Future<void> openSsh(BuildContext context, SshPageArgs args) {
@@ -60,6 +66,19 @@ abstract final class AppRoutes {
     if (fn == null) {
       throw StateError(
         'AppRoutes.openServerFiles used before installAppRoutes()',
+      );
+    }
+    return fn(context, args);
+  }
+
+  static Future<bool?> openServerEdit(
+    BuildContext context, [
+    ServerEditArgs? args,
+  ]) {
+    final fn = _openServerEdit;
+    if (fn == null) {
+      throw StateError(
+        'AppRoutes.openServerEdit used before installAppRoutes()',
       );
     }
     return fn(context, args);

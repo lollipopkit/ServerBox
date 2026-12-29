@@ -17,7 +17,8 @@ import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/server/edit/edit.dart';
+import 'package:server_box/view/page/routes.dart';
+import 'package:server_box/view/page/server/edit/edit_args.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/search_pill.dart';
@@ -620,7 +621,7 @@ class _SharedCredentialEditPageState
   }
 
   void _openServer(Spi spi) {
-    ServerEditPage.route.go(context, args: ServerEditArgs(spi));
+    AppRoutes.openServerEdit(context, ServerEditArgs(spi));
   }
 
   Future<void> _onDelete(rc.Credential existing) async {

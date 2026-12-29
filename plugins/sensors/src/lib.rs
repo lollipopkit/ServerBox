@@ -1,92 +1,73 @@
 //! Standalone `serverbox.sensors` plugin for ServerBox App & Monitor.
 //!
-//! Zero host crate dependencies: collects Linux `lm-sensors` and Windows WMI
-//! `Win32_TemperatureProbe` readings via host-orchestrated probes, publishes
+//! Zero host crate dependencies: collects Linux `lm-sensors`/sysfs and Windows
+//! WMI thermal zone / `Win32_TemperatureProbe` readings via host-orchestrated
+//! probes, publishes
 //! numeric temperature series (`plugin.serverbox.sensors.*`), auto-hides `card()` on
 //! hosts without hardware sensors, and renders a reactive sensor explorer with
 //! multi-day history charts on Monitor-backed hosts.
 
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 pub mod model;
 
+use l10n::L10n;
 use model::{SensorChip, SensorKind};
 #[cfg(target_arch = "wasm32")]
 use model::summarize;
 use sbm_plugin_sdk::{
     UiActionResult, UiActionSpec, UiChartSeries, UiDerived, UiDerivedOp, UiHeaderAction, UiNode,
     UiOption, UiSpec, UiTone,
-    i18n::{Lang, pick_zh_tw},
+    i18n::Lang,
 };
 use serde_json::{Value, json};
 
 #[cfg(target_arch = "wasm32")]
 const MAX_METRIC_SENSORS: usize = 32;
 #[cfg(target_arch = "wasm32")]
-const SENSORS_PROBE_VER: f64 = 2.0;
+const SENSORS_PROBE_VER: f64 = 3.0;
 
 fn patch_from(obj: Value) -> UiActionResult {
     UiActionResult::from_object(obj)
 }
 
 pub fn build_spec(lang: Lang) -> UiSpec {
+    let t = L10n(lang);
     let root = UiNode::column(
         10.0,
         vec![
             UiNode::time_series_chart_builder(vec![
-                UiChartSeries::metric(
-                    pick_zh_tw(lang, "Peak", "最高", "最高"),
-                    "plugin.serverbox.sensors.max_temp",
-                )
-                .with_tone(UiTone::Warning),
+                UiChartSeries::metric(t.peak(), "plugin.serverbox.sensors.max_temp")
+                    .with_tone(UiTone::Warning),
             ])
-            .title(pick_zh_tw(
-                lang,
-                "Peak Sensor Temperature",
-                "最高传感器温度",
-                "最高感測器溫度",
-            ))
+            .title(t.peak_sensor_temp())
             .window_secs(300)
             .unit("°C")
             .height(150.0)
             .build(),
-            UiNode::search_bar(
-                "sensors_search",
-                "query",
-                pick_zh_tw(
-                    lang,
-                    "Filter chips, adapters, or sensor labels...",
-                    "筛选芯片、适配器或传感器名称...",
-                    "篩選晶片、介面卡或感測器名稱...",
-                ),
-            ),
+            UiNode::search_bar("sensors_search", "query", t.filter_placeholder()),
             UiNode::chip_group(
                 "kind_filter",
                 vec![
-                    UiOption::new("all", pick_zh_tw(lang, "All", "全部", "全部")),
-                    UiOption::new("temp", pick_zh_tw(lang, "Temp", "温度", "溫度")),
-                    UiOption::new("fan", pick_zh_tw(lang, "Fan", "风扇", "風扇")),
-                    UiOption::new("power", pick_zh_tw(lang, "Power", "功耗", "功耗")),
-                    UiOption::new("voltage", pick_zh_tw(lang, "Voltage", "电压", "電壓")),
+                    UiOption::new("all", t.common().all()),
+                    UiOption::new("temp", t.kind_temp()),
+                    UiOption::new("fan", t.kind_fan()),
+                    UiOption::new("power", t.kind_power()),
+                    UiOption::new("voltage", t.kind_voltage()),
                 ],
             )
             .selected(["all"])
             .bind("kindFilter")
             .build(),
-            UiNode::section_header_bound(
-                pick_zh_tw(lang, "Readings", "读数", "讀數"),
-                "filteredCount",
-            ),
+            UiNode::section_header_bound(t.readings(), "filteredCount"),
             UiNode::item_list("sensors_list", "filteredRows", "id", "title")
                 .subtitle_field("subtitle")
                 .subtitle_monospace(true)
                 .badge_field("badge")
                 .tag_field("tag")
                 .meta_field("meta")
-                .empty_text(pick_zh_tw(
-                    lang,
-                    "No hardware sensors detected",
-                    "未检测到硬件传感器",
-                    "未偵測到硬體感測器",
-                ))
+                .empty_text(t.no_sensors())
                 .empty_icon("thermostat")
                 .build(),
         ],
@@ -97,7 +78,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .refresh_action("refresh")
         .header_action(UiHeaderAction::new(
             "refresh",
-            pick_zh_tw(lang, "Refresh", "刷新", "重新整理"),
+            t.common().refresh(),
             "refresh",
             UiActionSpec::remote("refresh"),
         ))
@@ -127,12 +108,13 @@ const MAX_LABEL_BYTES: usize = 64;
 pub use sbm_plugin_sdk::text::truncate_utf8;
 
 fn sensor_kind_label(kind: SensorKind, lang: Lang) -> &'static str {
+    let t = L10n(lang);
     match kind {
-        SensorKind::Temp => pick_zh_tw(lang, "Temp", "温度", "溫度"),
-        SensorKind::Fan => pick_zh_tw(lang, "Fan", "风扇", "風扇"),
-        SensorKind::Voltage => pick_zh_tw(lang, "Voltage", "电压", "電壓"),
-        SensorKind::Power => pick_zh_tw(lang, "Power", "功耗", "功耗"),
-        SensorKind::Other => pick_zh_tw(lang, "Other", "其他", "其他"),
+        SensorKind::Temp => t.kind_temp(),
+        SensorKind::Fan => t.kind_fan(),
+        SensorKind::Voltage => t.kind_voltage(),
+        SensorKind::Power => t.kind_power(),
+        SensorKind::Other => t.common().other(),
     }
 }
 
@@ -203,19 +185,12 @@ pub fn build_card_node(
                 .build(),
         );
     }
+    let t = L10n(lang);
     let caption = match (chip_count, hottest_label) {
-        (n, Some(lbl)) if n > 0 => match lang {
-            Lang::Zh => format!("{n} 个芯片 · {lbl}"),
-            Lang::ZhTw => format!("{n} 個晶片 · {lbl}"),
-            _ => format!("{n} chips · {lbl}"),
-        },
-        (n, None) if n > 0 => match lang {
-            Lang::Zh => format!("{n} 个传感器芯片"),
-            Lang::ZhTw => format!("{n} 個感測器晶片"),
-            _ => format!("{n} sensor chips"),
-        },
+        (n, Some(lbl)) if n > 0 => t.chips_hottest(n, lbl),
+        (n, None) if n > 0 => t.sensor_chips_count(n),
         (_, Some(lbl)) => lbl.to_string(),
-        _ => pick_zh_tw(lang, "Hardware sensors", "硬件传感器", "硬體感測器").to_string(),
+        _ => t.hardware_sensors().to_string(),
     };
     row.push(UiNode::text(caption).style("caption").build());
     UiNode::column(
@@ -223,7 +198,7 @@ pub fn build_card_node(
         vec![
             UiNode::row(8.0, row),
             UiNode::sparkline_builder()
-                .label(pick_zh_tw(lang, "Peak", "最高", "最高"))
+                .label(t.peak())
                 .metric_key("plugin.serverbox.sensors.max_temp")
                 .window_secs(300)
                 .tone_opt(max_temp.map(temp_tone))
@@ -257,7 +232,7 @@ mod guest {
     fn probe_live_chips() -> Result<Vec<SensorChip>, Error> {
         let out = shell::exec(model::LIVE_SENSORS_CMD, None)?;
         let stdout = String::from_utf8_lossy(&out.stdout);
-        let trimmed = stdout.trim();
+        let trimmed = stdout.trim_start_matches('\u{FEFF}').trim();
         if out.status != 0 {
             if trimmed.is_empty() {
                 // Fallback for native Windows hosts (`cmd.exe` rejects POSIX syntax).
@@ -266,7 +241,7 @@ mod guest {
                     return Err(Error::Internal("sensors live probe failed".into()));
                 }
                 let win_stdout = String::from_utf8_lossy(&win_out.stdout);
-                let win_trimmed = win_stdout.trim();
+                let win_trimmed = win_stdout.trim_start_matches('\u{FEFF}').trim();
                 if win_trimmed.is_empty() {
                     return Ok(Vec::new());
                 }
@@ -431,11 +406,11 @@ mod guest {
                             }
                         }
                         let node = build_card_node(
-                chip_count,
-                max_temp,
-                hottest_label.as_deref(),
-                current_lang(),
-            );
+                            chip_count,
+                            max_temp,
+                            hottest_label.as_deref(),
+                            current_lang(),
+                        );
                         return serde_json::to_string(&node)
                             .map_err(|e| Error::Internal(e.to_string()));
                     }
@@ -470,7 +445,7 @@ mod guest {
                     priority: 90,
                     dedup_key: Some("linux:lm-sensors".into()),
                     requires_root: false,
-                    timeout_ms: 4000,
+                    timeout_ms: 8000,
                 },
                 probes::ProbeDef {
                     id: "win-sensors".into(),
@@ -480,7 +455,7 @@ mod guest {
                     priority: 90,
                     dedup_key: Some("windows:wmi-temp-probe".into()),
                     requires_root: false,
-                    timeout_ms: 5000,
+                    timeout_ms: 8000,
                 },
             ])
         }
@@ -494,9 +469,16 @@ mod guest {
                     continue;
                 }
                 let stdout = String::from_utf8_lossy(&out.stdout);
+                let trimmed = stdout.trim_start_matches('\u{FEFF}').trim();
                 let chips = match item.probe_id.as_str() {
-                    "lm-sensors" => model::parse_lm_sensors(&stdout),
-                    "win-sensors" => model::parse_windows_probes(&stdout),
+                    "lm-sensors" => {
+                        if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                            model::parse_windows_probes(trimmed)
+                        } else {
+                            model::parse_lm_sensors(&stdout)
+                        }
+                    }
+                    "win-sensors" => model::parse_windows_probes(trimmed),
                     _ => continue,
                 };
                 publish_chips(&chips)?;

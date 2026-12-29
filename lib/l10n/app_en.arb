@@ -9362,5 +9362,107 @@
   "routeFailedAddFallback": "Add fallback route",
   "@routeFailedAddFallback": {
     "description": "Action button on a failed private-LAN connection notice to add a WAN fallback route."
+  },
+  "smoothChart": "Smooth charts",
+  "@smoothChart": {
+    "description": "Setting title for drawing metric history charts with smooth curves."
+  },
+  "smoothChartTip": "Draw metric history lines with smooth curves instead of straight segments",
+  "@smoothChartTip": {
+    "description": "Help text for the smooth charts setting."
+  },
+  "pluginSudoAuthFailed": "Sudo authentication failed or this account is not allowed to run sudo.",
+  "@pluginSudoAuthFailed": {
+    "description": "Error when sudo authentication fails or the account lacks sudo privileges for a plugin root command."
+  },
+  "pluginSudoAuthFailedFor": "Sudo authentication failed, or account {user} is not allowed to run sudo.",
+  "@pluginSudoAuthFailedFor": {
+    "description": "Error when sudo authentication fails or the named OS account lacks sudo privileges for a plugin root command.",
+    "placeholders": {
+      "user": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginSudoUnavailable": "Sudo is unavailable on this host.",
+  "@pluginSudoUnavailable": {
+    "description": "Error when sudo cannot be executed on the target host for a plugin root command."
+  },
+  "pluginDeps": "Dependencies",
+  "pluginDepsMissingRequired": "Missing required tools: {tools}",
+  "@pluginDepsMissingRequired": {
+    "placeholders": {
+      "tools": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginDepsMissingOptionalCount": "{count, plural, =1{1 optional tool missing} other{{count} optional tools missing}}",
+  "@pluginDepsMissingOptionalCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pluginDepsOutdatedRequired": "Outdated tool: {tool}",
+  "@pluginDepsOutdatedRequired": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginDepsInstalled": "Installed",
+  "pluginDepsOutdated": "Outdated",
+  "pluginDepsManual": "Manual",
+  "pluginDepsRequired": "Required",
+  "pluginDepsOptional": "Optional",
+  "pluginDepsRecommended": "Recommended",
+  "pluginDepsCommand": "Exact command",
+  "pluginDepsInstallCount": "Install ({count})",
+  "@pluginDepsInstallCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pluginDepsDeduplicated": "{count} pkg",
+  "@pluginDepsDeduplicated": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pluginDepsManualOnly": "Manual only",
+  "pluginDepsInstallFailedHint": "Repository may be unreachable or EOL — copy the command to troubleshoot in terminal.",
+  "pluginDepsOpenTerminal": "Terminal",
+  "pluginDepsAllInstalled": "All dependencies installed",
+  "pluginDepsTargetChanged": "Target server configuration changed; re-probe dependencies before installing.",
+  "drive": "Drive",
+  "@drive": {
+    "description": "Column header for a block device in the disk device table."
+  },
+  "interface": "Interface",
+  "@interface": {
+    "description": "Column header for the network interface name."
+  },
+  "link": "Link",
+  "@link": {
+    "description": "Column header for the network interface link speed or medium badge."
+  },
+  "metric": "Metric",
+  "@metric": {
+    "description": "Column header for the metric name in the resource breakdown table."
+  },
+  "detail": "Detail",
+  "@detail": {
+    "description": "Column header for the metric detail in the resource breakdown table."
+  },
+  "guest": "Guest",
+  "@guest": {
+    "description": "Column header for a virtual machine or container in the guest list."
   }
 }

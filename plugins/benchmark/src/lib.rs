@@ -5,8 +5,12 @@
 //! PID-start-time identity polling, KV-persisted run history, Markdown/JSON
 //! export, and side-by-side comparison live inside this `wasm32-wasip2` plugin.
 
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 pub mod model;
 
+use l10n::L10n;
 use model::{
     BenchOptions, BenchPollState, BenchRunRecord, LOG_TAIL_BYTES, MAX_LOG_LINES_UI, UPSTREAM_URL,
     UPSTREAM_VERSION, format_decimal_bytes, format_delta, last_lines_capped,
@@ -15,8 +19,7 @@ use model::{
 use model::{GeekbenchVersion, estimate, format_bytes};
 use sbm_plugin_sdk::{
     UiActionResult, UiActionSpec, UiConfirmSpec, UiDerived, UiDerivedOp, UiFabSpec,
-    UiHeaderAction, UiItemMenuAction, UiNode, UiOption, UiSheetSpec, UiSpec, UiTone,
-    i18n::{Lang, pick_zh_tw},
+    UiHeaderAction, UiItemMenuAction, UiNode, UiOption, UiSheetSpec, UiSpec, UiTone, i18n::Lang,
 };
 use serde_json::{Value, json};
 
@@ -28,6 +31,8 @@ fn patch_from(obj: Value) -> UiActionResult {
 }
 
 pub fn build_spec(lang: Lang) -> UiSpec {
+    let t = L10n(lang);
+    let c = t.common();
     let root = UiNode::column(
         10.0,
         vec![
@@ -35,15 +40,15 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 3,
                 8.0,
                 vec![
-                    UiNode::stat(pick_zh_tw(lang, "Status", "状态", "狀態"))
+                    UiNode::stat(c.status())
                         .value_key("statusText")
                         .delta_key("statusSubText")
                         .build(),
-                    UiNode::stat(pick_zh_tw(lang, "Runs", "运行次数", "執行次數"))
+                    UiNode::stat(t.stat_runs())
                         .value_key("runsCountText")
                         .delta_key("completedDeltaText")
                         .build(),
-                    UiNode::stat(pick_zh_tw(lang, "Latest", "最新", "最新"))
+                    UiNode::stat(t.stat_latest())
                         .value_key("latestMetricText")
                         .delta_key("latestSubText")
                         .build(),
@@ -53,73 +58,55 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 .truthy(true)
                 .then(vec![
                     UiNode::card_builder(vec![
-                        UiNode::kv_bound(pick_zh_tw(lang, "Run ID", "运行 ID", "執行 ID"), "activeRunId", true),
-                        UiNode::kv_bound(pick_zh_tw(lang, "Options", "选项", "選項"), "activeOptionsText", false),
-                        UiNode::kv_bound(pick_zh_tw(lang, "Processes", "进程", "處理程序"), "activeProcessesText", true),
+                        UiNode::kv_bound(t.kv_run_id(), "activeRunId", true),
+                        UiNode::kv_bound(t.kv_options(), "activeOptionsText", false),
+                        UiNode::kv_bound(t.kv_processes(), "activeProcessesText", true),
                         UiNode::log_view_bound("activeLogLines"),
                         UiNode::row(
                             8.0,
                             vec![
-                                UiNode::button(
-                                    "poll_now_btn",
-                                    pick_zh_tw(lang, "Poll Now", "立即刷新", "立即更新"),
-                                )
-                                .icon("refresh")
-                                .disabled_key("busy")
-                                .action(UiActionSpec::remote("poll"))
-                                .build(),
-                                UiNode::button(
-                                    "cancel_run_btn",
-                                    pick_zh_tw(lang, "Stop Benchmark", "停止测试", "停止測試"),
-                                )
-                                .icon("stop")
-                                .destructive(true)
-                                .disabled_key("busy")
-                                .action(
-                                    UiActionSpec::remote("cancel").with_confirm(
-                                        UiConfirmSpec::new(
-                                            pick_zh_tw(lang, "Stop Benchmark", "停止测试", "停止測試"),
-                                            pick_zh_tw(
-                                                lang,
-                                                "Stop the running benchmark and discard incomplete results?",
-                                                "停止正在运行的基准测试并丢弃未完成的结果？",
-                                                "停止執行中的基準測試並捨棄未完成的結果？",
-                                            ),
-                                        )
-                                        .confirm_label(pick_zh_tw(lang, "Stop", "停止", "停止"))
-                                        .destructive(true),
-                                    ),
-                                )
-                                .build(),
+                                UiNode::button("poll_now_btn", t.btn_poll_now())
+                                    .icon("refresh")
+                                    .disabled_key("busy")
+                                    .action(UiActionSpec::remote("poll"))
+                                    .build(),
+                                UiNode::button("cancel_run_btn", t.stop_benchmark())
+                                    .icon("stop")
+                                    .destructive(true)
+                                    .disabled_key("busy")
+                                    .action(
+                                        UiActionSpec::remote("cancel").with_confirm(
+                                            UiConfirmSpec::new(
+                                                t.stop_benchmark(),
+                                                t.confirm_stop_message(),
+                                            )
+                                            .confirm_label(c.stop())
+                                            .destructive(true),
+                                        ),
+                                    )
+                                    .build(),
                             ],
                         ),
                     ])
-                    .title(pick_zh_tw(lang, "Active Benchmark", "正在运行的测试", "執行中的測試"))
-                    .subtitle(pick_zh_tw(lang, "Detached YABS run (polling every 5s)", "YABS 后台运行中（每 5 秒轮询）", "YABS 背景執行中（每 5 秒輪詢）"))
+                    .title(t.active_benchmark_title())
+                    .subtitle(t.active_benchmark_subtitle())
                     .build(),
                 ])
                 .build(),
-            UiNode::search_bar(
-                "bench_search",
-                "query",
-                pick_zh_tw(lang, "Filter history by date, status, CPU, or metric...", "按日期、状态、CPU 或指标筛选历史...", "依日期、狀態、CPU 或指標篩選歷史..."),
-            ),
+            UiNode::search_bar("bench_search", "query", t.filter_placeholder()),
             UiNode::chip_group(
                 "bench_filter",
                 vec![
-                    UiOption::new("all", pick_zh_tw(lang, "All", "全部", "全部")),
-                    UiOption::new("completed", pick_zh_tw(lang, "Completed", "已完成", "已完成")),
-                    UiOption::new("failed", pick_zh_tw(lang, "Failed", "失败", "失敗")),
-                    UiOption::new("cancelled", pick_zh_tw(lang, "Cancelled", "已取消", "已取消")),
+                    UiOption::new("all", c.all()),
+                    UiOption::new("completed", t.status_completed()),
+                    UiOption::new("failed", c.failed()),
+                    UiOption::new("cancelled", t.status_cancelled()),
                 ],
             )
             .selected(["all"])
             .bind("statusFilter")
             .build(),
-            UiNode::section_header_bound(
-                pick_zh_tw(lang, "History", "历史记录", "歷史紀錄"),
-                "filteredCount",
-            ),
+            UiNode::section_header_bound(t.history(), "filteredCount"),
             UiNode::item_list("bench_runs_list", "filteredRuns", "id", "title")
                 .subtitle_field("subtitle")
                 .badge_field("badge")
@@ -128,64 +115,59 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 .row_action(UiActionSpec::remote("open_detail").with_from_row("id", "id"))
                 .menu_actions(vec![
                     UiItemMenuAction::new(
-                        pick_zh_tw(lang, "Details", "详情", "詳情"),
+                        c.details(),
                         UiActionSpec::remote("open_detail").with_from_row("id", "id"),
                     )
                     .icon("info"),
                     UiItemMenuAction::new(
-                        pick_zh_tw(lang, "Copy Markdown", "复制 Markdown", "複製 Markdown"),
+                        t.copy_markdown(),
                         UiActionSpec::remote("copy_markdown").with_from_row("id", "id"),
                     )
                     .icon("copy"),
                     UiItemMenuAction::new(
-                        pick_zh_tw(lang, "Delete", "删除", "刪除"),
+                        c.delete(),
                         UiActionSpec::remote("delete_run")
                             .with_from_row("id", "id")
                             .with_confirm(
                                 UiConfirmSpec::new(
-                                    pick_zh_tw(lang, "Delete Run", "删除记录", "刪除紀錄"),
-                                    pick_zh_tw(lang, "Delete this benchmark run from history?", "从历史记录中删除此次基准测试？", "從歷史紀錄中刪除此基準測試？"),
+                                    t.confirm_delete_title(),
+                                    t.confirm_delete_message(),
                                 )
-                                .confirm_label(pick_zh_tw(lang, "Delete", "删除", "刪除"))
+                                .confirm_label(c.delete())
                                 .destructive(true),
                             ),
                     )
                     .icon("delete")
                     .destructive(true),
                 ])
-                .empty_text(pick_zh_tw(
-                    lang,
-                    "No benchmark runs yet. Tap New Run to start a detached YABS benchmark.",
-                    "暂无基准测试记录，点击新建运行开始后台 YABS 测试。",
-                    "尚無基準測試紀錄，點選新增執行開始背景 YABS 測試。",
-                ))
+                .empty_text(t.empty_runs())
                 .empty_icon("speed")
                 .build(),
         ],
     );
 
     let start_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "New Benchmark Run", "新建基准测试", "新增基準測試"),
+        t.start_sheet_title(),
         UiNode::column(
             10.0,
             vec![
-                UiNode::switch("opt_disk", pick_zh_tw(lang, "Disk performance (fio)", "磁盘性能 (fio)", "磁碟效能 (fio)"))
-                    .subtitle(pick_zh_tw(lang, "4k/64k/512k/1m mixed read/write, requires ~2 GB free", "4k/64k/512k/1m 混合读写，约需 2 GB 可用空间", "4k/64k/512k/1m 混合讀寫，約需 2 GB 可用空間"))
+                UiNode::switch("opt_disk", t.opt_disk_label())
+                    .subtitle(t.opt_disk_subtitle())
                     .value(true)
                     .bind("optDisk")
                     .build(),
-                UiNode::switch("opt_network", pick_zh_tw(lang, "Network speed (iperf3)", "网络速度 (iperf3)", "網路速度 (iperf3)"))
-                    .subtitle(pick_zh_tw(lang, "Bandwidth tests against public iperf3 servers", "对公共 iperf3 节点进行带宽测试", "對公共 iperf3 節點進行頻寬測試"))
+                UiNode::switch("opt_network", t.opt_network_label())
+                    .subtitle(t.opt_network_subtitle())
                     .value(true)
                     .bind("optNetwork")
                     .build(),
-                UiNode::switch("opt_reduced", pick_zh_tw(lang, "Reduced network (3 locations)", "精简网络测试（3 个节点）", "精簡網路測試（3 個節點）"))
-                    .subtitle(pick_zh_tw(lang, "Tests 3 locations instead of 7 to save egress traffic", "仅测试 3 个节点（而非 7 个）以节省流量", "僅測試 3 個節點（而非 7 個）以節省流量"))
+                UiNode::switch("opt_reduced", t.opt_reduced_label())
+                    .subtitle(t.opt_reduced_subtitle())
                     .value(true)
                     .bind("optReducedNetwork")
                     .build(),
-                UiNode::switch("opt_cpu", pick_zh_tw(lang, "CPU Geekbench", "CPU Geekbench", "CPU Geekbench"))
-                    .subtitle(pick_zh_tw(lang, "Downloads proprietary binary and publishes to browser.geekbench.com", "下载闭源测试程序并发布结果至 browser.geekbench.com", "下載閉源測試程式並發布結果至 browser.geekbench.com"))
+                UiNode::switch("opt_cpu", "CPU Geekbench")
+                    .subtitle(t.opt_cpu_subtitle())
                     .bind("optCpu")
                     .build(),
                 UiNode::select(
@@ -197,36 +179,32 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                         UiOption::new("v7", "Geekbench 7"),
                     ],
                 )
-                .label(pick_zh_tw(lang, "Geekbench version", "Geekbench 版本", "Geekbench 版本"))
+                .label(t.opt_gb_version_label())
                 .value("v6")
                 .bind("optGbVersion")
                 .build(),
-                UiNode::switch("opt_ip_info", pick_zh_tw(lang, "IP lookup (ip-api.com)", "IP 查询 (ip-api.com)", "IP 查詢 (ip-api.com)"))
-                    .subtitle(pick_zh_tw(lang, "Sends host public IP over plaintext HTTP", "通过明文 HTTP 发送主机公网 IP", "透過明文 HTTP 傳送主機公網 IP"))
+                UiNode::switch("opt_ip_info", t.opt_ip_info_label())
+                    .subtitle(t.opt_ip_info_subtitle())
                     .bind("optIpInfo")
                     .build(),
-                UiNode::switch("opt_precompiled", pick_zh_tw(lang, "Prefer precompiled binaries (-b)", "优先使用预编译程序 (-b)", "優先使用預編譯程式 (-b)"))
-                    .subtitle(pick_zh_tw(lang, "Fetch fio/iperf3 binaries from GitHub instead of system packages", "从 GitHub 获取 fio/iperf3 而非系统软件包", "從 GitHub 取得 fio/iperf3 而非系統套件"))
+                UiNode::switch("opt_precompiled", t.opt_precompiled_label())
+                    .subtitle(t.opt_precompiled_subtitle())
                     .bind("optPrecompiled")
                     .build(),
                 UiNode::input("opt_work_dir")
-                    .label(pick_zh_tw(lang, "Working directory (optional)", "工作目录（可选）", "工作目錄（選填）"))
-                    .placeholder(pick_zh_tw(lang, "$HOME (or e.g. /mnt/data to test another disk)", "$HOME（或如 /mnt/data 以测试其他磁盘）", "$HOME（或如 /mnt/data 以測試其他磁碟）"))
+                    .label(t.opt_work_dir_label())
+                    .placeholder(t.opt_work_dir_placeholder())
                     .bind("optWorkDir")
                     .build(),
-                UiNode::text(match lang {
-                    Lang::Zh => format!("内置 YABS {UPSTREAM_VERSION} ({UPSTREAM_URL})。通过 setsid 后台运行，关闭页面不会中断。"),
-                    Lang::ZhTw => format!("內建 YABS {UPSTREAM_VERSION} ({UPSTREAM_URL})。透過 setsid 背景執行，關閉頁面不會中斷。"),
-                    _ => format!("Vendored YABS {UPSTREAM_VERSION} ({UPSTREAM_URL}). Runs detached via setsid so closing this page will not interrupt it."),
-                })
-                .style("caption")
-                .tone(UiTone::Neutral)
-                .build(),
+                UiNode::text(t.vendored_yabs_note(UPSTREAM_VERSION, UPSTREAM_URL))
+                    .style("caption")
+                    .tone(UiTone::Neutral)
+                    .build(),
             ],
         ),
     )
     .submit(
-        pick_zh_tw(lang, "Start YABS", "启动 YABS", "啟動 YABS"),
+        t.btn_start_yabs(),
         UiActionSpec::remote("start").with_send_keys([
             "optDisk",
             "optNetwork",
@@ -240,14 +218,14 @@ pub fn build_spec(lang: Lang) -> UiSpec {
     );
 
     let detail_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "Benchmark Result", "测试结果", "測試結果"),
+        t.detail_sheet_title(),
         UiNode::column(
             10.0,
             vec![
-                UiNode::kv_bound(pick_zh_tw(lang, "Run ID", "运行 ID", "執行 ID"), "detailId", true),
-                UiNode::kv_bound(pick_zh_tw(lang, "Status", "状态", "狀態"), "detailStatus", false),
-                UiNode::kv_bound(pick_zh_tw(lang, "Started", "开始时间", "開始時間"), "detailStarted", false),
-                UiNode::kv_bound(pick_zh_tw(lang, "System", "系统", "系統"), "detailSystem", false),
+                UiNode::kv_bound(t.kv_run_id(), "detailId", true),
+                UiNode::kv_bound(c.status(), "detailStatus", false),
+                UiNode::kv_bound(t.kv_started_at(), "detailStarted", false),
+                UiNode::kv_bound(c.system(), "detailSystem", false),
                 UiNode::text_bound("detailMarkdown")
                     .style("body")
                     .monospace(true)
@@ -255,23 +233,17 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 UiNode::row(
                     8.0,
                     vec![
-                        UiNode::button(
-                            "copy_md_btn",
-                            pick_zh_tw(lang, "Copy Markdown", "复制 Markdown", "複製 Markdown"),
-                        )
-                        .icon("copy")
-                        .action(UiActionSpec::copy("{{detailMarkdown}}"))
-                        .build(),
-                        UiNode::button(
-                            "copy_json_btn",
-                            pick_zh_tw(lang, "Copy JSON", "复制 JSON", "複製 JSON"),
-                        )
-                        .icon("code")
-                        .action(
-                            UiActionSpec::remote("copy_detail_json")
-                                .with_send_keys(["detailJson"]),
-                        )
-                        .build(),
+                        UiNode::button("copy_md_btn", t.copy_markdown())
+                            .icon("copy")
+                            .action(UiActionSpec::copy("{{detailMarkdown}}"))
+                            .build(),
+                        UiNode::button("copy_json_btn", t.copy_json())
+                            .icon("code")
+                            .action(
+                                UiActionSpec::remote("copy_detail_json")
+                                    .with_send_keys(["detailJson"]),
+                            )
+                            .build(),
                     ],
                 ),
                 UiNode::log_view_bound("detailLogLines"),
@@ -280,7 +252,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
     );
 
     let compare_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "Compare Runs", "结果对比", "結果對比"),
+        t.compare_sheet_title(),
         UiNode::column(
             10.0,
             vec![
@@ -288,13 +260,10 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     .style("body")
                     .monospace(true)
                     .build(),
-                UiNode::button(
-                    "copy_cmp_btn",
-                    pick_zh_tw(lang, "Copy Comparison", "复制对比结果", "複製對比結果"),
-                )
-                .icon("copy")
-                .action(UiActionSpec::copy("{{compareMarkdown}}"))
-                .build(),
+                UiNode::button("copy_cmp_btn", t.copy_comparison())
+                    .icon("copy")
+                    .action(UiActionSpec::copy("{{compareMarkdown}}"))
+                    .build(),
             ],
         ),
     );
@@ -305,18 +274,12 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .state("statusFilter", json!("all"))
         .state("busy", json!(false))
         .state("isRunning", json!(false))
-        .state("statusText", json!(pick_zh_tw(lang, "Idle", "空闲", "閒置")))
+        .state("statusText", json!(c.idle()))
         .state("statusSubText", json!(format!("YABS {UPSTREAM_VERSION}")))
         .state("runsCountText", json!("0"))
-        .state(
-            "completedDeltaText",
-            json!(pick_zh_tw(lang, "0 completed", "0 次已完成", "0 次已完成")),
-        )
+        .state("completedDeltaText", json!(t.completed_count(0)))
         .state("latestMetricText", json!("—"))
-        .state(
-            "latestSubText",
-            json!(pick_zh_tw(lang, "No completed runs", "暂无已完成记录", "尚無已完成紀錄")),
-        )
+        .state("latestSubText", json!(t.no_completed_runs()))
         .state("activeRunId", json!(""))
         .state("activeOptionsText", json!(""))
         .state("activeProcessesText", json!(""))
@@ -336,15 +299,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .state("detailMarkdown", json!(""))
         .state("detailJson", json!(""))
         .state("detailLogLines", json!([]))
-        .state(
-            "compareMarkdown",
-            json!(pick_zh_tw(
-                lang,
-                "Run at least two completed benchmarks to compare them.",
-                "请至少完成两次基准测试后再进行对比。",
-                "請至少完成兩次基準測試後再進行對比。",
-            )),
-        )
+        .state("compareMarkdown", json!(t.compare_placeholder()))
         .derived(
             UiDerived::new("filteredRuns", "runs")
                 .op(
@@ -363,18 +318,18 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .sheet("compare_sheet", compare_sheet)
         .header_action(UiHeaderAction::new(
             "compare",
-            pick_zh_tw(lang, "Compare Latest Two", "对比最近两次", "對比最近兩次"),
+            t.action_compare_latest(),
             "compare",
             UiActionSpec::remote("open_compare"),
         ))
         .header_action(UiHeaderAction::new(
             "refresh",
-            pick_zh_tw(lang, "Refresh", "刷新", "重新整理"),
+            c.refresh(),
             "refresh",
             UiActionSpec::remote("load"),
         ))
         .fab(UiFabSpec::new(
-            pick_zh_tw(lang, "New Run", "新建运行", "新增執行"),
+            t.fab_new_run(),
             "add",
             UiActionSpec::remote("open_start"),
         ))
@@ -384,16 +339,17 @@ pub fn build_spec(lang: Lang) -> UiSpec {
 }
 
 fn options_summary(opts: &BenchOptions, lang: Lang) -> String {
+    let t = L10n(lang);
     let mut parts = Vec::new();
     if opts.disk {
-        parts.push(pick_zh_tw(lang, "Disk (fio)", "磁盘 (fio)", "磁碟 (fio)").to_string());
+        parts.push(t.opt_summary_disk().to_string());
     }
     if opts.network {
         parts.push(
             if opts.reduced_network {
-                pick_zh_tw(lang, "Net (3 loc)", "网络 (3 节点)", "網路 (3 節點)")
+                t.opt_summary_net_3()
             } else {
-                pick_zh_tw(lang, "Net (7 loc)", "网络 (7 节点)", "網路 (7 節點)")
+                t.opt_summary_net_7()
             }
             .to_string(),
         );
@@ -402,37 +358,35 @@ fn options_summary(opts: &BenchOptions, lang: Lang) -> String {
         parts.push(format!("GB{}", opts.geekbench_version.digit()));
     }
     if parts.is_empty() {
-        pick_zh_tw(lang, "System info only", "仅系统信息", "僅系統資訊").to_string()
+        t.opt_summary_sysinfo_only().to_string()
     } else {
         parts.join(" · ")
     }
 }
 
 fn run_summary_line(run: &BenchRunRecord, lang: Lang) -> String {
+    let t = L10n(lang);
     if let Some(p) = run.parsed() {
         let headline = p.headline();
         if headline == "System info collected" {
-            return pick_zh_tw(lang, "System info collected", "已收集系统信息", "已收集系統資訊")
-                .to_string();
+            return t.system_info_collected().to_string();
         }
         return headline;
     }
     if !run.error.is_empty() {
-        return match lang {
-            Lang::Zh => format!("错误: {}", run.error),
-            Lang::ZhTw => format!("錯誤: {}", run.error),
-            _ => format!("Error: {}", run.error),
-        };
+        return t.run_error_summary(&run.error);
     }
     options_summary(&run.options, lang)
 }
 
 fn status_label(status: &str, lang: Lang) -> &str {
+    let t = L10n(lang);
+    let c = t.common();
     match status {
-        "running" => pick_zh_tw(lang, "Running", "运行中", "執行中"),
-        "completed" => pick_zh_tw(lang, "Completed", "已完成", "已完成"),
-        "failed" => pick_zh_tw(lang, "Failed", "失败", "失敗"),
-        "cancelled" => pick_zh_tw(lang, "Cancelled", "已取消", "已取消"),
+        "running" => c.running(),
+        "completed" => t.status_completed(),
+        "failed" => c.failed(),
+        "cancelled" => t.status_cancelled(),
         other => other,
     }
 }
@@ -441,20 +395,11 @@ pub fn run_markdown(run: &BenchRunRecord, lang: Lang) -> String {
     if let Some(p) = run.parsed() {
         return p.to_markdown(&run.started_at);
     }
+    let t = L10n(lang);
     let note = if !run.error.is_empty() {
-        match lang {
-            Lang::Zh => format!("运行出错：`{}`。", run.error),
-            Lang::ZhTw => format!("執行發生錯誤：`{}`。", run.error),
-            _ => format!("Run ended with error: `{}`.", run.error),
-        }
+        t.markdown_run_error(&run.error)
     } else {
-        pick_zh_tw(
-            lang,
-            "No structured YABS JSON output recorded.",
-            "未记录结构化 YABS JSON 输出。",
-            "未記錄結構化 YABS JSON 輸出。",
-        )
-        .to_string()
+        t.markdown_no_json().to_string()
     };
     if run.log.trim().is_empty() {
         note
@@ -464,27 +409,14 @@ pub fn run_markdown(run: &BenchRunRecord, lang: Lang) -> String {
 }
 
 pub fn build_compare_markdown(a: &BenchRunRecord, b: &BenchRunRecord, lang: Lang) -> String {
+    let t = L10n(lang);
     let (Some(pa), Some(pb)) = (a.parsed(), b.parsed()) else {
-        return pick_zh_tw(
-            lang,
-            "Both selected runs must have parsed YABS results.",
-            "所选的两次运行必须都包含可解析的 YABS 结果。",
-            "所選的兩次執行必須都包含可解析的 YABS 結果。",
-        )
-        .to_string();
+        return t.compare_missing_results().to_string();
     };
-    let mut md = match lang {
-        Lang::Zh => format!("基准: {}\n目标: {}\n\n", a.started_at, b.started_at),
-        Lang::ZhTw => format!("基準: {}\n目標: {}\n\n", a.started_at, b.started_at),
-        _ => format!("Baseline: {}\nTarget:   {}\n\n", a.started_at, b.started_at),
-    };
+    let mut md = format!("{}\n\n", t.compare_header(&a.started_at, &b.started_at));
     if !pa.fio.is_empty() || !pb.fio.is_empty() {
-        md.push_str(pick_zh_tw(
-            lang,
-            "Disk (fio Total)\n",
-            "磁盘 (fio 总计)\n",
-            "磁碟 (fio 總計)\n",
-        ));
+        md.push_str(t.compare_disk_heading());
+        md.push('\n');
         for fa in &pa.fio {
             if let Some(fb) = pb.fio.iter().find(|x| x.bs.eq_ignore_ascii_case(&fa.bs)) {
                 let va = fa.total_bytes_per_sec();
@@ -505,14 +437,14 @@ pub fn build_compare_markdown(a: &BenchRunRecord, b: &BenchRunRecord, lang: Lang
         if let (Some(sa), Some(sb)) = (ga.single, gb.single) {
             md.push_str(&format!(
                 "  {}: {sa} -> {sb} ({})\n",
-                pick_zh_tw(lang, "Single", "单核", "單核"),
+                t.compare_single(),
                 format_delta(sa as f64, sb as f64)
             ));
         }
         if let (Some(ma), Some(mb)) = (ga.multi, gb.multi) {
             md.push_str(&format!(
                 "  {}:  {ma} -> {mb} ({})\n",
-                pick_zh_tw(lang, "Multi", "多核", "多核"),
+                t.compare_multi(),
                 format_delta(ma as f64, mb as f64)
             ));
         }
@@ -525,28 +457,21 @@ pub fn build_state_patch(
     live: Option<&BenchPollState>,
     lang: Lang,
 ) -> UiActionResult {
+    let t = L10n(lang);
+    let c = t.common();
     let active = runs.iter().find(|r| r.status == "running");
     let completed: Vec<&BenchRunRecord> = runs.iter().filter(|r| r.status == "completed").collect();
 
     let (status_text, status_sub) = if let Some(r) = active {
-        (
-            pick_zh_tw(lang, "Running", "运行中", "執行中").to_string(),
-            options_summary(&r.options, lang),
-        )
+        (c.running().to_string(), options_summary(&r.options, lang))
     } else {
-        (
-            pick_zh_tw(lang, "Idle", "空闲", "閒置").to_string(),
-            format!("YABS {UPSTREAM_VERSION}"),
-        )
+        (c.idle().to_string(), format!("YABS {UPSTREAM_VERSION}"))
     };
 
     let (latest_metric, latest_sub) = if let Some(r) = completed.first() {
         (run_summary_line(r, lang), r.started_at.clone())
     } else {
-        (
-            "—".to_string(),
-            pick_zh_tw(lang, "No completed runs", "暂无已完成记录", "尚無已完成紀錄").to_string(),
-        )
+        ("—".to_string(), t.no_completed_runs().to_string())
     };
 
     let items: Vec<Value> = runs
@@ -557,11 +482,7 @@ pub fn build_state_patch(
             let badge = status_label(&r.status, lang);
             let trailing = r
                 .exit_code
-                .map(|c| match lang {
-                    Lang::Zh => format!("退出 {c}"),
-                    Lang::ZhTw => format!("結束 {c}"),
-                    _ => format!("exit {c}"),
-                })
+                .map(|code| t.exit_code_tag(code))
                 .unwrap_or_default();
             json!({
                 "id": r.id,
@@ -586,12 +507,9 @@ pub fn build_state_patch(
     let active_procs = live
         .map(|l| l.processes.lines().collect::<Vec<_>>().join(" | "))
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| pick_zh_tw(lang, "Starting...", "正在启动...", "正在啟動...").to_string());
+        .unwrap_or_else(|| t.starting_ellipsis().to_string());
 
-    let completed_delta = match lang {
-        Lang::Zh | Lang::ZhTw => format!("{} 次已完成", completed.len()),
-        _ => format!("{} completed", completed.len()),
-    };
+    let completed_delta = t.completed_count(completed.len());
 
     patch_from(json!({
         "runs": items,
@@ -618,7 +536,7 @@ mod wasm {
         MAX_LOG_LINES_UI, SCRIPT_ASSET_B64, SCRIPT_INSTALLED, SCRIPT_PRESENT, STARTED,
         cancel_script, cap_log, cleanup_script, decode_asset, fit_runs_to_budget, install_script,
         last_lines_capped, launcher, next_run_id, now_iso_script, poll_script, probe_script,
-        run_dir, start_script, validate_work_dir,
+        run_dir, start_script, validate_work_dir_localized,
     };
 
     wit_bindgen::generate!({
@@ -778,6 +696,7 @@ mod wasm {
 
         fn action(action_id: String, payload_json: String) -> Result<String, Error> {
             let lang = Lang::from_tag(&sbm::app::host::locale());
+            let t = L10n(lang);
             let payload: Value =
                 serde_json::from_str(&payload_json).unwrap_or(Value::Object(Default::default()));
             let result = match action_id.as_str() {
@@ -798,15 +717,7 @@ mod wasm {
                 "open_start" => {
                     let runs = load_runs();
                     if runs.iter().any(|r| r.status == "running") {
-                        UiActionResult::new().toast(
-                            UiTone::Warning,
-                            pick_zh_tw(
-                                lang,
-                                "A benchmark is already running on this server.",
-                                "此服务器上已有正在运行的基准测试。",
-                                "此伺服器上已有執行中的基準測試。",
-                            ),
-                        )
+                        UiActionResult::new().toast(UiTone::Warning, t.toast_already_running())
                     } else {
                         UiActionResult::new().open_sheet("start_sheet")
                     }
@@ -815,15 +726,7 @@ mod wasm {
                     let mut runs = load_runs();
                     if runs.iter().any(|r| r.status == "running") {
                         return UiActionResult::new()
-                            .toast(
-                                UiTone::Warning,
-                                pick_zh_tw(
-                                    lang,
-                                    "A benchmark is already running on this server.",
-                                    "此服务器上已有正在运行的基准测试。",
-                                    "此伺服器上已有執行中的基準測試。",
-                                ),
-                            )
+                            .toast(UiTone::Warning, t.toast_already_running())
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     }
@@ -844,7 +747,7 @@ mod wasm {
                         ),
                         work_dir: str_field(&payload, "optWorkDir").trim().to_string(),
                     };
-                    if let Err(msg) = validate_work_dir(&opts.work_dir) {
+                    if let Err(msg) = validate_work_dir_localized(&opts.work_dir, lang) {
                         return UiActionResult::new()
                             .toast(UiTone::Danger, msg)
                             .to_json()
@@ -854,28 +757,16 @@ mod wasm {
                     let probe = exec_stdout(&probe_script(), None)?;
                     let os_line = probe.lines().next().unwrap_or("").trim();
                     if !os_line.eq_ignore_ascii_case("Linux") {
-                        let msg = match lang {
-                            Lang::Zh => format!("YABS 仅支持 Linux（主机报告 '{os_line}'）。"),
-                            Lang::ZhTw => format!("YABS 僅支援 Linux（主機回報 '{os_line}'）。"),
-                            _ => format!("YABS requires Linux (host reported '{os_line}')."),
-                        };
                         return UiActionResult::new()
-                            .toast(UiTone::Danger, msg)
+                            .toast(UiTone::Danger, t.toast_requires_linux(os_line))
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     }
 
                     if !probe.lines().any(|l| l.trim() == BASH_PRESENT) {
                         return UiActionResult::new()
-                            .toast(
-                                UiTone::Danger,
-                                pick_zh_tw(
-                                    lang,
-                                    "YABS requires bash, which is not installed on this host (for example, install bash on Alpine).",
-                                    "YABS 需要 bash，当前主机未安装 bash（如 Alpine 请先安装 bash）。",
-                                    "YABS 需要 bash，目前主機未安裝 bash（例如 Alpine 請先安裝 bash）。",
-                                ),
-                            )
+                            .toast(UiTone::Danger, t.toast_requires_bash())
+                            .open_deps(["bash"])
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     }
@@ -930,14 +821,9 @@ mod wasm {
                     };
                     let _ = start_out;
                     let est = estimate(&opts);
-                    let started_msg = match lang {
-                        Lang::Zh => format!("基准测试已启动（约 {} 分钟）", est.minutes),
-                        Lang::ZhTw => format!("基準測試已啟動（約 {} 分鐘）", est.minutes),
-                        _ => format!("Benchmark started (~{} min)", est.minutes),
-                    };
                     build_state_patch(&next_runs, None, lang)
                         .close_sheet()
-                        .toast(UiTone::Success, started_msg)
+                        .toast(UiTone::Success, t.toast_started(est.minutes))
                 }
                 "cancel" => {
                     let mut runs = load_runs();
@@ -954,15 +840,7 @@ mod wasm {
                             });
                         if !confirmed {
                             return build_state_patch(&runs, None, lang)
-                                .toast(
-                                    UiTone::Danger,
-                                    pick_zh_tw(
-                                        lang,
-                                        "Failed to confirm benchmark stop; run directory was kept.",
-                                        "未能确认基准测试已停止，已保留运行目录。",
-                                        "未能確認基準測試已停止，已保留執行目錄。",
-                                    ),
-                                )
+                                .toast(UiTone::Danger, t.toast_stop_unconfirmed())
                                 .to_json()
                                 .map_err(|e| Error::Internal(e.to_string()));
                         }
@@ -973,10 +851,8 @@ mod wasm {
                         runs[idx].exit_code = Some(CANCELLED_EXIT_CODE);
                         runs[idx].finished_at = Some(now_iso());
                         save_runs(&mut runs)?;
-                        build_state_patch(&runs, None, lang).toast(
-                            UiTone::Warning,
-                            pick_zh_tw(lang, "Benchmark stopped.", "基准测试已停止。", "基準測試已停止。"),
-                        )
+                        build_state_patch(&runs, None, lang)
+                            .toast(UiTone::Warning, t.toast_stopped())
                     } else {
                         build_state_patch(&runs, None, lang)
                     }
@@ -1000,40 +876,16 @@ mod wasm {
                     let md = cap_log(&run_markdown(run, lang), MAX_COPY_BYTES);
                     UiActionResult::new()
                         .copy(md)
-                        .toast(
-                            UiTone::Success,
-                            pick_zh_tw(
-                                lang,
-                                "Markdown copied to clipboard.",
-                                "Markdown 已复制到剪贴板。",
-                                "Markdown 已複製到剪貼簿。",
-                            ),
-                        )
+                        .toast(UiTone::Success, t.toast_markdown_copied())
                 }
                 "copy_detail_json" => {
                     let raw = str_field(&payload, "detailJson");
                     if raw.is_empty() {
-                        UiActionResult::new().toast(
-                            UiTone::Warning,
-                            pick_zh_tw(
-                                lang,
-                                "No JSON output available.",
-                                "暂无可用的 JSON 输出。",
-                                "暫無可用的 JSON 輸出。",
-                            ),
-                        )
+                        UiActionResult::new().toast(UiTone::Warning, t.toast_no_json())
                     } else {
                         UiActionResult::new()
                             .copy(cap_log(raw, MAX_COPY_BYTES))
-                            .toast(
-                                UiTone::Success,
-                                pick_zh_tw(
-                                    lang,
-                                    "Raw YABS JSON copied to clipboard.",
-                                    "原始 YABS JSON 已复制到剪贴板。",
-                                    "原始 YABS JSON 已複製到剪貼簿。",
-                                ),
-                            )
+                            .toast(UiTone::Success, t.toast_json_copied())
                     }
                 }
                 "delete_run" => {
@@ -1041,15 +893,7 @@ mod wasm {
                     let mut runs = load_runs();
                     if let Some(pos) = runs.iter().position(|r| r.id == id) {
                         if runs[pos].status == "running" {
-                            return Err(Error::FailedPrecondition(
-                                pick_zh_tw(
-                                    lang,
-                                    "Stop the running benchmark before deleting it.",
-                                    "请先停止正在运行的基准测试再删除。",
-                                    "請先停止執行中的基準測試再刪除。",
-                                )
-                                .into(),
-                            ));
+                            return Err(Error::FailedPrecondition(t.err_delete_running().into()));
                         }
                         let run = runs.remove(pos);
                         if let Some(clean_cmd) = cleanup_script(&run.run_dir, &run.id) {
@@ -1057,15 +901,8 @@ mod wasm {
                         }
                         save_runs(&mut runs)?;
                     }
-                    build_state_patch(&runs, None, lang).toast(
-                        UiTone::Success,
-                        pick_zh_tw(
-                            lang,
-                            "Benchmark run deleted.",
-                            "基准测试记录已删除。",
-                            "基準測試紀錄已刪除。",
-                        ),
-                    )
+                    build_state_patch(&runs, None, lang)
+                        .toast(UiTone::Success, t.toast_run_deleted())
                 }
                 "open_compare" => {
                     let runs = load_runs();
@@ -1074,15 +911,7 @@ mod wasm {
                         .filter(|r| r.status == "completed" && r.result_json.is_some())
                         .collect();
                     if completed.len() < 2 {
-                        UiActionResult::new().toast(
-                            UiTone::Info,
-                            pick_zh_tw(
-                                lang,
-                                "At least two completed runs are required to compare.",
-                                "至少需要两次已完成的运行才能对比。",
-                                "至少需要兩次已完成的執行才能對比。",
-                            ),
-                        )
+                        UiActionResult::new().toast(UiTone::Info, t.toast_compare_need_two())
                     } else {
                         let a = completed[1];
                         let b = completed[0];
@@ -1098,32 +927,26 @@ mod wasm {
 
         fn card() -> Result<String, Error> {
             let lang = Lang::from_tag(&sbm::app::host::locale());
+            let t = L10n(lang);
+            let c = t.common();
             let runs = load_runs();
             let active = runs.iter().find(|r| r.status == "running");
             let latest = runs.iter().find(|r| r.status == "completed");
             let (badge, tone, detail) = if let Some(r) = active {
                 (
-                    pick_zh_tw(lang, "Running", "运行中", "執行中").to_string(),
+                    c.running().to_string(),
                     UiTone::Warning,
-                    match lang {
-                        Lang::Zh => format!("运行中: {}", options_summary(&r.options, lang)),
-                        Lang::ZhTw => format!("執行中: {}", options_summary(&r.options, lang)),
-                        _ => format!("Active: {}", options_summary(&r.options, lang)),
-                    },
+                    t.card_active_detail(options_summary(&r.options, lang)),
                 )
             } else if let Some(r) = latest {
+                let count_badge = match runs.len() {
+                    1 => t.card_one_run().to_string(),
+                    n => t.card_runs_count(n),
+                };
                 (
-                    match lang {
-                        Lang::Zh => format!("{} 次运行", runs.len()),
-                        Lang::ZhTw => format!("{} 次執行", runs.len()),
-                        _ => format!("{} runs", runs.len()),
-                    },
+                    count_badge,
                     UiTone::Success,
-                    match lang {
-                        Lang::Zh => format!("最新: {}", run_summary_line(r, lang)),
-                        Lang::ZhTw => format!("最新: {}", run_summary_line(r, lang)),
-                        _ => format!("Latest: {}", run_summary_line(r, lang)),
-                    },
+                    t.card_latest_detail(run_summary_line(r, lang)),
                 )
             } else {
                 return serde_json::to_string(&UiNode::hidden())
@@ -1170,5 +993,14 @@ mod tests {
         let rt: UiSpec = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(rt, spec);
         assert!(build_spec(Lang::Zh).to_json().unwrap().contains("历史记录"));
+        assert!(build_spec(Lang::ZhTw).to_json().unwrap().contains("歷史紀錄"));
+        assert!(build_spec(Lang::De).to_json().unwrap().contains("Verlauf"));
+        assert!(build_spec(Lang::Ja).to_json().unwrap().contains("履歴"));
+        assert!(model::validate_work_dir_localized("-rf", Lang::Zh).is_err());
+        assert!(
+            model::validate_work_dir_localized("-rf", Lang::De)
+                .unwrap_err()
+                .contains("Arbeitsverzeichnisses")
+        );
     }
 }

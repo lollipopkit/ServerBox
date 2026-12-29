@@ -63,6 +63,7 @@ Map<String, McpPreference> mcpPreferences(ProviderContainer container) {
     s.tmuxShowSelector,
     s.collapseUIDefault,
     s.serverOverview,
+    s.smoothChart,
     s.serverTabConnBadge,
     s.termMetricsBar,
     s.sshPageSortAsc,

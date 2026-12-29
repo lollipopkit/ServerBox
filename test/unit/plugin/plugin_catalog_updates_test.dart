@@ -62,6 +62,7 @@ ffi.PluginInfo _info({
   hasHooks: false,
   subscribedHooks: const [],
   hasWebUi: false,
+  hasDependencies: false,
   signer: signer,
   wasmDigest: '0' * 64,
   sourcePath: '',
@@ -250,6 +251,7 @@ void main() {
       svc,
       officialUrls: const [officialUrl],
       customUrls: const [thirdPartyOk, thirdPartyBad],
+      onRevocations: (_) async {},
     );
     expect(res.activeOfficialUrl, officialUrl);
     expect(res.sourceErrors.keys, [thirdPartyBad]);
@@ -902,15 +904,24 @@ void main() {
       service,
       officialUrls: const [],
       customUrls: const ['https://custom.example/index.json'],
+      onRevocations: service.applyRevocations,
     );
     expect(adapter.revocations, isEmpty);
     await PluginCatalog.fetchAll(
       service,
       officialUrls: const ['https://official.example/index.json'],
+      onRevocations: service.applyRevocations,
     );
     expect(adapter.revocations, [
       '{"list":"{}","key":"k","signature":"s"}',
     ]);
+    expect(
+      () => PluginCatalog.fetchAll(
+        service,
+        officialUrls: const ['https://official.example/index.json'],
+      ),
+      throwsArgumentError,
+    );
     expect(PluginCatalog.revocationsIn(utf8.encode('[]')), isNull);
     expect(PluginCatalog.revocationsIn(utf8.encode('not json')), isNull);
   });

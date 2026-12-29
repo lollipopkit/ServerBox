@@ -19,7 +19,7 @@ import 'package:server_box/view/agent/screen.dart';
 import 'package:server_box/view/page/file/file_pane.dart';
 import 'package:server_box/view/page/file/file_workspace_scope.dart';
 import 'package:server_box/view/page/file/local.dart';
-import 'package:server_box/view/page/file/send_to.dart';
+import 'package:server_box/view/page/file/send_to_rules.dart';
 import 'package:server_box/view/page/file/server_file.dart';
 import 'package:server_box/view/page/file/show_transfers.dart';
 import 'package:server_box/view/widget/dist_icon.dart';

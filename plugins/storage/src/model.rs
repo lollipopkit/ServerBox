@@ -5,8 +5,11 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use sbm_plugin_sdk::i18n::Lang;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::l10n::L10n;
 
 pub use sbm_plugin_sdk::shell::quote_unix as shell_quote_unix;
 
@@ -1390,20 +1393,21 @@ pub enum StorageError {
 
 impl StorageError {
     pub fn message(self) -> &'static str {
+        self.localized(Lang::En)
+    }
+
+    pub fn localized(self, lang: Lang) -> &'static str {
+        let t = L10n(lang);
         match self {
-            Self::InvalidDevice => "Invalid device path (expected /dev/...)",
-            Self::InvalidMountpoint => {
-                "Invalid mountpoint (must be an absolute non-system path without spaces)"
-            }
-            Self::InvalidLabel => {
-                "Invalid label (1–16 ASCII letters, digits, '_' or '-'; max 12 for xfs)"
-            }
-            Self::InvalidFilesystem => "Unsupported filesystem (choose ext4, xfs, or btrfs)",
-            Self::InvalidName => "Invalid array or pool name",
-            Self::InvalidLevel => "Unsupported RAID level or ZFS layout",
-            Self::TooFewDevices => "Not enough distinct devices selected",
-            Self::KeyRequired => "A LUKS passphrase is required",
-            Self::InvalidPassphrase => "Passphrase must be 8–512 bytes on a single line",
+            Self::InvalidDevice => t.err_invalid_device(),
+            Self::InvalidMountpoint => t.err_invalid_mountpoint(),
+            Self::InvalidLabel => t.err_invalid_label(),
+            Self::InvalidFilesystem => t.err_invalid_filesystem(),
+            Self::InvalidName => t.err_invalid_name(),
+            Self::InvalidLevel => t.err_invalid_level(),
+            Self::TooFewDevices => t.err_too_few_devices(),
+            Self::KeyRequired => t.err_key_required(),
+            Self::InvalidPassphrase => t.err_invalid_passphrase(),
         }
     }
 }
@@ -2071,23 +2075,26 @@ pub struct Refusal {
 
 impl Refusal {
     pub fn message(&self) -> String {
+        self.localized(Lang::En)
+    }
+
+    pub fn localized(&self, lang: Lang) -> String {
+        let t = L10n(lang);
         match self.error {
             RefusalCode::InUse => match (&self.device, &self.why) {
-                (Some(d), Some(w)) => format!("{d} is in use ({w})"),
-                (Some(d), None) => format!("{d} is in use"),
-                _ => "Device is in use".into(),
+                (Some(d), Some(w)) => {
+                    t.refusal_in_use_reason(d, busy_reason_label(w, lang))
+                }
+                (Some(d), None) => t.refusal_in_use_device(d),
+                _ => t.refusal_in_use_generic().to_string(),
             },
-            RefusalCode::SystemMount => "Refused: system mountpoint cannot be unmounted".into(),
-            RefusalCode::NotMounted => "Filesystem is not mounted".into(),
-            RefusalCode::Mounted => "Unmount all filesystems on this volume first".into(),
-            RefusalCode::NotFound => "Device not found in latest probe".into(),
-            RefusalCode::NotRemovable => {
-                "Only spare or cache devices can be removed from a ZFS pool".into()
-            }
-            RefusalCode::NotGrowable => "This device or RAID level cannot be grown".into(),
-            RefusalCode::Overlapping => {
-                "Cannot select both a disk and one of its partitions together".into()
-            }
+            RefusalCode::SystemMount => t.refusal_system_mount().to_string(),
+            RefusalCode::NotMounted => t.refusal_not_mounted().to_string(),
+            RefusalCode::Mounted => t.refusal_mounted().to_string(),
+            RefusalCode::NotFound => t.refusal_not_found().to_string(),
+            RefusalCode::NotRemovable => t.refusal_not_removable().to_string(),
+            RefusalCode::NotGrowable => t.refusal_not_growable().to_string(),
+            RefusalCode::Overlapping => t.refusal_overlapping().to_string(),
         }
     }
 }
@@ -2100,9 +2107,13 @@ pub enum CheckError {
 
 impl CheckError {
     pub fn message(&self) -> String {
+        self.localized(Lang::En)
+    }
+
+    pub fn localized(&self, lang: Lang) -> String {
         match self {
-            Self::Invalid(e) => e.message().to_string(),
-            Self::Refused(r) => r.message(),
+            Self::Invalid(e) => e.localized(lang).to_string(),
+            Self::Refused(r) => r.localized(lang),
         }
     }
 }
@@ -2209,19 +2220,20 @@ pub fn suggest_mountpoint(dev: &BlockDevice) -> String {
     }
 }
 
-pub fn busy_reason_label(code: &str) -> &'static str {
+pub fn busy_reason_label(code: &str, lang: Lang) -> &'static str {
+    let t = L10n(lang);
     match code {
-        "mounted" => "Mounted",
-        "swap" => "Swap",
-        "raidMember" => "RAID member",
-        "poolMember" => "ZFS pool member",
-        "systemPartition" => "System partition",
-        "unknownPartType" => "Partition type unavailable",
-        "lvmMember" => "LVM volume group member",
-        "holdsVolume" => "Holds active volume",
-        "readOnly" => "Read-only",
-        "notFound" => "Not found",
-        _ => "In use",
+        "mounted" => t.mounted(),
+        "swap" => t.busy_swap(),
+        "raidMember" => t.busy_raid_member(),
+        "poolMember" => t.busy_pool_member(),
+        "systemPartition" => t.busy_system_partition(),
+        "unknownPartType" => t.busy_unknown_part_type(),
+        "lvmMember" => t.busy_lvm_member(),
+        "holdsVolume" => t.busy_holds_volume(),
+        "readOnly" => t.busy_read_only(),
+        "notFound" => t.busy_not_found(),
+        _ => t.busy_in_use(),
     }
 }
 
@@ -2250,10 +2262,15 @@ impl Maintenance {
     }
 
     pub fn label(self) -> &'static str {
+        self.localized_label(Lang::En)
+    }
+
+    pub fn localized_label(self, lang: Lang) -> &'static str {
+        let t = L10n(lang);
         match self {
-            Self::Scrub => "ZFS scrub & RAID check",
-            Self::SmartShort => "SMART short self-test",
-            Self::SmartLong => "SMART long self-test",
+            Self::Scrub => t.task_scrub(),
+            Self::SmartShort => t.task_smart_short(),
+            Self::SmartLong => t.task_smart_long(),
         }
     }
 
@@ -2484,16 +2501,24 @@ pub fn evaluate_disks(state: &mut SmartWatchState, disks: &[DiskHealth]) -> Vec<
     out
 }
 
-/// Formats a human-readable schedule summary such as `Weekly · Sun 03:00`.
-pub fn format_schedule_summary(every: &str, day: u8, at_time: &str) -> String {
+/// Formats a localized schedule summary such as `Weekly · Sun 03:00`.
+pub fn format_schedule_summary(every: &str, day: u8, at_time: &str, lang: Lang) -> String {
+    let t = L10n(lang);
     match every {
         "weekly" => {
-            const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-            let d = DAYS.get(usize::from(day)).copied().unwrap_or("Sun");
-            format!("Weekly · {d} {at_time}")
+            let d = match day {
+                0 => t.weekday_mon_short(),
+                1 => t.weekday_tue_short(),
+                2 => t.weekday_wed_short(),
+                3 => t.weekday_thu_short(),
+                4 => t.weekday_fri_short(),
+                5 => t.weekday_sat_short(),
+                _ => t.weekday_sun_short(),
+            };
+            t.schedule_summary_weekly(d, at_time)
         }
-        "monthly" => format!("Monthly · Day {} {at_time}", day.clamp(1, 28)),
-        _ => "Off".into(),
+        "monthly" => t.schedule_summary_monthly(day.clamp(1, 28), at_time),
+        _ => t.off().to_string(),
     }
 }
 

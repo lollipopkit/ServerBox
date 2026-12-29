@@ -28,6 +28,7 @@ import 'package:server_box/view/page/file/local.dart';
 import 'package:server_box/view/page/file/server_file.dart';
 import 'package:server_box/view/page/home.dart';
 import 'package:server_box/view/page/routes.dart';
+import 'package:server_box/view/page/server/edit/edit.dart';
 import 'package:server_box/view/page/server/full_screen.dart';
 import 'package:server_box/view/page/setting/group.dart';
 import 'package:server_box/view/page/setting/platform/platform_pub.dart';
@@ -51,6 +52,8 @@ void installAppRoutes() {
     openLocalFiles: (context, args) =>
         LocalFilePage.route.go(context, args: args),
     openServerFiles: (context, args) => ServerFilePage.route.go(context, args),
+    openServerEdit: (context, args) =>
+        ServerEditPage.route.go(context, args: args),
   );
 }
 

@@ -5,7 +5,6 @@
 /// fit, and a machine without swap has no swap row rather than an empty one.
 library;
 
-import 'package:fl_chart/fl_chart.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,7 +28,9 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/page/server/chart.dart';
-import 'package:server_box/view/page/server/detail/detail_parts.dart';
+import 'package:server_box/view/page/server/detail/cpu_core_bars.dart';
+import 'package:server_box/view/page/server/detail/detail_header.dart';
+import 'package:server_box/view/page/server/detail/detail_tables.dart';
 import 'package:server_box/view/page/server/detail/focus_parts.dart';
 import 'package:server_box/view/page/server/detail/view.dart';
 import 'package:server_box/view/page/server/widget/server_func_btns.dart';
@@ -270,7 +271,7 @@ void main() {
     );
 
     final given = tester.getRect(find.byType(MetricChart));
-    final plot = tester.getRect(find.byType(LineChart));
+    final plot = tester.getRect(find.byType(MetricChartPlot));
     expect(plot.left, given.left);
     expect(plot.right, given.right);
     // And what it is given is the card's own inset and the page's, no more.
@@ -585,9 +586,9 @@ void main() {
     // a red and an amber fixed at build time, so the one chart on the page
     // with two lines was the one with none of the theme in it.
     final lines = tester
-        .widget<LineChart>(find.byType(LineChart))
+        .widget<MetricChartPlot>(find.byType(MetricChartPlot))
         .data
-        .lineBarsData;
+        .series;
     expect(lines, hasLength(2));
     expect(lines.first.color, ChartPalette.accent);
     expect(lines.last.color, isNot(ChartPalette.accent));

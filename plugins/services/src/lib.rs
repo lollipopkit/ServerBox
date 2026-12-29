@@ -5,8 +5,12 @@
 //! execution for systemd, Procd, and OpenRC live entirely inside this
 //! `wasm32-wasip2` plugin.
 
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 pub mod model;
 
+use l10n::L10n;
 use model::{
     ServiceAction, ServiceListing, ServiceListingNotice, ServiceManagerProbe, ServiceManagerType,
     ServiceScope, ServiceState, ServiceUnit, ServiceUnitType, format_bytes, format_short_duration,
@@ -14,7 +18,7 @@ use model::{
 use sbm_plugin_sdk::{
     UiActionResult, UiActionSpec, UiConfirmSpec, UiDerived, UiDerivedOp,
     UiItemMenuAction, UiNode, UiOption, UiPageSpec, UiSheetSpec, UiSpec, UiTone,
-    i18n::{Lang, pick_zh_tw},
+    i18n::Lang,
 };
 use serde_json::{Value, json};
 
@@ -26,67 +30,59 @@ const MAX_UNITS_IN_UI: usize = 2000;
 pub use sbm_plugin_sdk::text::truncate_utf8_unicode_ellipsis as truncate_utf8;
 
 fn unit_menu_actions(lang: Lang) -> Vec<UiItemMenuAction> {
+    let t = L10n(lang);
+    let c = t.common();
     vec![
         UiItemMenuAction::new(
-            pick_zh_tw(lang, "Details", "详情", "詳情"),
+            c.details(),
             UiActionSpec::remote("inspect_unit").with_from_row("key", "key"),
         )
         .icon("visibility"),
         UiItemMenuAction::new(
-            pick_zh_tw(lang, "Start", "启动", "啟動"),
+            c.start(),
             UiActionSpec::remote("unit_action")
                 .with_arg("op", "start")
                 .with_from_row("key", "key"),
         )
         .icon("play_arrow"),
         UiItemMenuAction::new(
-            pick_zh_tw(lang, "Restart", "重启", "重新啟動"),
+            t.restart(),
             UiActionSpec::remote("unit_action")
                 .with_arg("op", "restart")
                 .with_from_row("key", "key")
                 .with_confirm(
                     UiConfirmSpec::new(
-                        pick_zh_tw(lang, "Restart service", "重启服务", "重新啟動服務"),
-                        pick_zh_tw(
-                            lang,
-                            "Restart `{{fullName}}`?",
-                            "要重启 `{{fullName}}` 吗？",
-                            "要重新啟動 `{{fullName}}` 嗎？",
-                        ),
+                        t.confirm_restart_title(),
+                        t.confirm_restart_unit_body("{{fullName}}"),
                     )
-                    .confirm_label(pick_zh_tw(lang, "Restart", "重启", "重新啟動"))
+                    .confirm_label(t.restart())
                     .destructive(true),
                 ),
         )
         .icon("refresh"),
         UiItemMenuAction::new(
-            pick_zh_tw(lang, "Stop", "停止", "停止"),
+            c.stop(),
             UiActionSpec::remote("unit_action")
                 .with_arg("op", "stop")
                 .with_from_row("key", "key")
                 .with_confirm(
                     UiConfirmSpec::new(
-                        pick_zh_tw(lang, "Stop service", "停止服务", "停止服務"),
-                        pick_zh_tw(
-                            lang,
-                            "Stop `{{fullName}}`? Active connections or dependent services may be interrupted.",
-                            "要停止 `{{fullName}}` 吗？活跃连接或依赖服务可能会中断。",
-                            "要停止 `{{fullName}}` 嗎？作用中連線或相依服務可能會中斷。",
-                        ),
+                        t.confirm_stop_title(),
+                        t.confirm_stop_unit_body("{{fullName}}"),
                     )
-                    .confirm_label(pick_zh_tw(lang, "Stop", "停止", "停止"))
+                    .confirm_label(c.stop())
                     .destructive(true),
                 ),
         )
         .icon("stop")
         .destructive(true),
         UiItemMenuAction::new(
-            pick_zh_tw(lang, "Status", "状态", "狀態"),
+            c.status(),
             UiActionSpec::remote("view_status").with_from_row("key", "key"),
         )
         .icon("info"),
         UiItemMenuAction::new(
-            pick_zh_tw(lang, "Unit file", "单元文件", "單元檔案"),
+            t.unit_file(),
             UiActionSpec::remote("view_definition").with_from_row("key", "key"),
         )
         .icon("description"),
@@ -129,6 +125,8 @@ fn detail_action_button(
 }
 
 pub fn build_spec(lang: Lang) -> UiSpec {
+    let t = L10n(lang);
+    let c = t.common();
     let root = UiNode::column(
         10.0,
         vec![
@@ -145,21 +143,16 @@ pub fn build_spec(lang: Lang) -> UiSpec {
             UiNode::cond("unsupportedText")
                 .truthy(true)
                 .then(vec![
-                    UiNode::empty_builder(pick_zh_tw(
-                        lang,
-                        "Service manager unsupported",
-                        "不支持的服务管理器",
-                        "不支援的服務管理程式",
-                    ))
-                    .subtitle_key("unsupportedText")
-                    .icon("settings_applications")
-                    .build(),
+                    UiNode::empty_builder(t.manager_unsupported_title())
+                        .subtitle_key("unsupportedText")
+                        .icon("settings_applications")
+                        .build(),
                 ])
                 .otherwise(vec![
                     UiNode::cond("noticeTitle")
                         .truthy(true)
                         .then(vec![
-                            UiNode::banner(pick_zh_tw(lang, "Notice", "提示", "提示"))
+                            UiNode::banner(t.notice())
                                 .icon("info")
                                 .title_key("noticeTitle")
                                 .trailing_key("noticeDetail")
@@ -173,15 +166,9 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                             UiNode::tabs(
                                 "scope_tabs",
                                 vec![
-                                    UiOption::new("all", pick_zh_tw(lang, "All", "全部", "全部")),
-                                    UiOption::new(
-                                        "system",
-                                        pick_zh_tw(lang, "System", "系统", "系統"),
-                                    ),
-                                    UiOption::new(
-                                        "user",
-                                        pick_zh_tw(lang, "User", "用户", "使用者"),
-                                    ),
+                                    UiOption::new("all", c.all()),
+                                    UiOption::new("system", c.system()),
+                                    UiOption::new("user", c.user()),
                                 ],
                             )
                             .selected("all")
@@ -189,19 +176,15 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                             .build(),
                         ])
                         .build(),
-                    UiNode::search_bar(
-                        "search",
-                        "search",
-                        pick_zh_tw(lang, "Filter services...", "筛选服务...", "篩選服務..."),
-                    ),
+                    UiNode::search_bar("search", "search", t.filter_placeholder()),
                     UiNode::chip_group(
                         "status_filter",
                         vec![
-                            UiOption::new("all", pick_zh_tw(lang, "All", "全部", "全部")),
-                            UiOption::new("failed", pick_zh_tw(lang, "Failed", "失败", "失敗")),
-                            UiOption::new("running", pick_zh_tw(lang, "Running", "运行中", "執行中")),
-                            UiOption::new("stopped", pick_zh_tw(lang, "Stopped", "已停止", "已停止")),
-                            UiOption::new("disabled", pick_zh_tw(lang, "Disabled", "已禁用", "已停用")),
+                            UiOption::new("all", c.all()),
+                            UiOption::new("failed", c.failed()),
+                            UiOption::new("running", c.running()),
+                            UiOption::new("stopped", c.stopped()),
+                            UiOption::new("disabled", c.disabled()),
                         ],
                     )
                     .selected(["all"])
@@ -210,27 +193,21 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     UiNode::cond("visibleCount")
                         .truthy(false)
                         .then(vec![UiNode::empty(
-                            pick_zh_tw(lang, "No matching services", "无匹配服务", "無符合的服務"),
+                            t.no_matching_services(),
                             Some("settings_applications"),
                         )])
                         .build(),
                     UiNode::cond("attentionCount")
                         .truthy(true)
                         .then(vec![
-                            UiNode::section_header_bound(
-                                pick_zh_tw(lang, "Needs attention", "需要关注", "需要關注"),
-                                "attentionCount",
-                            ),
+                            UiNode::section_header_bound(t.needs_attention(), "attentionCount"),
                             build_unit_list("attention_units", "attentionUnits", lang),
                         ])
                         .build(),
                     UiNode::cond("normalCount")
                         .truthy(true)
                         .then(vec![
-                            UiNode::section_header_bound(
-                                pick_zh_tw(lang, "Services", "服务", "服務"),
-                                "normalCount",
-                            ),
+                            UiNode::section_header_bound(t.services(), "normalCount"),
                             build_unit_list("normal_units", "normalUnits", lang),
                         ])
                         .build(),
@@ -240,7 +217,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
     );
 
     let detail_page = UiPageSpec::new(
-        pick_zh_tw(lang, "Service", "服务", "服務"),
+        t.service(),
         UiNode::column(
             12.0,
             vec![
@@ -269,7 +246,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 UiNode::cond("detailProblem")
                     .truthy(true)
                     .then(vec![
-                        UiNode::banner(pick_zh_tw(lang, "Failed", "失败", "失敗"))
+                        UiNode::banner(c.failed())
                             .icon("error")
                             .title_key("detailProblem")
                             .trailing_key("detailSince")
@@ -284,7 +261,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                             .equals(json!(true))
                             .then(vec![detail_action_button(
                                 "btn_start",
-                                pick_zh_tw(lang, "Start", "启动", "啟動"),
+                                c.start(),
                                 "play_arrow",
                                 "start",
                                 true,
@@ -296,32 +273,17 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                             .equals(json!(true))
                             .then(vec![detail_action_button(
                                 "btn_restart",
-                                pick_zh_tw(lang, "Restart", "重启", "重新啟動"),
+                                t.restart(),
                                 "refresh",
                                 "restart",
                                 true,
                                 false,
                                 Some(
                                     UiConfirmSpec::new(
-                                        pick_zh_tw(
-                                            lang,
-                                            "Restart service",
-                                            "重启服务",
-                                            "重新啟動服務",
-                                        ),
-                                        pick_zh_tw(
-                                            lang,
-                                            "Restart this service now?",
-                                            "立即重启此服务？",
-                                            "立即重新啟動此服務？",
-                                        ),
+                                        t.confirm_restart_title(),
+                                        t.confirm_restart_now_body(),
                                     )
-                                    .confirm_label(pick_zh_tw(
-                                        lang,
-                                        "Restart",
-                                        "重启",
-                                        "重新啟動",
-                                    ))
+                                    .confirm_label(t.restart())
                                     .destructive(true),
                                 ),
                             )])
@@ -330,22 +292,17 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                             .equals(json!(true))
                             .then(vec![detail_action_button(
                                 "btn_stop",
-                                pick_zh_tw(lang, "Stop", "停止", "停止"),
+                                c.stop(),
                                 "stop",
                                 "stop",
                                 false,
                                 true,
                                 Some(
                                     UiConfirmSpec::new(
-                                        pick_zh_tw(lang, "Stop service", "停止服务", "停止服務"),
-                                        pick_zh_tw(
-                                            lang,
-                                            "Stop this service? Dependent services or active connections may be interrupted.",
-                                            "停止此服务？依赖服务或活跃连接可能会中断。",
-                                            "停止此服務？相依服務或作用中連線可能會中斷。",
-                                        ),
+                                        t.confirm_stop_title(),
+                                        t.confirm_stop_now_body(),
                                     )
-                                    .confirm_label(pick_zh_tw(lang, "Stop", "停止", "停止"))
+                                    .confirm_label(c.stop())
                                     .destructive(true),
                                 ),
                             )])
@@ -354,7 +311,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                             .equals(json!(true))
                             .then(vec![detail_action_button(
                                 "btn_enable",
-                                pick_zh_tw(lang, "Enable", "启用", "啟用"),
+                                c.enable(),
                                 "check_circle",
                                 "enable",
                                 false,
@@ -366,27 +323,17 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                             .equals(json!(true))
                             .then(vec![detail_action_button(
                                 "btn_disable",
-                                pick_zh_tw(lang, "Disable", "禁用", "停用"),
+                                c.disable(),
                                 "power_settings_new",
                                 "disable",
                                 false,
                                 true,
                                 Some(
                                     UiConfirmSpec::new(
-                                        pick_zh_tw(
-                                            lang,
-                                            "Disable service",
-                                            "禁用服务",
-                                            "停用服務",
-                                        ),
-                                        pick_zh_tw(
-                                            lang,
-                                            "Disable automatic startup for this service?",
-                                            "禁用此服务的开机自启？",
-                                            "停用此服務的開機自啟？",
-                                        ),
+                                        t.confirm_disable_title(),
+                                        t.confirm_disable_body(),
                                     )
-                                    .confirm_label(pick_zh_tw(lang, "Disable", "禁用", "停用"))
+                                    .confirm_label(c.disable())
                                     .destructive(true),
                                 ),
                             )])
@@ -394,38 +341,18 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     ],
                 ),
                 UiNode::card_builder(vec![
-                    UiNode::kv_bound(
-                        pick_zh_tw(lang, "Startup", "启动方式", "啟動方式"),
-                        "detailStartup",
-                        true,
-                    ),
+                    UiNode::kv_bound(t.field_startup(), "detailStartup", true),
                     UiNode::divider(),
-                    UiNode::kv_bound(
-                        pick_zh_tw(lang, "Type", "类型", "類型"),
-                        "detailUnitType",
-                        true,
-                    ),
+                    UiNode::kv_bound(c.type_label(), "detailUnitType", true),
                     UiNode::divider(),
-                    UiNode::kv_bound(
-                        pick_zh_tw(lang, "Scope", "范围", "範圍"),
-                        "detailScope",
-                        true,
-                    ),
+                    UiNode::kv_bound(t.field_scope(), "detailScope", true),
                     UiNode::divider(),
-                    UiNode::kv_bound(
-                        pick_zh_tw(lang, "Memory", "内存", "記憶體"),
-                        "detailMemory",
-                        true,
-                    ),
+                    UiNode::kv_bound(t.field_memory(), "detailMemory", true),
                     UiNode::cond("detailNextElapse")
                         .truthy(true)
                         .then(vec![
                             UiNode::divider(),
-                            UiNode::kv_bound(
-                                pick_zh_tw(lang, "Next run", "下次运行", "下次執行"),
-                                "detailNextElapse",
-                                true,
-                            ),
+                            UiNode::kv_bound(t.field_next_run(), "detailNextElapse", true),
                         ])
                         .build(),
                 ])
@@ -433,37 +360,29 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 UiNode::row(
                     8.0,
                     vec![
-                        UiNode::button(
-                            "btn_view_status",
-                            pick_zh_tw(lang, "Status", "状态", "狀態"),
-                        )
-                        .icon("info")
-                        .action(
-                            UiActionSpec::remote("view_status").with_send_keys(["detailKey"]),
-                        )
-                        .build(),
-                        UiNode::button(
-                            "btn_view_def",
-                            pick_zh_tw(lang, "Unit file", "单元文件", "單元檔案"),
-                        )
-                        .icon("description")
-                        .action(
-                            UiActionSpec::remote("view_definition").with_send_keys(["detailKey"]),
-                        )
-                        .build(),
+                        UiNode::button("btn_view_status", c.status())
+                            .icon("info")
+                            .action(
+                                UiActionSpec::remote("view_status").with_send_keys(["detailKey"]),
+                            )
+                            .build(),
+                        UiNode::button("btn_view_def", t.unit_file())
+                            .icon("description")
+                            .action(
+                                UiActionSpec::remote("view_definition")
+                                    .with_send_keys(["detailKey"]),
+                            )
+                            .build(),
                         UiNode::cond("detailHasLogs")
                             .equals(json!(true))
                             .then(vec![
-                                UiNode::button(
-                                    "btn_stream_logs",
-                                    pick_zh_tw(lang, "Live logs", "实时日志", "即時日誌"),
-                                )
-                                .icon("terminal")
-                                .action(
-                                    UiActionSpec::remote("stream_logs")
-                                        .with_send_keys(["detailKey"]),
-                                )
-                                .build(),
+                                UiNode::button("btn_stream_logs", t.live_logs())
+                                    .icon("terminal")
+                                    .action(
+                                        UiActionSpec::remote("stream_logs")
+                                            .with_send_keys(["detailKey"]),
+                                    )
+                                    .build(),
                             ])
                             .build(),
                     ],
@@ -471,25 +390,15 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 UiNode::cond("detailHasLogs")
                     .equals(json!(true))
                     .then(vec![
-                        UiNode::section_header(pick_zh_tw(
-                            lang,
-                            "Recent logs",
-                            "最近日志",
-                            "最近日誌",
-                        )),
+                        UiNode::section_header(t.recent_logs()),
                         UiNode::cond("detailLogNotice")
                             .truthy(true)
                             .then(vec![
-                                UiNode::banner(pick_zh_tw(
-                                    lang,
-                                    "Log access",
-                                    "日志权限",
-                                    "日誌權限",
-                                ))
-                                .icon("warning")
-                                .title_key("detailLogNotice")
-                                .tone(UiTone::Warning)
-                                .build(),
+                                UiNode::banner(t.log_access())
+                                    .icon("warning")
+                                    .title_key("detailLogNotice")
+                                    .tone(UiTone::Warning)
+                                    .build(),
                             ])
                             .build(),
                         UiNode::cond("detailLogLines")
@@ -498,15 +407,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                             .otherwise(vec![
                                 UiNode::cond("detailLogEmpty")
                                     .equals(json!(true))
-                                    .then(vec![UiNode::empty(
-                                        pick_zh_tw(
-                                            lang,
-                                            "No recent log entries",
-                                            "暂无最近日志",
-                                            "尚無最近日誌",
-                                        ),
-                                        Some("notes"),
-                                    )])
+                                    .then(vec![UiNode::empty(t.no_recent_logs(), Some("notes"))])
                                     .build(),
                             ])
                             .build(),
@@ -516,18 +417,12 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         ),
     );
 
-    let status_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "Unit status", "单元状态", "單元狀態"),
-        UiNode::log_view_bound("previewLines"),
-    );
+    let status_sheet = UiSheetSpec::new(t.unit_status(), UiNode::log_view_bound("previewLines"));
 
-    let definition_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "Unit file", "单元文件", "單元檔案"),
-        UiNode::log_view_bound("previewLines"),
-    );
+    let definition_sheet = UiSheetSpec::new(t.unit_file(), UiNode::log_view_bound("previewLines"));
 
     UiSpec::new(root)
-        .state("managerLabel", pick_zh_tw(lang, "Services", "服务", "服務"))
+        .state("managerLabel", t.services())
         .state("summaryText", "")
         .state("unsupportedText", "")
         .state("noticeTitle", "")
@@ -604,47 +499,52 @@ pub fn build_spec(lang: Lang) -> UiSpec {
 }
 
 fn state_label(state: ServiceState, lang: Lang) -> &'static str {
+    let t = L10n(lang);
+    let c = t.common();
     match state {
-        ServiceState::Running => pick_zh_tw(lang, "Running", "运行中", "執行中"),
-        ServiceState::Stopped => pick_zh_tw(lang, "Stopped", "已停止", "已停止"),
-        ServiceState::Failed => pick_zh_tw(lang, "Failed", "失败", "失敗"),
-        ServiceState::Starting => pick_zh_tw(lang, "Starting", "启动中", "啟動中"),
-        ServiceState::Stopping => pick_zh_tw(lang, "Stopping", "停止中", "停止中"),
-        ServiceState::Unknown => pick_zh_tw(lang, "Unknown", "未知", "未知"),
+        ServiceState::Running => c.running(),
+        ServiceState::Stopped => c.stopped(),
+        ServiceState::Failed => c.failed(),
+        ServiceState::Starting => t.state_starting(),
+        ServiceState::Stopping => t.state_stopping(),
+        ServiceState::Unknown => c.unknown(),
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn action_past_label(action: ServiceAction, lang: Lang) -> &'static str {
+pub fn action_done_toast(action: ServiceAction, unit_name: &str, lang: Lang) -> String {
+    let t = L10n(lang);
     match action {
-        ServiceAction::Start => pick_zh_tw(lang, "Started", "已启动", "已啟動"),
-        ServiceAction::Stop => pick_zh_tw(lang, "Stopped", "已停止", "已停止"),
-        ServiceAction::Restart => pick_zh_tw(lang, "Restarted", "已重启", "已重新啟動"),
-        ServiceAction::Enable => pick_zh_tw(lang, "Enabled", "已启用", "已啟用"),
-        ServiceAction::Disable => pick_zh_tw(lang, "Disabled", "已禁用", "已停用"),
+        ServiceAction::Start => t.toast_started(unit_name),
+        ServiceAction::Stop => t.toast_stopped(unit_name),
+        ServiceAction::Restart => t.toast_restarted(unit_name),
+        ServiceAction::Enable => t.toast_enabled(unit_name),
+        ServiceAction::Disable => t.toast_disabled(unit_name),
     }
 }
 
 fn scope_label(scope: ServiceScope, lang: Lang) -> &'static str {
+    let t = L10n(lang);
     match scope {
-        ServiceScope::System => pick_zh_tw(lang, "system", "系统", "系統"),
-        ServiceScope::User => pick_zh_tw(lang, "user", "用户", "使用者"),
+        ServiceScope::System => t.scope_system(),
+        ServiceScope::User => t.scope_user(),
     }
 }
 
 fn unit_type_label(ty: ServiceUnitType, lang: Lang) -> &'static str {
+    let t = L10n(lang);
     match ty {
-        ServiceUnitType::Service => pick_zh_tw(lang, "service", "服务", "服務"),
-        ServiceUnitType::Socket => pick_zh_tw(lang, "socket", "套接字", "通訊端"),
-        ServiceUnitType::Mount => pick_zh_tw(lang, "mount", "挂载", "掛載"),
-        ServiceUnitType::Timer => pick_zh_tw(lang, "timer", "定时器", "計時器"),
+        ServiceUnitType::Service => t.unit_type_service(),
+        ServiceUnitType::Socket => t.unit_type_socket(),
+        ServiceUnitType::Mount => t.unit_type_mount(),
+        ServiceUnitType::Timer => t.unit_type_timer(),
     }
 }
 
 fn startup_label(startup: &str, lang: Lang) -> &str {
+    let t = L10n(lang);
     match startup {
-        "enabled" => pick_zh_tw(lang, "enabled", "已启用", "已啟用"),
-        "disabled" => pick_zh_tw(lang, "disabled", "已禁用", "已停用"),
+        "enabled" => t.startup_enabled(),
+        "disabled" => t.startup_disabled(),
         other => other,
     }
 }
@@ -653,18 +553,11 @@ fn problem_line_localized(unit: &ServiceUnit, lang: Lang) -> Option<String> {
     if unit.state != ServiceState::Failed {
         return None;
     }
+    let t = L10n(lang);
     match (unit.result.as_deref(), unit.exit_status) {
-        (Some("exit-code"), Some(code)) => Some(match lang {
-            Lang::Zh => format!("已退出，状态码 {code}"),
-            Lang::ZhTw => format!("已結束，狀態碼 {code}"),
-            _ => format!("Exited with status {code}"),
-        }),
-        (Some(res), _) if !res.is_empty() => Some(match lang {
-            Lang::Zh => format!("失败 ({res})"),
-            Lang::ZhTw => format!("失敗 ({res})"),
-            _ => format!("Failed ({res})"),
-        }),
-        _ => Some(pick_zh_tw(lang, "Failed", "失败", "失敗").to_string()),
+        (Some("exit-code"), Some(code)) => Some(t.exited_with_status(code)),
+        (Some(res), _) if !res.is_empty() => Some(t.failed_with_reason(res)),
+        _ => Some(t.common().failed().to_string()),
     }
 }
 
@@ -679,17 +572,10 @@ fn format_since_localized(
         return None;
     }
     let dur = format_short_duration(diff);
+    let t = L10n(lang);
     match unit.state {
-        ServiceState::Running => Some(match lang {
-            Lang::Zh => format!("已运行 {dur}"),
-            Lang::ZhTw => format!("已執行 {dur}"),
-            _ => format!("up {dur}"),
-        }),
-        ServiceState::Failed | ServiceState::Stopped => Some(match lang {
-            Lang::Zh => format!("{dur} 前停止"),
-            Lang::ZhTw => format!("{dur} 前停止"),
-            _ => format!("stopped {dur} ago"),
-        }),
+        ServiceState::Running => Some(t.since_up(dur)),
+        ServiceState::Failed | ServiceState::Stopped => Some(t.since_stopped_ago(dur)),
         ServiceState::Starting | ServiceState::Stopping => Some(dur),
         ServiceState::Unknown => None,
     }
@@ -702,15 +588,11 @@ fn format_next_elapse_localized(
 ) -> Option<String> {
     let (next, now) = (unit.next_elapse_millis?, sampled_at_millis?);
     let diff = next.saturating_sub(now);
+    let t = L10n(lang);
     if diff <= 0 {
-        Some(pick_zh_tw(lang, "due", "即将执行", "即將執行").to_string())
+        Some(t.next_due().to_string())
     } else {
-        let dur = format_short_duration(diff);
-        Some(match lang {
-            Lang::Zh => format!("{dur} 后"),
-            Lang::ZhTw => format!("{dur} 後"),
-            _ => format!("in {dur}"),
-        })
+        Some(t.next_in(format_short_duration(diff)))
     }
 }
 
@@ -770,48 +652,30 @@ pub fn build_listing_patch(
     listing: &ServiceListing,
     lang: Lang,
 ) -> UiActionResult {
+    let t = L10n(lang);
     let total = listing.units.len();
     let running = listing.units.iter().filter(|u| u.state == ServiceState::Running).count();
     let failed = listing.units.iter().filter(|u| u.state == ServiceState::Failed).count();
-    let summary = match (failed > 0, lang) {
-        (true, Lang::Zh) => format!("{running} 运行中 · {failed} 失败 · 共 {total}"),
-        (true, Lang::ZhTw) => format!("{running} 執行中 · {failed} 失敗 · 共 {total}"),
-        (true, _) => format!("{running} running · {failed} failed · {total} total"),
-        (false, Lang::Zh) => format!("{running} 运行中 · 共 {total}"),
-        (false, Lang::ZhTw) => format!("{running} 執行中 · 共 {total}"),
-        (false, _) => format!("{running} running · {total} total"),
+    let summary = if failed > 0 {
+        t.summary_with_failed(running, failed, total)
+    } else {
+        t.summary_basic(running, total)
     };
 
     let (mut notice_title, mut notice_detail) = match listing.notice {
         Some(ServiceListingNotice::UserScopeUnavailable) => (
-            pick_zh_tw(
-                lang,
-                "User scope unavailable (system units shown)",
-                "用户级服务不可用（仅显示系统单元）",
-                "使用者層級服務無法使用（僅顯示系統單元）",
-            )
-            .to_string(),
+            t.notice_user_scope_unavailable().to_string(),
             listing.detail.clone().unwrap_or_default(),
         ),
         Some(ServiceListingNotice::DetailsUnavailable) => (
-            pick_zh_tw(
-                lang,
-                "Some service details are unavailable",
-                "部分服务详情不可用",
-                "部分服務詳情無法使用",
-            )
-            .to_string(),
+            t.notice_details_unavailable().to_string(),
             listing.detail.clone().unwrap_or_default(),
         ),
         None => (String::new(), String::new()),
     };
 
     if total > MAX_UNITS_IN_UI {
-        let trunc = match lang {
-            Lang::Zh => format!("仅显示前 {MAX_UNITS_IN_UI} / {total} 个单元。"),
-            Lang::ZhTw => format!("僅顯示前 {MAX_UNITS_IN_UI} / {total} 個單元。"),
-            _ => format!("Showing first {MAX_UNITS_IN_UI} of {total} units."),
-        };
+        let trunc = t.notice_truncated_units(MAX_UNITS_IN_UI, total);
         if notice_title.is_empty() {
             notice_title = trunc;
         } else if notice_detail.is_empty() {
@@ -872,30 +736,19 @@ pub fn apply_detail_patch(
         state_parts.push(since_label.clone());
     }
 
+    let t = L10n(lang);
     let has_logs = manager.supports_logs() && (log.is_some() || log_error.is_some());
     let (log_lines, log_notice, log_empty) = if let Some(err) = log_error {
-        let prefix = pick_zh_tw(
-            lang,
-            "Could not read recent logs:",
-            "无法读取最近日志：",
-            "無法讀取最近日誌：",
-        );
         (
             Vec::new(),
-            truncate_utf8(&format!("{prefix} {err}"), 512),
+            truncate_utf8(&t.could_not_read_logs(err), 512),
             false,
         )
     } else {
         match log {
             Some(l) if l.unreadable => (
                 Vec::new(),
-                pick_zh_tw(
-                    lang,
-                    "Insufficient permissions to read journald logs for this unit.",
-                    "权限不足，无法读取此单元的 journald 日志。",
-                    "權限不足，無法讀取此單元的 journald 日誌。",
-                )
-                .to_string(),
+                t.log_permission_denied().to_string(),
                 false,
             ),
             Some(l) => {
@@ -1178,7 +1031,7 @@ mod guest {
 
     impl JobsGuest for ServicesPlugin {
         fn tail_logs(unit_key: String) -> Result<i32, Error> {
-            let lang = Lang::from_tag(&sbm::app::host::locale());
+            let t = L10n(Lang::from_tag(&sbm::app::host::locale()));
             let (_, loaded) = load_supported()?;
             let Some((manager, listing)) = loaded else {
                 return Err(Error::FailedPrecondition("unsupported service manager".into()));
@@ -1192,17 +1045,9 @@ mod guest {
                         manager.display_name()
                     ))
                 })?;
-            job::line(&match lang {
-                Lang::Zh => format!("正在实时读取 {} 的日志...", unit.full_name),
-                Lang::ZhTw => format!("正在即時讀取 {} 的日誌...", unit.full_name),
-                _ => format!("Streaming logs for {}...", unit.full_name),
-            });
+            job::line(&t.job_streaming_logs(&unit.full_name));
             let status = job::run(&cmd)?;
-            job::line(&match lang {
-                Lang::Zh => format!("日志流已退出，状态码 {status}"),
-                Lang::ZhTw => format!("日誌串流已結束，狀態碼 {status}"),
-                _ => format!("Log stream exited with status {status}"),
-            });
+            job::line(&t.job_log_stream_exited(status));
             Ok(status)
         }
     }
@@ -1216,6 +1061,7 @@ mod guest {
 
         fn action(action_id: String, payload: String) -> Result<String, Error> {
             let lang = Lang::from_tag(&sbm::app::host::locale());
+            let t = L10n(lang);
             let args: Value = serde_json::from_str(&payload).unwrap_or_else(|_| json!({}));
             let res = match action_id.as_str() {
                 "load" => {
@@ -1227,22 +1073,12 @@ mod guest {
                         None => {
                             let desc = probe.description();
                             let msg = if desc.is_empty() {
-                                pick_zh_tw(
-                                    lang,
-                                    "No supported service manager (systemd, Procd, or OpenRC) was detected on this host.",
-                                    "此主机未检测到受支持的服务管理器（systemd、Procd 或 OpenRC）。",
-                                    "此主機未偵測到支援的服務管理程式（systemd、Procd 或 OpenRC）。",
-                                )
-                                .to_string()
+                                t.no_supported_manager().to_string()
                             } else {
-                                match lang {
-                                    Lang::Zh => format!("检测到 `{desc}`。受支持的管理器：systemd、Procd、OpenRC。"),
-                                    Lang::ZhTw => format!("偵測到 `{desc}`。支援的管理程式：systemd、Procd、OpenRC。"),
-                                    _ => format!("Detected `{desc}`. Supported managers: systemd, Procd, OpenRC."),
-                                }
+                                t.detected_unsupported_manager(&desc)
                             };
                             let label = if probe.detected_name.is_empty() {
-                                pick_zh_tw(lang, "Unsupported", "不支持", "不支援")
+                                t.common().unsupported()
                             } else {
                                 probe.detected_name.as_str()
                             };
@@ -1312,7 +1148,7 @@ mod guest {
                     // Mutation succeeded: return immediately and schedule the refresh in a
                     // separate host request via `UiEffect::Trigger` so a slow refresh cannot
                     // cause the completed action to expire the host wall-clock deadline.
-                    let ok_msg = format!("{} {}", action_past_label(op, lang), unit.full_name);
+                    let ok_msg = action_done_toast(op, &unit.full_name, lang);
                     let mut res = UiActionResult::new()
                         .toast(UiTone::Success, truncate_utf8(&ok_msg, 512))
                         .trigger("load");
@@ -1349,9 +1185,9 @@ mod guest {
                     let lines = lines_from_output(
                         &text,
                         if is_def {
-                            pick_zh_tw(lang, "(empty unit definition)", "（单元文件为空）", "（單元檔案為空）")
+                            t.empty_unit_definition()
                         } else {
-                            pick_zh_tw(lang, "(no status output)", "（无状态输出）", "（無狀態輸出）")
+                            t.no_status_output()
                         },
                     );
                     let sheet = if is_def { "unit_file" } else { "unit_status" };
@@ -1372,11 +1208,7 @@ mod guest {
                             manager.display_name()
                         )));
                     }
-                    let title = format!(
-                        "{} · {}",
-                        pick_zh_tw(lang, "Logs", "日志", "日誌"),
-                        unit.full_name
-                    );
+                    let title = t.logs_job_title(&unit.full_name);
                     UiActionResult::new().run_job(
                         "tailLogs",
                         Some(json!({ "unit": unit.key() })),
@@ -1390,6 +1222,8 @@ mod guest {
 
         fn card() -> Result<String, Error> {
             let lang = Lang::from_tag(&sbm::app::host::locale());
+            let t = L10n(lang);
+            let c = t.common();
             let (_, loaded) = load_supported()?;
             let Some((_, listing)) = loaded else {
                 return serde_json::to_string(&UiNode::hidden())
@@ -1404,11 +1238,11 @@ mod guest {
             let mut children = vec![UiNode::row(
                 10.0,
                 vec![
-                    UiNode::stat(pick_zh_tw(lang, "Running", "运行中", "執行中"))
+                    UiNode::stat(c.running())
                         .value(running.to_string())
                         .tone(UiTone::Success)
                         .build(),
-                    UiNode::stat(pick_zh_tw(lang, "Failed", "失败", "失敗"))
+                    UiNode::stat(c.failed())
                         .value(failed_units.len().to_string())
                         .tone(if failed_units.is_empty() {
                             UiTone::Neutral
@@ -1416,19 +1250,18 @@ mod guest {
                             UiTone::Danger
                         })
                         .build(),
-                    UiNode::stat(pick_zh_tw(lang, "Total", "总计", "總計"))
+                    UiNode::stat(c.total())
                         .value(listing.units.len().to_string())
                         .tone(UiTone::Neutral)
                         .build(),
                 ],
             )];
             if let Some(first_failed) = failed_units.first() {
-                let mut banner =
-                    UiNode::banner(pick_zh_tw(lang, "Failed unit", "失败单元", "失敗單元"))
-                        .icon("error")
-                        .title(first_failed.full_name.clone())
-                        .monospace(true)
-                        .tone(UiTone::Danger);
+                let mut banner = UiNode::banner(t.failed_unit())
+                    .icon("error")
+                    .title(first_failed.full_name.clone())
+                    .monospace(true)
+                    .tone(UiTone::Danger);
                 if let Some(trailing) = problem_line_localized(first_failed, lang) {
                     banner = banner.trailing(trailing);
                 }
@@ -1455,7 +1288,13 @@ mod tests {
         let encoded = spec.to_json().expect("serialize spec");
         let roundtrip: UiSpec = serde_json::from_str(&encoded).expect("deserialize spec");
         assert_eq!(roundtrip, spec);
+        assert!(encoded.contains("Restart `{{fullName}}`?"));
         assert!(build_spec(Lang::Zh).to_json().unwrap().contains("需要关注"));
+        assert!(build_spec(Lang::Ja).to_json().unwrap().contains("`{{fullName}}` を再起動しますか？"));
+        assert_eq!(
+            action_done_toast(ServiceAction::Start, "sshd.service", Lang::Ja),
+            "sshd.service を起動しました"
+        );
     }
 
     #[test]

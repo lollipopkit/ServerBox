@@ -7,6 +7,7 @@ import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/reconnect.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
 import 'package:server_box/data/store/pending_ref.dart';
@@ -20,7 +21,15 @@ final routeCredentialsProvider =
 
 class RouteCredentialsNotifier extends Notifier<List<Credential>> {
   @override
-  List<Credential> build() => Stores.credential.fetch();
+  List<Credential> build() {
+    final unregister = ref
+        .read(serverLifecycleProvider)
+        .onTopologyChanged(() {
+          if (ref.mounted) reload();
+        });
+    ref.onDispose(unregister);
+    return Stores.credential.fetch();
+  }
 
   void reload() {
     Stores.credential.dropCache();
@@ -58,7 +67,15 @@ final routeNodesProvider = NotifierProvider<RouteNodesNotifier, List<Node>>(
 
 class RouteNodesNotifier extends Notifier<List<Node>> {
   @override
-  List<Node> build() => Stores.node.fetch();
+  List<Node> build() {
+    final unregister = ref
+        .read(serverLifecycleProvider)
+        .onTopologyChanged(() {
+          if (ref.mounted) reload();
+        });
+    ref.onDispose(unregister);
+    return Stores.node.fetch();
+  }
 
   void reload() {
     Stores.node.dropCache();

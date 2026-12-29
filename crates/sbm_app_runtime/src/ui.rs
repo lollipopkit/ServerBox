@@ -39,7 +39,7 @@ pub const MAX_SHEETS: usize = 16;
 pub const MAX_PAGES: usize = 16;
 pub const MAX_HEADER_ACTIONS: usize = 6;
 pub const MAX_MENU_ACTIONS: usize = 12;
-pub const MAX_EFFECTS: usize = 8;
+pub const MAX_EFFECTS: usize = 16;
 pub const MIN_POLL_MS: u32 = 1_000;
 pub const MAX_POLL_MS: u32 = 3_600_000;
 
@@ -441,6 +441,18 @@ fn validate_action<'a>(action: &'a UiActionSpec, state: &mut ValidationState<'a>
             }
         }
         UiActionSpec::Copy { text, .. } => state.account_text(text)?,
+        UiActionSpec::OpenDeps { tools, .. } => {
+            if tools.len() > crate::deps::MAX_DEPENDENCIES {
+                return Err(format!(
+                    "openDeps.tools exceeds max {}",
+                    crate::deps::MAX_DEPENDENCIES
+                ));
+            }
+            for tool in tools {
+                crate::deps::validate_tool_name(tool)?;
+                state.account_text(tool)?;
+            }
+        }
         UiActionSpec::Remote { action, send_keys, args, from_row, confirm, .. } => {
             if !valid_ident(action) {
                 return Err(format!("invalid remote action name: {action}"));
@@ -1439,6 +1451,17 @@ pub fn validate_action_result(res: &UiActionResult) -> Result<(), String> {
                     validate_json_value(a, 0, MAX_UI_TEXT_BYTES, MAX_DATA_ROWS, &mut acc)?;
                 }
             }
+            UiEffect::OpenDeps { tools, .. } => {
+                if tools.len() > crate::deps::MAX_DEPENDENCIES {
+                    return Err(format!(
+                        "openDeps.tools exceeds max {}",
+                        crate::deps::MAX_DEPENDENCIES
+                    ));
+                }
+                for tool in tools {
+                    crate::deps::validate_tool_name(tool)?;
+                }
+            }
             UiEffect::CloseSheet | UiEffect::PopPage => {}
             _ => return Err("unsupported UI effect".into()),
         }
@@ -1814,7 +1837,37 @@ mod tests {
         let result = parse_ui_action_result(&raw["actionResult"]).expect("golden actionResult validates");
         assert_eq!(spec.init_action.as_deref(), Some("init"));
         assert_eq!(spec.refresh_action.as_deref(), Some("refresh"));
-        assert_eq!(result.effects.len(), 8);
+        assert_eq!(result.effects.len(), 9);
+    }
+
+    #[test]
+    fn validates_open_deps_action_and_effect() {
+        let valid_action = parse_ui_tree(&json!({
+            "type": "button",
+            "id": "install_btn",
+            "label": "Install",
+            "action": { "kind": "openDeps", "tools": ["smartctl", "mkfs.ext4"] }
+        }));
+        assert!(valid_action.is_ok());
+
+        // Reject shell metacharacters / invalid tool names.
+        let bad_action = parse_ui_tree(&json!({
+            "type": "button",
+            "id": "install_btn",
+            "label": "Install",
+            "action": { "kind": "openDeps", "tools": ["smartctl;id"] }
+        }));
+        assert!(bad_action.is_err());
+
+        let valid_effect = parse_ui_action_result(&json!({
+            "effects": [{ "type": "openDeps", "tools": ["bash"] }]
+        }));
+        assert!(valid_effect.is_ok());
+
+        let bad_effect = parse_ui_action_result(&json!({
+            "effects": [{ "type": "openDeps", "tools": ["-rf"] }]
+        }));
+        assert!(bad_effect.is_err());
     }
 
     #[test]

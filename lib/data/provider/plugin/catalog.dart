@@ -102,17 +102,37 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
 
   @override
   PluginCatalogState build() {
-    ref.listen<AsyncValue<PluginsState>>(pluginsProvider, (_, next) {
-      final installed = next.asData?.value.plugins;
-      if (installed == null || state.entries.isEmpty) return;
-      final nextUpdates = PluginCatalog.computeAvailableUpdates(
-        installed,
-        state.entries,
-      );
-      if (!_sameUpdateVersions(state.updates, nextUpdates)) {
-        state = state.copyWith(updates: nextUpdates);
+    ref.listen<AsyncValue<PluginsState>>(pluginsProvider, (prev, next) {
+      final nextState = next.asData?.value;
+      if (nextState == null) return;
+      final installed = nextState.plugins;
+      if (state.entries.isNotEmpty) {
+        final nextUpdates = PluginCatalog.computeAvailableUpdates(
+          installed,
+          state.entries,
+        );
+        if (!_sameUpdateVersions(state.updates, nextUpdates)) {
+          state = state.copyWith(updates: nextUpdates);
+        }
+      }
+      final prevSeeded = prev?.asData?.value.bundledSeededLocale;
+      final seededLocale = nextState.bundledSeededLocale;
+      if (seededLocale != null && seededLocale != prevSeeded) {
+        unawaited(checkIfDue(locale: seededLocale));
       }
     });
+    final alreadySeeded = ref
+        .read(pluginsProvider)
+        .asData
+        ?.value
+        .bundledSeededLocale;
+    if (alreadySeeded != null) {
+      scheduleMicrotask(() {
+        if (ref.mounted) {
+          unawaited(checkIfDue(locale: alreadySeeded));
+        }
+      });
+    }
     PluginBackup.catalogSettingsVersion.addListener(
       _handleCatalogSettingsRestored,
     );
@@ -296,6 +316,7 @@ final class PluginCatalogNotifier extends Notifier<PluginCatalogState> {
         officialUrls: Urls.officialPluginCatalogUrls,
         customUrls: customUrls,
         locale: locale,
+        onRevocations: svc.applyRevocations,
       );
       if (!ref.mounted || seq != _reqSeq) return;
 

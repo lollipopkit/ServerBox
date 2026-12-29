@@ -7512,4 +7512,105 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => '예비 경로 추가';
+
+  @override
+  String get smoothChart => '부드러운 차트';
+
+  @override
+  String get smoothChartTip => '메트릭 기록 선을 직선 구간 대신 부드러운 곡선으로 그립니다';
+
+  @override
+  String get pluginSudoAuthFailed => 'sudo 인증에 실패했거나 이 계정에 sudo 권한이 없습니다.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo 인증에 실패했거나 $user 계정에 sudo 권한이 없습니다.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => '이 호스트에서는 sudo를 사용할 수 없습니다.';
+
+  @override
+  String get pluginDeps => '의존성';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return '필수 도구가 없습니다: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return '선택 도구 $count개 미설치';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return '도구 버전이 오래되었습니다: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => '설치됨';
+
+  @override
+  String get pluginDepsOutdated => '구버전';
+
+  @override
+  String get pluginDepsManual => '수동';
+
+  @override
+  String get pluginDepsRequired => '필수';
+
+  @override
+  String get pluginDepsOptional => '선택';
+
+  @override
+  String get pluginDepsRecommended => '권장';
+
+  @override
+  String get pluginDepsCommand => '실행할 명령';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return '설치 ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count개 패키지';
+  }
+
+  @override
+  String get pluginDepsManualOnly => '수동 전용';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      '저장소에 연결할 수 없거나 EOL일 수 있습니다. 명령을 복사해 터미널에서 확인하세요.';
+
+  @override
+  String get pluginDepsOpenTerminal => '터미널';
+
+  @override
+  String get pluginDepsAllInstalled => '모든 의존성이 설치되었습니다';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      '대상 서버 구성이 변경되었습니다. 설치하기 전에 종속성을 다시 확인하세요.';
+
+  @override
+  String get drive => '드라이브';
+
+  @override
+  String get interface => '인터페이스';
+
+  @override
+  String get link => '링크';
+
+  @override
+  String get metric => '지표';
+
+  @override
+  String get detail => '세부 정보';
+
+  @override
+  String get guest => '게스트';
 }

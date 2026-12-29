@@ -58,7 +58,7 @@ typedef PveTunnel = Future<SshLocalTunnel> Function(String host, int port);
 /// session would hold in memory. Its refusal is said by the session all the
 /// same ([PveSession.refusal]). A console is the session's too
 /// ([openConsole]).
-class PveBackend implements VirtBackend {
+class PveBackend extends VirtBackend implements VirtBackupBackend {
   PveBackend({
     required this.serverId,
     required this._config,
@@ -202,6 +202,7 @@ class PveBackend implements VirtBackend {
 
   /// Loads host state without raising interactive prompts (for periodic
   /// automatic refreshes).
+  @override
   Future<VirtSnapshot> loadUnattended() async {
     return (await _rust((s) => s.load(), unattended: true)).snapshotOf(serverId);
   }
@@ -255,6 +256,7 @@ class PveBackend implements VirtBackend {
   /// Opens [console] over the same transport, certificate policy and login
   /// as the API calls (`sbm_virt::pve::Client::open_console`); a text
   /// console is logged in to termproxy by then.
+  @override
   Future<PveConsoleLink> openConsole(PveConsole console) async {
     final channel = await _rust(
       (s) => s.openConsole(
@@ -306,15 +308,6 @@ class PveBackend implements VirtBackend {
   @override
   Future<List<VirtSnapDiff>> snapshotDiff(VirtGuest guest, String name) async =>
       (await _rust((s) => s.snapshotDiff(guest: _ref(guest), name: name))).virt;
-
-  /// PVE has no external form: a snapshot is a volume-level one taken by the
-  /// storage, and a running VM's memory is `vmstate`.
-  @override
-  Future<VirtSnapChain> snapshotChain(VirtGuest guest) async =>
-      throw VirtErr(
-        type: VirtErrType.unsupported,
-        message: 'PVE snapshots are per volume; there is no chain to show',
-      );
 
   @override
   Future<void> createSnapshot(
@@ -709,11 +702,13 @@ class PveBackend implements VirtBackend {
   /// The TOTP code for the challenge [VirtErrType.needTfa] announced. Then
   /// [load] again. A challenge gone or past its lifetime is replaced by a new
   /// login first (`sbm_virt::pve::Client::submit_tfa`).
+  @override
   Future<void> submitTfa(String code) => _rust((s) => s.submitTfa(code: code));
 
   /// Pins [fingerprint], which must be the certificate the last refused
   /// connection presented ([VirtErr.cert]), and starts over. Writes it to the
   /// server's PVE configuration.
+  @override
   Future<void> confirmCert(String fingerprint) async {
     String pin;
     try {

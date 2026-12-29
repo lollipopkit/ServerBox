@@ -7936,4 +7936,113 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Añadir ruta alternativa';
+
+  @override
+  String get smoothChart => 'Gráficos suavizados';
+
+  @override
+  String get smoothChartTip =>
+      'Dibujar las líneas del historial de métricas con curvas suaves en lugar de segmentos rectos';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Error de autenticación con sudo o esta cuenta no tiene permiso para usar sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Error de autenticación con sudo o la cuenta $user no tiene permiso para usar sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo no está disponible en este host.';
+
+  @override
+  String get pluginDeps => 'Dependencias';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Faltan herramientas requeridas: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Faltan $count herramientas opcionales',
+      one: 'Falta 1 herramienta opcional',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Herramienta desactualizada: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Instalado';
+
+  @override
+  String get pluginDepsOutdated => 'Desactualizado';
+
+  @override
+  String get pluginDepsManual => 'Manual';
+
+  @override
+  String get pluginDepsRequired => 'Requerido';
+
+  @override
+  String get pluginDepsOptional => 'Opcional';
+
+  @override
+  String get pluginDepsRecommended => 'Recomendado';
+
+  @override
+  String get pluginDepsCommand => 'Comando exacto';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Instalar ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count paq.';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Solo manual';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'El repositorio puede estar inaccesible o EOL — copia el comando para revisarlo en la terminal.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Terminal';
+
+  @override
+  String get pluginDepsAllInstalled => 'Todas las dependencias instaladas';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'La configuración del servidor de destino cambió; vuelve a comprobar las dependencias antes de instalar.';
+
+  @override
+  String get drive => 'Unidad';
+
+  @override
+  String get interface => 'Interfaz';
+
+  @override
+  String get link => 'Enlace';
+
+  @override
+  String get metric => 'Métrica';
+
+  @override
+  String get detail => 'Detalle';
+
+  @override
+  String get guest => 'Invitado';
 }

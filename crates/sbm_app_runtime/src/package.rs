@@ -342,6 +342,10 @@ pub struct Manifest {
     /// optionally with `:port`).
     #[serde(default, rename = "httpAllow", skip_serializing_if = "Vec::is_empty")]
     pub http_allow: Vec<String>,
+    /// Optional server-side CLI dependencies probed and installed by the host
+    /// without granting `root` permission to the plugin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<crate::deps::ManifestDependency>,
 }
 
 impl Manifest {
@@ -447,6 +451,8 @@ impl Manifest {
             .map_err(PackageError::InvalidManifest)?;
         validate_exec_allow(&self.exec_allow).map_err(PackageError::InvalidManifest)?;
         crate::net::validate_http_allow(&self.http_allow).map_err(PackageError::InvalidManifest)?;
+        crate::deps::validate_dependencies(&self.dependencies)
+            .map_err(PackageError::InvalidManifest)?;
         if !self.supports_host("app") {
             return Err(PackageError::UnsupportedHost("app"));
         }
@@ -467,7 +473,7 @@ fn short_text(text: &str, max: usize) -> bool {
     (1..=max).contains(&text.chars().count()) && !text.chars().any(char::is_control)
 }
 
-fn valid_localized(text: &serde_json::Value, max: usize) -> bool {
+pub(crate) fn valid_localized(text: &serde_json::Value, max: usize) -> bool {
     match text {
         serde_json::Value::String(t) => short_text(t, max),
         serde_json::Value::Object(map) => {

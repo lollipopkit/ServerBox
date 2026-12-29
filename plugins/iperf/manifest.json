@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "iperf",
-  "version": "0.2.3",
+  "version": "0.2.6",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -65,5 +65,61 @@
   "hosts": [
     "app",
     "monitor"
+  ],
+  "minHostVersion": {
+    "app": "1.0.2304",
+    "monitor": "0.7.0"
+  },
+  "dependencies": [
+    {
+      "tool": "iperf3",
+      "required": true,
+      "group": "iperf",
+      "os": ["linux", "macos"],
+      "purpose": {
+        "en": "Run TCP/UDP bandwidth and latency tests (recommended)",
+        "zh": "运行 TCP/UDP 带宽与延迟测试（推荐）",
+        "zh-TW": "執行 TCP/UDP 頻寬與延遲測試（推薦）",
+        "az": "TCP/UDP bant genişliyi və gecikmə testlərini işlədin (tövsiyə olunur)",
+        "de": "TCP/UDP-Bandbreiten- und Latenztests ausführen (empfohlen)",
+        "es": "Ejecutar pruebas de ancho de banda y latencia TCP/UDP (recomendado)",
+        "fa": "اجرای تست‌های پهنای باند و تأخیر TCP/UDP (پیشنهادی)",
+        "fr": "Exécuter des tests de débit et latence TCP/UDP (recommandé)",
+        "id": "Jalankan uji bandwidth dan latensi TCP/UDP (direkomendasikan)",
+        "it": "Esegui test di banda e latenza TCP/UDP (consigliato)",
+        "ja": "TCP/UDP の帯域幅・遅延テストを実行（推奨）",
+        "ko": "TCP/UDP 대역폭 및 지연 테스트 실행 (권장)",
+        "nl": "TCP/UDP-bandbreedte- en latentietests uitvoeren (aanbevolen)",
+        "pt": "Executar testes de largura de banda e latência TCP/UDP (recomendado)",
+        "ru": "Тесты пропускной способности и задержки TCP/UDP (рекомендуется)",
+        "tr": "TCP/UDP bant genişliği ve gecikme testleri çalıştır (önerilir)",
+        "uk": "Тести пропускної здатності та затримки TCP/UDP (рекомендовано)"
+      }
+    },
+    {
+      "tool": "iperf",
+      "required": true,
+      "group": "iperf",
+      "os": ["linux", "macos"],
+      "purpose": {
+        "en": "Legacy iPerf v2 compatibility fallback for v2 servers",
+        "zh": "旧版 iPerf v2 兼容工具（用于对接 v2 服务端）",
+        "zh-TW": "舊版 iPerf v2 相容工具（用於對接 v2 伺服端）",
+        "az": "v2 serverlər üçün köhnə iPerf v2 uyğunluq ehtiyatı",
+        "de": "Legacy-iPerf-v2-Kompatibilität für v2-Server",
+        "es": "Alternativa heredada iPerf v2 para servidores v2",
+        "fa": "جایگزین سازگاری iPerf v2 برای سرورهای v2",
+        "fr": "Compatibilité iPerf v2 pour les serveurs v2",
+        "id": "Kompatibilitas iPerf v2 lawas untuk server v2",
+        "it": "Compatibilità legacy iPerf v2 per server v2",
+        "ja": "v2 サーバー向けの旧 iPerf v2 互換ツール",
+        "ko": "v2 서버용 구버전 iPerf v2 호환 폴백",
+        "nl": "Legacy iPerf v2-compatibiliteit voor v2-servers",
+        "pt": "Compatibilidade legada iPerf v2 para servidores v2",
+        "ru": "Устаревший iPerf v2 для совместимости с серверами v2",
+        "tr": "v2 sunucular için eski iPerf v2 uyumluluğu",
+        "uk": "Застарілий iPerf v2 для сумісності із серверами v2"
+      }
+    }
   ]
 }

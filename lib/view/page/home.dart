@@ -737,9 +737,11 @@ class _HomePageState extends ConsumerState<HomePage>
 
     unawaited(_restartServerRefreshCycle());
 
-    // Warm the plugin runtime after the first frame so ServerFuncBar and
-    // ServerDetail cards do not pay cold-start latency when opening a server.
+    // Warm the plugin runtime and catalog after the first frame so
+    // ServerFuncBar / ServerDetail cards avoid cold-start latency and due
+    // catalog checks, official revocations, and auto-updates fire on launch.
     ref.read(pluginsProvider);
+    ref.read(pluginCatalogProvider);
 
     bakSync.syncSoon();
   }

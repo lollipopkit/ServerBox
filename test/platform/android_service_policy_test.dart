@@ -70,7 +70,7 @@ void main() {
     ]);
   });
 
-  test('idle background state leaves the service unchanged', () {
+  test('idle background state leaves the service unchanged when keepInBackground is true', () {
     expect(
       decideAndroidSessionServiceAction(
         wanted: false,
@@ -78,6 +78,18 @@ void main() {
         backgrounded: true,
       ),
       AndroidSessionServiceAction.none,
+    );
+  });
+
+  test('idle background state stops the service when keepInBackground is false', () {
+    expect(
+      decideAndroidSessionServiceAction(
+        wanted: false,
+        running: true,
+        backgrounded: true,
+        keepInBackground: false,
+      ),
+      AndroidSessionServiceAction.stop,
     );
   });
 

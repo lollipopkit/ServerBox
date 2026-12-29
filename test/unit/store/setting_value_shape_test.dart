@@ -101,6 +101,111 @@ void main() {
       store.set('windowState', 42);
       expect(store.windowState.get(), isNull);
     });
+
+    test('malformed JSON string, non-map JSON, and invalid map fields return null', () async {
+      store.set('windowState', '{not valid json');
+      expect(store.windowState.get(), isNull);
+
+      store.set('windowState', '[1, 2, 3]');
+      expect(store.windowState.get(), isNull);
+
+      store.set('windowState', '42');
+      expect(store.windowState.get(), isNull);
+
+      store.set('windowState', '"plain"');
+      expect(store.windowState.get(), isNull);
+
+      store.set('windowState', {'size': 'bad', 'position': 'bad'});
+      expect(store.windowState.get(), isNull);
+
+      store.set('windowState', {
+        'size': {'width': 'oops', 'height': 600},
+        'position': {'dx': 0, 'dy': 0},
+      });
+      expect(store.windowState.get(), isNull);
+    });
+  });
+
+  group('unified map settings', () {
+    test('string map settings preserve valid maps and safely drop malformed inputs or non-string entries', () {
+      final props = <(String, SqlitePropDefault<Map<String, String>>)>[
+        ('sshKnownHostFingerprints', store.sshKnownHostFingerprints),
+        ('approvedProxyCommands', store.approvedProxyCommands),
+        ('linuxMirrors', store.linuxMirrors),
+        ('keybindings', store.keybindings),
+        ('distNameMap', store.distNameMap),
+        ('serverCardMetric', store.serverCardMetric),
+        ('serverListDensity', store.serverListDensity),
+        ('serverListSort', store.serverListSort),
+        ('serverListGroup', store.serverListGroup),
+      ];
+
+      for (final (key, prop) in props) {
+        // Valid persisted map remains intact.
+        expect(store.set(key, {'a': 'one', 'b': 'two'}), isTrue);
+        final valid = prop.fetch();
+        expect(valid, {'a': 'one', 'b': 'two'}, reason: key);
+        // Returned map is mutable.
+        valid['c'] = 'three';
+        expect(valid['c'], 'three', reason: key);
+
+        // Non-string values are dropped instead of coerced with toString().
+        expect(
+          store.set(key, {
+            'ok': 'value',
+            'intVal': 123,
+            'boolVal': true,
+            'nullVal': null,
+            'listVal': ['x'],
+            'mapVal': {'nested': 'y'},
+          }),
+          isTrue,
+        );
+        expect(prop.fetch(), {'ok': 'value'}, reason: key);
+
+        // Non-map payloads yield an empty mutable map without throwing.
+        for (final bad in <Object>['not-a-map', 42, true, ['a', 'b']]) {
+          expect(store.set(key, bad), isTrue);
+          final empty = prop.fetch();
+          expect(empty, isEmpty, reason: '$key with $bad');
+          empty['mutated'] = 'ok';
+          expect(empty['mutated'], 'ok', reason: '$key mutability');
+        }
+      }
+    });
+
+    test('serverCardExpandedOverride preserves valid bool maps and safely drops malformed inputs or non-bool entries', () {
+      const key = 'serverCardExpandedOverride';
+      final prop = store.serverCardExpandedOverride;
+
+      expect(store.set(key, {'s1': true, 's2': false}), isTrue);
+      final valid = prop.fetch();
+      expect(valid, {'s1': true, 's2': false});
+      valid['s3'] = true;
+      expect(valid['s3'], isTrue);
+
+      expect(
+        store.set(key, {
+          'okTrue': true,
+          'okFalse': false,
+          'strVal': 'true',
+          'intVal': 1,
+          'nullVal': null,
+          'listVal': [true],
+          'mapVal': {'a': true},
+        }),
+        isTrue,
+      );
+      expect(prop.fetch(), {'okTrue': true, 'okFalse': false});
+
+      for (final bad in <Object>['not-a-map', 42, false, [true]]) {
+        expect(store.set(key, bad), isTrue);
+        final empty = prop.fetch();
+        expect(empty, isEmpty, reason: '$key with $bad');
+        empty['s4'] = false;
+        expect(empty['s4'], isFalse);
+      }
+    });
   });
 
   group('the appearance styles', () {

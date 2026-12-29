@@ -18,7 +18,7 @@ import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/page/server/chart.dart';
-import 'package:server_box/view/widget/plugin_ui.dart' show resolvePluginUiTone;
+import 'package:server_box/view/widget/plugin_glyph.dart' show resolvePluginUiTone;
 import 'package:server_box/view/widget/surface_widgets.dart'
     show LoadingRing, kSurfaceCardRadius;
 

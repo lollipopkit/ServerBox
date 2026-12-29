@@ -17,7 +17,8 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/server/edit/edit.dart';
+import 'package:server_box/view/page/routes.dart';
+import 'package:server_box/view/page/server/edit/edit_args.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
@@ -1027,7 +1028,7 @@ extension on _TailscaleAccountEditPageState {
       if (opener != null) {
         opener(context, spi);
       } else {
-        ServerEditPage.route.go(context, args: ServerEditArgs(spi));
+        AppRoutes.openServerEdit(context, ServerEditArgs(spi));
       }
     }
 
@@ -1350,9 +1351,9 @@ extension on _TailscaleAccountEditPageState {
     TailscalePeer peer,
     String address,
   ) async {
-    await ServerEditPage.route.go(
+    await AppRoutes.openServerEdit(
       context,
-      args: ServerEditArgs.draft(
+      ServerEditArgs.draft(
         (name: peer.name, host: address, port: null, user: null),
         tailscaleAccountId: account.id,
       ),

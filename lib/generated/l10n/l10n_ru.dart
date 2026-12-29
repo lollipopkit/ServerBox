@@ -7895,4 +7895,107 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Добавить запасной маршрут';
+
+  @override
+  String get smoothChart => 'Плавные графики';
+
+  @override
+  String get smoothChartTip =>
+      'Рисовать линии истории метрик плавными кривыми вместо прямых отрезков';
+
+  @override
+  String get pluginSudoAuthFailed =>
+      'Ошибка аутентификации sudo или у этой учётной записи нет прав sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Ошибка аутентификации sudo или у учётной записи $user нет прав sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo недоступен на этом хосте.';
+
+  @override
+  String get pluginDeps => 'Зависимости';
+
+  @override
+  String pluginDepsMissingRequired(String tools) {
+    return 'Отсутствуют обязательные утилиты: $tools';
+  }
+
+  @override
+  String pluginDepsMissingOptionalCount(int count) {
+    return 'Отсутствует опциональных утилит: $count';
+  }
+
+  @override
+  String pluginDepsOutdatedRequired(String tool) {
+    return 'Устаревшая утилита: $tool';
+  }
+
+  @override
+  String get pluginDepsInstalled => 'Установлено';
+
+  @override
+  String get pluginDepsOutdated => 'Устарело';
+
+  @override
+  String get pluginDepsManual => 'Вручную';
+
+  @override
+  String get pluginDepsRequired => 'Обязательно';
+
+  @override
+  String get pluginDepsOptional => 'Опционально';
+
+  @override
+  String get pluginDepsRecommended => 'Рекомендуется';
+
+  @override
+  String get pluginDepsCommand => 'Точная команда';
+
+  @override
+  String pluginDepsInstallCount(int count) {
+    return 'Установить ($count)';
+  }
+
+  @override
+  String pluginDepsDeduplicated(int count) {
+    return '$count пак.';
+  }
+
+  @override
+  String get pluginDepsManualOnly => 'Только вручную';
+
+  @override
+  String get pluginDepsInstallFailedHint =>
+      'Репозиторий может быть недоступен или устарел (EOL) — скопируйте команду для запуска в терминале.';
+
+  @override
+  String get pluginDepsOpenTerminal => 'Терминал';
+
+  @override
+  String get pluginDepsAllInstalled => 'Все зависимости установлены';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'Конфигурация целевого сервера изменилась; повторно проверьте зависимости перед установкой.';
+
+  @override
+  String get drive => 'Диск';
+
+  @override
+  String get interface => 'Интерфейс';
+
+  @override
+  String get link => 'Связь';
+
+  @override
+  String get metric => 'Метрика';
+
+  @override
+  String get detail => 'Подробности';
+
+  @override
+  String get guest => 'Гость';
 }

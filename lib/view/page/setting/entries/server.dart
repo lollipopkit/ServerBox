@@ -34,6 +34,7 @@ extension ServerSettingEntries on AppSettingsHost {
     return [
       SettingsGroup(libL10n.view, [
         _buildServerOverview(),
+        _buildSmoothChart(),
         _buildTextScaler(),
       ]),
       // Four rows about one feature, which is what the tile they were folded
@@ -169,6 +170,19 @@ extension ServerSettingEntries on AppSettingsHost {
         trailing: StoreSwitch(prop: setting.serverOverview),
       ),
       keywords: l10n.serverOverviewTip,
+    );
+  }
+
+  SettingsRow _buildSmoothChart() {
+    final label = l10n.smoothChart;
+    return SettingsRow(
+      label,
+      () => ListTile(
+        leading: const Icon(Icons.ssid_chart),
+        title: TipText(label, l10n.smoothChartTip),
+        trailing: StoreSwitch(prop: setting.smoothChart),
+      ),
+      keywords: l10n.smoothChartTip,
     );
   }
 

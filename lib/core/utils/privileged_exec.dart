@@ -1,14 +1,26 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:fl_tty/fl_tty.dart' show LocalExec;
 import 'package:server_box/core/monitor/detached_run.dart' show DetachedRunUnavailable;
 import 'package:server_box/core/monitor/exec.dart';
+import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/core/ssh/exec.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/src/rust/api/exec_session.dart' show SudoEntry, sudoEntry;
 
 abstract final class PrivilegedExec {
   static const _passwordlessProbe = 'true';
   static const _streamDrainTimeout = Duration(seconds: 5);
+  static const _identityProbeTimeout = Duration(seconds: 5);
+  static final _validPosixUserRe = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$');
+  static final Expando<Future<({bool isRoot, String? user})?>>
+  _execIdentityCache = Expando<Future<({bool isRoot, String? user})?>>(
+    'privilegedExecIdentity',
+  );
+  static Future<({bool isRoot, String? user})?>? _localIdentityCache;
   // Matches `sbm_parser::sudo::SudoEntry::LOCALE_PREFIX`.
   static const _sudoLocalePrefix = 'env LC_ALL= LC_MESSAGES=C LANGUAGE=';
   static const _maxStdinExecScriptB64Bytes = 65536;
@@ -18,6 +30,116 @@ abstract final class PrivilegedExec {
   static final _direct = sudoEntry(entry: SudoEntry.direct, body: 'sh');
   static final _withPassword = sudoEntry(entry: SudoEntry.sudoPassword, body: 'sh');
   static final _passwordless = sudoEntry(entry: SudoEntry.sudoNoPassword, body: 'sh');
+
+  /// Resolves the live OS identity (`uid == 0` and username) for [exec] rather
+  /// than assuming an unrelated SSH route's username.
+  ///
+  /// - [SshExec]: reads the live authenticated `SSHClient.username`.
+  /// - [MonitorExec] / [LocalExec]: probes `id -u` / `id -un` via POSIX `sh`
+  ///   once per exec instance (or once per process for non-rootfs local shells),
+  ///   caching only successful probes so transient failures recover.
+  static Future<({bool isRoot, String? user})> resolveIdentity(
+    CommandExec exec, {
+    Spi? spi,
+    Future<void>? cancel,
+    Duration? probeTimeout,
+  }) async {
+    if (exec is SshExec) {
+      final liveUser = exec.client.username.trim();
+      final user = liveUser.isNotEmpty
+          ? liveUser
+          : (spi != null ? SpiRouteQuery.primarySshUserOf(spi)?.trim() : null);
+      final normalized =
+          (user != null && _validPosixUserRe.hasMatch(user)) ? user : null;
+      return (isRoot: normalized == 'root', user: normalized);
+    }
+    final isLocal = exec is LocalExec;
+    final skipCache = isLocal && exec.inRootfs;
+    final cacheLocal = isLocal && !exec.inRootfs;
+    if (isLocal && Platform.isWindows) {
+      final raw = Platform.environment['USERNAME']?.trim();
+      final normalized =
+          (raw != null && _validPosixUserRe.hasMatch(raw)) ? raw : null;
+      return (isRoot: false, user: normalized);
+    }
+
+    Future<({bool isRoot, String? user})?> future;
+    final cached = skipCache
+        ? null
+        : (cacheLocal ? _localIdentityCache : _execIdentityCache[exec]);
+    if (cached != null) {
+      future = cached;
+    } else {
+      future = _probePosixIdentity(
+        exec,
+        timeout: probeTimeout ?? _identityProbeTimeout,
+      );
+      if (!skipCache) {
+        if (cacheLocal) {
+          _localIdentityCache = future;
+        } else {
+          _execIdentityCache[exec] = future;
+        }
+        unawaited(
+          future.then((res) {
+            if (res != null) return;
+            if (cacheLocal) {
+              if (identical(_localIdentityCache, future)) {
+                _localIdentityCache = null;
+              }
+            } else if (identical(_execIdentityCache[exec], future)) {
+              _execIdentityCache[exec] = null;
+            }
+          }),
+        );
+      }
+    }
+
+    final probed = cancel == null
+        ? await future
+        : await Future.any<({bool isRoot, String? user})?>([
+            future,
+            cancel.then((_) => null),
+          ]);
+    return probed ?? (isRoot: false, user: null);
+  }
+
+  static Future<({bool isRoot, String? user})?> _probePosixIdentity(
+    CommandExec exec, {
+    required Duration timeout,
+  }) async {
+    final probeCancel = Completer<void>();
+    final timer = Timer(timeout, () {
+      if (!probeCancel.isCompleted) probeCancel.complete();
+    });
+    try {
+      const cmd = 'id -u 2>/dev/null && (id -un 2>/dev/null || true)';
+      final res = await (Platform.isIOS && exec is LocalExec
+              ? exec.run(cmd, cancel: probeCancel.future)
+              : exec.run(cmd, entry: 'sh', cancel: probeCancel.future))
+          .timeout(timeout);
+      if (!res.succeeded) return null;
+      final lines = const LineSplitter()
+          .convert(res.stdout)
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty)
+          .toList(growable: false);
+      if (lines.isEmpty) return null;
+      final uid = int.tryParse(lines.first);
+      if (uid == null || uid < 0) return null;
+      final rawUser = lines.length > 1 ? lines[1] : (uid == 0 ? 'root' : null);
+      final user =
+          (rawUser != null && _validPosixUserRe.hasMatch(rawUser))
+          ? rawUser
+          : null;
+      return (isRoot: uid == 0, user: user);
+    } catch (_) {
+      if (!probeCancel.isCompleted) probeCancel.complete();
+      return null;
+    } finally {
+      timer.cancel();
+    }
+  }
 
   /// Runs [script] as root without ever offering the script itself to sudo as
   /// a possible password.

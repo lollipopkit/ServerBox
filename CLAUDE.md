@@ -80,7 +80,7 @@ ServerBox is a cross-platform Flutter app for managing servers inside a Rust wor
 
 ### Wasm Plugins (`plugins/`)
 
-- `plugins/` is a dedicated `wasm32-wasip2` workspace holding the 12 first-party plugins (`battery`, `benchmark`, `cron`, `firewall`, `gpu`, `iperf`, `process`, `sensors`, `services`, `shares`, `storage`, `users`). App integration lives in `lib/core/plugin/` and `lib/view/page/plugin/`.
+- `plugins/` is a dedicated `wasm32-wasip2` workspace holding the 13 first-party plugins (`battery`, `benchmark`, `cron`, `firewall`, `gpu`, `iperf`, `memory`, `process`, `sensors`, `services`, `shares`, `storage`, `users`). App integration lives in `lib/core/plugin/` and `lib/view/page/plugin/`.
 - Each plugin contains `manifest.json`, `Cargo.toml`, `wit/*.wit`, `src/lib.rs`, a host-testable domain/parser module (`src/model.rs` or `src/crontab.rs`, tested natively with `cargo test`), and a committed `SIGNATURE` (`.fsba` packages are gitignored build outputs).
 - Build/verify/hot-reload via `scripts/plugin-dev.py` (`pack`, `watch`, `build-bundled --docker`, `build-desk --docker`); host signing via `sign-listings` and store publishing via `scripts/release/release-plugins.sh`. See `docs/src/content/docs/development/plugins.md` and `.claude/skills/serverbox-plugin/`.
 

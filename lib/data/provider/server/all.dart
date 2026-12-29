@@ -21,8 +21,6 @@ import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
 import 'package:server_box/data/provider/bmc/targets.dart';
-import 'package:server_box/data/provider/plugin/plugins.dart';
-import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/selection.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
@@ -127,6 +125,11 @@ class ServersNotifier extends _$ServersNotifier {
     }
     _tellPluginsServersChanged(added: addedIds, removed: removedIds);
     state = newState;
+    if (force) {
+      try {
+        ref.read(serverLifecycleProvider).notifyDependenciesInvalidated();
+      } catch (_) {}
+    }
     if (refreshConnections) {
       await ref.read(serverLifecycleProvider).requestRefresh();
     }
@@ -138,12 +141,9 @@ class ServersNotifier extends _$ServersNotifier {
     Iterable<String> removed = const [],
   }) {
     if (added.isEmpty && removed.isEmpty) return;
-    unawaited(
-      ref.read(pluginHookDispatcherProvider).onServersChanged(
-        container: ref.container,
-        added: added.toList(),
-        removed: removed.toList(),
-      ),
+    ref.read(serverLifecycleProvider).notifyServersChanged(
+      added: added.toList(),
+      removed: removed.toList(),
     );
   }
 
@@ -542,8 +542,9 @@ class ServersNotifier extends _$ServersNotifier {
     try {
       ref.read(bmcTargetsProvider.notifier).reload();
       if (topologyChanged || old == null) {
-        ref.read(routeCredentialsProvider.notifier).reload();
-        ref.read(routeNodesProvider.notifier).reload();
+        Stores.credential.dropCache();
+        Stores.node.dropCache();
+        ref.read(serverLifecycleProvider).notifyTopologyChanged();
       }
       if (spi.tags case final savedTags?
           when savedTags.isNotEmpty && getIt.isRegistered<SettingStore>()) {
@@ -965,26 +966,10 @@ class ServersNotifier extends _$ServersNotifier {
       }
       TermSessionManager.remove(TermSessionManager.statusSessionId(old.id));
       _clearSudoPasswordOverrideBestEffort(old.id);
-      final pluginSvc = ref.read(pluginServiceProvider);
-      try {
-        pluginSvc.renameAllowedServer(old.id, newSpi.id);
-      } catch (e, s) {
-        Loggers.app.warning(
-          'Rename allowed server ${old.id} -> ${newSpi.id}',
-          e,
-          s,
-        );
-      }
       unawaited(
-        pluginSvc
-            .renameServerStore(old.id, newSpi.id)
-            .catchError(
-              (Object e, StackTrace s) => Loggers.app.warning(
-                'Move plugin store ${old.id} -> ${newSpi.id}',
-                e,
-                s,
-              ),
-            )
+        ref
+            .read(serverLifecycleProvider)
+            .migrateServerData(old.id, newSpi.id)
             // Once what a plugin kept of the server is under its new id.
             .then((_) {
               if (!ref.mounted ||
@@ -1011,18 +996,9 @@ class ServersNotifier extends _$ServersNotifier {
         ref
             .read(pluginMetricsRevisionsProvider.notifier)
             .removeTarget(old.id);
-        unawaited(
-          ref
-              .read(pluginServiceProvider)
-              .removeProbeTarget(old.id, clearFocus: old.id != newSpi.id)
-              .catchError(
-                (Object e, StackTrace s) => Loggers.app.warning(
-                  'Remove probe target for server ${old.id}',
-                  e,
-                  s,
-                ),
-              ),
-        );
+        ref
+            .read(serverLifecycleProvider)
+            .notifyServerRouteChanged(old.id, clearFocus: old.id != newSpi.id);
       } catch (e, s) {
         Loggers.app.warning('Clear plugin metrics for server ${old.id}', e, s);
       }
@@ -1033,6 +1009,11 @@ class ServersNotifier extends _$ServersNotifier {
       }
     }
     for (final sid in indirectIds) {
+      try {
+        ref
+            .read(serverLifecycleProvider)
+            .notifyDependenciesInvalidated(serverId: sid);
+      } catch (_) {}
       final dep = newServers[sid];
       if (dep != null &&
           !newManualDisconnected.contains(sid) &&
@@ -1228,33 +1209,7 @@ class ServersNotifier extends _$ServersNotifier {
       }
       try {
         ref.read(pluginMetricsRevisionsProvider.notifier).removeTarget(id);
-        final pluginSvc = ref.read(pluginServiceProvider);
-        _tellPluginsServersChanged(removed: [id]);
-        try {
-          pluginSvc.removeAllowedServer(id);
-        } catch (e, s) {
-          Loggers.app.warning(
-            'Remove allowed server for server $id',
-            e,
-            s,
-          );
-        }
-        unawaited(
-          pluginSvc
-              .removeProbeTarget(id, clearFocus: true)
-              .catchError(
-                (Object e, StackTrace s) =>
-                    Loggers.app.warning('Remove probe target for server $id', e, s),
-              ),
-        );
-        unawaited(
-          pluginSvc
-              .deleteServerStore(id)
-              .catchError(
-                (Object e, StackTrace s) =>
-                    Loggers.app.warning('Delete plugin store for server $id', e, s),
-              ),
-        );
+        lifecycle.notifyServerDeleted(id);
       } catch (e, s) {
         Loggers.app.warning('Clear plugin metrics for server $id', e, s);
       }
@@ -1308,8 +1263,9 @@ class ServersNotifier extends _$ServersNotifier {
     );
     try {
       ref.read(bmcTargetsProvider.notifier).reload();
-      ref.read(routeCredentialsProvider.notifier).reload();
-      ref.read(routeNodesProvider.notifier).reload();
+      Stores.credential.dropCache();
+      Stores.node.dropCache();
+      lifecycle.notifyTopologyChanged();
     } catch (e, s) {
       Loggers.app.warning('Refresh derived stores after deleting server $id', e, s);
     }

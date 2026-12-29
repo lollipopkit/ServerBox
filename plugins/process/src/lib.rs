@@ -6,15 +6,18 @@
 //! POSIX fallback), and reactive UI live entirely inside this `wasm32-wasip2`
 //! plugin.
 
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 pub mod model;
 
+use l10n::L10n;
 use model::{Proc, ProcessTable, format_bytes, format_kib, stat_description_localized};
 #[cfg(target_arch = "wasm32")]
 use sbm_plugin_sdk::UiTone;
 use sbm_plugin_sdk::{
     UiActionResult, UiActionSpec, UiConfirmSpec, UiDerived, UiDerivedOp, UiHeaderAction,
-    UiItemMenuAction, UiNode, UiOption, UiSheetSpec, UiSortOption, UiSpec,
-    i18n::{Lang, pick_zh_tw},
+    UiItemMenuAction, UiNode, UiOption, UiSheetSpec, UiSortOption, UiSpec, i18n::Lang,
 };
 use serde_json::{Value, json};
 
@@ -31,6 +34,8 @@ fn patch_from(obj: Value) -> UiActionResult {
 }
 
 pub fn build_spec(lang: Lang) -> UiSpec {
+    let t = L10n(lang);
+    let c = t.common();
     let root = UiNode::column(
         10.0,
         vec![
@@ -38,15 +43,15 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 3,
                 8.0,
                 vec![
-                    UiNode::stat(pick_zh_tw(lang, "Processes", "进程", "處理程序"))
+                    UiNode::stat(t.processes())
                         .value_key("totalCountText")
                         .delta_key("runningDeltaText")
                         .build(),
-                    UiNode::stat(pick_zh_tw(lang, "Load", "负载", "負載"))
+                    UiNode::stat(t.load())
                         .value_key("loadText")
                         .delta_key("loadDeltaText")
                         .build(),
-                    UiNode::stat(pick_zh_tw(lang, "Top CPU", "最高 CPU", "最高 CPU"))
+                    UiNode::stat(t.top_cpu())
                         .value_key("topCpuText")
                         .delta_key("topCpuName")
                         .build(),
@@ -55,33 +60,18 @@ pub fn build_spec(lang: Lang) -> UiSpec {
             UiNode::row(
                 8.0,
                 vec![
-                    UiNode::search_bar(
-                        "proc_search",
-                        "query",
-                        pick_zh_tw(
-                            lang,
-                            "Filter by name, command, user, or PID...",
-                            "按名称、命令、用户或 PID 筛选...",
-                            "依名稱、命令、使用者或 PID 篩選...",
-                        ),
-                    ),
+                    UiNode::search_bar("proc_search", "query", t.filter_placeholder()),
                     UiNode::sort(
                         "proc_sort",
                         vec![
                             UiSortOption::desc("cpu", "CPU"),
                             UiSortOption::desc("mem", "MEM"),
                             UiSortOption::desc("rss", "RSS"),
-                            UiSortOption::desc(
-                                "readSpeed",
-                                pick_zh_tw(lang, "Read/s", "读取/秒", "讀取/秒"),
-                            ),
-                            UiSortOption::desc(
-                                "writeSpeed",
-                                pick_zh_tw(lang, "Write/s", "写入/秒", "寫入/秒"),
-                            ),
+                            UiSortOption::desc("readSpeed", t.sort_read_speed()),
+                            UiSortOption::desc("writeSpeed", t.sort_write_speed()),
                             UiSortOption::asc("pid", "PID"),
-                            UiSortOption::asc("user", pick_zh_tw(lang, "User", "用户", "使用者")),
-                            UiSortOption::asc("name", pick_zh_tw(lang, "Name", "名称", "名稱")),
+                            UiSortOption::asc("user", c.user()),
+                            UiSortOption::asc("name", c.name()),
                         ],
                     )
                     .bind("sortField")
@@ -94,17 +84,14 @@ pub fn build_spec(lang: Lang) -> UiSpec {
             UiNode::chip_group(
                 "proc_filter",
                 vec![
-                    UiOption::new("user", pick_zh_tw(lang, "User", "用户", "使用者")),
-                    UiOption::new("all", pick_zh_tw(lang, "All (+kernel)", "全部（含内核）", "全部（含核心）")),
+                    UiOption::new("user", c.user()),
+                    UiOption::new("all", t.filter_all_kernel()),
                 ],
             )
             .selected(["user"])
             .bind("kindFilter")
             .build(),
-            UiNode::section_header_bound(
-                pick_zh_tw(lang, "Processes", "进程", "處理程序"),
-                "filteredCount",
-            ),
+            UiNode::section_header_bound(t.processes(), "filteredCount"),
             UiNode::item_list("proc_list", "filteredProcs", "key", "title")
                 .subtitle_field("command")
                 .subtitle_monospace(true)
@@ -121,7 +108,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 )
                 .menu_actions(vec![
                     UiItemMenuAction::new(
-                        pick_zh_tw(lang, "Inspect", "详情", "詳情"),
+                        t.action_inspect(),
                         UiActionSpec::open_sheet("proc_detail")
                             .with_from_row("selPid", "pid")
                             .with_from_row("selStartId", "startId")
@@ -131,7 +118,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     )
                     .icon("visibility"),
                     UiItemMenuAction::new(
-                        pick_zh_tw(lang, "Stop (SIGTERM)", "停止 (SIGTERM)", "停止 (SIGTERM)"),
+                        t.action_stop_sigterm(),
                         UiActionSpec::remote("signal")
                             .with_arg("sig", "term")
                             .with_from_row("pid", "pid")
@@ -139,22 +126,17 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                             .with_send_keys(["os"])
                             .with_confirm(
                                 UiConfirmSpec::new(
-                                    pick_zh_tw(lang, "Stop process (SIGTERM)?", "停止进程 (SIGTERM)？", "停止處理程序 (SIGTERM)？"),
-                                    pick_zh_tw(
-                                        lang,
-                                        "Sends SIGTERM to request this process to exit cleanly. Elevated privileges may be used if owned by another user.",
-                                        "发送 SIGTERM 请求该进程正常退出。若属于其他用户，可能需要提权。",
-                                        "發送 SIGTERM 請求此處理程序正常退出。若屬於其他使用者，可能需要提權。",
-                                    ),
+                                    t.confirm_stop_title(),
+                                    t.confirm_stop_message_elevated(),
                                 )
-                                .confirm_label(pick_zh_tw(lang, "Stop", "停止", "停止"))
+                                .confirm_label(c.stop())
                                 .destructive(true),
                             ),
                     )
                     .icon("stop")
                     .destructive(true),
                     UiItemMenuAction::new(
-                        pick_zh_tw(lang, "Force kill (SIGKILL)", "强制终止 (SIGKILL)", "強制終止 (SIGKILL)"),
+                        t.action_force_kill_sigkill(),
                         UiActionSpec::remote("signal")
                             .with_arg("sig", "kill")
                             .with_from_row("pid", "pid")
@@ -162,22 +144,17 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                             .with_send_keys(["os"])
                             .with_confirm(
                                 UiConfirmSpec::new(
-                                    pick_zh_tw(lang, "Force kill process (SIGKILL)?", "强制终止进程 (SIGKILL)？", "強制終止處理程序 (SIGKILL)？"),
-                                    pick_zh_tw(
-                                        lang,
-                                        "Immediately terminates this process without cleanup. Unsaved data may be lost.",
-                                        "立即终止该进程且不执行清理，未保存的数据可能丢失。",
-                                        "立即終止此處理程序且不執行清理，未儲存的資料可能遺失。",
-                                    ),
+                                    t.confirm_kill_title(),
+                                    t.confirm_kill_message_data_loss(),
                                 )
-                                .confirm_label(pick_zh_tw(lang, "Force kill", "强制终止", "強制終止"))
+                                .confirm_label(t.confirm_kill_label())
                                 .destructive(true),
                             ),
                     )
                     .icon("delete")
                     .destructive(true),
                 ])
-                .empty_text(pick_zh_tw(lang, "No matching processes", "无匹配进程", "無符合的處理程序"))
+                .empty_text(t.no_matching_processes())
                 .empty_icon("memory")
                 .build(),
         ],
@@ -192,114 +169,86 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     .style("body")
                     .monospace(true)
                     .build(),
-                UiNode::section_header(pick_zh_tw(lang, "Command", "命令", "命令")),
+                UiNode::section_header(c.command()),
                 UiNode::text_bound("selCommand")
                     .style("caption")
                     .monospace(true)
                     .build(),
-                UiNode::button(
-                    "copy_cmd_btn",
-                    pick_zh_tw(lang, "Copy command", "复制命令", "複製命令"),
-                )
-                .icon("copy")
-                .action(UiActionSpec::copy("{{selCommand}}"))
-                .build(),
+                UiNode::button("copy_cmd_btn", t.copy_command())
+                    .icon("copy")
+                    .action(UiActionSpec::copy("{{selCommand}}"))
+                    .build(),
                 UiNode::row(
                     8.0,
                     vec![
-                        UiNode::button(
-                            "sig_term_btn",
-                            pick_zh_tw(lang, "Stop (TERM)", "停止 (TERM)", "停止 (TERM)"),
-                        )
-                        .icon("stop")
-                        .destructive(true)
-                        .action(
-                            UiActionSpec::remote("signal")
-                                .with_arg("sig", "term")
-                                .with_arg("fromSheet", true)
-                                .with_send_keys(["os", "selPid", "selStartId"])
-                                .with_confirm(
-                                    UiConfirmSpec::new(
-                                        pick_zh_tw(lang, "Stop process (SIGTERM)?", "停止进程 (SIGTERM)？", "停止處理程序 (SIGTERM)？"),
-                                        pick_zh_tw(
-                                            lang,
-                                            "Sends SIGTERM to request this process to exit cleanly.",
-                                            "发送 SIGTERM 请求该进程正常退出。",
-                                            "發送 SIGTERM 請求此處理程序正常退出。",
-                                        ),
-                                    )
-                                    .confirm_label(pick_zh_tw(lang, "Stop", "停止", "停止"))
-                                    .destructive(true),
-                                ),
-                        )
-                        .build(),
-                        UiNode::button(
-                            "sig_kill_btn",
-                            pick_zh_tw(lang, "Kill (KILL)", "终止 (KILL)", "終止 (KILL)"),
-                        )
-                        .icon("delete")
-                        .destructive(true)
-                        .action(
-                            UiActionSpec::remote("signal")
-                                .with_arg("sig", "kill")
-                                .with_arg("fromSheet", true)
-                                .with_send_keys(["os", "selPid", "selStartId"])
-                                .with_confirm(
-                                    UiConfirmSpec::new(
-                                        pick_zh_tw(lang, "Force kill process (SIGKILL)?", "强制终止进程 (SIGKILL)？", "強制終止處理程序 (SIGKILL)？"),
-                                        pick_zh_tw(
-                                            lang,
-                                            "Immediately terminates this process without cleanup.",
-                                            "立即终止该进程且不执行清理。",
-                                            "立即終止此處理程序且不執行清理。",
-                                        ),
-                                    )
-                                    .confirm_label(pick_zh_tw(lang, "Force kill", "强制终止", "強制終止"))
-                                    .destructive(true),
-                                ),
-                        )
-                        .build(),
+                        UiNode::button("sig_term_btn", t.btn_stop_term())
+                            .icon("stop")
+                            .destructive(true)
+                            .action(
+                                UiActionSpec::remote("signal")
+                                    .with_arg("sig", "term")
+                                    .with_arg("fromSheet", true)
+                                    .with_send_keys(["os", "selPid", "selStartId"])
+                                    .with_confirm(
+                                        UiConfirmSpec::new(
+                                            t.confirm_stop_title(),
+                                            t.confirm_stop_message(),
+                                        )
+                                        .confirm_label(c.stop())
+                                        .destructive(true),
+                                    ),
+                            )
+                            .build(),
+                        UiNode::button("sig_kill_btn", t.btn_kill_kill())
+                            .icon("delete")
+                            .destructive(true)
+                            .action(
+                                UiActionSpec::remote("signal")
+                                    .with_arg("sig", "kill")
+                                    .with_arg("fromSheet", true)
+                                    .with_send_keys(["os", "selPid", "selStartId"])
+                                    .with_confirm(
+                                        UiConfirmSpec::new(
+                                            t.confirm_kill_title(),
+                                            t.confirm_kill_message(),
+                                        )
+                                        .confirm_label(t.confirm_kill_label())
+                                        .destructive(true),
+                                    ),
+                            )
+                            .build(),
                     ],
                 ),
                 UiNode::row(
                     8.0,
                     vec![
-                        UiNode::button(
-                            "sig_hup_btn",
-                            pick_zh_tw(lang, "Reload (HUP)", "重载 (HUP)", "重載 (HUP)"),
-                        )
-                        .icon("refresh")
-                        .action(
-                            UiActionSpec::remote("signal")
-                                .with_arg("sig", "hup")
-                                .with_arg("fromSheet", true)
-                                .with_send_keys(["os", "selPid", "selStartId"]),
-                        )
-                        .build(),
-                        UiNode::button(
-                            "sig_stop_btn",
-                            pick_zh_tw(lang, "Pause", "暂停", "暫停"),
-                        )
-                        .icon("pause")
-                        .action(
-                            UiActionSpec::remote("signal")
-                                .with_arg("sig", "stop")
-                                .with_arg("fromSheet", true)
-                                .with_send_keys(["os", "selPid", "selStartId"]),
-                        )
-                        .build(),
-                        UiNode::button(
-                            "sig_cont_btn",
-                            pick_zh_tw(lang, "Resume", "恢复", "恢復"),
-                        )
-                        .icon("play_arrow")
-                        .action(
-                            UiActionSpec::remote("signal")
-                                .with_arg("sig", "cont")
-                                .with_arg("fromSheet", true)
-                                .with_send_keys(["os", "selPid", "selStartId"]),
-                        )
-                        .build(),
+                        UiNode::button("sig_hup_btn", t.btn_reload_hup())
+                            .icon("refresh")
+                            .action(
+                                UiActionSpec::remote("signal")
+                                    .with_arg("sig", "hup")
+                                    .with_arg("fromSheet", true)
+                                    .with_send_keys(["os", "selPid", "selStartId"]),
+                            )
+                            .build(),
+                        UiNode::button("sig_stop_btn", t.btn_pause())
+                            .icon("pause")
+                            .action(
+                                UiActionSpec::remote("signal")
+                                    .with_arg("sig", "stop")
+                                    .with_arg("fromSheet", true)
+                                    .with_send_keys(["os", "selPid", "selStartId"]),
+                            )
+                            .build(),
+                        UiNode::button("sig_cont_btn", t.btn_resume())
+                            .icon("play_arrow")
+                            .action(
+                                UiActionSpec::remote("signal")
+                                    .with_arg("sig", "cont")
+                                    .with_arg("fromSheet", true)
+                                    .with_send_keys(["os", "selPid", "selStartId"]),
+                            )
+                            .build(),
                     ],
                 ),
             ],
@@ -346,7 +295,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .sheet("proc_detail", detail_sheet)
         .header_action(UiHeaderAction::new(
             "refresh",
-            pick_zh_tw(lang, "Refresh", "刷新", "重新整理"),
+            c.refresh(),
             "refresh",
             UiActionSpec::remote("load"),
         ))
@@ -384,10 +333,12 @@ fn proc_row(p: &Proc, lang: Lang) -> Value {
         "user"
     };
 
+    let t = L10n(lang);
+    let c = t.common();
     let mut detail = vec![
         format!("PID: {}  PPID: {}", p.pid, p.ppid.map(|v| v.to_string()).unwrap_or_else(|| "-".into())),
-        format!("{}: {}", pick_zh_tw(lang, "User", "用户", "使用者"), p.user.as_deref().unwrap_or("-")),
-        format!("{}: {}", pick_zh_tw(lang, "State", "状态", "狀態"), stat_description_localized(p.stat.as_deref(), lang)),
+        format!("{}: {}", c.user(), p.user.as_deref().unwrap_or("-")),
+        format!("{}: {}", c.state(), stat_description_localized(p.stat.as_deref(), lang)),
         format!(
             "CPU: {}  MEM: {}",
             p.cpu.map(|v| format!("{v:.1}%")).unwrap_or_else(|| "-".into()),
@@ -399,18 +350,18 @@ fn proc_row(p: &Proc, lang: Lang) -> Value {
             p.vsz_kb.map(format_kib).unwrap_or_else(|| "-".into())
         ),
     ];
-    if let Some(t) = p.threads {
+    if let Some(threads) = p.threads {
         detail.push(format!(
-            "{}: {t}  Nice: {}",
-            pick_zh_tw(lang, "Threads", "线程", "執行緒"),
+            "{}: {threads}  Nice: {}",
+            t.detail_threads(),
             p.nice.map(|v| v.to_string()).unwrap_or_else(|| "-".into())
         ));
     }
     if let Some(e) = &p.elapsed {
         detail.push(format!(
             "{}: {e}  {}: {}",
-            pick_zh_tw(lang, "Elapsed", "已运行", "已執行"),
-            pick_zh_tw(lang, "CPU Time", "CPU 时间", "CPU 時間"),
+            t.detail_elapsed(),
+            t.detail_cpu_time(),
             p.time.as_deref().unwrap_or("-")
         ));
     }
@@ -420,7 +371,7 @@ fn proc_row(p: &Proc, lang: Lang) -> Value {
     if p.read_bytes.is_some() || p.write_bytes.is_some() {
         detail.push(format!(
             "{}: R {} / W {}",
-            pick_zh_tw(lang, "Disk I/O", "磁盘 I/O", "磁碟 I/O"),
+            t.detail_disk_io(),
             p.read_bytes.map(|b| format_bytes(b.max(0) as u64)).unwrap_or_else(|| "-".into()),
             p.write_bytes.map(|b| format_bytes(b.max(0) as u64)).unwrap_or_else(|| "-".into())
         ));
@@ -495,17 +446,11 @@ pub fn build_table_patch(table: &ProcessTable, lang: Lang) -> UiActionResult {
     let rows = shown_rows(table, lang);
     let left_out = table.procs.len() - rows.len();
 
-    let mut running_delta = match lang {
-        Lang::Zh => format!("{running} 运行中 · {kernel} 内核"),
-        Lang::ZhTw => format!("{running} 執行中 · {kernel} 核心"),
-        _ => format!("{running} running · {kernel} kernel"),
-    };
+    let t = L10n(lang);
+    let mut running_delta = t.running_kernel_summary(running, kernel);
     if left_out > 0 {
-        running_delta.push_str(&match lang {
-            Lang::Zh => format!(" · {left_out} 未列出"),
-            Lang::ZhTw => format!(" · {left_out} 未列出"),
-            _ => format!(" · {left_out} not listed"),
-        });
+        running_delta.push_str(" · ");
+        running_delta.push_str(&t.not_listed_count(left_out));
     }
 
     patch_from(json!({
@@ -623,6 +568,7 @@ mod wasm_entry {
 
         fn action(action_id: String, payload_json: String) -> Result<String, Error> {
             let lang = Lang::from_tag(&host::locale());
+            let t = L10n(lang);
             let payload: Value =
                 serde_json::from_str(&payload_json).unwrap_or(Value::Object(Default::default()));
             let result = match action_id.as_str() {
@@ -642,25 +588,14 @@ mod wasm_entry {
                     };
                     let Some(sig) = model::ProcSignal::parse(str_field(&payload, "sig")) else {
                         return UiActionResult::new()
-                            .toast(
-                                UiTone::Danger,
-                                pick_zh_tw(lang, "Unknown signal", "未知信号", "未知訊號"),
-                            )
+                            .toast(UiTone::Danger, t.toast_unknown_signal())
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     };
                     let from_sheet = bool_field(&payload, "fromSheet");
                     let Some(cmd) = model::signal_command(os, pid, start_id, sig) else {
                         return UiActionResult::new()
-                            .toast(
-                                UiTone::Warning,
-                                pick_zh_tw(
-                                    lang,
-                                    "Cannot safely signal process without start_id",
-                                    "缺少有效的 start_id，无法安全发送信号",
-                                    "缺少有效的 start_id，無法安全發送訊號",
-                                ),
-                            )
+                            .toast(UiTone::Warning, t.toast_missing_start_id())
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     };
@@ -686,48 +621,21 @@ mod wasm_entry {
                         res = res.close_sheet();
                     }
                     match outcome {
-                        model::KillOutcome::Succeeded => res.toast(
-                            UiTone::Success,
-                            match lang {
-                                Lang::Zh => format!("已向 PID {pid} 发送 SIG{}", sig.name()),
-                                Lang::ZhTw => format!("已向 PID {pid} 發送 SIG{}", sig.name()),
-                                _ => format!("Sent SIG{} to PID {pid}", sig.name()),
-                            },
-                        ),
-                        model::KillOutcome::TargetChanged => res.toast(
-                            UiTone::Warning,
-                            match lang {
-                                Lang::Zh => format!("PID {pid} 已退出或变更，列表已刷新"),
-                                Lang::ZhTw => format!("PID {pid} 已退出或變更，清單已重新整理"),
-                                _ => format!("PID {pid} exited or changed before signal; list refreshed"),
-                            },
-                        ),
-                        model::KillOutcome::Denied => res.toast(
-                            UiTone::Danger,
-                            match lang {
-                                Lang::Zh => format!("无权向 PID {pid} 发送信号"),
-                                Lang::ZhTw => format!("無權向 PID {pid} 發送訊號"),
-                                _ => format!("Permission denied signaling PID {pid}"),
-                            },
-                        ),
-                        model::KillOutcome::Failed => res.toast(
-                            UiTone::Danger,
-                            match lang {
-                                Lang::Zh => format!("向 PID {pid} 发送信号失败"),
-                                Lang::ZhTw => format!("向 PID {pid} 發送訊號失敗"),
-                                _ => format!("Failed to signal PID {pid}"),
-                            },
-                        ),
+                        model::KillOutcome::Succeeded => {
+                            res.toast(UiTone::Success, t.toast_signal_sent(sig.name(), pid))
+                        }
+                        model::KillOutcome::TargetChanged => {
+                            res.toast(UiTone::Warning, t.toast_target_changed(pid))
+                        }
+                        model::KillOutcome::Denied => {
+                            res.toast(UiTone::Danger, t.toast_signal_denied(pid))
+                        }
+                        model::KillOutcome::Failed => {
+                            res.toast(UiTone::Danger, t.toast_signal_failed(pid))
+                        }
                     }
                 }
-                _ => UiActionResult::new().toast(
-                    UiTone::Warning,
-                    match lang {
-                        Lang::Zh => format!("未知操作: {action_id}"),
-                        Lang::ZhTw => format!("未知操作: {action_id}"),
-                        _ => format!("Unknown action: {action_id}"),
-                    },
-                ),
+                _ => UiActionResult::new().toast(UiTone::Warning, t.toast_unknown_action(&action_id)),
             };
             result
                 .to_json()
@@ -736,6 +644,7 @@ mod wasm_entry {
 
         fn card() -> Result<String, Error> {
             let lang = Lang::from_tag(&sbm::app::host::locale());
+            let t = L10n(lang);
             let table = probe_live()?;
             let top: Vec<String> = table
                 .procs
@@ -743,28 +652,29 @@ mod wasm_entry {
                 .take(3)
                 .map(|p| format!("{} ({:.1}%)", p.name, p.cpu.unwrap_or(0.0)))
                 .collect();
+            let count_badge = match table.procs.len() {
+                1 => t.card_one_process().to_string(),
+                n => t.card_processes_count(n),
+            };
             let node = UiNode::column(
                 6.0,
                 vec![
                     UiNode::row(
                         8.0,
                         vec![
-                            UiNode::badge(match lang {
-                                Lang::Zh => format!("{} 个进程", table.procs.len()),
-                                Lang::ZhTw => format!("{} 個處理程序", table.procs.len()),
-                                _ => format!("{} processes", table.procs.len()),
-                            })
-                            .icon("memory")
-                            .tone(UiTone::Info)
-                            .build(),
+                            UiNode::badge(count_badge)
+                                .icon("memory")
+                                .tone(UiTone::Info)
+                                .build(),
                             UiNode::text(
                                 table
                                     .load
                                     .as_ref()
-                                    .map(|l| match lang {
-                                        Lang::Zh => format!("负载 {:.2} {:.2} {:.2}", l.one, l.five, l.fifteen),
-                                        Lang::ZhTw => format!("負載 {:.2} {:.2} {:.2}", l.one, l.five, l.fifteen),
-                                        _ => format!("load {:.2} {:.2} {:.2}", l.one, l.five, l.fifteen),
+                                    .map(|l| {
+                                        t.card_load(format!(
+                                            "{:.2} {:.2} {:.2}",
+                                            l.one, l.five, l.fifteen
+                                        ))
                                     })
                                     .unwrap_or_default(),
                             )
@@ -774,11 +684,7 @@ mod wasm_entry {
                         ],
                     ),
                     UiNode::text(if !top.is_empty() {
-                        match lang {
-                            Lang::Zh => format!("占用最高: {}", top.join(" · ")),
-                            Lang::ZhTw => format!("佔用最高: {}", top.join(" · ")),
-                            _ => format!("Top: {}", top.join(" · ")),
-                        }
+                        t.card_top(top.join(" · "))
                     } else {
                         String::new()
                     })
@@ -924,5 +830,10 @@ mod tests {
         let rt: UiSpec = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(rt, spec);
         assert!(build_spec(Lang::Zh).to_json().unwrap().contains("进程"));
+        assert!(build_spec(Lang::ZhTw).to_json().unwrap().contains("處理程序"));
+        assert!(build_spec(Lang::De).to_json().unwrap().contains("Prozesse"));
+        assert!(build_spec(Lang::Ja).to_json().unwrap().contains("プロセス"));
+        assert_eq!(stat_description_localized(Some("S"), Lang::De), "S (Schlafend)");
+        assert_eq!(stat_description_localized(Some("R"), Lang::Ja), "R (実行中)");
     }
 }

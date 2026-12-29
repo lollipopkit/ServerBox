@@ -38,6 +38,7 @@ abstract final class MonitorLoginDevices {
 
   /// The sign-in running per key, so concurrent callers share one registration.
   static final _signingIn = <String, Completer<void>>{};
+  static int _resetEpoch = 0;
 
   /// Monotonic per-node generation bumped synchronously whenever a
   /// `MonitorNode`'s URL changes or the node is deleted.
@@ -49,8 +50,13 @@ abstract final class MonitorLoginDevices {
 
   @visibleForTesting
   static void resetForTest() {
+    _resetEpoch++;
+    for (final c in _signingIn.values) {
+      if (!c.isCompleted) c.complete();
+    }
     _cache = null;
     _loading = null;
+    _writes = Future<void>.value();
     _upgraded = false;
     _signingIn.clear();
     _nodeGenerations.clear();
@@ -157,9 +163,12 @@ abstract final class MonitorLoginDevices {
 
   static Future<void> _persist(Map<String, String> all) {
     final snapshot = Map<String, String>.of(all);
+    final epoch = _resetEpoch;
+    final targetStore = store;
     _writes = _writes.then((_) async {
+      if (_resetEpoch != epoch) return;
       try {
-        await store.write(snapshot);
+        await targetStore.write(snapshot);
       } catch (e, s) {
         Loggers.app.warning('Write monitor device tokens', e, s);
       }

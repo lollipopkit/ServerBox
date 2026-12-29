@@ -16,6 +16,7 @@ import 'package:server_box/data/store/bmc_target.dart';
 import 'package:server_box/data/store/connection_stats.dart';
 import 'package:server_box/data/store/credential.dart';
 import 'package:server_box/data/store/entity_store.dart';
+import 'package:server_box/data/store/locator.dart';
 import 'package:server_box/data/store/node.dart';
 import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/port_forward.dart';
@@ -24,7 +25,6 @@ import 'package:server_box/data/store/remote_desktop.dart';
 import 'package:server_box/data/store/server_dependents.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/snippet.dart';
-import 'package:server_box/data/store/stores.dart' show getIt;
 import 'package:server_box/data/store/tailscale_account.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -34,6 +34,7 @@ class ServerStore extends EntityStore<Spi> {
   ServerStore({
     this._credentials,
     this._nodes,
+    this._tailscaleAccounts,
     this._portForwards,
     this._remoteDesktops,
     this._snippets,
@@ -43,6 +44,7 @@ class ServerStore extends EntityStore<Spi> {
 
   final CredentialStore? _credentials;
   final NodeStore? _nodes;
+  final TailscaleAccountStore? _tailscaleAccounts;
   final PortForwardStore? _portForwards;
   final RemoteDesktopStore? _remoteDesktops;
   final SnippetStore? _snippets;
@@ -51,6 +53,11 @@ class ServerStore extends EntityStore<Spi> {
 
   CredentialStore get _credStore => _credentials ?? CredentialStore();
   NodeStore get _nodeStore => _nodes ?? NodeStore();
+  TailscaleAccountStore get _tailscaleAccountStore =>
+      _tailscaleAccounts ??
+      (getIt.isRegistered<TailscaleAccountStore>()
+          ? getIt<TailscaleAccountStore>()
+          : TailscaleAccountStore());
 
   bool _hasPve(String id) => db.select(
     'SELECT 1 FROM server_pve WHERE server_id = ?;',
@@ -1290,7 +1297,7 @@ class ServerStore extends EntityStore<Spi> {
     nodesById: {for (final n in _nodeStore.fetch()) n.id: n},
     credentialsById: {for (final c in _credStore.fetch()) c.id: c},
     tailscaleAccountsById: {
-      for (final a in getIt<TailscaleAccountStore>().fetch()) a.id: a,
+      for (final a in _tailscaleAccountStore.fetch()) a.id: a,
     },
     heldNodeIds: HeldRows.heldIds(db, 'node'),
     heldCredentialIds: HeldRows.heldIds(db, 'credential'),

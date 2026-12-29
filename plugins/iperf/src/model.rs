@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 
 pub use sbm_plugin_sdk::shell::quote_unix as shell_quote_unix;
 
-pub const PROBE_COMMAND: &str = r#"if command -v iperf3 >/dev/null 2>&1; then
+const EXTENDED_PATH: &str = r#"PATH="$PATH:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"; export PATH"#;
+
+pub const PROBE_COMMAND: &str = r#"PATH="$PATH:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"; export PATH
+if command -v iperf3 >/dev/null 2>&1; then
   echo '### bin'
   echo 'iperf3'
   echo '### version'
@@ -233,7 +236,8 @@ pub fn client_command(args: &ClientArgs) -> String {
         format!("exec iperf {v2_flags}")
     };
     format!(
-        "if command -v iperf3 >/dev/null 2>&1; then exec iperf3 --forceflush {flags}; \
+        "{EXTENDED_PATH}; \
+         if command -v iperf3 >/dev/null 2>&1; then exec iperf3 --forceflush {flags}; \
          elif command -v iperf >/dev/null 2>&1; then {v2_branch}; \
          else echo 'iperf3 is not installed on this host' >&2; exit 127; fi"
     )
@@ -256,7 +260,8 @@ pub fn server_command(port: u32, bind_addr: &str, one_off: bool) -> Result<Strin
         format!("exec iperf -s -p {port}{bind}")
     };
     Ok(format!(
-        "if command -v iperf3 >/dev/null 2>&1; then exec iperf3 -s --forceflush -p {port}{bind}{one}; \
+        "{EXTENDED_PATH}; \
+         if command -v iperf3 >/dev/null 2>&1; then exec iperf3 -s --forceflush -p {port}{bind}{one}; \
          elif command -v iperf >/dev/null 2>&1; then {v2_branch}; \
          else echo 'iperf3 is not installed on this host' >&2; exit 127; fi"
     ))

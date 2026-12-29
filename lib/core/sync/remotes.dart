@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:server_box/data/store/stores.dart';
 import 'package:webdav_client_plus/webdav_client_plus.dart';
 
@@ -123,21 +126,48 @@ abstract final class SyncRemotes {
   /// The keys of the retired GitHub Gist sync.
   static const _retired = ['gistId', 'githubToken'];
 
+  static StreamSubscription<String>? _retiredSub;
+  static int _retiredGen = 0;
+
+  /// Cancels the retired-key watch subscription and resets cached remote state.
+  @visibleForTesting
+  static Future<void> reset() async {
+    _retiredGen++;
+    final sub = _retiredSub;
+    _retiredSub = null;
+    await sub?.cancel();
+    _webdav = null;
+    _webdavOf = null;
+  }
+
   /// Removes what the GitHub Gist and monitor agent backup syncs left: they
   /// are gone. Once, and again whenever a restore or another device brings
   /// one back (an older backup, a build that still had them). TODO: remove
   /// with [_droppedRetired] once no install can still hold them.
   static Future<void> dropRetired() async {
-    Stores.syncRemote.watch().listen((key) {
+    final gen = ++_retiredGen;
+    final prev = _retiredSub;
+    _retiredSub = null;
+    await prev?.cancel();
+    if (gen != _retiredGen) return;
+    _retiredSub = Stores.syncRemote.watch().listen((key) {
       if (_retired.contains(key) && _get(key) != null) Stores.syncRemote.remove(key);
     });
-    if (_droppedRetired.get()) return;
-    try {
+    // Sweep any retired keys written while the previous subscription was
+    // being cancelled (or before the first run).
+    final presentRetired = [
+      for (final key in _retired)
+        if (_get(key) != null) key,
+    ];
+    if (presentRetired.isNotEmpty) {
       SqliteStore.transact(() {
-        for (final key in _retired) {
+        for (final key in presentRetired) {
           if (_get(key) != null) Stores.syncRemote.remove(key);
         }
       });
+    }
+    if (_droppedRetired.get()) return;
+    try {
       // The Gist sync's preferences and token are fl_lib's to remove
       // (`SecureStoreProps.migrateLegacyPrefs`).
       for (final prop in <StoreProp<Object>>[
