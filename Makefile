@@ -17,7 +17,7 @@ DMG_AMD64_PATH ?=
 TAP_REPO_PATH ?=
 
 .PHONY: help deps pub-get run run-device analyze test test-one coverage \
-	gen gen-build gen-build-clean gen-l10n gen-plugin-l10n gen-proto bundled-plugins build build-android build-ios \
+	gen gen-build gen-build-clean gen-l10n gen-proto bundled-plugins build build-android build-ios \
 	build-ios-nosign build-macos build-linux build-windows clean \
 	release-macos-dmg package-dmg sync-homebrew-cask monitor-dev monitor-deploy
 
@@ -38,8 +38,7 @@ help:
 		'  gen                Run build_runner and gen-l10n' \
 		'  gen-build          Run build_runner build' \
 		'  gen-build-clean    Clear the build cache, then run build_runner build' \
-		'  gen-l10n           Regenerate localization files (app + bundled plugins)' \
-		'  gen-plugin-l10n    Regenerate bundled plugin Rust l10n modules from l10n.toml' \
+		'  gen-l10n           Regenerate localization files' \
 		'  gen-proto          Regenerate the tombstone protobuf reader (needs protoc)' \
 		'' \
 		'Build targets:' \
@@ -116,11 +115,8 @@ gen-build-clean:
 	$(DART) run build_runner clean
 	$(DART) run build_runner build
 
-gen-l10n: gen-plugin-l10n
+gen-l10n:
 	$(FLUTTER) gen-l10n
-
-gen-plugin-l10n:
-	$(PYTHON) scripts/gen-plugin-l10n.py
 
 # Not part of `gen`: the schema is a vendored file that changes when a new
 # Android release changes it, which is on the order of once a year, and this

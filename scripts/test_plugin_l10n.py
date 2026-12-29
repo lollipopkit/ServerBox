@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for `scripts/gen-plugin-l10n.py` and plugin `check-l10n.py`."""
+"""Unit tests for bundled plugin l10n auditing in `scripts/check-l10n.py`."""
 
 from __future__ import annotations
 
@@ -19,117 +19,35 @@ def _load_module(name: str, path: Path):
     return mod
 
 
-gen = _load_module("gen_plugin_l10n", ROOT / "scripts" / "gen-plugin-l10n.py")
 chk = _load_module("check_l10n", ROOT / "scripts" / "check-l10n.py")
 
 
-def _all_locales_toml(key: str, en_val: str, *, overrides: dict[str, str] | None = None) -> str:
-    overrides = overrides or {}
+def _all_locales_toml(key: str, en_val: str) -> str:
     lines = [f"[{key}]"]
-    for loc in gen.LOCALES:
-        val = overrides.get(loc, en_val if loc == "en" else f"{loc}: {en_val}")
+    for loc in chk.PLUGIN_LOCALES:
+        val = en_val if loc == "en" else f"{loc}: {en_val}"
         lines.append(f'{loc} = "{val}"')
     return "\n".join(lines) + "\n"
 
 
-class PluginL10nGeneratorTest(unittest.TestCase):
-    def test_parses_placeholders_and_escaped_braces(self):
-        names, fmt = gen.parse_placeholders("Hello {user}, {count} items ({user}) {{raw}}", context="t")
-        self.assertEqual(names, ["user", "count"])
-        self.assertTrue(fmt)
+class PluginL10nAuditTest(unittest.TestCase):
+    def test_extracts_placeholders_ignoring_escaped_braces(self):
+        self.assertEqual(chk.extract_placeholders("Max {cap} ({{ok}}) {n}"), {"cap", "n"})
+        self.assertEqual(chk.extract_placeholders("Literal {{only}}"), set())
 
-        names2, fmt2 = gen.parse_placeholders("Plain text", context="t")
-        self.assertEqual(names2, [])
-        self.assertFalse(fmt2)
-
-        names3, fmt3 = gen.parse_placeholders("Escaped {{braces}} only", context="t")
-        self.assertEqual(names3, [])
-        self.assertTrue(fmt3)
-
-    def test_rejects_malformed_placeholders_and_keywords(self):
-        with self.assertRaises(gen.L10nError):
-            gen.parse_placeholders("Unclosed {name", context="t")
-        with self.assertRaises(gen.L10nError):
-            gen.parse_placeholders("Stray } brace", context="t")
-        with self.assertRaises(gen.L10nError):
-            gen.parse_placeholders("Bad {type} keyword", context="t")
-        with self.assertRaises(gen.L10nError):
-            gen.parse_placeholders("Bad {CamelCase}", context="t")
-
-    def test_escapes_bidi_controls_and_rejects_reserved_trait_methods(self):
-        lit = gen.rust_string_literal("a\u200eb\u202ec\u2066d\u061ce")
-        self.assertEqual(lit, r'"a\u{200e}b\u{202e}c\u{2066}d\u{61c}e"')
-        self.assertEqual(gen.doc_comment_line("Uses <group> & [tag]"), "// Uses <group> & [tag]")
-
-        with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / "l10n.toml"
-            p.write_text(_all_locales_toml("clone", "Clone"), encoding="utf-8")
-            with self.assertRaises(gen.L10nError):
-                gen.load_catalog(p)
-
-    def test_rejects_missing_locale_and_placeholder_mismatch(self):
-        with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / "l10n.toml"
-            p.write_text('[hello]\nen = "Hi"\nzh = "你好"\n', encoding="utf-8")
-            with self.assertRaises(gen.L10nError) as ctx:
-                gen.load_catalog(p)
-            self.assertIn("missing locales", str(ctx.exception))
-
-            p.write_text(
-                _all_locales_toml("greet", "Hi {name}", overrides={"de": "Hallo {wrong}"}),
-                encoding="utf-8",
-            )
-            with self.assertRaises(gen.L10nError) as ctx2:
-                gen.load_catalog(p)
-            self.assertIn("placeholder mismatch", str(ctx2.exception))
-
-    def test_generates_and_checks_single_plugin_and_unused_keys(self):
+    def test_unused_keys_and_legacy_calls_ignore_comments_and_literals(self):
         with tempfile.TemporaryDirectory() as td:
             pdir = Path(td) / "demo"
             (pdir / "src").mkdir(parents=True)
-            toml_text = (
+            toml_path = pdir / "l10n.toml"
+            toml_path.write_text(
                 _all_locales_toml("title", "Demo")
                 + "\n"
-                + _all_locales_toml("count_msg", "{count} items")
-            )
-            (pdir / "l10n.toml").write_text(toml_text, encoding="utf-8")
-            (pdir / "src" / "lib.rs").write_text(
-                "fn f(t: L10n) { let _ = (t.title(), t.count_msg(3)); }\n",
+                + _all_locales_toml("count_msg", "{count} items"),
                 encoding="utf-8",
             )
 
-            self.assertEqual(gen.main(["--plugin", str(pdir)]), 0)
-            out_rs = (pdir / "src" / "l10n.rs").read_text(encoding="utf-8")
-            self.assertIn("pub const fn title(self) -> &'static str", out_rs)
-            self.assertIn("pub fn count_msg(self, count: impl std::fmt::Display) -> String", out_rs)
-            self.assertIn(
-                'sbm_plugin_sdk::i18n::format_display(T[self.0.index()], &[("count", &count)])',
-                out_rs,
-            )
-
-            # `--check` passes when synchronized and all keys used.
-            self.assertEqual(gen.main(["--plugin", str(pdir), "--check"]), 0)
-
-            # Stale generated file fails `--check`.
-            (pdir / "src" / "l10n.rs").write_text(out_rs + "\n// drift\n", encoding="utf-8")
-            self.assertEqual(gen.main(["--plugin", str(pdir), "--check"]), 1)
-
-            # Unused key fails `--check`, including commented-out, literal-embedded, and wrong-arity calls.
-            self.assertEqual(gen.main(["--plugin", str(pdir)]), 0)
-            (pdir / "src" / "lib.rs").write_text(
-                'fn f<\'a>(t: L10n) {\n'
-                '    let _ = other.title(123);\n'
-                '    let _ = "t.title()";\n'
-                '    let _ = r#"t.count_msg(1)"#;\n'
-                '    let _ = \'"\';\n'
-                '    /* t.count_msg(1) */\n'
-                '}\n',
-                encoding="utf-8",
-            )
-            self.assertEqual(gen.main(["--plugin", str(pdir), "--check"]), 1)
-            self.assertEqual(gen.main(["--plugin", str(pdir), "--check", "--allow-unused"]), 0)
-
-            # Text inside string/char literals never triggers false legacy-call errors.
+            # Real invocations pass both checks.
             (pdir / "src" / "lib.rs").write_text(
                 'fn f<\'a>(t: L10n) {\n'
                 '    let _ = \'"\';\n'
@@ -137,32 +55,57 @@ class PluginL10nGeneratorTest(unittest.TestCase):
                 '    let _ = r#"\n'
                 '        pick_zh_tw(t.0, "a", "b", "c")\n'
                 '    "#;\n'
-                '    let _ = (t.title(), t.count_msg(1));\n'
+                '    let _ = (t.title(), t.count_msg(3));\n'
                 '}\n',
                 encoding="utf-8",
             )
-            self.assertEqual(gen.main(["--plugin", str(pdir), "--check"]), 0)
+            self.assertEqual(chk.find_unused_plugin_keys(str(toml_path), [str(pdir / "src")]), [])
+            self.assertEqual(chk.find_legacy_plugin_l10n_calls([str(pdir)]), [])
 
-            # Real legacy `pick_zh` / `i18n::pick` calls fail `--plugin --check` with accurate line numbers.
+            # Commented-out, literal-embedded, or wrong-arity calls do not count as usage.
+            (pdir / "src" / "lib.rs").write_text(
+                'fn f<\'a>(t: L10n) {\n'
+                '    let _ = other.title(123);\n'
+                '    let _ = "t.title()";\n'
+                '    let _ = r#"t.count_msg(1)"#;\n'
+                '    /* t.count_msg(1) */\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                chk.find_unused_plugin_keys(str(toml_path), [str(pdir / "src")]),
+                ["title", "count_msg"],
+            )
+
+            # Real legacy call reports accurate line number past multiline raw string.
             (pdir / "src" / "lib.rs").write_text(
                 'fn f(t: L10n) {\n'
                 '    let _ = r#"\n'
                 '        multiline\n'
                 '    "#;\n'
-                '    let _ = (t.title(), t.count_msg(1), i18n::pick(t.0, &[], "x"));\n'
+                '    let _ = i18n::pick(t.0, &[], "x");\n'
                 '}\n',
                 encoding="utf-8",
             )
-            legacy_errs = gen.check_legacy_calls([pdir])
-            self.assertEqual(len(legacy_errs), 1)
-            self.assertIn(":5:", legacy_errs[0])
-            self.assertEqual(gen.main(["--plugin", str(pdir), "--check"]), 1)
+            errs = chk.find_legacy_plugin_l10n_calls([str(pdir)])
+            self.assertEqual(len(errs), 1)
+            self.assertIn(":5:", errs[0])
 
-    def test_check_l10n_extracts_placeholders_and_detects_plugin_issues(self):
+            # Multiline `use sbm_plugin_sdk::i18n::{..., pick}` import is also detected.
+            (pdir / "src" / "lib.rs").write_text(
+                'use sbm_plugin_sdk::i18n::{\n'
+                '    Lang,\n'
+                '    pick,\n'
+                '};\n',
+                encoding="utf-8",
+            )
+            errs_ml = chk.find_legacy_plugin_l10n_calls([str(pdir)])
+            self.assertEqual(len(errs_ml), 1)
+            self.assertIn(":1:", errs_ml[0])
+
+    def test_bundled_plugins_audit_clean(self):
         glossary = chk.load_glossary()
-        self.assertEqual(chk.extract_placeholders("Max {cap} ({{ok}})"), {"cap"})
         report = chk.audit_plugins(glossary)
-        # All bundled catalogs + SDK common catalog are audited with zero issues.
         for loc, iss in report.items():
             self.assertEqual(iss["missing"], [], f"missing in {loc}")
             self.assertEqual(iss["extra"], [], f"extra in {loc}")
@@ -170,6 +113,7 @@ class PluginL10nGeneratorTest(unittest.TestCase):
             self.assertEqual(iss["placeholder_mismatch"], [], f"placeholder mismatch in {loc}")
             self.assertEqual(iss["proper_noun_drift"], [], f"proper noun drift in {loc}")
             self.assertEqual(iss["english_leak"], [], f"english leak in {loc}")
+        self.assertEqual(chk.audit_plugin_sources(), [])
 
 
 if __name__ == "__main__":

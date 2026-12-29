@@ -5,7 +5,9 @@
 //! analysis, change planning with keep-open rescue rules, and reactive UI live
 //! entirely inside this `wasm32-wasip2` plugin.
 
-mod l10n;
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 pub mod model;
 
 use l10n::L10n;

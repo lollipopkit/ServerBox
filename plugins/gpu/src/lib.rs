@@ -10,7 +10,9 @@
 //! - `ui.spec` / `ui.action`: Reactive GPU detail page with history charts,
 //!   vendor filters, GPU list, and per-GPU detail/process inspector sheet.
 
-mod l10n;
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 pub mod model;
 
 use l10n::L10n;

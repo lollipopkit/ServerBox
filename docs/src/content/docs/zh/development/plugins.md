@@ -146,20 +146,22 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 
 ### 国际化（`l10n.toml`）
 
-通过 `Lang::from_tag(&host::locale())` 读取宿主当前语言（`sbm_plugin_sdk::i18n::Lang` 支持全部 17 种 ServerBox 语言）。内置插件在 `plugins/<name>/l10n.toml` 中维护完整的 17 语言词条（支持 `{name}` 占位符与 `{{`/`}}` 字面花括号转义），并复用 `crates/sbm_plugin_sdk/l10n.toml` 中的共享 UI 词条（`CommonL10n`）：
+通过 `Lang::from_tag(&host::locale())` 读取宿主当前语言（`sbm_plugin_sdk::i18n::Lang` 支持全部 17 种 ServerBox 语言）。插件将全部 17 种语言词条写在 `l10n.toml` 中（支持 `{name}` 占位符与 `{{`/`}}` 字面花括号转义），并通过 `sbm_plugin_sdk::define_l10n!` 在编译期直接加载——无需提交生成的 Rust 代码、零运行时 TOML 解析开销，且修改 `l10n.toml` 会自动触发重编译：
 
-```sh
-# 从 l10n.toml 重新生成强类型 src/l10n.rs 与 sbm_plugin_sdk/src/i18n/common.rs
-python3 scripts/gen-plugin-l10n.py
+```rust
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 
-# 校验 17 语言完整性、占位符一致性、无未使用 key 与生成文件同步
-python3 scripts/gen-plugin-l10n.py --check --require-all-bundled
-
-# 对照 lib/l10n/glossary.json 审计插件词条质量
-python3 scripts/check-l10n.py --plugins-only
+let t = l10n::L10n(lang);
+let c = t.common(); // 复用 crates/sbm_plugin_sdk/l10n.toml 中的共享 UI 词条
 ```
 
-第三方插件同样可以通过 `python3 scripts/gen-plugin-l10n.py --plugin ./my-plugin` 生成零依赖的强类型 `src/l10n.rs`。
+缺失语言、未知语言、非法标识符或占位符不一致会在编译期直接报错。内置插件还可通过以下命令对照 `lib/l10n/glossary.json` 审计词条质量、未用 key、manifest 翻译完整性与遗留调用：
+
+```sh
+python3 scripts/check-l10n.py --plugins-only
+```
 
 ## 构建、测试、打包与热重载
 

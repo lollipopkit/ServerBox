@@ -3,8 +3,7 @@
 
 use std::fmt::{Display, Write};
 
-pub mod common;
-pub use common::CommonL10n;
+sbm_plugin_sdk_macros::define_common_l10n!("l10n.toml");
 
 /// Number of supported ServerBox UI locales (`Lang::ALL.len()`).
 pub const LANG_COUNT: usize = 17;

@@ -1,5 +1,5 @@
 # Localization catalog for `serverbox.firewall`.
-# Regenerate `src/l10n.rs` via: python3 scripts/gen-plugin-l10n.py --plugin plugins/firewall
+# Loaded at compile time by `sbm_plugin_sdk::define_l10n!("l10n.toml")`.
 
 [reload]
 en = "Reload"

@@ -146,20 +146,22 @@ Depend on `crates/sbm_plugin_sdk` (`0.2+`, zero host dependencies) to return typ
 
 ### Localization (`l10n.toml`)
 
-Read the active host locale via `Lang::from_tag(&host::locale())` (`sbm_plugin_sdk::i18n::Lang` supports all 17 ServerBox locales). First-party plugins store all 17 translations in `plugins/<name>/l10n.toml` (with `{name}` placeholders and `{{`/`}}` escapes for literal braces) and reuse shared UI terms from `crates/sbm_plugin_sdk/l10n.toml` (`CommonL10n`):
+Read the active host locale via `Lang::from_tag(&host::locale())` (`sbm_plugin_sdk::i18n::Lang` supports all 17 ServerBox locales). Plugins store all 17 translations in `l10n.toml` (with `{name}` placeholders and `{{`/`}}` escapes for literal braces) and load them directly at compile time via `sbm_plugin_sdk::define_l10n!` — no generated Rust files to commit, zero runtime TOML overhead, and automatic rebuilds whenever `l10n.toml` changes:
 
-```sh
-# Regenerate typed `src/l10n.rs` modules and `sbm_plugin_sdk/src/i18n/common.rs`
-python3 scripts/gen-plugin-l10n.py
+```rust
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 
-# Validate 17-locale completeness, placeholder parity, unused keys, and generated-file sync
-python3 scripts/gen-plugin-l10n.py --check --require-all-bundled
-
-# Audit plugin catalogs against lib/l10n/glossary.json
-python3 scripts/check-l10n.py --plugins-only
+let t = l10n::L10n(lang);
+let c = t.common(); // shared UI strings from crates/sbm_plugin_sdk/l10n.toml
 ```
 
-External plugins can also pass `--plugin ./my-plugin` to `scripts/gen-plugin-l10n.py` to generate a zero-dependency typed `src/l10n.rs` module.
+Missing locales, unknown locales, invalid identifiers, and placeholder mismatches fail compilation immediately. For first-party bundled plugins, also audit glossary compliance, unused keys, manifest translations, and legacy calls with:
+
+```sh
+python3 scripts/check-l10n.py --plugins-only
+```
 
 ## Build, test, package, and hot reload
 

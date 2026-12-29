@@ -5,7 +5,9 @@
 //! (`zpool`), SMART health (`smartctl`), safety validation, root script
 //! generation, and reactive UI live entirely inside this `wasm32-wasip2` plugin.
 
-mod l10n;
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 pub mod model;
 
 use std::collections::{HashMap, HashSet};

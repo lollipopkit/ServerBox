@@ -1,6 +1,5 @@
 # Shared UI strings reused across ServerBox first-party Wasm plugins.
-# Regenerate `crates/sbm_plugin_sdk/src/i18n/common.rs` via:
-#   python3 scripts/gen-plugin-l10n.py
+# Loaded at compile time by `sbm_plugin_sdk_macros::define_common_l10n!`.
 #
 # Only place context-independent UI strings here; context-sensitive words
 # (e.g. "Full", "Power", "Load") belong in each plugin's own `l10n.toml`.

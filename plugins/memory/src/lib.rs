@@ -10,7 +10,9 @@
 //!   stats, on-demand root elevation banner (Linux/BSD DMI), slot filter,
 //!   per-slot list, and detailed DIMM inspector sheet.
 
-mod l10n;
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 pub mod model;
 
 use l10n::L10n;

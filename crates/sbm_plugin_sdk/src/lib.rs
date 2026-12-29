@@ -23,6 +23,7 @@ pub mod store;
 
 pub use builders::*;
 pub use helpers::{Payload, is_monitor_sudo_denied, secret, shell, text};
+pub use sbm_plugin_sdk_macros::define_l10n;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

@@ -1,5 +1,5 @@
 # Localization catalog for `serverbox.storage`.
-# Regenerate `src/l10n.rs` via: python3 scripts/gen-plugin-l10n.py --plugin plugins/storage
+# Loaded at compile time by `sbm_plugin_sdk::define_l10n!("l10n.toml")`.
 
 # ---------------------------------------------------------------------------
 # Overview, tabs, filters, stats & banners

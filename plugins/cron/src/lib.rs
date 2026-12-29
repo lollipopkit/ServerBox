@@ -5,7 +5,9 @@
 //! serialization live entirely inside this `wasm32-wasip2` plugin.
 
 pub mod crontab;
-mod l10n;
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 
 use l10n::L10n;
 use sbm_plugin_sdk::{

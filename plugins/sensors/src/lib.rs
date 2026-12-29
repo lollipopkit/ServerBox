@@ -7,7 +7,9 @@
 //! hosts without hardware sensors, and renders a reactive sensor explorer with
 //! multi-day history charts on Monitor-backed hosts.
 
-mod l10n;
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 pub mod model;
 
 use l10n::L10n;
