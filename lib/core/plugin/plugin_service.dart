@@ -12,6 +12,7 @@ import 'package:fl_tty/fl_tty.dart' show LocalExec;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
+import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
@@ -611,7 +612,7 @@ final class PluginService {
   static const _maxExecOutputBytes = 8 * 1024 * 1024;
   static const _defaultHttpTimeoutSecs = 30;
   static const _maxHttpTimeoutSecs = 60;
-  static const _probeBatchTimeout = Duration(seconds: 20);
+  static const _probeBatchTimeout = Duration(seconds: 30);
 
   final PluginFfiAdapter _ffi;
   final Dio _dio;
@@ -2727,12 +2728,28 @@ final class PluginService {
 
   /// Resolves the target [CommandExec] and optional server metadata shared by
   /// `_handleExec`, `_handleJobRun`, and `_handleExecRoot`.
+  /// Delegates to [PrivilegedExec.resolveIdentity] so plugin, container, and
+  /// power flows share the same live OS identity probe and cache.
+  @visibleForTesting
+  static Future<({bool isRoot, String? user})> resolveExecIdentityForRoot(
+    CommandExec exec, {
+    Spi? spi,
+    Future<void>? cancel,
+    Duration? probeTimeout,
+  }) => PrivilegedExec.resolveIdentity(
+    exec,
+    spi: spi,
+    cancel: cancel,
+    probeTimeout: probeTimeout,
+  );
+
   Future<
     ({
       CommandExec? exec,
       Spi? spi,
       ServerNotifier? notifier,
       bool isRoot,
+      String? user,
       String? label,
       ffi.PluginHostReply? error,
     })
@@ -2750,6 +2767,7 @@ final class PluginService {
         spi: null,
         notifier: null,
         isRoot: false,
+        user: null,
         label: null,
         error: const ffi.PluginHostReply.cancelled(),
       );
@@ -2760,6 +2778,7 @@ final class PluginService {
         spi: null,
         notifier: null,
         isRoot: false,
+        user: null,
         label: null,
         error: const ffi.PluginHostReply.unavailable(
           detail: 'No target server selected',
@@ -2772,6 +2791,7 @@ final class PluginService {
         spi: null,
         notifier: null,
         isRoot: false,
+        user: null,
         label: null,
         error: ffi.PluginHostReply.permissionDenied(
           detail: 'Plugin $pluginId is not permitted on server $serverId',
@@ -2785,6 +2805,7 @@ final class PluginService {
           spi: null,
           notifier: null,
           isRoot: false,
+          user: null,
           label: null,
           error: const ffi.PluginHostReply.unavailable(
             detail: 'Root execution is not available on iOS local device',
@@ -2798,10 +2819,37 @@ final class PluginService {
           spi: null,
           notifier: null,
           isRoot: false,
+          user: null,
           label: null,
           error: const ffi.PluginHostReply.unavailable(
             detail: 'Local device shell unavailable',
           ),
+        );
+      }
+      if (forRoot) {
+        final identity = await resolveExecIdentityForRoot(
+          local,
+          cancel: cancel?.onCancel,
+        );
+        if (cancel?.isCancelled ?? false) {
+          return (
+            exec: null,
+            spi: null,
+            notifier: null,
+            isRoot: false,
+            user: null,
+            label: null,
+            error: const ffi.PluginHostReply.cancelled(),
+          );
+        }
+        return (
+          exec: local,
+          spi: null,
+          notifier: null,
+          isRoot: identity.isRoot,
+          user: identity.user,
+          label: identity.user ?? Platform.localHostname,
+          error: null,
         );
       }
       return (
@@ -2809,7 +2857,8 @@ final class PluginService {
         spi: null,
         notifier: null,
         isRoot: false,
-        label: forRoot ? Platform.localHostname : null,
+        user: null,
+        label: null,
         error: null,
       );
     }
@@ -2822,6 +2871,7 @@ final class PluginService {
         spi: null,
         notifier: null,
         isRoot: false,
+        user: null,
         label: null,
         error: ffi.PluginHostReply.unavailable(
           detail: 'Server not found: $serverId',
@@ -2834,6 +2884,7 @@ final class PluginService {
         spi: null,
         notifier: null,
         isRoot: false,
+        user: null,
         label: null,
         error: const ffi.PluginHostReply.unavailable(
           detail: 'Local server execution disabled',
@@ -2848,6 +2899,7 @@ final class PluginService {
         spi: null,
         notifier: null,
         isRoot: false,
+        user: null,
         label: null,
         error: const ffi.PluginHostReply.cancelled(),
       );
@@ -2858,18 +2910,60 @@ final class PluginService {
         spi: null,
         notifier: null,
         isRoot: false,
+        user: null,
         label: null,
         error: const ffi.PluginHostReply.unavailable(
           detail: 'Server configuration changed while connecting',
         ),
       );
     }
+    if (forRoot) {
+      final identity = await resolveExecIdentityForRoot(
+        exec,
+        spi: spi,
+        cancel: cancel?.onCancel,
+      );
+      if (cancel?.isCancelled ?? false) {
+        return (
+          exec: null,
+          spi: null,
+          notifier: null,
+          isRoot: false,
+          user: null,
+          label: null,
+          error: const ffi.PluginHostReply.cancelled(),
+        );
+      }
+      if (!notifier.isExecCurrent(exec, spi)) {
+        return (
+          exec: null,
+          spi: null,
+          notifier: null,
+          isRoot: false,
+          user: null,
+          label: null,
+          error: const ffi.PluginHostReply.unavailable(
+            detail: 'Server configuration changed while connecting',
+          ),
+        );
+      }
+      return (
+        exec: exec,
+        spi: spi,
+        notifier: notifier,
+        isRoot: identity.isRoot,
+        user: identity.user,
+        label: identity.user ?? spi.name,
+        error: null,
+      );
+    }
     return (
       exec: exec,
       spi: spi,
       notifier: notifier,
-      isRoot: forRoot && SpiRouteQuery.isRootUserOf(spi),
-      label: forRoot ? (SpiRouteQuery.primarySshUserOf(spi) ?? spi.name) : null,
+      isRoot: false,
+      user: null,
+      label: null,
       error: null,
     );
   }
@@ -3113,6 +3207,7 @@ final class PluginService {
       final spi = target.spi;
       final serverNotifier = target.notifier;
       final isRoot = target.isRoot;
+      final user = target.user;
       final label = target.label;
       final resolvedServerId = serverId!;
 
@@ -3216,7 +3311,7 @@ final class PluginService {
               final detail = probeKnown.stderr.trim();
               return recordAndReturn(
                 ffi.PluginHostReply.permissionDenied(
-                  detail: detail.isEmpty ? 'Sudo unavailable' : detail,
+                  detail: detail.isEmpty ? l10n.pluginSudoUnavailable : detail,
                 ),
               );
             }
@@ -3230,11 +3325,7 @@ final class PluginService {
           return recordAndReturn(const ffi.PluginHostReply.cancelled());
         }
         if (typed == null || typed.isEmpty) {
-          return recordAndReturn(
-            const ffi.PluginHostReply.permissionDenied(
-              detail: 'Sudo password cancelled',
-            ),
-          );
+          return recordAndReturn(const ffi.PluginHostReply.cancelled());
         }
         // Re-verify exec is still current after awaiting user input.
         if (spi != null &&
@@ -3265,7 +3356,7 @@ final class PluginService {
             final detail = probeTyped.stderr.trim();
             return recordAndReturn(
               ffi.PluginHostReply.permissionDenied(
-                detail: detail.isEmpty ? 'Sudo unavailable' : detail,
+                detail: detail.isEmpty ? l10n.pluginSudoUnavailable : detail,
               ),
             );
           }
@@ -3273,10 +3364,11 @@ final class PluginService {
       }
 
       if (!authed) {
+        final authDetail = (user != null && user.isNotEmpty)
+            ? l10n.pluginSudoAuthFailedFor(user)
+            : l10n.pluginSudoAuthFailed;
         return recordAndReturn(
-          const ffi.PluginHostReply.permissionDenied(
-            detail: 'Sudo authentication required or rejected',
-          ),
+          ffi.PluginHostReply.permissionDenied(detail: authDetail),
         );
       }
 

@@ -7940,6 +7940,18 @@ class AppLocalizationsEs extends AppLocalizations {
       'Dibujar las líneas del historial de métricas con curvas suaves en lugar de segmentos rectos';
 
   @override
+  String get pluginSudoAuthFailed =>
+      'Error de autenticación con sudo o esta cuenta no tiene permiso para usar sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Error de autenticación con sudo o la cuenta $user no tiene permiso para usar sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo no está disponible en este host.';
+
+  @override
   String get pluginDeps => 'Dependencias';
 
   @override

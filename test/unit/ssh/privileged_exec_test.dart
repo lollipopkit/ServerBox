@@ -118,4 +118,41 @@ void main() {
     expect(exec.calls.first.entry, contains('LC_MESSAGES=C'));
     expect(exec.calls.first.stdin, 'secret\n');
   });
+
+  group('resolveIdentity', () {
+    test('probes POSIX sh once per exec and caches successful results', () async {
+      final exec = _QueueExec([
+        const ExecResult(exitCode: 0, stdout: '1002\nsbm\n', stderr: ''),
+      ]);
+
+      final first = await PrivilegedExec.resolveIdentity(exec);
+      final second = await PrivilegedExec.resolveIdentity(exec);
+
+      expect(first, (isRoot: false, user: 'sbm'));
+      expect(second, (isRoot: false, user: 'sbm'));
+      expect(exec.calls, hasLength(1));
+      expect(exec.calls.first.entry, 'sh');
+    });
+
+    test('detects uid 0 even when id -un produces no username', () async {
+      final exec = _QueueExec([
+        const ExecResult(exitCode: 0, stdout: '0\n', stderr: ''),
+      ]);
+
+      final id = await PrivilegedExec.resolveIdentity(exec);
+
+      expect(id, (isRoot: true, user: 'root'));
+    });
+
+    test('does not cache failed probes so transient errors recover', () async {
+      final exec = _QueueExec([
+        const ExecResult(exitCode: 1, stdout: '', stderr: 'failed'),
+        const ExecResult(exitCode: 0, stdout: '1000\nubuntu\n', stderr: ''),
+      ]);
+
+      expect(await PrivilegedExec.resolveIdentity(exec), (isRoot: false, user: null));
+      expect(await PrivilegedExec.resolveIdentity(exec), (isRoot: false, user: 'ubuntu'));
+      expect(exec.calls, hasLength(2));
+    });
+  });
 }

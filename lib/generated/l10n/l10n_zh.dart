@@ -7399,6 +7399,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get smoothChartTip => '使用平滑曲线绘制指标历史折线，而非直线连接';
 
   @override
+  String get pluginSudoAuthFailed => 'sudo 认证失败，或当前账号无 sudo 权限。';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo 认证失败，或账号 $user 无 sudo 权限。';
+  }
+
+  @override
+  String get pluginSudoUnavailable => '此主机无法使用 sudo。';
+
+  @override
   String get pluginDeps => '依赖组件';
 
   @override
@@ -14858,6 +14869,17 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get smoothChartTip => '使用平滑曲線繪製指標歷史折線，而非直線連接';
+
+  @override
+  String get pluginSudoAuthFailed => 'sudo 驗證失敗，或目前帳號無 sudo 權限。';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo 驗證失敗，或帳號 $user 無 sudo 權限。';
+  }
+
+  @override
+  String get pluginSudoUnavailable => '此主機無法使用 sudo。';
 
   @override
   String get pluginDeps => '依賴元件';

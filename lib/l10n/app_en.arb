@@ -9359,6 +9359,23 @@
   "@smoothChartTip": {
     "description": "Help text for the smooth charts setting."
   },
+  "pluginSudoAuthFailed": "Sudo authentication failed or this account is not allowed to run sudo.",
+  "@pluginSudoAuthFailed": {
+    "description": "Error when sudo authentication fails or the account lacks sudo privileges for a plugin root command."
+  },
+  "pluginSudoAuthFailedFor": "Sudo authentication failed, or account {user} is not allowed to run sudo.",
+  "@pluginSudoAuthFailedFor": {
+    "description": "Error when sudo authentication fails or the named OS account lacks sudo privileges for a plugin root command.",
+    "placeholders": {
+      "user": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginSudoUnavailable": "Sudo is unavailable on this host.",
+  "@pluginSudoUnavailable": {
+    "description": "Error when sudo cannot be executed on the target host for a plugin root command."
+  },
   "pluginDeps": "Dependencies",
   "pluginDepsMissingRequired": "Missing required tools: {tools}",
   "@pluginDepsMissingRequired": {

@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/core/ssh/exec.dart';
+import 'package:server_box/core/utils/privileged_exec.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/app/scripts/shell_func.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
@@ -109,10 +111,17 @@ abstract final class ServerPower {
 
       // Tried without one first, then any known (session or saved) password,
       // then prompting through the shared [SudoPassword] flow.
+      final fallbackLabel = exec is SshExec
+          ? (SpiRouteQuery.primarySshUserOf(spi) ?? spi.name)
+          : spi.name;
       final result = await SudoPassword.retry(
         context,
         spi.id,
-        label: SpiRouteQuery.primarySshUserOf(spi),
+        label: fallbackLabel,
+        resolveLabel: () async {
+          final identity = await PrivilegedExec.resolveIdentity(exec, spi: spi);
+          return identity.user ?? fallbackLabel;
+        },
         attempt: (pwd) => exec.runWithSudo(cmd, password: pwd),
         rejected: (r) => r.sudoRejected,
       );

@@ -122,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-battery"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",
@@ -182,6 +182,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sbm-plugin-memory"
+version = "0.1.0"
+dependencies = [
+ "sbm_plugin_sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
 name = "sbm-plugin-process"
 version = "0.2.3"
 dependencies = [
@@ -193,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-sensors"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",

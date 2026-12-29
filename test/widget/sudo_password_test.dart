@@ -158,4 +158,63 @@ void main() {
     expect(tried, [null, 'pw']);
     expect(SudoPassword.typed('s'), isNull);
   });
+
+  testWidgets('resolveLabel runs lazily only when prompting and falls back on error', (
+    tester,
+  ) async {
+    await pump(tester);
+    var calls = 0;
+
+    // Passwordless success never invokes resolveLabel.
+    final ok = await SudoPassword.retry<String>(
+      ctx,
+      's',
+      label: 'fallback',
+      resolveLabel: () async {
+        calls++;
+        return 'sbm';
+      },
+      attempt: (_) async => 'ok',
+      rejected: (_) => false,
+    );
+    expect(ok, 'ok');
+    expect(calls, 0);
+
+    // Interactive prompt uses resolved label.
+    final tried = <String?>[];
+    final prompted = SudoPassword.retry(
+      ctx,
+      's',
+      label: 'fallback',
+      resolveLabel: () async {
+        calls++;
+        return 'sbm';
+      },
+      attempt: sudo('pw', tried),
+      rejected: (r) => r.single == 'refused',
+    );
+    await tester.pump();
+    expect(find.text('sbm'), findsOneWidget);
+    await type(tester, 'pw');
+    expect((await prompted)?.single, 'ok');
+    expect(calls, 1);
+
+    // Errors in resolveLabel gracefully fall back to static label.
+    await tester.pumpAndSettle();
+    SudoPassword.forget('s');
+    tried.clear();
+    final fallbackPrompt = SudoPassword.retry(
+      ctx,
+      's',
+      label: 'fallback-host',
+      resolveLabel: () async => throw StateError('probe boom'),
+      attempt: sudo('pw', tried),
+      rejected: (r) => r.single == 'refused',
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('fallback-host'), findsOneWidget);
+    await type(tester, 'pw');
+    expect((await fallbackPrompt)?.single, 'ok');
+  });
 }

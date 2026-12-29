@@ -7787,6 +7787,18 @@ class AppLocalizationsAz extends AppLocalizations {
       'Metrika tarixçəsi xətlərini düz parçalar əvəzinə hamar əyrilərlə çək';
 
   @override
+  String get pluginSudoAuthFailed =>
+      'sudo autentifikasiyası uğursuz oldu və ya bu hesabın sudo icazəsi yoxdur.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo autentifikasiyası uğursuz oldu və ya $user hesabının sudo icazəsi yoxdur.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'Bu hostda sudo əlçatan deyil.';
+
+  @override
   String get pluginDeps => 'Asılılıqlar';
 
   @override

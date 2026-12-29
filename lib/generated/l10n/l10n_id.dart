@@ -7782,6 +7782,18 @@ class AppLocalizationsId extends AppLocalizations {
       'Gambar garis riwayat metrik dengan kurva halus, bukan segmen garis lurus';
 
   @override
+  String get pluginSudoAuthFailed =>
+      'Autentikasi sudo gagal atau akun ini tidak diizinkan menjalankan sudo.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'Autentikasi sudo gagal atau akun $user tidak diizinkan menjalankan sudo.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo tidak tersedia di host ini.';
+
+  @override
   String get pluginDeps => 'Dependensi';
 
   @override

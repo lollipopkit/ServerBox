@@ -7857,6 +7857,18 @@ class AppLocalizationsFa extends AppLocalizations {
       'رسم خطوط تاریخچه معیارها با منحنی‌های نرم به‌جای پاره‌خط‌های مستقیم';
 
   @override
+  String get pluginSudoAuthFailed =>
+      'احراز هویت sudo ناموفق بود یا این حساب مجوز اجرای sudo را ندارد.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'احراز هویت sudo ناموفق بود یا حساب $user مجوز اجرای sudo را ندارد.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'sudo در این میزبان در دسترس نیست.';
+
+  @override
   String get pluginDeps => 'وابستگی‌ها';
 
   @override

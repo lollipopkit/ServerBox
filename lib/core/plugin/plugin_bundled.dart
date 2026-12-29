@@ -59,7 +59,7 @@ const kBundledPlugins = <BundledPluginDef>[
   ),
   BundledPluginDef(
     id: 'serverbox.sensors',
-    version: '0.2.5',
+    version: '0.2.6',
     assetPath: 'assets/plugins/serverbox.sensors.fsba',
   ),
   BundledPluginDef(
@@ -69,8 +69,13 @@ const kBundledPlugins = <BundledPluginDef>[
   ),
   BundledPluginDef(
     id: 'serverbox.battery',
-    version: '0.2.2',
+    version: '0.2.3',
     assetPath: 'assets/plugins/serverbox.battery.fsba',
+  ),
+  BundledPluginDef(
+    id: 'serverbox.memory',
+    version: '0.1.0',
+    assetPath: 'assets/plugins/serverbox.memory.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.shares',

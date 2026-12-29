@@ -57,6 +57,7 @@ class _ContainerPageState extends ConsumerState<ContainerPage>
   var _lastResourceTab = _ContainerTabs.ps;
 
   Timer? _autoRefreshTimer;
+  var _promptingSudo = false;
 
   @override
   void dispose() {

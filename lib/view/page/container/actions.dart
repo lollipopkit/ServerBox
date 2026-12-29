@@ -19,26 +19,42 @@ extension on _ContainerPageState {
       err?.type == ContainerErrType.sudoPasswordRequired ||
       err?.type == ContainerErrType.sudoPasswordIncorrect;
 
-  Future<String?> _promptSudoPassword() async {
-    if (!mounted) return null;
-    final pwd = await SudoPassword.ask(
-      context,
-      widget.args.spi.id,
-      label: SpiRouteQuery.primarySshUserOf(widget.args.spi),
-    );
-    return mounted ? pwd : null;
+  Future<String?> _promptSudoPassword({String? label}) async {
+    if (!mounted || _promptingSudo) return null;
+    _promptingSudo = true;
+    try {
+      final spi = widget.args.spi;
+      final resolved = label ?? await _containerNotifier.resolveSudoLabel();
+      if (!mounted) return null;
+      final pwd = await SudoPassword.ask(
+        context,
+        spi.id,
+        label: resolved,
+      );
+      return mounted ? pwd : null;
+    } finally {
+      _promptingSudo = false;
+    }
   }
 
   /// Execute a container action with loading dialog and error handling.
   Future<void> _execContainerAction(
     Future<ContainerErr?> Function({String? password}) action,
   ) async {
+    String? sudoLabel;
     var (result, err) = await context.showLoadingSheet<ContainerErr?>(
-      fn: () => action(),
+      fn: () async {
+        final res = await action();
+        if (!mounted) return res;
+        if (_needsSudoPrompt(res)) {
+          sudoLabel = await _containerNotifier.resolveSudoLabel();
+        }
+        return res;
+      },
     );
     if (!mounted) return;
     if (err == null && _needsSudoPrompt(result)) {
-      final pwd = await _promptSudoPassword();
+      final pwd = await _promptSudoPassword(label: sudoLabel);
       if (pwd != null && mounted) {
         (result, err) = await context.showLoadingSheet<ContainerErr?>(
           fn: () => action(password: pwd),
@@ -482,20 +498,33 @@ extension on _ContainerPageState {
           _ContainerTabs.settings => null,
         };
     if (action == null) return;
-    Future<ContainerErr?> runRefresh({String? password}) async {
+    String? sudoLabel;
+    Future<ContainerErr?> runRefresh({
+      String? password,
+      bool resolveSudo = false,
+    }) async {
+      Future<ContainerErr?> work() async {
+        final res = await action(password: password);
+        if (!mounted) return res;
+        if (resolveSudo && _needsSudoPrompt(res)) {
+          sudoLabel = await _containerNotifier.resolveSudoLabel();
+        }
+        return res;
+      }
+
       if (showLoading) {
         final (res, _) = await context.showLoadingSheet<ContainerErr?>(
-          fn: () => action(password: password),
+          fn: work,
         );
         return res;
       }
-      return action(password: password);
+      return work();
     }
 
-    final err = await runRefresh();
+    final err = await runRefresh(resolveSudo: !isAuto);
     if (isAuto || !mounted) return;
     if (_needsSudoPrompt(err)) {
-      final pwd = await _promptSudoPassword();
+      final pwd = await _promptSudoPassword(label: sudoLabel);
       if (pwd != null && mounted) {
         await runRefresh(password: pwd);
       }

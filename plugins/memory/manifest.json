@@ -1,0 +1,72 @@
+{
+  "publisher": "serverbox",
+  "name": "memory",
+  "version": "0.1.0",
+  "api": 2,
+  "kind": "wasm",
+  "title": {
+    "en": "Memory",
+    "zh": "内存硬件",
+    "zh-TW": "記憶體硬體",
+    "az": "Yaddaş avadanlığı",
+    "de": "Arbeitsspeicher",
+    "es": "Memoria física",
+    "fa": "سخت‌افزار حافظه",
+    "fr": "Mémoire physique",
+    "id": "Perangkat Memori",
+    "it": "Memoria fisica",
+    "ja": "物理メモリ",
+    "ko": "물리 메모리",
+    "nl": "Fysiek geheugen",
+    "pt": "Memória física",
+    "ru": "Модули памяти",
+    "tr": "Bellek Donanımı",
+    "uk": "Модулі пам'яті"
+  },
+  "description": {
+    "en": "Inspect physical memory slots, installed DIMM vendor, part number, capacity, type, operating speed, ECC, and voltage across Linux, macOS, and Windows.",
+    "zh": "查看 Linux、macOS 与 Windows 的物理内存插槽、内存条厂商、型号、容量、代数、运行频率、ECC 与电压信息。",
+    "zh-TW": "檢視 Linux、macOS 與 Windows 的實體記憶體插槽、記憶體條廠商、型號、容量、代數、執行頻率、ECC 與電壓資訊。",
+    "az": "Linux, macOS və Windows sistemlərində fiziki yaddaş yuvaları, DIMM istehsalçısı, modeli, tutumu, növü, tezliyi, ECC və gərginliyini yoxlayın.",
+    "de": "Physische Speichersteckplätze, DIMM-Hersteller, Modell, Kapazität, Typ, Taktfrequenz, ECC und Spannung unter Linux, macOS und Windows anzeigen.",
+    "es": "Inspecciona ranuras de memoria física, fabricante, modelo, capacidad, tipo, velocidad, ECC y voltaje en Linux, macOS y Windows.",
+    "fa": "بررسی اسلات‌های حافظه فیزیکی، سازنده، مدل، ظرفیت، نوع، سرعت، ECC و ولتاژ در Linux، macOS و Windows.",
+    "fr": "Inspecter les emplacements mémoire physiques, fabricant, modèle, capacité, type, fréquence, ECC et tension sous Linux, macOS et Windows.",
+    "id": "Periksa slot memori fisik, produsen, model, kapasitas, tipe, kecepatan, ECC, dan tegangan di Linux, macOS, dan Windows.",
+    "it": "Ispeziona slot di memoria fisica, produttore, modello, capacità, tipo, frequenza, ECC e tensione su Linux, macOS e Windows.",
+    "ja": "Linux、macOS、Windows の物理メモリスロット、メーカー、型番、容量、規格、動作速度、ECC、電圧を確認します。",
+    "ko": "Linux, macOS 및 Windows에서 물리 메모리 슬롯, 제조사, 모델명, 용량, 규격, 동작 속도, ECC 및 전압을 확인합니다.",
+    "nl": "Inspecteer fysieke geheugensleuven, fabrikant, model, capaciteit, type, snelheid, ECC en spanning op Linux, macOS en Windows.",
+    "pt": "Inspecione slots de memória física, fabricante, modelo, capacidade, tipo, velocidade, ECC e tensão no Linux, macOS e Windows.",
+    "ru": "Просмотр слотов физической памяти, производителя, модели, объёма, типа, частоты, ECC и напряжения в Linux, macOS и Windows.",
+    "tr": "Linux, macOS ve Windows'ta fiziksel bellek yuvalarını, üretici, model, kapasite, tip, hız, ECC ve voltajı inceleyin.",
+    "uk": "Перегляд слотів фізичної пам'яті, виробника, моделі, обсягу, типу, частоти, ECC та напруги в Linux, macOS і Windows."
+  },
+  "glyph": "memory_alt",
+  "tone": "teal",
+  "permissions": [
+    "process",
+    "root",
+    "metrics"
+  ],
+  "keywords": [
+    "memory",
+    "ram",
+    "dimm",
+    "smbios",
+    "dmidecode",
+    "slots",
+    "ddr",
+    "ecc"
+  ],
+  "os": [
+    "linux",
+    "macos",
+    "windows"
+  ],
+  "cardSlot": "hardware",
+  "hosts": [
+    "app",
+    "monitor"
+  ]
+}

@@ -7515,6 +7515,17 @@ class AppLocalizationsKo extends AppLocalizations {
   String get smoothChartTip => '메트릭 기록 선을 직선 구간 대신 부드러운 곡선으로 그립니다';
 
   @override
+  String get pluginSudoAuthFailed => 'sudo 인증에 실패했거나 이 계정에 sudo 권한이 없습니다.';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo 인증에 실패했거나 $user 계정에 sudo 권한이 없습니다.';
+  }
+
+  @override
+  String get pluginSudoUnavailable => '이 호스트에서는 sudo를 사용할 수 없습니다.';
+
+  @override
   String get pluginDeps => '의존성';
 
   @override

@@ -7510,6 +7510,17 @@ class AppLocalizationsJa extends AppLocalizations {
   String get smoothChartTip => 'メトリクス履歴の折れ線を直線ではなく滑らかな曲線で描画する';
 
   @override
+  String get pluginSudoAuthFailed => 'sudo 認証に失敗したか、このアカウントに sudo 権限がありません。';
+
+  @override
+  String pluginSudoAuthFailedFor(String user) {
+    return 'sudo 認証に失敗したか、アカウント $user に sudo 権限がありません。';
+  }
+
+  @override
+  String get pluginSudoUnavailable => 'このホストでは sudo を利用できません。';
+
+  @override
   String get pluginDeps => '依存コンポーネント';
 
   @override

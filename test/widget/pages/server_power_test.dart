@@ -399,4 +399,67 @@ void main() {
       expect(exec.stdins, [null, 'saved-pw\n']);
     },
   );
+
+  testWidgets(
+    'non-SSH exec prompts with live OS user rather than unrelated SSH route user',
+    (tester) async {
+      final spi = seedSshServer(
+        id: 'p-live-user',
+        name: 'MonitorBox',
+        host: '10.0.0.8',
+        user: 'ssh-only-user',
+      );
+      addTearDown(SudoPassword.forgetAll);
+
+      final exec = _FakeExec(
+        onRun: (script, stdin) {
+          if (script.startsWith('id -u')) {
+            return const ExecResult(exitCode: 0, stdout: '1002\nsbm\n', stderr: '');
+          }
+          if (stdin == 'sbm-pw\n') {
+            return const ExecResult(exitCode: 0, stdout: '', stderr: '');
+          }
+          return const ExecResult(
+            exitCode: 1,
+            stdout: '',
+            stderr: 'sudo: a password is required\n',
+          );
+        },
+      );
+      final notifier = _FakeServerNotifier(
+        ServerState(
+          spi: spi,
+          conn: ServerConn.finished,
+          status: InitStatus.status,
+        ),
+        exec,
+      );
+      final (ctx, ref) = await pumpHost(
+        tester,
+        notifier: notifier,
+        serverId: spi.id,
+      );
+
+      final future = ServerPower.confirmAndRun(
+        ctx,
+        ref,
+        spi,
+        ShellFunc.reboot,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text(libL10n.ok));
+      await tester.pumpAndSettle();
+
+      expect(find.text('sbm'), findsOneWidget);
+      expect(find.text('ssh-only-user'), findsNothing);
+
+      await tester.enterText(find.byType(TextField), 'sbm-pw');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      await future;
+
+      expect(exec.stdins.last, 'sbm-pw\n');
+    },
+  );
 }

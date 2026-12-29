@@ -13274,6 +13274,24 @@ abstract class AppLocalizations {
   /// **'Draw metric history lines with smooth curves instead of straight segments'**
   String get smoothChartTip;
 
+  /// Error when sudo authentication fails or the account lacks sudo privileges for a plugin root command.
+  ///
+  /// In en, this message translates to:
+  /// **'Sudo authentication failed or this account is not allowed to run sudo.'**
+  String get pluginSudoAuthFailed;
+
+  /// Error when sudo authentication fails or the named OS account lacks sudo privileges for a plugin root command.
+  ///
+  /// In en, this message translates to:
+  /// **'Sudo authentication failed, or account {user} is not allowed to run sudo.'**
+  String pluginSudoAuthFailedFor(String user);
+
+  /// Error when sudo cannot be executed on the target host for a plugin root command.
+  ///
+  /// In en, this message translates to:
+  /// **'Sudo is unavailable on this host.'**
+  String get pluginSudoUnavailable;
+
   /// No description provided for @pluginDeps.
   ///
   /// In en, this message translates to:
