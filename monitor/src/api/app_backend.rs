@@ -753,8 +753,14 @@ async fn probe_local_dependencies(
     #[cfg(windows)]
     {
         let _ = state;
-        sbm_app_runtime::deps::non_posix_report(deps, "windows", "Windows", locale)
-            .map_err(|e| refusal(500, "internal", e))
+        let deps = deps.to_vec();
+        let locale = locale.to_string();
+        tokio::task::spawn_blocking(move || {
+            sbm_app_runtime::deps::probe_local_windows(&deps, &locale)
+        })
+        .await
+        .map_err(|e| refusal(500, "internal", e.to_string()))?
+        .map_err(|e| refusal(500, "internal", e))
     }
     #[cfg(not(windows))]
     {

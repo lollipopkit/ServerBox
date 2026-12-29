@@ -3210,7 +3210,12 @@ def snapshot_mtimes(plugin_dir: Path, watch_src: bool) -> dict[str, int]:
     # would re-trigger an infinite rebuild/push loop after every build.
     roots = [plugin_dir / "manifest.json", plugin_dir / "ui", plugin_dir / "assets"]
     if watch_src:
-        roots.extend([plugin_dir / "src", plugin_dir / "wit", plugin_dir / "Cargo.toml"])
+        roots.extend([
+            plugin_dir / "src",
+            plugin_dir / "wit",
+            plugin_dir / "Cargo.toml",
+            plugin_dir / "l10n.toml",
+        ])
     else:
         roots.append(plugin_dir / "backend.wasm")
     for root in roots:
@@ -3539,6 +3544,9 @@ lto = true
 strip = true
 codegen-units = 1
 panic = "abort"
+
+[profile.release.build-override]
+strip = false
 """,
             encoding="utf-8",
         )

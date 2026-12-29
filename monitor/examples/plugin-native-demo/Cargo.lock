@@ -124,9 +124,14 @@ dependencies = [
 name = "sbm_plugin_sdk"
 version = "0.2.0"
 dependencies = [
+ "sbm_plugin_sdk_macros",
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "sbm_plugin_sdk_macros"
+version = "0.2.0"
 
 [[package]]
 name = "semver"

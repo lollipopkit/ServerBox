@@ -5,8 +5,12 @@
 //! analysis, change planning with keep-open rescue rules, and reactive UI live
 //! entirely inside this `wasm32-wasip2` plugin.
 
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 pub mod model;
 
+use l10n::L10n;
 use model::change::{
     FirewallChange, FirewalldChange, Plan, PlanNote, UfwChange,
 };
@@ -21,7 +25,7 @@ use model::{FirewallAccess, FirewallProbeResult, FirewallReach};
 use sbm_plugin_sdk::{
     UiActionResult, UiActionSpec, UiDerived, UiDerivedOp, UiHeaderAction,
     UiItemMenuAction, UiNode, UiOption, UiSheetSpec, UiSpec, UiTone,
-    i18n::{Lang, pick_zh_tw},
+    i18n::Lang,
 };
 use serde_json::{Value, json};
 
@@ -32,6 +36,9 @@ const MAX_ITEMS_IN_UI: usize = 2000;
 pub use sbm_plugin_sdk::text::truncate_utf8_unicode_ellipsis as truncate_utf8;
 
 pub fn build_spec(lang: Lang) -> UiSpec {
+    let t = L10n(lang);
+    let c = t.common();
+
     let ufw_section = UiNode::column(
         10.0,
         vec![
@@ -40,76 +47,52 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 vec![
                     UiNode::cond("isActive")
                         .truthy(true)
-                        .then(vec![UiNode::button(
-                            "ufw_disable",
-                            pick_zh_tw(lang, "Disable", "禁用", "停用"),
-                        )
-                        .icon("stop")
-                        .destructive(true)
-                        .action(
-                            UiActionSpec::remote("propose").with_arg("op", "ufw_disable"),
-                        )
-                        .build()])
-                        .otherwise(vec![UiNode::button(
-                            "ufw_enable",
-                            pick_zh_tw(lang, "Enable", "启用", "啟用"),
-                        )
-                        .icon("play_arrow")
-                        .primary(true)
-                        .action(
-                            UiActionSpec::remote("propose").with_arg("op", "ufw_enable"),
-                        )
-                        .build()])
+                        .then(vec![UiNode::button("ufw_disable", c.disable())
+                            .icon("stop")
+                            .destructive(true)
+                            .action(
+                                UiActionSpec::remote("propose").with_arg("op", "ufw_disable"),
+                            )
+                            .build()])
+                        .otherwise(vec![UiNode::button("ufw_enable", c.enable())
+                            .icon("play_arrow")
+                            .primary(true)
+                            .action(
+                                UiActionSpec::remote("propose").with_arg("op", "ufw_enable"),
+                            )
+                            .build()])
                         .build(),
-                    UiNode::button("ufw_reload", pick_zh_tw(lang, "Reload", "重载", "重載"))
+                    UiNode::button("ufw_reload", t.reload())
                         .icon("refresh")
                         .action(
                             UiActionSpec::remote("propose").with_arg("op", "ufw_reload"),
                         )
                         .build(),
-                    UiNode::button(
-                        "ufw_settings_btn",
-                        pick_zh_tw(lang, "Policies", "策略", "原則"),
-                    )
-                    .icon("tune")
-                    .action(UiActionSpec::open_sheet("ufw_settings"))
-                    .build(),
-                    UiNode::button(
-                        "ufw_add_btn",
-                        pick_zh_tw(lang, "Add rule", "添加规则", "新增規則"),
-                    )
-                    .icon("add")
-                    .action(UiActionSpec::open_sheet("ufw_add"))
-                    .build(),
+                    UiNode::button("ufw_settings_btn", t.policies())
+                        .icon("tune")
+                        .action(UiActionSpec::open_sheet("ufw_settings"))
+                        .build(),
+                    UiNode::button("ufw_add_btn", t.add_rule())
+                        .icon("add")
+                        .action(UiActionSpec::open_sheet("ufw_add"))
+                        .build(),
                 ],
             ),
-            UiNode::search_bar(
-                "ufw_search",
-                "query",
-                pick_zh_tw(
-                    lang,
-                    "Filter rules by port, address, app, comment...",
-                    "按端口、地址、应用或备注筛选规则...",
-                    "依連接埠、位址、應用程式或備註篩選規則...",
-                ),
-            ),
+            UiNode::search_bar("ufw_search", "query", t.ufw_filter_placeholder()),
             UiNode::chip_group(
                 "ufw_filter",
                 vec![
-                    UiOption::new("all", pick_zh_tw(lang, "All", "全部", "全部")),
-                    UiOption::new("allow", pick_zh_tw(lang, "Allow", "允许", "允許")),
-                    UiOption::new("deny", pick_zh_tw(lang, "Deny", "拒绝", "拒絕")),
-                    UiOption::new("reject", pick_zh_tw(lang, "Reject", "驳回", "駁回")),
-                    UiOption::new("limit", pick_zh_tw(lang, "Limit", "限流", "限流")),
+                    UiOption::new("all", c.all()),
+                    UiOption::new("allow", t.action_allow()),
+                    UiOption::new("deny", t.action_deny()),
+                    UiOption::new("reject", t.action_reject()),
+                    UiOption::new("limit", t.action_limit()),
                 ],
             )
             .selected(["all"])
             .bind("actionFilter")
             .build(),
-            UiNode::section_header_bound(
-                pick_zh_tw(lang, "Rules", "规则", "規則"),
-                "filteredUfwCount",
-            ),
+            UiNode::section_header_bound(t.rules(), "filteredUfwCount"),
             UiNode::item_list("ufw_rules_list", "filteredUfwRules", "key", "title")
                 .subtitle_field("subtitle")
                 .badge_field("actionBadge")
@@ -122,14 +105,14 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 )
                 .menu_actions(vec![
                     UiItemMenuAction::new(
-                        pick_zh_tw(lang, "Details", "详情", "詳情"),
+                        c.details(),
                         UiActionSpec::open_sheet("rule_detail")
                             .with_from_row("detailTitle", "title")
                             .with_from_row("detailBody", "detail"),
                     )
                     .icon("visibility"),
                     UiItemMenuAction::new(
-                        pick_zh_tw(lang, "Delete", "删除", "刪除"),
+                        c.delete(),
                         UiActionSpec::remote("propose")
                             .with_arg("op", "ufw_delete")
                             .with_from_row("tuplesJson", "tuplesJson"),
@@ -137,12 +120,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     .icon("delete")
                     .destructive(true),
                 ])
-                .empty_text(pick_zh_tw(
-                    lang,
-                    "No firewall rules",
-                    "暂无防火墙规则",
-                    "尚無防火牆規則",
-                ))
+                .empty_text(t.no_firewall_rules())
                 .empty_icon("shield")
                 .build(),
         ],
@@ -153,52 +131,32 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         vec![
             UiNode::cond("fwdPanic")
                 .truthy(true)
-                .then(vec![UiNode::banner(pick_zh_tw(
-                    lang,
-                    "PANIC MODE",
-                    "紧急模式",
-                    "緊急模式",
-                ))
-                .icon("warning")
-                .title(pick_zh_tw(
-                    lang,
-                    "All packets are currently dropped",
-                    "当前已丢弃所有数据包",
-                    "目前已捨棄所有封包",
-                ))
-                .trailing(pick_zh_tw(lang, "Disable", "禁用", "停用"))
-                .tone(UiTone::Danger)
-                .action(
-                    UiActionSpec::remote("propose").with_arg("op", "fwd_panic_off"),
-                )
-                .build()])
+                .then(vec![UiNode::banner(t.panic_mode_banner())
+                    .icon("warning")
+                    .title(t.panic_mode_title())
+                    .trailing(c.disable())
+                    .tone(UiTone::Danger)
+                    .action(
+                        UiActionSpec::remote("propose").with_arg("op", "fwd_panic_off"),
+                    )
+                    .build()])
                 .build(),
             UiNode::cond("fwdDrifted")
                 .truthy(true)
-                .then(vec![UiNode::banner(pick_zh_tw(
-                    lang,
-                    "UNSAVED RUNTIME CHANGES",
-                    "运行时变更未保存",
-                    "執行期變更未儲存",
-                ))
-                .icon("info")
-                .title(pick_zh_tw(
-                    lang,
-                    "Runtime differs from permanent config",
-                    "运行时配置与永久配置不一致",
-                    "執行期設定與永久設定不一致",
-                ))
-                .trailing(pick_zh_tw(lang, "Save", "保存", "儲存"))
-                .tone(UiTone::Warning)
-                .action(
-                    UiActionSpec::remote("propose").with_arg("op", "fwd_save_runtime"),
-                )
-                .build()])
+                .then(vec![UiNode::banner(t.unsaved_runtime_banner())
+                    .icon("info")
+                    .title(t.unsaved_runtime_title())
+                    .trailing(c.save())
+                    .tone(UiTone::Warning)
+                    .action(
+                        UiActionSpec::remote("propose").with_arg("op", "fwd_save_runtime"),
+                    )
+                    .build()])
                 .build(),
-            UiNode::banner(pick_zh_tw(lang, "ZONE", "区域", "區域"))
+            UiNode::banner(t.zone_banner_label())
                 .icon("layers")
                 .title_key("fwdZoneBanner")
-                .trailing(pick_zh_tw(lang, "Switch", "切换", "切換"))
+                .trailing(t.switch_action())
                 .tone(UiTone::Primary)
                 .action(UiActionSpec::open_sheet("fwd_zones"))
                 .build(),
@@ -207,81 +165,57 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 vec![
                     UiNode::cond("isActive")
                         .truthy(true)
-                        .then(vec![UiNode::button(
-                            "fwd_stop",
-                            pick_zh_tw(lang, "Stop", "停止", "停止"),
-                        )
-                        .icon("stop")
-                        .destructive(true)
-                        .action(
-                            UiActionSpec::remote("propose").with_arg("op", "fwd_stop"),
-                        )
-                        .build()])
-                        .otherwise(vec![UiNode::button(
-                            "fwd_start",
-                            pick_zh_tw(lang, "Start", "启动", "啟動"),
-                        )
-                        .icon("play_arrow")
-                        .primary(true)
-                        .action(
-                            UiActionSpec::remote("propose").with_arg("op", "fwd_start"),
-                        )
-                        .build()])
+                        .then(vec![UiNode::button("fwd_stop", c.stop())
+                            .icon("stop")
+                            .destructive(true)
+                            .action(
+                                UiActionSpec::remote("propose").with_arg("op", "fwd_stop"),
+                            )
+                            .build()])
+                        .otherwise(vec![UiNode::button("fwd_start", c.start())
+                            .icon("play_arrow")
+                            .primary(true)
+                            .action(
+                                UiActionSpec::remote("propose").with_arg("op", "fwd_start"),
+                            )
+                            .build()])
                         .build(),
                     UiNode::cond("isActive")
                         .truthy(true)
-                        .then(vec![UiNode::button(
-                            "fwd_reload",
-                            pick_zh_tw(lang, "Reload", "重载", "重載"),
-                        )
-                        .icon("refresh")
-                        .action(
-                            UiActionSpec::remote("propose").with_arg("op", "fwd_reload"),
-                        )
-                        .build()])
+                        .then(vec![UiNode::button("fwd_reload", t.reload())
+                            .icon("refresh")
+                            .action(
+                                UiActionSpec::remote("propose").with_arg("op", "fwd_reload"),
+                            )
+                            .build()])
                         .build(),
-                    UiNode::button(
-                        "fwd_zone_settings_btn",
-                        pick_zh_tw(lang, "Zone", "区域", "區域"),
-                    )
-                    .icon("tune")
-                    .action(UiActionSpec::open_sheet("fwd_zone_settings"))
-                    .build(),
-                    UiNode::button("fwd_add_btn", pick_zh_tw(lang, "Add", "添加", "新增"))
+                    UiNode::button("fwd_zone_settings_btn", t.zone())
+                        .icon("tune")
+                        .action(UiActionSpec::open_sheet("fwd_zone_settings"))
+                        .build(),
+                    UiNode::button("fwd_add_btn", t.add())
                         .icon("add")
                         .action(UiActionSpec::open_sheet("fwd_add"))
                         .build(),
                 ],
             ),
-            UiNode::search_bar(
-                "fwd_search",
-                "query",
-                pick_zh_tw(
-                    lang,
-                    "Filter zone entries...",
-                    "筛选区域条目...",
-                    "篩選區域項目...",
-                ),
-            ),
+            UiNode::search_bar("fwd_search", "query", t.fwd_filter_placeholder()),
             UiNode::chip_group(
                 "fwd_category",
                 vec![
-                    UiOption::new("all", pick_zh_tw(lang, "All", "全部", "全部")),
-                    UiOption::new("service", pick_zh_tw(lang, "Services", "服务", "服務")),
-                    UiOption::new("port", pick_zh_tw(lang, "Ports", "端口", "連接埠")),
-                    UiOption::new("rich_rule", pick_zh_tw(lang, "Rich rules", "富规则", "進階規則")),
-                    UiOption::new("source", pick_zh_tw(lang, "Sources", "来源", "來源")),
-                    UiOption::new("interface", pick_zh_tw(lang, "Interfaces", "接口", "介面")),
-                    UiOption::new("forward_port", pick_zh_tw(lang, "Forward", "转发", "轉發")),
+                    UiOption::new("all", c.all()),
+                    UiOption::new("service", t.services()),
+                    UiOption::new("port", t.ports()),
+                    UiOption::new("rich_rule", t.rich_rules()),
+                    UiOption::new("source", t.sources()),
+                    UiOption::new("interface", t.interfaces()),
+                    UiOption::new("forward_port", t.forward()),
                 ],
             )
             .selected(["all"])
             .bind("fwdCategory")
             .build(),
-            UiNode::section_header_bound(
-                pick_zh_tw(lang, "Zone entries", "区域条目", "區域項目"),
-                "filteredFwdCount",
-            ),
+            UiNode::section_header_bound(t.zone_entries(), "filteredFwdCount"),
             UiNode::item_list("fwd_entries_list", "filteredFwdEntries", "key", "title")
                 .subtitle_field("subtitle")
                 .badge_field("kindBadge")
@@ -294,14 +228,14 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 )
                 .menu_actions(vec![
                     UiItemMenuAction::new(
-                        pick_zh_tw(lang, "Details", "详情", "詳情"),
+                        c.details(),
                         UiActionSpec::open_sheet("rule_detail")
                             .with_from_row("detailTitle", "title")
                             .with_from_row("detailBody", "detail"),
                     )
                     .icon("visibility"),
                     UiItemMenuAction::new(
-                        pick_zh_tw(lang, "Remove", "移除", "移除"),
+                        c.remove(),
                         UiActionSpec::remote("propose")
                             .with_arg("op", "fwd_remove")
                             .with_from_row("zone", "zone")
@@ -311,12 +245,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     .icon("delete")
                     .destructive(true),
                 ])
-                .empty_text(pick_zh_tw(
-                    lang,
-                    "No entries in this zone",
-                    "此区域暂无条目",
-                    "此區域尚無項目",
-                ))
+                .empty_text(t.no_zone_entries())
                 .empty_icon("shield")
                 .build(),
         ],
@@ -351,7 +280,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 .build(),
             UiNode::cond("noticeTitle")
                 .truthy(true)
-                .then(vec![UiNode::banner(pick_zh_tw(lang, "NOTICE", "提示", "提示"))
+                .then(vec![UiNode::banner(t.notice_banner())
                     .icon("warning")
                     .title_key("noticeTitle")
                     .trailing_key("noticeDetail")
@@ -360,58 +289,34 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 .build(),
             UiNode::cond("accessBadge")
                 .truthy(true)
-                .then(vec![UiNode::kv_bound(
-                    pick_zh_tw(lang, "Access", "权限", "權限"),
-                    "accessBadge",
-                    true,
-                )])
+                .then(vec![UiNode::kv_bound(t.access_label(), "accessBadge", true)])
                 .build(),
             UiNode::cond("needsRoot")
                 .truthy(true)
-                .then(vec![UiNode::empty_builder(pick_zh_tw(
-                    lang,
-                    "Root required",
-                    "需要 root 权限",
-                    "需要 root 權限",
-                ))
-                .subtitle(pick_zh_tw(
-                    lang,
-                    "Root privileges are required to read firewall rules.",
-                    "读取防火墙规则需要 root 权限。",
-                    "讀取防火牆規則需要 root 權限。",
-                ))
-                .icon("lock")
-                .action(
-                    pick_zh_tw(lang, "Unlock", "解锁", "解鎖"),
-                    UiActionSpec::remote("load").with_send_keys(["requestedKind", "fwdZone"]),
-                )
-                .build()])
-                .otherwise(vec![UiNode::cond("canInstallFw")
-                    .truthy(true)
-                    .then(vec![UiNode::empty_builder(pick_zh_tw(
-                        lang,
-                        "Not installed",
-                        "未安装",
-                        "未安裝",
-                    ))
-                    .subtitle_key("unsupportedText")
-                    .icon("shield")
+                .then(vec![UiNode::empty_builder(c.root_required())
+                    .subtitle(t.root_required_subtitle())
+                    .icon("lock")
                     .action(
-                        pick_zh_tw(lang, "Install", "安装", "安裝"),
-                        UiActionSpec::open_deps(["ufw", "firewalld"]),
+                        c.unlock(),
+                        UiActionSpec::remote("load").with_send_keys(["requestedKind", "fwdZone"]),
                     )
                     .build()])
-                    .otherwise(vec![UiNode::cond("unsupportedText")
-                        .truthy(true)
-                        .then(vec![UiNode::empty_builder(pick_zh_tw(
-                            lang,
-                            "Unavailable",
-                            "不可用",
-                            "無法使用",
-                        ))
+                .otherwise(vec![UiNode::cond("canInstallFw")
+                    .truthy(true)
+                    .then(vec![UiNode::empty_builder(t.not_installed())
                         .subtitle_key("unsupportedText")
                         .icon("shield")
+                        .action(
+                            c.install(),
+                            UiActionSpec::open_deps(["ufw", "firewalld"]),
+                        )
                         .build()])
+                    .otherwise(vec![UiNode::cond("unsupportedText")
+                        .truthy(true)
+                        .then(vec![UiNode::empty_builder(c.unavailable())
+                            .subtitle_key("unsupportedText")
+                            .icon("shield")
+                            .build()])
                         .otherwise(vec![
                             UiNode::cond("kind")
                                 .equals(json!("ufw"))
@@ -429,17 +334,17 @@ pub fn build_spec(lang: Lang) -> UiSpec {
     );
 
     let ufw_add_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "Add ufw rule", "添加 ufw 规则", "新增 ufw 規則"),
+        t.add_ufw_rule(),
         UiNode::column(
             10.0,
             vec![
                 UiNode::tabs(
                     "ufw_add_action",
                     vec![
-                        UiOption::new("allow", pick_zh_tw(lang, "Allow", "允许", "允許")),
-                        UiOption::new("deny", pick_zh_tw(lang, "Deny", "拒绝", "拒絕")),
-                        UiOption::new("reject", pick_zh_tw(lang, "Reject", "驳回", "駁回")),
-                        UiOption::new("limit", pick_zh_tw(lang, "Limit", "限流", "限流")),
+                        UiOption::new("allow", t.action_allow()),
+                        UiOption::new("deny", t.action_deny()),
+                        UiOption::new("reject", t.action_reject()),
+                        UiOption::new("limit", t.action_limit()),
                     ],
                 )
                 .selected("allow")
@@ -448,9 +353,9 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 UiNode::tabs(
                     "ufw_add_flow",
                     vec![
-                        UiOption::new("incoming", pick_zh_tw(lang, "In", "入站", "入站")),
-                        UiOption::new("outgoing", pick_zh_tw(lang, "Out", "出站", "出站")),
-                        UiOption::new("routed", pick_zh_tw(lang, "Routed", "转发", "轉發")),
+                        UiOption::new("incoming", t.flow_in()),
+                        UiOption::new("outgoing", t.flow_out()),
+                        UiOption::new("routed", t.flow_routed()),
                     ],
                 )
                 .selected("incoming")
@@ -459,130 +364,71 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 UiNode::select(
                     "ufw_add_proto",
                     vec![
-                        UiOption::new("any", pick_zh_tw(lang, "Any", "任意", "任意")),
+                        UiOption::new("any", t.any()),
                         UiOption::new("tcp", "TCP"),
                         UiOption::new("udp", "UDP"),
                     ],
                 )
-                .label(pick_zh_tw(lang, "Protocol", "协议", "通訊協定"))
+                .label(c.protocol())
                 .value("tcp")
                 .bind("ufwAddProto")
                 .build(),
                 UiNode::input("ufw_add_port")
-                    .label(pick_zh_tw(lang, "Destination port", "目标端口", "目的連接埠"))
-                    .placeholder(pick_zh_tw(
-                        lang,
-                        "e.g. 443, 80,443, 6000:6010",
-                        "例如 443, 80,443, 6000:6010",
-                        "例如 443, 80,443, 6000:6010",
-                    ))
+                    .label(t.dest_port())
+                    .placeholder(t.dest_port_placeholder())
                     .bind("ufwAddPort")
                     .build(),
                 UiNode::input("ufw_add_app")
-                    .label(pick_zh_tw(
-                        lang,
-                        "App profile (optional, overrides port)",
-                        "应用配置（可选，覆盖端口）",
-                        "應用程式設定檔（選填，覆寫連接埠）",
-                    ))
-                    .placeholder(pick_zh_tw(
-                        lang,
-                        "e.g. OpenSSH, Nginx Full",
-                        "例如 OpenSSH, Nginx Full",
-                        "例如 OpenSSH, Nginx Full",
-                    ))
+                    .label(t.app_profile_label())
+                    .placeholder(t.app_profile_placeholder())
                     .bind("ufwAddApp")
                     .build(),
                 UiNode::input("ufw_add_from")
-                    .label(pick_zh_tw(
-                        lang,
-                        "From address / CIDR (optional)",
-                        "来源地址 / CIDR（可选）",
-                        "來源位址 / CIDR（選填）",
-                    ))
-                    .placeholder(pick_zh_tw(
-                        lang,
-                        "Any (e.g. 10.0.0.0/24)",
-                        "任意（例如 10.0.0.0/24）",
-                        "任意（例如 10.0.0.0/24）",
-                    ))
+                    .label(t.ufw_from_addr_label())
+                    .placeholder(t.ufw_from_addr_placeholder())
                     .bind("ufwAddFrom")
                     .build(),
                 UiNode::input("ufw_add_to")
-                    .label(pick_zh_tw(
-                        lang,
-                        "To address / CIDR (optional)",
-                        "目标地址 / CIDR（可选）",
-                        "目的位址 / CIDR（選填）",
-                    ))
-                    .placeholder(pick_zh_tw(lang, "Any", "任意", "任意"))
+                    .label(t.to_addr_label())
+                    .placeholder(t.any())
                     .bind("ufwAddTo")
                     .build(),
                 UiNode::input("ufw_add_iface_in")
-                    .label(pick_zh_tw(
-                        lang,
-                        "Interface in (optional)",
-                        "入站接口（可选）",
-                        "入站介面（選填）",
-                    ))
-                    .placeholder(pick_zh_tw(
-                        lang,
-                        "e.g. eth0, tailscale0",
-                        "例如 eth0, tailscale0",
-                        "例如 eth0, tailscale0",
-                    ))
+                    .label(t.iface_in_label())
+                    .placeholder(t.iface_in_placeholder())
                     .bind("ufwAddIfaceIn")
                     .build(),
                 UiNode::input("ufw_add_iface_out")
-                    .label(pick_zh_tw(
-                        lang,
-                        "Interface out (optional)",
-                        "出站接口（可选）",
-                        "出站介面（選填）",
-                    ))
-                    .placeholder(pick_zh_tw(lang, "e.g. eth0", "例如 eth0", "例如 eth0"))
+                    .label(t.iface_out_label())
+                    .placeholder(t.iface_out_placeholder())
                     .bind("ufwAddIfaceOut")
                     .build(),
                 UiNode::select(
                     "ufw_add_log",
                     vec![
-                        UiOption::new("none", pick_zh_tw(lang, "None", "无", "無")),
-                        UiOption::new(
-                            "log",
-                            pick_zh_tw(lang, "New connections (log)", "新连接 (log)", "新連線 (log)"),
-                        ),
-                        UiOption::new(
-                            "log-all",
-                            pick_zh_tw(lang, "All packets (log-all)", "所有数据包 (log-all)", "所有封包 (log-all)"),
-                        ),
+                        UiOption::new("none", c.none()),
+                        UiOption::new("log", t.log_new_connections()),
+                        UiOption::new("log-all", t.log_all_packets()),
                     ],
                 )
-                .label(pick_zh_tw(lang, "Rule logging", "规则日志", "規則記錄"))
+                .label(t.rule_logging())
                 .value("none")
                 .bind("ufwAddLog")
                 .build(),
                 UiNode::input("ufw_add_comment")
-                    .label(pick_zh_tw(lang, "Comment (optional)", "备注（可选）", "備註（選填）"))
-                    .placeholder(pick_zh_tw(lang, "Label for this rule", "此规则的说明", "此規則的說明"))
+                    .label(t.comment_optional())
+                    .placeholder(t.comment_placeholder())
                     .bind("ufwAddComment")
                     .build(),
-                UiNode::switch(
-                    "ufw_add_prepend",
-                    pick_zh_tw(lang, "Insert at top (prepend)", "插入顶部 (prepend)", "插入頂端 (prepend)"),
-                )
-                .subtitle(pick_zh_tw(
-                    lang,
-                    "Evaluated before existing rules",
-                    "优先于现有规则匹配",
-                    "優先於現有規則比對",
-                ))
-                .bind("ufwAddPrepend")
-                .build(),
+                UiNode::switch("ufw_add_prepend", t.insert_at_top())
+                    .subtitle(t.insert_at_top_subtitle())
+                    .bind("ufwAddPrepend")
+                    .build(),
             ],
         ),
     )
     .submit(
-        pick_zh_tw(lang, "Add rule", "添加规则", "新增規則"),
+        t.add_rule(),
         UiActionSpec::remote("propose")
             .with_arg("op", "ufw_add")
             .with_arg("fromSheet", true)
@@ -603,19 +449,19 @@ pub fn build_spec(lang: Lang) -> UiSpec {
     );
 
     let ufw_settings_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "ufw policies & logging", "ufw 策略与日志", "ufw 原則與記錄"),
+        t.ufw_policies_title(),
         UiNode::column(
             10.0,
             vec![
                 UiNode::select(
                     "ufw_pol_in",
                     vec![
-                        UiOption::new("allow", pick_zh_tw(lang, "Allow", "允许", "允許")),
-                        UiOption::new("deny", pick_zh_tw(lang, "Deny", "拒绝", "拒絕")),
-                        UiOption::new("reject", pick_zh_tw(lang, "Reject", "驳回", "駁回")),
+                        UiOption::new("allow", t.action_allow()),
+                        UiOption::new("deny", t.action_deny()),
+                        UiOption::new("reject", t.action_reject()),
                     ],
                 )
-                .label(pick_zh_tw(lang, "Incoming policy", "入站策略", "入站原則"))
+                .label(t.incoming_policy())
                 .value("deny")
                 .bind("ufwIncoming")
                 .action(
@@ -629,12 +475,12 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 UiNode::select(
                     "ufw_pol_out",
                     vec![
-                        UiOption::new("allow", pick_zh_tw(lang, "Allow", "允许", "允許")),
-                        UiOption::new("deny", pick_zh_tw(lang, "Deny", "拒绝", "拒絕")),
-                        UiOption::new("reject", pick_zh_tw(lang, "Reject", "驳回", "駁回")),
+                        UiOption::new("allow", t.action_allow()),
+                        UiOption::new("deny", t.action_deny()),
+                        UiOption::new("reject", t.action_reject()),
                     ],
                 )
-                .label(pick_zh_tw(lang, "Outgoing policy", "出站策略", "出站原則"))
+                .label(t.outgoing_policy())
                 .value("allow")
                 .bind("ufwOutgoing")
                 .action(
@@ -648,12 +494,12 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 UiNode::select(
                     "ufw_pol_routed",
                     vec![
-                        UiOption::new("allow", pick_zh_tw(lang, "Allow", "允许", "允許")),
-                        UiOption::new("deny", pick_zh_tw(lang, "Deny", "拒绝", "拒絕")),
-                        UiOption::new("reject", pick_zh_tw(lang, "Reject", "驳回", "駁回")),
+                        UiOption::new("allow", t.action_allow()),
+                        UiOption::new("deny", t.action_deny()),
+                        UiOption::new("reject", t.action_reject()),
                     ],
                 )
-                .label(pick_zh_tw(lang, "Routed policy", "转发策略", "轉發原則"))
+                .label(t.routed_policy())
                 .value("deny")
                 .bind("ufwRouted")
                 .action(
@@ -667,14 +513,14 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 UiNode::select(
                     "ufw_logging",
                     vec![
-                        UiOption::new("off", pick_zh_tw(lang, "Off", "关闭", "關閉")),
-                        UiOption::new("low", pick_zh_tw(lang, "Low", "低", "低")),
-                        UiOption::new("medium", pick_zh_tw(lang, "Medium", "中", "中")),
-                        UiOption::new("high", pick_zh_tw(lang, "High", "高", "高")),
-                        UiOption::new("full", pick_zh_tw(lang, "Full", "全部", "完整")),
+                        UiOption::new("off", t.log_off()),
+                        UiOption::new("low", t.log_low()),
+                        UiOption::new("medium", t.log_medium()),
+                        UiOption::new("high", t.log_high()),
+                        UiOption::new("full", t.log_full()),
                     ],
                 )
-                .label(pick_zh_tw(lang, "Logging level", "日志级别", "記錄等級"))
+                .label(t.logging_level())
                 .value("low")
                 .bind("ufwLogging")
                 .action(
@@ -689,7 +535,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
     );
 
     let fwd_zones_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "Select zone", "选择区域", "選擇區域"),
+        t.select_zone(),
         UiNode::item_list("fwd_zones_list", "fwdZones", "name", "name")
             .subtitle_field("subtitle")
             .badge_field("badge")
@@ -703,47 +549,37 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     .with_from_row("masquerade", "masquerade")
                     .with_from_row("needsReload", "needsReload"),
             )
-            .empty_text(pick_zh_tw(lang, "No zones", "无区域", "無區域"))
+            .empty_text(t.no_zones())
             .empty_icon("layers")
             .build(),
     );
 
     let fwd_zone_settings_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "Zone settings", "区域设置", "區域設定"),
+        t.zone_settings(),
         UiNode::column(
             10.0,
             vec![
-                UiNode::kv_bound(pick_zh_tw(lang, "Zone", "区域", "區域"), "fwdZone", true),
-                UiNode::kv_bound(
-                    pick_zh_tw(lang, "Default zone", "默认区域", "預設區域"),
-                    "fwdDefaultZone",
-                    true,
-                ),
-                UiNode::button(
-                    "fwd_set_default",
-                    pick_zh_tw(lang, "Set as default zone", "设为默认区域", "設為預設區域"),
-                )
-                .icon("check_circle")
-                .action(
-                    UiActionSpec::remote("propose")
-                        .with_arg("op", "fwd_default_zone")
-                        .with_arg("fromSheet", true)
-                        .with_send_keys(["fwdZone"]),
-                )
-                .build(),
+                UiNode::kv_bound(t.zone(), "fwdZone", true),
+                UiNode::kv_bound(t.default_zone(), "fwdDefaultZone", true),
+                UiNode::button("fwd_set_default", t.set_as_default_zone())
+                    .icon("check_circle")
+                    .action(
+                        UiActionSpec::remote("propose")
+                            .with_arg("op", "fwd_default_zone")
+                            .with_arg("fromSheet", true)
+                            .with_send_keys(["fwdZone"]),
+                    )
+                    .build(),
                 UiNode::select(
                     "fwd_target_select",
                     vec![
-                        UiOption::new(
-                            "default_target",
-                            pick_zh_tw(lang, "default (reject)", "default（驳回）", "default（駁回）"),
-                        ),
+                        UiOption::new("default_target", t.target_default_reject()),
                         UiOption::new("accept", "ACCEPT"),
                         UiOption::new("drop", "DROP"),
                         UiOption::new("reject", "%%REJECT%%"),
                     ],
                 )
-                .label(pick_zh_tw(lang, "Zone target", "区域目标", "區域目標"))
+                .label(t.zone_target())
                 .value("default_target")
                 .bind("fwdZoneTarget")
                 .action(
@@ -753,63 +589,43 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                         .with_send_keys(["fwdZone", "fwdZoneTarget"]),
                 )
                 .build(),
-                UiNode::switch(
-                    "fwd_masquerade_switch",
-                    pick_zh_tw(lang, "Masquerade (NAT)", "地址伪装 (NAT)", "位址偽裝 (NAT)"),
-                )
-                .bind("fwdZoneMasquerade")
-                .action(
-                    UiActionSpec::remote("propose")
-                        .with_arg("op", "fwd_masquerade")
-                        .with_arg("keepSheet", true)
-                        .with_send_keys(["fwdZone", "fwdZoneMasquerade"]),
-                )
-                .build(),
+                UiNode::switch("fwd_masquerade_switch", t.masquerade_nat())
+                    .bind("fwdZoneMasquerade")
+                    .action(
+                        UiActionSpec::remote("propose")
+                            .with_arg("op", "fwd_masquerade")
+                            .with_arg("keepSheet", true)
+                            .with_send_keys(["fwdZone", "fwdZoneMasquerade"]),
+                    )
+                    .build(),
             ],
         ),
     );
 
     let fwd_add_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "Add zone entry", "添加区域条目", "新增區域項目"),
+        t.add_zone_entry(),
         UiNode::column(
             10.0,
             vec![
-                UiNode::kv_bound(pick_zh_tw(lang, "Zone", "区域", "區域"), "fwdZone", true),
+                UiNode::kv_bound(t.zone(), "fwdZone", true),
                 UiNode::select(
                     "fwd_add_kind",
                     vec![
-                        UiOption::new(
-                            "port",
-                            pick_zh_tw(lang, "Port (e.g. 8080/tcp)", "端口（例如 8080/tcp）", "連接埠（例如 8080/tcp）"),
-                        ),
-                        UiOption::new(
-                            "service",
-                            pick_zh_tw(lang, "Service (e.g. http, ssh)", "服务（例如 http, ssh）", "服務（例如 http, ssh）"),
-                        ),
-                        UiOption::new(
-                            "source",
-                            pick_zh_tw(lang, "Source (CIDR, MAC, ipset:)", "来源（CIDR, MAC, ipset:）", "來源（CIDR, MAC, ipset:）"),
-                        ),
-                        UiOption::new(
-                            "interface",
-                            pick_zh_tw(lang, "Interface (e.g. eth0)", "接口（例如 eth0）", "介面（例如 eth0）"),
-                        ),
-                        UiOption::new("rich_rule", pick_zh_tw(lang, "Rich rule", "富规则", "進階規則")),
-                        UiOption::new("forward_port", pick_zh_tw(lang, "Forward port", "转发端口", "轉發連接埠")),
+                        UiOption::new("port", t.fwd_kind_port_opt()),
+                        UiOption::new("service", t.fwd_kind_service_opt()),
+                        UiOption::new("source", t.fwd_kind_source_opt()),
+                        UiOption::new("interface", t.fwd_kind_iface_opt()),
+                        UiOption::new("rich_rule", t.rich_rule()),
+                        UiOption::new("forward_port", t.forward_port()),
                     ],
                 )
-                .label(pick_zh_tw(lang, "Entry type", "条目类型", "項目類型"))
+                .label(t.entry_type())
                 .value("port")
                 .bind("fwdAddKind")
                 .build(),
                 UiNode::input("fwd_add_value")
-                    .label(pick_zh_tw(lang, "Value", "值", "值"))
-                    .placeholder(pick_zh_tw(
-                        lang,
-                        "e.g. 8080/tcp, http, 10.0.0.0/24, eth0",
-                        "例如 8080/tcp, http, 10.0.0.0/24, eth0",
-                        "例如 8080/tcp, http, 10.0.0.0/24, eth0",
-                    ))
+                    .label(t.value_label())
+                    .placeholder(t.fwd_value_placeholder())
                     .bind("fwdAddValue")
                     .build(),
                 UiNode::cond("fwdServicesHint")
@@ -823,7 +639,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         ),
     )
     .submit(
-        pick_zh_tw(lang, "Add", "添加", "新增"),
+        t.add(),
         UiActionSpec::remote("propose")
             .with_arg("op", "fwd_add")
             .with_arg("fromSheet", true)
@@ -831,7 +647,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
     );
 
     let confirm_plan_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "Confirm firewall change", "确认防火墙变更", "確認防火牆變更"),
+        t.confirm_firewall_change(),
         UiNode::column(
             10.0,
             vec![
@@ -839,7 +655,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 UiNode::cond("planWarningTitle")
                     .truthy(true)
                     .then(vec![
-                        UiNode::banner(pick_zh_tw(lang, "LOCKOUT RISK", "断连风险", "斷線風險"))
+                        UiNode::banner(t.lockout_risk_banner())
                             .icon("warning")
                             .title_key("planWarningTitle")
                             .tone(UiTone::Danger)
@@ -853,7 +669,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     .build(),
                 UiNode::cond("planNote")
                     .truthy(true)
-                    .then(vec![UiNode::banner(pick_zh_tw(lang, "NOTE", "提示", "提示"))
+                    .then(vec![UiNode::banner(t.note_banner())
                         .icon("info")
                         .title_key("planNote")
                         .tone(UiTone::Warning)
@@ -861,26 +677,13 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     .build(),
                 UiNode::cond("planHasKeepOpen")
                     .truthy(true)
-                    .then(vec![UiNode::switch(
-                        "plan_keep_open",
-                        pick_zh_tw(
-                            lang,
-                            "Add keep-open rule(s) first",
-                            "先添加放行保留规则",
-                            "先新增保留連線規則",
-                        ),
-                    )
-                    .subtitle(pick_zh_tw(
-                        lang,
-                        "Prevents locking out your current SSH access",
-                        "防止当前 SSH 连接被阻断",
-                        "防止目前 SSH 連線被阻斷",
-                    ))
-                    .value(true)
-                    .bind("planKeepOpen")
-                    .build()])
+                    .then(vec![UiNode::switch("plan_keep_open", t.add_keep_open_rules())
+                        .subtitle(t.keep_open_subtitle())
+                        .value(true)
+                        .bind("planKeepOpen")
+                        .build()])
                     .build(),
-                UiNode::section_header(pick_zh_tw(lang, "Commands", "命令", "命令")),
+                UiNode::section_header(t.commands()),
                 UiNode::cond("planKeepOpen")
                     .truthy(true)
                     .then(vec![UiNode::text_bound("planCommandsWithKeepOpen")
@@ -896,7 +699,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         ),
     )
     .submit(
-        pick_zh_tw(lang, "Apply", "应用", "套用"),
+        t.apply(),
         UiActionSpec::remote("apply_plan").with_send_keys([
             "planChangeJson",
             "planFingerprint",
@@ -907,7 +710,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
     .destructive(true);
 
     let rule_detail_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "Details", "详情", "詳情"),
+        c.details(),
         UiNode::column(
             8.0,
             vec![
@@ -927,7 +730,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .state("kind", "")
         .state("requestedKind", "")
         .state("hasBoth", false)
-        .state("statusBadge", pick_zh_tw(lang, "Loading...", "加载中...", "載入中..."))
+        .state("statusBadge", t.loading())
         .state("summaryText", "")
         .state("accessBadge", "")
         .state("noticeTitle", "")
@@ -1012,7 +815,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .sheet("rule_detail", rule_detail_sheet)
         .header_action(UiHeaderAction::new(
             "fw_header_add",
-            pick_zh_tw(lang, "Add", "添加", "新增"),
+            t.add(),
             "add",
             UiActionSpec::remote("open_add").with_send_keys(["kind", "needsRoot"]),
         ))
@@ -1072,57 +875,59 @@ fn format_ufw_rule_subtitle(r: &UfwRule) -> String {
 }
 
 fn format_ufw_rule_detail(r: &UfwRule, lang: Lang) -> String {
+    let t = L10n(lang);
+    let c = t.common();
     let mut lines = vec![
-        format!("{}: {}", pick_zh_tw(lang, "Action", "动作", "動作"), r.action.name()),
+        format!("{}: {}", t.detail_action(), r.action.name()),
         format!(
             "{}: {}",
-            pick_zh_tw(lang, "Direction", "方向", "方向"),
+            t.detail_direction(),
             if r.routed { "routed" } else { r.direction.token() }
         ),
-        format!("{}: {}", pick_zh_tw(lang, "IP version", "IP 版本", "IP 版本"), r.ip_version.badge()),
+        format!("{}: {}", t.detail_ip_version(), r.ip_version.badge()),
     ];
     if let Some(p) = &r.protocol {
-        lines.push(format!("{}: {p}", pick_zh_tw(lang, "Protocol", "协议", "通訊協定")));
+        lines.push(format!("{}: {p}", c.protocol()));
     }
     if let Some(a) = &r.to.app {
-        lines.push(format!("{}: {a}", pick_zh_tw(lang, "App profile", "应用配置", "應用程式設定檔")));
+        lines.push(format!("{}: {a}", t.detail_app_profile()));
     }
     if let Some(p) = &r.to.port {
-        lines.push(format!("{}: {p}", pick_zh_tw(lang, "To port", "目标端口", "目的連接埠")));
+        lines.push(format!("{}: {p}", t.detail_to_port()));
     }
     if let Some(a) = &r.to.address {
-        lines.push(format!("{}: {a}", pick_zh_tw(lang, "To address", "目标地址", "目的位址")));
+        lines.push(format!("{}: {a}", t.detail_to_addr()));
     }
     if let Some(a) = &r.from.address {
-        lines.push(format!("{}: {a}", pick_zh_tw(lang, "From address", "来源地址", "來源位址")));
+        lines.push(format!("{}: {a}", t.detail_from_addr()));
     }
     if let Some(p) = &r.from.port {
-        lines.push(format!("{}: {p}", pick_zh_tw(lang, "From port", "来源端口", "來源連接埠")));
+        lines.push(format!("{}: {p}", t.detail_from_port()));
     }
     if let Some(i) = &r.interface_in {
-        lines.push(format!("{}: {i}", pick_zh_tw(lang, "Interface in", "入站接口", "入站介面")));
+        lines.push(format!("{}: {i}", t.detail_iface_in()));
     }
     if let Some(i) = &r.interface_out {
-        lines.push(format!("{}: {i}", pick_zh_tw(lang, "Interface out", "出站接口", "出站介面")));
+        lines.push(format!("{}: {i}", t.detail_iface_out()));
     }
-    if let Some(c) = &r.comment {
-        lines.push(format!("{}: {c}", pick_zh_tw(lang, "Comment", "备注", "備註")));
+    if let Some(c_text) = &r.comment {
+        lines.push(format!("{}: {c_text}", c.comment()));
     }
     if !r.tuples.is_empty() {
         lines.push(String::new());
-        lines.push(pick_zh_tw(lang, "Tuples:", "规则元组:", "規則元組:").into());
-        for t in &r.tuples {
-            lines.push(t.clone());
+        lines.push(t.detail_tuples().into());
+        for tuple in &r.tuples {
+            lines.push(tuple.clone());
         }
     }
     lines.join("\n")
 }
 
-fn format_access_summary(accesses: &[FirewallAccess], reaches: &[FirewallReach]) -> String {
+fn format_access_summary(accesses: &[FirewallAccess], reaches: &[FirewallReach], lang: Lang) -> String {
     accesses
         .iter()
         .zip(reaches.iter())
-        .map(|(a, r)| format!("{} · {}", a.label(), r.label()))
+        .map(|(a, r)| format!("{} · {}", a.label(), r.localized_label(lang)))
         .collect::<Vec<_>>()
         .join(" | ")
 }
@@ -1133,6 +938,8 @@ pub fn build_ufw_patch(
     accesses: &[FirewallAccess],
     lang: Lang,
 ) -> UiActionResult {
+    let t = L10n(lang);
+    let c = t.common();
     let active = snap.active == Some(true);
     let ver = snap
         .version
@@ -1141,9 +948,9 @@ pub fn build_ufw_patch(
         .map(|v| format!("ufw {v}"))
         .unwrap_or_else(|| "ufw".into());
     let state_word = match snap.active {
-        Some(true) => pick_zh_tw(lang, "Active", "已启用", "已啟用"),
-        Some(false) => pick_zh_tw(lang, "Inactive", "未启用", "未啟用"),
-        None => pick_zh_tw(lang, "Unknown", "未知", "未知"),
+        Some(true) => t.status_active(),
+        Some(false) => t.status_inactive(),
+        None => c.unknown(),
     };
     let status_badge = format!("{ver} · {state_word}");
     let incoming = snap
@@ -1163,46 +970,21 @@ pub fn build_ufw_patch(
         .unwrap_or(UfwPolicy::Deny);
     let logging = snap.log_level.unwrap_or(UfwLogLevel::Low);
 
-    let summary = match lang {
-        Lang::Zh => format!("{} 条规则 · 入站 {} / 出站 {}", snap.rules.len(), incoming.name(), outgoing.name()),
-        Lang::ZhTw => format!("{} 條規則 · 入站 {} / 出站 {}", snap.rules.len(), incoming.name(), outgoing.name()),
-        _ => format!("{} rules · in {} / out {}", snap.rules.len(), incoming.name(), outgoing.name()),
-    };
+    let summary = t.ufw_summary(snap.rules.len(), incoming.name(), outgoing.name());
 
     let reaches: Vec<FirewallReach> = accesses
         .iter()
         .map(|a| snap.reach(a, None, None, None))
         .collect();
-    let access_badge = format_access_summary(accesses, &reaches);
+    let access_badge = format_access_summary(accesses, &reaches, lang);
 
     let (notice_title, notice_detail) = if probe.both_active() {
-        (
-            pick_zh_tw(
-                lang,
-                "Both ufw and firewalld are active",
-                "ufw 与 firewalld 同时处于启用状态",
-                "ufw 與 firewalld 同時處於啟用狀態",
-            )
-            .to_string(),
-            pick_zh_tw(
-                lang,
-                "Two firewalls active at once can conflict.",
-                "两个防火墙同时启用可能导致规则冲突。",
-                "兩個防火牆同時啟用可能導致規則衝突。",
-            )
-            .to_string(),
-        )
+        (t.both_active_title().to_string(), t.both_active_detail().to_string())
     } else if snap.active.is_none() {
         (
-            snap.status_line.clone().unwrap_or_else(|| {
-                pick_zh_tw(
-                    lang,
-                    "Unable to determine ufw status",
-                    "无法确定 ufw 状态",
-                    "無法確定 ufw 狀態",
-                )
-                .into()
-            }),
+            snap.status_line
+                .clone()
+                .unwrap_or_else(|| t.ufw_status_unknown().into()),
             String::new(),
         )
     } else {
@@ -1256,13 +1038,14 @@ fn zone_entries_for(
     services: &std::collections::HashMap<String, Vec<firewalld::FirewalldPort>>,
     lang: Lang,
 ) -> Vec<Value> {
+    let t = L10n(lang);
     let mut out = Vec::new();
 
     let scope_tag = |in_rt: bool, in_perm: bool| -> &'static str {
         match (in_rt, in_perm) {
             (true, true) => "",
-            (true, false) => pick_zh_tw(lang, "runtime only", "仅运行时", "僅執行期"),
-            (false, true) => pick_zh_tw(lang, "permanent only", "仅永久", "僅永久"),
+            (true, false) => t.scope_runtime_only(),
+            (false, true) => t.scope_permanent_only(),
             (false, false) => "",
         }
     };
@@ -1287,11 +1070,7 @@ fn zone_entries_for(
 
     let mut push = |category: &str, badge: &str, title: String, subtitle: String, raw: String, in_rt: bool, in_perm: bool| {
         let tag = if rt.is_some() { scope_tag(in_rt, in_perm) } else { "" };
-        let detail = match lang {
-            Lang::Zh => format!("区域: {zone_name}\n类型: {badge}\n值: {raw}\n运行时: {in_rt}\n永久: {in_perm}"),
-            Lang::ZhTw => format!("區域: {zone_name}\n類型: {badge}\n值: {raw}\n執行期: {in_rt}\n永久: {in_perm}"),
-            _ => format!("Zone: {zone_name}\nType: {badge}\nValue: {raw}\nRuntime: {in_rt}\nPermanent: {in_perm}"),
-        };
+        let detail = t.fwd_entry_detail(zone_name, badge, &raw, in_rt, in_perm);
         out.push(json!({
             "key": format!("{zone_name}:{category}:{raw}"),
             "zone": zone_name,
@@ -1325,7 +1104,7 @@ fn zone_entries_for(
             "port",
             "PORT",
             port.clone(),
-            pick_zh_tw(lang, "Allowed port", "已放行端口", "已放行連接埠").into(),
+            t.allowed_port().into(),
             port,
             in_rt,
             in_perm,
@@ -1339,7 +1118,7 @@ fn zone_entries_for(
             "rich_rule",
             "RICH",
             rule.clone(),
-            pick_zh_tw(lang, "Rich rule", "富规则", "進階規則").into(),
+            t.rich_rule().into(),
             rule,
             in_rt,
             in_perm,
@@ -1351,7 +1130,7 @@ fn zone_entries_for(
             "source",
             "SOURCE",
             src.clone(),
-            pick_zh_tw(lang, "Source binding", "来源绑定", "來源繫結").into(),
+            t.source_binding().into(),
             src,
             in_rt,
             in_perm,
@@ -1363,7 +1142,7 @@ fn zone_entries_for(
             "interface",
             "IFACE",
             iface.clone(),
-            pick_zh_tw(lang, "Bound interface", "绑定接口", "繫結介面").into(),
+            t.bound_interface().into(),
             iface,
             in_rt,
             in_perm,
@@ -1375,7 +1154,7 @@ fn zone_entries_for(
             "forward_port",
             "FORWARD",
             fp.clone(),
-            pick_zh_tw(lang, "Port forwarding", "端口转发", "連接埠轉發").into(),
+            t.port_forwarding().into(),
             fp,
             in_rt,
             in_perm,
@@ -1392,31 +1171,25 @@ pub fn build_firewalld_patch(
     preferred_zone: Option<&str>,
     lang: Lang,
 ) -> UiActionResult {
+    let t = L10n(lang);
+    let c = t.common();
     let ver = snap
         .version
         .as_deref()
         .filter(|v| !v.is_empty())
         .map(|v| format!("firewalld {v}"))
         .unwrap_or_else(|| "firewalld".into());
-    let state_word = if snap.running {
-        pick_zh_tw(lang, "Running", "运行中", "執行中")
-    } else {
-        pick_zh_tw(lang, "Stopped", "已停止", "已停止")
-    };
+    let state_word = if snap.running { c.running() } else { c.stopped() };
     let status_badge = format!("{ver} · {state_word}");
     let zones = snap.zones();
     let active_count = zones.iter().filter(|z| z.active).count();
-    let summary = match lang {
-        Lang::Zh => format!("{} 个区域 · {active_count} 个活跃", zones.len()),
-        Lang::ZhTw => format!("{} 個區域 · {active_count} 個啟用中", zones.len()),
-        _ => format!("{} zones · {active_count} active", zones.len()),
-    };
+    let summary = t.fwd_summary(zones.len(), active_count);
 
     let reaches: Vec<FirewallReach> = accesses
         .iter()
         .map(|a| snap.reach(a, None, None, None, None))
         .collect();
-    let access_badge = format_access_summary(accesses, &reaches);
+    let access_badge = format_access_summary(accesses, &reaches, lang);
 
     let access_zones: Vec<String> = accesses
         .iter()
@@ -1442,19 +1215,18 @@ pub fn build_firewalld_patch(
     let zone_banner_for = |z: &FirewalldZone| -> String {
         let mut tags = Vec::new();
         if snap.default_zone.as_deref() == Some(z.name.as_str()) {
-            tags.push(pick_zh_tw(lang, "default", "默认", "預設"));
+            tags.push(t.tag_default());
         }
         if z.active {
-            tags.push(pick_zh_tw(lang, "active", "活跃", "啟用中"));
+            tags.push(t.tag_active());
         }
         if access_zones.contains(&z.name) {
-            tags.push(pick_zh_tw(lang, "this connection", "当前连接", "目前連線"));
+            tags.push(t.tag_this_connection());
         }
-        let target_label = pick_zh_tw(lang, "target", "目标", "目標");
         if tags.is_empty() {
-            format!("{} · {target_label} {}", z.name, z.target.token())
+            t.zone_banner_plain(&z.name, z.target.token())
         } else {
-            format!("{} ({}) · {target_label} {}", z.name, tags.join(", "), z.target.token())
+            t.zone_banner_tagged(&z.name, tags.join(", "), z.target.token())
         }
     };
 
@@ -1505,40 +1277,19 @@ pub fn build_firewalld_patch(
             let is_default = snap.default_zone.as_deref() == Some(z.name.as_str());
             let is_conn = access_zones.contains(&z.name);
             let badge = if is_default {
-                pick_zh_tw(lang, "DEFAULT", "默认", "預設")
+                t.badge_default()
             } else if z.active {
-                pick_zh_tw(lang, "ACTIVE", "活跃", "啟用中")
+                t.badge_active()
             } else {
                 ""
             };
-            let tag = if is_conn {
-                pick_zh_tw(lang, "this connection", "当前连接", "目前連線")
-            } else {
-                ""
-            };
-            let subtitle = match lang {
-                Lang::Zh => format!(
-                    "目标 {} · {} 服务 · {} 端口 · {} 规则",
-                    z.target.token(),
-                    z.services.len(),
-                    z.ports.len(),
-                    z.rich_rules.len()
-                ),
-                Lang::ZhTw => format!(
-                    "目標 {} · {} 服務 · {} 連接埠 · {} 規則",
-                    z.target.token(),
-                    z.services.len(),
-                    z.ports.len(),
-                    z.rich_rules.len()
-                ),
-                _ => format!(
-                    "target {} · {} services · {} ports · {} rules",
-                    z.target.token(),
-                    z.services.len(),
-                    z.ports.len(),
-                    z.rich_rules.len()
-                ),
-            };
+            let tag = if is_conn { t.tag_this_connection() } else { "" };
+            let subtitle = t.zone_row_subtitle(
+                z.target.token(),
+                z.services.len(),
+                z.ports.len(),
+                z.rich_rules.len(),
+            );
             let meta = if z.interfaces.is_empty() {
                 String::new()
             } else {
@@ -1568,58 +1319,20 @@ pub fn build_firewalld_patch(
             .map(String::as_str)
             .collect();
         let count = snap.service_names.len();
-        let joined = sample.join(", ");
-        let ell = if count > 12 { ", …" } else { "" };
-        match lang {
-            Lang::Zh => format!("已知服务 ({count}): {joined}{ell}"),
-            Lang::ZhTw => format!("已知服務 ({count}): {joined}{ell}"),
-            _ => format!("Known services ({count}): {joined}{ell}"),
-        }
+        let list = if count > 12 {
+            format!("{}, …", sample.join(", "))
+        } else {
+            sample.join(", ")
+        };
+        t.known_services_hint(count, list)
     };
 
     let (notice_title, notice_detail) = if probe.both_active() {
-        (
-            pick_zh_tw(
-                lang,
-                "Both ufw and firewalld are active",
-                "ufw 与 firewalld 同时处于启用状态",
-                "ufw 與 firewalld 同時處於啟用狀態",
-            )
-            .to_string(),
-            pick_zh_tw(
-                lang,
-                "Two firewalls active at once can conflict.",
-                "两个防火墙同时启用可能导致规则冲突。",
-                "兩個防火牆同時啟用可能導致規則衝突。",
-            )
-            .to_string(),
-        )
+        (t.both_active_title().to_string(), t.both_active_detail().to_string())
     } else if accesses.iter().any(|a| snap.shut_by_reload(a)) {
-        (
-            pick_zh_tw(
-                lang,
-                "Reload would block current access",
-                "重载将阻断当前连接",
-                "重載將阻斷目前連線",
-            )
-            .to_string(),
-            pick_zh_tw(
-                lang,
-                "Save runtime to permanent before reloading.",
-                "请先将运行时配置保存为永久配置再重载。",
-                "請先將執行期設定儲存為永久設定再重載。",
-            )
-            .to_string(),
-        )
+        (t.reload_blocks_title().to_string(), t.reload_blocks_detail().to_string())
     } else if selected_truncated {
-        (
-            match lang {
-                Lang::Zh => format!("仅显示 {selected_zone_name} 的前 {MAX_ITEMS_IN_UI} 条"),
-                Lang::ZhTw => format!("僅顯示 {selected_zone_name} 的前 {MAX_ITEMS_IN_UI} 條"),
-                _ => format!("Showing first {MAX_ITEMS_IN_UI} entries in {selected_zone_name}"),
-            },
-            String::new(),
-        )
+        (t.zone_truncated_notice(MAX_ITEMS_IN_UI, &selected_zone_name), String::new())
     } else {
         (String::new(), String::new())
     };
@@ -1655,55 +1368,29 @@ pub fn build_plan_sheet_patch(
     open_sheet: bool,
     lang: Lang,
 ) -> UiActionResult {
+    let t = L10n(lang);
     let warnings: Vec<String> = plan
         .warnings()
         .map(|e| {
-            let timing = if e.later {
-                pick_zh_tw(lang, " (after reload)", "（重载后）", "（重載後）")
+            let access = e.access.label();
+            let before = e.before.localized_label(lang);
+            let after = e.after.localized_label(lang);
+            if e.later {
+                t.lockout_effect_after_reload(access, before, after)
             } else {
-                ""
-            };
-            format!(
-                "{}: {} -> {}{timing}",
-                e.access.label(),
-                e.before.label(),
-                e.after.label()
-            )
+                format!("{access}: {before} -> {after}")
+            }
         })
         .collect();
     let (warn_title, warn_detail) = if warnings.is_empty() {
         (String::new(), String::new())
     } else if plan.countdown {
-        (
-            pick_zh_tw(
-                lang,
-                "This change will block an active connection",
-                "此变更将阻断当前活跃连接",
-                "此變更將阻斷目前的作用中連線",
-            )
-            .to_string(),
-            warnings.join("\n"),
-        )
+        (t.warn_blocks_connection().to_string(), warnings.join("\n"))
     } else {
-        (
-            pick_zh_tw(
-                lang,
-                "This change may restrict an active connection",
-                "此变更可能限制当前活跃连接",
-                "此變更可能限制目前的作用中連線",
-            )
-            .to_string(),
-            warnings.join("\n"),
-        )
+        (t.warn_restricts_connection().to_string(), warnings.join("\n"))
     };
     let note = if plan.notes.contains(&PlanNote::ReloadLoses) {
-        pick_zh_tw(
-            lang,
-            "Reload will discard unsaved runtime-only changes.",
-            "重载将丢弃未保存的运行时变更。",
-            "重載將捨棄未儲存的執行期變更。",
-        )
-        .to_string()
+        t.note_reload_loses().to_string()
     } else {
         String::new()
     };
@@ -1713,7 +1400,7 @@ pub fn build_plan_sheet_patch(
     let change_json = serde_json::to_string(change).unwrap_or_default();
 
     let mut res = UiActionResult::new()
-        .set("planTitle", change.summary_title())
+        .set("planTitle", change.localized_summary_title(lang))
         .set("planWarningTitle", warn_title)
         .set("planWarningDetail", warn_detail)
         .set("planNote", note)
@@ -2086,6 +1773,7 @@ mod guest {
         let cmd = script(&plan.script_commands(keep_open));
         let out = exec_privileged(&cmd, probe.root)?;
         if !out.ok() {
+            let t = L10n(lang);
             let msg = out.combined();
             // Even when a multi-step script fails partway (e.g. firewalld runtime succeeded
             // before --permanent failed), refresh state so the UI reflects live kernel state.
@@ -2095,11 +1783,7 @@ mod guest {
                 UiTone::Danger,
                 truncate_utf8(
                     &if msg.is_empty() {
-                        match lang {
-                            Lang::Zh => format!("命令退出，状态码 {}", out.status),
-                            Lang::ZhTw => format!("命令退出，狀態碼 {}", out.status),
-                            _ => format!("Command exited with {}", out.status),
-                        }
+                        t.command_exited(out.status)
                     } else {
                         msg
                     },
@@ -2126,11 +1810,7 @@ mod guest {
         res = res.toast(
             UiTone::Success,
             truncate_utf8(
-                &match lang {
-                    Lang::Zh => format!("已应用: {}", change.summary_title()),
-                    Lang::ZhTw => format!("已套用: {}", change.summary_title()),
-                    _ => format!("Applied: {}", change.summary_title()),
-                },
+                &L10n(lang).applied_toast(change.localized_summary_title(lang)),
                 240,
             ),
         );
@@ -2157,50 +1837,36 @@ mod guest {
     }
 
     fn handle_load(payload: &Value, lang: Lang) -> Result<UiActionResult, Error> {
+        let t = L10n(lang);
+        let c = t.common();
         let probe = probe_firewall()?;
         if !probe.is_linux() {
             return Ok(UiActionResult::new()
                 .set("kind", "")
                 .set("requestedKind", "")
                 .set("hasBoth", false)
-                .set("statusBadge", pick_zh_tw(lang, "Unsupported", "不支持", "不支援"))
+                .set("statusBadge", c.unsupported())
                 .set("summaryText", "")
                 .set("accessBadge", "")
                 .set("noticeTitle", "")
                 .set("noticeDetail", "")
                 .set("needsRoot", false)
                 .set("canInstallFw", false)
-                .set(
-                    "unsupportedText",
-                    pick_zh_tw(
-                        lang,
-                        "Firewall management is supported on Linux only.",
-                        "防火墙管理仅支持 Linux。",
-                        "防火牆管理僅支援 Linux。",
-                    ),
-                ));
+                .set("unsupportedText", t.linux_only()));
         }
         let Some(preferred) = probe.preferred() else {
             return Ok(UiActionResult::new()
                 .set("kind", "")
                 .set("requestedKind", "")
                 .set("hasBoth", false)
-                .set("statusBadge", pick_zh_tw(lang, "Not installed", "未安装", "未安裝"))
+                .set("statusBadge", t.not_installed())
                 .set("summaryText", "")
                 .set("accessBadge", "")
                 .set("noticeTitle", "")
                 .set("noticeDetail", "")
                 .set("needsRoot", false)
                 .set("canInstallFw", true)
-                .set(
-                    "unsupportedText",
-                    pick_zh_tw(
-                        lang,
-                        "Neither ufw nor firewalld is installed on this server.",
-                        "此服务器未安装 ufw 或 firewalld。",
-                        "此伺服器未安裝 ufw 或 firewalld。",
-                    ),
-                ));
+                .set("unsupportedText", t.none_installed()));
         };
         let requested = payload
             .get("kind")
@@ -2229,11 +1895,11 @@ mod guest {
             }
             Err(Error::PermissionDenied(_)) => {
                 let state_word = match (chosen, probe.ufw, probe.firewalld) {
-                    (FirewallKind::Ufw, Some(true), _) => pick_zh_tw(lang, "Active", "已启用", "已啟用"),
-                    (FirewallKind::Ufw, Some(false), _) => pick_zh_tw(lang, "Inactive", "未启用", "未啟用"),
-                    (FirewallKind::Ufw, None, _) => pick_zh_tw(lang, "Unknown", "未知", "未知"),
-                    (FirewallKind::Firewalld, _, Some(true)) => pick_zh_tw(lang, "Running", "运行中", "執行中"),
-                    (FirewallKind::Firewalld, _, _) => pick_zh_tw(lang, "Stopped", "已停止", "已停止"),
+                    (FirewallKind::Ufw, Some(true), _) => t.status_active(),
+                    (FirewallKind::Ufw, Some(false), _) => t.status_inactive(),
+                    (FirewallKind::Ufw, None, _) => c.unknown(),
+                    (FirewallKind::Firewalld, _, Some(true)) => c.running(),
+                    (FirewallKind::Firewalld, _, _) => c.stopped(),
                 };
                 return Ok(UiActionResult::new()
                     .set("kind", "")
@@ -2278,7 +1944,8 @@ mod guest {
         let plan = match make_plan(&probe, &change) {
             Ok(p) => p,
             Err(Ok(ce)) => {
-                return Ok(UiActionResult::new().toast(UiTone::Warning, ce.message()));
+                return Ok(UiActionResult::new()
+                    .toast(UiTone::Warning, ce.localized_message(lang)));
             }
             Err(Err(err)) => return Err(err),
         };
@@ -2319,22 +1986,15 @@ mod guest {
             Err(Ok(ce)) => {
                 return Ok(UiActionResult::new()
                     .close_sheet()
-                    .toast(UiTone::Warning, ce.message()));
+                    .toast(UiTone::Warning, ce.localized_message(lang)));
             }
             Err(Err(err)) => return Err(err),
         };
         // Always compare fingerprints against fresh state before running commands;
         // update the already-open confirmation sheet in place without stacking another sheet.
         if fresh.fingerprint() != expected_fp {
-            return Ok(build_plan_sheet_patch(&change, &fresh, false, false, lang).toast(
-                UiTone::Warning,
-                pick_zh_tw(
-                    lang,
-                    "Firewall state changed — review updated plan before applying.",
-                    "防火墙状态已变更，请先检查更新后的方案再应用。",
-                    "防火牆狀態已變更，請先檢視更新後的方案再套用。",
-                ),
-            ));
+            return Ok(build_plan_sheet_patch(&change, &fresh, false, false, lang)
+                .toast(UiTone::Warning, L10n(lang).state_changed_review()));
         }
         execute_plan(&probe, &change, &fresh, keep_open, true, preferred_zone, lang)
     }
@@ -2441,28 +2101,13 @@ mod guest {
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
                     if needs_root {
-                        UiActionResult::new().toast(
-                            UiTone::Warning,
-                            pick_zh_tw(
-                                lang,
-                                "Authenticate as root first.",
-                                "请先完成 root 认证。",
-                                "請先完成 root 驗證。",
-                            ),
-                        )
+                        UiActionResult::new().toast(UiTone::Warning, L10n(lang).auth_root_first())
                     } else {
                         match kind {
                             "ufw" => UiActionResult::new().open_sheet("ufw_add"),
                             "firewalld" => UiActionResult::new().open_sheet("fwd_add"),
-                            _ => UiActionResult::new().toast(
-                                UiTone::Warning,
-                                pick_zh_tw(
-                                    lang,
-                                    "No supported firewall active.",
-                                    "当前无受支持的可用防火墙。",
-                                    "目前無受支援的可用防火牆。",
-                                ),
-                            ),
+                            _ => UiActionResult::new()
+                                .toast(UiTone::Warning, L10n(lang).no_active_firewall()),
                         }
                     }
                 }
@@ -2477,6 +2122,8 @@ mod guest {
 
         fn card() -> Result<String, Error> {
             let lang = Lang::from_tag(&sbm::app::host::locale());
+            let t = L10n(lang);
+            let c = t.common();
             // Non-root probe only so server detail cards never trigger a sudo prompt.
             let probe = probe_firewall()?;
             if !probe.is_linux() {
@@ -2489,12 +2136,12 @@ mod guest {
             };
             let (state_label, badge_tone) = match (kind, probe.ufw, probe.firewalld) {
                 (FirewallKind::Ufw, Some(true), _) | (FirewallKind::Firewalld, _, Some(true)) => {
-                    (pick_zh_tw(lang, "Active", "已启用", "已啟用"), UiTone::Success)
+                    (t.status_active(), UiTone::Success)
                 }
                 (FirewallKind::Ufw, Some(false), _) | (FirewallKind::Firewalld, _, Some(false)) => {
-                    (pick_zh_tw(lang, "Inactive", "未启用", "未啟用"), UiTone::Neutral)
+                    (t.status_inactive(), UiTone::Neutral)
                 }
-                _ => (pick_zh_tw(lang, "Unknown", "未知", "未知"), UiTone::Neutral),
+                _ => (c.unknown(), UiTone::Neutral),
             };
             let mut children = vec![UiNode::row_between(
                 8.0,
@@ -2514,14 +2161,9 @@ mod guest {
             )];
             if probe.both_active() {
                 children.push(
-                    UiNode::banner(pick_zh_tw(lang, "CONFLICT", "冲突", "衝突"))
+                    UiNode::banner(t.conflict_banner())
                         .icon("warning")
-                        .title(pick_zh_tw(
-                            lang,
-                            "Both ufw and firewalld are active",
-                            "ufw 与 firewalld 同时处于启用状态",
-                            "ufw 與 firewalld 同時處於啟用狀態",
-                        ))
+                        .title(t.both_active_title())
                         .tone(UiTone::Warning)
                         .build(),
                 );
@@ -2556,6 +2198,10 @@ mod tests {
         let encoded = spec.to_json().expect("serialize spec");
         let roundtrip: UiSpec = serde_json::from_str(&encoded).expect("deserialize spec");
         assert_eq!(roundtrip, spec);
+        assert!(build_spec(Lang::Zh).to_json().unwrap().contains("确认防火墙变更"));
+        assert!(build_spec(Lang::ZhTw).to_json().unwrap().contains("確認防火牆變更"));
+        assert!(build_spec(Lang::Ja).to_json().unwrap().contains("ファイアウォール変更の確認"));
+        assert!(build_spec(Lang::De).to_json().unwrap().contains("Firewall-Änderung bestätigen"));
     }
 
     #[test]
@@ -2615,6 +2261,23 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("Blocked")
+        );
+
+        let zh_patch = build_plan_sheet_patch(&change, &plan, false, true, Lang::Zh);
+        assert_eq!(zh_patch.patch["planTitle"], json!("删除 ufw 规则"));
+        assert!(
+            zh_patch.patch["planWarningDetail"]
+                .as_str()
+                .unwrap()
+                .contains("已阻断")
+        );
+        let ja_patch = build_plan_sheet_patch(&change, &plan, false, true, Lang::Ja);
+        assert_eq!(ja_patch.patch["planTitle"], json!("ufw ルールを削除"));
+        assert!(
+            ja_patch.patch["planWarningDetail"]
+                .as_str()
+                .unwrap()
+                .contains("遮断")
         );
     }
 }

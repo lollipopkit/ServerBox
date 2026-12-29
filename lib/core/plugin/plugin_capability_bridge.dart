@@ -31,11 +31,15 @@ import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 /// plugins without depending on [PluginService].
 final class PluginCapabilityBridge {
   static const maxExecOutputBytes = 8 * 1024 * 1024;
+  static const targetChangedErrorCode = 'target_changed';
+  static const targetChangedPreconditionDetail = '__plugin_target_changed__';
   static final _defaultLog = Logger('Plugin');
 
   final PluginDiagnostics _diagnostics;
   final PluginStore Function() _getStore;
   final bool Function(String pluginId, String? serverId) _isServerAllowed;
+  final String? Function(ProviderContainer container, String? serverId)
+  _targetIdentityFor;
   final void Function(String pluginId, String level, String message) _emitDevLog;
   final Future<ffi.PluginHostReply> Function(
     String method,
@@ -52,6 +56,7 @@ final class PluginCapabilityBridge {
     required this._diagnostics,
     required this._getStore,
     required this._isServerAllowed,
+    required this._targetIdentityFor,
     required this._emitDevLog,
     required this._handleHttpFetch,
     Logger? log,
@@ -892,6 +897,7 @@ final class PluginCapabilityBridge {
     String? pluginId,
     PluginCancelHandle? cancel,
     String auditKind = 'shell',
+    String? expectedTargetIdentity,
   }) async {
     String? stdinText;
     if (stdin != null) {
@@ -904,10 +910,20 @@ final class PluginCapabilityBridge {
         );
       }
     }
+    bool targetIdentityChanged() =>
+        expectedTargetIdentity != null &&
+        _targetIdentityFor(container, serverId) != expectedTargetIdentity;
     final sw = Stopwatch()..start();
     int? exitCode;
     String? errorKind;
     try {
+      if (targetIdentityChanged()) {
+        const reply = ffi.PluginHostReply.failedPrecondition(
+          detail: targetChangedPreconditionDetail,
+        );
+        errorKind = reply.runtimeType.toString();
+        return reply;
+      }
       final target = await _resolveExecTarget(
         container,
         serverId,
@@ -917,6 +933,13 @@ final class PluginCapabilityBridge {
       if (target.error case final err?) {
         errorKind = err.runtimeType.toString();
         return err;
+      }
+      if (targetIdentityChanged()) {
+        const reply = ffi.PluginHostReply.failedPrecondition(
+          detail: targetChangedPreconditionDetail,
+        );
+        errorKind = reply.runtimeType.toString();
+        return reply;
       }
       final res = await runPosixSh(
         target.exec!,
@@ -1039,6 +1062,7 @@ final class PluginCapabilityBridge {
     bool emitCommandHeader = true,
     PluginJobLineCallback? onJobLine,
     PluginCancelHandle? cancel,
+    String? expectedTargetIdentity,
   }) async {
     String? stdinText;
     if (stdin != null) {
@@ -1064,7 +1088,18 @@ final class PluginCapabilityBridge {
       return reply;
     }
 
+    bool targetIdentityChanged() =>
+        expectedTargetIdentity != null &&
+        _targetIdentityFor(container, serverId) != expectedTargetIdentity;
+
     try {
+      if (targetIdentityChanged()) {
+        return recordAndReturn(
+          const ffi.PluginHostReply.failedPrecondition(
+            detail: targetChangedPreconditionDetail,
+          ),
+        );
+      }
       final target = await _resolveExecTarget(
         container,
         serverId,
@@ -1073,6 +1108,13 @@ final class PluginCapabilityBridge {
         forRoot: true,
       );
       if (target.error case final err?) return recordAndReturn(err);
+      if (targetIdentityChanged()) {
+        return recordAndReturn(
+          const ffi.PluginHostReply.failedPrecondition(
+            detail: targetChangedPreconditionDetail,
+          ),
+        );
+      }
       final exec = target.exec!;
       final spi = target.spi;
       final serverNotifier = target.notifier;
@@ -1192,12 +1234,26 @@ final class PluginCapabilityBridge {
       }
 
       if (!authed && sudoPrompt != null) {
+        if (targetIdentityChanged()) {
+          return recordAndReturn(
+            const ffi.PluginHostReply.failedPrecondition(
+              detail: targetChangedPreconditionDetail,
+            ),
+          );
+        }
         final typed = await sudoPrompt(resolvedServerId, label);
         if (cancel?.isCancelled ?? false) {
           return recordAndReturn(const ffi.PluginHostReply.cancelled());
         }
         if (typed == null || typed.isEmpty) {
           return recordAndReturn(const ffi.PluginHostReply.cancelled());
+        }
+        if (targetIdentityChanged()) {
+          return recordAndReturn(
+            const ffi.PluginHostReply.failedPrecondition(
+              detail: targetChangedPreconditionDetail,
+            ),
+          );
         }
         // Re-verify exec is still current after awaiting user input.
         if (spi != null &&
@@ -1245,6 +1301,13 @@ final class PluginCapabilityBridge {
       }
 
       // 2. Run the actual plugin script exactly once with the verified auth.
+      if (targetIdentityChanged()) {
+        return recordAndReturn(
+          const ffi.PluginHostReply.failedPrecondition(
+            detail: targetChangedPreconditionDetail,
+          ),
+        );
+      }
       if (exitCodeOnly) {
         if (emitCommandHeader) onJobLine?.call('# $script');
         final code = await PrivilegedExec.streamVerified(

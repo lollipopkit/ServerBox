@@ -5,8 +5,12 @@
 //! scripts, Samba password management, active connections, and reactive UI live
 //! entirely inside this `wasm32-wasip2` plugin.
 
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 pub mod model;
 
+use l10n::L10n;
 #[cfg(target_arch = "wasm32")]
 use model::{
     EXIT_NOT_A_FOLDER, EXIT_REFUSED, NfsExport, ProbeOutcome, SmbShare, format_clients_for_input,
@@ -16,7 +20,7 @@ use model::{Connections, Shares};
 use sbm_plugin_sdk::{
     UiActionResult, UiActionSpec, UiConfirmSpec, UiDerived, UiDerivedOp, UiHeaderAction,
     UiItemMenuAction, UiNode, UiOption, UiSheetSpec, UiSpec, UiTone,
-    i18n::{Lang, pick_zh_tw},
+    i18n::Lang,
 };
 use serde_json::{Value, json};
 
@@ -27,30 +31,23 @@ fn patch_from(obj: Value) -> UiActionResult {
 pub use sbm_plugin_sdk::text::truncate_utf8_unicode_ellipsis as truncate_utf8;
 
 pub fn build_spec(lang: Lang) -> UiSpec {
+    let t = L10n(lang);
+    let c = t.common();
+
     let smb_tab = UiNode::column(
         10.0,
         vec![
             UiNode::cond("hasSmb")
                 .equals(json!("missing"))
                 .then(vec![
-                    UiNode::empty_builder(pick_zh_tw(
-                        lang,
-                        "Samba not installed",
-                        "未安装 Samba",
-                        "未安裝 Samba",
-                    ))
-                    .subtitle(pick_zh_tw(
-                        lang,
-                        "Samba (smbd) is not installed on this host.",
-                        "此主机未安装 Samba (smbd)。",
-                        "此主機未安裝 Samba (smbd)。",
-                    ))
-                    .icon("folder")
-                    .action(
-                        pick_zh_tw(lang, "Install", "安装", "安裝"),
-                        UiActionSpec::open_deps(["smbd"]),
-                    )
-                    .build(),
+                    UiNode::empty_builder(t.smb_not_installed())
+                        .subtitle(t.smb_not_installed_subtitle())
+                        .icon("folder")
+                        .action(
+                            c.install(),
+                            UiActionSpec::open_deps(["smbd"]),
+                        )
+                        .build(),
                 ])
                 .otherwise(vec![
                     UiNode::cond("hasSmb")
@@ -58,55 +55,27 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                         .then(vec![UiNode::row(
                             8.0,
                             vec![
-                                UiNode::button(
-                                    "smb_add_btn",
-                                    pick_zh_tw(
-                                        lang,
-                                        "Add SMB share",
-                                        "添加 SMB 共享",
-                                        "新增 SMB 共用",
-                                    ),
-                                )
-                                .icon("add")
-                                .primary(true)
-                                .action(
-                                    UiActionSpec::remote("open_smb_editor")
-                                        .with_arg("isNew", true)
-                                        .with_send_keys(["sharesJson"]),
-                                )
-                                .build(),
-                                UiNode::button(
-                                    "smb_pw_btn",
-                                    pick_zh_tw(
-                                        lang,
-                                        "Samba password",
-                                        "Samba 密码",
-                                        "Samba 密碼",
-                                    ),
-                                )
-                                .icon("key")
-                                .action(
-                                    UiActionSpec::remote("open_smb_password")
-                                        .with_send_keys(["sharesJson"]),
-                                )
-                                .build(),
+                                UiNode::button("smb_add_btn", t.add_smb_share())
+                                    .icon("add")
+                                    .primary(true)
+                                    .action(
+                                        UiActionSpec::remote("open_smb_editor")
+                                            .with_arg("isNew", true)
+                                            .with_send_keys(["sharesJson"]),
+                                    )
+                                    .build(),
+                                UiNode::button("smb_pw_btn", t.samba_password())
+                                    .icon("key")
+                                    .action(
+                                        UiActionSpec::remote("open_smb_password")
+                                            .with_send_keys(["sharesJson"]),
+                                    )
+                                    .build(),
                             ],
                         )])
                         .build(),
-                    UiNode::search_bar(
-                        "smb_search",
-                        "query",
-                        pick_zh_tw(
-                            lang,
-                            "Filter SMB shares by name or path...",
-                            "按名称或路径筛选 SMB 共享...",
-                            "依名稱或路徑篩選 SMB 共用...",
-                        ),
-                    ),
-                    UiNode::section_header_bound(
-                        pick_zh_tw(lang, "SMB Shares", "SMB 共享", "SMB 共用"),
-                        "filteredSmbCount",
-                    ),
+                    UiNode::search_bar("smb_search", "query", t.filter_smb_placeholder()),
+                    UiNode::section_header_bound(t.smb_shares(), "filteredSmbCount"),
                     UiNode::item_list("smb_list", "filteredSmb", "name", "name")
                         .subtitle_field("subtitle")
                         .subtitle_monospace(true)
@@ -121,7 +90,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                         )
                         .menu_actions(vec![
                             UiItemMenuAction::new(
-                                pick_zh_tw(lang, "Edit / Inspect", "编辑 / 详情", "編輯 / 詳情"),
+                                t.edit_inspect(),
                                 UiActionSpec::remote("open_smb_editor")
                                     .with_arg("isNew", false)
                                     .with_from_row("name", "name")
@@ -129,37 +98,22 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                             )
                             .icon("edit"),
                             UiItemMenuAction::new(
-                                pick_zh_tw(lang, "Delete", "删除", "刪除"),
+                                c.delete(),
                                 UiActionSpec::remote("delete_smb")
                                     .with_from_row("name", "name")
                                     .with_confirm(
                                         UiConfirmSpec::new(
-                                            pick_zh_tw(
-                                                lang,
-                                                "Delete SMB share?",
-                                                "删除 SMB 共享？",
-                                                "刪除 SMB 共用？",
-                                            ),
-                                            pick_zh_tw(
-                                                lang,
-                                                "Removes this ServerBox-managed Samba share and reloads smbd. Files on disk are not deleted.",
-                                                "移除此由 ServerBox 管理的 Samba 共享并重载 smbd，不会删除磁盘上的文件。",
-                                                "移除此由 ServerBox 管理的 Samba 共用並重載 smbd，不會刪除磁碟上的檔案。",
-                                            ),
+                                            t.delete_smb_confirm_title(),
+                                            t.delete_smb_confirm_body(),
                                         )
-                                        .confirm_label(pick_zh_tw(lang, "Delete", "删除", "刪除"))
+                                        .confirm_label(c.delete())
                                         .destructive(true),
                                     ),
                             )
                             .icon("delete")
                             .destructive(true),
                         ])
-                        .empty_text(pick_zh_tw(
-                            lang,
-                            "No SMB shares configured",
-                            "尚未配置 SMB 共享",
-                            "尚未設定 SMB 共用",
-                        ))
+                        .empty_text(t.no_smb_shares())
                         .empty_icon("folder")
                         .build(),
                 ])
@@ -173,24 +127,14 @@ pub fn build_spec(lang: Lang) -> UiSpec {
             UiNode::cond("hasNfs")
                 .equals(json!("missing"))
                 .then(vec![
-                    UiNode::empty_builder(pick_zh_tw(
-                        lang,
-                        "NFS server not installed",
-                        "未安装 NFS 服务端",
-                        "未安裝 NFS 伺服端",
-                    ))
-                    .subtitle(pick_zh_tw(
-                        lang,
-                        "NFS server (exportfs) is not installed on this host.",
-                        "此主机未安装 NFS 服务端 (exportfs)。",
-                        "此主機未安裝 NFS 伺服端 (exportfs)。",
-                    ))
-                    .icon("folder")
-                    .action(
-                        pick_zh_tw(lang, "Install", "安装", "安裝"),
-                        UiActionSpec::open_deps(["exportfs"]),
-                    )
-                    .build(),
+                    UiNode::empty_builder(t.nfs_not_installed())
+                        .subtitle(t.nfs_not_installed_subtitle())
+                        .icon("folder")
+                        .action(
+                            c.install(),
+                            UiActionSpec::open_deps(["exportfs"]),
+                        )
+                        .build(),
                 ])
                 .otherwise(vec![
                     UiNode::cond("hasNfs")
@@ -198,40 +142,20 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                         .then(vec![UiNode::row(
                             8.0,
                             vec![
-                                UiNode::button(
-                                    "nfs_add_btn",
-                                    pick_zh_tw(
-                                        lang,
-                                        "Add NFS export",
-                                        "添加 NFS 导出",
-                                        "新增 NFS 匯出",
-                                    ),
-                                )
-                                .icon("add")
-                                .primary(true)
-                                .action(
-                                    UiActionSpec::remote("open_nfs_editor")
-                                        .with_arg("isNew", true)
-                                        .with_send_keys(["sharesJson"]),
-                                )
-                                .build(),
+                                UiNode::button("nfs_add_btn", t.add_nfs_export())
+                                    .icon("add")
+                                    .primary(true)
+                                    .action(
+                                        UiActionSpec::remote("open_nfs_editor")
+                                            .with_arg("isNew", true)
+                                            .with_send_keys(["sharesJson"]),
+                                    )
+                                    .build(),
                             ],
                         )])
                         .build(),
-                    UiNode::search_bar(
-                        "nfs_search",
-                        "query",
-                        pick_zh_tw(
-                            lang,
-                            "Filter NFS exports by path or client...",
-                            "按路径或客户端筛选 NFS 导出...",
-                            "依路徑或用戶端篩選 NFS 匯出...",
-                        ),
-                    ),
-                    UiNode::section_header_bound(
-                        pick_zh_tw(lang, "NFS Exports", "NFS 导出", "NFS 匯出"),
-                        "filteredNfsCount",
-                    ),
+                    UiNode::search_bar("nfs_search", "query", t.filter_nfs_placeholder()),
+                    UiNode::section_header_bound(t.nfs_exports(), "filteredNfsCount"),
                     UiNode::item_list("nfs_list", "filteredNfs", "path", "path")
                         .subtitle_field("subtitle")
                         .subtitle_monospace(true)
@@ -246,7 +170,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                         )
                         .menu_actions(vec![
                             UiItemMenuAction::new(
-                                pick_zh_tw(lang, "Edit / Inspect", "编辑 / 详情", "編輯 / 詳情"),
+                                t.edit_inspect(),
                                 UiActionSpec::remote("open_nfs_editor")
                                     .with_arg("isNew", false)
                                     .with_from_row("path", "path")
@@ -254,37 +178,22 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                             )
                             .icon("edit"),
                             UiItemMenuAction::new(
-                                pick_zh_tw(lang, "Delete", "删除", "刪除"),
+                                c.delete(),
                                 UiActionSpec::remote("delete_nfs")
                                     .with_from_row("path", "path")
                                     .with_confirm(
                                         UiConfirmSpec::new(
-                                            pick_zh_tw(
-                                                lang,
-                                                "Delete NFS export?",
-                                                "删除 NFS 导出？",
-                                                "刪除 NFS 匯出？",
-                                            ),
-                                            pick_zh_tw(
-                                                lang,
-                                                "Removes this ServerBox-managed NFS export and runs exportfs -ra. Files on disk are not deleted.",
-                                                "移除此由 ServerBox 管理的 NFS 导出并运行 exportfs -ra，不会删除磁盘上的文件。",
-                                                "移除此由 ServerBox 管理的 NFS 匯出並執行 exportfs -ra，不會刪除磁碟上的檔案。",
-                                            ),
+                                            t.delete_nfs_confirm_title(),
+                                            t.delete_nfs_confirm_body(),
                                         )
-                                        .confirm_label(pick_zh_tw(lang, "Delete", "删除", "刪除"))
+                                        .confirm_label(c.delete())
                                         .destructive(true),
                                     ),
                             )
                             .icon("delete")
                             .destructive(true),
                         ])
-                        .empty_text(pick_zh_tw(
-                            lang,
-                            "No NFS exports configured",
-                            "尚未配置 NFS 导出",
-                            "尚未設定 NFS 匯出",
-                        ))
+                        .empty_text(t.no_nfs_exports())
                         .empty_icon("folder")
                         .build(),
                 ])
@@ -298,50 +207,26 @@ pub fn build_spec(lang: Lang) -> UiSpec {
             UiNode::row(
                 8.0,
                 vec![
-                    UiNode::button(
-                        "load_conn_btn",
-                        pick_zh_tw(
-                            lang,
-                            "Refresh connections (root)",
-                            "刷新连接 (root)",
-                            "重新整理連線 (root)",
-                        ),
-                    )
-                    .icon("refresh")
-                    .action(UiActionSpec::remote("load_connections"))
-                    .build(),
+                    UiNode::button("load_conn_btn", t.refresh_connections_root())
+                        .icon("refresh")
+                        .action(UiActionSpec::remote("load_connections"))
+                        .build(),
                 ],
             ),
-            UiNode::section_header_bound(
-                pick_zh_tw(lang, "SMB Sessions", "SMB 会话", "SMB 工作階段"),
-                "smbConnCount",
-            ),
+            UiNode::section_header_bound(t.smb_sessions(), "smbConnCount"),
             UiNode::item_list("smb_conn_list", "smbConnections", "key", "share")
                 .subtitle_field("subtitle")
                 .subtitle_monospace(true)
                 .badge_field("user")
                 .meta_field("since")
-                .empty_text(pick_zh_tw(
-                    lang,
-                    "No active SMB sessions",
-                    "暂无活跃 SMB 会话",
-                    "暫無作用中 SMB 工作階段",
-                ))
+                .empty_text(t.no_smb_sessions())
                 .empty_icon("folder")
                 .build(),
-            UiNode::section_header_bound(
-                pick_zh_tw(lang, "NFS Clients", "NFS 客户端", "NFS 用戶端"),
-                "nfsConnCount",
-            ),
+            UiNode::section_header_bound(t.nfs_clients(), "nfsConnCount"),
             UiNode::item_list("nfs_conn_list", "nfsConnections", "host", "host")
                 .subtitle_monospace(true)
                 .badge_field("badge")
-                .empty_text(pick_zh_tw(
-                    lang,
-                    "No active NFS clients",
-                    "暂无活跃 NFS 客户端",
-                    "暫無作用中 NFS 用戶端",
-                ))
+                .empty_text(t.no_nfs_clients())
                 .empty_icon("network")
                 .build(),
         ],
@@ -362,7 +247,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                         .value_key("nfsCountText")
                         .delta_key("nfsStatusText")
                         .build(),
-                    UiNode::stat(pick_zh_tw(lang, "Connections", "连接", "連線"))
+                    UiNode::stat(t.connections())
                         .value_key("connCountText")
                         .delta_key("connDeltaText")
                         .build(),
@@ -371,7 +256,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
             UiNode::cond("unsupportedText")
                 .truthy(true)
                 .then(vec![
-                    UiNode::empty_builder(pick_zh_tw(lang, "Unavailable", "不可用", "無法使用"))
+                    UiNode::empty_builder(c.unavailable())
                         .subtitle_key("unsupportedText")
                         .icon("folder")
                         .build(),
@@ -382,10 +267,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                         vec![
                             UiOption::new("smb", "SMB"),
                             UiOption::new("nfs", "NFS"),
-                            UiOption::new(
-                                "connections",
-                                pick_zh_tw(lang, "Connections", "连接", "連線"),
-                            ),
+                            UiOption::new("connections", t.connections()),
                         ],
                     )
                     .selected("smb")
@@ -416,25 +298,20 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 UiNode::cond("editorReadOnly")
                     .truthy(true)
                     .then(vec![
-                        UiNode::banner(pick_zh_tw(lang, "EXTERNAL", "外部", "外部"))
+                        UiNode::banner(t.external_banner())
                             .icon("info")
-                            .title(pick_zh_tw(
-                                lang,
-                                "Defined outside /etc/samba/serverbox.conf (read-only)",
-                                "定义于 /etc/samba/serverbox.conf 之外（只读）",
-                                "定義於 /etc/samba/serverbox.conf 之外（唯讀）",
-                            ))
+                            .title(t.smb_external_readonly_notice())
                             .tone(UiTone::Neutral)
                             .build(),
                     ])
                     .build(),
                 UiNode::input("smb_name_in")
-                    .label(pick_zh_tw(lang, "Share name", "共享名称", "共用名稱"))
-                    .placeholder(pick_zh_tw(lang, "e.g. media", "例如 media", "例如 media"))
+                    .label(t.share_name())
+                    .placeholder(t.share_name_placeholder())
                     .bind("smbName")
                     .build(),
                 UiNode::input("smb_path_in")
-                    .label(pick_zh_tw(lang, "Folder path", "目录路径", "資料夾路徑"))
+                    .label(t.folder_path())
                     .placeholder("/mnt/data")
                     .bind("smbPath")
                     .build(),
@@ -448,42 +325,19 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     ])
                     .build(),
                 UiNode::input("smb_comment_in")
-                    .label(pick_zh_tw(
-                        lang,
-                        "Description (optional)",
-                        "描述（可选）",
-                        "說明（選填）",
-                    ))
-                    .placeholder(pick_zh_tw(
-                        lang,
-                        "Short description",
-                        "简短描述",
-                        "簡短說明",
-                    ))
+                    .label(t.description_optional())
+                    .placeholder(t.short_description())
                     .bind("smbComment")
                     .build(),
-                UiNode::switch("smb_ro_sw", pick_zh_tw(lang, "Read-only", "只读", "唯讀"))
+                UiNode::switch("smb_ro_sw", t.read_only())
                     .bind("smbReadOnly")
                     .build(),
-                UiNode::switch(
-                    "smb_guest_sw",
-                    pick_zh_tw(lang, "Allow guest access", "允许访客访问", "允許訪客存取"),
-                )
-                .bind("smbGuest")
-                .build(),
+                UiNode::switch("smb_guest_sw", t.allow_guest_access())
+                    .bind("smbGuest")
+                    .build(),
                 UiNode::input("smb_users_in")
-                    .label(pick_zh_tw(
-                        lang,
-                        "Allowed users (space/comma separated, blank = all)",
-                        "允许的用户（空格或逗号分隔，留空表示全部）",
-                        "允許的使用者（空格或逗號分隔，留空表示全部）",
-                    ))
-                    .placeholder(pick_zh_tw(
-                        lang,
-                        "e.g. alice bob",
-                        "例如 alice bob",
-                        "例如 alice bob",
-                    ))
+                    .label(t.allowed_users_label())
+                    .placeholder(t.allowed_users_placeholder())
                     .bind("smbUsers")
                     .build(),
                 UiNode::cond("accountsHint")
@@ -495,40 +349,19 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                             .build(),
                     ])
                     .build(),
-                UiNode::switch(
-                    "smb_tm_sw",
-                    pick_zh_tw(lang, "Time Machine (macOS)", "时间机器 (macOS)", "時光機 (macOS)"),
-                )
-                .subtitle(pick_zh_tw(
-                    lang,
-                    "Enables Samba fruit VFS modules",
-                    "启用 Samba fruit VFS 模块",
-                    "啟用 Samba fruit VFS 模組",
-                ))
-                .bind("smbTimeMachine")
-                .build(),
-                UiNode::switch(
-                    "smb_recycle_sw",
-                    pick_zh_tw(
-                        lang,
-                        "Recycle bin (.recycle)",
-                        "回收站 (.recycle)",
-                        "資源回收筒 (.recycle)",
-                    ),
-                )
-                .subtitle(pick_zh_tw(
-                    lang,
-                    "Moves deleted files into .recycle",
-                    "将删除的文件移入 .recycle",
-                    "將刪除的檔案移入 .recycle",
-                ))
-                .bind("smbRecycle")
-                .build(),
+                UiNode::switch("smb_tm_sw", "Time Machine (macOS)")
+                    .subtitle(t.time_machine_subtitle())
+                    .bind("smbTimeMachine")
+                    .build(),
+                UiNode::switch("smb_recycle_sw", t.recycle_bin())
+                    .subtitle(t.recycle_bin_subtitle())
+                    .bind("smbRecycle")
+                    .build(),
             ],
         ),
     )
     .submit(
-        pick_zh_tw(lang, "Save SMB share", "保存 SMB 共享", "儲存 SMB 共用"),
+        t.save_smb_share(),
         UiActionSpec::remote("save_smb").with_send_keys([
             "editorReadOnly",
             "editorOriginalKey",
@@ -552,25 +385,15 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 UiNode::cond("editorReadOnly")
                     .truthy(true)
                     .then(vec![
-                        UiNode::banner(pick_zh_tw(lang, "EXTERNAL", "外部", "外部"))
+                        UiNode::banner(t.external_banner())
                             .icon("info")
-                            .title(pick_zh_tw(
-                                lang,
-                                "Defined outside /etc/exports.d/serverbox.exports (read-only)",
-                                "定义于 /etc/exports.d/serverbox.exports 之外（只读）",
-                                "定義於 /etc/exports.d/serverbox.exports 之外（唯讀）",
-                            ))
+                            .title(t.nfs_external_readonly_notice())
                             .tone(UiTone::Neutral)
                             .build(),
                     ])
                     .build(),
                 UiNode::input("nfs_path_in")
-                    .label(pick_zh_tw(
-                        lang,
-                        "Export folder path",
-                        "导出目录路径",
-                        "匯出資料夾路徑",
-                    ))
+                    .label(t.export_folder_path())
                     .placeholder("/mnt/data")
                     .bind("nfsPath")
                     .build(),
@@ -584,48 +407,22 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     ])
                     .build(),
                 UiNode::input("nfs_clients_in")
-                    .label(pick_zh_tw(
-                        lang,
-                        "Clients (space-separated: host or host(rw,root))",
-                        "客户端（空格分隔：host 或 host(rw,root)）",
-                        "用戶端（空格分隔：host 或 host(rw,root)）",
-                    ))
+                    .label(t.nfs_clients_label())
                     .placeholder("192.168.1.0/24(rw,root) *(ro,all)")
                     .bind("nfsClients")
                     .build(),
-                UiNode::switch(
-                    "nfs_ro_sw",
-                    pick_zh_tw(
-                        lang,
-                        "Default read-only (for plain hosts)",
-                        "默认只读（用于无选项主机）",
-                        "預設唯讀（用於無選項主機）",
-                    ),
-                )
-                .bind("nfsDefaultRo")
-                .build(),
+                UiNode::switch("nfs_ro_sw", t.nfs_default_ro())
+                    .bind("nfsDefaultRo")
+                    .build(),
                 UiNode::select(
                     "nfs_squash_sel",
                     vec![
-                        UiOption::new(
-                            "root",
-                            pick_zh_tw(
-                                lang,
-                                "root_squash (default)",
-                                "root_squash（默认）",
-                                "root_squash（預設）",
-                            ),
-                        ),
+                        UiOption::new("root", t.nfs_root_squash_default()),
                         UiOption::new("all", "all_squash"),
                         UiOption::new("none", "no_root_squash"),
                     ],
                 )
-                .label(pick_zh_tw(
-                    lang,
-                    "Default squash (for plain hosts)",
-                    "默认 Squash（用于无选项主机）",
-                    "預設 Squash（用於無選項主機）",
-                ))
+                .label(t.nfs_default_squash())
                 .value("root")
                 .bind("nfsDefaultSquash")
                 .build(),
@@ -633,7 +430,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         ),
     )
     .submit(
-        pick_zh_tw(lang, "Save NFS export", "保存 NFS 导出", "儲存 NFS 匯出"),
+        t.save_nfs_export(),
         UiActionSpec::remote("save_nfs").with_send_keys([
             "editorReadOnly",
             "editorOriginalKey",
@@ -646,13 +443,13 @@ pub fn build_spec(lang: Lang) -> UiSpec {
     );
 
     let smb_password_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "Set Samba Password", "设置 Samba 密码", "設定 Samba 密碼"),
+        t.set_samba_password_title(),
         UiNode::column(
             10.0,
             vec![
                 UiNode::input("pw_user_in")
-                    .label(pick_zh_tw(lang, "Linux account", "Linux 账号", "Linux 帳號"))
-                    .placeholder(pick_zh_tw(lang, "e.g. alice", "例如 alice", "例如 alice"))
+                    .label(t.linux_account())
+                    .placeholder(t.linux_account_placeholder())
                     .bind("pwUser")
                     .build(),
                 UiNode::cond("accountsHint")
@@ -665,24 +462,14 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     ])
                     .build(),
                 UiNode::input("pw_pass_in")
-                    .label(pick_zh_tw(
-                        lang,
-                        "New Samba password",
-                        "新 Samba 密码",
-                        "新 Samba 密碼",
-                    ))
-                    .placeholder(pick_zh_tw(lang, "Enter password", "输入密码", "輸入密碼"))
+                    .label(t.new_samba_password())
+                    .placeholder(t.enter_password())
                     .bind("pwPass")
                     .obscure(true)
                     .build(),
                 UiNode::input("pw_confirm_in")
-                    .label(pick_zh_tw(lang, "Confirm password", "确认密码", "確認密碼"))
-                    .placeholder(pick_zh_tw(
-                        lang,
-                        "Re-enter password",
-                        "再次输入密码",
-                        "再次輸入密碼",
-                    ))
+                    .label(t.confirm_password())
+                    .placeholder(t.reenter_password())
                     .bind("pwConfirm")
                     .obscure(true)
                     .build(),
@@ -690,7 +477,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         ),
     )
     .submit(
-        pick_zh_tw(lang, "Set password", "设置密码", "設定密碼"),
+        t.set_password(),
         UiActionSpec::remote("set_smb_password").with_send_keys([
             "pwUser",
             "pwPass",
@@ -709,7 +496,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .state("nfsCountText", json!("0"))
         .state("nfsStatusText", json!(""))
         .state("connCountText", json!("—"))
-        .state("connDeltaText", json!(pick_zh_tw(lang, "Tap to inspect", "点击查看", "點擊檢視")))
+        .state("connDeltaText", json!(t.tap_to_inspect()))
         .state("sharesJson", json!(""))
         .state("smbShares", json!([]))
         .state("nfsExports", json!([]))
@@ -752,7 +539,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .sheet("smb_password", smb_password_sheet)
         .header_action(UiHeaderAction::new(
             "refresh",
-            pick_zh_tw(lang, "Refresh", "刷新", "重新整理"),
+            c.refresh(),
             "refresh",
             UiActionSpec::remote("load"),
         ))
@@ -761,6 +548,9 @@ pub fn build_spec(lang: Lang) -> UiSpec {
 }
 
 pub fn build_shares_patch(shares: &Shares, lang: Lang) -> UiActionResult {
+    let t = L10n(lang);
+    let c = t.common();
+
     let smb_rows: Vec<Value> = shares
         .smb
         .iter()
@@ -768,19 +558,18 @@ pub fn build_shares_patch(shares: &Shares, lang: Lang) -> UiActionResult {
             let mut flags = Vec::new();
             flags.push(if s.read_only { "RO" } else { "RW" });
             if s.guest {
-                flags.push(pick_zh_tw(lang, "Guest", "访客", "訪客"));
+                flags.push(t.flag_guest());
             }
             if s.time_machine {
-                flags.push(pick_zh_tw(lang, "Time Machine", "时间机器", "時光機"));
+                flags.push("Time Machine");
             }
             if s.recycle {
-                flags.push(pick_zh_tw(lang, "Recycle", "回收站", "資源回收筒"));
+                flags.push(t.flag_recycle());
             }
             let meta = if s.users.is_empty() {
                 flags.join(" · ")
             } else {
-                let prefix = pick_zh_tw(lang, "users", "用户", "使用者");
-                format!("{} · {prefix}: {}", flags.join(" · "), s.users.join(", "))
+                t.smb_meta_users(flags.join(" · "), s.users.join(", "))
             };
             let subtitle = match &s.comment {
                 Some(c) => format!("{} — {c}", s.path),
@@ -790,9 +579,9 @@ pub fn build_shares_patch(shares: &Shares, lang: Lang) -> UiActionResult {
                 "name": s.name,
                 "subtitle": subtitle,
                 "badge": if s.managed {
-                    pick_zh_tw(lang, "Managed", "托管", "託管")
+                    t.badge_managed()
                 } else {
-                    pick_zh_tw(lang, "External", "外部", "外部")
+                    t.badge_external()
                 },
                 "tag": if s.read_only { "RO" } else { "RW" },
                 "meta": meta,
@@ -818,19 +607,19 @@ pub fn build_shares_patch(shares: &Shares, lang: Lang) -> UiActionResult {
                 .collect::<Vec<_>>()
                 .join(" ");
             let client_count = e.clients.len();
+            let client_tag = match client_count {
+                1 => t.nfs_one_client().to_string(),
+                n => t.nfs_clients_count(n),
+            };
             json!({
                 "path": e.path,
                 "subtitle": summary,
                 "badge": if e.managed {
-                    pick_zh_tw(lang, "Managed", "托管", "託管")
+                    t.badge_managed()
                 } else {
-                    pick_zh_tw(lang, "External", "外部", "外部")
+                    t.badge_external()
                 },
-                "tag": match lang {
-                    Lang::Zh => format!("{client_count} 个客户端"),
-                    Lang::ZhTw => format!("{client_count} 個用戶端"),
-                    _ => format!("{client_count} client(s)"),
-                },
+                "tag": client_tag,
                 "meta": "",
             })
         })
@@ -839,22 +628,12 @@ pub fn build_shares_patch(shares: &Shares, lang: Lang) -> UiActionResult {
     let folders_hint = if shares.folders.is_empty() {
         String::new()
     } else {
-        let joined = shares.folders.join(", ");
-        match lang {
-            Lang::Zh => format!("已挂载目录: {joined}"),
-            Lang::ZhTw => format!("已掛載目錄: {joined}"),
-            _ => format!("Mounted folders: {joined}"),
-        }
+        t.mounted_folders_hint(shares.folders.join(", "))
     };
     let accounts_hint = if shares.accounts.is_empty() {
         String::new()
     } else {
-        let joined = shares.accounts.join(", ");
-        match lang {
-            Lang::Zh => format!("账号: {joined}"),
-            Lang::ZhTw => format!("帳號: {joined}"),
-            _ => format!("Accounts: {joined}"),
-        }
+        t.accounts_hint(shares.accounts.join(", "))
     };
     let shares_json = serde_json::to_string(shares).unwrap_or_default();
 
@@ -880,17 +659,9 @@ pub fn build_shares_patch(shares: &Shares, lang: Lang) -> UiActionResult {
         "hasSmb": smb_mode,
         "hasNfs": nfs_mode,
         "smbCountText": shares.smb.len().to_string(),
-        "smbStatusText": if shares.smb_active {
-            pick_zh_tw(lang, "Running", "运行中", "執行中")
-        } else {
-            pick_zh_tw(lang, "Stopped", "已停止", "已停止")
-        },
+        "smbStatusText": if shares.smb_active { c.running() } else { c.stopped() },
         "nfsCountText": shares.nfs.len().to_string(),
-        "nfsStatusText": if shares.nfs_active {
-            pick_zh_tw(lang, "Running", "运行中", "執行中")
-        } else {
-            pick_zh_tw(lang, "Stopped", "已停止", "已停止")
-        },
+        "nfsStatusText": if shares.nfs_active { c.running() } else { c.stopped() },
         "sharesJson": shares_json,
         "smbShares": smb_rows,
         "nfsExports": nfs_rows,
@@ -900,7 +671,7 @@ pub fn build_shares_patch(shares: &Shares, lang: Lang) -> UiActionResult {
 }
 
 pub fn build_connections_patch(conn: &Connections, lang: Lang) -> UiActionResult {
-    let guest_label = pick_zh_tw(lang, "guest", "访客", "訪客");
+    let guest_label = L10n(lang).conn_guest();
     let smb_rows: Vec<Value> = conn
         .smb
         .iter()
@@ -1009,11 +780,7 @@ mod wasm_entry {
     fn load_full_ui(lang: Lang) -> Result<UiActionResult, Error> {
         match probe_live()? {
             ProbeOutcome::UnsupportedOs(os) => Ok(patch_from(json!({
-                "unsupportedText": match lang {
-                    Lang::Zh => format!("文件共享仅支持 Linux（检测到: {os}）。"),
-                    Lang::ZhTw => format!("檔案共用僅支援 Linux（偵測到: {os}）。"),
-                    _ => format!("File shares are only supported on Linux (detected: {os})."),
-                },
+                "unsupportedText": L10n(lang).unsupported_os(os),
                 "smbShares": [],
                 "nfsExports": [],
             }))),
@@ -1037,6 +804,7 @@ mod wasm_entry {
         close_sheet: bool,
         lang: Lang,
     ) -> Result<UiActionResult, Error> {
+        let t = L10n(lang);
         let out = match stdin.take() {
             Some(s) => exec_root_shell_stdin(script, s),
             None => exec_root_shell(script),
@@ -1047,41 +815,19 @@ mod wasm_entry {
             Err(err) => {
                 return Ok(UiActionResult::new().toast(
                     UiTone::Danger,
-                    truncate_utf8(
-                        &match lang {
-                            Lang::Zh => format!("操作失败: {err:?}"),
-                            Lang::ZhTw => format!("操作失敗: {err:?}"),
-                            _ => format!("Operation failed: {err:?}"),
-                        },
-                        512,
-                    ),
+                    truncate_utf8(&t.operation_failed(format!("{err:?}")), 512),
                 ));
             }
         };
         if out.code != 0 {
             let msg = if out.code == EXIT_NOT_A_FOLDER {
-                let err = out.stderr.trim();
-                match lang {
-                    Lang::Zh => format!("目录不存在: {err}"),
-                    Lang::ZhTw => format!("資料夾不存在: {err}"),
-                    _ => format!("Folder does not exist: {err}"),
-                }
+                t.folder_not_found(out.stderr.trim())
             } else if out.code == EXIT_REFUSED {
-                pick_zh_tw(
-                    lang,
-                    "Configuration was refused; previous config restored",
-                    "配置校验未通过，已恢复原有配置",
-                    "設定驗證未通過，已恢復原有設定",
-                )
-                .into()
+                t.config_refused_restored().into()
             } else if !out.stderr.trim().is_empty() {
                 out.stderr.trim().to_string()
             } else {
-                match lang {
-                    Lang::Zh => format!("命令退出，状态码 {}", out.code),
-                    Lang::ZhTw => format!("命令退出，狀態碼 {}", out.code),
-                    _ => format!("Command exited with code {}", out.code),
-                }
+                t.command_exited_code(out.code)
             };
             return Ok(UiActionResult::new().toast(UiTone::Danger, truncate_utf8(&msg, 512)));
         }
@@ -1132,6 +878,7 @@ mod wasm_entry {
 
         fn action(action_id: String, payload_json: String) -> Result<String, Error> {
             let lang = Lang::from_tag(&sbm::app::host::locale());
+            let t = L10n(lang);
             let payload: Value =
                 serde_json::from_str(&payload_json).unwrap_or(Value::Object(Default::default()));
             let result = match action_id.as_str() {
@@ -1153,11 +900,7 @@ mod wasm_entry {
                                 .toast(
                                     UiTone::Warning,
                                     truncate_utf8(
-                                        &match lang {
-                                            Lang::Zh => format!("无法读取连接: {err:?}"),
-                                            Lang::ZhTw => format!("無法讀取連線: {err:?}"),
-                                            _ => format!("Connections unavailable: {err:?}"),
-                                        },
+                                        &t.connections_unavailable(format!("{err:?}")),
                                         512,
                                     ),
                                 )
@@ -1166,10 +909,8 @@ mod wasm_entry {
                         }
                     };
                     let conn = model::parse_connections(&out.stdout);
-                    build_connections_patch(&conn, lang).toast(
-                        UiTone::Success,
-                        pick_zh_tw(lang, "Connections updated", "连接已更新", "連線已更新"),
-                    )
+                    build_connections_patch(&conn, lang)
+                        .toast(UiTone::Success, t.connections_updated())
                 }
                 "open_smb_editor" => {
                     let is_new = bool_field(&payload, "isNew");
@@ -1177,7 +918,7 @@ mod wasm_entry {
                     if is_new {
                         let default_path = shares.folders.first().cloned().unwrap_or_default();
                         patch_from(json!({
-                            "editorTitle": pick_zh_tw(lang, "New SMB Share", "新建 SMB 共享", "新增 SMB 共用"),
+                            "editorTitle": t.new_smb_share(),
                             "editorReadOnly": false,
                             "editorOriginalKey": "",
                             "smbName": "",
@@ -1194,14 +935,7 @@ mod wasm_entry {
                         let name = str_field(&payload, "name");
                         let Some(s) = shares.smb.iter().find(|x| x.name == name) else {
                             return UiActionResult::new()
-                                .toast(
-                                    UiTone::Warning,
-                                    match lang {
-                                        Lang::Zh => format!("未找到共享 {name}"),
-                                        Lang::ZhTw => format!("找不到共用 {name}"),
-                                        _ => format!("Share {name} not found"),
-                                    },
-                                )
+                                .toast(UiTone::Warning, t.smb_share_not_found(name))
                                 .to_json()
                                 .map_err(|e| Error::Internal(e.to_string()));
                         };
@@ -1224,15 +958,7 @@ mod wasm_entry {
                 "save_smb" => {
                     if bool_field(&payload, "editorReadOnly") {
                         return UiActionResult::new()
-                            .toast(
-                                UiTone::Warning,
-                                pick_zh_tw(
-                                    lang,
-                                    "External SMB shares are read-only",
-                                    "外部 SMB 共享为只读",
-                                    "外部 SMB 共用為唯讀",
-                                ),
-                            )
+                            .toast(UiTone::Warning, t.smb_external_readonly_err())
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     }
@@ -1240,29 +966,14 @@ mod wasm_entry {
                         ProbeOutcome::Ready(s) => s,
                         ProbeOutcome::UnsupportedOs(os) => {
                             return UiActionResult::new()
-                                .toast(
-                                    UiTone::Danger,
-                                    match lang {
-                                        Lang::Zh => format!("共享仅支持 Linux（当前: {os}）"),
-                                        Lang::ZhTw => format!("共用僅支援 Linux（目前: {os}）"),
-                                        _ => format!("Shares require Linux (host: {os})"),
-                                    },
-                                )
+                                .toast(UiTone::Danger, t.shares_require_linux(os))
                                 .to_json()
                                 .map_err(|e| Error::Internal(e.to_string()));
                         }
                     };
                     if shares.smb_parse_failed {
                         return UiActionResult::new()
-                            .toast(
-                                UiTone::Danger,
-                                pick_zh_tw(
-                                    lang,
-                                    "testparm failed; refusing to overwrite /etc/samba/serverbox.conf",
-                                    "testparm 执行失败，已阻止覆盖 /etc/samba/serverbox.conf",
-                                    "testparm 執行失敗，已阻止覆寫 /etc/samba/serverbox.conf",
-                                ),
-                            )
+                            .toast(UiTone::Danger, t.testparm_failed())
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     }
@@ -1274,14 +985,7 @@ mod wasm_entry {
                         .any(|s| !s.managed && s.name.eq_ignore_ascii_case(&name))
                     {
                         return UiActionResult::new()
-                            .toast(
-                                UiTone::Danger,
-                                match lang {
-                                    Lang::Zh => format!("共享名 '{name}' 与未托管的 Samba 共享冲突"),
-                                    Lang::ZhTw => format!("共用名稱 '{name}' 與未託管的 Samba 共用衝突"),
-                                    _ => format!("Share name '{name}' conflicts with an unmanaged Samba share"),
-                                },
-                            )
+                            .toast(UiTone::Danger, t.smb_name_conflict(name))
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     }
@@ -1310,13 +1014,11 @@ mod wasm_entry {
                         .collect();
                     managed.push(next_item);
                     match model::smb_script(&managed) {
-                        Ok(script) => run_write_script(
-                            &script,
-                            pick_zh_tw(lang, "SMB shares saved", "SMB 共享已保存", "SMB 共用已儲存"),
-                            true,
-                            lang,
-                        )?,
-                        Err(e) => UiActionResult::new().toast(UiTone::Danger, e.message()),
+                        Ok(script) => {
+                            run_write_script(&script, t.smb_shares_saved(), true, lang)?
+                        }
+                        Err(e) => UiActionResult::new()
+                            .toast(UiTone::Danger, e.localized_message(lang)),
                     }
                 }
                 "delete_smb" => {
@@ -1325,43 +1027,20 @@ mod wasm_entry {
                         ProbeOutcome::Ready(s) => s,
                         ProbeOutcome::UnsupportedOs(os) => {
                             return UiActionResult::new()
-                                .toast(
-                                    UiTone::Danger,
-                                    match lang {
-                                        Lang::Zh => format!("共享仅支持 Linux（当前: {os}）"),
-                                        Lang::ZhTw => format!("共用僅支援 Linux（目前: {os}）"),
-                                        _ => format!("Shares require Linux (host: {os})"),
-                                    },
-                                )
+                                .toast(UiTone::Danger, t.shares_require_linux(os))
                                 .to_json()
                                 .map_err(|e| Error::Internal(e.to_string()));
                         }
                     };
                     if shares.smb_parse_failed {
                         return UiActionResult::new()
-                            .toast(
-                                UiTone::Danger,
-                                pick_zh_tw(
-                                    lang,
-                                    "testparm failed; refusing to overwrite /etc/samba/serverbox.conf",
-                                    "testparm 执行失败，已阻止覆盖 /etc/samba/serverbox.conf",
-                                    "testparm 執行失敗，已阻止覆寫 /etc/samba/serverbox.conf",
-                                ),
-                            )
+                            .toast(UiTone::Danger, t.testparm_failed())
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     }
                     if !shares.smb.iter().any(|s| s.managed && s.name.eq_ignore_ascii_case(name)) {
                         return UiActionResult::new()
-                            .toast(
-                                UiTone::Warning,
-                                pick_zh_tw(
-                                    lang,
-                                    "Only ServerBox-managed SMB shares can be deleted",
-                                    "只能删除由 ServerBox 管理的 SMB 共享",
-                                    "只能刪除由 ServerBox 管理的 SMB 共用",
-                                ),
-                            )
+                            .toast(UiTone::Warning, t.smb_only_managed_deletable())
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     }
@@ -1372,14 +1051,11 @@ mod wasm_entry {
                         .collect();
                     match model::smb_script(&remaining) {
                         Ok(script) => {
-                            let ok = match lang {
-                                Lang::Zh => format!("已删除 SMB 共享 {name}"),
-                                Lang::ZhTw => format!("已刪除 SMB 共用 {name}"),
-                                _ => format!("Deleted SMB share {name}"),
-                            };
+                            let ok = t.smb_share_deleted(name);
                             run_write_script(&script, &ok, false, lang)?
                         }
-                        Err(e) => UiActionResult::new().toast(UiTone::Danger, e.message()),
+                        Err(e) => UiActionResult::new()
+                            .toast(UiTone::Danger, e.localized_message(lang)),
                     }
                 }
                 "open_nfs_editor" => {
@@ -1388,7 +1064,7 @@ mod wasm_entry {
                     if is_new {
                         let default_path = shares.folders.first().cloned().unwrap_or_default();
                         patch_from(json!({
-                            "editorTitle": pick_zh_tw(lang, "New NFS Export", "新建 NFS 导出", "新增 NFS 匯出"),
+                            "editorTitle": t.new_nfs_export(),
                             "editorReadOnly": false,
                             "editorOriginalKey": "",
                             "nfsPath": default_path,
@@ -1401,14 +1077,7 @@ mod wasm_entry {
                         let path = str_field(&payload, "path");
                         let Some(e) = shares.nfs.iter().find(|x| x.path == path) else {
                             return UiActionResult::new()
-                                .toast(
-                                    UiTone::Warning,
-                                    match lang {
-                                        Lang::Zh => format!("未找到导出 {path}"),
-                                        Lang::ZhTw => format!("找不到匯出 {path}"),
-                                        _ => format!("Export {path} not found"),
-                                    },
-                                )
+                                .toast(UiTone::Warning, t.nfs_export_not_found(path))
                                 .to_json()
                                 .map_err(|e| Error::Internal(e.to_string()));
                         };
@@ -1427,15 +1096,7 @@ mod wasm_entry {
                 "save_nfs" => {
                     if bool_field(&payload, "editorReadOnly") {
                         return UiActionResult::new()
-                            .toast(
-                                UiTone::Warning,
-                                pick_zh_tw(
-                                    lang,
-                                    "External NFS exports are read-only",
-                                    "外部 NFS 导出为只读",
-                                    "外部 NFS 匯出為唯讀",
-                                ),
-                            )
+                            .toast(UiTone::Warning, t.nfs_external_readonly_err())
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     }
@@ -1443,14 +1104,7 @@ mod wasm_entry {
                         ProbeOutcome::Ready(s) => s,
                         ProbeOutcome::UnsupportedOs(os) => {
                             return UiActionResult::new()
-                                .toast(
-                                    UiTone::Danger,
-                                    match lang {
-                                        Lang::Zh => format!("共享仅支持 Linux（当前: {os}）"),
-                                        Lang::ZhTw => format!("共用僅支援 Linux（目前: {os}）"),
-                                        _ => format!("Shares require Linux (host: {os})"),
-                                    },
-                                )
+                                .toast(UiTone::Danger, t.shares_require_linux(os))
                                 .to_json()
                                 .map_err(|e| Error::Internal(e.to_string()));
                         }
@@ -1473,13 +1127,11 @@ mod wasm_entry {
                         .collect();
                     managed.push(next_item);
                     match model::nfs_script(&managed) {
-                        Ok(script) => run_write_script(
-                            &script,
-                            pick_zh_tw(lang, "NFS exports saved", "NFS 导出已保存", "NFS 匯出已儲存"),
-                            true,
-                            lang,
-                        )?,
-                        Err(e) => UiActionResult::new().toast(UiTone::Danger, e.message()),
+                        Ok(script) => {
+                            run_write_script(&script, t.nfs_exports_saved(), true, lang)?
+                        }
+                        Err(e) => UiActionResult::new()
+                            .toast(UiTone::Danger, e.localized_message(lang)),
                     }
                 }
                 "delete_nfs" => {
@@ -1488,29 +1140,14 @@ mod wasm_entry {
                         ProbeOutcome::Ready(s) => s,
                         ProbeOutcome::UnsupportedOs(os) => {
                             return UiActionResult::new()
-                                .toast(
-                                    UiTone::Danger,
-                                    match lang {
-                                        Lang::Zh => format!("共享仅支持 Linux（当前: {os}）"),
-                                        Lang::ZhTw => format!("共用僅支援 Linux（目前: {os}）"),
-                                        _ => format!("Shares require Linux (host: {os})"),
-                                    },
-                                )
+                                .toast(UiTone::Danger, t.shares_require_linux(os))
                                 .to_json()
                                 .map_err(|e| Error::Internal(e.to_string()));
                         }
                     };
                     if !shares.nfs.iter().any(|e| e.managed && e.path == path) {
                         return UiActionResult::new()
-                            .toast(
-                                UiTone::Warning,
-                                pick_zh_tw(
-                                    lang,
-                                    "Only ServerBox-managed NFS exports can be deleted",
-                                    "只能删除由 ServerBox 管理的 NFS 导出",
-                                    "只能刪除由 ServerBox 管理的 NFS 匯出",
-                                ),
-                            )
+                            .toast(UiTone::Warning, t.nfs_only_managed_deletable())
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     }
@@ -1521,14 +1158,11 @@ mod wasm_entry {
                         .collect();
                     match model::nfs_script(&remaining) {
                         Ok(script) => {
-                            let ok = match lang {
-                                Lang::Zh => format!("已删除 NFS 导出 {path}"),
-                                Lang::ZhTw => format!("已刪除 NFS 匯出 {path}"),
-                                _ => format!("Deleted NFS export {path}"),
-                            };
+                            let ok = t.nfs_export_deleted(path);
                             run_write_script(&script, &ok, false, lang)?
                         }
-                        Err(e) => UiActionResult::new().toast(UiTone::Danger, e.message()),
+                        Err(e) => UiActionResult::new()
+                            .toast(UiTone::Danger, e.localized_message(lang)),
                     }
                 }
                 "open_smb_password" => {
@@ -1547,26 +1181,14 @@ mod wasm_entry {
                     let p2 = str_field(&payload, "pwConfirm");
                     if p1 != p2 {
                         return patch_from(json!({ "pwPass": "", "pwConfirm": "" }))
-                            .toast(
-                                UiTone::Danger,
-                                pick_zh_tw(
-                                    lang,
-                                    "Passwords do not match",
-                                    "两次输入的密码不一致",
-                                    "兩次輸入的密碼不一致",
-                                ),
-                            )
+                            .toast(UiTone::Danger, t.passwords_mismatch())
                             .to_json()
                             .map_err(|e| Error::Internal(e.to_string()));
                     }
                     match model::smb_password_script(user) {
                         Ok(script) => match model::smb_password_stdin(p1) {
                             Ok(mut stdin_payload) => {
-                                let ok = match lang {
-                                    Lang::Zh => format!("已更新 {user} 的 Samba 密码"),
-                                    Lang::ZhTw => format!("已更新 {user} 的 Samba 密碼"),
-                                    _ => format!("Updated Samba password for {user}"),
-                                };
+                                let ok = t.samba_password_updated(user);
                                 let mut res = run_write_script_with_stdin(
                                     &script,
                                     Some(&mut stdin_payload),
@@ -1579,20 +1201,13 @@ mod wasm_entry {
                                 res
                             }
                             Err(e) => patch_from(json!({ "pwPass": "", "pwConfirm": "" }))
-                                .toast(UiTone::Danger, e.message()),
+                                .toast(UiTone::Danger, e.localized_message(lang)),
                         },
                         Err(e) => patch_from(json!({ "pwPass": "", "pwConfirm": "" }))
-                            .toast(UiTone::Danger, e.message()),
+                            .toast(UiTone::Danger, e.localized_message(lang)),
                     }
                 }
-                _ => UiActionResult::new().toast(
-                    UiTone::Warning,
-                    match lang {
-                        Lang::Zh => format!("未知操作: {action_id}"),
-                        Lang::ZhTw => format!("未知操作: {action_id}"),
-                        _ => format!("Unknown action: {action_id}"),
-                    },
-                ),
+                _ => UiActionResult::new().toast(UiTone::Warning, t.unknown_action(&action_id)),
             };
             result
                 .to_json()
@@ -1601,12 +1216,13 @@ mod wasm_entry {
 
         fn card() -> Result<String, Error> {
             let lang = Lang::from_tag(&sbm::app::host::locale());
+            let t = L10n(lang);
             let node = match probe_live()? {
                 ProbeOutcome::Ready(s)
                     if !s.smb.is_empty() || !s.nfs.is_empty() || s.smb_active || s.nfs_active =>
                 {
-                    let on = pick_zh_tw(lang, "active", "运行中", "執行中");
-                    let off = pick_zh_tw(lang, "off", "未启动", "未啟動");
+                    let on = t.card_active();
+                    let off = t.card_off();
                     UiNode::row(
                         8.0,
                         vec![
@@ -1651,5 +1267,16 @@ mod tests {
         let rt: UiSpec = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(rt, spec);
         assert!(build_spec(Lang::Zh).to_json().unwrap().contains("SMB 共享"));
+        assert!(build_spec(Lang::ZhTw).to_json().unwrap().contains("SMB 共用"));
+        assert!(build_spec(Lang::Ja).to_json().unwrap().contains("SMB 共有"));
+        assert!(build_spec(Lang::De).to_json().unwrap().contains("SMB-Freigaben"));
+        assert_eq!(
+            model::ShareError::InvalidUser.localized_message(Lang::Zh),
+            "无效的 Linux 用户名"
+        );
+        assert_eq!(
+            model::ShareError::InvalidUser.localized_message(Lang::De),
+            "Ungültiger Linux-Benutzername"
+        );
     }
 }

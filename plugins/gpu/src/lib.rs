@@ -10,15 +10,19 @@
 //! - `ui.spec` / `ui.action`: Reactive GPU detail page with history charts,
 //!   vendor filters, GPU list, and per-GPU detail/process inspector sheet.
 
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 pub mod model;
 
+use l10n::L10n;
 use model::GpuItem;
 #[cfg(target_arch = "wasm32")]
 use model::summarize;
 use sbm_plugin_sdk::{
     UiActionResult, UiActionSpec, UiChartSeries, UiDerived, UiDerivedOp, UiHeaderAction, UiNode,
     UiOption, UiSheetSpec, UiSpec, UiTone,
-    i18n::{Lang, pick_zh_tw},
+    i18n::Lang,
 };
 use serde_json::{Value, json};
 
@@ -36,48 +40,35 @@ fn patch_from(obj: Value) -> UiActionResult {
 pub use sbm_plugin_sdk::text::truncate_utf8;
 
 pub fn build_spec(lang: Lang) -> UiSpec {
+    let t = L10n(lang);
+    let c = t.common();
     let root = UiNode::column(
         10.0,
         vec![
             UiNode::time_series_chart_builder(vec![
-                UiChartSeries::metric(
-                    pick_zh_tw(lang, "Peak Load", "峰值负载", "峰值負載"),
-                    "plugin.serverbox.gpu.max_util",
-                )
-                .with_tone(UiTone::Info),
+                UiChartSeries::metric(t.peak_load(), "plugin.serverbox.gpu.max_util")
+                    .with_tone(UiTone::Info),
             ])
-            .title(pick_zh_tw(lang, "GPU Utilization", "GPU 利用率", "GPU 使用率"))
+            .title(t.gpu_utilization())
             .window_secs(3600)
             .unit("%")
             .y_max(100.0)
             .height(150.0)
             .build(),
             UiNode::time_series_chart_builder(vec![
-                UiChartSeries::metric(
-                    pick_zh_tw(lang, "Peak Temp", "最高温度", "最高溫度"),
-                    "plugin.serverbox.gpu.max_temp",
-                )
-                .with_tone(UiTone::Warning),
+                UiChartSeries::metric(t.peak_temp(), "plugin.serverbox.gpu.max_temp")
+                    .with_tone(UiTone::Warning),
             ])
-            .title(pick_zh_tw(lang, "GPU Temperature", "GPU 温度", "GPU 溫度"))
+            .title(t.gpu_temperature())
             .window_secs(3600)
             .unit("°C")
             .height(140.0)
             .build(),
-            UiNode::search_bar(
-                "gpu_search",
-                "query",
-                pick_zh_tw(
-                    lang,
-                    "Filter GPUs by name, vendor, or PCI id...",
-                    "按名称、厂商或 PCI ID 筛选 GPU...",
-                    "依名稱、廠商或 PCI ID 篩選 GPU...",
-                ),
-            ),
+            UiNode::search_bar("gpu_search", "query", t.filter_placeholder()),
             UiNode::chip_group(
                 "gpu_vendor",
                 vec![
-                    UiOption::new("all", pick_zh_tw(lang, "All", "全部", "全部")),
+                    UiOption::new("all", c.all()),
                     UiOption::new("nvidia", "NVIDIA"),
                     UiOption::new("amd", "AMD"),
                     UiOption::new("intel", "Intel"),
@@ -86,10 +77,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
             .selected(["all"])
             .bind("vendorFilter")
             .build(),
-            UiNode::section_header_bound(
-                pick_zh_tw(lang, "Accelerators", "加速器", "加速器"),
-                "filteredCount",
-            ),
+            UiNode::section_header_bound(t.accelerators(), "filteredCount"),
             UiNode::item_list("gpu_list", "filteredRows", "id", "title")
                 .subtitle_field("subtitle")
                 .subtitle_monospace(true)
@@ -101,46 +89,28 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                         .with_from_row("id", "id")
                         .with_send_keys(["rawGpusJson"]),
                 )
-                .empty_text(pick_zh_tw(
-                    lang,
-                    "No GPUs detected on this host",
-                    "此主机未检测到 GPU",
-                    "此主機未偵測到 GPU",
-                ))
+                .empty_text(t.no_gpus())
                 .empty_icon("memory")
                 .build(),
         ],
     );
 
     let inspect_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "GPU Details", "GPU 详情", "GPU 詳情"),
+        t.gpu_details(),
         UiNode::column(
             8.0,
             vec![
                 UiNode::text_bound("sheetTitle").style("title").build(),
                 UiNode::item_list("gpu_facts", "sheetFacts", "id", "k")
                     .badge_field("v")
-                    .empty_text(pick_zh_tw(
-                        lang,
-                        "No telemetry available",
-                        "暂无遥测数据",
-                        "暫無遙測資料",
-                    ))
+                    .empty_text(t.no_telemetry())
                     .build(),
-                UiNode::section_header_bound(
-                    pick_zh_tw(lang, "GPU Processes", "GPU 进程", "GPU 處理程序"),
-                    "sheetProcCount",
-                ),
+                UiNode::section_header_bound(t.gpu_processes(), "sheetProcCount"),
                 UiNode::item_list("gpu_procs", "sheetProcs", "id", "title")
                     .subtitle_field("subtitle")
                     .subtitle_monospace(true)
                     .badge_field("badge")
-                    .empty_text(pick_zh_tw(
-                        lang,
-                        "No active GPU processes",
-                        "暂无活跃 GPU 进程",
-                        "暫無作用中 GPU 處理程序",
-                    ))
+                    .empty_text(t.no_active_processes())
                     .build(),
             ],
         ),
@@ -151,7 +121,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .refresh_action("refresh")
         .header_action(UiHeaderAction::new(
             "refresh",
-            pick_zh_tw(lang, "Refresh", "刷新", "重新整理"),
+            c.refresh(),
             "refresh",
             UiActionSpec::remote("refresh"),
         ))
@@ -190,7 +160,7 @@ pub fn gpu_tone(util: Option<f64>, temp: Option<i64>) -> UiTone {
 }
 
 pub fn build_rows(gpus: &[GpuItem], lang: Lang) -> Vec<Value> {
-    let fan_label = pick_zh_tw(lang, "Fan", "风扇", "風扇");
+    let fan_label = L10n(lang).fan();
     gpus.iter()
         .take(MAX_UI_GPUS)
         .map(|g| {
@@ -276,16 +246,9 @@ pub fn build_inspect_patch(payload: &Value, lang: Lang) -> UiActionResult {
         gpus.iter()
             .find(|g| g.id == target_id || truncate_utf8(&g.id, 64) == target_id)
     };
+    let t = L10n(lang);
     let Some(gpu) = gpu else {
-        return UiActionResult::new().toast(
-            UiTone::Warning,
-            pick_zh_tw(
-                lang,
-                "Selected GPU is no longer available.",
-                "所选 GPU 已不可用。",
-                "所選 GPU 已無法使用。",
-            ),
-        );
+        return UiActionResult::new().toast(UiTone::Warning, t.gpu_no_longer_available());
     };
     let mut facts = Vec::new();
     let mut push_fact = |idx: usize, k: &str, v: String| {
@@ -295,42 +258,30 @@ pub fn build_inspect_patch(payload: &Value, lang: Lang) -> UiActionResult {
             "v": truncate_utf8(&v, 96),
         }));
     };
-    push_fact(
-        0,
-        pick_zh_tw(lang, "Vendor", "厂商", "廠商"),
-        gpu.vendor.to_uppercase(),
-    );
+    push_fact(0, t.fact_vendor(), gpu.vendor.to_uppercase());
     push_fact(1, "ID", gpu.id.clone());
     if let Some(u) = gpu.utilization {
-        push_fact(
-            2,
-            pick_zh_tw(lang, "Utilization", "利用率", "使用率"),
-            format!("{u:.1}%"),
-        );
+        push_fact(2, t.fact_utilization(), format!("{u:.1}%"));
     }
-    if let Some(t) = gpu.temperature {
-        push_fact(
-            3,
-            pick_zh_tw(lang, "Temperature", "温度", "溫度"),
-            format!("{t}°C"),
-        );
+    if let Some(temp) = gpu.temperature {
+        push_fact(3, t.fact_temperature(), format!("{temp}°C"));
     }
     if let Some(m) = &gpu.memory {
         push_fact(
             4,
-            pick_zh_tw(lang, "Memory", "显存", "顯示記憶體"),
+            t.fact_memory(),
             format!("{} / {} {}", m.used, m.total, m.unit),
         );
     }
     if let Some(p) = &gpu.power {
-        push_fact(5, pick_zh_tw(lang, "Power", "功耗", "功耗"), p.clone());
+        push_fact(5, t.fact_power(), p.clone());
     }
     if let Some(f) = gpu.fan_speed {
         let unit = if gpu.vendor == "nvidia" { "%" } else { " RPM" };
-        push_fact(6, pick_zh_tw(lang, "Fan", "风扇", "風扇"), format!("{f}{unit}"));
+        push_fact(6, t.fan(), format!("{f}{unit}"));
     }
     if let Some(c) = gpu.clock_speed {
-        push_fact(7, pick_zh_tw(lang, "Clock", "频率", "時脈"), format!("{c} MHz"));
+        push_fact(7, t.fact_clock(), format!("{c} MHz"));
     }
 
     let procs: Vec<Value> = gpu
@@ -404,13 +355,10 @@ pub fn build_card_node(
                 .build(),
         );
     }
-    let mut caption = match (count, lang) {
-        (1, Lang::Zh) => "1 张 GPU".to_string(),
-        (1, Lang::ZhTw) => "1 張 GPU".to_string(),
-        (1, _) => "1 GPU".to_string(),
-        (n, Lang::Zh) => format!("{n} 张 GPU"),
-        (n, Lang::ZhTw) => format!("{n} 張 GPU"),
-        (n, _) => format!("{n} GPUs"),
+    let t = L10n(lang);
+    let mut caption = match count {
+        1 => t.one_gpu().to_string(),
+        n => t.gpus_count(n),
     };
     if let Some(vp) = vram_pct.filter(|v| v.is_finite()) {
         caption.push_str(&format!(" · VRAM {vp:.0}%"));
@@ -421,7 +369,7 @@ pub fn build_card_node(
         vec![
             UiNode::row(8.0, row),
             UiNode::sparkline_builder()
-                .label(pick_zh_tw(lang, "Load", "负载", "負載"))
+                .label(t.load())
                 .metric_key("plugin.serverbox.gpu.max_util")
                 .window_secs(300)
                 .tone(gpu_tone(max_util, max_temp.map(|t| t.round() as i64)))
@@ -443,8 +391,12 @@ mod guest {
 
     use exports::serverbox::gpu::api;
     use exports::sbm::app::{probes, ui};
-    use sbm::app::{metrics, shell};
+    use sbm::app::{host, metrics, shell};
     use sbm::app::types::{Error, Os};
+
+    fn current_lang() -> Lang {
+        Lang::from_tag(&host::locale())
+    }
 
     struct GpuPlugin;
 
@@ -543,13 +495,13 @@ mod guest {
 
     impl ui::Guest for GpuPlugin {
         fn spec() -> Result<String, Error> {
-            build_spec(Lang::from_tag(&sbm::app::host::locale()))
+            build_spec(current_lang())
                 .to_json()
                 .map_err(|e| Error::Internal(e.to_string()))
         }
 
         fn action(action_id: String, payload_json: String) -> Result<String, Error> {
-            let lang = Lang::from_tag(&sbm::app::host::locale());
+            let lang = current_lang();
             let payload: Value =
                 serde_json::from_str(&payload_json).unwrap_or(Value::Object(Default::default()));
             let res = match action_id.as_str() {
@@ -565,6 +517,7 @@ mod guest {
         }
 
         fn card() -> Result<String, Error> {
+            let lang = current_lang();
             if let Ok(samples) = metrics::query_latest("plugin.serverbox.gpu.") {
                 let count_sample = samples.iter().find_map(|s| {
                     if s.key == "plugin.serverbox.gpu.count"
@@ -600,13 +553,7 @@ mod guest {
                             _ => {}
                         }
                     }
-                    let node = build_card_node(
-                count,
-                max_util,
-                max_temp,
-                vram_pct,
-                Lang::from_tag(&sbm::app::host::locale()),
-            );
+                    let node = build_card_node(count, max_util, max_temp, vram_pct, lang);
                     return serde_json::to_string(&node)
                         .map_err(|e| Error::Internal(e.to_string()));
                 }
@@ -618,13 +565,7 @@ mod guest {
             };
             let _ = publish_gpus(&gpus);
             let (count, max_util, max_temp, vram_pct) = summarize(&gpus);
-            let node = build_card_node(
-                count,
-                max_util,
-                max_temp,
-                vram_pct,
-                Lang::from_tag(&sbm::app::host::locale()),
-            );
+            let node = build_card_node(count, max_util, max_temp, vram_pct, lang);
             serde_json::to_string(&node).map_err(|e| Error::Internal(e.to_string()))
         }
     }
@@ -728,6 +669,10 @@ mod tests {
         assert_ne!(build_card_node(1, Some(45.0), Some(60.0), Some(30.0), Lang::En), UiNode::hidden());
         assert!(build_spec(Lang::Zh).to_json().expect("zh spec").contains("GPU 利用率"));
         assert!(build_spec(Lang::ZhTw).to_json().expect("zh-tw spec").contains("GPU 使用率"));
+        assert!(build_spec(Lang::Ja).to_json().expect("ja spec").contains("GPU 使用率"));
+        assert!(build_spec(Lang::De).to_json().expect("de spec").contains("GPU-Auslastung"));
+        let card_ja = serde_json::to_string(&build_card_node(2, Some(50.0), Some(65.0), Some(40.0), Lang::Ja)).unwrap();
+        assert!(card_ja.contains("GPU 2 基"));
     }
 
     #[test]

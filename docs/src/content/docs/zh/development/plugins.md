@@ -144,6 +144,25 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 - 缺少依赖工具或需要 `Root` 解锁等阻塞态，请使用末尾的 `UiNode::empty_builder(title).subtitle(...).action(label, action).build()`，宿主会自动居中展示。
 - 持久化配置与缓存推荐使用 `sbm_plugin_sdk::define_store!` 封装 `sbm:app/store`。
 
+### 国际化（`l10n.toml`）
+
+通过 `Lang::from_tag(&host::locale())` 读取宿主当前语言（`sbm_plugin_sdk::i18n::Lang` 支持全部 17 种 ServerBox 语言）。插件将全部 17 种语言词条写在 `l10n.toml` 中（支持 `{name}` 占位符与 `{{`/`}}` 字面花括号转义），并通过 `sbm_plugin_sdk::define_l10n!` 在编译期直接加载——无需提交生成的 Rust 代码、零运行时 TOML 解析开销，且修改 `l10n.toml` 会自动触发重编译：
+
+```rust
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
+
+let t = l10n::L10n(lang);
+let c = t.common(); // 复用 crates/sbm_plugin_sdk/l10n.toml 中的共享 UI 词条
+```
+
+缺失语言、未知语言、非法标识符或占位符不一致会在编译期直接报错。内置插件还可通过以下命令对照 `lib/l10n/glossary.json` 审计词条质量、未用 key、manifest 翻译完整性与遗留调用：
+
+```sh
+python3 scripts/check-l10n.py --plugins-only
+```
+
 ## 构建、测试、打包与热重载
 
 先安装 Wasm 编译目标（`rustup target add wasm32-wasip2`），然后执行：

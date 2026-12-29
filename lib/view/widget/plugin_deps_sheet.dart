@@ -6,12 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
-import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/plugin/deps.dart';
-import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/server/capabilities.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/plugin/error.dart';
@@ -192,6 +192,7 @@ Future<bool> showPluginDepsSheet(
   required String? serverId,
   required PluginDepCheckReport report,
   BigInt? expectedGeneration,
+  String? expectedTargetIdentity,
   List<String> preselectTools = const [],
   PluginSudoPrompt? sudoPrompt,
   VoidCallback? onInstalled,
@@ -205,6 +206,7 @@ Future<bool> showPluginDepsSheet(
       serverId: serverId,
       report: report,
       expectedGeneration: expectedGeneration,
+      expectedTargetIdentity: expectedTargetIdentity,
       preselectTools: preselectTools,
       sudoPrompt: sudoPrompt,
       onInstalled: onInstalled,
@@ -221,6 +223,7 @@ class _PluginDepsSheetBody extends ConsumerStatefulWidget {
   final String? serverId;
   final PluginDepCheckReport report;
   final BigInt? expectedGeneration;
+  final String? expectedTargetIdentity;
   final List<String> preselectTools;
   final PluginSudoPrompt? sudoPrompt;
   final VoidCallback? onInstalled;
@@ -231,6 +234,7 @@ class _PluginDepsSheetBody extends ConsumerStatefulWidget {
     required this.serverId,
     required this.report,
     this.expectedGeneration,
+    this.expectedTargetIdentity,
     required this.preselectTools,
     this.sudoPrompt,
     this.onInstalled,
@@ -277,6 +281,25 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
   int? _exitCode;
   String? _runError;
   String? _executedCommand;
+  bool _runTargetChanged = false;
+
+  String? get _expectedTargetIdentity =>
+      widget.expectedTargetIdentity ?? widget.report.targetIdentity;
+
+  bool _isTargetChanged({bool watch = false}) {
+    final expected = _expectedTargetIdentity;
+    if (expected == null) return false;
+    final sid = widget.serverId;
+    if (sid == null || sid.isEmpty) return true;
+    final current = watch
+        ? ref.watch(
+            serversProvider.select(
+              (s) => PluginService.targetIdentityForState(s, sid),
+            ),
+          )
+        : PluginService.targetIdentityForState(ref.read(serversProvider), sid);
+    return current != expected;
+  }
 
   @override
   void initState() {
@@ -436,16 +459,27 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
     }
   }
 
-  Spi? _sshTargetSpi() {
+  Spi? _terminalTargetSpi({bool watch = false}) {
     final sid = widget.serverId;
     if (sid == null || sid.isEmpty) return null;
-    final spi = ref.read(serversProvider).servers[sid];
+    final spi = watch
+        ? ref.watch(serversProvider.select((s) => s.servers[sid]))
+        : ref.read(serversProvider).servers[sid];
     if (spi == null) return null;
-    return SpiRouteQuery.hasEnabledKind(spi, NodeKind.ssh) ? spi : null;
+    final agentAccess = watch
+        ? ref.watch(serverProvider(sid).select((s) => s.agentAccess))
+        : ref.read(serverProvider(sid)).agentAccess;
+    return ServerCapabilities.ofSpi(spi, granted: agentAccess).terminal
+        ? spi
+        : null;
   }
 
   void _openInTerminal(String cmd) {
-    final spi = _sshTargetSpi();
+    if (_isTargetChanged()) {
+      Toast.error(l10n.pluginDepsTargetChanged);
+      return;
+    }
+    final spi = _terminalTargetSpi();
     if (spi == null || !mounted) return;
     final navCtx = context;
     navCtx.popSheet(false);
@@ -491,6 +525,16 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
   }
 
   Future<void> _startInstall() async {
+    if (_phase == _DepsPhase.running) return;
+    if (_isTargetChanged()) {
+      setState(() {
+        _phase = _DepsPhase.failed;
+        _runTargetChanged = true;
+        _executedCommand = null;
+        _runError = l10n.pluginDepsTargetChanged;
+      });
+      return;
+    }
     final plan = _plan;
     if (plan == null || !plan.canAutoInstall || !_planMatchesSelection) return;
     final tools = List<String>.from(_plannedTools);
@@ -502,6 +546,7 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
       _visibleLines = const [];
       _exitCode = null;
       _runError = null;
+      _runTargetChanged = false;
       _executedCommand = plan.displayCommand;
     });
 
@@ -514,6 +559,7 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
       report: widget.report,
       selectedTools: tools,
       expectedGeneration: widget.expectedGeneration,
+      expectedTargetIdentity: _expectedTargetIdentity,
       sudoPrompt: widget.sudoPrompt,
       onLine: _appendLine,
     );
@@ -532,10 +578,15 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
     } on ffi.PluginBridgeError catch (e) {
       if (!mounted) return;
       _flushLinesNow();
+      final isTargetChanged =
+          e is ffi.PluginBridgeError_AppError &&
+          e.code == PluginService.targetChangedErrorCode;
       setState(() {
         _phase = e is ffi.PluginBridgeError_Cancelled
             ? _DepsPhase.cancelled
             : _DepsPhase.failed;
+        _runTargetChanged = isTargetChanged;
+        if (isTargetChanged) _executedCommand = null;
         _runError = formatPluginBridgeError(e);
       });
     } catch (e) {
@@ -568,7 +619,8 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
     final scheme = Theme.of(context).colorScheme;
     final host = widget.report.host;
     final plan = _plan;
-    final sshSpi = _sshTargetSpi();
+    final targetChanged = _isTargetChanged(watch: true);
+    final terminalSpi = targetChanged ? null : _terminalTargetSpi(watch: true);
 
     final sortedItems = [...widget.report.items]
       ..sort((a, b) {
@@ -634,6 +686,19 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
             ),
           ),
 
+          if (targetChanged)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: scheme.errorContainer.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                l10n.pluginDepsTargetChanged,
+                style: TextStyle(fontSize: 12, color: scheme.error),
+              ),
+            ),
+
           // Dependency checklist
           Flexible(
             child: SingleChildScrollView(
@@ -654,7 +719,7 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
                     )
                   else
                     for (final item in sortedItems)
-                      _buildDepRow(context, item, sshSpi: sshSpi),
+                      _buildDepRow(context, item, terminalSpi: terminalSpi),
                 ],
               ),
             ),
@@ -705,7 +770,7 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
                           Toast.show(libL10n.copy);
                         },
                       ),
-                      if (sshSpi != null)
+                      if (terminalSpi != null)
                         Btn.icon(
                           icon: const Icon(Icons.terminal_rounded, size: 16),
                           text: l10n.pluginDepsOpenTerminal,
@@ -739,7 +804,9 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
               Btn.cancel(),
               if (plan != null && plan.canAutoInstall)
                 FilledButton.icon(
-                  onPressed: _planMatchesSelection ? _startInstall : null,
+                  onPressed: _planMatchesSelection && !targetChanged
+                      ? _startInstall
+                      : null,
                   icon: const Icon(Icons.download_rounded, size: 17),
                   label: Text(
                     l10n.pluginDepsInstallCount(plan.packages.length),
@@ -770,7 +837,7 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
   Widget _buildDepRow(
     BuildContext context,
     PluginDepItem item, {
-    required Spi? sshSpi,
+    required Spi? terminalSpi,
   }) {
     final scheme = Theme.of(context).colorScheme;
     final warnColor = PluginGlyphBadge.resolveTone(context, 'warn');
@@ -940,7 +1007,7 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
                               Toast.show(libL10n.copy);
                             },
                           ),
-                          if (sshSpi != null)
+                          if (terminalSpi != null)
                             Btn.icon(
                               icon: const Icon(
                                 Icons.terminal_rounded,
@@ -966,8 +1033,9 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
     final scheme = Theme.of(context).colorScheme;
     final running = _phase == _DepsPhase.running;
     final failed = _phase == _DepsPhase.failed;
-    final cmd = _executedCommand ?? _plan?.displayCommand ?? '';
-    final sshSpi = _sshTargetSpi();
+    final targetChanged = _isTargetChanged(watch: true) || _runTargetChanged;
+    final cmd = targetChanged ? '' : (_executedCommand ?? _plan?.displayCommand ?? '');
+    final terminalSpi = targetChanged ? null : _terminalTargetSpi(watch: true);
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 460),
@@ -1042,7 +1110,7 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
                     Toast.show(libL10n.copy);
                   },
                 ),
-              if (failed && sshSpi != null && cmd.isNotEmpty)
+              if (failed && terminalSpi != null && cmd.isNotEmpty)
                 Btn.text(
                   text: l10n.pluginDepsOpenTerminal,
                   onTap: () => _openInTerminal(cmd),

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
+import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/plugin/plugin_capability_bridge.dart';
 import 'package:server_box/core/plugin/plugin_diagnostics.dart';
 import 'package:server_box/core/plugin/plugin_ffi_adapter.dart';
@@ -38,6 +39,8 @@ final class PluginProbesDepsRunner {
   final Map<(String, String, String?, String), PluginDepCheckReport>
   _depsCache = <(String, String, String?, String), PluginDepCheckReport>{};
   int _depsCacheGen = 0;
+  int _depsReqSeq = 0;
+  final Map<(String, String, String?, String), int> _depsLatestReq = {};
 
   PluginProbesDepsRunner({
     required this._ffi,
@@ -55,6 +58,7 @@ final class PluginProbesDepsRunner {
 
   void clearCache() {
     _depsCache.clear();
+    _depsLatestReq.clear();
     _depsCacheGen++;
   }
 
@@ -270,11 +274,11 @@ final class PluginProbesDepsRunner {
   /// Drops cached dependency probe results matching [pluginId] and/or [serverId].
   void invalidateDependenciesCache({String? pluginId, String? serverId}) {
     _depsCacheGen++;
-    _depsCache.removeWhere(
-      (k, _) =>
-          (pluginId == null || k.$1 == pluginId) &&
-          (serverId == null || k.$2 == serverId),
-    );
+    bool matches((String, String, String?, String) k) =>
+        (pluginId == null || k.$1 == pluginId) &&
+        (serverId == null || k.$2 == serverId);
+    _depsCache.removeWhere((k, _) => matches(k));
+    _depsLatestReq.removeWhere((k, _) => matches(k));
   }
 
   /// Probes server-side CLI dependencies declared in [pluginId]'s manifest
@@ -311,79 +315,138 @@ final class PluginProbesDepsRunner {
       if (cached != null) return cached;
     }
     final probeGen = _depsCacheGen;
-    final String? script;
+    final reqToken = ++_depsReqSeq;
+    _depsLatestReq[cacheKey] = reqToken;
     try {
-      script = await _ffi.depsProbeScript(pluginId);
-    } on ffi.PluginBridgeError {
-      if (throwOnError) rethrow;
-      return null;
-    }
-    if (script == null || script.isEmpty) return null;
+      final String? script;
+      try {
+        script = await _ffi.depsProbeScript(pluginId);
+      } on ffi.PluginBridgeError {
+        if (throwOnError) rethrow;
+        return null;
+      }
+      if (script == null || script.isEmpty) return null;
+      if (_residentScopeFor(container, serverId) != scope) {
+        if (throwOnError) {
+          throw const ffi.PluginBridgeError.appError(
+            code: PluginCapabilityBridge.targetChangedErrorCode,
+            message: '',
+          );
+        }
+        return null;
+      }
 
-    final reply = await _capabilities.handleExec(
-      container,
-      serverId,
-      script,
-      null,
-      pluginId: pluginId,
-      auditKind: 'deps-probe',
-    );
-    switch (reply) {
-      case ffi.PluginHostReply_Exec(:final stdout):
-        final text = utf8.decode(stdout, allowMalformed: true);
-        try {
-          final jsonStr = await _ffi.depsParseProbe(pluginId, text, locale);
-          final report = PluginDepCheckReport.parseJson(jsonStr);
-          // Only cache if no invalidation (install, reload, server edit) occurred
-          // while this probe was in flight.
-          if (_depsCacheGen == probeGen) {
-            _depsCache[cacheKey] = report;
+      final reply = await _capabilities.handleExec(
+        container,
+        serverId,
+        script,
+        null,
+        pluginId: pluginId,
+        auditKind: 'deps-probe',
+        expectedTargetIdentity: scope,
+      );
+      if (_residentScopeFor(container, serverId) != scope) {
+        if (throwOnError) {
+          throw const ffi.PluginBridgeError.appError(
+            code: PluginCapabilityBridge.targetChangedErrorCode,
+            message: '',
+          );
+        }
+        return null;
+      }
+      switch (reply) {
+        case ffi.PluginHostReply_Exec(:final stdout):
+          final text = utf8.decode(stdout, allowMalformed: true);
+          try {
+            final jsonStr = await _ffi.depsParseProbe(pluginId, text, locale);
+            if (_residentScopeFor(container, serverId) != scope) {
+              if (throwOnError) {
+                throw const ffi.PluginBridgeError.appError(
+                  code: PluginCapabilityBridge.targetChangedErrorCode,
+                  message: '',
+                );
+              }
+              return null;
+            }
+            final report = PluginDepCheckReport.parseJson(
+              jsonStr,
+              targetIdentity: scope,
+            );
+            // Only cache if no invalidation (install, reload, server edit),
+            // no newer probe for the same key, and no target route change
+            // occurred while this probe was in flight.
+            if (_depsCacheGen == probeGen &&
+                _depsLatestReq[cacheKey] == reqToken &&
+                _residentScopeFor(container, serverId) == scope) {
+              _depsCache.removeWhere(
+                (k, _) =>
+                    k.$1 == pluginId &&
+                    k.$2 == serverId &&
+                    k.$4 == locale &&
+                    k.$3 != scope,
+              );
+              _depsCache[cacheKey] = report;
+            }
+            return report;
+          } on ffi.PluginBridgeError {
+            if (throwOnError) rethrow;
+            return null;
+          } on FormatException catch (e) {
+            if (throwOnError) {
+              throw ffi.PluginBridgeError.appError(
+                code: 'invalid_response',
+                message: e.message,
+              );
+            }
+            return null;
           }
-          return report;
-        } on ffi.PluginBridgeError {
-          if (throwOnError) rethrow;
-          return null;
-        } on FormatException catch (e) {
+        case ffi.PluginHostReply_FailedPrecondition(
+              detail: PluginCapabilityBridge.targetChangedPreconditionDetail,
+            ):
           if (throwOnError) {
-            throw ffi.PluginBridgeError.appError(
-              code: 'invalid_response',
-              message: e.message,
+            throw const ffi.PluginBridgeError.appError(
+              code: PluginCapabilityBridge.targetChangedErrorCode,
+              message: '',
             );
           }
           return null;
-        }
-      case ffi.PluginHostReply_PermissionDenied(:final detail):
-        if (throwOnError) {
-          throw ffi.PluginBridgeError.permissionDenied(permission: detail);
-        }
-        return null;
-      case ffi.PluginHostReply_Cancelled():
-        if (throwOnError) throw const ffi.PluginBridgeError.cancelled();
-        return null;
-      case ffi.PluginHostReply_Unavailable(:final detail):
-      case ffi.PluginHostReply_Internal(:final detail):
-      case ffi.PluginHostReply_InvalidArgument(:final detail):
-      case ffi.PluginHostReply_FailedPrecondition(:final detail):
-      case ffi.PluginHostReply_ResourceExhausted(:final detail):
-      case ffi.PluginHostReply_Unimplemented(:final detail):
-        if (throwOnError) {
-          throw ffi.PluginBridgeError.appError(
-            code: 'unavailable',
-            message: detail,
-          );
-        }
-        return null;
-      case ffi.PluginHostReply_DeadlineExceeded():
-        if (throwOnError) throw const ffi.PluginBridgeError.deadlineExceeded();
-        return null;
-      default:
-        if (throwOnError) {
-          throw const ffi.PluginBridgeError.appError(
-            code: 'unavailable',
-            message: 'Unexpected host reply',
-          );
-        }
-        return null;
+        case ffi.PluginHostReply_PermissionDenied(:final detail):
+          if (throwOnError) {
+            throw ffi.PluginBridgeError.permissionDenied(permission: detail);
+          }
+          return null;
+        case ffi.PluginHostReply_Cancelled():
+          if (throwOnError) throw const ffi.PluginBridgeError.cancelled();
+          return null;
+        case ffi.PluginHostReply_Unavailable(:final detail):
+        case ffi.PluginHostReply_Internal(:final detail):
+        case ffi.PluginHostReply_InvalidArgument(:final detail):
+        case ffi.PluginHostReply_FailedPrecondition(:final detail):
+        case ffi.PluginHostReply_ResourceExhausted(:final detail):
+        case ffi.PluginHostReply_Unimplemented(:final detail):
+          if (throwOnError) {
+            throw ffi.PluginBridgeError.appError(
+              code: 'unavailable',
+              message: detail,
+            );
+          }
+          return null;
+        case ffi.PluginHostReply_DeadlineExceeded():
+          if (throwOnError) throw const ffi.PluginBridgeError.deadlineExceeded();
+          return null;
+        default:
+          if (throwOnError) {
+            throw const ffi.PluginBridgeError.appError(
+              code: 'unavailable',
+              message: 'Unexpected host reply',
+            );
+          }
+          return null;
+      }
+    } finally {
+      if (_depsLatestReq[cacheKey] == reqToken) {
+        _depsLatestReq.remove(cacheKey);
+      }
     }
   }
 
@@ -420,6 +483,7 @@ final class PluginProbesDepsRunner {
     required PluginDepCheckReport report,
     required List<String> selectedTools,
     BigInt? expectedGeneration,
+    String? expectedTargetIdentity,
     PluginSudoPrompt? sudoPrompt,
     PluginJobLineCallback? onLine,
   }) {
@@ -438,6 +502,27 @@ final class PluginProbesDepsRunner {
           permission: 'server:$serverId',
         );
       }
+      final expectedIdentity = expectedTargetIdentity ?? report.targetIdentity;
+      void verifyTargetUnchanged() {
+        if (expectedIdentity == null) {
+          if (serverId != LocalDevice.id) {
+            throw const ffi.PluginBridgeError.appError(
+              code: PluginCapabilityBridge.targetChangedErrorCode,
+              message: '',
+            );
+          }
+          return;
+        }
+        final currentIdentity = _residentScopeFor(container, serverId);
+        if (currentIdentity != expectedIdentity) {
+          throw const ffi.PluginBridgeError.appError(
+            code: PluginCapabilityBridge.targetChangedErrorCode,
+            message: '',
+          );
+        }
+      }
+
+      verifyTargetUnchanged();
       final plan = await planDependencyInstall(
         pluginId: pluginId,
         report: report,
@@ -454,6 +539,7 @@ final class PluginProbesDepsRunner {
       if (cancel.isCancelled) {
         throw const ffi.PluginBridgeError.cancelled();
       }
+      verifyTargetUnchanged();
       onLine?.call(
         report.host.isRoot
             ? '# ${plan.displayCommand}'
@@ -471,6 +557,7 @@ final class PluginProbesDepsRunner {
           emitCommandHeader: false,
           onJobLine: onLine,
           cancel: cancel,
+          expectedTargetIdentity: expectedIdentity,
         );
       } finally {
         // Any root execution attempt (including partial failure, cancel, or
@@ -480,6 +567,13 @@ final class PluginProbesDepsRunner {
       switch (reply) {
         case ffi.PluginHostReply_ExitCode(:final status):
           return status;
+        case ffi.PluginHostReply_FailedPrecondition(
+              detail: PluginCapabilityBridge.targetChangedPreconditionDetail,
+            ):
+          throw const ffi.PluginBridgeError.appError(
+            code: PluginCapabilityBridge.targetChangedErrorCode,
+            message: '',
+          );
         case ffi.PluginHostReply_Cancelled():
           throw const ffi.PluginBridgeError.cancelled();
         case ffi.PluginHostReply_PermissionDenied(:final detail):

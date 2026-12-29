@@ -1,4 +1,12 @@
-//! Lightweight locale parsing and string lookup helpers for Wasm plugins.
+//! Lightweight locale parsing, typed localization tables, and formatting
+//! helpers for Wasm plugins.
+
+use std::fmt::{Display, Write};
+
+sbm_plugin_sdk_macros::define_common_l10n!("l10n.toml");
+
+/// Number of supported ServerBox UI locales (`Lang::ALL.len()`).
+pub const LANG_COUNT: usize = 17;
 
 /// Supported ServerBox UI languages aligned with `lib/l10n/*.arb`.
 #[non_exhaustive]
@@ -25,6 +33,51 @@ pub enum Lang {
 }
 
 impl Lang {
+    /// Canonical list of all supported locales; indices match [`Lang::index`].
+    pub const ALL: [Self; LANG_COUNT] = [
+        Self::En,
+        Self::Zh,
+        Self::ZhTw,
+        Self::Az,
+        Self::De,
+        Self::Es,
+        Self::Fa,
+        Self::Fr,
+        Self::Id,
+        Self::It,
+        Self::Ja,
+        Self::Ko,
+        Self::Nl,
+        Self::Pt,
+        Self::Ru,
+        Self::Tr,
+        Self::Uk,
+    ];
+
+    /// Dense index `0..LANG_COUNT` into generated `&[&str; LANG_COUNT]` tables.
+    #[inline]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::En => 0,
+            Self::Zh => 1,
+            Self::ZhTw => 2,
+            Self::Az => 3,
+            Self::De => 4,
+            Self::Es => 5,
+            Self::Fa => 6,
+            Self::Fr => 7,
+            Self::Id => 8,
+            Self::It => 9,
+            Self::Ja => 10,
+            Self::Ko => 11,
+            Self::Nl => 12,
+            Self::Pt => 13,
+            Self::Ru => 14,
+            Self::Tr => 15,
+            Self::Uk => 16,
+        }
+    }
+
     /// Parses a BCP 47 locale tag (case-insensitive, `-` or `_` separator).
     /// Unknown tags fall back to [`Lang::En`].
     pub fn from_tag(tag: &str) -> Self {
@@ -123,6 +176,55 @@ pub fn pick_zh<'a>(lang: Lang, en: &'a str, zh: &'a str) -> &'a str {
     }
 }
 
+/// Single-pass `{name}` template formatter for localized plugin strings.
+///
+/// Supports `{{` and `}}` escapes for literal braces and writes formatted
+/// `Display` arguments directly into the output buffer without intermediate
+/// allocations or re-scanning substituted values.
+pub fn format_display(template: &str, args: &[(&str, &dyn Display)]) -> String {
+    let mut out = String::with_capacity(template.len() + args.len() * 8);
+    let bytes = template.as_bytes();
+    let mut i = 0;
+    let mut lit_start = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                    out.push_str(&template[lit_start..i]);
+                    out.push('{');
+                    i += 2;
+                    lit_start = i;
+                    continue;
+                }
+                if let Some(rel_end) = template[i + 1..].find('}') {
+                    let name = &template[i + 1..i + 1 + rel_end];
+                    if let Some((_, val)) = args.iter().find(|(k, _)| *k == name) {
+                        out.push_str(&template[lit_start..i]);
+                        let _ = write!(out, "{val}");
+                        i += rel_end + 2;
+                        lit_start = i;
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+            b'}' if i + 1 < bytes.len() && bytes[i + 1] == b'}' => {
+                out.push_str(&template[lit_start..i]);
+                out.push('}');
+                i += 2;
+                lit_start = i;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    if lit_start < bytes.len() {
+        out.push_str(&template[lit_start..]);
+    }
+    out
+}
+
 /// Picks between English, Simplified Chinese, and Traditional Chinese text.
 pub fn pick_zh_tw<'a>(lang: Lang, en: &'a str, zh: &'a str, zh_tw: &'a str) -> &'a str {
     match lang {
@@ -165,5 +267,31 @@ mod tests {
         assert_eq!(pick(Lang::ZhTw, &table, "Battery"), "电池");
         assert_eq!(pick(Lang::Ja, &table, "Battery"), "バッテリー");
         assert_eq!(pick(Lang::De, &table, "Battery"), "Battery");
+    }
+
+    #[test]
+    fn lang_all_and_index_are_bijective() {
+        assert_eq!(Lang::ALL.len(), LANG_COUNT);
+        for (i, lang) in Lang::ALL.iter().enumerate() {
+            assert_eq!(lang.index(), i);
+            assert_eq!(Lang::from_tag(lang.tag()), *lang);
+        }
+    }
+
+    #[test]
+    fn format_display_handles_order_duplicates_braces_and_no_cross_substitution() {
+        let out = format_display(
+            "{b} -> {a} ({a}) {{lit}}",
+            &[("a", &"{b}"), ("b", &42usize)],
+        );
+        assert_eq!(out, "42 -> {b} ({b}) {lit}");
+
+        let utf8 = format_display(
+            "温度 {temp}°C · {{{{raw}}}} · {missing} · فارسی",
+            &[("temp", &65u32)],
+        );
+        assert_eq!(utf8, "温度 65°C · {{raw}} · {missing} · فارسی");
+
+        assert_eq!(format_display("纯文本 / plain", &[]), "纯文本 / plain");
     }
 }

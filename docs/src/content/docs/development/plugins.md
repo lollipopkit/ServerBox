@@ -144,6 +144,25 @@ Depend on `crates/sbm_plugin_sdk` (`0.2+`, zero host dependencies) to return typ
 - Use trailing `UiNode::empty_builder(title).subtitle(...).action(label, action).build()` for blocking states such as missing tools or `Root required` prompts so the host centers them cleanly.
 - Use `sbm_plugin_sdk::define_store!` for typed default-bucket and named-bucket access over `sbm:app/store`.
 
+### Localization (`l10n.toml`)
+
+Read the active host locale via `Lang::from_tag(&host::locale())` (`sbm_plugin_sdk::i18n::Lang` supports all 17 ServerBox locales). Plugins store all 17 translations in `l10n.toml` (with `{name}` placeholders and `{{`/`}}` escapes for literal braces) and load them directly at compile time via `sbm_plugin_sdk::define_l10n!` — no generated Rust files to commit, zero runtime TOML overhead, and automatic rebuilds whenever `l10n.toml` changes:
+
+```rust
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
+
+let t = l10n::L10n(lang);
+let c = t.common(); // shared UI strings from crates/sbm_plugin_sdk/l10n.toml
+```
+
+Missing locales, unknown locales, invalid identifiers, and placeholder mismatches fail compilation immediately. For first-party bundled plugins, also audit glossary compliance, unused keys, manifest translations, and legacy calls with:
+
+```sh
+python3 scripts/check-l10n.py --plugins-only
+```
+
 ## Build, test, package, and hot reload
 
 Ensure the `wasm32-wasip2` target is installed (`rustup target add wasm32-wasip2`), then:

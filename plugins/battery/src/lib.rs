@@ -9,15 +9,19 @@
 //! - `ui.spec` / `ui.action`: Reactive battery detail page with charge history
 //!   chart and per-battery status list.
 
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 pub mod model;
 
+use l10n::L10n;
 use model::{BatteryItem, BatteryStatus};
 #[cfg(target_arch = "wasm32")]
 use model::summarize;
 use sbm_plugin_sdk::{
     UiActionResult, UiActionSpec, UiChartSeries, UiDerived, UiDerivedOp, UiHeaderAction, UiNode,
     UiSpec, UiTone,
-    i18n::{Lang, pick_zh_tw},
+    i18n::Lang,
 };
 use serde_json::{Value, json};
 
@@ -36,51 +40,42 @@ fn patch_from(obj: Value) -> UiActionResult {
 pub use sbm_plugin_sdk::text::truncate_utf8;
 
 fn battery_status_label(status: BatteryStatus, lang: Lang) -> &'static str {
+    let t = L10n(lang);
     match status {
-        BatteryStatus::Charging => pick_zh_tw(lang, "Charging", "充电中", "充電中"),
-        BatteryStatus::Discharging => pick_zh_tw(lang, "Discharging", "放电中", "放電中"),
-        BatteryStatus::Full => pick_zh_tw(lang, "Full", "已充满", "已充滿"),
-        BatteryStatus::NotCharging => pick_zh_tw(lang, "Not charging", "未充电", "未充電"),
-        BatteryStatus::Low => pick_zh_tw(lang, "Low", "电量低", "電量低"),
-        BatteryStatus::Critical => pick_zh_tw(lang, "Critical", "电量严重不足", "電量嚴重不足"),
-        BatteryStatus::PartiallyCharged => pick_zh_tw(lang, "Partially charged", "部分充电", "部分充電"),
-        BatteryStatus::Unknown => pick_zh_tw(lang, "Unknown", "未知", "未知"),
+        BatteryStatus::Charging => t.status_charging(),
+        BatteryStatus::Discharging => t.status_discharging(),
+        BatteryStatus::Full => t.status_full(),
+        BatteryStatus::NotCharging => t.status_not_charging(),
+        BatteryStatus::Low => t.status_low(),
+        BatteryStatus::Critical => t.status_critical(),
+        BatteryStatus::PartiallyCharged => t.status_partially_charged(),
+        BatteryStatus::Unknown => t.common().unknown(),
     }
 }
 
 pub fn build_spec(lang: Lang) -> UiSpec {
+    let t = L10n(lang);
     let root = UiNode::column(
         10.0,
         vec![
             UiNode::time_series_chart_builder(vec![
-                UiChartSeries::metric(
-                    pick_zh_tw(lang, "Charge", "电量", "電量"),
-                    "plugin.serverbox.battery.percent",
-                )
-                .with_tone(UiTone::Success),
+                UiChartSeries::metric(t.charge(), "plugin.serverbox.battery.percent")
+                    .with_tone(UiTone::Success),
             ])
-            .title(pick_zh_tw(lang, "Battery Charge", "电池电量", "電池電量"))
+            .title(t.battery_charge())
             .window_secs(3600)
             .unit("%")
             .y_max(100.0)
             .height(150.0)
             .build(),
-            UiNode::section_header_bound(
-                pick_zh_tw(lang, "Batteries", "电池", "電池"),
-                "rowCount",
-            ),
+            UiNode::section_header_bound(t.batteries(), "rowCount"),
             UiNode::item_list("battery_list", "rows", "id", "title")
                 .subtitle_field("subtitle")
                 .subtitle_monospace(true)
                 .badge_field("badge")
                 .tag_field("tag")
                 .meta_field("meta")
-                .empty_text(pick_zh_tw(
-                    lang,
-                    "No batteries detected on this host",
-                    "此主机未检测到电池",
-                    "此主機未偵測到電池",
-                ))
+                .empty_text(t.no_batteries())
                 .empty_icon("battery_full")
                 .build(),
         ],
@@ -91,7 +86,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .refresh_action("refresh")
         .header_action(UiHeaderAction::new(
             "refresh",
-            pick_zh_tw(lang, "Refresh", "刷新", "重新整理"),
+            t.common().refresh(),
             "refresh",
             UiActionSpec::remote("refresh"),
         ))
@@ -115,6 +110,7 @@ pub fn battery_tone(pct: Option<f64>, status: Option<BatteryStatus>) -> UiTone {
 }
 
 pub fn build_rows(batteries: &[BatteryItem], lang: Lang) -> Vec<Value> {
+    let t = L10n(lang);
     batteries
         .iter()
         .take(MAX_UI_BATTERIES)
@@ -123,11 +119,7 @@ pub fn build_rows(batteries: &[BatteryItem], lang: Lang) -> Vec<Value> {
             let status_text = battery_status_label(b.status, lang);
             let mut sub_parts = vec![status_text.to_string()];
             if let Some(c) = b.cycle {
-                sub_parts.push(match lang {
-                    Lang::Zh => format!("{c} 次循环"),
-                    Lang::ZhTw => format!("{c} 次循環"),
-                    _ => format!("{c} cycles"),
-                });
+                sub_parts.push(t.cycles_count(c));
             }
             if let Some(t) = &b.tech {
                 sub_parts.push(t.clone());
@@ -174,19 +166,12 @@ pub fn build_card_node(
                 .build(),
         );
     }
+    let t = L10n(lang);
     let caption = match (count, localized_state) {
         (1, Some(st)) if !st.is_empty() => st.to_string(),
-        (n, Some(st)) if n > 1 && !st.is_empty() => match lang {
-            Lang::Zh => format!("{n} 块电池 · {st}"),
-            Lang::ZhTw => format!("{n} 顆電池 · {st}"),
-            _ => format!("{n} batteries · {st}"),
-        },
-        (1, _) => pick_zh_tw(lang, "1 battery", "1 块电池", "1 顆電池").to_string(),
-        (n, _) => match lang {
-            Lang::Zh => format!("{n} 块电池"),
-            Lang::ZhTw => format!("{n} 顆電池"),
-            _ => format!("{n} batteries"),
-        },
+        (n, Some(st)) if n > 1 && !st.is_empty() => t.batteries_count_state(n, st),
+        (1, _) => t.one_battery().to_string(),
+        (n, _) => t.batteries_count(n),
     };
     row.push(UiNode::text(caption).style("caption").build());
     UiNode::column(
@@ -194,7 +179,7 @@ pub fn build_card_node(
         vec![
             UiNode::row(8.0, row),
             UiNode::sparkline_builder()
-                .label(pick_zh_tw(lang, "Charge", "电量", "電量"))
+                .label(t.charge())
                 .metric_key("plugin.serverbox.battery.percent")
                 .window_secs(3600)
                 .tone(battery_tone(percent, status))

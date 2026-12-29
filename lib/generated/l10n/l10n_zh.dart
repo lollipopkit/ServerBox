@@ -7469,6 +7469,27 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pluginDepsAllInstalled => '所有依赖组件已就绪';
+
+  @override
+  String get pluginDepsTargetChanged => '目标服务器配置已变更，请重新检测依赖后再安装。';
+
+  @override
+  String get drive => '硬盘';
+
+  @override
+  String get interface => '接口';
+
+  @override
+  String get link => '链路';
+
+  @override
+  String get metric => '指标';
+
+  @override
+  String get detail => '详情';
+
+  @override
+  String get guest => '虚拟机';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14941,4 +14962,25 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get pluginDepsAllInstalled => '所有依賴元件已就緒';
+
+  @override
+  String get pluginDepsTargetChanged => '目標伺服器設定已變更，請重新偵測依賴後再安裝。';
+
+  @override
+  String get drive => '硬碟';
+
+  @override
+  String get interface => '介面';
+
+  @override
+  String get link => '鏈路';
+
+  @override
+  String get metric => '指標';
+
+  @override
+  String get detail => '詳情';
+
+  @override
+  String get guest => '虛擬機器';
 }

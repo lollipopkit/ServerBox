@@ -200,20 +200,21 @@ pub fn stat_description(stat: Option<&str>) -> String {
 }
 
 pub fn stat_description_localized(stat: Option<&str>, lang: sbm_plugin_sdk::i18n::Lang) -> String {
-    use sbm_plugin_sdk::i18n::pick_zh_tw;
+    let t = crate::l10n::L10n(lang);
+    let c = t.common();
     let Some(s) = stat else {
-        return pick_zh_tw(lang, "Unknown", "未知", "未知").into();
+        return c.unknown().into();
     };
     let desc = match s.chars().next() {
-        Some('R') => pick_zh_tw(lang, "Running", "运行中", "執行中"),
-        Some('S') => pick_zh_tw(lang, "Sleeping", "睡眠", "睡眠"),
-        Some('D') => pick_zh_tw(lang, "Disk sleep", "不可中断睡眠", "不可中斷睡眠"),
-        Some('I') => pick_zh_tw(lang, "Idle", "空闲", "閒置"),
-        Some('T') => pick_zh_tw(lang, "Stopped", "已停止", "已停止"),
-        Some('t') => pick_zh_tw(lang, "Tracing stop", "跟踪停止", "追蹤停止"),
-        Some('Z') => pick_zh_tw(lang, "Zombie", "僵尸", "殭屍"),
-        Some('X') => pick_zh_tw(lang, "Dead", "已退出", "已退出"),
-        Some('W') => pick_zh_tw(lang, "Paging", "换页", "換頁"),
+        Some('R') => c.running(),
+        Some('S') => t.state_sleeping(),
+        Some('D') => t.state_disk_sleep(),
+        Some('I') => c.idle(),
+        Some('T') => c.stopped(),
+        Some('t') => t.state_tracing_stop(),
+        Some('Z') => t.state_zombie(),
+        Some('X') => t.state_dead(),
+        Some('W') => t.state_paging(),
         _ => return s.to_string(),
     };
     format!("{s} ({desc})")

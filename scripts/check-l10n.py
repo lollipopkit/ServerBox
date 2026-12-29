@@ -10,9 +10,10 @@ Checks:
   6. English-sentence leakage in non-Latin locales
 
 Usage:
-  python3 scripts/check-l10n.py                  # audit Flutter ARB + Monitor i18n
+  python3 scripts/check-l10n.py                  # audit Flutter ARB + Monitor + Plugins
   python3 scripts/check-l10n.py --app-only       # Flutter ARB only
   python3 scripts/check-l10n.py --monitor-only   # Monitor frontend only
+  python3 scripts/check-l10n.py --plugins-only   # Bundled plugins + SDK TOML only
   python3 scripts/check-l10n.py --dump LOCALE    # print all issues for a locale as JSON
 """
 
@@ -22,11 +23,18 @@ import json
 import os
 import re
 import sys
+import tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GLOSSARY_PATH = os.path.join(ROOT, "lib", "l10n", "glossary.json")
 ARB_DIR = os.path.join(ROOT, "lib", "l10n")
 MONITOR_I18N_DIR = os.path.join(ROOT, "monitor", "frontend", "src", "i18n")
+SDK_L10N_TOML = os.path.join(ROOT, "crates", "sbm_plugin_sdk", "l10n.toml")
+PLUGINS_DIR = os.path.join(ROOT, "plugins")
+PLUGIN_LOCALES = (
+    "en", "zh", "zh-TW", "az", "de", "es", "fa", "fr",
+    "id", "it", "ja", "ko", "nl", "pt", "ru", "tr", "uk",
+)
 
 NON_LATIN_LOCALES = {"zh", "zh_tw", "zh-CN", "zh-TW", "ja", "ko", "ru", "uk", "fa"}
 ENGLISH_STOPWORDS = {
@@ -47,7 +55,7 @@ def load_glossary():
 
 
 def extract_placeholders(text):
-    """Extract ICU/typesafe-i18n placeholder names (ignoring ICU plural branch words)."""
+    """Extract ICU/typesafe-i18n/plugin placeholder names (ignoring `{{`/`}}` escapes)."""
     names = set()
     # Skip nested ICU plural/select bodies' literal text; capture top-level {name} and {name, ...}
     depth = 0
@@ -56,12 +64,18 @@ def extract_placeholders(text):
     while i < n:
         ch = text[i]
         if ch == "{":
+            if depth == 0 and i + 1 < n and text[i + 1] == "{":
+                i += 2
+                continue
             if depth == 0:
                 m = re.match(r"\{([A-Za-z_][A-Za-z0-9_]*)(?::[^}]*)?(?:,|\})", text[i:])
                 if m:
                     names.add(m.group(1))
             depth += 1
         elif ch == "}":
+            if depth == 0 and i + 1 < n and text[i + 1] == "}":
+                i += 2
+                continue
             depth = max(0, depth - 1)
         i += 1
     return names
@@ -278,6 +292,336 @@ def audit_monitor(glossary):
     return report
 
 
+def audit_plugins(glossary):
+    paths = []
+    if os.path.exists(SDK_L10N_TOML):
+        paths.append(("sdk", SDK_L10N_TOML))
+    for path in sorted(glob.glob(os.path.join(PLUGINS_DIR, "*", "l10n.toml"))):
+        plugin = os.path.basename(os.path.dirname(path))
+        paths.append((plugin, path))
+
+    report = {
+        loc: {
+            "missing": [],
+            "extra": [],
+            "untranslated": [],
+            "placeholder_mismatch": [],
+            "proper_noun_drift": [],
+            "english_leak": [],
+        }
+        for loc in PLUGIN_LOCALES
+        if loc != "en"
+    }
+    expected = set(PLUGIN_LOCALES)
+
+    for scope, path in paths:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+        for key, table in data.items():
+            full_key = f"{scope}.{key}"
+            if not isinstance(table, dict):
+                report.setdefault("en", {
+                    "missing": [],
+                    "extra": [],
+                    "untranslated": [],
+                    "placeholder_mismatch": [],
+                    "proper_noun_drift": [],
+                    "english_leak": [],
+                })["missing"].append({"key": full_key, "en": "<non-table entry>"})
+                continue
+            ev = table.get("en")
+            if not isinstance(ev, str) or not ev.strip():
+                report.setdefault("en", {
+                    "missing": [],
+                    "extra": [],
+                    "untranslated": [],
+                    "placeholder_mismatch": [],
+                    "proper_noun_drift": [],
+                    "english_leak": [],
+                })["missing"].append({"key": full_key, "en": ""})
+                ev = ""
+            en_ph = extract_placeholders(ev) if ev else set()
+            for loc in PLUGIN_LOCALES:
+                if loc == "en":
+                    continue
+                issues = report[loc]
+                if loc not in table or not isinstance(table[loc], str) or not table[loc].strip():
+                    issues["missing"].append({"key": full_key, "en": ev})
+                    continue
+                dv = table[loc]
+                dv_ph = extract_placeholders(dv)
+                if en_ph != dv_ph:
+                    issues["placeholder_mismatch"].append({
+                        "key": full_key,
+                        "en_placeholders": sorted(en_ph),
+                        "loc_placeholders": sorted(dv_ph),
+                    })
+                if dv == ev and not is_allowed_verbatim(full_key, ev, loc, "plugins", glossary):
+                    issues["untranslated"].append({"key": full_key, "en": ev})
+                pn = check_proper_nouns(full_key, ev, dv, loc, glossary)
+                if pn:
+                    issues["proper_noun_drift"].append({
+                        "key": full_key,
+                        "missing_nouns": pn,
+                        "en": ev,
+                        "val": dv,
+                    })
+                leak = check_english_leak(loc, dv, glossary)
+                if leak and dv != ev:
+                    issues["english_leak"].append({
+                        "key": full_key,
+                        "words": leak,
+                        "val": dv,
+                    })
+            for extra_loc in sorted(set(table.keys()) - expected):
+                report.setdefault(
+                    extra_loc,
+                    {
+                        "missing": [],
+                        "extra": [],
+                        "untranslated": [],
+                        "placeholder_mismatch": [],
+                        "proper_noun_drift": [],
+                        "english_leak": [],
+                    },
+                )["extra"].append(f"{full_key}.{extra_loc}")
+    return report
+
+
+def strip_rust_comments_and_literals(text):
+    """Strip Rust comments and blank string/char literal contents while preserving line numbers."""
+    out = []
+    i = 0
+    n = len(text)
+
+    def emit_blank(span):
+        out.append("".join("\n" if c == "\n" else " " for c in span))
+
+    while i < n:
+        ch = text[i]
+        prev_is_ident = i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_")
+
+        if not prev_is_ident:
+            raw_r = -1
+            if ch == "r":
+                raw_r = i
+            elif ch in ("b", "c") and i + 1 < n and text[i + 1] == "r":
+                raw_r = i + 1
+            if raw_r != -1 and raw_r + 1 < n and text[raw_r + 1] in ('"', "#"):
+                j = raw_r + 1
+                while j < n and text[j] == "#":
+                    j += 1
+                if j < n and text[j] == '"':
+                    hashes = j - (raw_r + 1)
+                    closing = '"' + ("#" * hashes)
+                    end = text.find(closing, j + 1)
+                    if end == -1:
+                        emit_blank(text[i:])
+                        break
+                    end += len(closing)
+                    emit_blank(text[i:end])
+                    i = end
+                    continue
+
+        if ch == "'" or (ch == "b" and not prev_is_ident and i + 1 < n and text[i + 1] == "'"):
+            q = i if ch == "'" else i + 1
+            m_char = re.match(
+                r"'(?:\\(?:u\{[0-9A-Fa-f_]+\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'",
+                text[q:],
+            )
+            if m_char:
+                end = q + m_char.end()
+                emit_blank(text[i:end])
+                i = end
+                continue
+
+        if ch == '"' or (ch in ("b", "c") and not prev_is_ident and i + 1 < n and text[i + 1] == '"'):
+            q = i if ch == '"' else i + 1
+            j = q + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            emit_blank(text[i:j])
+            i = j
+            continue
+
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            nl = text.find("\n", i + 2)
+            if nl == -1:
+                break
+            out.append("\n")
+            i = nl + 1
+            continue
+
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if text[j] == "/" and j + 1 < n and text[j + 1] == "*":
+                    depth += 1
+                    j += 2
+                elif text[j] == "*" and j + 1 < n and text[j + 1] == "/":
+                    depth -= 1
+                    j += 2
+                else:
+                    if text[j] == "\n":
+                        out.append("\n")
+                    j += 1
+            i = j
+            continue
+
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _discover_bundled_plugin_dirs():
+    workspace_toml = os.path.join(PLUGINS_DIR, "Cargo.toml")
+    if not os.path.exists(workspace_toml):
+        return []
+    with open(workspace_toml, "rb") as f:
+        data = tomllib.load(f)
+    return [os.path.join(PLUGINS_DIR, m) for m in data.get("workspace", {}).get("members", [])]
+
+
+def find_unused_plugin_keys(toml_path, search_dirs, *, is_sdk_common=False):
+    """Return keys in `toml_path` that are never invoked in `search_dirs`."""
+    with open(toml_path, "rb") as f:
+        data = tomllib.load(f)
+    corpus_parts = []
+    for base in search_dirs:
+        if not os.path.isdir(base):
+            continue
+        for dirpath, _, filenames in os.walk(base):
+            for fname in sorted(filenames):
+                if not fname.endswith(".rs"):
+                    continue
+                full = os.path.join(dirpath, fname)
+                with open(full, encoding="utf-8") as rf:
+                    corpus_parts.append(strip_rust_comments_and_literals(rf.read()))
+    corpus = "\n".join(corpus_parts)
+    balanced_args = r"(?:[^()]|\((?:[^()]|\([^()]*\))*\))*"
+    receiver = (
+        rf"\b(?:common\s*\(\s*\)|CommonL10n\s*\({balanced_args}\)|c|common)\s*\."
+        if is_sdk_common
+        else rf"\b(?:L10n\s*\({balanced_args}\)|t|l10n)\s*\."
+    )
+    unused = []
+    for key, table in data.items():
+        if not isinstance(table, dict):
+            continue
+        en_val = table.get("en", "")
+        has_args = bool(extract_placeholders(en_val)) if isinstance(en_val, str) else False
+        call_suffix = r"\s*\(" if has_args else r"\s*\(\s*\)"
+        if not re.search(rf"{receiver}{re.escape(key)}{call_suffix}", corpus):
+            unused.append(key)
+    return unused
+
+
+def find_legacy_plugin_l10n_calls(plugin_dirs):
+    """Return diagnostics for legacy `pick_zh`/`pick_zh_tw`/`i18n::pick` calls or imports in plugins."""
+    legacy_re = re.compile(
+        r"(?:\bpick_zh(?:_tw)?|\bi18n::pick)\s*\(|"
+        r"sbm_plugin_sdk::i18n::(?:\{[^}]*\b(?:pick|pick_zh|pick_zh_tw)\b|(?:pick|pick_zh|pick_zh_tw)\b)",
+        re.DOTALL,
+    )
+    issues = []
+    for pdir in plugin_dirs:
+        src_dir = os.path.join(pdir, "src")
+        if not os.path.isdir(src_dir):
+            continue
+        for dirpath, _, filenames in os.walk(src_dir):
+            for fname in sorted(filenames):
+                if not fname.endswith(".rs"):
+                    continue
+                full = os.path.join(dirpath, fname)
+                with open(full, encoding="utf-8") as rf:
+                    text = strip_rust_comments_and_literals(rf.read())
+                rel = os.path.relpath(full, ROOT)
+                for m in legacy_re.finditer(text):
+                    line_no = text.count("\n", 0, m.start()) + 1
+                    issues.append(
+                        f"{rel}:{line_no}: legacy `pick`/`pick_zh`/`pick_zh_tw` call or import found in bundled plugin"
+                    )
+    return issues
+
+
+def _check_manifest_localized(rel_dir, label, val, expected_locales, issues):
+    if not isinstance(val, dict):
+        issues.append(f"{rel_dir}/manifest.json.{label}: expected 17-locale object")
+        return
+    missing = [
+        loc for loc in PLUGIN_LOCALES
+        if loc not in val or not isinstance(val[loc], str) or not val[loc].strip()
+    ]
+    extra = sorted(set(val.keys()) - expected_locales)
+    if missing:
+        issues.append(f"{rel_dir}/manifest.json.{label}: missing or empty locales: {', '.join(missing)}")
+    if extra:
+        issues.append(f"{rel_dir}/manifest.json.{label}: unknown locales: {', '.join(extra)}")
+
+
+def audit_plugin_sources():
+    """Verify bundled plugin l10n hygiene: catalog presence, zero unused keys, zero legacy calls."""
+    issues = []
+    plugin_dirs = _discover_bundled_plugin_dirs()
+    expected_locales = set(PLUGIN_LOCALES)
+
+    stale_sdk = os.path.join(ROOT, "crates", "sbm_plugin_sdk", "src", "i18n", "common.rs")
+    if os.path.exists(stale_sdk):
+        issues.append(
+            "crates/sbm_plugin_sdk/src/i18n/common.rs: stale generated file (use define_common_l10n!)"
+        )
+
+    if os.path.exists(SDK_L10N_TOML):
+        unused_sdk = find_unused_plugin_keys(
+            SDK_L10N_TOML,
+            [os.path.join(ROOT, "crates", "sbm_plugin_sdk", "src")]
+            + [os.path.join(p, "src") for p in plugin_dirs],
+            is_sdk_common=True,
+        )
+        if unused_sdk:
+            issues.append(f"crates/sbm_plugin_sdk/l10n.toml: unused keys: {', '.join(unused_sdk)}")
+
+    for pdir in plugin_dirs:
+        rel_dir = os.path.relpath(pdir, ROOT)
+        toml_path = os.path.join(pdir, "l10n.toml")
+        stale_rs = os.path.join(pdir, "src", "l10n.rs")
+        if os.path.exists(stale_rs):
+            issues.append(f"{rel_dir}/src/l10n.rs: stale generated file (use define_l10n!)")
+        if not os.path.exists(toml_path):
+            issues.append(f"{rel_dir}/l10n.toml: missing bundled plugin catalog")
+            continue
+        unused = find_unused_plugin_keys(toml_path, [os.path.join(pdir, "src")], is_sdk_common=False)
+        if unused:
+            issues.append(f"{rel_dir}/l10n.toml: unused keys: {', '.join(unused)}")
+
+        manifest_path = os.path.join(pdir, "manifest.json")
+        if os.path.exists(manifest_path):
+            with open(manifest_path, encoding="utf-8") as mf:
+                manifest = json.load(mf)
+            for field in ("title", "description"):
+                _check_manifest_localized(rel_dir, field, manifest.get(field), expected_locales, issues)
+            for dep in manifest.get("dependencies", []):
+                if "purpose" in dep:
+                    tool = dep.get("tool", "?")
+                    _check_manifest_localized(
+                        rel_dir,
+                        f"dependencies[{tool}].purpose",
+                        dep.get("purpose"),
+                        expected_locales,
+                        issues,
+                    )
+
+    issues.extend(find_legacy_plugin_l10n_calls(plugin_dirs))
+    return issues
+
+
 def print_summary(title, report):
     print(f"=== {title} ===")
     total_issues = 0
@@ -298,23 +642,47 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--app-only", action="store_true")
     ap.add_argument("--monitor-only", action="store_true")
+    ap.add_argument("--plugins-only", action="store_true")
     ap.add_argument("--dump", help="Dump full JSON issues for a specific locale (or 'all')")
-    ap.add_argument("--domain", choices=["app", "monitor"], default="app")
+    ap.add_argument("--domain", choices=["app", "monitor", "plugins"], default=None)
     args = ap.parse_args()
 
     glossary = load_glossary()
 
     if args.dump:
-        rep = audit_arb(glossary) if args.domain == "app" else audit_monitor(glossary)
+        domain = args.domain
+        if domain is None:
+            if args.plugins_only:
+                domain = "plugins"
+            elif args.monitor_only:
+                domain = "monitor"
+            else:
+                domain = "app"
+        if domain == "app":
+            rep = audit_arb(glossary)
+        elif domain == "monitor":
+            rep = audit_monitor(glossary)
+        else:
+            rep = audit_plugins(glossary)
         out = rep if args.dump == "all" else {args.dump: rep.get(args.dump, {})}
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return
 
+    run_all = not (args.app_only or args.monitor_only or args.plugins_only)
     total = 0
-    if not args.monitor_only:
+    if run_all or args.app_only:
         total += print_summary("Flutter ARB (lib/l10n)", audit_arb(glossary))
-    if not args.app_only:
+    if run_all or args.monitor_only:
         total += print_summary("Monitor Frontend (monitor/frontend/src/i18n)", audit_monitor(glossary))
+    if run_all or args.plugins_only:
+        total += print_summary("Bundled Plugins (l10n.toml)", audit_plugins(glossary))
+        src_issues = audit_plugin_sources()
+        if src_issues:
+            print("=== Bundled Plugins Source Hygiene ===")
+            for item in src_issues:
+                print(f"  {item}")
+            print(f"Total Bundled Plugins source issues: {len(src_issues)}\n")
+            total += len(src_issues)
 
     sys.exit(1 if total > 0 else 0)
 

@@ -10,13 +10,17 @@
 //!   stats, on-demand root elevation banner (Linux/BSD DMI), slot filter,
 //!   per-slot list, and detailed DIMM inspector sheet.
 
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 pub mod model;
 
+use l10n::L10n;
 use model::{MemoryInventory, MemorySlot, format_bytes, format_voltage, sanitize_username};
 use sbm_plugin_sdk::{
     UiActionResult, UiActionSpec, UiDerived, UiDerivedOp, UiHeaderAction, UiNode, UiOption,
     UiSheetSpec, UiSpec, UiTone,
-    i18n::{Lang, pick_zh_tw},
+    i18n::Lang,
 };
 use serde_json::{Value, json};
 
@@ -31,57 +35,34 @@ fn patch_from(obj: Value) -> UiActionResult {
 pub use sbm_plugin_sdk::text::truncate_utf8;
 
 fn default_locked_hint(lang: Lang) -> &'static str {
-    pick_zh_tw(
-        lang,
-        "Root privileges are required to read physical memory modules.",
-        "读取物理内存条信息需要 root 权限。",
-        "讀取實體記憶體條資訊需要 root 權限。",
-    )
+    L10n(lang).locked_hint_default()
 }
 
 pub fn dmi_access_hint(locked_user: Option<&str>, lang: Lang) -> String {
+    let t = L10n(lang);
     if let Some(user) = locked_user.and_then(sanitize_username) {
         // Linux sysfs (`kernfs`) supports chgrp/chmod on /sys/firmware/dmi/tables/DMI
         // (unlike POSIX ACL `setfacl`, which kernfs rejects with EOPNOTSUPP).
         // Use `<group>` rather than assuming a group shares the username.
-        return match lang {
-            Lang::Zh => format!(
-                "请以 root 运行、为 {user} 配置 sudo，或授予其所属组读取权限（如 chgrp <group> /sys/firmware/dmi/tables/DMI && chmod 0440 /sys/firmware/dmi/tables/DMI）。"
-            ),
-            Lang::ZhTw => format!(
-                "請以 root 執行、為 {user} 設定 sudo，或授予其所屬群組讀取權限（如 chgrp <group> /sys/firmware/dmi/tables/DMI && chmod 0440 /sys/firmware/dmi/tables/DMI）。"
-            ),
-            _ => format!(
-                "Run as root, configure sudo for {user}, or grant a group containing {user} read access (e.g. chgrp <group> /sys/firmware/dmi/tables/DMI && chmod 0440 /sys/firmware/dmi/tables/DMI)."
-            ),
-        };
+        return t.dmi_access_hint_user(user);
     }
-    pick_zh_tw(
-        lang,
-        "Run as root or connect with an account that has sudo privileges.",
-        "请以 root 运行，或使用具备 sudo 权限的账号连接。",
-        "請以 root 執行，或使用具備 sudo 權限的帳號連接。",
-    )
-    .to_string()
+    t.dmi_access_hint_generic().to_string()
 }
 
 pub fn build_spec(lang: Lang) -> UiSpec {
+    let t = L10n(lang);
+    let c = t.common();
     let root = UiNode::cond("dmiLocked")
         .truthy(true)
         .then(vec![
-            UiNode::empty_builder(pick_zh_tw(
-                lang,
-                "Root required",
-                "需要 root 权限",
-                "需要 root 權限",
-            ))
-            .subtitle_key("lockedHint")
-            .icon("lock")
-            .action(
-                pick_zh_tw(lang, "Unlock", "解锁", "解鎖"),
-                UiActionSpec::remote("load_root").with_send_keys(["lockedUser"]),
-            )
-            .build(),
+            UiNode::empty_builder(c.root_required())
+                .subtitle_key("lockedHint")
+                .icon("lock")
+                .action(
+                    c.unlock(),
+                    UiActionSpec::remote("load_root").with_send_keys(["lockedUser"]),
+                )
+                .build(),
         ])
         .otherwise(vec![UiNode::column(
             10.0,
@@ -89,48 +70,33 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 UiNode::row(
                     8.0,
                     vec![
-                        UiNode::stat(pick_zh_tw(lang, "Slots", "插槽", "插槽"))
+                        UiNode::stat(t.slots())
                             .value_key("slotsValue")
                             .delta_key("slotsDelta")
                             .build(),
-                        UiNode::stat(pick_zh_tw(lang, "Capacity", "容量", "容量"))
+                        UiNode::stat(t.capacity())
                             .value_key("capacityValue")
                             .delta_key("capacityDelta")
                             .build(),
-                        UiNode::stat(pick_zh_tw(lang, "Speed", "频率", "頻率"))
+                        UiNode::stat(t.speed())
                             .value_key("speedValue")
                             .delta_key("speedDelta")
                             .build(),
                     ],
                 ),
-                UiNode::search_bar(
-                    "mem_search",
-                    "query",
-                    pick_zh_tw(
-                        lang,
-                        "Filter by vendor, model, locator, or type...",
-                        "按厂商、型号、插槽或规格筛选...",
-                        "依廠商、型號、插槽或規格篩選...",
-                    ),
-                ),
+                UiNode::search_bar("mem_search", "query", t.filter_placeholder()),
                 UiNode::chip_group(
                     "slot_filter",
                     vec![
-                        UiOption::new("all", pick_zh_tw(lang, "All", "全部", "全部")),
-                        UiOption::new(
-                            "installed",
-                            pick_zh_tw(lang, "Installed", "已安装", "已安裝"),
-                        ),
-                        UiOption::new("empty", pick_zh_tw(lang, "Empty", "空插槽", "空插槽")),
+                        UiOption::new("all", c.all()),
+                        UiOption::new("installed", t.installed()),
+                        UiOption::new("empty", t.empty_filter()),
                     ],
                 )
                 .selected(["all"])
                 .bind("slotFilter")
                 .build(),
-                UiNode::section_header_bound(
-                    pick_zh_tw(lang, "Memory Modules", "内存条", "記憶體模組"),
-                    "filteredCount",
-                ),
+                UiNode::section_header_bound(t.memory_modules(), "filteredCount"),
                 UiNode::item_list("mem_slot_list", "filteredRows", "id", "title")
                     .subtitle_field("subtitle")
                     .subtitle_monospace(true)
@@ -142,12 +108,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                             .with_from_row("id", "id")
                             .with_send_keys(["rawInventoryJson"]),
                     )
-                    .empty_text(pick_zh_tw(
-                        lang,
-                        "No physical memory module data available on this host",
-                        "此主机无可用物理内存条信息",
-                        "此主機無可用實體記憶體條資訊",
-                    ))
+                    .empty_text(t.no_memory_data())
                     .empty_icon("memory_alt")
                     .build(),
             ],
@@ -155,19 +116,14 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .build();
 
     let inspect_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "Memory Module", "内存条详情", "記憶體模組詳情"),
+        t.memory_module_sheet_title(),
         UiNode::column(
             8.0,
             vec![
                 UiNode::text_bound("sheetTitle").style("title").build(),
                 UiNode::item_list("mem_facts", "sheetFacts", "id", "k")
                     .badge_field("v")
-                    .empty_text(pick_zh_tw(
-                        lang,
-                        "No module details available",
-                        "暂无详情数据",
-                        "暫無詳情資料",
-                    ))
+                    .empty_text(t.no_module_details())
                     .build(),
             ],
         ),
@@ -178,7 +134,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .refresh_action("refresh")
         .header_action(UiHeaderAction::new(
             "refresh",
-            pick_zh_tw(lang, "Refresh", "刷新", "重新整理"),
+            c.refresh(),
             "refresh",
             UiActionSpec::remote("refresh"),
         ))
@@ -227,10 +183,7 @@ fn slot_title_and_source(slot: &MemorySlot, lang: Lang) -> (String, TitleSource)
         if let Some(loc) = slot.locator.as_deref().or(slot.bank_locator.as_deref()) {
             return (loc.to_string(), TitleSource::Locator);
         }
-        return (
-            pick_zh_tw(lang, "Empty slot", "空插槽", "空插槽").to_string(),
-            TitleSource::None,
-        );
+        return (L10n(lang).empty_slot().to_string(), TitleSource::None);
     }
     let mut vendor_part = Vec::new();
     if let Some(m) = &slot.manufacturer {
@@ -255,7 +208,8 @@ fn slot_title_and_source(slot: &MemorySlot, lang: Lang) -> (String, TitleSource)
 }
 
 pub fn build_rows(inv: &MemoryInventory, lang: Lang) -> Vec<Value> {
-    let empty_label = pick_zh_tw(lang, "Empty", "空闲", "空閒");
+    let t = L10n(lang);
+    let empty_label = t.empty_badge();
     let mut rows: Vec<Value> = inv
         .slots
         .iter()
@@ -263,10 +217,7 @@ pub fn build_rows(inv: &MemoryInventory, lang: Lang) -> Vec<Value> {
         .map(|slot| {
             let (title, source) = slot_title_and_source(slot, lang);
             if !slot.populated {
-                let mut sub = vec![
-                    pick_zh_tw(lang, "No module installed", "未安装内存条", "未安裝記憶體條")
-                        .to_string(),
-                ];
+                let mut sub = vec![t.no_module_installed().to_string()];
                 if let Some(bank) = &slot.bank_locator
                     && slot.locator.is_some()
                     && slot.locator.as_deref() != Some(bank.as_str())
@@ -304,11 +255,7 @@ pub fn build_rows(inv: &MemoryInventory, lang: Lang) -> Vec<Value> {
                 sub.push(format_voltage(mv));
             }
             if let Some(rated) = slot.rated_speed_mts {
-                sub.push(match lang {
-                    Lang::Zh => format!("标称 {rated} MT/s"),
-                    Lang::ZhTw => format!("標稱 {rated} MT/s"),
-                    _ => format!("Rated {rated} MT/s"),
-                });
+                sub.push(t.rated_speed_value(rated));
             }
 
             let badge = if slot.size_bytes > 0 {
@@ -347,12 +294,8 @@ pub fn build_rows(inv: &MemoryInventory, lang: Lang) -> Vec<Value> {
             let slot_num = inv.slots.len() + i + 1;
             rows.push(json!({
                 "id": format!("empty:{slot_num}"),
-                "title": match lang {
-                    Lang::Zh => format!("空插槽 #{slot_num}"),
-                    Lang::ZhTw => format!("空插槽 #{slot_num}"),
-                    _ => format!("Empty Slot #{slot_num}"),
-                },
-                "subtitle": pick_zh_tw(lang, "No module installed", "未安装内存条", "未安裝記憶體條"),
+                "title": t.empty_slot_numbered(slot_num),
+                "subtitle": t.no_module_installed(),
                 "badge": empty_label,
                 "tag": "",
                 "meta": "",
@@ -364,25 +307,20 @@ pub fn build_rows(inv: &MemoryInventory, lang: Lang) -> Vec<Value> {
 }
 
 pub fn build_refresh_patch(inv: &MemoryInventory, lang: Lang) -> UiActionResult {
+    let t = L10n(lang);
     let installed = inv.populated_count();
     let slots_value = match inv.effective_total_slots() {
         Some(total) => format!("{installed} / {total}"),
-        None if inv.unified && installed > 0 => {
-            pick_zh_tw(lang, "Unified", "统一内存", "統一記憶體").to_string()
-        }
+        None if inv.unified && installed > 0 => t.unified_memory().to_string(),
         None if installed > 0 => format!("{installed}"),
         None => "--".to_string(),
     };
     let slots_delta = if let Some(total) = inv.effective_total_slots() {
         let empty = total.saturating_sub(installed as u32);
         if empty == 0 {
-            pick_zh_tw(lang, "Full", "已插满", "已插滿").to_string()
+            t.slots_full().to_string()
         } else {
-            match lang {
-                Lang::Zh => format!("{empty} 空闲"),
-                Lang::ZhTw => format!("{empty} 空閒"),
-                _ => format!("{empty} free"),
-            }
+            t.slots_free_count(empty)
         }
     } else {
         String::new()
@@ -397,11 +335,7 @@ pub fn build_refresh_patch(inv: &MemoryInventory, lang: Lang) -> UiActionResult 
     let capacity_delta = inv
         .max_capacity_bytes
         .filter(|&m| m >= total_bytes && m > 0)
-        .map(|m| match lang {
-            Lang::Zh => format!("最大 {}", format_bytes(m)),
-            Lang::ZhTw => format!("最大 {}", format_bytes(m)),
-            _ => format!("Max {}", format_bytes(m)),
-        })
+        .map(|m| t.max_capacity_delta(format_bytes(m)))
         .unwrap_or_default();
 
     let speed_value = match inv.operating_speed_mts() {
@@ -472,15 +406,14 @@ pub fn build_inspect_patch(payload: &Value, lang: Lang) -> UiActionResult {
         .and_then(|raw| serde_json::from_str(raw).ok())
         .unwrap_or_default();
 
+    let t = L10n(lang);
+    let c = t.common();
     let synthesized_empty = target_id
         .strip_prefix("empty:")
         .and_then(|num| num.parse::<u32>().ok())
         .map(|num| MemorySlot {
             id: target_id.to_string(),
-            locator: Some(match lang {
-                Lang::Zh | Lang::ZhTw => format!("空插槽 #{num}"),
-                _ => format!("Empty Slot #{num}"),
-            }),
+            locator: Some(t.empty_slot_numbered(num)),
             populated: false,
             ..MemorySlot::default()
         });
@@ -505,76 +438,55 @@ pub fn build_inspect_patch(payload: &Value, lang: Lang) -> UiActionResult {
     };
 
     if let Some(loc) = &slot.locator {
-        push_fact(pick_zh_tw(lang, "Slot", "插槽", "插槽"), loc.clone());
+        push_fact(t.fact_slot(), loc.clone());
     }
     if let Some(bank) = &slot.bank_locator {
-        push_fact(pick_zh_tw(lang, "Bank", "通道 / Bank", "通道 / Bank"), bank.clone());
+        push_fact(t.fact_bank(), bank.clone());
     }
     if !slot.populated {
-        push_fact(
-            pick_zh_tw(lang, "Status", "状态", "狀態"),
-            pick_zh_tw(lang, "Empty", "空闲", "空閒").to_string(),
-        );
+        push_fact(c.status(), t.empty_badge().to_string());
         if let Some(ff) = &slot.form_factor {
-            push_fact(
-                pick_zh_tw(lang, "Form Factor", "外形规格", "外形規格"),
-                ff.clone(),
-            );
+            push_fact(t.fact_form_factor(), ff.clone());
         }
     } else {
         if let Some(mfg) = &slot.manufacturer {
-            push_fact(pick_zh_tw(lang, "Manufacturer", "厂商", "廠商"), mfg.clone());
+            push_fact(t.fact_manufacturer(), mfg.clone());
         }
         if let Some(pn) = &slot.part_number {
-            push_fact(pick_zh_tw(lang, "Part Number", "型号", "型號"), pn.clone());
+            push_fact(t.fact_part_number(), pn.clone());
         }
         if slot.size_bytes > 0 {
-            push_fact(
-                pick_zh_tw(lang, "Capacity", "容量", "容量"),
-                format_bytes(slot.size_bytes),
-            );
+            push_fact(t.capacity(), format_bytes(slot.size_bytes));
         }
         if let Some(ty) = &slot.mem_type {
-            push_fact(pick_zh_tw(lang, "Type", "类型", "類型"), ty.clone());
+            push_fact(c.type_label(), ty.clone());
         }
         if let Some(ff) = &slot.form_factor {
-            push_fact(pick_zh_tw(lang, "Form Factor", "外形规格", "外形規格"), ff.clone());
+            push_fact(t.fact_form_factor(), ff.clone());
         }
         if let Some(speed) = slot.speed_mts {
-            push_fact(
-                pick_zh_tw(lang, "Operating Speed", "运行频率", "執行頻率"),
-                format!("{speed} MT/s"),
-            );
+            push_fact(t.fact_operating_speed(), format!("{speed} MT/s"));
         }
         if let Some(rated) = slot.rated_speed_mts {
-            push_fact(
-                pick_zh_tw(lang, "Rated Speed", "标称频率", "標稱頻率"),
-                format!("{rated} MT/s"),
-            );
+            push_fact(t.fact_rated_speed(), format!("{rated} MT/s"));
         }
         if let Some(mv) = slot.voltage_mv {
-            push_fact(
-                pick_zh_tw(lang, "Voltage", "电压", "電壓"),
-                format_voltage(mv),
-            );
+            push_fact(t.fact_voltage(), format_voltage(mv));
         }
     }
     if let Some(ecc) = &inv.ecc {
         // Avoid setting badge == title ("ECC" == "ECC"), which renderers hide.
         let ecc_display = if ecc.eq_ignore_ascii_case("ecc") {
-            pick_zh_tw(lang, "Enabled", "已启用", "已啟用").to_string()
+            c.enabled().to_string()
         } else if ecc.eq_ignore_ascii_case("none") {
-            pick_zh_tw(lang, "None", "无", "無").to_string()
+            c.none().to_string()
         } else {
             ecc.clone()
         };
         push_fact("ECC", ecc_display);
     }
     if let Some(max) = inv.max_capacity_bytes {
-        push_fact(
-            pick_zh_tw(lang, "Max Supported", "最大支持容量", "最大支援容量"),
-            format_bytes(max),
-        );
+        push_fact(t.fact_max_supported(), format_bytes(max));
     }
 
     patch_from(json!({
@@ -592,6 +504,7 @@ pub fn build_card_node(
     requires_root: bool,
     lang: Lang,
 ) -> UiNode {
+    let t = L10n(lang);
     if installed_count == 0 {
         if requires_root {
             return UiNode::row(
@@ -601,14 +514,9 @@ pub fn build_card_node(
                         .icon("lock")
                         .tone(UiTone::Warning)
                         .build(),
-                    UiNode::text(pick_zh_tw(
-                        lang,
-                        "Root required",
-                        "需要 root 权限",
-                        "需要 root 權限",
-                    ))
-                    .style("caption")
-                    .build(),
+                    UiNode::text(t.common().root_required())
+                        .style("caption")
+                        .build(),
                 ],
             );
         }
@@ -627,24 +535,16 @@ pub fn build_card_node(
     if let Some(total) = total_slots.filter(|&t| t > 0) {
         let shown_total = total.max(installed_count as u32);
         row.push(
-            UiNode::badge(match lang {
-                Lang::Zh => format!("{installed_count}/{shown_total} 插槽"),
-                Lang::ZhTw => format!("{installed_count}/{shown_total} 插槽"),
-                _ => format!("{installed_count}/{shown_total} slots"),
-            })
-            .tone(UiTone::Neutral)
-            .build(),
+            UiNode::badge(t.card_slots_ratio(installed_count, shown_total))
+                .tone(UiTone::Neutral)
+                .build(),
         );
     }
     let caption = match summary {
         Some(s) if !s.is_empty() => s.to_string(),
-        _ => match (installed_count, lang) {
-            (1, Lang::Zh) => "1 根内存".to_string(),
-            (1, Lang::ZhTw) => "1 條記憶體".to_string(),
-            (1, _) => "1 module".to_string(),
-            (n, Lang::Zh) => format!("{n} 根内存"),
-            (n, Lang::ZhTw) => format!("{n} 條記憶體"),
-            (n, _) => format!("{n} modules"),
+        _ => match installed_count {
+            1 => t.card_one_module().to_string(),
+            n => t.card_modules_count(n),
         },
     };
     row.push(UiNode::text(caption).style("caption").build());
@@ -849,15 +749,7 @@ mod guest {
                         let _ = publish_inventory(&inv);
                         let mut patch = build_refresh_patch(&inv, lang);
                         if inv.populated_count() == 0 {
-                            patch = patch.toast(
-                                UiTone::Info,
-                                pick_zh_tw(
-                                    lang,
-                                    "No physical memory table reported by firmware.",
-                                    "固件未提供物理内存表信息。",
-                                    "韌體未提供實體記憶體表資訊。",
-                                ),
-                            );
+                            patch = patch.toast(UiTone::Info, L10n(lang).toast_no_firmware_table());
                         }
                         patch
                     }
@@ -872,6 +764,7 @@ mod guest {
                     // screen unchanged without showing an error toast.
                     Err(Error::Cancelled) => UiActionResult::new(),
                     Err(err) => {
+                        let t = L10n(lang);
                         let msg = match &err {
                             Error::InvalidArgument(m)
                             | Error::NotFound(m)
@@ -886,16 +779,8 @@ mod guest {
                             {
                                 m.clone()
                             }
-                            Error::DeadlineExceeded => {
-                                pick_zh_tw(lang, "Timed out", "执行超时", "執行逾時").to_string()
-                            }
-                            _ => pick_zh_tw(
-                                lang,
-                                "Failed to read memory hardware as root",
-                                "以 root 读取内存硬件信息失败",
-                                "以 root 讀取記憶體硬體資訊失敗",
-                            )
-                            .to_string(),
+                            Error::DeadlineExceeded => t.common().timed_out().to_string(),
+                            _ => t.toast_root_read_failed().to_string(),
                         };
                         let mut res =
                             UiActionResult::new().toast(UiTone::Danger, truncate_utf8(&msg, 240));

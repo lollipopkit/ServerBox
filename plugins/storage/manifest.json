@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "storage",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -87,7 +87,21 @@
       "purpose": {
         "en": "List block devices, partitions, and mount points",
         "zh": "列出块设备、分区与挂载点",
-        "zh-TW": "列出區塊裝置、分割區與掛載點"
+        "zh-TW": "列出區塊裝置、分割區與掛載點",
+        "az": "Blok cihazları, bölmələr və qoşulma nöqtələrini siyahılayın",
+        "de": "Blockgeräte, Partitionen und Einhängepunkte auflisten",
+        "es": "Listar dispositivos de bloque, particiones y puntos de montaje",
+        "fa": "فهرست دستگاه‌های بلوکی، پارتیشن‌ها و نقاط مانت",
+        "fr": "Lister les périphériques bloc, partitions et points de montage",
+        "id": "Daftar perangkat blok, partisi, dan titik mount",
+        "it": "Elenca dispositivi a blocchi, partizioni e punti di mount",
+        "ja": "ブロックデバイス、パーティション、マウントポイントを一覧表示",
+        "ko": "블록 장치, 파티션 및 마운트 지점 나열",
+        "nl": "Blokapparaten, partities en aankoppelpunten weergeven",
+        "pt": "Listar dispositivos de bloco, partições e pontos de montagem",
+        "ru": "Список блочных устройств, разделов и точек монтирования",
+        "tr": "Blok aygıtlarını, bölümleri ve bağlama noktalarını listele",
+        "uk": "Список блочних пристроїв, розділів і точок монтування"
       }
     },
     {
@@ -96,7 +110,21 @@
       "purpose": {
         "en": "Inspect S.M.A.R.T. disk health, temperature, and self-tests",
         "zh": "检测 S.M.A.R.T. 磁盘健康、温度与自检",
-        "zh-TW": "檢測 S.M.A.R.T. 磁碟健康、溫度與自我測試"
+        "zh-TW": "檢測 S.M.A.R.T. 磁碟健康、溫度與自我測試",
+        "az": "S.M.A.R.T. disk sağlamlığı, temperaturu və öz-özünə testləri yoxlayın",
+        "de": "S.M.A.R.T.-Zustand, Temperatur und Selbsttests von Datenträgern prüfen",
+        "es": "Inspeccionar salud S.M.A.R.T., temperatura y autopruebas del disco",
+        "fa": "بررسی سلامت S.M.A.R.T.، دما و خودآزمایی دیسک",
+        "fr": "Vérifier la santé S.M.A.R.T., la température et les autotests des disques",
+        "id": "Periksa kesehatan S.M.A.R.T., suhu, dan uji mandiri disk",
+        "it": "Ispeziona stato S.M.A.R.T., temperatura e autotest dei dischi",
+        "ja": "S.M.A.R.T. ディスク健康状態・温度・セルフテストを検査",
+        "ko": "S.M.A.R.T. 디스크 상태, 온도 및 자가 테스트 검사",
+        "nl": "S.M.A.R.T.-schijfstatus, temperatuur en zelftests inspecteren",
+        "pt": "Inspecionar saúde S.M.A.R.T., temperatura e autotestes de discos",
+        "ru": "Проверка состояния S.M.A.R.T., температуры и самотестирования дисков",
+        "tr": "S.M.A.R.T. disk sağlığı, sıcaklık ve öz testlerini incele",
+        "uk": "Перевірка стану S.M.A.R.T., температури та самотестування дисків"
       }
     },
     {
@@ -105,7 +133,21 @@
       "purpose": {
         "en": "Create and manage Linux software RAID arrays",
         "zh": "创建与管理 Linux 软件 RAID 阵列",
-        "zh-TW": "建立與管理 Linux 軟體 RAID 陣列"
+        "zh-TW": "建立與管理 Linux 軟體 RAID 陣列",
+        "az": "Linux proqram RAID massivlərini yaradın və idarə edin",
+        "de": "Linux-Software-RAID-Arrays erstellen und verwalten",
+        "es": "Crear y gestionar matrices RAID por software en Linux",
+        "fa": "ایجاد و مدیریت آرایه‌های RAID نرم‌افزاری Linux",
+        "fr": "Créer et gérer des grappes RAID logicielles Linux",
+        "id": "Buat dan kelola array RAID perangkat lunak Linux",
+        "it": "Crea e gestisci array RAID software Linux",
+        "ja": "Linux ソフトウェア RAID アレイを作成・管理",
+        "ko": "Linux 소프트웨어 RAID 어레이 생성 및 관리",
+        "nl": "Linux software-RAID-arrays aanmaken en beheren",
+        "pt": "Criar e gerenciar arrays RAID por software no Linux",
+        "ru": "Создание и управление программными массивами RAID в Linux",
+        "tr": "Linux yazılım RAID dizilerini oluştur ve yönet",
+        "uk": "Створення та керування програмними масивами RAID у Linux"
       }
     },
     {
@@ -114,7 +156,21 @@
       "purpose": {
         "en": "Unlock, lock, and format LUKS encrypted volumes",
         "zh": "解锁、锁定与格式化 LUKS 加密卷",
-        "zh-TW": "解鎖、鎖定與格式化 LUKS 加密卷"
+        "zh-TW": "解鎖、鎖定與格式化 LUKS 加密卷",
+        "az": "LUKS şifrələnmiş cildləri açın, kilidləyin və formatlayın",
+        "de": "Verschlüsselte LUKS-Volumes entsperren, sperren und formatieren",
+        "es": "Desbloquear, bloquear y formatear volúmenes cifrados LUKS",
+        "fa": "باز کردن، قفل و فرمت کردن حجم‌های رمزنگاری‌شده LUKS",
+        "fr": "Déverrouiller, verrouiller et formater les volumes chiffrés LUKS",
+        "id": "Buka kunci, kunci, dan format volume terenkripsi LUKS",
+        "it": "Sblocca, blocca e formatta volumi cifrati LUKS",
+        "ja": "LUKS 暗号化ボリュームのロック解除・ロック・フォーマット",
+        "ko": "LUKS 암호화 볼륨 잠금 해제, 잠금 및 포맷",
+        "nl": "Versleutelde LUKS-volumes ontgrendelen, vergrendelen en formatteren",
+        "pt": "Desbloquear, bloquear e formatar volumes criptografados LUKS",
+        "ru": "Разблокировка, блокировка и форматирование томов LUKS",
+        "tr": "LUKS şifreli birimleri aç, kilitle ve biçimlendir",
+        "uk": "Розблокування, блокування та форматування томів LUKS"
       }
     },
     {
@@ -123,7 +179,21 @@
       "purpose": {
         "en": "Create, delete, and resize disk partitions",
         "zh": "创建、删除与调整磁盘分区",
-        "zh-TW": "建立、刪除與調整磁碟分割區"
+        "zh-TW": "建立、刪除與調整磁碟分割區",
+        "az": "Disk bölmələrini yaradın, silin və ölçüsünü dəyişin",
+        "de": "Festplattenpartitionen erstellen, löschen und vergrößern",
+        "es": "Crear, eliminar y redimensionar particiones de disco",
+        "fa": "ایجاد، حذف و تغییر اندازه پارتیشن‌های دیسک",
+        "fr": "Créer, supprimer et redimensionner les partitions de disque",
+        "id": "Buat, hapus, dan ubah ukuran partisi disk",
+        "it": "Crea, elimina e ridimensiona partizioni disco",
+        "ja": "ディスクパーティションの作成・削除・サイズ変更",
+        "ko": "디스크 파티션 생성, 삭제 및 크기 조정",
+        "nl": "Schijfpartities aanmaken, verwijderen en vergroten",
+        "pt": "Criar, excluir e redimensionar partições de disco",
+        "ru": "Создание, удаление и изменение размера разделов диска",
+        "tr": "Disk bölümlerini oluştur, sil ve yeniden boyutlandır",
+        "uk": "Створення, видалення та зміна розміру розділів диска"
       }
     },
     {
@@ -132,7 +202,21 @@
       "purpose": {
         "en": "Wipe filesystem and partition signatures",
         "zh": "清除文件系统与分区签名",
-        "zh-TW": "清除檔案系統與分割區簽章"
+        "zh-TW": "清除檔案系統與分割區簽章",
+        "az": "Fayl sistemi və bölmə imzalarını təmizləyin",
+        "de": "Dateisystem- und Partitionssignaturen löschen",
+        "es": "Borrar firmas de sistemas de archivos y particiones",
+        "fa": "پاک کردن امضاهای فایل‌سیستم و پارتیشن",
+        "fr": "Effacer les signatures de systèmes de fichiers et partitions",
+        "id": "Hapus tanda tangan sistem file dan partisi",
+        "it": "Cancella le firme di filesystem e partizioni",
+        "ja": "ファイルシステムとパーティションの署名を消去",
+        "ko": "파일 시스템 및 파티션 서명 지우기",
+        "nl": "Bestandssysteem- en partitiehandtekeningen wissen",
+        "pt": "Limpar assinaturas de sistemas de arquivos e partições",
+        "ru": "Очистка сигнатур файловых систем и разделов",
+        "tr": "Dosya sistemi ve bölüm imzalarını temizle",
+        "uk": "Очищення сигнатур файлових систем і розділів"
       }
     },
     {
@@ -141,7 +225,21 @@
       "purpose": {
         "en": "Format ext4 filesystems",
         "zh": "格式化 ext4 文件系统",
-        "zh-TW": "格式化 ext4 檔案系統"
+        "zh-TW": "格式化 ext4 檔案系統",
+        "az": "ext4 fayl sistemlərini formatlayın",
+        "de": "ext4-Dateisysteme formatieren",
+        "es": "Formatear sistemas de archivos ext4",
+        "fa": "فرمت فایل‌سیستم‌های ext4",
+        "fr": "Formater les systèmes de fichiers ext4",
+        "id": "Format sistem file ext4",
+        "it": "Formatta filesystem ext4",
+        "ja": "ext4 ファイルシステムをフォーマット",
+        "ko": "ext4 파일 시스템 포맷",
+        "nl": "ext4-bestandssystemen formatteren",
+        "pt": "Formatar sistemas de arquivos ext4",
+        "ru": "Форматирование файловых систем ext4",
+        "tr": "ext4 dosya sistemlerini biçimlendir",
+        "uk": "Форматування файлових систем ext4"
       }
     },
     {
@@ -150,7 +248,21 @@
       "purpose": {
         "en": "Format XFS filesystems",
         "zh": "格式化 XFS 文件系统",
-        "zh-TW": "格式化 XFS 檔案系統"
+        "zh-TW": "格式化 XFS 檔案系統",
+        "az": "XFS fayl sistemlərini formatlayın",
+        "de": "XFS-Dateisysteme formatieren",
+        "es": "Formatear sistemas de archivos XFS",
+        "fa": "فرمت فایل‌سیستم‌های XFS",
+        "fr": "Formater les systèmes de fichiers XFS",
+        "id": "Format sistem file XFS",
+        "it": "Formatta filesystem XFS",
+        "ja": "XFS ファイルシステムをフォーマット",
+        "ko": "XFS 파일 시스템 포맷",
+        "nl": "XFS-bestandssystemen formatteren",
+        "pt": "Formatar sistemas de arquivos XFS",
+        "ru": "Форматирование файловых систем XFS",
+        "tr": "XFS dosya sistemlerini biçimlendir",
+        "uk": "Форматування файлових систем XFS"
       }
     },
     {
@@ -159,7 +271,21 @@
       "purpose": {
         "en": "Format Btrfs filesystems",
         "zh": "格式化 Btrfs 文件系统",
-        "zh-TW": "格式化 Btrfs 檔案系統"
+        "zh-TW": "格式化 Btrfs 檔案系統",
+        "az": "Btrfs fayl sistemlərini formatlayın",
+        "de": "Btrfs-Dateisysteme formatieren",
+        "es": "Formatear sistemas de archivos Btrfs",
+        "fa": "فرمت فایل‌سیستم‌های Btrfs",
+        "fr": "Formater les systèmes de fichiers Btrfs",
+        "id": "Format sistem file Btrfs",
+        "it": "Formatta filesystem Btrfs",
+        "ja": "Btrfs ファイルシステムをフォーマット",
+        "ko": "Btrfs 파일 시스템 포맷",
+        "nl": "Btrfs-bestandssystemen formatteren",
+        "pt": "Formatar sistemas de arquivos Btrfs",
+        "ru": "Форматирование файловых систем Btrfs",
+        "tr": "Btrfs dosya sistemlerini biçimlendir",
+        "uk": "Форматування файлових систем Btrfs"
       }
     },
     {
@@ -169,7 +295,21 @@
       "purpose": {
         "en": "Manage OpenZFS storage pools and scrubs",
         "zh": "管理 OpenZFS 存储池与校验",
-        "zh-TW": "管理 OpenZFS 儲存池與校驗"
+        "zh-TW": "管理 OpenZFS 儲存池與校驗",
+        "az": "OpenZFS yaddaş hovuzlarını və yoxlamalarını idarə edin",
+        "de": "OpenZFS-Speicherpools und Scrubs verwalten",
+        "es": "Gestionar pools de almacenamiento OpenZFS y verificaciones",
+        "fa": "مدیریت استخرهای ذخیره‌سازی و بررسی‌های OpenZFS",
+        "fr": "Gérer les pools de stockage et vérifications OpenZFS",
+        "id": "Kelola pool penyimpanan dan scrub OpenZFS",
+        "it": "Gestisci pool di archiviazione e scrub OpenZFS",
+        "ja": "OpenZFS ストレージプールとスクラブを管理",
+        "ko": "OpenZFS 스토리지 풀 및 스크럽 관리",
+        "nl": "OpenZFS-opslagpools en scrubs beheren",
+        "pt": "Gerenciar pools de armazenamento e scrubs OpenZFS",
+        "ru": "Управление пулами хранения и проверками OpenZFS",
+        "tr": "OpenZFS depolama havuzlarını ve taramalarını yönet",
+        "uk": "Керування пулами зберігання та перевірками OpenZFS"
       }
     }
   ]

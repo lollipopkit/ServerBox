@@ -5,11 +5,15 @@
 //! serialization live entirely inside this `wasm32-wasip2` plugin.
 
 pub mod crontab;
+mod l10n {
+    sbm_plugin_sdk::define_l10n!("l10n.toml");
+}
 
+use l10n::L10n;
 use sbm_plugin_sdk::{
     UiActionSpec, UiConfirmSpec, UiDerived, UiDerivedOp, UiFabSpec, UiHeaderAction,
     UiItemMenuAction, UiNode, UiSheetSpec, UiSpec, UiTone,
-    i18n::{Lang, pick_zh_tw},
+    i18n::Lang,
 };
 use serde_json::json;
 
@@ -23,32 +27,25 @@ fn open_editor_from_row() -> UiActionSpec {
 }
 
 fn task_menu_actions(lang: Lang) -> Vec<UiItemMenuAction> {
+    let t = L10n(lang);
+    let c = t.common();
     vec![
         UiItemMenuAction::new(
-            pick_zh_tw(lang, "Run now", "立即运行", "立即執行"),
+            c.run_now(),
             UiActionSpec::remote("run_now").with_from_row("id", "id"),
         )
         .icon("play_arrow"),
+        UiItemMenuAction::new(c.edit(), open_editor_from_row()).icon("edit"),
         UiItemMenuAction::new(
-            pick_zh_tw(lang, "Edit", "编辑", "編輯"),
-            open_editor_from_row(),
-        )
-        .icon("edit"),
-        UiItemMenuAction::new(
-            pick_zh_tw(lang, "Delete", "删除", "刪除"),
+            c.delete(),
             UiActionSpec::remote("delete")
                 .with_from_row("id", "id")
                 .with_confirm(
                     UiConfirmSpec::new(
-                        pick_zh_tw(lang, "Delete task", "删除任务", "刪除工作"),
-                        pick_zh_tw(
-                            lang,
-                            "Remove `{{schedule}} {{command}}` from crontab?",
-                            "要从 crontab 中移除 `{{schedule}} {{command}}` 吗？",
-                            "要從 crontab 中移除 `{{schedule}} {{command}}` 嗎？",
-                        ),
+                        t.delete_task(),
+                        t.confirm_delete_message("{{schedule}}", "{{command}}"),
                     )
-                    .confirm_label(pick_zh_tw(lang, "Delete", "删除", "刪除"))
+                    .confirm_label(c.delete())
                     .destructive(true),
                 ),
         )
@@ -83,6 +80,8 @@ fn build_task_list(id: &str, items_key: &str, with_disabled_tag: bool, lang: Lan
 /// enabled/disabled grouped task cards with inline switch and context menu,
 /// preserved-lines collapsible block, AppBar raw crontab preview, and primary add action.
 pub fn build_spec(lang: Lang) -> UiSpec {
+    let t = L10n(lang);
+    let c = t.common();
     let root = UiNode::column(
         10.0,
         vec![
@@ -101,13 +100,13 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 .then(vec![UiNode::search_bar(
                     "search",
                     "search",
-                    pick_zh_tw(lang, "Filter tasks...", "筛选任务...", "篩選工作..."),
+                    t.filter_placeholder(),
                 )])
                 .build(),
             UiNode::cond("nextRunTitle")
                 .truthy(true)
                 .then(vec![
-                    UiNode::banner(pick_zh_tw(lang, "Next run", "下次运行", "下次執行"))
+                    UiNode::banner(t.next_run())
                         .icon("alarm")
                         .title_key("nextRunTitle")
                         .trailing_key("nextRunWhen")
@@ -118,28 +117,19 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 .build(),
             UiNode::cond("visibleCount")
                 .truthy(false)
-                .then(vec![UiNode::empty(
-                    pick_zh_tw(lang, "No scheduled tasks", "暂无定时任务", "尚無排程工作"),
-                    Some("alarm_off"),
-                )])
+                .then(vec![UiNode::empty(t.no_tasks(), Some("alarm_off"))])
                 .build(),
             UiNode::cond("enabledCount")
                 .truthy(true)
                 .then(vec![
-                    UiNode::section_header_bound(
-                        pick_zh_tw(lang, "Enabled", "已启用", "已啟用"),
-                        "enabledCount",
-                    ),
+                    UiNode::section_header_bound(c.enabled(), "enabledCount"),
                     build_task_list("enabled_tasks", "enabledTasks", false, lang),
                 ])
                 .build(),
             UiNode::cond("disabledCount")
                 .truthy(true)
                 .then(vec![
-                    UiNode::section_header_bound(
-                        pick_zh_tw(lang, "Disabled", "已停用", "已停用"),
-                        "disabledCount",
-                    ),
+                    UiNode::section_header_bound(c.disabled(), "disabledCount"),
                     build_task_list("disabled_tasks", "disabledTasks", true, lang),
                 ])
                 .build(),
@@ -147,7 +137,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                 .truthy(true)
                 .then(vec![
                     UiNode::expand(
-                        pick_zh_tw(lang, "Preserved lines", "保留行", "保留行"),
+                        t.preserved_lines(),
                         vec![UiNode::log_view_bound("preservedLines")],
                     )
                     .subtitle_key("preservedSubtitle")
@@ -159,31 +149,26 @@ pub fn build_spec(lang: Lang) -> UiSpec {
     );
 
     let editor_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "Scheduled task", "定时任务", "排程工作"),
+        t.scheduled_task(),
         UiNode::column(
             10.0,
             vec![
                 UiNode::input("draft_schedule")
-                    .label(pick_zh_tw(
-                        lang,
-                        "Schedule (5 fields or @daily / @reboot)",
-                        "执行周期（5 个字段或 @daily / @reboot）",
-                        "執行週期（5 個欄位或 @daily / @reboot）",
-                    ))
+                    .label(t.schedule_label())
                     .placeholder("*/5 * * * *")
                     .bind("draftSchedule")
                     .build(),
                 UiNode::input("draft_command")
-                    .label(pick_zh_tw(lang, "Command", "命令", "命令"))
+                    .label(c.command())
                     .placeholder("/usr/local/bin/backup.sh")
                     .bind("draftCommand")
                     .build(),
                 UiNode::input("draft_comment")
-                    .label(pick_zh_tw(lang, "Comment", "备注", "備註"))
-                    .placeholder(pick_zh_tw(lang, "Optional note", "可选备注", "選填備註"))
+                    .label(c.comment())
+                    .placeholder(t.comment_placeholder())
                     .bind("draftComment")
                     .build(),
-                UiNode::switch("draft_enabled", pick_zh_tw(lang, "Enabled", "启用", "啟用"))
+                UiNode::switch("draft_enabled", c.enable())
                     .value(true)
                     .bind("draftEnabled")
                     .build(),
@@ -191,7 +176,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         ),
     )
     .submit(
-        pick_zh_tw(lang, "Save", "保存", "儲存"),
+        c.save(),
         UiActionSpec::remote("save").with_send_keys([
             "editingId",
             "draftSchedule",
@@ -201,10 +186,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         ]),
     );
 
-    let raw_sheet = UiSheetSpec::new(
-        pick_zh_tw(lang, "Raw crontab", "原始 crontab", "原始 crontab"),
-        UiNode::log_view_bound("rawLines"),
-    );
+    let raw_sheet = UiSheetSpec::new(t.raw_crontab(), UiNode::log_view_bound("rawLines"));
 
     UiSpec::new(root)
         .state("user", "crontab")
@@ -244,12 +226,12 @@ pub fn build_spec(lang: Lang) -> UiSpec {
         .sheet("raw", raw_sheet)
         .header_action(UiHeaderAction::new(
             "raw",
-            pick_zh_tw(lang, "Raw", "原文", "原文"),
+            t.raw(),
             "code",
             UiActionSpec::open_sheet("raw"),
         ))
         .fab(UiFabSpec::new(
-            pick_zh_tw(lang, "Add task", "添加任务", "新增工作"),
+            t.add_task(),
             "alarm_add",
             UiActionSpec::open_sheet("editor")
                 .with_set("editingId", "")
@@ -274,7 +256,14 @@ mod spec_tests {
         assert!(json.contains("\"sectionHeader\""));
         assert!(json.contains("\"editor\""));
         assert!(json.contains("\"raw\""));
+        assert!(json.contains("`{{schedule}} {{command}}`"));
+        for lang in Lang::ALL {
+            let msg = L10n(lang).confirm_delete_message("{{schedule}}", "{{command}}");
+            assert!(msg.contains("`{{schedule}} {{command}}`"), "{lang:?}: {msg}");
+        }
         assert!(build_spec(Lang::Zh).to_json().unwrap().contains("定时任务"));
+        assert!(build_spec(Lang::Ja).to_json().unwrap().contains("スケジュールタスク"));
+        assert!(build_spec(Lang::De).to_json().unwrap().contains("Geplante Aufgabe"));
     }
 }
 
@@ -288,14 +277,19 @@ mod guest {
 
     use crate::build_spec;
     use crate::crontab::{CrontabDoc, WallClock, is_missing_crontab_error};
+    use crate::l10n::L10n;
     use exports::serverbox::cron::api::Guest as ApiGuest;
     use exports::serverbox::cron::jobs::Guest as JobsGuest;
     use exports::sbm::app::ui::Guest as UiGuest;
     use sbm::app::types::Error;
     use sbm::app::{host, job, shell};
-    use sbm_plugin_sdk::i18n::{Lang, pick_zh_tw};
+    use sbm_plugin_sdk::i18n::Lang;
     use sbm_plugin_sdk::{UiActionResult, UiNode, UiTone};
     use serde_json::{Value, json};
+
+    fn current_lang() -> Lang {
+        Lang::from_tag(&host::locale())
+    }
 
     struct CronPlugin;
 
@@ -311,15 +305,7 @@ mod guest {
     }
 
     fn not_utf8(lang: Lang) -> Error {
-        Error::FailedPrecondition(
-            pick_zh_tw(
-                lang,
-                "The crontab has text that is not UTF-8. Edit it with crontab -e.",
-                "crontab 中有非 UTF-8 编码的文字，请用 crontab -e 编辑。",
-                "crontab 中有非 UTF-8 編碼的文字，請用 crontab -e 編輯。",
-            )
-            .into(),
-        )
+        Error::FailedPrecondition(L10n(lang).err_not_utf8().into())
     }
 
     fn read_bytes() -> Result<Vec<u8>, Error> {
@@ -385,15 +371,12 @@ mod guest {
     }
 
     fn build_snapshot(doc: &CrontabDoc, lang: Lang) -> UiActionResult {
+        let t = L10n(lang);
         let (user, clock) = read_host_meta();
         let tasks = doc.tasks_at_lang(clock, lang);
         let enabled_count = tasks.iter().filter(|t| t.enabled).count();
         let total = tasks.len();
-        let summary_text = match lang {
-            Lang::Zh => format!("{enabled_count} 已启用 · 共 {total} 项"),
-            Lang::ZhTw => format!("{enabled_count} 已啟用 · 共 {total} 項"),
-            _ => format!("{enabled_count} enabled · {total} total"),
-        };
+        let summary_text = t.summary_counts(enabled_count, total);
 
         let soonest = tasks
             .iter()
@@ -410,12 +393,7 @@ mod guest {
         let preserved_sub = if preserved.is_empty() {
             String::new()
         } else {
-            let count = preserved.len();
-            match lang {
-                Lang::Zh => format!("{count} 行在保存时原样保留"),
-                Lang::ZhTw => format!("{count} 行在儲存時原樣保留"),
-                _ => format!("{count} preserved verbatim on save"),
-            }
+            t.preserved_subtitle(preserved.len())
         };
         let raw_text = doc.serialize();
         let raw_lines: Vec<String> = if raw_text.trim().is_empty() {
@@ -453,38 +431,32 @@ mod guest {
 
     impl JobsGuest for CronPlugin {
         fn run_task(id: String) -> Result<i32, Error> {
-            let lang = Lang::from_tag(&host::locale());
+            let lang = current_lang();
+            let t = L10n(lang);
             let doc = read_crontab()?;
             let task = doc.find_task_lang(&id, lang).map_err(Error::FailedPrecondition)?;
             let script = doc.script_of(&task);
             if script.contains(char::REPLACEMENT_CHARACTER) {
                 return Err(not_utf8(lang));
             }
-            let command = &task.command;
-            job::line(&match lang {
-                Lang::Zh => format!("正在运行: {command}"),
-                Lang::ZhTw => format!("正在執行: {command}"),
-                _ => format!("Running: {command}"),
-            });
+            job::line(&t.job_running(&task.command));
             let status = job::run(&script)?;
-            job::line(&match lang {
-                Lang::Zh => format!("已退出，状态码 {status}"),
-                Lang::ZhTw => format!("已退出，狀態碼 {status}"),
-                _ => format!("Exited with status {status}"),
-            });
+            job::line(&t.job_exited(status));
             Ok(status)
         }
     }
 
     impl UiGuest for CronPlugin {
         fn spec() -> Result<String, Error> {
-            build_spec(Lang::from_tag(&host::locale()))
+            build_spec(current_lang())
                 .to_json()
                 .map_err(|e| Error::Internal(e.to_string()))
         }
 
         fn action(action_id: String, payload: String) -> Result<String, Error> {
-            let lang = Lang::from_tag(&host::locale());
+            let lang = current_lang();
+            let t = L10n(lang);
+            let c = t.common();
             let args: Value = serde_json::from_str(&payload).unwrap_or_else(|_| json!({}));
             let res = match action_id.as_str() {
                 "load" => {
@@ -501,10 +473,7 @@ mod guest {
                     doc.upsert(editing_id, schedule, command, comment, enabled)
                         .map_err(Error::InvalidArgument)?;
                     write_crontab(&doc, &prev)?;
-                    build_snapshot(&doc, lang).close_sheet().toast(
-                        UiTone::Success,
-                        pick_zh_tw(lang, "Saved", "已保存", "已儲存"),
-                    )
+                    build_snapshot(&doc, lang).close_sheet().toast(UiTone::Success, t.toast_saved())
                 }
                 "set_enabled" => {
                     let id = arg_task_id(&args);
@@ -517,11 +486,7 @@ mod guest {
                     write_crontab(&doc, &prev)?;
                     build_snapshot(&doc, lang).toast(
                         UiTone::Success,
-                        if enabled {
-                            pick_zh_tw(lang, "Enabled", "已启用", "已啟用")
-                        } else {
-                            pick_zh_tw(lang, "Disabled", "已停用", "已停用")
-                        },
+                        if enabled { c.enabled() } else { c.disabled() },
                     )
                 }
                 "toggle" => {
@@ -531,11 +496,7 @@ mod guest {
                     write_crontab(&doc, &prev)?;
                     build_snapshot(&doc, lang).toast(
                         UiTone::Info,
-                        if enabled {
-                            pick_zh_tw(lang, "Enabled", "已启用", "已啟用")
-                        } else {
-                            pick_zh_tw(lang, "Disabled", "已停用", "已停用")
-                        },
+                        if enabled { c.enabled() } else { c.disabled() },
                     )
                 }
                 "delete" => {
@@ -543,10 +504,7 @@ mod guest {
                     let (mut doc, prev) = read_to_edit(lang)?;
                     doc.delete(id).map_err(Error::FailedPrecondition)?;
                     write_crontab(&doc, &prev)?;
-                    build_snapshot(&doc, lang).toast(
-                        UiTone::Warning,
-                        pick_zh_tw(lang, "Deleted", "已删除", "已刪除"),
-                    )
+                    build_snapshot(&doc, lang).toast(UiTone::Warning, t.toast_deleted())
                 }
                 "run_now" => {
                     let id = arg_task_id(&args);
@@ -555,11 +513,7 @@ mod guest {
                     UiActionResult::new().run_job(
                         "runTask",
                         Some(json!({ "id": task.id })),
-                        Some(match lang {
-                            Lang::Zh => format!("定时任务 · {}", task.summary),
-                            Lang::ZhTw => format!("排程工作 · {}", task.summary),
-                            _ => format!("Cron · {}", task.summary),
-                        }),
+                        Some(t.job_title_cron(&task.summary)),
                     )
                 }
                 other => return Err(Error::InvalidArgument(format!("unknown action: {other}"))),
@@ -568,7 +522,9 @@ mod guest {
         }
 
         fn card() -> Result<String, Error> {
-            let lang = Lang::from_tag(&host::locale());
+            let lang = current_lang();
+            let t = L10n(lang);
+            let c = t.common();
             let doc = read_crontab()?;
             let (_, clock) = read_host_meta();
             let tasks = doc.tasks_at_lang(clock, lang);
@@ -582,11 +538,11 @@ mod guest {
             let mut children = vec![UiNode::row(
                 10.0,
                 vec![
-                    UiNode::stat(pick_zh_tw(lang, "Enabled", "已启用", "已啟用"))
+                    UiNode::stat(c.enabled())
                         .value(active.to_string())
                         .tone(UiTone::Success)
                         .build(),
-                    UiNode::stat(pick_zh_tw(lang, "Total", "总计", "總計"))
+                    UiNode::stat(c.total())
                         .value(tasks.len().to_string())
                         .tone(UiTone::Neutral)
                         .build(),
@@ -594,7 +550,7 @@ mod guest {
             )];
             if let Some(next) = soonest {
                 children.push(
-                    UiNode::banner(pick_zh_tw(lang, "Next run", "下次运行", "下次執行"))
+                    UiNode::banner(t.next_run())
                         .icon("alarm")
                         .title(format!("{} · {}", next.schedule, next.command))
                         .trailing(next.next_run.clone())

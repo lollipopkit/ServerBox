@@ -34,67 +34,67 @@ final class BundledPluginDef {
 const kBundledPlugins = <BundledPluginDef>[
   BundledPluginDef(
     id: 'serverbox.cron',
-    version: '0.2.5',
+    version: '0.2.6',
     assetPath: 'assets/plugins/serverbox.cron.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.users',
-    version: '0.2.4',
+    version: '0.2.5',
     assetPath: 'assets/plugins/serverbox.users.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.services',
-    version: '0.2.4',
+    version: '0.2.5',
     assetPath: 'assets/plugins/serverbox.services.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.firewall',
-    version: '0.2.4',
+    version: '0.2.5',
     assetPath: 'assets/plugins/serverbox.firewall.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.storage',
-    version: '0.2.6',
+    version: '0.2.7',
     assetPath: 'assets/plugins/serverbox.storage.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.sensors',
-    version: '0.2.6',
+    version: '0.2.7',
     assetPath: 'assets/plugins/serverbox.sensors.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.gpu',
-    version: '0.2.4',
+    version: '0.2.5',
     assetPath: 'assets/plugins/serverbox.gpu.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.battery',
-    version: '0.2.3',
+    version: '0.2.4',
     assetPath: 'assets/plugins/serverbox.battery.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.memory',
-    version: '0.1.0',
+    version: '0.1.1',
     assetPath: 'assets/plugins/serverbox.memory.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.shares',
-    version: '0.2.4',
+    version: '0.2.5',
     assetPath: 'assets/plugins/serverbox.shares.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.iperf',
-    version: '0.2.5',
+    version: '0.2.6',
     assetPath: 'assets/plugins/serverbox.iperf.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.process',
-    version: '0.2.3',
+    version: '0.2.4',
     assetPath: 'assets/plugins/serverbox.process.fsba',
   ),
   BundledPluginDef(
     id: 'serverbox.benchmark',
-    version: '0.2.2',
+    version: '0.2.3',
     assetPath: 'assets/plugins/serverbox.benchmark.fsba',
   ),
 ];

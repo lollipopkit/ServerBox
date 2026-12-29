@@ -1,0 +1,9 @@
+[package]
+name = "sbm_plugin_sdk_macros"
+version = "0.2.0"
+edition = "2024"
+publish = false
+description = "Zero-dependency compile-time TOML localization proc-macros for ServerBox Wasm plugins."
+
+[lib]
+proc-macro = true

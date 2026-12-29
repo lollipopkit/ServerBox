@@ -1,9 +1,21 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/server/status/conn.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/view/widget/built_from.dart';
+
+/// Shared column geometry for [DetailNetTableHeader] and [DetailIfaceRow] so
+/// header labels and data cells stay aligned across all breakpoints.
+abstract final class _NetTableCols {
+  static const double linkBreakpoint = 360.0;
+  static const double gap = 6.0;
+  static const int ifaceFlex = 8;
+  static const int linkFlex = 6;
+  static const int speedFlex = 6;
+  static const int totalFlex = 6;
+}
 
 /// Tabular column header for the Network Interfaces card.
 class DetailNetTableHeader extends StatelessWidget {
@@ -21,12 +33,14 @@ class DetailNetTableHeader extends StatelessWidget {
     final headerStyle = TextStyle(
       fontSize: 10,
       fontWeight: FontWeight.w600,
-      letterSpacing: 0.5,
+      letterSpacing: 0.2,
       color: scheme.outline,
     );
     return LayoutBuilder(
       builder: (_, cons) {
-        final linkVisible = showLink && cons.maxWidth >= 360 * scale.clamp(1.0, 1.5);
+        final linkVisible =
+            showLink &&
+            cons.maxWidth >= _NetTableCols.linkBreakpoint * scale.clamp(1.0, 1.5);
         return Container(
           margin: const EdgeInsets.symmetric(horizontal: 16),
           padding: const EdgeInsets.only(bottom: 6),
@@ -41,45 +55,45 @@ class DetailNetTableHeader extends StatelessWidget {
           child: Row(
             children: [
               Expanded(
-                flex: 7,
+                flex: _NetTableCols.ifaceFlex,
                 child: Text(
-                  'INTERFACE',
-                  maxLines: 1,
+                  l10n.interface,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: headerStyle,
                 ),
               ),
               if (linkVisible) ...[
-                const SizedBox(width: 8),
+                const SizedBox(width: _NetTableCols.gap),
                 Expanded(
-                  flex: 5,
+                  flex: _NetTableCols.linkFlex,
                   child: Text(
-                    'LINK',
-                    maxLines: 1,
+                    l10n.link,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: headerStyle,
                   ),
                 ),
               ],
-              const SizedBox(width: 8),
+              const SizedBox(width: _NetTableCols.gap),
               Expanded(
-                flex: 6,
+                flex: _NetTableCols.speedFlex,
                 child: Text(
                   'RX / TX',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
+                  textAlign: TextAlign.end,
                   style: headerStyle,
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: _NetTableCols.gap),
               Expanded(
-                flex: 6,
+                flex: _NetTableCols.totalFlex,
                 child: Text(
-                  'TOTAL',
-                  maxLines: 1,
+                  libL10n.total,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
+                  textAlign: TextAlign.end,
                   style: headerStyle,
                 ),
               ),
@@ -102,6 +116,7 @@ class DetailIfaceRow extends StatelessWidget {
     required this.sizeOut,
     this.subtitle,
     this.linkType,
+    this.showLink = true,
     this.showDivider = false,
   });
 
@@ -112,6 +127,7 @@ class DetailIfaceRow extends StatelessWidget {
   final String sizeOut;
   final String? subtitle;
   final String? linkType;
+  final bool showLink;
   final bool showDivider;
 
   @override
@@ -125,6 +141,7 @@ class DetailIfaceRow extends StatelessWidget {
         sizeOut,
         subtitle,
         linkType,
+        showLink,
         showDivider,
       ],
       builder: (context) {
@@ -134,7 +151,9 @@ class DetailIfaceRow extends StatelessWidget {
         return LayoutBuilder(
           builder: (_, cons) {
             final linkVisible =
-                linkType != null && cons.maxWidth >= 360 * scale.clamp(1.0, 1.5);
+                showLink &&
+                cons.maxWidth >=
+                    _NetTableCols.linkBreakpoint * scale.clamp(1.0, 1.5);
             return Container(
               margin: const EdgeInsets.symmetric(horizontal: 16),
               padding: const EdgeInsets.symmetric(vertical: 5.5),
@@ -149,7 +168,7 @@ class DetailIfaceRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(
-                    flex: 7,
+                    flex: _NetTableCols.ifaceFlex,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
@@ -179,39 +198,43 @@ class DetailIfaceRow extends StatelessWidget {
                     ),
                   ),
                   if (linkVisible) ...[
-                    const SizedBox(width: 8),
+                    const SizedBox(width: _NetTableCols.gap),
                     Expanded(
-                      flex: 5,
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 1.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: scheme.onSurface.withValues(alpha: 0.055),
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                          child: Text(
-                            linkType!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              height: 1.2,
-                              fontWeight: FontWeight.w600,
-                              color: scheme.onSurfaceVariant,
-                              fontFeatures: kTabularFigures,
-                            ),
-                          ),
-                        ),
-                      ),
+                      flex: _NetTableCols.linkFlex,
+                      child: linkType != null
+                          ? Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 1.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: scheme.onSurface.withValues(
+                                    alpha: 0.055,
+                                  ),
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  linkType!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    height: 1.2,
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.onSurfaceVariant,
+                                    fontFeatures: kTabularFigures,
+                                  ),
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
                     ),
                   ],
-                  const SizedBox(width: 8),
+                  const SizedBox(width: _NetTableCols.gap),
                   Expanded(
-                    flex: 6,
+                    flex: _NetTableCols.speedFlex,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       mainAxisSize: MainAxisSize.min,
@@ -220,6 +243,7 @@ class DetailIfaceRow extends StatelessWidget {
                           '↓ $speedIn',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.end,
                           style: UIs.text11Grey.copyWith(
                             fontSize: 11.5,
                             height: 1.25,
@@ -231,6 +255,7 @@ class DetailIfaceRow extends StatelessWidget {
                           '↑ $speedOut',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.end,
                           style: UIs.text11Grey.copyWith(
                             fontSize: 11.5,
                             height: 1.25,
@@ -241,9 +266,9 @@ class DetailIfaceRow extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: _NetTableCols.gap),
                   Expanded(
-                    flex: 6,
+                    flex: _NetTableCols.totalFlex,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       mainAxisSize: MainAxisSize.min,
@@ -252,6 +277,7 @@ class DetailIfaceRow extends StatelessWidget {
                           '↓ $sizeIn',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.end,
                           style: UIs.text11Grey.copyWith(
                             height: 1.25,
                             fontFeatures: kTabularFigures,
@@ -261,6 +287,7 @@ class DetailIfaceRow extends StatelessWidget {
                           '↑ $sizeOut',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.end,
                           style: UIs.text11Grey.copyWith(
                             height: 1.25,
                             fontFeatures: kTabularFigures,

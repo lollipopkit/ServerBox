@@ -47,6 +47,7 @@
         "stream_half_close",
         "session_renew",
         "catalog_sources",
+        "app_deps",
         "keep_alive"
     ],
     "stacks": [

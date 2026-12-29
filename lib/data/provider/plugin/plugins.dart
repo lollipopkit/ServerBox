@@ -233,6 +233,14 @@ void _bindServerLifecycleToPlugins(Ref ref, ServerLifecycle lifecycle) {
         ),
       );
     }),
+    lifecycle.onDependenciesInvalidated((serverId) {
+      if (!ref.mounted) return;
+      try {
+        ref
+            .read(pluginServiceProvider)
+            .invalidateDependenciesCache(serverId: serverId);
+      } catch (_) {}
+    }),
   ];
   ref.onDispose(() {
     for (final dispose in disposers) {

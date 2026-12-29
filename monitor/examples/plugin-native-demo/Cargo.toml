@@ -20,3 +20,6 @@ opt-level = "s"
 lto = true
 strip = true
 panic = "abort"
+
+[profile.release.build-override]
+strip = false

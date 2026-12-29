@@ -1213,14 +1213,94 @@ pub fn parse_probe_output(
     Ok(summarize_report(host, items))
 }
 
-/// Builds a lightweight report for non-POSIX platforms (e.g. native Windows Monitor)
-/// without invoking a POSIX shell.
-pub fn non_posix_report(
+/// Parses Windows `PATHEXT` entries into deduplicated lowercase extensions
+/// (each prefixed with `.`), falling back to `.com;.exe;.bat;.cmd` when empty
+/// or containing only blank/bare-dot segments.
+fn parse_windows_pathext(pathext_env: Option<&str>) -> Vec<String> {
+    const DEFAULTS: [&str; 4] = [".com", ".exe", ".bat", ".cmd"];
+    let mut exts = Vec::new();
+    if let Some(raw) = pathext_env {
+        for part in raw.split(';') {
+            let trimmed = part.trim().trim_start_matches('.');
+            if trimmed.is_empty() {
+                continue;
+            }
+            let ext = format!(".{}", trimmed.to_ascii_lowercase());
+            if !exts.contains(&ext) {
+                exts.push(ext);
+            }
+        }
+    }
+    if exts.is_empty() {
+        DEFAULTS.iter().map(|s| (*s).to_string()).collect()
+    } else {
+        exts
+    }
+}
+
+/// Searches `PATH` + `PATHEXT` (Windows convention, defaulting to
+/// `.COM;.EXE;.BAT;.CMD`) for an executable matching `tool` without spawning a
+/// shell subprocess.
+fn find_tool_in_windows_path(
+    tool: &str,
+    path_env: Option<&std::ffi::OsStr>,
+    pathext_env: Option<&str>,
+) -> bool {
+    if tool.trim().is_empty() {
+        return false;
+    }
+    let Some(path_env) = path_env else {
+        return false;
+    };
+    let exts = parse_windows_pathext(pathext_env);
+    let tool_lower = tool.to_ascii_lowercase();
+    let has_known_ext = exts.iter().any(|ext| tool_lower.ends_with(ext));
+    for dir in std::env::split_paths(path_env) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        if has_known_ext {
+            if dir.join(tool).is_file() {
+                return true;
+            }
+            #[cfg(not(windows))]
+            if tool_lower != tool && dir.join(&tool_lower).is_file() {
+                return true;
+            }
+            continue;
+        }
+        for ext in &exts {
+            if dir.join(format!("{tool}{ext}")).is_file() {
+                return true;
+            }
+            // Case-insensitive Windows filesystems already match `.EXE` above;
+            // only check uppercase on case-sensitive platforms (e.g. Unix tests).
+            #[cfg(not(windows))]
+            {
+                let upper = ext.to_ascii_uppercase();
+                if upper != *ext && dir.join(format!("{tool}{upper}")).is_file() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Probes declared dependencies on Windows using a caller-supplied availability
+/// predicate (e.g. native `PATH`/`PATHEXT` lookup), reporting actual
+/// `Installed` vs `Missing` status and `group_satisfied` parity without a POSIX
+/// shell.
+pub fn probe_windows_report_with<F>(
     deps: &[ManifestDependency],
     os_raw: &str,
     distro_name: &str,
     locale: &str,
-) -> Result<DepCheckReport, String> {
+    mut is_installed: F,
+) -> Result<DepCheckReport, String>
+where
+    F: FnMut(&str) -> bool,
+{
     validate_dependencies(deps)?;
     let os = normalize_os_label(os_raw).to_string();
     let host = HostEnv {
@@ -1233,24 +1313,69 @@ pub fn non_posix_report(
         can_auto_install: false,
     };
     let lang = Lang::from_tag(locale);
-    let items: Vec<DepItemReport> = deps
+    let applicable: Vec<&ManifestDependency> =
+        deps.iter().filter(|d| d.applies_to_os(&os)).collect();
+    let statuses: Vec<DepStatus> = applicable
         .iter()
-        .filter(|d| d.applies_to_os(&os))
-        .map(|dep| DepItemReport {
-            tool: dep.tool.clone(),
-            required: dep.required,
-            group: dep.group.clone(),
-            group_satisfied: false,
-            recommended: false,
-            purpose: dep.purpose_for(locale),
-            status: DepStatus::Missing,
-            packages: Vec::new(),
-            manual_only: true,
-            manual_command: None,
-            note: manual_note_for(dep, &host, &[], lang),
+        .map(|dep| {
+            if is_installed(&dep.tool) {
+                DepStatus::Installed
+            } else {
+                DepStatus::Missing
+            }
+        })
+        .collect();
+    let satisfied_groups: HashSet<&str> = applicable
+        .iter()
+        .zip(statuses.iter())
+        .filter_map(|(dep, st)| {
+            matches!(st, DepStatus::Installed)
+                .then_some(dep.group.as_deref())
+                .flatten()
+        })
+        .collect();
+    let items: Vec<DepItemReport> = applicable
+        .into_iter()
+        .zip(statuses)
+        .map(|(dep, status)| {
+            let group_satisfied = dep
+                .group
+                .as_deref()
+                .is_some_and(|g| satisfied_groups.contains(g));
+            let note = match status {
+                DepStatus::Missing => manual_note_for(dep, &host, &[], lang),
+                _ => None,
+            };
+            let manual_only = !matches!(status, DepStatus::Installed);
+            DepItemReport {
+                tool: dep.tool.clone(),
+                required: dep.required,
+                group: dep.group.clone(),
+                group_satisfied,
+                recommended: false,
+                purpose: dep.purpose_for(locale),
+                status,
+                packages: Vec::new(),
+                manual_only,
+                manual_command: None,
+                note,
+            }
         })
         .collect();
     Ok(summarize_report(host, items))
+}
+
+/// Probes declared dependencies locally on a native Windows host via `PATH` +
+/// `PATHEXT` (never falsely reporting installed executables as missing).
+pub fn probe_local_windows(
+    deps: &[ManifestDependency],
+    locale: &str,
+) -> Result<DepCheckReport, String> {
+    let path_env = std::env::var_os("PATH");
+    let pathext_env = std::env::var("PATHEXT").ok();
+    probe_windows_report_with(deps, "windows", "Windows", locale, |tool| {
+        find_tool_in_windows_path(tool, path_env.as_deref(), pathext_env.as_deref())
+    })
 }
 
 fn summarize_report(host: HostEnv, items: Vec<DepItemReport>) -> DepCheckReport {
@@ -1919,5 +2044,88 @@ lsblk busybox
         // BusyBox 1.38 stub (even if usage text contains hyphenated words): must be `lsblk busybox`.
         let busybox = run_with_stub("printf 'BusyBox v1.38.0 multi-purpose binary\\nUsage: lsblk [BLOCKDEV]...\\n'");
         assert!(busybox.lines().any(|l| l == "lsblk busybox"), "stdout:\n{busybox}");
+    }
+
+    #[test]
+    fn windows_probe_checks_actual_executables_and_group_satisfaction() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("iperf3.exe"), b"stub").expect("write stub");
+        std::fs::write(dir.path().join("mkfs.ext4.exe"), b"stub").expect("write dotted tool");
+        // Extensionless plain file and directory matching `<tool>.exe` must NOT count as executables.
+        std::fs::write(dir.path().join("plain_script"), b"#!/bin/sh\n").expect("write script");
+        std::fs::create_dir(dir.path().join("fake_dir.exe")).expect("mkdir");
+        // `iperf3.exe.exe` must NOT match a query for `iperf3.exe` when `iperf3.exe` is missing.
+        std::fs::write(dir.path().join("only_double.exe.exe"), b"stub").expect("write double ext");
+
+        let path_env = std::env::join_paths([dir.path()]).expect("join paths");
+        assert!(find_tool_in_windows_path(
+            "iperf3",
+            Some(path_env.as_os_str()),
+            Some(".COM;.EXE;.BAT")
+        ));
+        // Empty / semicolon-only / bare-dot PATHEXT falls back to defaults (.com;.exe;.bat;.cmd).
+        for pathext in [None, Some(""), Some(";;;"), Some(" . ; .. "), Some(".;.EXE")] {
+            assert!(
+                find_tool_in_windows_path("iperf3", Some(path_env.as_os_str()), pathext),
+                "expected fallback match for pathext={pathext:?}"
+            );
+            assert!(
+                !find_tool_in_windows_path("plain_script", Some(path_env.as_os_str()), pathext),
+                "extensionless file must not match for pathext={pathext:?}"
+            );
+        }
+        assert!(!find_tool_in_windows_path(
+            "fake_dir",
+            Some(path_env.as_os_str()),
+            Some(".EXE")
+        ));
+        assert!(find_tool_in_windows_path(
+            "mkfs.ext4",
+            Some(path_env.as_os_str()),
+            Some(".EXE")
+        ));
+        assert!(find_tool_in_windows_path(
+            "iperf3.exe",
+            Some(path_env.as_os_str()),
+            Some(".EXE")
+        ));
+        assert!(!find_tool_in_windows_path(
+            "only_double.exe",
+            Some(path_env.as_os_str()),
+            Some(".EXE")
+        ));
+        assert!(!find_tool_in_windows_path(
+            "iperf",
+            Some(path_env.as_os_str()),
+            Some(".COM;.EXE;.BAT")
+        ));
+
+        let mut iperf3 = dep("iperf3", true);
+        iperf3.os = vec!["windows".into()];
+        iperf3.group = Some("iperf".into());
+        let mut iperf2 = dep("iperf", true);
+        iperf2.os = vec!["windows".into()];
+        iperf2.group = Some("iperf".into());
+        let mut missing_req = dep("smartctl", true);
+        missing_req.os = vec!["windows".into()];
+
+        let rep = probe_windows_report_with(
+            &[iperf3, iperf2, missing_req],
+            "windows",
+            "Windows",
+            "en",
+            |t| find_tool_in_windows_path(t, Some(path_env.as_os_str()), Some(".EXE")),
+        )
+        .expect("probe");
+        assert_eq!(rep.items[0].status, DepStatus::Installed);
+        assert!(rep.items[0].group_satisfied);
+        assert!(!rep.items[0].manual_only);
+        assert_eq!(rep.items[1].status, DepStatus::Missing);
+        assert!(rep.items[1].group_satisfied);
+        assert!(rep.items[1].manual_only);
+        assert_eq!(rep.items[2].status, DepStatus::Missing);
+        assert!(rep.items[2].manual_only);
+        // Only `smartctl` counts as missing required; `iperf` group is satisfied by `iperf3.exe`.
+        assert_eq!(rep.missing_required_count, 1);
     }
 }

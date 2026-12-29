@@ -26,7 +26,6 @@ import 'package:server_box/core/plugin/plugin_store.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/plugin/deps.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
-import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -85,6 +84,7 @@ final class PluginService implements PluginDownloadClient {
       diagnostics: diagnostics,
       getStore: () => store,
       isServerAllowed: isServerAllowed,
+      targetIdentityFor: targetIdentityFor,
       emitDevLog: _emitDevLog,
       handleHttpFetch: _http.handleHttpFetch,
       log: _log,
@@ -726,41 +726,58 @@ final class PluginService implements PluginDownloadClient {
     }
   }
 
+  /// Error code emitted when a server's connection topology changes between
+  /// dependency probing and execution.
+  static const targetChangedErrorCode =
+      PluginCapabilityBridge.targetChangedErrorCode;
+
+  /// Computes a canonical connection-topology fingerprint for [spi] by reusing
+  /// [SpiRouteQuery.routeSignatureOf] (covering `routes`, `dialMode`, and all
+  /// reachable `Node`, `Credential`, `TailscaleAccount`, and pending refs as a
+  /// deterministic BLAKE3 digest). Returns `null` when [spi] has no enabled
+  /// routes.
+  static String? targetIdentityOfSpi(Spi spi) {
+    if (!spi.routes.any((r) => r.enabled)) return null;
+    return SpiRouteQuery.routeSignatureOf(spi);
+  }
+
+  /// Target identity computed from a [ServersState] snapshot (suitable for
+  /// `ref.watch(serversProvider.select(...))`).
+  static String? targetIdentityForState(
+    ServersState serversState,
+    String? serverId,
+  ) {
+    if (serverId == null || serverId.isEmpty) return null;
+    if (serverId == LocalDevice.id) return LocalDevice.id;
+    final spi = serversState.servers[serverId];
+    if (spi == null) return null;
+    return targetIdentityOfSpi(spi);
+  }
+
   /// Computes a target-bound resident isolation scope for [serverId].
   ///
   /// Binding the scope to the server's active destination endpoints ensures
   /// editing a saved server to point at a different host/port/user/Monitor URL
   /// immediately misses stale resident Stores from the previous target.
-  static String? _residentScopeFor(
+  static String? targetIdentityFor(
     ProviderContainer container,
     String? serverId,
   ) {
     if (serverId == null || serverId.isEmpty) return null;
     if (serverId == LocalDevice.id) return LocalDevice.id;
-    final Spi? spi;
+    final ServersState state;
     try {
-      spi = container.read(serversProvider).servers[serverId];
+      state = container.read(serversProvider);
     } catch (_) {
       return null;
     }
-    if (spi == null) return null;
-    final endpoints = <String>[];
-    for (final node in SpiRouteQuery.enabledDestinationsOf(spi)) {
-      switch (node) {
-        case SshNode(:final host, :final port, :final credentialId, :final via):
-          final user = SpiRouteQuery.primarySshUserOf(spi) ?? '';
-          endpoints.add('ssh:$host:$port:$user:$credentialId:${via ?? ''}');
-        case MonitorNode(:final url, :final credentialId, :final via):
-          endpoints.add('mon:$url:$credentialId:${via ?? ''}');
-        case LocalNode():
-          endpoints.add('local');
-        default:
-          endpoints.add('${node.kind.name}:${node.id}');
-      }
-    }
-    if (endpoints.isEmpty) return null;
-    return '$serverId|${endpoints.join(',')}';
+    return targetIdentityForState(state, serverId);
   }
+
+  static String? _residentScopeFor(
+    ProviderContainer container,
+    String? serverId,
+  ) => targetIdentityFor(container, serverId);
 
   /// Releases idle resident Wasmtime Stores older than [maxAge] (or all idle
   /// Stores when `maxAge == Duration.zero`) to reclaim memory on backgrounding
@@ -1088,6 +1105,7 @@ final class PluginService implements PluginDownloadClient {
     required PluginDepCheckReport report,
     required List<String> selectedTools,
     BigInt? expectedGeneration,
+    String? expectedTargetIdentity,
     PluginSudoPrompt? sudoPrompt,
     PluginJobLineCallback? onLine,
   }) => _probesDeps.startInstallDependencies(
@@ -1097,6 +1115,7 @@ final class PluginService implements PluginDownloadClient {
     report: report,
     selectedTools: selectedTools,
     expectedGeneration: expectedGeneration,
+    expectedTargetIdentity: expectedTargetIdentity,
     sudoPrompt: sudoPrompt,
     onLine: onLine,
   );

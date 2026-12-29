@@ -31,6 +31,7 @@ typedef ServerClosedHook = void Function({
   required String serverId,
   required ffi_plugin.PluginDisconnectReason reason,
 });
+typedef ServerDepsInvalidatedHook = void Function(String? serverId);
 typedef ServerLifecycleBinder = void Function(
   Ref ref,
   ServerLifecycle lifecycle,
@@ -88,6 +89,7 @@ final class ServerLifecycle {
   final List<ServerRefreshedHook> _onServerRefreshed = [];
   final List<ServerFailedHook> _onServerFailed = [];
   final List<ServerClosedHook> _onServerClosed = [];
+  final List<ServerDepsInvalidatedHook> _onDependenciesInvalidated = [];
   final Map<String, int> _deletingCounts = {};
   ServerRefreshHandler? _refreshHandler;
 
@@ -163,6 +165,11 @@ final class ServerLifecycle {
   void Function() onServerClosed(ServerClosedHook listener) {
     _onServerClosed.add(listener);
     return () => _onServerClosed.remove(listener);
+  }
+
+  void Function() onDependenciesInvalidated(ServerDepsInvalidatedHook listener) {
+    _onDependenciesInvalidated.add(listener);
+    return () => _onDependenciesInvalidated.remove(listener);
   }
 
   /// Runs every registered deletion hook for [serverId], including any hook
@@ -271,6 +278,16 @@ final class ServerLifecycle {
     }
   }
 
+  /// Notifies subscribers to drop cached dependency probe reports (for
+  /// [serverId], or all servers when [serverId] is `null`).
+  void notifyDependenciesInvalidated({String? serverId}) {
+    for (final listener in List<ServerDepsInvalidatedHook>.of(
+      _onDependenciesInvalidated,
+    )) {
+      listener(serverId);
+    }
+  }
+
   /// [approveCommands] is whether a refresh of [spi], which may ask what else
   /// it needs to, may also ask to approve a `ProxyCommand`.
   Future<void> requestRefresh({
@@ -303,6 +320,7 @@ final class ServerLifecycle {
     _onServerRefreshed.clear();
     _onServerFailed.clear();
     _onServerClosed.clear();
+    _onDependenciesInvalidated.clear();
     _deletingCounts.clear();
     _refreshHandler = null;
   }

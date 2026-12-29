@@ -224,7 +224,7 @@ class DetailBlockDevicesTable extends StatelessWidget {
     final headStyle = TextStyle(
       fontSize: 10,
       fontWeight: FontWeight.w600,
-      letterSpacing: 0.5,
+      letterSpacing: 0.2,
       color: scheme.outline,
     );
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
@@ -249,8 +249,8 @@ class DetailBlockDevicesTable extends StatelessWidget {
                     Expanded(
                       flex: 3,
                       child: Text(
-                        'DRIVE',
-                        maxLines: 1,
+                        l10n.drive,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: headStyle,
                       ),
@@ -260,8 +260,8 @@ class DetailBlockDevicesTable extends StatelessWidget {
                       Expanded(
                         flex: 5,
                         child: Text(
-                          'MODEL',
-                          maxLines: 1,
+                          l10n.virtHwModel,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: headStyle,
                         ),
@@ -271,10 +271,10 @@ class DetailBlockDevicesTable extends StatelessWidget {
                     Expanded(
                       flex: 3,
                       child: Text(
-                        'SIZE',
-                        maxLines: 1,
+                        libL10n.size,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.right,
+                        textAlign: TextAlign.end,
                         style: headStyle,
                       ),
                     ),
@@ -282,10 +282,10 @@ class DetailBlockDevicesTable extends StatelessWidget {
                     Expanded(
                       flex: 3,
                       child: Text(
-                        'BUS',
-                        maxLines: 1,
+                        l10n.virtHwBus,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.right,
+                        textAlign: TextAlign.end,
                         style: headStyle,
                       ),
                     ),
@@ -336,7 +336,7 @@ class DetailBlockDevicesTable extends StatelessWidget {
                             d.size > 0 ? d.size.bytes2Str : '--',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.right,
+                            textAlign: TextAlign.end,
                             style: UIs.text11Grey.copyWith(
                               fontFeatures: kTabularFigures,
                             ),
@@ -346,7 +346,7 @@ class DetailBlockDevicesTable extends StatelessWidget {
                         Expanded(
                           flex: 3,
                           child: Align(
-                            alignment: Alignment.centerRight,
+                            alignment: AlignmentDirectional.centerEnd,
                             child: Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 6,
