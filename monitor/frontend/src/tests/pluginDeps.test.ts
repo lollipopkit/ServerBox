@@ -206,6 +206,74 @@ describe('PluginDepsModal', () => {
       expect(onplan).toHaveBeenLastCalledWith(['firewalld'])
     })
   })
+
+  it('focuses the dialog on open, restores focus on Escape unmount, and respects successor focus', async () => {
+    const onplan = vi.fn(
+      async (tools: string[]): Promise<AppDepInstallPlan> => ({
+        packages: tools,
+        displayCommand: `apt-get install -y -- ${tools.join(' ')}`,
+        canAutoInstall: true,
+      }),
+    )
+    const win = document.createElement('div')
+    win.className = 'desk-window'
+    const opener = document.createElement('button')
+    opener.textContent = 'Open Deps'
+    win.append(opener)
+    const successor = document.createElement('button')
+    successor.textContent = 'Successor Control'
+    document.body.append(win, successor)
+
+    try {
+      opener.focus()
+      const onclose = vi.fn()
+      const first = render(PluginDepsModal, {
+        target: win,
+        props: {
+          title: 'Firewall',
+          report: makeFirewallReport(),
+          onplan,
+          oninstall: vi.fn(),
+          onclose,
+        },
+      })
+
+      const dialog = first.getByRole('dialog', { name: `${ll.deskDeps()} · Firewall` })
+      expect(dialog).toHaveFocus()
+
+      // Clicking the scrim outside the dialog invokes onclose.
+      await fireEvent.mouseDown(dialog.parentElement!)
+      expect(onclose).toHaveBeenCalledTimes(1)
+
+      await fireEvent.keyDown(dialog, { key: 'Escape' })
+      expect(onclose).toHaveBeenCalledTimes(2)
+      first.unmount()
+      expect(opener).toHaveFocus()
+
+      // If focus has already moved outside this window (e.g. to a successor
+      // dialog or another desk window) before unmount, closing the modal must
+      // not steal focus back to the original opener.
+      opener.focus()
+      const second = render(PluginDepsModal, {
+        target: win,
+        props: {
+          title: 'Firewall',
+          report: makeFirewallReport(),
+          onplan,
+          oninstall: vi.fn(),
+          onclose: vi.fn(),
+        },
+      })
+      expect(second.getByRole('dialog')).toHaveFocus()
+      successor.focus()
+      expect(successor).toHaveFocus()
+      second.unmount()
+      expect(successor).toHaveFocus()
+    } finally {
+      win.remove()
+      successor.remove()
+    }
+  })
 })
 
 describe('ReactivePluginView openDeps integration', () => {

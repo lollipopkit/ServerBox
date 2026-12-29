@@ -1,6 +1,11 @@
 <script lang="ts" module>
+  interface StackEntry {
+    el: HTMLElement
+    opener: HTMLElement | null
+  }
+
   /// Open dialogs, innermost last.
-  const stack: HTMLElement[] = []
+  const stack: StackEntry[] = []
 
   const FOCUSABLE =
     'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]'
@@ -59,20 +64,48 @@
   $effect(() => {
     if (!open || !dialog) return
     const self = dialog
-    stack.push(self)
+    // If a predecessor dialog closed in the same flush and already restored
+    // focus to its own opener, inherit that connected element instead of
+    // keeping a detached node captured during $effect.pre.
+    if (
+      (!opener || !opener.isConnected || opener === document.body) &&
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body &&
+      !self.contains(document.activeElement)
+    ) {
+      opener = document.activeElement
+    }
+    const entry: StackEntry = { el: self, opener }
+    stack.push(entry)
     // The dialog itself unless the content asks otherwise: its first control
     // is often an action that runs on Enter with no confirmation.
     if (!self.contains(document.activeElement)) {
       ;(self.querySelector<HTMLElement>('[data-autofocus], [autofocus]') ?? self).focus()
     }
     return () => {
-      stack.splice(stack.indexOf(self), 1)
-      if (opener?.isConnected) opener.focus()
+      const idx = stack.indexOf(entry)
+      if (idx !== -1) stack.splice(idx, 1)
+      const returnTo = entry.opener
       opener = null
+      // If a successor dialog opened from inside this dialog before cleanup
+      // ran, hand off our opener so closing the successor still returns focus
+      // to the original trigger.
+      for (const other of stack) {
+        if (other.opener && self.contains(other.opener)) {
+          other.opener = returnTo
+        }
+      }
+      const active = document.activeElement
+      // Restore focus only if focus stayed in this dialog (or fell back to
+      // document.body on detach), never stealing focus from a successor dialog
+      // or another desk window.
+      if (returnTo?.isConnected && (!active || active === document.body || self.contains(active))) {
+        returnTo.focus()
+      }
     }
   })
 
-  const topmost = () => dialog !== null && stack[stack.length - 1] === dialog
+  const topmost = () => dialog !== null && stack[stack.length - 1]?.el === dialog
 
   /// What the dialog covers: its window in the desk (the sheet is modal to
   /// that window, never to the others), else the page.

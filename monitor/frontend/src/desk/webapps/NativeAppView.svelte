@@ -616,7 +616,6 @@
   })
 </script>
 
-<div class="native-app-shell">
 <AppToolbar title={appTitle()}>
   {#snippet actions()}
     {#if depsReport}
@@ -748,17 +747,16 @@
   {/if}
 </div>
 
-  {#if depsModalOpen && depsReport}
-    <PluginDepsModal
-      title={appTitle()}
-      report={depsReport}
-      preselectTools={depsPreselect}
-      onplan={(tools) => deskApi.planAppDeps(desk.entry, win.appId, tools, $locale)}
-      oninstall={(tools, displayCmd, pkgs) => void handleInstallDeps(tools, displayCmd, pkgs)}
-      onclose={() => (depsModalOpen = false)}
-    />
-  {/if}
-</div>
+{#if depsModalOpen && depsReport}
+  <PluginDepsModal
+    title={appTitle()}
+    report={depsReport}
+    preselectTools={depsPreselect}
+    onplan={(tools) => deskApi.planAppDeps(desk.entry, win.appId, tools, $locale)}
+    oninstall={(tools, displayCmd, pkgs) => void handleInstallDeps(tools, displayCmd, pkgs)}
+    onclose={() => (depsModalOpen = false)}
+  />
+{/if}
 
 <AppSudoDialog
   app={appTitle()}
@@ -769,15 +767,6 @@
 />
 
 <style>
-  .native-app-shell {
-    position: relative;
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-
   .native-app-body {
     flex: 1;
     min-height: 0;
