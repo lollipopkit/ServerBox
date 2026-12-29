@@ -6,7 +6,9 @@ import 'dart:math' as math;
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart';
 import 'package:server_box/core/chan.dart';
+import 'package:server_box/core/service/port_forward_keep_alive.dart';
 import 'package:server_box/core/utils/coalesced.dart';
+import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/android_service_policy.dart';
 import 'package:server_box/data/terminal/ios_live_activity_policy.dart';
@@ -223,9 +225,14 @@ final class TermSessionRegistry {
 /// Singleton to track active SSH sessions and sync to Android notifications.
 abstract final class TermSessionManager {
   static var _registry = TermSessionRegistry();
+  static final _portForwards = <String, PortForwardSessionInfo>{};
 
   @visibleForTesting
   static TermSessionRegistry get registry => _registry;
+
+  @visibleForTesting
+  static Map<String, PortForwardSessionInfo> get portForwards =>
+      UnmodifiableMapView(_portForwards);
 
   static Map<String, TermSessionEntry> get _entries => _registry.entries;
   static String? get _activeId => _registry.activeId;
@@ -242,6 +249,7 @@ abstract final class TermSessionManager {
   @visibleForTesting
   static void reset() {
     _registry = TermSessionRegistry();
+    _portForwards.clear();
     _updateTimer?.cancel();
     _updateTimer = null;
     _syncs.cancelPending();
@@ -260,18 +268,23 @@ abstract final class TermSessionManager {
   static LiveActivitySent? _lastLiveActivity;
 
   static Future<void> init() async {
-    if (isAndroid) {
+    if (isAndroid || isIOS) {
       MethodChans.registerHandler(
-        onStopAll: stopAllConnections,
+        onStopAll: isAndroid ? stopAllConnections : null,
         // The first attempt to start the service raised the permission prompt
         // and was refused by the same call, because asking is asynchronous.
         // This is the answer arriving, and syncing is what asks again.
-        onNotificationPermissionGranted: () {
-          _lastAndroidPayload = '';
-          _sync();
-        },
-        onBackgrounded: setBackgrounded,
+        onNotificationPermissionGranted: isAndroid
+            ? () {
+                _lastAndroidPayload = '';
+                _sync();
+              }
+            : null,
+        onBackgrounded: isAndroid ? setBackgrounded : null,
+        onPortForwardBgCancelled: isIOS ? PortForwardKeepAlive.stopAll : null,
       );
+    }
+    if (isAndroid) {
       _pushKeepAlive();
       Stores.setting.bgRun.listenable().addListener(_pushKeepAlive);
     }
@@ -295,18 +308,37 @@ abstract final class TermSessionManager {
   /// Called when Android notification "Stop All" button is pressed
   static void stopAllConnections() {
     _lastAndroidPayload = '';
-    // Disconnect all sessions, then forget them
-    for (final disconnect in [for (final e in _entries.values) e.disconnect]) {
-      disconnect();
-    }
+    // Snapshot all callbacks and clear global state + stand down BEFORE
+    // invoking teardowns so re-entrant remove/removePortForward calls cannot
+    // observe half-cleared state and try to restart ForegroundService.
+    final disconnects = [for (final e in _entries.values) e.disconnect];
     _registry.clear();
-    // And stand down, rather than letting the keep-alive put the notification
-    // straight back: pressing Stop All in the background would otherwise clear
-    // every session and then start the service again for [_backgrounded], so
-    // the one control the notification offers would appear not to work.
-    // In the foreground (the tile over the app) there is no keep-alive to give
-    // up, and the flag would outlive this visit.
+    final directForwards = Map<String, VoidCallback>.fromEntries(
+      _portForwards.entries.map((e) => MapEntry(e.key, e.value.stop)),
+    );
+    _portForwards.clear();
+    final managedStops = PortForwardKeepAlive.detachAllStops();
+    // Stand down before running callbacks so re-entrant syncs never restart
+    // keep-alive while backgrounded.
     _stoodDown = _backgrounded;
+    _pushKeepAlive();
+
+    for (final disconnect in disconnects) {
+      try {
+        disconnect();
+      } catch (e, s) {
+        Loggers.app.warning('Failed to disconnect session on Stop All', e, s);
+      }
+    }
+    final stoppedCallbacks = Set<VoidCallback>.identity();
+    for (final stop in [...managedStops, ...directForwards.values]) {
+      if (!stoppedCallbacks.add(stop)) continue;
+      try {
+        stop();
+      } catch (e, s) {
+        Loggers.app.warning('Failed to stop port forward on Stop All', e, s);
+      }
+    }
     _sync();
   }
 
@@ -404,28 +436,49 @@ abstract final class TermSessionManager {
     _sync();
   }
 
+  /// Registers or updates an active port forward for Android's foreground
+  /// service notification and keep-alive policy.
+  static void setPortForward(PortForwardSessionInfo info) {
+    _portForwards[info.key] = info;
+    if (isAndroid || _push != _syncLatest) {
+      _pushKeepAlive();
+      _sync();
+    }
+  }
+
+  /// Removes an active port forward from Android's foreground service state.
+  static void removePortForward(String key) {
+    if (_portForwards.remove(key) == null) return;
+    if (isAndroid || _push != _syncLatest) {
+      _pushKeepAlive();
+      _sync();
+    }
+  }
+
+  /// Clears all port forwards tracked by Android's foreground service state.
+  static void clearPortForwards() {
+    if (_portForwards.isEmpty) return;
+    _portForwards.clear();
+    if (isAndroid || _push != _syncLatest) {
+      _pushKeepAlive();
+      _sync();
+    }
+  }
+
   /// Whether the process must stay out of the freezer right now.
   ///
-  /// Two reasons, either of which is enough. Something is connected, which is
-  /// what the notification is *for*. Or the app is in the background with
-  /// [SettingStore.bgRun] on and a server to keep, which is what that switch
-  /// has always said it means — "the program will try to run in the
-  /// background" — and never did:
-  /// it only kept the poll timer scheduled, and a frozen process runs no
-  /// timers.
-  ///
-  /// The zero-connection case is deliberate. Dropping the service the moment
-  /// the last connection goes is what made a background disconnect permanent:
-  /// the app cannot start a foreground service from the background, so nothing
-  /// was left running to reconnect with. Keeping it means a notification while
-  /// backgrounded even with nothing connected, which is the cost of being able
-  /// to come back.
-  ///
-  /// A file transfer in progress is a third: it runs on this process, and a
-  /// frozen one leaves it, and its notification, standing still. Stop All
-  /// does not end it, and the native side keeps the service up for it.
+  /// Four reasons, any of which is enough: an active terminal/status session,
+  /// an active port forward, a file transfer in progress, or the app being
+  /// backgrounded with [SettingStore.bgRun] enabled and a server configured.
+  @visibleForTesting
+  static bool get serviceWantedForTesting => _serviceWanted;
+
+  @visibleForTesting
+  static bool get keepAliveWantedForTesting => _keepAliveWanted;
+
   static bool get _serviceWanted =>
       _entries.isNotEmpty ||
+      _portForwards.isNotEmpty ||
       _transferring ||
       (_backgrounded && !_stoodDown && _keepAliveWanted);
 
@@ -448,10 +501,28 @@ abstract final class TermSessionManager {
     _sync();
   }
 
-  /// Keeping the process alive in the background is for the servers: their
-  /// status and their reconnects. With none there is nothing to keep.
+  static bool get _bgRunEnabled =>
+      getIt.isRegistered<SettingStore>() && Stores.setting.bgRun.fetch();
+
+  /// Keeping the process alive in the background is for the servers (when
+  /// `bgRun` is on) and for any active port forwards so `MainActivity.onPause`
+  /// promotes `ForegroundService` even if the initial Dart IPC is still in
+  /// flight.
   static bool get _keepAliveWanted =>
-      _hasServers && Stores.setting.bgRun.fetch();
+      (_hasServers && _bgRunEnabled) || _portForwards.isNotEmpty;
+
+  /// Encodes the Android `ForegroundService` payload for current sessions and
+  /// active port forwards.
+  @visibleForTesting
+  static String buildAndroidPayload() => jsonEncode({
+    'sessions': [
+      for (final e in _registry.shown) e.toJson(),
+      for (final pf in _portForwards.values) pf.toAndroidSessionJson(),
+    ],
+    // Tells the service that an empty list is not the same as "nothing to do"
+    // while background execution is wanted.
+    'keepAlive': _serviceWanted,
+  });
 
   /// The native side starts the keep-alive on `onPause` from this: the
   /// `activityPaused` round trip can land after the app is background.
@@ -465,28 +536,29 @@ abstract final class TermSessionManager {
   static Future<void> _syncLatest() async {
     // Android: update foreground service notifications
     if (isAndroid) {
-      final wanted = _serviceWanted;
-      // No query is needed for an update, and no stop is allowed while the app
-      // is backgrounded, unless stood down. Apart from saving a platform round
-      // trip, that keeps an empty state from starting a foreground service just
-      // to stop it again.
-      final mayStop = !_backgrounded || _stoodDown;
-      final running = !wanted && mayStop
+      final initialWanted = _serviceWanted;
+      final initialKeepInBackground = _hasServers && _bgRunEnabled;
+      // No query is needed for an update; when `bgRun` is off and all active
+      // sessions/forwards/transfers have ended, allow stopping even while
+      // backgrounded so no dead notification lingers.
+      final mayStop = !_backgrounded || _stoodDown || !initialKeepInBackground;
+      final running = !initialWanted && mayStop
           ? await MethodChans.isServiceRunning()
           : false;
+      // Re-read live flags after awaiting the platform query so a transfer,
+      // session, or port forward started in flight cannot be cancelled by a
+      // stale `stopService()` decision.
+      final wanted = _serviceWanted;
+      final keepInBackground = _hasServers && _bgRunEnabled;
       switch (decideAndroidSessionServiceAction(
         wanted: wanted,
         running: running,
         backgrounded: _backgrounded,
         stoodDown: _stoodDown,
+        keepInBackground: keepInBackground,
       )) {
         case AndroidSessionServiceAction.update:
-          final payload = jsonEncode({
-            'sessions': _registry.shown.map((e) => e.toJson()).toList(),
-            // Tells the service that an empty list is not the same as
-            // "nothing to do" while background execution is wanted.
-            'keepAlive': wanted,
-          });
+          final payload = buildAndroidPayload();
           // Skip redundant IPC when payload matches AND service is still alive
           // so external stops (timeout, notification stop) always recover.
           final shouldSend =

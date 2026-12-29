@@ -244,6 +244,26 @@ abstract final class MethodChans {
     label: 'Failed to set in-flight work',
   );
 
+  /// Syncs active port-forwarding state to iOS 26's
+  /// `BGContinuedProcessingTask` (no-op on older iOS versions and non-iOS
+  /// platforms).
+  static Future<void> syncPortForwardBgTask({
+    required bool active,
+    required String title,
+    required String subtitle,
+    required int transferredBytes,
+  }) => _invokeVoid(
+    'syncPortForwardBgTask',
+    supported: isIOS,
+    args: {
+      'active': active,
+      'title': title,
+      'subtitle': subtitle,
+      'transferredBytes': transferredBytes,
+    },
+    label: 'Failed to sync iOS port-forward background task',
+  );
+
   /// Hold the cover in place after the app comes forward, until Flutter has
   /// decided whether a biometric lock is coming.
   ///
@@ -711,15 +731,20 @@ abstract final class MethodChans {
   /// - `stopAllConnections` with no arguments
   /// - `notificationPermissionGranted` with no arguments
   /// - `activityPaused` / `activityResumed` with no arguments
+  /// - `portForwardBgCancelled` with no arguments (iOS 26 system cancel)
   static void registerHandler({
     VoidCallback? onStopAll,
     VoidCallback? onNotificationPermissionGranted,
     void Function(bool backgrounded)? onBackgrounded,
+    VoidCallback? onPortForwardBgCancelled,
   }) {
     _channel.setMethodCallHandler((call) async {
       switch (call.method) {
         case 'stopAllConnections':
           onStopAll?.call();
+          return null;
+        case 'portForwardBgCancelled':
+          onPortForwardBgCancelled?.call();
           return null;
         // Asked before a drop from another app is copied in: see [DropZones].
         case 'acceptsDrop':
