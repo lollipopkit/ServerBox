@@ -7998,4 +7998,8 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get pluginDepsAllInstalled => 'Tutte le dipendenze sono installate';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'La configurazione del server di destinazione è cambiata; ricontrolla le dipendenze prima di installare.';
 }

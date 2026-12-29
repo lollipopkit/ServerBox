@@ -7854,4 +7854,8 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get pluginDepsAllInstalled => 'Semua dependensi terpasang';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'Konfigurasi server tujuan telah berubah; periksa ulang dependensi sebelum menginstal.';
 }

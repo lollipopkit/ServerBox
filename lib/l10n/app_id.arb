@@ -2209,5 +2209,6 @@
   "pluginDepsManualOnly": "Hanya manual",
   "pluginDepsInstallFailedHint": "Repositori mungkin tidak dapat dijangkau atau EOL — salin perintah untuk dijalankan di terminal.",
   "pluginDepsOpenTerminal": "Terminal",
-  "pluginDepsAllInstalled": "Semua dependensi terpasang"
+  "pluginDepsAllInstalled": "Semua dependensi terpasang",
+  "pluginDepsTargetChanged": "Konfigurasi server tujuan telah berubah; periksa ulang dependensi sebelum menginstal."
 }

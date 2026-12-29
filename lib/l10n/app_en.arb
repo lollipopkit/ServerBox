@@ -9427,5 +9427,6 @@
   "pluginDepsManualOnly": "Manual only",
   "pluginDepsInstallFailedHint": "Repository may be unreachable or EOL — copy the command to troubleshoot in terminal.",
   "pluginDepsOpenTerminal": "Terminal",
-  "pluginDepsAllInstalled": "All dependencies installed"
+  "pluginDepsAllInstalled": "All dependencies installed",
+  "pluginDepsTargetChanged": "Target server configuration changed; re-probe dependencies before installing."
 }

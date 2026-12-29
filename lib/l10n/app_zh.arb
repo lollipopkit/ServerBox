@@ -2209,5 +2209,6 @@
   "pluginDepsManualOnly": "仅手动",
   "pluginDepsInstallFailedHint": "软件源可能已过期或不可达，可复制命令在终端手动处理。",
   "pluginDepsOpenTerminal": "终端",
-  "pluginDepsAllInstalled": "所有依赖组件已就绪"
+  "pluginDepsAllInstalled": "所有依赖组件已就绪",
+  "pluginDepsTargetChanged": "目标服务器配置已变更，请重新检测依赖后再安装。"
 }

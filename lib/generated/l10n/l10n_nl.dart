@@ -7980,4 +7980,8 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get pluginDepsAllInstalled => 'Alle afhankelijkheden geïnstalleerd';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'De configuratie van de doelserver is gewijzigd; controleer afhankelijkheden opnieuw voordat je installeert.';
 }

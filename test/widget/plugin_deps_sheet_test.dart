@@ -1,22 +1,37 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/model/plugin/deps.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
+import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/server/monitor/monitor_access.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/server/single.dart';
+import 'package:server_box/data/res/status.dart';
+import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/widget/plugin_deps_sheet.dart';
 import 'package:server_box/view/widget/plugin_reactive_view.dart';
 
+import '../helpers/route_fixture.dart';
+import '../helpers/test_db.dart';
+
 final class _SheetFfiAdapter implements PluginFfiAdapter {
   final List<List<String>> plannedTools = [];
+  int autoPlanCalls = 0;
+  Completer<void>? autoPlanGate;
+  bool autoPlanCanAuto = true;
 
   @override
   Future<void> init(String rootDir) async {}
@@ -30,14 +45,23 @@ final class _SheetFfiAdapter implements PluginFfiAdapter {
     BigInt? expectedGeneration,
   }) async {
     plannedTools.add(List<String>.from(selectedTools));
+    if (requireAuto) {
+      autoPlanCalls++;
+      if (autoPlanGate case final gate?) {
+        await gate.future;
+      }
+    }
     final packages = selectedTools.length >= 2
         ? const ['util-linux']
         : selectedTools;
+    final allowAuto = !requireAuto || autoPlanCanAuto;
     return jsonEncode({
       'packages': packages,
       'displayCommand': 'sudo apt-get install -y -- ${packages.join(' ')}',
-      'rootScript': 'apt-get install -y -- ${packages.join(' ')}',
-      'canAutoInstall': true,
+      'rootScript': allowAuto
+          ? 'apt-get install -y -- ${packages.join(' ')}'
+          : null,
+      'canAutoInstall': allowAuto,
     });
   }
 
@@ -76,11 +100,42 @@ final class _EmptyServersNotifier extends ServersNotifier {
   ServersState build() => const ServersState();
 }
 
-Widget _wrapApp(Widget child, {PluginService? service}) {
+final class _FixedServersNotifier extends ServersNotifier {
+  final Map<String, Spi> _servers;
+  _FixedServersNotifier(this._servers);
+
+  @override
+  ServersState build() => ServersState(
+    servers: _servers,
+    serverOrder: _servers.keys.toList(growable: false),
+  );
+
+  void bumpRouteRevision() {
+    state = state.copyWith(routeRevision: state.routeRevision + 1);
+  }
+}
+
+final class _FixedServerNotifier extends ServerNotifier {
+  final ServerState _state;
+  _FixedServerNotifier(this._state);
+
+  @override
+  ServerState build(String id) => _state;
+}
+
+Widget _wrapApp(
+  Widget child, {
+  PluginService? service,
+  ServersNotifier Function()? serversOverride,
+  List<Override> extraOverrides = const [],
+}) {
   return ProviderScope(
     overrides: [
-      serversProvider.overrideWith(_EmptyServersNotifier.new),
+      serversProvider.overrideWith(
+        serversOverride ?? _EmptyServersNotifier.new,
+      ),
       if (service != null) pluginServiceProvider.overrideWithValue(service),
+      ...extraOverrides,
     ],
     child: MaterialApp(
       localizationsDelegates: const [...app_locale.appLocalizationsDelegates],
@@ -307,6 +362,257 @@ void main() {
         await tester.tap(find.text('firewalld'));
         await tester.pumpAndSettle();
         expect(adapter.plannedTools.last, ['firewalld']);
+      },
+    );
+
+    testWidgets(
+      'gates terminal action on Monitor-only servers by agent shell access',
+      (tester) async {
+        await tester.runAsync(openTestDb);
+        addTearDown(() async => await tester.runAsync(closeTestDb));
+
+        final monFx = monitorServerFixture(id: 'mon-only', name: 'Monitor Only');
+        final spi = monFx.save();
+
+        final adapter = _SheetFfiAdapter();
+        final svc = PluginService(ffiAdapter: adapter);
+        final tmp = Directory.systemTemp.createTempSync('sbm_deps_mon_term_');
+        addTearDown(() {
+          svc.dispose();
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+        await tester.runAsync(() => svc.init(rootDir: tmp));
+
+        final report = _report(
+          items: [
+            {
+              'tool': 'zpool',
+              'required': false,
+              'group': null,
+              'groupSatisfied': false,
+              'recommended': false,
+              'purpose': 'OpenZFS pools',
+              'status': {'kind': 'missing'},
+              'packages': ['zfsutils-linux'],
+              'manualOnly': true,
+              'manualCommand': 'sudo apt-get install -y zfsutils-linux',
+            },
+          ],
+        );
+
+        Future<void> pumpWithAccess(MonitorAccess access) async {
+          final srvState = ServerState(
+            spi: spi,
+            status: InitStatus.status,
+            agentAccess: access,
+          );
+          await tester.pumpWidget(
+            _wrapApp(
+              Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => showPluginDepsSheet(
+                    context,
+                    pluginId: 'serverbox.storage',
+                    pluginTitle: 'Storage',
+                    serverId: spi.id,
+                    report: report,
+                  ),
+                  child: const Text('Open sheet'),
+                ),
+              ),
+              service: svc,
+              serversOverride: () => _FixedServersNotifier({spi.id: spi}),
+              extraOverrides: [
+                serverProvider(spi.id).overrideWith(
+                  () => _FixedServerNotifier(srvState),
+                ),
+              ],
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Open sheet'));
+          await tester.pumpAndSettle();
+        }
+
+        // Agent without shell access -> terminal action must be hidden.
+        await pumpWithAccess(MonitorAccess.none);
+        expect(find.byIcon(Icons.terminal_rounded), findsNothing);
+
+        // Agent granting shell access -> Monitor-only server offers terminal action.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        await pumpWithAccess(MonitorAccess.granted);
+        expect(find.byIcon(Icons.terminal_rounded), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'blocks install and terminal actions when target topology changes while sheet is open',
+      (tester) async {
+        await tester.runAsync(openTestDb);
+        addTearDown(() async => await tester.runAsync(closeTestDb));
+
+        final sshFx = sshServerFixture(
+          id: 'ssh-live',
+          name: 'SSH Live',
+          host: '10.0.0.1',
+          user: 'alice',
+        );
+        final spi = sshFx.save();
+        final initialIdentity = PluginService.targetIdentityOfSpi(spi);
+        final serversNotifier = _FixedServersNotifier({spi.id: spi});
+
+        final adapter = _SheetFfiAdapter();
+        final svc = PluginService(ffiAdapter: adapter);
+        final tmp = Directory.systemTemp.createTempSync('sbm_deps_live_drift_');
+        addTearDown(() {
+          svc.dispose();
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+        await tester.runAsync(() => svc.init(rootDir: tmp));
+
+        final report = _report(
+          items: [
+            {
+              'tool': 'smartctl',
+              'required': false,
+              'group': null,
+              'groupSatisfied': false,
+              'recommended': false,
+              'purpose': 'S.M.A.R.T.',
+              'status': {'kind': 'missing'},
+              'packages': ['smartmontools'],
+              'manualOnly': false,
+            },
+          ],
+          missingOptional: 1,
+        );
+
+        await tester.pumpWidget(
+          _wrapApp(
+            Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showPluginDepsSheet(
+                  context,
+                  pluginId: 'serverbox.storage',
+                  pluginTitle: 'Storage',
+                  serverId: spi.id,
+                  report: report,
+                  expectedTargetIdentity: initialIdentity,
+                ),
+                child: const Text('Open sheet'),
+              ),
+            ),
+            service: svc,
+            serversOverride: () => serversNotifier,
+            extraOverrides: [
+              serverProvider(spi.id).overrideWith(
+                () => _FixedServerNotifier(
+                  ServerState(spi: spi, status: InitStatus.status),
+                ),
+              ),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Open sheet'));
+        await tester.pumpAndSettle();
+
+        // Initially: terminal button is present and Install button is enabled.
+        expect(find.byIcon(Icons.terminal_rounded), findsOneWidget);
+        final installBtnBefore = tester.widget<FilledButton>(
+          find.byType(FilledButton),
+        );
+        expect(installBtnBefore.onPressed, isNotNull);
+
+        // Mutate server SSH host in SQLite and bump routeRevision as reloadRoutes() does.
+        final sshNode = sshFx.nodes.whereType<SshNode>().single;
+        Stores.node.put(sshNode.copyWith(host: '10.0.0.2'));
+        serversNotifier.bumpRouteRevision();
+        await tester.pumpAndSettle();
+
+        // Sheet immediately shows target-changed banner, hides terminal actions,
+        // and disables Install.
+        expect(
+          find.text(app_locale.l10n.pluginDepsTargetChanged),
+          findsOneWidget,
+        );
+        expect(find.byIcon(Icons.terminal_rounded), findsNothing);
+        final installBtnAfter = tester.widget<FilledButton>(
+          find.byType(FilledButton),
+        );
+        expect(installBtnAfter.onPressed, isNull);
+      },
+    );
+
+    testWidgets(
+      'guards against duplicate install starts when tapped while running',
+      (tester) async {
+        final gate = Completer<void>();
+        final adapter = _SheetFfiAdapter()
+          ..autoPlanGate = gate
+          ..autoPlanCanAuto = false;
+        final svc = PluginService(ffiAdapter: adapter);
+        final tmp = Directory.systemTemp.createTempSync('sbm_deps_reenter_');
+        addTearDown(() {
+          svc.dispose();
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+        await tester.runAsync(() => svc.init(rootDir: tmp));
+
+        final report = _report(
+          items: [
+            {
+              'tool': 'smartctl',
+              'required': false,
+              'group': null,
+              'groupSatisfied': false,
+              'recommended': false,
+              'purpose': 'S.M.A.R.T.',
+              'status': {'kind': 'missing'},
+              'packages': ['smartmontools'],
+              'manualOnly': false,
+            },
+          ],
+          missingOptional: 1,
+        );
+
+        await tester.pumpWidget(
+          _wrapApp(
+            Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showPluginDepsSheet(
+                  context,
+                  pluginId: 'serverbox.storage',
+                  pluginTitle: 'Storage',
+                  serverId: LocalDevice.id,
+                  report: report,
+                ),
+                child: const Text('Open sheet'),
+              ),
+            ),
+            service: svc,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Open sheet'));
+        await tester.pumpAndSettle();
+
+        final installBtn = find.byType(FilledButton);
+        expect(installBtn, findsOneWidget);
+        // Invoke onPressed twice synchronously before the next frame to
+        // exercise the `_phase == _DepsPhase.running` re-entrancy guard.
+        final onPressed = tester.widget<FilledButton>(installBtn).onPressed!;
+        onPressed();
+        onPressed();
+        await tester.pump();
+        expect(adapter.autoPlanCalls, 1);
+
+        // Release the gated auto-plan so the run settles cleanly (without
+        // spawning any host command since autoPlanCanAuto is false).
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(adapter.autoPlanCalls, 1);
       },
     );
   });

@@ -2209,5 +2209,6 @@
   "pluginDepsManualOnly": "Nur manuell",
   "pluginDepsInstallFailedHint": "Repository evtl. nicht erreichbar oder EOL — Befehl kopieren und im Terminal prüfen.",
   "pluginDepsOpenTerminal": "Terminal",
-  "pluginDepsAllInstalled": "Alle Abhängigkeiten installiert"
+  "pluginDepsAllInstalled": "Alle Abhängigkeiten installiert",
+  "pluginDepsTargetChanged": "Die Zielserver-Konfiguration hat sich geändert; bitte Abhängigkeiten vor der Installation erneut prüfen."
 }

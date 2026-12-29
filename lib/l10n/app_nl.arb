@@ -2209,5 +2209,6 @@
   "pluginDepsManualOnly": "Alleen handmatig",
   "pluginDepsInstallFailedHint": "Repository mogelijk onbereikbaar of EOL — kopieer het commando om in de terminal te controleren.",
   "pluginDepsOpenTerminal": "Terminal",
-  "pluginDepsAllInstalled": "Alle afhankelijkheden geïnstalleerd"
+  "pluginDepsAllInstalled": "Alle afhankelijkheden geïnstalleerd",
+  "pluginDepsTargetChanged": "De configuratie van de doelserver is gewijzigd; controleer afhankelijkheden opnieuw voordat je installeert."
 }

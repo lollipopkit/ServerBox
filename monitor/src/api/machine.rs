@@ -58,9 +58,10 @@ pub const FEATURES: &[&str] = &[
     // (`api::update`).
     "update",
     // The panel's desk (`api::desk`): its arrangement and preferences, each
-    // app's storage, installed apps (`api::apps`) and theme packages
-    // (`api::desk_themes`). Without it the panel keeps the desk in the
-    // browser.
+    // app's storage, installed apps (`api::apps`), app backend endpoints
+    // (`/apps/{id}/{call,ui,jobs,schedules}`, `api::app_backend`), and theme
+    // packages (`api::desk_themes`). Without it the panel keeps the desk in
+    // the browser.
     "desk",
     // Agent mode (`api::agent`): tasks an AI agent runs here.
     "agent_mode",
@@ -89,6 +90,9 @@ pub const FEATURES: &[&str] = &[
     // Admin-managed third-party plugin catalog sources (`/apps/catalog/sources`,
     // `api::apps`).
     "catalog_sources",
+    // Host-mediated app dependency probing, planning, and installation
+    // (`/apps/{id}/deps{,/plan,/install}`, `api::app_backend`).
+    "app_deps",
     // An idle connection is kept past the 5 seconds of earlier agents
     // (`api::server::KEEP_ALIVE`), so a client may send its next request on it.
     "keep_alive",

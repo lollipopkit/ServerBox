@@ -2209,5 +2209,6 @@
   "pluginDepsManualOnly": "Лише вручну",
   "pluginDepsInstallFailedHint": "Репозиторій може бути недоступний або застарілий (EOL) — скопіюйте команду для виконання в терміналі.",
   "pluginDepsOpenTerminal": "Термінал",
-  "pluginDepsAllInstalled": "Усі залежності встановлено"
+  "pluginDepsAllInstalled": "Усі залежності встановлено",
+  "pluginDepsTargetChanged": "Конфігурацію цільового сервера змінено; повторно перевірте залежності перед встановленням."
 }

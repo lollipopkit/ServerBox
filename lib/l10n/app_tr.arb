@@ -2209,5 +2209,6 @@
   "pluginDepsManualOnly": "Yalnızca manuel",
   "pluginDepsInstallFailedHint": "Depo erişilemiyor veya destek süresi dolmuş olabilir — terminalde incelemek için komutu kopyalayın.",
   "pluginDepsOpenTerminal": "Terminal",
-  "pluginDepsAllInstalled": "Tüm bağımlılıklar kurulu"
+  "pluginDepsAllInstalled": "Tüm bağımlılıklar kurulu",
+  "pluginDepsTargetChanged": "Hedef sunucu yapılandırması değişti; yüklemeden önce bağımlılıkları yeniden denetleyin."
 }

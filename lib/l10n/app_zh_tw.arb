@@ -2209,5 +2209,6 @@
   "pluginDepsManualOnly": "僅手動",
   "pluginDepsInstallFailedHint": "軟體源可能已過期或無法連線，可複製命令在終端機手動處理。",
   "pluginDepsOpenTerminal": "終端機",
-  "pluginDepsAllInstalled": "所有依賴元件已就緒"
+  "pluginDepsAllInstalled": "所有依賴元件已就緒",
+  "pluginDepsTargetChanged": "目標伺服器設定已變更，請重新偵測依賴後再安裝。"
 }

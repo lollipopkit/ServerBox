@@ -120,6 +120,11 @@ final class PluginDepCheckReport {
   final int missingOptionalCount;
   final String rawJson;
 
+  /// Canonical destination topology identity of the server at probe time,
+  /// checked again before running any root install command derived from this
+  /// report so editing a server's route cannot redirect an approved plan.
+  final String? targetIdentity;
+
   const PluginDepCheckReport({
     required this.host,
     required this.items,
@@ -127,6 +132,7 @@ final class PluginDepCheckReport {
     required this.outdatedRequiredCount,
     required this.missingOptionalCount,
     required this.rawJson,
+    this.targetIdentity,
   });
 
   int get actionableCount =>
@@ -138,7 +144,10 @@ final class PluginDepCheckReport {
   bool get hasAnyBanner =>
       hasRequiredIssue || missingOptionalCount > 0;
 
-  factory PluginDepCheckReport.parseJson(String raw) {
+  factory PluginDepCheckReport.parseJson(
+    String raw, {
+    String? targetIdentity,
+  }) {
     final decoded = jsonDecode(raw);
     if (decoded is! Map<String, Object?>) {
       throw const FormatException('DepCheckReport must be a JSON object');
@@ -156,6 +165,7 @@ final class PluginDepCheckReport {
           (decoded['outdatedRequiredCount'] as num?)?.toInt() ?? 0,
       missingOptionalCount: (decoded['missingOptionalCount'] as num?)?.toInt() ?? 0,
       rawJson: raw,
+      targetIdentity: targetIdentity,
     );
   }
 }

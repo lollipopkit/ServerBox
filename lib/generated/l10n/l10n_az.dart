@@ -7859,4 +7859,8 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get pluginDepsAllInstalled => 'Bütün asılılıqlar quraşdırılıb';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'Hədəf server konfiqurasiyası dəyişib; quraşdırmadan əvvəl asılılıqları yenidən yoxlayın.';
 }

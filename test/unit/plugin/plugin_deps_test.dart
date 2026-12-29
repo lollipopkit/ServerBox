@@ -7,9 +7,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/model/plugin/deps.dart';
+import 'package:server_box/data/model/route/credential.dart' as route;
+import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/server/server_exec.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/server/single.dart';
+import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
+import '../../helpers/route_fixture.dart';
 import '../../helpers/test_db.dart';
 
 final class _DepsFfiAdapter implements PluginFfiAdapter {
@@ -213,6 +221,56 @@ String _sampleReportJson({
   'outdatedRequiredCount': outdatedRequired,
   'missingOptionalCount': missingOptional,
 });
+
+final class _FixedServersNotifier extends ServersNotifier {
+  final ServersState _initial;
+  _FixedServersNotifier(this._initial);
+
+  @override
+  ServersState build() => _initial;
+}
+
+final class _FakeCommandExec implements CommandExec {
+  final Future<ExecResult> Function(String script, String? entry, String? stdin)
+  _handler;
+  final List<({String script, String? entry, String? stdin})> calls = [];
+
+  _FakeCommandExec(this._handler);
+
+  @override
+  Future<ExecResult> run(
+    String script, {
+    String? entry,
+    Map<String, String>? env,
+    String? stdin,
+    OnExecOutput? onStdout,
+    OnExecOutput? onStderr,
+    Future<void>? cancel,
+  }) {
+    calls.add((script: script, entry: entry, stdin: stdin));
+    return _handler(script, entry, stdin);
+  }
+}
+
+final class _StubExecServerNotifier extends ServerNotifier {
+  final Spi _spi;
+  final CommandExec _exec;
+  _StubExecServerNotifier(this._spi, this._exec);
+
+  @override
+  ServerState build(String id) => ServerState(
+    spi: _spi,
+    status: InitStatus.status,
+  );
+
+  @override
+  Future<CommandExec> ensureUnattendedExec({
+    bool allowMonitorHttp = true,
+  }) async => _exec;
+
+  @override
+  bool isExecCurrent(CommandExec exec, Spi spi) => identical(exec, _exec);
+}
 
 void main() {
   group('PluginDepCheckReport & PluginDepInstallPlan models', () {
@@ -435,6 +493,112 @@ void main() {
     );
 
     test(
+      'older in-flight probe does not overwrite fresher forceRefresh cache entry',
+      () async {
+        final gate = Completer<void>();
+        final adapter = _DepsFfiAdapter()
+          ..probeScript = "printf '### tools\\nok\\n'";
+        var calls = 0;
+        adapter.onParseProbe = (id, stdout, locale) {
+          calls++;
+          // Probe B finishes first (calls == 1, missingOptional: 0);
+          // Probe A was started earlier and gated, finishes second (calls == 2, missingOptional: 1).
+          return _sampleReportJson(missingOptional: calls == 1 ? 0 : 1);
+        };
+        final gatedAdapter = _GatedParseFfiAdapter(adapter, gate);
+        final svc = PluginService(ffiAdapter: gatedAdapter);
+        final tmp = await Directory.systemTemp.createTemp('sbm_deps_order_');
+        addTearDown(() async {
+          svc.dispose();
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+        await svc.init(rootDir: tmp);
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        // Start slow Probe A first.
+        final slowProbe = svc.checkDependencies(
+          container: container,
+          pluginId: 'serverbox.storage',
+          serverId: LocalDevice.id,
+          locale: 'en',
+        );
+        await gatedAdapter.enteredParse.future;
+
+        // Start fast Probe B with forceRefresh while Probe A is still in flight.
+        final freshReport = await svc.checkDependencies(
+          container: container,
+          pluginId: 'serverbox.storage',
+          serverId: LocalDevice.id,
+          locale: 'en',
+          forceRefresh: true,
+        );
+        expect(freshReport?.missingOptionalCount, 0);
+
+        // Release slow Probe A; it completes later without overwriting Probe B's cache entry.
+        gate.complete();
+        final staleReport = await slowProbe;
+        expect(staleReport?.missingOptionalCount, 1);
+
+        // Cached read MUST still return Probe B's newer result.
+        final cached = await svc.checkDependencies(
+          container: container,
+          pluginId: 'serverbox.storage',
+          serverId: LocalDevice.id,
+          locale: 'en',
+        );
+        expect(cached?.missingOptionalCount, 0);
+        expect(adapter.parseProbeCalls, 2);
+      },
+      skip: Platform.isWindows,
+    );
+
+    test(
+      'startInstallDependencies rejects target_changed before planning or prompting sudo',
+      () async {
+        final adapter = _DepsFfiAdapter();
+        final svc = PluginService(ffiAdapter: adapter);
+        final tmp = await Directory.systemTemp.createTemp('sbm_deps_target_');
+        addTearDown(() async {
+          svc.dispose();
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+        await svc.init(rootDir: tmp);
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        final probedReport = PluginDepCheckReport.parseJson(
+          _sampleReportJson(),
+          targetIdentity: 'old-host-identity',
+        );
+        var sudoPrompted = false;
+        final job = svc.startInstallDependencies(
+          container: container,
+          pluginId: 'serverbox.storage',
+          serverId: LocalDevice.id,
+          report: probedReport,
+          selectedTools: const ['smartctl'],
+          sudoPrompt: (String sid, String? label) async {
+            sudoPrompted = true;
+            return null;
+          },
+        );
+        await expectLater(
+          job.exitCode,
+          throwsA(
+            isA<ffi.PluginBridgeError_AppError>().having(
+              (e) => e.code,
+              'code',
+              'target_changed',
+            ),
+          ),
+        );
+        expect(adapter.planCalls, 0);
+        expect(sudoPrompted, isFalse);
+      },
+    );
+
+    test(
       'startInstallDependencies rejects manualOnly plans and missing serverId before executing root',
       () async {
         final adapter = _DepsFfiAdapter()
@@ -484,6 +648,281 @@ void main() {
         expect(adapter.planCalls, 1);
         expect(adapter.lastRequireAuto, isTrue);
         expect(adapter.lastPlanTools, ['zpool']);
+      },
+    );
+
+    test(
+      'targetIdentityOfSpi tracks node, credential, via hop edits, and ignores cosmetic renames',
+      () {
+        final noRoutes = Spi(id: 'empty', name: 'Empty', routes: const []);
+        expect(PluginService.targetIdentityOfSpi(noRoutes), isNull);
+
+        final disabledOnly = Spi(
+          id: 'off',
+          name: 'Disabled',
+          routes: const [ServerRoute(nodeId: 'n1', enabled: false)],
+        );
+        expect(PluginService.targetIdentityOfSpi(disabledOnly), isNull);
+
+        final fx = sshServerFixture(
+          id: 'srv-id',
+          name: 'Host A',
+          host: '10.0.0.10',
+          port: 22,
+          user: 'alice',
+        );
+        final spi = fx.save();
+        final id1 = PluginService.targetIdentityOfSpi(spi);
+        expect(id1, isNotNull);
+        expect(id1, matches(RegExp(r'^[0-9a-f]{64}$')));
+        expect(id1, isNot(contains('10.0.0.10')));
+
+        // Cosmetic rename does NOT change topology identity.
+        final renamed = spi.copyWith(name: 'Host A Renamed');
+        expect(PluginService.targetIdentityOfSpi(renamed), id1);
+
+        // Editing SSH host in SQLite changes identity.
+        final sshNode = fx.nodes.whereType<SshNode>().single;
+        Stores.node.put(sshNode.copyWith(host: '10.0.0.11'));
+        final id2 = PluginService.targetIdentityOfSpi(spi);
+        expect(id2, isNot(id1));
+
+        // Editing Credential user in SQLite changes identity.
+        final sshCred = fx.credentials.whereType<route.SshCredential>().single;
+        Stores.credential.put(sshCred.copyWith(user: 'bob'));
+        final id3 = PluginService.targetIdentityOfSpi(spi);
+        expect(id3, isNot(id2));
+
+        // Adding/editing a Tailcat via hop changes identity.
+        final tc = TailcatNode(
+          id: 'tc-hop',
+          name: 'Tailcat',
+          address: 'tc-host-a.example',
+        );
+        Stores.node.put(tc);
+        Stores.node.put(sshNode.copyWith(host: '10.0.0.11', via: () => tc.id));
+        final id4 = PluginService.targetIdentityOfSpi(spi);
+        expect(id4, isNot(id3));
+        Stores.node.put(tc.copyWith(address: 'tc-host-b.example'));
+        final id5 = PluginService.targetIdentityOfSpi(spi);
+        expect(id5, isNot(id4));
+
+        // Editing MonitorNode certSha256 changes identity.
+        final monFx = monitorServerFixture(
+          id: 'mon-id',
+          name: 'Mon',
+          url: 'https://10.0.0.20:3770',
+          certSha256: 'aa' * 32,
+        );
+        final monSpi = monFx.save();
+        final m1 = PluginService.targetIdentityOfSpi(monSpi);
+        final monNode = monFx.nodes.whereType<MonitorNode>().single;
+        Stores.node.put(monNode.copyWith(certSha256: () => 'bb' * 32));
+        final m2 = PluginService.targetIdentityOfSpi(monSpi);
+        expect(m2, isNot(m1));
+      },
+    );
+
+    test(
+      'checkDependencies rejects mid-probe target drift and never caches mismatched identity',
+      () async {
+        final fx = sshServerFixture(
+          id: 'srv-drift',
+          name: 'Drift',
+          host: '10.0.0.1',
+          user: 'alice',
+        );
+        final spi = fx.save();
+        final serversNotifier = _FixedServersNotifier(
+          ServersState(servers: {spi.id: spi}, serverOrder: [spi.id]),
+        );
+        final fakeExec = _FakeCommandExec(
+          (script, entry, stdin) async => const ExecResult(
+            exitCode: 0,
+            stdout: '### tools\nok\n',
+            stderr: '',
+          ),
+        );
+        final gate = Completer<void>();
+        final inner = _DepsFfiAdapter()
+          ..probeScript = "printf '### tools\\nok\\n'"
+          ..onParseProbe = (id, stdout, locale) => _sampleReportJson();
+        final gated = _GatedParseFfiAdapter(inner, gate);
+        final svc = PluginService(ffiAdapter: gated);
+        final tmp = await Directory.systemTemp.createTemp('sbm_deps_drift_');
+        addTearDown(() async {
+          svc.dispose();
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+        await svc.init(rootDir: tmp);
+        final container = ProviderContainer(
+          overrides: [
+            serversProvider.overrideWith(() => serversNotifier),
+            serverProvider(spi.id).overrideWith(
+              () => _StubExecServerNotifier(spi, fakeExec),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final probeFuture = svc.checkDependencies(
+          container: container,
+          pluginId: 'serverbox.storage',
+          serverId: spi.id,
+          locale: 'en',
+          throwOnError: true,
+        );
+        await gated.enteredParse.future;
+
+        // Mutate backing node in SQLite while probe is in flight.
+        final sshNode = fx.nodes.whereType<SshNode>().single;
+        Stores.node.put(sshNode.copyWith(host: '10.0.0.99'));
+        gate.complete();
+
+        await expectLater(
+          probeFuture,
+          throwsA(
+            isA<ffi.PluginBridgeError_AppError>().having(
+              (e) => e.code,
+              'code',
+              PluginService.targetChangedErrorCode,
+            ),
+          ),
+        );
+
+        // Next check must probe freshly rather than serving any cached entry.
+        final fresh = await svc.checkDependencies(
+          container: container,
+          pluginId: 'serverbox.storage',
+          serverId: spi.id,
+          locale: 'en',
+        );
+        expect(fresh, isNotNull);
+        expect(
+          fresh!.targetIdentity,
+          PluginService.targetIdentityOfSpi(spi),
+        );
+        expect(inner.parseProbeCalls, 2);
+      },
+    );
+
+    test(
+      'startInstallDependencies fails closed without targetIdentity on remote server and aborts on drift during sudoPrompt',
+      () async {
+        final fx = sshServerFixture(
+          id: 'srv-sudo-drift',
+          name: 'Sudo Drift',
+          host: '10.0.0.5',
+          user: 'alice',
+        );
+        final spi = fx.save();
+        final serversNotifier = _FixedServersNotifier(
+          ServersState(servers: {spi.id: spi}, serverOrder: [spi.id]),
+        );
+
+        var receivedTypedPassword = false;
+        var executedInstallScript = false;
+        final fakeExec = _FakeCommandExec((script, entry, stdin) async {
+          if (script.contains('id -u')) {
+            return const ExecResult(
+              exitCode: 0,
+              stdout: '1000\nalice\n',
+              stderr: '',
+            );
+          }
+          if (stdin != null && stdin.contains('super-secret')) {
+            receivedTypedPassword = true;
+          }
+          if (script.contains('apt-get install')) {
+            executedInstallScript = true;
+          }
+          // Reject passwordless `sudo -n true` so sudoPrompt is invoked.
+          return const ExecResult(
+            exitCode: 1,
+            stdout: '',
+            stderr: 'sudo: a password is required\n',
+          );
+        });
+
+        final adapter = _DepsFfiAdapter()
+          ..onPlanInstall = (id, reportJson, tools, requireAuto) => jsonEncode({
+            'packages': ['smartmontools'],
+            'displayCommand': 'sudo apt-get install -y -- smartmontools',
+            'rootScript': 'apt-get install -y -- smartmontools',
+            'canAutoInstall': true,
+          });
+        final svc = PluginService(ffiAdapter: adapter);
+        final tmp = await Directory.systemTemp.createTemp('sbm_deps_sudo_');
+        addTearDown(() async {
+          svc.dispose();
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+        await svc.init(rootDir: tmp);
+        final container = ProviderContainer(
+          overrides: [
+            serversProvider.overrideWith(() => serversNotifier),
+            serverProvider(spi.id).overrideWith(
+              () => _StubExecServerNotifier(spi, fakeExec),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        // 1. Omitting targetIdentity on a remote server must fail closed.
+        final unpinned = PluginDepCheckReport.parseJson(_sampleReportJson());
+        final failClosed = svc.startInstallDependencies(
+          container: container,
+          pluginId: 'serverbox.storage',
+          serverId: spi.id,
+          report: unpinned,
+          selectedTools: const ['smartctl'],
+        );
+        await expectLater(
+          failClosed.exitCode,
+          throwsA(
+            isA<ffi.PluginBridgeError_AppError>().having(
+              (e) => e.code,
+              'code',
+              PluginService.targetChangedErrorCode,
+            ),
+          ),
+        );
+        expect(adapter.planCalls, 0);
+
+        // 2. Target changing while awaiting sudoPrompt must abort BEFORE
+        // sending the typed password or executing the install script.
+        final pinned = PluginDepCheckReport.parseJson(
+          _sampleReportJson(),
+          targetIdentity: PluginService.targetIdentityOfSpi(spi),
+        );
+        var prompted = false;
+        final drifted = svc.startInstallDependencies(
+          container: container,
+          pluginId: 'serverbox.storage',
+          serverId: spi.id,
+          report: pinned,
+          selectedTools: const ['smartctl'],
+          sudoPrompt: (String sid, String? label) async {
+            prompted = true;
+            // Edit the server's SSH host in SQLite while user is typing password.
+            final sshNode = fx.nodes.whereType<SshNode>().single;
+            Stores.node.put(sshNode.copyWith(host: '10.0.0.88'));
+            return 'super-secret';
+          },
+        );
+        await expectLater(
+          drifted.exitCode,
+          throwsA(
+            isA<ffi.PluginBridgeError_AppError>().having(
+              (e) => e.code,
+              'code',
+              PluginService.targetChangedErrorCode,
+            ),
+          ),
+        );
+        expect(prompted, isTrue);
+        expect(receivedTypedPassword, isFalse);
+        expect(executedInstallScript, isFalse);
       },
     );
   });

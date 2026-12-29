@@ -7971,4 +7971,8 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pluginDepsAllInstalled => 'Все зависимости установлены';
+
+  @override
+  String get pluginDepsTargetChanged =>
+      'Конфигурация целевого сервера изменилась; повторно проверьте зависимости перед установкой.';
 }

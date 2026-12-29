@@ -2209,5 +2209,6 @@
   "pluginDepsManualOnly": "Solo manuale",
   "pluginDepsInstallFailedHint": "Il repository potrebbe essere irraggiungibile o EOL — copia il comando per risolverlo da terminale.",
   "pluginDepsOpenTerminal": "Terminale",
-  "pluginDepsAllInstalled": "Tutte le dipendenze sono installate"
+  "pluginDepsAllInstalled": "Tutte le dipendenze sono installate",
+  "pluginDepsTargetChanged": "La configurazione del server di destinazione è cambiata; ricontrolla le dipendenze prima di installare."
 }

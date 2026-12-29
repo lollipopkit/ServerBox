@@ -45,6 +45,9 @@
 
   let registeredApp = $derived(app(win.appId))
   let allowNetwork = $derived(registeredApp?.permissions?.includes('network') ?? false)
+  let supportsAppDeps = $derived(
+    desk.caps === undefined || (desk.caps.features?.includes('app_deps') ?? false),
+  )
 
   function resetAssetCache() {
     assetEpoch += 1
@@ -104,6 +107,7 @@
       untrack(() => {
         resetAssetCache()
         depsReport = null
+        depsProbeState = 'idle'
         depsModalOpen = false
         void load(true)
         void loadDeps()
@@ -120,7 +124,13 @@
     if (loc !== lastDepsLocale) {
       lastDepsLocale = loc
       untrack(() => {
-        if (depsReport !== null) void loadDeps()
+        if (
+          depsProbeState === 'loading' ||
+          depsProbeState === 'loaded' ||
+          depsReport !== null
+        ) {
+          void loadDeps()
+        }
       })
     }
   })
@@ -135,6 +145,7 @@
   let jobTimer: ReturnType<typeof setTimeout> | null = null
 
   let depsReport = $state<AppDepCheckReport | null>(null)
+  let depsProbeState = $state<'idle' | 'loading' | 'loaded' | 'none' | 'error'>('idle')
   let depsModalOpen = $state(false)
   let depsPreselect = $state<string[]>([])
   let depsError = $state<string | null>(null)
@@ -308,14 +319,24 @@
   }
 
   async function loadDeps(surfaceError = false) {
+    if (!supportsAppDeps) {
+      depsSeq += 1
+      depsReport = null
+      depsProbeState = 'none'
+      depsError = null
+      return
+    }
     const mySeq = ++depsSeq
+    depsProbeState = 'loading'
     try {
       const rep = await deskApi.appDeps(desk.entry, win.appId, $locale)
       if (destroyed || mySeq !== depsSeq) return
       depsReport = rep
+      depsProbeState = rep ? 'loaded' : 'none'
       depsError = null
     } catch (e) {
       if (destroyed || mySeq !== depsSeq) return
+      depsProbeState = 'error'
       if (surfaceError) {
         depsError = errorText(e)
       }

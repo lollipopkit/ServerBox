@@ -2209,5 +2209,6 @@
   "pluginDepsManualOnly": "Yalnız əl ilə",
   "pluginDepsInstallFailedHint": "Repozitoriya əlçatmaz və ya köhnəlmiş ola bilər — əmri terminalda yoxlamaq üçün kopyalayın.",
   "pluginDepsOpenTerminal": "Terminal",
-  "pluginDepsAllInstalled": "Bütün asılılıqlar quraşdırılıb"
+  "pluginDepsAllInstalled": "Bütün asılılıqlar quraşdırılıb",
+  "pluginDepsTargetChanged": "Hədəf server konfiqurasiyası dəyişib; quraşdırmadan əvvəl asılılıqları yenidən yoxlayın."
 }

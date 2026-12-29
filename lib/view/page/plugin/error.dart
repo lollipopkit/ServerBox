@@ -1,5 +1,6 @@
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
+import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
 /// Why the app, and not the person, turned [plugin] off.
@@ -59,7 +60,9 @@ String formatPluginBridgeError(ffi.PluginBridgeError error) => switch (error) {
   ffi.PluginBridgeError_PermissionDenied(:final permission) =>
     l10n.pluginErrPermissionDenied(permission),
   ffi.PluginBridgeError_AppError(:final code, :final message) =>
-    message.isEmpty ? code : '$code: $message',
+    code == PluginService.targetChangedErrorCode
+        ? l10n.pluginDepsTargetChanged
+        : (message.isEmpty ? code : '$code: $message'),
   ffi.PluginBridgeError_Trap(:final detail) => l10n.pluginErrTrap(detail),
   ffi.PluginBridgeError_DeadlineExceeded() => l10n.pluginErrDeadlineExceeded,
   ffi.PluginBridgeError_Cancelled() => l10n.pluginErrCancelled,
