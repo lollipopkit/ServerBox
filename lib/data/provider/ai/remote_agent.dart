@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:server_box/core/monitor/http.dart';
+import 'package:server_box/core/monitor/http_agent.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/utils/app_foreground.dart';
@@ -294,15 +295,16 @@ abstract final class RemoteAgentTasks {
   /// Keeps the lists current until the matching [unfollow]: what the history
   /// does while it is on screen.
   static void follow() {
-    if (_followers++ > 0) return;
     final container = AppContainer.maybeContainer;
     if (container == null) return;
+    if (_followers++ > 0) return;
     _serversSub = container.listen(serversProvider, (_, _) => _sync(), fireImmediately: false);
     _lifecycle = AppLifecycleListener(onShow: _sync, onHide: _pause);
     _sync();
   }
 
   static void unfollow() {
+    if (_followers <= 0) return;
     if (--_followers > 0) return;
     _followers = 0;
     _serversSub?.close();

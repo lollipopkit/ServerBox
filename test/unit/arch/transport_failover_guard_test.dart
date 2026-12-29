@@ -85,7 +85,7 @@ void main() {
         'lib/data/provider/server/tcp_dialer.dart',
         'lib/data/provider/port_forward.dart',
         'lib/view/page/file/sftp.dart',
-        'lib/view/page/file/send_to.dart',
+        'lib/view/page/file/send_to_backend.dart',
         'lib/view/page/server/widget/server_func_btns.dart',
         'lib/view/page/virt/console_connect.dart',
         'lib/data/provider/virt/libvirt_backend.dart',
@@ -117,7 +117,7 @@ void main() {
     test('direct MonitorHttpClient construction stays confined to route/lease/sync layers', () {
       const allowed = <String>{
         'lib/core/monitor/http.dart',
-        'lib/core/route/node_dialers.dart',
+        'lib/core/route/monitor_hop_dialer.dart',
       };
       final pattern = RegExp(r'\bMonitorHttpClient\s*\(');
       final matched = <String>{};

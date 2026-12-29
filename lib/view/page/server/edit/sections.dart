@@ -1,5 +1,7 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/core/ssh/mosh.dart'
+    show isValidMoshPort, isValidMoshServerPath;
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
@@ -32,6 +34,11 @@ enum PveValidationError {
 enum BmcValidationError {
   invalidAddr,
   missingAccount,
+}
+
+enum SshUsageValidationError {
+  invalidMoshPort,
+  invalidMoshServerPath,
 }
 
 /// Form state for the Proxmox VE section in [ServerEditPage].
@@ -368,5 +375,78 @@ final class WolSectionState {
     macCtrl.dispose();
     ipCtrl.dispose();
     pwdCtrl.dispose();
+  }
+}
+
+/// Form state for the per-server SSH usage preferences (`Spi.sshUsage`) in
+/// [ServerEditPage].
+final class SshUsageSectionState {
+  final fileTransport = ValueNotifier(SshFileTransport.sftp);
+  final moshEnabled = ValueNotifier(false);
+  final moshPrediction = ValueNotifier(MoshPrediction.adaptive);
+  final moshPortCtrl = TextEditingController();
+  final moshServerPathCtrl = TextEditingController();
+
+  /// What the user can change here.
+  List<Listenable> get fields => [
+    fileTransport,
+    moshEnabled,
+    moshPrediction,
+    moshPortCtrl,
+    moshServerPathCtrl,
+  ];
+
+  void init(SshUsage? usage) {
+    fileTransport.value = usage?.fileTransport ?? SshFileTransport.sftp;
+    moshEnabled.value = usage?.moshEnabled ?? false;
+    moshPortCtrl.text = usage?.moshPort ?? '';
+    moshServerPathCtrl.text = usage?.moshServerPath ?? '';
+    moshPrediction.value = usage?.moshPrediction ?? MoshPrediction.adaptive;
+  }
+
+  /// Validates and builds [SshUsage] from the form fields.
+  ///
+  /// When [hasDirectSsh] is false, Mosh is disabled on save while preserving
+  /// any previously saved [existing] port / server path values.
+  SectionResult<SshUsage, SshUsageValidationError> validate({
+    required bool hasDirectSsh,
+    required SshUsage? existing,
+  }) {
+    final rawMoshPort = moshPortCtrl.text.trim().selfNotEmptyOrNull;
+    final rawMoshServerPath = moshServerPathCtrl.text.trim().selfNotEmptyOrNull;
+    if (hasDirectSsh && moshEnabled.value) {
+      if (rawMoshPort != null && !isValidMoshPort(rawMoshPort)) {
+        return const SectionInvalid(SshUsageValidationError.invalidMoshPort);
+      }
+      if (rawMoshServerPath != null &&
+          !isValidMoshServerPath(rawMoshServerPath)) {
+        return const SectionInvalid(
+          SshUsageValidationError.invalidMoshServerPath,
+        );
+      }
+    } else if (hasDirectSsh &&
+        rawMoshPort != null &&
+        !isValidMoshPort(rawMoshPort)) {
+      return const SectionInvalid(SshUsageValidationError.invalidMoshPort);
+    }
+    return SectionValid(
+      SshUsage(
+        fileTransport: fileTransport.value,
+        moshEnabled: hasDirectSsh ? moshEnabled.value : false,
+        moshPort: hasDirectSsh ? rawMoshPort : existing?.moshPort,
+        moshServerPath: hasDirectSsh
+            ? rawMoshServerPath
+            : existing?.moshServerPath,
+        moshPrediction: moshPrediction.value,
+      ),
+    );
+  }
+
+  void dispose() {
+    fileTransport.dispose();
+    moshEnabled.dispose();
+    moshPrediction.dispose();
+    moshPortCtrl.dispose();
+    moshServerPathCtrl.dispose();
   }
 }

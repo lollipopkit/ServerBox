@@ -22,13 +22,18 @@ import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/route/credentials_page.dart';
-import 'package:server_box/view/page/server/edit/edit.dart';
+import 'package:server_box/view/page/route/node_kind_ui.dart';
+import 'package:server_box/view/page/routes.dart';
+import 'package:server_box/view/page/server/edit/edit_args.dart';
 import 'package:server_box/view/page/server/edit/route_draft.dart';
+import 'package:server_box/view/page/server/edit/tailcat_qr.dart' as tailcat_qr;
 import 'package:server_box/view/widget/cert_sheet.dart';
 import 'package:server_box/view/widget/cloudflare_node_fields.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/search_pill.dart';
+
+export 'package:server_box/view/page/route/node_kind_ui.dart';
 
 const _editableSharedNodeKinds = [
   NodeKind.ssh,
@@ -38,28 +43,6 @@ const _editableSharedNodeKinds = [
   NodeKind.cloudflare,
   NodeKind.command,
 ];
-
-String nodeKindLabel(NodeKind kind) => switch (kind) {
-  NodeKind.ssh => 'SSH',
-  NodeKind.monitor => l10n.monitorAgent,
-  NodeKind.proxy => l10n.sshProxy,
-  NodeKind.tailscale => l10n.tailscaleAccounts,
-  NodeKind.tailcat => l10n.sshRouteTailcat,
-  NodeKind.command => l10n.sshRouteCommand,
-  NodeKind.cloudflare => l10n.sshRouteCloudflare,
-  NodeKind.local => l10n.thisDevice,
-};
-
-IconData nodeKindIcon(NodeKind kind) => switch (kind) {
-  NodeKind.ssh => Icons.terminal,
-  NodeKind.monitor => Icons.monitor_heart_outlined,
-  NodeKind.proxy => Icons.alt_route,
-  NodeKind.tailscale => Icons.hub_outlined,
-  NodeKind.tailcat => Icons.qr_code_2,
-  NodeKind.command => Icons.code,
-  NodeKind.cloudflare => Icons.cloud_outlined,
-  NodeKind.local => Icons.computer,
-};
 
 /// Settings page listing all shared network nodes (SSH, Monitor, Proxy,
 /// Tailcat, Command) (#2107 Credentials & Network).
@@ -798,7 +781,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
           _buildCredentialPicker(sharedCreds, neededCredKind!, required: false),
         ];
       case NodeKind.tailcat:
-        final canScan = ServerEditPage.canScanTailcatQr;
+        final canScan = tailcat_qr.canScanTailcatQr;
         final addrInput = Input(
           controller: _tailcatAddrCtrl,
           label: l10n.tailcatAddress,
@@ -988,7 +971,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
   }
 
   Future<void> _onScanTailcatQr() async {
-    final parsed = await ServerEditPage.scanTailcatQr(context);
+    final parsed = await tailcat_qr.scanTailcatQr(context);
     if (!mounted || parsed == null) return;
     setState(() => _tailcatAddrCtrl.text = parsed);
   }
@@ -1061,7 +1044,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
   }
 
   void _openServer(Spi spi) {
-    ServerEditPage.route.go(context, args: ServerEditArgs(spi));
+    AppRoutes.openServerEdit(context, ServerEditArgs(spi));
   }
 
   /// An optional credential synced in without its row, while untouched here.

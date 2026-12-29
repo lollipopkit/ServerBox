@@ -31,7 +31,7 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/server/chart.dart';
-import 'package:server_box/view/page/server/detail/detail_parts.dart';
+import 'package:server_box/view/page/server/detail/detail_header.dart';
 import 'package:server_box/view/page/server/detail/focus_parts.dart';
 import 'package:server_box/view/page/server/detail/info_card.dart';
 import 'package:server_box/view/page/server/detail/view.dart';

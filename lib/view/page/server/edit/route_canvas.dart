@@ -14,13 +14,18 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/route/nodes_page.dart';
+import 'package:server_box/view/page/route/node_kind_ui.dart';
+import 'package:server_box/view/page/route/nodes_page.dart'
+    show SharedNodeEditArgs, SharedNodeEditPage;
 import 'package:server_box/view/page/server/edit/route_batch_apply.dart';
 import 'package:server_box/view/page/server/edit/route_canvas_layout.dart';
 import 'package:server_box/view/page/server/edit/route_draft.dart';
-import 'package:server_box/view/page/server/edit/route_editor.dart';
 import 'package:server_box/view/page/server/edit/route_guidance.dart';
-import 'package:server_box/view/widget/route_delete_confirm.dart';
+import 'package:server_box/view/page/server/edit/route_item_sheets.dart'
+    show
+        isOwnedRouteClosureSyncedWithStore,
+        promoteRouteNodeWithSheet,
+        showRouteItemEditorSheet;
 
 /// Interactive left-to-right route topology canvas (`This device` -> hops ->
 /// destinations) used inline in `RouteEditorSection` and expanded in
@@ -1700,49 +1705,20 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
     required Map<String, rc.Credential> allCreds,
     required Map<String, Node> storeNodes,
     required Map<String, rc.Credential> storeCreds,
-  }) {
-    final seen = <String>{};
-    String? cur = startNodeId;
-    while (cur != null && seen.add(cur)) {
-      final draftNode = allNodes[cur];
-      if (draftNode == null) return false;
-      if (draftNode.isOwned) {
-        final storedNode = storeNodes[cur];
-        if (storedNode == null || storedNode != draftNode) return false;
-      }
-      if (draftNode.credentialId case final cid?) {
-        final draftCred = allCreds[cid];
-        if (draftCred == null) return false;
-        if (draftCred.isOwned) {
-          final storedCred = storeCreds[cid];
-          if (storedCred == null || storedCred != draftCred) return false;
-        }
-      }
-      cur = draftNode.via;
-    }
-    return true;
-  }
+  }) => isOwnedRouteClosureSyncedWithStore(
+    startNodeId,
+    allNodes: allNodes,
+    allCreds: allCreds,
+    storeNodes: storeNodes,
+    storeCreds: storeCreds,
+  );
 
-  Future<void> _promoteNode(String nodeId) async {
-    final preview = Stores.node.promotePreview(nodeId);
-    final names = await showPromoteToSharedSheet(context, nodeId: nodeId);
-    if (names == null || !mounted) return;
-    try {
-      ref.read(routeNodesProvider.notifier).promote(nodeId, names: names);
-      final promotedNodeIds = {
-        for (final item in preview)
-          if (!item.isCredential) item.id,
-      };
-      final promotedCredIds = {
-        for (final item in preview)
-          if (item.isCredential) item.id,
-      };
-      widget.onPromoted(promotedNodeIds, promotedCredIds);
-      Toast.success(libL10n.success);
-    } catch (e, s) {
-      if (mounted) context.showErrSheet(e, s);
-    }
-  }
+  Future<void> _promoteNode(String nodeId) => promoteRouteNodeWithSheet(
+    context,
+    ref,
+    nodeId,
+    onPromoted: widget.onPromoted,
+  );
 
   Future<void> _openAddRoute(
     RouteDraftState baseDraft, {

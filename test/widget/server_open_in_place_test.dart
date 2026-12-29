@@ -28,7 +28,7 @@ import 'package:server_box/view/page/server/card/notices.dart';
 import 'package:server_box/view/page/server/card/overview.dart';
 import 'package:server_box/view/page/server/card/swap.dart';
 import 'package:server_box/view/page/server/chart.dart';
-import 'package:server_box/view/page/server/detail/detail_parts.dart';
+import 'package:server_box/view/page/server/detail/detail_header.dart';
 import 'package:server_box/view/page/server/detail/view.dart';
 import 'package:server_box/view/page/server/edit/edit.dart';
 import 'package:server_box/view/page/server/full_screen.dart';

@@ -9,6 +9,9 @@ import 'package:server_box/view/widget/progress_line.dart';
 import 'package:server_box/view/widget/sort_menu_button.dart';
 import 'package:server_box/view/widget/surface_widgets.dart';
 
+export 'package:server_box/view/widget/plugin_glyph.dart'
+    show resolvePluginUiTone;
+
 /// Deduplicates plugin-provided option lists by value (first wins) so widgets
 /// keyed by option value (`ChoiceWidget`, `SegmentedTabs`, `InputDropdown`)
 /// never hit duplicate-key or duplicate-checked-item errors on untrusted input.
@@ -74,17 +77,6 @@ final class PluginSafeMarkdown extends StatelessWidget {
 
 /// Maximum centered workspace width matching `ServerDetailPage`.
 const kPluginWorkspaceMaxWidth = 1120.0;
-
-/// Resolves a semantic [PluginUiTone] to a theme-aware foreground color.
-Color resolvePluginUiTone(BuildContext context, PluginUiTone? tone) =>
-    switch (tone) {
-      PluginUiTone.primary => Theme.of(context).colorScheme.primary,
-      PluginUiTone.success => PluginGlyphBadge.resolveTone(context, 'ok'),
-      PluginUiTone.warning => PluginGlyphBadge.resolveTone(context, 'warn'),
-      PluginUiTone.danger => PluginGlyphBadge.resolveTone(context, 'danger'),
-      PluginUiTone.info => PluginGlyphBadge.resolveTone(context, 'info'),
-      PluginUiTone.neutral || null => Theme.of(context).colorScheme.onSurface,
-    };
 
 /// Resolves a semantic [PluginUiTone] to an optional accent color, returning
 /// `null` for neutral/unset tones so shared widgets fall back to neutral style.

@@ -17,7 +17,7 @@ import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/data/res/chart_series.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/server/detail/detail_parts.dart';
+import 'package:server_box/view/page/server/detail/detail_providers.dart';
 import 'package:server_box/view/page/server/detail/metric_model.dart';
 import 'package:server_box/view/page/server/share_status/data.dart';
 import 'package:server_box/view/page/server/share_status/poster.dart';

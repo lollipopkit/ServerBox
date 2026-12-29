@@ -42,8 +42,8 @@ import 'package:server_box/data/model/server/status/net_speed.dart';
 import 'package:server_box/data/model/server/status/status_history.dart';
 import 'package:server_box/data/model/server/status/temp.dart';
 import 'package:server_box/data/model/server/system.dart';
-import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/monitor_http_source.dart';
 import 'package:server_box/data/provider/server/script_source.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
@@ -263,36 +263,32 @@ mixin _ServerCore on _$ServerNotifier {
           ? state.clientViaHop
           : (same && state.activeRouteHasVia),
     );
-    unawaited(
-      ref.read(pluginHookDispatcherProvider).onServerRefreshed(
-        container: ref.container,
-        serverId: state.spi.id,
-        justConnected: !wasConnected,
-        transport: transport.name,
-      ),
-    );
+    final CommandExec? probeExec;
+    final String? probeTargetOs;
     if (transport == ServerTransport.ssh &&
         state.status.system != SystemType.windows) {
       final client = state.client;
       if (client != null && !client.isClosed) {
-        unawaited(
-          ref.read(pluginServiceProvider).runScheduledSshProbes(
-            container: ref.container,
-            serverId: state.spi.id,
-            targetOs: resolveCanonicalServerOs(state.status),
-            exec: SshExec(client),
-          ),
-        );
+        probeExec = SshExec(client);
+        probeTargetOs = resolveCanonicalServerOs(state.status);
+      } else {
+        probeExec = null;
+        probeTargetOs = null;
       }
     } else if (transport == ServerTransport.local) {
-      unawaited(
-        ref.read(pluginServiceProvider).runScheduledLocalProbes(
-          container: ref.container,
-          serverId: state.spi.id,
-          targetOs: resolveCanonicalServerOs(state.status, isLocal: true),
-        ),
-      );
+      probeExec = null;
+      probeTargetOs = resolveCanonicalServerOs(state.status, isLocal: true);
+    } else {
+      probeExec = null;
+      probeTargetOs = null;
     }
+    ref.read(serverLifecycleProvider).notifyServerRefreshed(
+      serverId: state.spi.id,
+      justConnected: !wasConnected,
+      transport: transport,
+      targetOs: probeTargetOs,
+      sshExec: probeExec,
+    );
   }
 
   SSHClient _adoptConnectedClient(SSHClient client, {bool viaHop = false}) {
@@ -982,12 +978,9 @@ class ServerNotifier extends _$ServerNotifier
     );
     if (!_deleted && ref.mounted) {
       publishCoreServerOffline(ref, state.spi.id);
-      unawaited(
-        ref.read(pluginHookDispatcherProvider).onServerFailed(
-          container: ref.container,
-          serverId: state.spi.id,
-          error: status.err,
-        ),
+      ref.read(serverLifecycleProvider).notifyServerFailed(
+        serverId: state.spi.id,
+        error: status.err,
       );
     }
   }
@@ -1018,12 +1011,9 @@ class ServerNotifier extends _$ServerNotifier
   }
 
   void _tellPluginsClosed(ffi_plugin.PluginDisconnectReason reason) {
-    unawaited(
-      ref.read(pluginHookDispatcherProvider).onServerClosed(
-        container: ref.container,
-        serverId: state.spi.id,
-        reason: reason,
-      ),
+    ref.read(serverLifecycleProvider).notifyServerClosed(
+      serverId: state.spi.id,
+      reason: reason,
     );
   }
 

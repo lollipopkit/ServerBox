@@ -18,7 +18,6 @@ import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/route/node.dart' show NodeKind;
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/capabilities.dart';
-import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/system.dart';
@@ -29,45 +28,15 @@ import 'package:server_box/data/terminal/shell_pin.dart';
 import 'package:server_box/view/page/file/download.dart';
 import 'package:server_box/view/page/file/file_browser.dart';
 import 'package:server_box/view/page/file/file_edit.dart';
-import 'package:server_box/view/page/file/send_to.dart';
+import 'package:server_box/view/page/file/send_to_rules.dart';
 import 'package:server_box/view/page/file/server_file_actions.dart';
 import 'package:server_box/view/page/file/sftp.dart';
 import 'package:server_box/view/page/file/show_transfers.dart';
 import 'package:server_box/view/page/file/upload.dart';
 
 export 'package:server_box/view/page/file/args.dart' show ServerFilePageArgs;
-
-/// Whether a server's files come from its agent rather than over SFTP.
-///
-/// [ServerFilePage] builds the browser and `send_to` chooses the transfer ref
-/// with the same rule, so browsing and queueing a transfer agree on which
-/// filesystem is addressed.
-///
-/// The transport the user put first decides, unless [activeTransport] reports
-/// that the status poller has already failed over to the agent. When only one
-/// of the two can serve files at all there is nothing to order: the agent alone
-/// answers with its file API, and SSH alone with SFTP.
-///
-/// [granted] rather than `ServerCapabilities.files`: the capabilities of a
-/// both-transports server are the union, and SFTP is files, so that question
-/// answers true for every such server whatever the agent allows. What is being
-/// asked here is whether the *agent* can serve them.
-bool serverFilesUseAgent(
-  Spi spi,
-  MonitorAccess? granted, {
-  ServerTransport? activeTransport,
-}) {
-  if (!SpiRouteQuery.hasEnabledKind(spi, NodeKind.monitor) ||
-      granted?.ok != true) {
-    return false;
-  }
-  if (activeTransport == ServerTransport.monitorHttp) return true;
-  if (activeTransport == ServerTransport.ssh &&
-      SpiRouteQuery.hasEnabledKind(spi, NodeKind.ssh)) {
-    return false;
-  }
-  return ServerCapabilities.filesViaAgent(spi);
-}
+export 'package:server_box/view/page/file/send_to_rules.dart'
+    show serverFilesUseAgent;
 
 enum _FileRoute { local, monitor, sftp, probing, unavailable }
 
@@ -140,31 +109,6 @@ class ServerFilePage extends ConsumerStatefulWidget {
     page: ServerFilePage.new,
     path: '/files/server',
   );
-
-  static final _pickedNodeObservers = Expando<
-      void Function(String? path, String? nodeId, String? routeSignature)
-  >();
-
-  /// Attaches [onNodeChanged] to [args] so directory-picker callers receive
-  /// the exact directory path, Monitor route node ID, and chain signature of
-  /// the displayed directory listing atomically.
-  static ServerFilePageArgs observeMonitorNode(
-    ServerFilePageArgs args,
-    void Function(String? path, String? nodeId, String? routeSignature)
-    onNodeChanged,
-  ) {
-    _pickedNodeObservers[args] = onNodeChanged;
-    return args;
-  }
-
-  static void _notifyMonitorNode(
-    ServerFilePageArgs args,
-    String? path,
-    String? nodeId, [
-    String? routeSignature,
-  ]) {
-    _pickedNodeObservers[args]?.call(path, nodeId, routeSignature);
-  }
 
   @override
   ConsumerState<ServerFilePage> createState() => _ServerFilePageState();
@@ -272,7 +216,7 @@ class _ServerFilePageState extends ConsumerState<ServerFilePage> {
     // Clear any previously observed Monitor node on every new resolution so
     // directory-picker callers never pin to a stale node across transport
     // switches or in-place route edits.
-    ServerFilePage._notifyMonitorNode(widget.args, null, null);
+    widget.args.onMonitorNodeChanged?.call(null, null, null);
     _resolution.value = (
       route: route,
       gen: gen,
@@ -820,8 +764,7 @@ class _MonitorFilePageState extends ConsumerState<_MonitorFilePage>
               _displayedNodeId!,
             )
           : null;
-      ServerFilePage._notifyMonitorNode(
-        widget.args,
+      widget.args.onMonitorNodeChanged?.call(
         path,
         _displayedNodeId,
         sig,
@@ -829,7 +772,7 @@ class _MonitorFilePageState extends ConsumerState<_MonitorFilePage>
     } else {
       _displayedNodeId = null;
       _displayedGraph = null;
-      ServerFilePage._notifyMonitorNode(widget.args, path, null, null);
+      widget.args.onMonitorNodeChanged?.call(path, null, null);
     }
     widget.args.onPathChanged?.call(path);
     if (Stores.setting.sftpOpenLastPath.fetch()) {

@@ -283,7 +283,7 @@ abstract final class LegacySpi {
     final node = ProxyNode(
       id: RouteIds.proxyNode(proxy.id),
       name: proxy.name,
-      type: ProxyType.fromLegacy(proxy.type),
+      type: proxy.type.toProxyType(),
       host: proxy.host,
       port: proxy.port,
       credentialId: cred?.id,

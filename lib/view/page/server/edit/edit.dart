@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:fl_lib/fl_lib.dart';
-import 'package:fl_lib_scan/fl_lib_scan.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:icons_plus/icons_plus.dart';
@@ -16,8 +15,6 @@ import 'package:server_box/core/local/server.dart';
 import 'package:server_box/core/route.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/agent.dart';
-import 'package:server_box/core/ssh/mosh.dart'
-    show isValidMoshPort, isValidMoshServerPath;
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/ssh_discovery/sources.dart';
 import 'package:server_box/core/ssh_discovery/ssh_config.dart';
@@ -61,14 +58,16 @@ import 'package:server_box/view/page/bmc/common.dart';
 import 'package:server_box/view/page/bmc/credential/edit.dart';
 import 'package:server_box/view/page/bmc/edit.dart';
 import 'package:server_box/view/page/private_key/edit.dart';
-import 'package:server_box/view/page/route/nodes_page.dart' show nodeKindIcon;
+import 'package:server_box/view/page/route/node_kind_ui.dart' show nodeKindIcon;
 import 'package:server_box/view/page/server/custom_cmds.dart';
+import 'package:server_box/view/page/server/edit/edit_args.dart';
 import 'package:server_box/view/page/server/edit/host_route_hint.dart';
 import 'package:server_box/view/page/server/edit/route_draft.dart';
 import 'package:server_box/view/page/server/edit/route_editor.dart';
 import 'package:server_box/view/page/server/edit/route_guidance.dart';
 import 'package:server_box/view/page/server/edit/route_switch_sheet.dart';
 import 'package:server_box/view/page/server/edit/sections.dart';
+import 'package:server_box/view/page/server/edit/tailcat_qr.dart' as tailcat_qr;
 import 'package:server_box/view/widget/cert_sheet.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
@@ -77,64 +76,18 @@ import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/ssh_discovery/view.dart';
 import 'package:server_box/view/widget/tag_manager_sheet.dart';
 
-part 'actions.dart';
-part 'widget.dart';
+export 'package:server_box/view/page/server/edit/edit_args.dart'
+    show ServerDraft, ServerEditArgs, ServerEditSection;
 
-/// A group of the editor to open on arrival, for a page that sent the user
-/// here to fill in that group.
-enum ServerEditSection {
-  /// Proxmox VE, from a server the Virtualization tab found running it.
-  /// Gets the local API address when nothing is configured yet.
-  pve,
-}
-
-/// What a new server's form starts with, from outside the app. Nothing
-/// secret: see `AddServerLink`.
-typedef ServerDraft = ({String? name, String? host, int? port, String? user});
-
-final class ServerEditArgs {
-  /// The server being edited. Null for a new one.
-  final Spi? spi;
-
-  /// Filled into a new server's form. Saved only by the user.
-  final ServerDraft? draft;
-
-  /// Pre-selects a userspace Tailscale account for SSH when drafting from a peer.
-  final String? tailscaleAccountId;
-
-  /// Pre-filled Tailcat peer address (`tc...`), opening the editor in Advanced mode.
-  final String? tailcatAddress;
-
-  /// Opened and scrolled to once the page is laid out.
-  final ServerEditSection? section;
-
-  /// Optional quick route setup action to launch once the editor opens
-  /// (e.g. from a connection-failed server notice).
-  final RouteQuickAction? initialRouteAction;
-
-  const ServerEditArgs(
-    Spi this.spi, {
-    this.section,
-    this.initialRouteAction,
-  }) : draft = null,
-       tailscaleAccountId = null,
-       tailcatAddress = null;
-
-  const ServerEditArgs.draft(
-    ServerDraft this.draft, {
-    this.tailscaleAccountId,
-    this.initialRouteAction,
-  }) : spi = null,
-       tailcatAddress = null,
-       section = null;
-
-  const ServerEditArgs.tailcat(String this.tailcatAddress)
-    : spi = null,
-      draft = null,
-      tailscaleAccountId = null,
-      section = null,
-      initialRouteAction = null;
-}
+part 'actions_discovery.dart';
+part 'actions_routes.dart';
+part 'actions_save.dart';
+part 'actions_sections.dart';
+part 'widget_behaviour.dart';
+part 'widget_connection.dart';
+part 'widget_monitor.dart';
+part 'widget_sections.dart';
+part 'widget_ssh.dart';
 
 final class _SwitchSimpleUndo {
   const _SwitchSimpleUndo({
@@ -186,7 +139,15 @@ class ServerEditPage extends ConsumerStatefulWidget {
 
   @visibleForTesting
   static Future<String?> Function(BuildContext context)?
-  tailcatQrScannerOverride;
+  // ignore: invalid_use_of_visible_for_testing_member
+  get tailcatQrScannerOverride => tailcat_qr.tailcatQrScannerOverride;
+
+  @visibleForTesting
+  static set tailcatQrScannerOverride(
+    Future<String?> Function(BuildContext context)? fn,
+  ) =>
+      // ignore: invalid_use_of_visible_for_testing_member
+      tailcat_qr.tailcatQrScannerOverride = fn;
 
   @visibleForTesting
   static bool? tailcatAvailableOverride;
@@ -197,28 +158,11 @@ class ServerEditPage extends ConsumerStatefulWidget {
 
   /// Whether QR scanning for Tailcat addresses is available on this platform
   /// (or overridden in tests).
-  static bool get canScanTailcatQr =>
-      isMobile || tailcatQrScannerOverride != null;
+  static bool get canScanTailcatQr => tailcat_qr.canScanTailcatQr;
 
   /// Scans and validates a Tailcat QR code (or bare `tc...` payload).
-  static Future<String?> scanTailcatQr(BuildContext context) async {
-    final raw = tailcatQrScannerOverride != null
-        ? await tailcatQrScannerOverride!(context)
-        : (await BarcodeScannerPage.route.go(
-            context,
-            args: const BarcodeScannerPageArgs(
-              formats: [BarcodeFormat.qrCode],
-            ),
-          ))?.text;
-    if (raw == null || raw.trim().isEmpty) return null;
-    final parsed = TailcatAddress.extractFromQr(raw);
-    if (parsed == null ||
-        !TailscaleManager.shared.verifyTailcatAddressIfAvailable(parsed)) {
-      Toast.show(l10n.tailcatAddressInvalid);
-      return null;
-    }
-    return parsed;
-  }
+  static Future<String?> scanTailcatQr(BuildContext context) =>
+      tailcat_qr.scanTailcatQr(context);
 
   @override
   ConsumerState<ServerEditPage> createState() => _ServerEditPageState();
@@ -295,11 +239,7 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
   bool _switchingMode = false;
 
   // SshUsage (shared by Simple and Advanced modes)
-  final _fileTransport = ValueNotifier(SshFileTransport.sftp);
-  final _moshEnabled = ValueNotifier(false);
-  final _moshPrediction = ValueNotifier(MoshPrediction.adaptive);
-  final _moshPortCtrl = TextEditingController();
-  final _moshServerPathCtrl = TextEditingController();
+  final _sshUsage = SshUsageSectionState();
 
   final _tempIsCelsius = ValueNotifier(false);
   final _diskCountsNetwork = ValueNotifier(false);
@@ -356,11 +296,7 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
     _useMonitorHttp,
     _preferMonitorHttp,
     _local,
-    _fileTransport,
-    _moshEnabled,
-    _moshPrediction,
-    _moshPortCtrl,
-    _moshServerPathCtrl,
+    ..._sshUsage.fields,
     _tempIsCelsius,
     _diskCountsNetwork,
     _env,
@@ -476,11 +412,7 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
     _simpleNeedsDirectHost.dispose();
     _switchUndo.dispose();
     _advancedSwitchUndo.dispose();
-    _fileTransport.dispose();
-    _moshEnabled.dispose();
-    _moshPrediction.dispose();
-    _moshPortCtrl.dispose();
-    _moshServerPathCtrl.dispose();
+    _sshUsage.dispose();
     _tempIsCelsius.dispose();
     _diskCountsNetwork.dispose();
     _env.dispose();

@@ -67,6 +67,9 @@ class BmcTargetStore extends EntityStore<BmcTarget> {
   }
 
   @override
+  void writeForSync(BmcTarget item) => withoutDisplacedStamp(() => write(item));
+
+  @override
   void write(BmcTarget item) {
     final serverId = _validServerId(item.serverId);
     if (serverId != null) {

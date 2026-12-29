@@ -1,8 +1,16 @@
+import 'dart:async';
+
+import 'package:fl_lib/fl_lib.dart' as lib show isMacOS;
 import 'package:fl_lib/theme.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/motion.dart';
 import 'package:server_box/data/model/app/motion.dart';
+import 'package:server_box/data/res/misc.dart';
+import 'package:server_box/data/store/stores.dart';
+
+import '../helpers/test_db.dart';
 
 /// Whether the app moves less: the device's settings, the app's own
 /// preference over them, and the page transitions that follow the answer.
@@ -10,8 +18,93 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   tearDown(() {
+    AppMotion.dispose();
     AppMotion.debugPref = MotionPref.system;
     AppMotion.refreshSystem();
+  });
+
+  test('init follows setting changes and dispose detaches listeners and allows re-init', () async {
+    await openTestDb();
+    addTearDown(closeTestDb);
+
+    const motionChannel = MethodChannel('${Miscs.pkgName}/motion');
+    final binding = TestDefaultBinaryMessengerBinding.instance;
+    if (lib.isMacOS) {
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        motionChannel,
+        (call) async => call.method == 'reduceMotion' ? true : null,
+      );
+      addTearDown(
+        () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          motionChannel,
+          null,
+        ),
+      );
+    }
+
+    Stores.setting.motionPref.put(MotionPref.reduce);
+    await AppMotion.init();
+    expect(AppMotion.pref, MotionPref.reduce);
+
+    Stores.setting.motionPref.put(MotionPref.full);
+    expect(AppMotion.pref, MotionPref.full);
+
+    AppMotion.dispose();
+    // After dispose, store updates no longer drive AppMotion.pref.
+    Stores.setting.motionPref.put(MotionPref.reduce);
+    expect(AppMotion.pref, MotionPref.full);
+
+    // On macOS, dispose also clears the incoming platform channel handler.
+    if (lib.isMacOS) {
+      const codec = StandardMethodCodec();
+      await binding.defaultBinaryMessenger.handlePlatformMessage(
+        motionChannel.name,
+        codec.encodeMethodCall(const MethodCall('reduceMotionChanged', true)),
+        (_) {},
+      );
+      AppMotion.debugPref = MotionPref.system;
+      expect(AppMotion.reduces, isFalse);
+    }
+
+    // Re-init after dispose attaches again and reads the latest stored value.
+    await AppMotion.init();
+    expect(AppMotion.pref, MotionPref.reduce);
+  });
+
+  test('init ignores stale macOS channel response after dispose and re-init', () async {
+    await openTestDb();
+    addTearDown(closeTestDb);
+
+    if (!lib.isMacOS) return;
+
+    const motionChannel = MethodChannel('${Miscs.pkgName}/motion');
+    final binding = TestDefaultBinaryMessengerBinding.instance;
+    final first = Completer<bool>();
+    var calls = 0;
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      motionChannel,
+      (call) async {
+        if (call.method != 'reduceMotion') return null;
+        calls++;
+        return calls == 1 ? first.future : false;
+      },
+    );
+    addTearDown(
+      () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        motionChannel,
+        null,
+      ),
+    );
+
+    Stores.setting.motionPref.put(MotionPref.system);
+    final init1 = AppMotion.init();
+    AppMotion.dispose();
+    await AppMotion.init();
+    expect(AppMotion.reduces, isFalse);
+
+    first.complete(true);
+    await init1;
+    expect(AppMotion.reduces, isFalse);
   });
 
   test('the preference over what the device says', () {

@@ -18,11 +18,11 @@ import 'package:server_box/data/provider/snippet.dart';
 import 'package:server_box/data/provider/virt/virt.dart';
 import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/agent/tools.dart';
+import 'package:server_box/view/agent/tool_helpers.dart';
 
 /// Tools over the app's own features, each its own switch: the snippets, the
-/// virtualization hosts it has loaded, remote desktop. See [AgentTools] for the ones
-/// that reach a server.
+/// virtualization hosts it has loaded, remote desktop. Server-reaching tools
+/// live in `tools.dart`.
 abstract final class AppDataTools {
   static const snippets = 'snippets';
   static const virt = 'virt';
@@ -100,7 +100,7 @@ final class SnippetTool extends ToolFunc {
       ?action,
       ?(stored ?? id),
       if (name != stored) ?name,
-    ].map(AgentTools.sanitizeDisplayLabel).where((p) => p.isNotEmpty).join(' · ');
+    ].map(sanitizeDisplayLabel).where((p) => p.isNotEmpty).join(' · ');
   }
 
   /// Reading them is the app's own data; a change goes by the mode. One to a
@@ -147,7 +147,7 @@ final class SnippetTool extends ToolFunc {
       ),
       child: CommandPreview(text: text),
     );
-    final runsOn = [for (final id in _runsItself(args)) AgentTools.serverDisplayName(id)];
+    final runsOn = [for (final id in _runsItself(args)) serverDisplayName(id)];
     final changes = action == 'update' && stored != null && script != null && script != stored.script;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -168,12 +168,12 @@ final class SnippetTool extends ToolFunc {
           ),
         if (tags != null && tags.isNotEmpty)
           Text(
-            '${libL10n.tag}: ${tags.map(AgentTools.sanitizeDisplayLabel).join(', ')}',
+            '${libL10n.tag}: ${tags.map(sanitizeDisplayLabel).join(', ')}',
             style: UIs.text12Grey,
           ),
         if (note != null)
           Text(
-            '${libL10n.note}: ${AgentTools.sanitizeDisplayLabel(note)}',
+            '${libL10n.note}: ${sanitizeDisplayLabel(note)}',
             style: UIs.text12Grey,
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
@@ -431,8 +431,8 @@ final class RemoteDesktopTool extends ToolFunc {
     return [
       ?action,
       if (profile != null) profile.name else ?profileId,
-      if (serverId != null) AgentTools.serverDisplayName(serverId),
-    ].map(AgentTools.sanitizeDisplayLabel).where((p) => p.isNotEmpty).join(' · ');
+      if (serverId != null) serverDisplayName(serverId),
+    ].map(sanitizeDisplayLabel).where((p) => p.isNotEmpty).join(' · ');
   }
 
   @override

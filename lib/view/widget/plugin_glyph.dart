@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
+import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/widget/plugin_image.dart';
 
@@ -183,3 +184,14 @@ class PluginGlyphBadge extends StatelessWidget {
     );
   }
 }
+
+/// Resolves a semantic [PluginUiTone] to a theme-aware foreground color.
+Color resolvePluginUiTone(BuildContext context, PluginUiTone? tone) =>
+    switch (tone) {
+      PluginUiTone.primary => Theme.of(context).colorScheme.primary,
+      PluginUiTone.success => PluginGlyphBadge.resolveTone(context, 'ok'),
+      PluginUiTone.warning => PluginGlyphBadge.resolveTone(context, 'warn'),
+      PluginUiTone.danger => PluginGlyphBadge.resolveTone(context, 'danger'),
+      PluginUiTone.info => PluginGlyphBadge.resolveTone(context, 'info'),
+      PluginUiTone.neutral || null => Theme.of(context).colorScheme.onSurface,
+    };

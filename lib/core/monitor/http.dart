@@ -1,14 +1,17 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:fl_lib/fl_lib.dart';
-import 'package:fl_pi_llm/fl_pi_llm.dart' show LlmPermissionMode, LlmPermissions, LlmPermissionsView;
 import 'package:meta/meta.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/monitor/dial_hooks.dart';
+import 'package:server_box/core/monitor/http_admin.dart';
+import 'package:server_box/core/monitor/http_fs.dart';
+import 'package:server_box/core/monitor/http_overview.dart';
+import 'package:server_box/core/monitor/http_plugin.dart';
+import 'package:server_box/core/monitor/http_transport.dart';
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
 import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/failures.dart';
@@ -19,20 +22,17 @@ import 'package:server_box/core/utils/late_value.dart';
 import 'package:server_box/core/utils/secure_endpoint.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/node.dart';
-import 'package:server_box/data/model/server/monitor/monitor_agent.dart';
-import 'package:server_box/data/model/server/monitor/monitor_api_token.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
-import 'package:server_box/data/model/server/monitor/monitor_desk_app.dart';
 import 'package:server_box/data/model/server/monitor/monitor_exec_output.dart';
-import 'package:server_box/data/model/server/monitor/monitor_fs.dart';
-import 'package:server_box/data/model/server/monitor/monitor_metrics.dart';
-import 'package:server_box/data/model/server/monitor/monitor_overview.dart';
-import 'package:server_box/data/model/server/monitor/monitor_push.dart';
-import 'package:server_box/data/model/server/monitor/monitor_settings.dart';
-import 'package:server_box/data/model/server/monitor/monitor_stack.dart';
 import 'package:server_box/data/res/default.dart';
 import 'package:server_box/src/rust/api/bmc.dart' show certPinAccepts;
 import 'package:server_box/src/rust/api/protocol.dart';
+
+export 'package:server_box/core/monitor/http_admin.dart';
+export 'package:server_box/core/monitor/http_fs.dart';
+export 'package:server_box/core/monitor/http_overview.dart';
+export 'package:server_box/core/monitor/http_plugin.dart';
+export 'package:server_box/core/monitor/http_transport.dart';
 
 /// Opens a [RouteTransport] to [uri] for [MonitorHttpClient] when reaching a
 /// Monitor through a route hop chain (SSH, proxy, Tailscale, or another
@@ -44,24 +44,6 @@ typedef MonitorTransportOpener =
       DialCancel? cancel,
     );
 
-/// Response from Monitor's `/api/v1/apps/{id}/schedules*` endpoints, preserving
-/// structured error codes for transparent forwarding to Wasm plugins.
-final class MonitorPluginScheduleResponse {
-  final int statusCode;
-  final List<Map<String, dynamic>> schedules;
-  final String? error;
-  final String? message;
-
-  const MonitorPluginScheduleResponse({
-    required this.statusCode,
-    this.schedules = const [],
-    this.error,
-    this.message,
-  });
-
-  bool get isOk => statusCode >= 200 && statusCode < 300;
-}
-
 /// Talks to one `MonitorNode`'s agent. Long-lived surfaces (status poll,
 /// Monitor tab, settings, terminals, web apps, file browsers, Agent tasks)
 /// share one through `RouteDialService.acquireMonitor`; a one-shot task (a
@@ -70,7 +52,12 @@ final class MonitorPluginScheduleResponse {
 /// Connects to [node]'s URL directly, or through [transportOpener] when the
 /// route layer reaches it over hops: which address to use, and failing over
 /// between them, is the route layer's.
-class MonitorHttpClient {
+class MonitorHttpClient extends MonitorHttpTransport
+    with
+        MonitorFsHttp,
+        MonitorOverviewHttp,
+        MonitorAdminHttp,
+        MonitorPluginHttp {
   /// [deviceGeneration] is [node]'s `MonitorLoginDevices.generationOf` when
   /// [node] was read, for one read earlier than this client is made.
   MonitorHttpClient(
@@ -165,6 +152,10 @@ class MonitorHttpClient {
     final addr = node.url.toString().trim();
     return addr.endsWith('/') ? addr.substring(0, addr.length - 1) : addr;
   }
+
+  /// The agent's address, which a proxy without a host of its own shares.
+  @override
+  Uri get agentUri => Uri.parse(_addr);
 
   /// [_addr], refused when this connection may not use it in plaintext.
   String _checkedAddr() {
@@ -418,8 +409,9 @@ class MonitorHttpClient {
         (device) async {
           final resp = await _object(
             '/api/v1/login',
+            method: 'POST',
             // TODO: drop `username` with [MonitorHttpClient.toUpdate].
-            post: {'username': ?_legacyUser, 'password': pwd, 'device': ?device, 'name': deviceName},
+            data: {'username': ?_legacyUser, 'password': pwd, 'device': ?device, 'name': deviceName},
           );
           if (resp['device'] case final String issued when issued.isNotEmpty) {
             await MonitorLoginDevices.remember(
@@ -500,52 +492,46 @@ class MonitorHttpClient {
   /// about what went wrong.
   Future<Map<String, dynamic>> _object(
     String path, {
-    Object? post,
-    Object? put,
+    String method = 'GET',
+    Object? data,
     Map<String, dynamic>? query,
     CancelToken? cancelToken,
     Duration? sendTimeout,
     Duration? receiveTimeout,
   }) async {
-    final dio = _session();
-    final options = sendTimeout != null || receiveTimeout != null
-        ? Options(sendTimeout: sendTimeout, receiveTimeout: receiveTimeout)
-        : null;
-    final resp = switch ((post, put)) {
-      (final Object post, _) => await dio.post<dynamic>(
-        path,
-        data: post,
-        queryParameters: query,
-        cancelToken: cancelToken,
-        options: options,
+    final resp = await _session().request<dynamic>(
+      path,
+      data: data,
+      queryParameters: query,
+      cancelToken: cancelToken,
+      options: Options(
+        method: method,
+        sendTimeout: sendTimeout,
+        receiveTimeout: receiveTimeout,
       ),
-      (_, final Object put) => await dio.put<dynamic>(
-        path,
-        data: put,
-        queryParameters: query,
-        cancelToken: cancelToken,
-        options: options,
-      ),
-      _ => await dio.get<dynamic>(
-        path,
-        queryParameters: query,
-        cancelToken: cancelToken,
-        options: options,
-      ),
-    };
-    final data = resp.data;
-    if (data is Map<String, dynamic>) return data;
+    );
+    final body = resp.data;
+    if (body is Map<String, dynamic>) return body;
     throw MonitorHttpErr(
       type: MonitorHttpErrType.invalidResponse,
-      message: data == null || (data is String && data.isEmpty)
+      message: body == null || (body is String && body.isEmpty)
           ? 'Empty $path response'
-          : '$path answered with ${data.runtimeType}, not a JSON object',
+          : '$path answered with ${body.runtimeType}, not a JSON object',
     );
   }
 
-  Future<T> _authed<T>(Future<T> Function() fn) async {
+  Future<T> _authed<T>(
+    Future<T> Function() fn, {
+    CancelToken? cancelToken,
+  }) async {
+    if (_disposed || (cancelToken?.isCancelled ?? false)) {
+      throw const MonitorHttpErr(type: MonitorHttpErrType.cancelled);
+    }
     if (_token == null) {
       await _login();
+    }
+    if (_disposed || _token == null || (cancelToken?.isCancelled ?? false)) {
+      throw const MonitorHttpErr(type: MonitorHttpErrType.cancelled);
     }
     final used = _token;
     try {
@@ -556,6 +542,9 @@ class MonitorHttpClient {
         // refreshed it, then retry.
         if (identical(_token, used)) _token = null;
         if (_token == null) await _login();
+        if (_disposed || _token == null || (cancelToken?.isCancelled ?? false)) {
+          throw const MonitorHttpErr(type: MonitorHttpErrType.cancelled);
+        }
         try {
           return await fn();
         } on DioException catch (e2) {
@@ -566,482 +555,238 @@ class MonitorHttpClient {
     }
   }
 
-  Future<MonitorMetrics> metrics() {
-    return _authed(() async {
-      return MonitorMetrics.fromJson(await _object('/api/v1/metrics'));
-    });
-  }
+  // ------------------------------------------------ transport primitives
 
-  /// Mints a read-only, independently revocable credential for a second
-  /// device. The normal session token is never handed to one.
-  ///
-  /// The agent's `expires_at` is returned rather than dropped: these live 90
-  /// days, and a caller that keeps the token without keeping the deadline has
-  /// no way to renew it before the device it was given to starts answering
-  /// 401 with nobody to report it to. Zero when the agent did not say — an
-  /// older one — which [ScopedToken] treats as due for renewal.
-  Future<({String token, int expiresAt})> issueWatchToken(String clientId) {
-    return _authed(() async {
-      final resp = await _object(
-        '/api/v1/watch-token',
-        post: {'client_id': clientId},
-      );
-      final token = resp['token'] as String?;
-      if (token == null || token.isEmpty) {
-        throw const MonitorHttpErr(
-          type: MonitorHttpErrType.invalidResponse,
-          message: 'Empty token in /api/v1/watch-token response',
-        );
-      }
-      final expiresAt = resp['expires_at'];
-      return (
-        token: token,
-        expiresAt: expiresAt is num ? expiresAt.toInt() : 0,
-      );
-    });
-  }
-
-  Future<void> revokeWatchToken(String clientId) {
-    return _authed(() async {
-      await _session().delete<dynamic>(
-        '/api/v1/watch-token',
-        data: {'client_id': clientId},
-      );
-    });
-  }
-
-  /// Whether the agent still takes [token], one of [issueWatchToken]'s: asked
-  /// with it alone, no sign-in. Null when the answer does not say.
-  Future<bool?> takesWatchToken(String token) async {
-    final resp = await _session().get<dynamic>(
-      '/api/v1/status',
-      options: Options(
-        headers: {'Authorization': 'Bearer $token'},
-        validateStatus: (_) => true,
-      ),
-    );
-    return switch (resp.statusCode) {
-      200 => true,
-      401 => false,
-      _ => null,
-    };
-  }
-
-  /// [maxPoints] is how many points to come back with; the agent averages the
-  /// window into that many buckets rather than answering with its own default
-  /// of 300 for the caller to throw most of away.
-  Future<List<MonitorHistoryPoint>> history({
-    int minutes = 60,
-    int maxPoints = 300,
-    DateTime? from,
-    DateTime? to,
-  }) {
-    return _authed(() async {
-      // The endpoint answers with a bare JSON array of points, not an
-      // envelope object — see `get_metrics_history` in monitor's api/server.rs
-      //
-      // `from`/`to` name a window outright and the agent ignores `minutes`
-      // when they are given; an agent too old for them falls back to it, which
-      // is why it is still sent.
-      final resp = await _session().get<dynamic>(
-        '/api/v1/metrics/history',
-        queryParameters: {
-          'minutes': minutes,
-          'max_points': maxPoints,
-          if (from != null) 'from': from.millisecondsSinceEpoch ~/ 1000,
-          if (to != null) 'to': to.millisecondsSinceEpoch ~/ 1000,
-        },
-      );
-      final points = resp.data;
-      if (points is! List) {
-        throw MonitorHttpErr(
-          type: MonitorHttpErrType.invalidResponse,
-          message:
-              '/api/v1/metrics/history answered with '
-              '${points.runtimeType}, not a JSON array',
-        );
-      }
-      return points
-          .map((p) => MonitorHistoryPoint.fromJson(p as Map<String, dynamic>))
-          .toList();
-    });
-  }
-
-  /// Queries a plugin metric's time-series points from Monitor's
-  /// `GET /api/v1/apps/metrics/series`, covering both live in-memory points
-  /// and persisted multi-day history from the plugin's isolated SQLite store.
-  Future<List<({int tsMs, double value})>> pluginMetricSeries({
-    required String key,
-    List<(String, String)> labels = const [],
-    int windowSecs = 300,
+  @override
+  Future<Map<String, dynamic>> getObject(
+    String path, {
+    Map<String, dynamic>? query,
     CancelToken? cancelToken,
-  }) {
-    return _authed(() async {
-      final resp = await _session().get<dynamic>(
-        '/api/v1/apps/metrics/series',
-        queryParameters: {
-          'key': key,
-          'window_secs': windowSecs,
-          if (labels.isNotEmpty)
-            'labels': jsonEncode([
-              for (final (k, v) in labels) [k, v],
-            ]),
-        },
-        cancelToken: cancelToken,
-      );
-      final data = resp.data;
-      if (data is! Map) {
-        throw MonitorHttpErr(
-          type: MonitorHttpErrType.invalidResponse,
-          message:
-              '/api/v1/apps/metrics/series answered with '
-              '${data.runtimeType}, not a JSON object',
-        );
-      }
-      final rawPoints = data['points'];
-      if (rawPoints is! List) {
-        throw MonitorHttpErr(
-          type: MonitorHttpErrType.invalidResponse,
-          message:
-              '/api/v1/apps/metrics/series points answered with '
-              '${rawPoints.runtimeType}, not a JSON array',
-        );
-      }
-      final out = <({int tsMs, double value})>[];
-      for (final item in rawPoints) {
-        if (item is! Map) continue;
-        final ts = item['tsMs'] ?? item['ts_ms'];
-        final val = item['value'];
-        if (ts is num && val is num && val.toDouble().isFinite) {
-          out.add((tsMs: ts.toInt(), value: val.toDouble()));
-        }
-      }
-      return out;
-    });
-  }
-
-  static final _scheduleResponseOptions = Options(
-    validateStatus: (s) =>
-        s != null &&
-        s != 401 &&
-        s != 426 &&
-        (s < 300 || s >= 400) &&
-        s < 600,
+    Duration? receiveTimeout,
+  }) => _authed(
+    () => _object(
+      path,
+      query: query,
+      cancelToken: cancelToken,
+      receiveTimeout: receiveTimeout,
+    ),
+    cancelToken: cancelToken,
   );
 
-  @visibleForTesting
-  static MonitorPluginScheduleResponse parseScheduleResponse(
-    Response<dynamic> resp, {
-    required bool expectSchedules,
-  }) {
-    final status = resp.statusCode ?? 500;
-    final data = resp.data;
-    if (status >= 200 && status < 300) {
-      if (data is! Map) {
-        throw MonitorHttpErr(
-          type: MonitorHttpErrType.invalidResponse,
-          message: 'Expected JSON object from Monitor schedules API (HTTP $status)',
-        );
-      }
-      if (expectSchedules) {
-        final raw = data['schedules'];
-        if (raw is! List) {
-          throw MonitorHttpErr(
-            type: MonitorHttpErrType.invalidResponse,
-            message: 'Missing schedules list in Monitor response (HTTP $status)',
-          );
-        }
-        final schedules = <Map<String, dynamic>>[];
-        for (final item in raw) {
-          if (item is! Map) {
-            throw MonitorHttpErr(
-              type: MonitorHttpErrType.invalidResponse,
-              message: 'Malformed schedule item in Monitor response (HTTP $status)',
-            );
-          }
-          schedules.add(Map<String, dynamic>.from(item));
-        }
-        return MonitorPluginScheduleResponse(
-          statusCode: status,
-          schedules: schedules,
-        );
-      }
-      if (data['started'] != true) {
-        throw MonitorHttpErr(
-          type: MonitorHttpErrType.invalidResponse,
-          message: 'Unexpected run-schedule payload (HTTP $status)',
-        );
-      }
-      return MonitorPluginScheduleResponse(statusCode: status);
-    }
-    final err = data is Map && data['error'] is String
-        ? data['error'] as String
-        : null;
-    final msg = data is Map && data['message'] is String
-        ? data['message'] as String
-        : null;
-    return MonitorPluginScheduleResponse(
-      statusCode: status,
-      error: err,
-      message: msg,
-    );
-  }
-
-  /// Lists persisted background task schedules for [appId] on this Monitor
-  /// (`GET /api/v1/apps/{id}/schedules`).
-  Future<MonitorPluginScheduleResponse> pluginSchedules(
-    String appId, {
-    CancelToken? cancelToken,
-  }) {
-    if (cancelToken?.isCancelled ?? false) {
-      return Future.error(
-        const MonitorHttpErr(type: MonitorHttpErrType.cancelled),
-      );
-    }
-    return _authed(() async {
-      final encoded = Uri.encodeComponent(appId);
-      final resp = await _session().get<dynamic>(
-        '/api/v1/apps/$encoded/schedules',
-        options: _scheduleResponseOptions,
-        cancelToken: cancelToken,
-      );
-      return parseScheduleResponse(resp, expectSchedules: true);
-    });
-  }
-
-  /// Creates, updates, or disables (`cadence == null`) a background task
-  /// schedule for [appId] on this Monitor (`PUT /api/v1/apps/{id}/schedules`).
-  Future<MonitorPluginScheduleResponse> setPluginSchedule(
-    String appId, {
-    required String taskId,
-    Map<String, Object?>? cadence,
-    CancelToken? cancelToken,
-  }) {
-    if (cancelToken?.isCancelled ?? false) {
-      return Future.error(
-        const MonitorHttpErr(type: MonitorHttpErrType.cancelled),
-      );
-    }
-    return _authed(() async {
-      final encoded = Uri.encodeComponent(appId);
-      final resp = await _session().put<dynamic>(
-        '/api/v1/apps/$encoded/schedules',
-        data: {
-          'taskId': taskId,
-          'cadence': cadence,
-        },
-        options: _scheduleResponseOptions,
-        cancelToken: cancelToken,
-      );
-      return parseScheduleResponse(resp, expectSchedules: true);
-    });
-  }
-
-  /// Triggers a declared background task on this Monitor in unattended mode
-  /// (`POST /api/v1/apps/{id}/schedules/{task_id}/run`).
-  Future<MonitorPluginScheduleResponse> runPluginScheduleNow(
-    String appId,
-    String taskId, {
-    CancelToken? cancelToken,
-  }) {
-    if (cancelToken?.isCancelled ?? false) {
-      return Future.error(
-        const MonitorHttpErr(type: MonitorHttpErrType.cancelled),
-      );
-    }
-    return _authed(() async {
-      final encodedApp = Uri.encodeComponent(appId);
-      final encodedTask = Uri.encodeComponent(taskId);
-      final resp = await _session().post<dynamic>(
-        '/api/v1/apps/$encodedApp/schedules/$encodedTask/run',
-        options: _scheduleResponseOptions,
-        cancelToken: cancelToken,
-      );
-      return parseScheduleResponse(resp, expectSchedules: false);
-    });
-  }
-
-  /// Runs one command on the agent's machine and collects what it printed.
-  ///
-  /// [cmd] is handed to a POSIX shell, so it may be a pipeline or a script.
-  /// [stdin] is written before the command's input closes — a sudo password
-  /// with no terminal to type it into. The agent caps output and running time
-  /// and reports when it had to; see [MonitorExecOutput].
-  ///
-  /// Answers 403 when the agent refuses this connection (plaintext HTTP
-  /// without its `allow_insecure`), which it re-checks per request: what
-  /// `/capabilities` said earlier decides what the app *offers*, not what the
-  /// agent allows.
-  Future<MonitorExecOutput> exec(
-    String cmd, {
-    String? stdin,
-    Map<String, String>? env,
-    Duration? receiveTimeout,
-  }) {
-    return _authed(() async {
-      try {
-        return MonitorExecOutput.fromJson(
-          await _object(
-            '/api/v1/exec',
-            post: {
-              'cmd': cmd,
-              'stdin': ?stdin,
-              if (env != null && env.isNotEmpty) 'env': env,
-            },
-            receiveTimeout: receiveTimeout ?? _execReceiveTimeout,
-          ),
-        );
-      } on DioException catch (e) {
-        // Both are told apart from a generic failure because they are the ones
-        // the user can do something about, and because retrying neither will
-        // ever help.
-        switch (e.response?.statusCode) {
-          case 403:
-            // Typed rather than worded: a caller has to tell "the agent said
-            // no" from "the agent could not be reached", and only the type
-            // survives being wrapped on the way up.
-            throw const MonitorHttpErr(
-              type: MonitorHttpErrType.notGranted,
-              message:
-                  'The Monitor refuses to run commands over this '
-                  'connection.',
-            );
-          case 404:
-            throw MonitorHttpErr(
-              type: MonitorHttpErrType.unknown,
-              message:
-                  'This Monitor has no command endpoint. It is older '
-                  'than this app expects; update the Monitor.\n$e',
-            );
-          default:
-            rethrow;
-        }
-      }
-    });
-  }
-
-  // --------------------------------------------------------------- files
-  //
-  // `/api/v1/fs/*`, which the agent serves only when its operator switched it
-  // on and named the directories it may reach. Every path is absolute and is
-  // resolved against those roots on the agent's side; nothing here has to
-  // sanitise one, and nothing here should try — a second opinion about what a
-  // path means is how the two ends stop agreeing.
-
-  /// The directories this agent will serve at all.
-  ///
-  /// Asked rather than assumed: the roots are its operator's decision, they are
-  /// the only paths any other call here can succeed on, and a browser that does
-  /// not know them can only start at `/` and be refused.
-  Future<List<String>> fsRoots() {
-    return _authed(() async {
-      final resp = await _object('/api/v1/fs/roots');
-      final roots = resp['roots'];
-      if (roots is! List) {
-        throw MonitorHttpErr(
-          type: MonitorHttpErrType.invalidResponse,
-          message:
-              '/api/v1/fs/roots answered with '
-              '${roots.runtimeType}, not a JSON array',
-        );
-      }
-      return roots.whereType<String>().toList();
-    });
-  }
-
-  /// One directory, as the agent's `EntryView` describes it.
-  Future<List<MonitorFsEntry>> fsList(String path) {
-    return _authed(() async {
-      // A bare JSON array, like `/metrics/history`.
-      final resp = await _session().get<dynamic>(
-        '/api/v1/fs/list',
-        queryParameters: {'path': path},
-      );
-      final entries = resp.data;
-      if (entries is! List) {
-        throw MonitorHttpErr(
-          type: MonitorHttpErrType.invalidResponse,
-          message:
-              '/api/v1/fs/list answered with '
-              '${entries.runtimeType}, not a JSON array',
-        );
-      }
-      return [for (final e in entries.cast<Map<String, dynamic>>()) MonitorFsEntry.fromJson(e)];
-    });
-  }
-
-  /// One entry, or null where there is nothing there.
-  ///
-  /// The agent answers 404 both for absent and for out-of-bounds, on purpose:
-  /// telling those apart would let a caller map the filesystem one status code
-  /// at a time. Null therefore means "nothing you can have", which is the same
-  /// thing from here.
-  Future<MonitorFsEntry?> fsStat(String path) {
-    return _authed(() async {
-      try {
-        return MonitorFsEntry.fromJson(await _object('/api/v1/fs/stat', query: {'path': path}));
-      } on DioException catch (e) {
-        if (e.response?.statusCode == 404) return null;
-        rethrow;
-      }
-    });
-  }
-
-  /// The bytes, from [offset].
-  ///
-  /// Streamed rather than collected: this is the path that has to move a file
-  /// bigger than the app is willing to hold.
-  Future<Stream<List<int>>> fsRead(
+  @override
+  Future<Map<String, dynamic>> postObject(
     String path, {
-    int offset = 0,
-    CancelToken? cancel,
-  }) {
-    return _authed(() async {
+    Object? data,
+    Map<String, dynamic>? query,
+    CancelToken? cancelToken,
+    Duration? sendTimeout,
+    Duration? receiveTimeout,
+  }) => _authed(
+    () => _object(
+      path,
+      method: 'POST',
+      data: data,
+      query: query,
+      cancelToken: cancelToken,
+      sendTimeout: sendTimeout,
+      receiveTimeout: receiveTimeout,
+    ),
+    cancelToken: cancelToken,
+  );
+
+  @override
+  Future<Map<String, dynamic>> putObject(
+    String path, {
+    Object? data,
+    Map<String, dynamic>? query,
+    CancelToken? cancelToken,
+    Duration? sendTimeout,
+    Duration? receiveTimeout,
+  }) => _authed(
+    () => _object(
+      path,
+      method: 'PUT',
+      data: data,
+      query: query,
+      cancelToken: cancelToken,
+      sendTimeout: sendTimeout,
+      receiveTimeout: receiveTimeout,
+    ),
+    cancelToken: cancelToken,
+  );
+
+  @override
+  Future<Response<dynamic>> getRaw(
+    String path, {
+    Map<String, dynamic>? query,
+    CancelToken? cancelToken,
+    bool Function(int? status)? validateStatus,
+  }) => requestRaw(
+    'GET',
+    path,
+    query: query,
+    cancelToken: cancelToken,
+    validateStatus: validateStatus,
+  );
+
+  @override
+  Future<Response<dynamic>> requestRaw(
+    String method,
+    String path, {
+    Object? data,
+    Map<String, dynamic>? query,
+    CancelToken? cancelToken,
+    bool Function(int? status)? validateStatus,
+  }) => _authed(
+    () => _session().request<dynamic>(
+      path,
+      data: data,
+      queryParameters: query,
+      cancelToken: cancelToken,
+      options: Options(
+        method: method,
+        validateStatus: validateStatus == null
+            ? null
+            : (status) =>
+                  status != 401 && status != 426 && validateStatus(status),
+      ),
+    ),
+    cancelToken: cancelToken,
+  );
+
+  Future<void> _sendVoid(
+    String method,
+    String path, {
+    Object? data,
+    Map<String, dynamic>? query,
+    CancelToken? cancelToken,
+  }) => _authed(
+    () async {
+      await _session().request<dynamic>(
+        path,
+        data: data,
+        queryParameters: query,
+        cancelToken: cancelToken,
+        options: Options(method: method),
+      );
+    },
+    cancelToken: cancelToken,
+  );
+
+  @override
+  Future<void> postVoid(
+    String path, {
+    Object? data,
+    Map<String, dynamic>? query,
+    CancelToken? cancelToken,
+  }) => _sendVoid(
+    'POST',
+    path,
+    data: data,
+    query: query,
+    cancelToken: cancelToken,
+  );
+
+  @override
+  Future<void> putVoid(
+    String path, {
+    Object? data,
+    Map<String, dynamic>? query,
+    CancelToken? cancelToken,
+  }) => _sendVoid(
+    'PUT',
+    path,
+    data: data,
+    query: query,
+    cancelToken: cancelToken,
+  );
+
+  @override
+  Future<void> delete(
+    String path, {
+    Object? data,
+    Map<String, dynamic>? query,
+    CancelToken? cancelToken,
+  }) => _sendVoid(
+    'DELETE',
+    path,
+    data: data,
+    query: query,
+    cancelToken: cancelToken,
+  );
+
+  @override
+  Future<Stream<List<int>>> openByteStream(
+    String path, {
+    Map<String, dynamic>? query,
+    CancelToken? cancelToken,
+    Duration? receiveTimeout,
+  }) async {
+    final body = await _authed(() async {
       final resp = await _session().get<ResponseBody>(
-        '/api/v1/fs/read',
-        cancelToken: cancel,
-        queryParameters: {'path': path, if (offset > 0) 'offset': offset},
-        options: Options(responseType: ResponseType.stream),
+        path,
+        queryParameters: query,
+        cancelToken: cancelToken,
+        options: Options(
+          responseType: ResponseType.stream,
+          receiveTimeout: receiveTimeout,
+        ),
       );
       final body = resp.data;
       if (body == null) {
-        throw const MonitorHttpErr(
+        throw MonitorHttpErr(
           type: MonitorHttpErrType.invalidResponse,
-          message: 'Empty /api/v1/fs/read response',
+          message: 'Empty $path response',
         );
       }
-      // A body cut short fails as the request would have. Once [cancel] has
-      // fired, whatever ends the body is that: a last lease's close drops the
-      // connection before Dio reports the cancel.
-      return body.stream
-          .cast<List<int>>()
-          .transform(
-            StreamTransformer<List<int>, List<int>>.fromHandlers(
-              handleError: (e, s, sink) => sink.addError(switch (e) {
-                _ when cancel?.isCancelled ?? false => const MonitorHttpErr(
-                  type: MonitorHttpErrType.cancelled,
-                ),
-                final DioException e => _toMonitorHttpErr(e),
-                _ => e,
-              }, s),
-            ),
-          );
-    });
+      return body;
+    }, cancelToken: cancelToken);
+    if (cancelToken?.isCancelled ?? false) {
+      // Cancelled while the headers arrived: the body still holds the
+      // connection until it is cancelled.
+      unawaited(body.stream.listen(null).cancel());
+      throw const MonitorHttpErr(type: MonitorHttpErrType.cancelled);
+    }
+    // A body cut short fails as the request would have. Once [cancelToken] has
+    // fired, whatever ends the body is that: a last lease's close drops the
+    // connection before Dio reports the cancel.
+    return body.stream.cast<List<int>>().transform(
+      StreamTransformer<List<int>, List<int>>.fromHandlers(
+        handleError: (e, s, sink) => sink.addError(switch (e) {
+          _ when cancelToken?.isCancelled ?? false => const MonitorHttpErr(
+            type: MonitorHttpErrType.cancelled,
+          ),
+          final DioException e => _toMonitorHttpErr(e),
+          _ => e,
+        }, s),
+      ),
+    );
   }
 
-  /// Sends the byte stream opened by [open] to [path]. The agent stages it and
-  /// renames, so a write that dies halfway leaves no half-file under the
-  /// destination's name.
-  ///
-  /// Passing [open] as a factory lets [_authed] open a fresh stream if the
-  /// token expires and the PUT has to retry after re-signing in.
-  ///
-  /// With [ifVersion], the `version` the caller last saw: a file changed
-  /// since is left alone and this throws [MonitorHttpErrType.modified].
-  /// [noReplace] is as in [fsRename].
-  ///
-  /// Answers the `version` the write left, or null from an agent that does
-  /// not report one.
+  @override
+  Future<Object?> uploadStream(
+    String method,
+    String path,
+    Stream<List<int>> Function() open, {
+    Map<String, Object?>? query,
+    int? size,
+    String type = 'application/octet-stream',
+    CancelToken? cancelToken,
+    Duration? idleTimeout,
+  }) => _authed(
+    () => _upload(
+      method,
+      path,
+      open(),
+      query: query,
+      size: size,
+      type: type,
+      cancel: cancelToken,
+      idleTimeout: idleTimeout,
+    ),
+    cancelToken: cancelToken,
+  );
+
   static void _forwardCancel(CancelToken? source, CancelToken target) {
     if (source == null) return;
     if (source.isCancelled) {
@@ -1058,31 +803,6 @@ class MonitorHttpClient {
       }),
     );
   }
-
-  Future<String?> fsWrite(
-    String path,
-    Stream<List<int>> Function() open, {
-    int? size,
-    String? ifVersion,
-    bool noReplace = false,
-    CancelToken? cancel,
-    @visibleForTesting Duration? idleTimeout,
-  }) => _authed(() async {
-    final answer = await _upload(
-      'PUT',
-      '/api/v1/fs/write',
-      open(),
-      query: {
-        'path': path,
-        'if_version': ?ifVersion,
-        if (noReplace) 'no_replace': true,
-      },
-      size: size,
-      cancel: cancel,
-      idleTimeout: idleTimeout,
-    );
-    return answer is Map ? answer['version'] as String? : null;
-  });
 
   /// Sends [body] for as long as it takes, given up only when nothing of it
   /// has gone for [idleTimeout]: how long it may take is up to its size and the
@@ -1161,522 +881,81 @@ class MonitorHttpClient {
     }
   }
 
-  Future<void> fsMkdir(String path) =>
-      _fsAct('/api/v1/fs/mkdir', {'path': path});
+  /// Whether the agent still takes [token], one of [issueWatchToken]'s: asked
+  /// with it alone, no sign-in. Null when the answer does not say.
+  Future<bool?> takesWatchToken(String token) async {
+    final resp = await _session().get<dynamic>(
+      '/api/v1/status',
+      options: Options(
+        headers: {'Authorization': 'Bearer $token'},
+        validateStatus: (_) => true,
+      ),
+    );
+    return switch (resp.statusCode) {
+      200 => true,
+      401 => false,
+      _ => null,
+    };
+  }
 
-  /// With [noReplace], an occupied [to] is refused with
-  /// [MonitorHttpErrType.conflict] — by an agent listing `fs_no_replace`; an
-  /// older one ignores it.
-  Future<void> fsRename(String from, String to, {bool noReplace = false}) =>
-      _fsAct('/api/v1/fs/rename', {
-        'from': from,
-        'to': to,
-        if (noReplace) 'no_replace': true,
-      });
-
-  Future<void> fsChmod(String path, int mode) =>
-      _fsAct('/api/v1/fs/chmod', {'path': path, 'mode': mode});
-
-  /// One of the endpoints that answers 200 and nothing else.
+  /// Runs one command on the agent's machine and collects what it printed.
   ///
-  /// Not [_object], which requires a JSON object and would turn every
-  /// successful mkdir into "Empty /api/v1/fs/mkdir response" — a failure
-  /// reported for an operation that worked, with the browser then skipping the
-  /// refresh that would have shown it did.
-  Future<void> _fsAct(String path, Map<String, Object?> body) {
-    return _authed(() async {
-      await _session().post<dynamic>(path, data: body);
-    });
-  }
-
-  Future<void> fsRemove(String path, {bool recursive = false}) {
-    return _authed(() async {
-      await _session().request<dynamic>(
-        '/api/v1/fs/remove',
-        data: {'path': path, 'recursive': recursive},
-        options: Options(method: 'DELETE'),
-      );
-    });
-  }
-
-  // ------------------------------------------------------------ web apps
-  //
-  // `/api/v1/stacks*`: the web apps the agent deployed, any account.
-
-  /// The deployed web apps, in the agent's order.
-  Future<List<MonitorWebApp>> stacks() => _authed(
-    () async => MonitorWebApp.deployed(await _object('/api/v1/stacks')),
-  );
-
-  /// A single-use ticket into web app [id] through the agent's proxy, which
-  /// a browser takes within seconds ([MonitorStackEntry.uri]).
-  Future<MonitorStackEntry> stackEnter(String id) => _authed(
-    () async => MonitorStackEntry.fromJson(
-      await _object('/api/v1/stacks/${Uri.encodeComponent(id)}/enter', post: const {}),
-    ),
-  );
-
-  /// The agent's address, which a proxy without a host of its own shares.
-  Uri get agentUri => Uri.parse(_addr);
-
-  // ------------------------------------------------------------ desk apps
-  //
-  // `/api/v1/apps`: the apps installed on the agent's desk, any account.
-
-  /// The approved desk apps, in the agent's order.
-  Future<List<MonitorDeskApp>> deskApps() => _authed(
-    () async => MonitorDeskApp.approved(await _object('/api/v1/apps')),
-  );
-
-  // ------------------------------------------------------------ overview
-  //
-  // What the Monitor tab reads beside the apps: the rules firing now, the
-  // notifications, the audit log, and what is signed in and open.
-
-  /// The monitoring rules firing at the agent's last check.
-  Future<MonitorAlerts> alerts() => _authed(
-    () async => MonitorAlerts.fromJson(await _object('/api/v1/alerts')),
-  );
-
-  /// Whether a newer agent is released, and how this one is updated; with
-  /// [check], the agent reads its releases again first.
-  Future<MonitorUpdate> update({bool check = false}) => _authed(
-    () async => MonitorUpdate.fromJson(await _object('/api/v1/update', query: {if (check) 'check': 1})),
-  );
-
-  /// Starts the agent's update (`POST /api/v1/update/run`): it runs apart
-  /// from the agent and outlives its restart; [update] then says how it goes.
-  /// [password] is sudo's, where the agent `needsPassword`.
-  Future<void> startUpdate({String? password}) => _authed(() async {
-    await _session().post<dynamic>('/api/v1/update/run', data: {'password': ?password});
-  });
-
-  /// The newest [limit] notifications, and how many are unread.
-  Future<MonitorNotices> notices({int limit = 100}) => _authed(
-    () async => MonitorNotices.fromJson(
-      await _object('/api/v1/desk/notifications', query: {'limit': limit}),
-    ),
-  );
-
-  /// Marks [ids] read, or every notification with [all].
-  Future<void> markNoticesRead({List<int> ids = const [], bool all = false}) => _authed(() async {
-    await _session().post<dynamic>(
-      '/api/v1/desk/notifications/read',
-      data: {'ids': ids, 'all': all},
-    );
-  });
-
-  /// A page of the audit log, newest first: rows older than [before], of one
-  /// [kind] and [result] when given. Over a link the account may act on only.
-  Future<MonitorAuditPage> audit({int? before, String? kind, String? result, int limit = 100}) => _authed(
-    () async => MonitorAuditPage.fromJson(
-      await _object(
-        '/api/v1/audit',
-        query: {'limit': limit, 'before': ?before, 'kind': ?kind, 'result': ?result},
-      ),
-    ),
-  );
-
-  /// Terminal sessions, connections, watch tokens and signed-in devices.
-  Future<MonitorLive> live() => _authed(
-    () async => MonitorLive.fromJson(await _object('/api/v1/live')),
-  );
-
-  Future<void> endSession(String id) => _authed(() async {
-    await _session().delete<dynamic>('/api/v1/live/sessions/${Uri.encodeComponent(id)}');
-  });
-
-  Future<void> endConnection(String id) => _authed(() async {
-    await _session().delete<dynamic>('/api/v1/live/connections/${Uri.encodeComponent(id)}');
-  });
-
-  /// Forgets a signed-in device: its next sign-in is a new device's. It does
-  /// not sign it out; a new password does.
-  Future<void> forgetDevice(int id) => _authed(() async {
-    await _session().delete<dynamic>('/api/v1/live/devices/$id');
-  });
-
-  // ------------------------------------------------------------ settings
-  //
-  // The agent's own configuration, not this app's record of the server. Two
-  // endpoints rather than one: a notification channel holds a credential the
-  // agent will not disclose, and keeping that on its own save means an edit to
-  // an interval can never be what drops one. See `monitor_push.dart`.
-
-  Future<MonitorSettings> settings() {
-    return _authed(() async {
-      return MonitorSettings.fromJson(await _object('/api/v1/settings'));
-    });
-  }
-
-  /// Replaces every field the payload names. Nothing here merges: the agent
-  /// takes the whole whitelist at once, so [settings] must be what was loaded
-  /// with the edits applied.
-  Future<void> saveSettings(MonitorSettings settings) {
-    return _authed(() async {
-      await _session().put<dynamic>(
-        '/api/v1/settings',
-        data: settings.toPayload(),
-      );
-    });
-  }
-
-  Future<MonitorPushList> push() {
-    return _authed(() async {
-      return MonitorPushList.fromJson(await _object('/api/v1/push'));
-    });
-  }
-
-  // ------------------------------------------------------------- MCP tokens
-  //
-  // Credentials and global permission ceiling for MCP clients (`/api/v1/api-tokens*`, #1681).
-
-  String get mcpEndpointUrl =>
-      '${_addr.replaceAll(RegExp(r'/+$'), '')}/api/v1/mcp';
-
-  Future<MonitorMcpPolicy> mcpPolicy() {
-    return _authed(() async {
-      final json = await _object('/api/v1/api-tokens/policy');
-      return MonitorMcpPolicy.fromJson(json);
-    });
-  }
-
-  Future<MonitorMcpPolicy> saveMcpPolicy({
-    required List<String> scopes,
-    required MonitorMcpCommandPolicy commands,
-    required String password,
+  /// [cmd] is handed to a POSIX shell, so it may be a pipeline or a script.
+  /// [stdin] is written before the command's input closes — a sudo password
+  /// with no terminal to type it into. The agent caps output and running time
+  /// and reports when it had to; see [MonitorExecOutput].
+  ///
+  /// Answers 403 when the agent refuses this connection (plaintext HTTP
+  /// without its `allow_insecure`), which it re-checks per request: what
+  /// `/capabilities` said earlier decides what the app *offers*, not what the
+  /// agent allows.
+  Future<MonitorExecOutput> exec(
+    String cmd, {
+    String? stdin,
+    Map<String, String>? env,
+    Duration? receiveTimeout,
   }) {
     return _authed(() async {
-      final json = await _object(
-        '/api/v1/api-tokens/policy',
-        put: {
-          'scopes': scopes,
-          'commands': commands.toJson(),
-          'current_password': password,
-        },
-      );
-      return MonitorMcpPolicy.fromJson(json);
-    });
-  }
-
-  Future<List<MonitorApiToken>> apiTokens() {
-    return _authed(() async {
-      final data = (await _session().get<dynamic>('/api/v1/api-tokens')).data;
-      return MonitorApiToken.listFrom(data);
-    });
-  }
-
-  /// Mints a token, shown this once. [days] defaults to 90 and maxes at 3650.
-  Future<({MonitorApiToken token, String value})> createApiToken({
-    required String name,
-    required String password,
-    List<String>? scopes,
-    MonitorMcpCommandPolicy? commands,
-    int? days,
-  }) {
-    return _authed(() async {
-      final json = await _object(
-        '/api/v1/api-tokens',
-        post: {
-          'name': name,
-          'password': password,
-          'scopes': ?scopes,
-          'commands': ?commands?.toJson(),
-          'days': ?days,
-        },
-      );
-      return (
-        token: MonitorApiToken.fromJson(json),
-        value: json['token_value'] as String? ?? '',
-      );
-    });
-  }
-
-  Future<MonitorApiToken> updateApiToken(
-    int id, {
-    required String name,
-    required List<String> scopes,
-    required MonitorMcpCommandPolicy commands,
-    required String password,
-  }) {
-    return _authed(() async {
-      final json = await _object(
-        '/api/v1/api-tokens/$id',
-        put: {
-          'name': name,
-          'scopes': scopes,
-          'commands': commands.toJson(),
-          'current_password': password,
-        },
-      );
-      return MonitorApiToken.fromJson(json);
-    });
-  }
-
-  Future<void> revokeApiToken(int id) => _authed(() async {
-    await _session().delete<dynamic>('/api/v1/api-tokens/$id');
-  });
-
-  // ------------------------------------------------------------- account
-  //
-  // One account, signed in with its password — `docs/src/content/docs/development/monitor-agent.md`.
-
-  /// Changes this account's own password. The app keeps logging in with the
-  /// one it has stored, so a caller updates that as well.
-  Future<void> changeOwnPassword({
-    required String currentPassword,
-    required String newPassword,
-  }) {
-    return _authed(() async {
-      await _session().put<dynamic>(
-        '/api/v1/me/password',
-        data: {
-          'current_password': currentPassword,
-          'new_password': newPassword,
-        },
-      );
-    });
-  }
-
-  // ---------------------------------------------------------------------------
-  // Agent mode (`/api/v1/agent*`)
-
-  /// The account's tasks, newest change first: [limit] of them after the
-  /// cursor [before] (a page's `next`), only those whose title or last line
-  /// has [query]; every one without a [limit]. An agent from before paging
-  /// ignores the three and answers them all, with no `next`.
-  Future<MonitorAgentFlows> agentFlows({int? limit, String? before, String? query}) => _authed(
-    () async => MonitorAgentFlows.fromJson(
-      await _object(
-        '/api/v1/agent/flows',
-        query: {'limit': ?limit, 'before': ?before, if (query != null && query.isNotEmpty) 'q': query},
-      ),
-    ),
-  );
-
-  /// Task [id] with its conversation.
-  Future<MonitorAgentDetail> agentFlow(String id) => _authed(
-    () async => MonitorAgentDetail.fromJson(
-      await _object('/api/v1/agent/flows/${Uri.encodeComponent(id)}'),
-    ),
-  );
-
-  /// Starts a task; [mode] null is the admin's default, [model] and
-  /// [thinkingLevel] null the machine's. [files] are upload ids
-  /// ([agentUpload]).
-  Future<MonitorAgentFlow> agentStart(
-    String prompt, {
-    LlmPermissionMode? mode,
-    List<String> files = const [],
-    MonitorAgentModel? model,
-    String? thinkingLevel,
-  }) => _authed(
-    () async => MonitorAgentFlow.fromJson(
-      await _object(
-        '/api/v1/agent/flows',
-        post: {
-          'prompt': prompt,
-          'mode': ?mode?.name,
-          if (files.isNotEmpty) 'files': files,
-          'model': ?model?.toJson(),
-          'thinkingLevel': ?thinkingLevel,
-        },
-      ),
-    ),
-  );
-
-  /// Says [text] to task [id]: the next turn while it runs, an edit or an
-  /// answer while it waits, a new run once it is done. [files] are upload ids
-  /// ([agentUpload]); [model] and [thinkingLevel] hold from then on.
-  Future<MonitorAgentFlow> agentReply(
-    String id,
-    String text, {
-    List<String> files = const [],
-    MonitorAgentModel? model,
-    String? thinkingLevel,
-  }) => _authed(
-    () async => MonitorAgentFlow.fromJson(
-      await _object(
-        '/api/v1/agent/flows/${Uri.encodeComponent(id)}/reply',
-        post: {
-          'text': text,
-          if (files.isNotEmpty) 'files': files,
-          'model': ?model?.toJson(),
-          'thinkingLevel': ?thinkingLevel,
-        },
-      ),
-    ),
-  );
-
-  /// What a task may run with: the models and thinking levels there are.
-  Future<MonitorAgentChoices> agentChoices() => _authed(
-    () async => MonitorAgentChoices.fromJson(await _object('/api/v1/agent/choices')),
-  );
-
-  /// How the server's Agent tasks have their commands approved.
-  Future<LlmPermissionsView> agentPermissions() => _authed(
-    () async => LlmPermissionsView.fromJson(await _object('/api/v1/agent/permissions')),
-  );
-
-  /// Replaces [agentPermissions] with [p]; answers what the agent kept.
-  Future<LlmPermissionsView> saveAgentPermissions(LlmPermissions p) => _authed(
-    () async => LlmPermissionsView.fromJson(
-      await _object('/api/v1/agent/permissions', put: p.toJson()),
-    ),
-  );
-
-  /// The most one attachment may be, as the agent takes it.
-  static const agentUploadMax = 20 << 20;
-
-  /// Sends [file] for a task the next message names; answers its id. Read
-  /// as it is sent, not held whole.
-  Future<String> agentUpload(File file, {String? mime}) async {
-    final size = await file.length();
-    if (size > agentUploadMax) {
-      throw const MonitorHttpErr(type: MonitorHttpErrType.badRequest, message: 'tooLarge');
-    }
-    final name = file.uri.pathSegments.lastOrNull ?? 'file';
-    // An image goes to the model as one only under its own type.
-    final type = mime ?? await file.mimeType ?? 'application/octet-stream';
-    return _authed(() async {
-      final answer = await _upload(
-        'POST',
-        '/api/v1/agent/files',
-        file.openRead(),
-        query: {'name': name},
-        size: size,
-        type: type,
-      );
-      final id = answer is Map ? answer['id'] : null;
-      if (id is! String) {
-        throw const MonitorHttpErr(type: MonitorHttpErrType.invalidResponse, message: 'No id in /api/v1/agent/files response');
-      }
-      return id;
-    });
-  }
-
-  /// Answers [pendingId] that task [id] waits on.
-  Future<void> agentAnswer(
-    String id,
-    String pendingId,
-    MonitorAgentAnswer answer,
-  ) => _authed(() async {
-    await _session().post<dynamic>(
-      '/api/v1/agent/flows/${Uri.encodeComponent(id)}/answer',
-      data: answer.toJson(pendingId),
-    );
-  });
-
-  Future<void> agentStop(String id) => _authed(() async {
-    await _session().post<dynamic>('/api/v1/agent/flows/${Uri.encodeComponent(id)}/stop');
-  });
-
-  Future<void> agentDelete(String id) => _authed(() async {
-    await _session().delete<dynamic>('/api/v1/agent/flows/${Uri.encodeComponent(id)}');
-  });
-
-  /// The account's Agent mode events (`flow`, `removed`, `pending`, `output`,
-  /// `event`, `resync`), until the agent ends the stream or the
-  /// subscription is cancelled. The agent pings every 25 s, so a stream
-  /// silent for longer than [_eventsSilence] is gone.
-  Stream<MonitorAgentEvent> agentEvents() {
-    // Cancelling the stream ends the request at once. An `async*` body would
-    // reach its `finally` only at its next `yield`, which an idle agent,
-    // sending only `: ping`, never gives it.
-    final cancel = CancelToken();
-    StreamSubscription<String>? frames;
-    late final StreamController<MonitorAgentEvent> out;
-    out = StreamController(
-      onListen: () async {
-        try {
-          final body = await _authed(() async {
-            final resp = await _session().get<ResponseBody>(
-              '/api/v1/agent/events',
-              cancelToken: cancel,
-              options: Options(responseType: ResponseType.stream, receiveTimeout: _eventsSilence),
+      try {
+        return MonitorExecOutput.fromJson(
+          await _object(
+            '/api/v1/exec',
+            method: 'POST',
+            data: {
+              'cmd': cmd,
+              'stdin': ?stdin,
+              if (env != null && env.isNotEmpty) 'env': env,
+            },
+            receiveTimeout: receiveTimeout ?? _execReceiveTimeout,
+          ),
+        );
+      } on DioException catch (e) {
+        // Both are told apart from a generic failure because they are the ones
+        // the user can do something about, and because retrying neither will
+        // ever help.
+        switch (e.response?.statusCode) {
+          case 403:
+            // Typed rather than worded: a caller has to tell "the agent said
+            // no" from "the agent could not be reached", and only the type
+            // survives being wrapped on the way up.
+            throw const MonitorHttpErr(
+              type: MonitorHttpErrType.notGranted,
+              message:
+                  'The Monitor refuses to run commands over this '
+                  'connection.',
             );
-            return resp.data;
-          });
-          if (body == null || cancel.isCancelled) {
-            // Cancelled while the headers arrived: the body still holds the
-            // connection until it is cancelled.
-            if (body != null) unawaited(body.stream.listen(null).cancel());
-            return unawaited(out.close());
-          }
-          var pending = '';
-          frames = body.stream.cast<List<int>>().transform(utf8.decoder).listen(
-            (chunk) {
-              pending += chunk.replaceAll('\r\n', '\n');
-              for (var end = pending.indexOf('\n\n'); end >= 0; end = pending.indexOf('\n\n')) {
-                final frame = pending.substring(0, end);
-                pending = pending.substring(end + 2);
-                if (sseData(frame) case final raw?) {
-                  if (MonitorAgentEvent.fromJson(raw) case final event?) {
-                    out.add(event);
-                  }
-                }
-              }
-              if (pending.length > _maxSsePendingChars) {
-                if (!cancel.isCancelled) {
-                  out.addError(
-                    const MonitorHttpErr(
-                      type: MonitorHttpErrType.invalidResponse,
-                      message: 'SSE event frame exceeded size limit',
-                    ),
-                  );
-                }
-                cancel.cancel('SSE frame overflow');
-                try {
-                  final f = frames?.cancel();
-                  if (f != null) unawaited(f.catchError((_) {}));
-                } catch (_) {}
-                unawaited(out.close());
-              }
-            },
-            // `cancelOnError` skips `onDone`: the error ends the stream too.
-            onError: (Object e, StackTrace s) {
-              if (!cancel.isCancelled) out.addError(e, s);
-              unawaited(out.close());
-            },
-            onDone: out.close,
-            cancelOnError: true,
-          );
-        } catch (e, s) {
-          // After a cancel nothing listens, and the cancel is the reason.
-          if (!cancel.isCancelled) out.addError(e, s);
-          unawaited(out.close());
+          case 404:
+            throw MonitorHttpErr(
+              type: MonitorHttpErrType.unknown,
+              message:
+                  'This Monitor has no command endpoint. It is older '
+                  'than this app expects; update the Monitor.\n$e',
+            );
+          default:
+            rethrow;
         }
-      },
-      onCancel: () async {
-        cancel.cancel();
-        try {
-          await frames?.cancel();
-        } catch (_) {
-          // The connection the cancel closed.
-        }
-      },
-    );
-    return out.stream;
-  }
-
-  static const _eventsSilence = Duration(seconds: 75);
-  static const _maxSsePendingChars = 2 * 1024 * 1024;
-
-  /// The JSON object an event-stream frame carries in its `data:` lines; null
-  /// for a comment (`: ping`) or anything else.
-  @visibleForTesting
-  static Map<String, dynamic>? sseData(String frame) {
-    final data = [
-      for (final line in const LineSplitter().convert(frame))
-        if (line.startsWith('data:')) line.substring(5).trimLeft(),
-    ].join('\n');
-    if (data.isEmpty) return null;
-    try {
-      final v = json.decode(data);
-      return v is Map<String, dynamic> ? v : null;
-    } on FormatException {
-      return null;
-    }
+      }
+    });
   }
 
   /// What a refusal means, from its status and the agent's
@@ -1705,46 +984,14 @@ class MonitorHttpClient {
     );
   }
 
-  /// Answers with the saved set read back, not with what was sent: after a
-  /// reorder the `from_index` positions an editor needs next are the new ones.
-  Future<MonitorPushList> savePush(MonitorPushList pushes) {
-    return _authed(() async {
-      final resp = await _session().put<dynamic>(
-        '/api/v1/push',
-        data: pushes.toPayload(),
-      );
-      final data = resp.data;
-      if (data is! Map<String, dynamic>) {
-        throw MonitorHttpErr(
-          type: MonitorHttpErrType.invalidResponse,
-          message:
-              '/api/v1/push answered with ${data.runtimeType}, '
-              'not a JSON object',
-        );
-      }
-      return MonitorPushList.fromJson(data);
-    });
-  }
-
-  /// Sends one notification through [entry] as it stands, saved or not.
-  ///
-  /// A withheld credential is resolved against `entry.fromIndex` on the
-  /// agent's side, so a channel can be tested without the app ever holding its
-  /// key. [message] travels with the request so it arrives in the user's
-  /// language; the agent caps its length.
-  Future<MonitorPushTestResult> testPush(
-    MonitorPushEntry entry,
-    String message,
-  ) {
-    return _authed(() async {
-      return MonitorPushTestResult.fromJson(
-        await _object(
-          '/api/v1/push/test',
-          post: {'push': entry.toJson(), 'message': message},
-        ),
-      );
-    });
-  }
+  @visibleForTesting
+  static MonitorPluginScheduleResponse parseScheduleResponse(
+    Response<dynamic> resp, {
+    required bool expectSchedules,
+  }) => MonitorPluginHttp.parseScheduleResponse(
+    resp,
+    expectSchedules: expectSchedules,
+  );
 
   /// Opens the agent's terminal endpoint and returns the raw WebSocket.
   ///
@@ -1849,7 +1096,11 @@ class MonitorHttpClient {
     return _authed(() async {
       final Map<String, dynamic> resp;
       try {
-        resp = await _object('/api/v1/ws-ticket', post: {'purpose': purpose});
+        resp = await _object(
+          '/api/v1/ws-ticket',
+          method: 'POST',
+          data: {'purpose': purpose},
+        );
       } on DioException catch (e) {
         // The agent mints a ticket only over a connection it serves, so a 403
         // here is its transport check speaking — what a caller that has not

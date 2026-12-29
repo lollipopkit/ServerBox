@@ -117,10 +117,10 @@ extension SnippetX on Snippet {
     final matches = <({int index, String key, String value})>[];
     for (final e in entries.entries) {
       if (e.value == null) continue;
-      final token = '\${${e.key}}';
-      final idx = script.indexOf(token);
+      final placeholder = '\${${e.key}}';
+      final idx = script.indexOf(placeholder);
       if (idx != -1) {
-        matches.add((index: idx, key: token, value: e.value!));
+        matches.add((index: idx, key: placeholder, value: e.value!));
       }
     }
     matches.sort((a, b) => a.index.compareTo(b.index));

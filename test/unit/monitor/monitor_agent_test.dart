@@ -1,21 +1,21 @@
 import 'package:fl_pi_llm/fl_pi_llm.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/core/monitor/http.dart';
+import 'package:server_box/core/monitor/http_agent.dart';
 import 'package:server_box/data/model/server/monitor/monitor_agent.dart';
 
 void main() {
   group('agent events', () {
     test('a data frame is its JSON object', () {
-      expect(MonitorHttpClient.sseData('data: {"type":"resync"}'), {'type': 'resync'});
+      expect(MonitorAgentHttp.sseData('data: {"type":"resync"}'), {'type': 'resync'});
       // Split over lines, as the format allows.
-      expect(MonitorHttpClient.sseData('data: {"type":\ndata: "flow"}'), {'type': 'flow'});
+      expect(MonitorAgentHttp.sseData('data: {"type":\ndata: "flow"}'), {'type': 'flow'});
     });
 
     test('comments and anything else are nothing', () {
-      expect(MonitorHttpClient.sseData(': ok'), isNull);
-      expect(MonitorHttpClient.sseData(': ping'), isNull);
-      expect(MonitorHttpClient.sseData('data: not json'), isNull);
-      expect(MonitorHttpClient.sseData('data: [1]'), isNull);
+      expect(MonitorAgentHttp.sseData(': ok'), isNull);
+      expect(MonitorAgentHttp.sseData(': ping'), isNull);
+      expect(MonitorAgentHttp.sseData('data: not json'), isNull);
+      expect(MonitorAgentHttp.sseData('data: [1]'), isNull);
     });
   });
 

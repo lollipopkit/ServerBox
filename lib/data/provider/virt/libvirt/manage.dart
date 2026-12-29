@@ -55,10 +55,6 @@ mixin _Manage on _LibvirtCore, _Storage {
     }
   }
 
-  /// libvirt applies every change as it is made.
-  @override
-  Future<List<VirtNetworkChanges>> networkChanges() async => const [];
-
   /// A raw volume of the file's size, then the file into it with
   /// `vol-upload` over a channel that carries bytes (see
   /// `sbm_virt::libvirt::manage::vol_upload_command`): through sudo when
@@ -321,12 +317,6 @@ mixin _Manage on _LibvirtCore, _Storage {
       throw _toErr(e, action: true);
     }
   }
-
-  @override
-  Future<List<VirtStats>?> history(
-    VirtGuest guest, {
-    VirtHistoryWindow window = VirtHistoryWindow.hour,
-  }) async => null;
 
   @override
   Future<void> reset() async {

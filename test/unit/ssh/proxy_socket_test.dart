@@ -9,7 +9,6 @@ import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/ssh/proxy_socket.dart';
 import 'package:server_box/core/ssh/socks5.dart';
 import 'package:server_box/data/model/app/error.dart';
-import 'package:server_box/data/model/route/node.dart' show ProxyType;
 import 'package:server_box/data/model/server/ssh_proxy.dart';
 
 Future<Uint8List> _readExact(StreamIterator<Uint8List> it, List<int> buf, int n) async {
@@ -850,7 +849,7 @@ Future<RouteTransport> _connect({
   final socket = await Socket.connect(proxy.host, proxy.port);
   return ProxySocket.connectOverTransport(
     SocketRouteTransport(socket),
-    type: ProxyType.fromLegacy(proxy.type),
+    type: proxy.type.toProxyType(),
     user: proxy.user,
     pwd: proxy.pwd,
     host: host,

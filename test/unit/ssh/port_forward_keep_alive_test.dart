@@ -277,6 +277,18 @@ void main() {
     expect(cancelledB, 1);
   });
 
+  test('TermSessionManager.stopAllConnections cancels pending port-forward starts via detach hook', () {
+    var cancelled = 0;
+    PortForwardKeepAlive.registerPending(() => cancelled++);
+
+    TermSessionManager.stopAllConnections();
+    expect(cancelled, 1);
+
+    // Calling again is a no-op because pending starts were detached.
+    TermSessionManager.stopAllConnections();
+    expect(cancelled, 1);
+  });
+
   test('MethodChans.registerHandler dispatches portForwardBgCancelled to callback', () async {
     var cancelled = false;
     MethodChans.registerHandler(onPortForwardBgCancelled: () => cancelled = true);

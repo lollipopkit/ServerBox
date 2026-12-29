@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:server_box/core/utils/secure_endpoint.dart';
 import 'package:server_box/data/model/route/credential.dart';
-import 'package:server_box/data/model/server/ssh_proxy.dart' show SshProxyType;
 
 /// Kind discriminator stored in `node.kind`.
 enum NodeKind {
@@ -63,16 +62,6 @@ enum ProxyType {
   String get scheme => switch (this) {
     socks5 => 'socks5',
     http => 'http',
-  };
-
-  SshProxyType toLegacy() => switch (this) {
-    socks5 => SshProxyType.socks5,
-    http => SshProxyType.http,
-  };
-
-  static ProxyType fromLegacy(SshProxyType type) => switch (type) {
-    SshProxyType.socks5 => ProxyType.socks5,
-    SshProxyType.http => ProxyType.http,
   };
 
   static ProxyType fromName(Object? raw) => values.firstWhere(

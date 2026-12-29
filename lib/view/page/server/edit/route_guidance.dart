@@ -20,21 +20,25 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/route/nodes_page.dart';
-import 'package:server_box/view/page/server/edit/edit.dart';
+import 'package:server_box/view/page/route/node_kind_ui.dart';
+import 'package:server_box/view/page/route/nodes_page.dart'
+    show SharedNodeEditArgs, SharedNodeEditPage;
+import 'package:server_box/view/page/server/edit/edit_args.dart'
+    show RouteQuickAction;
 import 'package:server_box/view/page/server/edit/host_route_hint.dart';
 import 'package:server_box/view/page/server/edit/route_canvas_layout.dart';
 import 'package:server_box/view/page/server/edit/route_draft.dart';
-import 'package:server_box/view/page/server/edit/route_editor.dart';
+import 'package:server_box/view/page/server/edit/route_item_sheets.dart'
+    show pickThroughServerHopSheet;
+import 'package:server_box/view/page/server/edit/tailcat_qr.dart' as tailcat_qr;
 import 'package:server_box/view/page/tailscale/edit.dart';
 import 'package:server_box/view/widget/cloudflare_node_fields.dart';
 
+export 'package:server_box/view/page/server/edit/edit_args.dart'
+    show RouteQuickAction;
+
 /// Tabs in the on-demand routing topology guide sheet.
 enum RouteGuideTab { jump, proxy, tailscale, multiRoute }
-
-/// Contextual quick route setup actions triggered from Simple mode,
-/// the topology canvas, the routing guide, or a failed server notice.
-enum RouteQuickAction { via, jump, proxy, tailscale, multiRoute }
 
 /// Whether [raw] is a private RFC 1918 IPv4 (`10/8`, `172.16/12`,
 /// `192.168/16`) or non-Tailscale IPv6 ULA (`fc00::/7`) literal.
@@ -607,7 +611,7 @@ Future<RouteHopPickResult?> pickRouteHopForNode(
         final derpCtrl = TextEditingController(
           text: existing is TailcatNode ? (existing.derpMapUrl ?? '') : '',
         );
-        final canScan = ServerEditPage.canScanTailcatQr;
+        final canScan = tailcat_qr.canScanTailcatQr;
         final addrInput = Input(
           controller: addrCtrl,
           label: l10n.tailcatAddress,
@@ -641,7 +645,7 @@ Future<RouteHopPickResult?> pickRouteHopForNode(
                                   icon: const Icon(Icons.qr_code_scanner),
                                   onTap: () async {
                                     final parsed =
-                                        await ServerEditPage.scanTailcatQr(
+                                        await tailcat_qr.scanTailcatQr(
                                           sheetCtx,
                                         );
                                     if (!sheetCtx.mounted || parsed == null) {

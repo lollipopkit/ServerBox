@@ -274,7 +274,7 @@ void main() {
         ],
       },
       force: true,
-      service: service,
+      binding: service.backupBinding,
     );
     expect(report.appliedEnabled, ['acme.notes']);
     expect(adapter.turnedOn, ['acme.notes']);

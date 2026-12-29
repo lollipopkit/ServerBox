@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/app.dart';
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
 import 'package:server_box/core/service/theme_host.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart'
+    show installPluginBridges;
 import 'package:server_box/data/res/season.dart';
 import 'package:server_box/src/rust/frb_generated.dart';
 
@@ -22,6 +24,7 @@ import 'package:server_box/src/rust/frb_generated.dart';
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   initThemeHost();
   installAppRoutes();
+  installPluginBridges();
   // The platform Keychain/Keystore is not there under `flutter test`, and
   // what one test's agent handed out is not the next test's.
   MonitorLoginDevices.store = MemoryDeviceTokenStore();

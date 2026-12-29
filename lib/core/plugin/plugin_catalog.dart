@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
-import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/core/plugin/plugin_http_fetch.dart';
 import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
@@ -568,18 +568,25 @@ final class PluginCatalog {
     return initialUri;
   }
 
-  /// Downloads and parses a remote catalog index using [PluginService]'s
+  /// Downloads and parses a remote catalog index using [PluginDownloadClient]'s
   /// bounded streaming HTTP client.
+  ///
+  /// When [isOfficial] is true, [onRevocations] is required so official
+  /// revocation lists can never be silently ignored.
   static Future<List<PluginCatalogEntry>> fetch(
-    PluginService service,
+    PluginDownloadClient fetcher,
     String catalogUrl, {
     String locale = 'en',
     bool requireOfficialSignature = false,
     bool isOfficial = false,
     Duration timeout = const Duration(seconds: 30),
+    Future<void> Function(String revocationsJson)? onRevocations,
   }) async {
+    if (isOfficial && onRevocations == null) {
+      throw ArgumentError.notNull('onRevocations');
+    }
     final initialUri = Uri.parse(catalogUrl.trim());
-    final res = await service.downloadBoundedWithUri(
+    final res = await fetcher.downloadBoundedWithUri(
       catalogUrl,
       maxBytes: maxCatalogBytes,
       timeout: timeout,
@@ -587,7 +594,7 @@ final class PluginCatalog {
     final baseUri = resolveBaseUri(initialUri, res.finalUri);
     if (isOfficial) {
       if (revocationsIn(res.bytes) case final raw?) {
-        await service.applyRevocations(raw);
+        await onRevocations!(raw);
       }
     }
     return parseBytes(
@@ -604,12 +611,16 @@ final class PluginCatalog {
   /// fallback) and returns the first set of entries that parses cleanly.
   static Future<({String sourceUrl, List<PluginCatalogEntry> entries})>
   fetchWithFallback(
-    PluginService service,
+    PluginDownloadClient fetcher,
     List<String> catalogUrls, {
     String locale = 'en',
     bool requireOfficialSignature = false,
     bool isOfficial = false,
+    Future<void> Function(String revocationsJson)? onRevocations,
   }) async {
+    if (isOfficial && onRevocations == null) {
+      throw ArgumentError.notNull('onRevocations');
+    }
     if (catalogUrls.isEmpty) {
       throw const FormatException('No catalog URLs provided');
     }
@@ -621,12 +632,13 @@ final class PluginCatalog {
     for (final url in catalogUrls) {
       try {
         final entries = await fetch(
-          service,
+          fetcher,
           url,
           locale: locale,
           requireOfficialSignature: requireOfficialSignature,
           isOfficial: isOfficial,
           timeout: perMirrorTimeout,
+          onRevocations: onRevocations,
         );
         return (sourceUrl: url, entries: entries);
       } catch (e, st) {
@@ -642,11 +654,15 @@ final class PluginCatalog {
   /// sources can never shadow official IDs, and one failing source never blocks
   /// the others.
   static Future<PluginCatalogFetchResult> fetchAll(
-    PluginService service, {
+    PluginDownloadClient fetcher, {
     required List<String> officialUrls,
     List<String> customUrls = const [],
     String locale = 'en',
+    Future<void> Function(String revocationsJson)? onRevocations,
   }) async {
+    if (officialUrls.isNotEmpty && onRevocations == null) {
+      throw ArgumentError.notNull('onRevocations');
+    }
     final errors = <String, String>{};
     final officialKey = officialUrls.isNotEmpty ? officialUrls.first : '';
     var activeOfficialUrl = officialKey;
@@ -655,11 +671,12 @@ final class PluginCatalog {
     final officialFuture = officialUrls.isEmpty
         ? Future<void>.value()
         : fetchWithFallback(
-            service,
+            fetcher,
             officialUrls,
             locale: locale,
             requireOfficialSignature: true,
             isOfficial: true,
+            onRevocations: onRevocations,
           ).then<void>(
             (res) {
               activeOfficialUrl = res.sourceUrl;
@@ -677,7 +694,7 @@ final class PluginCatalog {
     final customFutures = [
       for (var i = 0; i < customUrls.length; i++)
         fetch(
-          service,
+          fetcher,
           customUrls[i],
           locale: locale,
           requireOfficialSignature: false,
@@ -712,10 +729,10 @@ final class PluginCatalog {
   /// Downloads [entry.downloadUrl] and verifies its BLAKE3 (and legacy SHA-256)
   /// digest when declared in the catalog entry.
   static Future<Uint8List> downloadAndVerify(
-    PluginService service,
+    PluginDownloadClient fetcher,
     PluginCatalogEntry entry,
   ) async {
-    final bytes = await service.downloadFsba(entry.downloadUrl);
+    final bytes = await fetcher.downloadFsba(entry.downloadUrl);
     final expectedBlake3 = entry.blake3?.trim().toLowerCase();
     if (expectedBlake3 != null && expectedBlake3.isNotEmpty) {
       final actual = blake3HexDart(bytes).toLowerCase();

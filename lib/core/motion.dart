@@ -1,4 +1,5 @@
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:server_box/data/model/app/motion.dart';
@@ -32,6 +33,8 @@ abstract final class AppMotion {
 
   static bool _macReduces = false;
   static bool _started = false;
+  static int _initGen = 0;
+  static ValueListenable<MotionPref>? _prefListenable;
 
   /// The macOS runner's: asked once, and it calls back on every change.
   static const _channel = MethodChannel('${Miscs.pkgName}/motion');
@@ -39,29 +42,55 @@ abstract final class AppMotion {
   /// Whether motion is reduced now.
   static bool get reduces => _pref.value.reduces(system: _system.value);
 
+  static void _onPrefChanged() {
+    final listenable = _prefListenable;
+    if (listenable != null) {
+      _pref.value = listenable.value;
+    }
+  }
+
   /// Starts following the preference and the device. Once, after the settings
   /// store is open.
   static Future<void> init() async {
     if (_started) return;
+    final listenable = Stores.setting.motionPref.listenable();
+    final gen = ++_initGen;
     _started = true;
-    final prop = Stores.setting.motionPref;
-    _pref.value = prop.fetch();
-    prop.listenable().addListener(() => _pref.value = prop.fetch());
+    _prefListenable = listenable;
+    _pref.value = listenable.value;
+    listenable.addListener(_onPrefChanged);
     if (isMacOS) {
       _channel.setMethodCallHandler((call) async {
         if (call.method == 'reduceMotionChanged' && call.arguments is bool) {
+          _initGen++;
           _macReduces = call.arguments as bool;
           refreshSystem();
         }
       });
       try {
-        _macReduces =
+        final reduces =
             await _channel.invokeMethod<bool>('reduceMotion') ?? false;
+        if (!_started || gen != _initGen) return;
+        _macReduces = reduces;
       } catch (e, s) {
         Loggers.app.warning('Reading the reduce motion setting', e, s);
       }
-      refreshSystem();
+      if (_started && gen == _initGen) refreshSystem();
     }
+  }
+
+  /// Detaches store and platform listeners registered by [init].
+  static void dispose() {
+    _initGen++;
+    _prefListenable?.removeListener(_onPrefChanged);
+    _prefListenable = null;
+    if (isMacOS) {
+      _channel.setMethodCallHandler(null);
+    }
+    final hadMacReduces = _macReduces;
+    _macReduces = false;
+    _started = false;
+    if (hadMacReduces) refreshSystem();
   }
 
   /// Reads the device's setting again, after the platform said it changed.

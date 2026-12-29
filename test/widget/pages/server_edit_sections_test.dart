@@ -428,4 +428,71 @@ void main() {
       expect(state.validate(), isA<SectionInvalid<WakeOnLanCfg?, Object?>>());
     });
   });
+
+  group('SshUsageSectionState', () {
+    test('init and validate enforce direct-SSH Mosh rules and preserve existing fields', () {
+      final state = SshUsageSectionState();
+      addTearDown(state.dispose);
+
+      expect(state.fileTransport.value, SshFileTransport.sftp);
+      expect(state.moshEnabled.value, isFalse);
+      expect(state.moshPrediction.value, MoshPrediction.adaptive);
+
+      const existing = SshUsage(
+        fileTransport: SshFileTransport.scp,
+        moshEnabled: true,
+        moshPort: '60001:60010',
+        moshServerPath: '/usr/local/bin/mosh-server',
+        moshPrediction: MoshPrediction.always,
+      );
+      state.init(existing);
+      expect(state.fileTransport.value, SshFileTransport.scp);
+      expect(state.moshEnabled.value, isTrue);
+      expect(state.moshPortCtrl.text, '60001:60010');
+      expect(state.moshServerPathCtrl.text, '/usr/local/bin/mosh-server');
+      expect(state.moshPrediction.value, MoshPrediction.always);
+
+      final valid =
+          state.validate(hasDirectSsh: true, existing: existing)
+              as SectionValid<SshUsage, SshUsageValidationError>;
+      expect(valid.value, existing);
+
+      // Non-direct SSH disables Mosh and preserves previously saved fields.
+      state.moshPortCtrl.text = 'not-a-port';
+      final nonDirect =
+          state.validate(hasDirectSsh: false, existing: existing)
+              as SectionValid<SshUsage, SshUsageValidationError>;
+      expect(nonDirect.value.moshEnabled, isFalse);
+      expect(nonDirect.value.moshPort, existing.moshPort);
+      expect(nonDirect.value.moshServerPath, existing.moshServerPath);
+
+      // Direct SSH rejects invalid Mosh port even when Mosh is disabled.
+      state.moshEnabled.value = false;
+      expect(
+        (state.validate(hasDirectSsh: true, existing: existing)
+                as SectionInvalid)
+            .error,
+        SshUsageValidationError.invalidMoshPort,
+      );
+
+      // Direct SSH with Mosh enabled rejects invalid server path.
+      state.moshPortCtrl.text = '60000:61000';
+      state.moshEnabled.value = true;
+      state.moshServerPathCtrl.text = 'bad;rm -rf /';
+      expect(
+        (state.validate(hasDirectSsh: true, existing: existing)
+                as SectionInvalid)
+            .error,
+        SshUsageValidationError.invalidMoshServerPath,
+      );
+
+      // When Mosh is disabled, the server path field is hidden so a stale
+      // invalid value does not block saving.
+      state.moshEnabled.value = false;
+      expect(
+        state.validate(hasDirectSsh: true, existing: existing),
+        isA<SectionValid<SshUsage, SshUsageValidationError>>(),
+      );
+    });
+  });
 }

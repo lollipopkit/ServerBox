@@ -33,6 +33,7 @@ void main() {
   });
 
   tearDown(() async {
+    await SyncRemotes.reset();
     await getIt.reset();
     await SqliteDb.close();
   });
@@ -106,6 +107,14 @@ void main() {
     Stores.syncRemote.set('githubToken', 'tok');
     await Future<void>.delayed(Duration.zero);
     expect(Stores.syncRemote.get<String>('githubToken'), isNull);
+
+    // Re-calling dropRetired replaces the prior subscription rather than stacking,
+    // and concurrent dropRetired() + reset() leaves no leaked listener.
+    await Future.wait([SyncRemotes.dropRetired(), SyncRemotes.dropRetired()]);
+    await SyncRemotes.reset();
+    Stores.syncRemote.set('githubToken', 'tok-after-reset');
+    await Future<void>.delayed(Duration.zero);
+    expect(Stores.syncRemote.get<String>('githubToken'), 'tok-after-reset');
   });
 
   test('fileRemote returns the enabled file-backed remote only when configured', () async {

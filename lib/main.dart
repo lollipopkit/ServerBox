@@ -21,6 +21,7 @@ import 'package:server_box/core/service/crash_report.dart';
 import 'package:server_box/core/service/desktop_startup.dart';
 import 'package:server_box/core/service/diagnostics_upload.dart';
 import 'package:server_box/core/service/native_exit.dart';
+import 'package:server_box/core/service/port_forward_keep_alive.dart';
 import 'package:server_box/core/service/theme_host.dart';
 import 'package:server_box/core/service/watch_sync.dart';
 import 'package:server_box/core/service/widget_sync.dart';
@@ -40,6 +41,8 @@ import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/model/server/dist_license.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/app_mcp/app_mcp.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart'
+    show installPluginBridges;
 import 'package:server_box/data/provider/server/connections.dart';
 import 'package:server_box/data/provider/store_reload.dart';
 import 'package:server_box/data/res/build_data.dart';
@@ -201,6 +204,7 @@ Future<void> initApp(
   // Before anything restores or syncs, let providers reload what it rewrote.
   installStoreReload();
   installAppRoutes();
+  installPluginBridges();
   // Registers the ServerLifecycle refresh handler so ServersNotifier mutations
   // can trigger refreshes without depending on ServerConnections directly.
   container.read(serverConnectionsProvider);
@@ -342,7 +346,11 @@ Future<void> initApp(
 
   // Initialize platform session notifications and Live Activities off the
   // critical first-frame path.
-  unawaited(TermSessionManager.init());
+  unawaited(
+    TermSessionManager.init(
+      onPortForwardBgCancelled: PortForwardKeepAlive.stopAll,
+    ),
+  );
 }
 
 /// `Stores.init`, and what to do when the database there does not open.

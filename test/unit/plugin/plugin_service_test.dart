@@ -2394,7 +2394,10 @@ void main() {
 
       // Verify probe scheduling forwards excludedPlugins and records per-plugin timing.
       final probeFake = _ProbeTestFfiAdapter();
-      final probeSvc = PluginService(ffiAdapter: probeFake);
+      final probeSvc = PluginService(
+        ffiAdapter: probeFake,
+        isLocalOffered: () => true,
+      );
       addTearDown(probeSvc.dispose);
       await probeSvc.init(rootDir: tmp);
       await probeSvc.runScheduledLocalProbes(
@@ -2441,7 +2444,11 @@ void main() {
           blockLocal: gate,
           onLocalRev: (id, rev) => metrics.record(id, rev, 'serverbox.process'),
         );
-        final svc = PluginService(ffiAdapter: adapter, bundledDefs: const []);
+        final svc = PluginService(
+          ffiAdapter: adapter,
+          bundledDefs: const [],
+          isLocalOffered: () => true,
+        );
         final tmp = await Directory.systemTemp.createTemp('sbm_probe_svc_');
         addTearDown(() => tmp.delete(recursive: true));
         await svc.init(rootDir: tmp);
@@ -2489,7 +2496,11 @@ void main() {
         // In-flight probe interrupted by `removeProbeTarget` must not resurrect revision.
         final gate2 = Completer<void>();
         final adapter2 = _ProbeTestFfiAdapter(blockLocal: gate2);
-        final svc2 = PluginService(ffiAdapter: adapter2, bundledDefs: const []);
+        final svc2 = PluginService(
+          ffiAdapter: adapter2,
+          bundledDefs: const [],
+          isLocalOffered: () => true,
+        );
         await svc2.init(rootDir: tmp);
         final inFlight = svc2.runScheduledLocalProbes(
           container: container,
@@ -2502,8 +2513,24 @@ void main() {
         await inFlight;
         expect(container.read(pluginMetricsRevisionProvider('srv-2')), 0);
 
+        // Local probes are blocked when local execution is not offered.
+        final gatedAdapter = _ProbeTestFfiAdapter();
+        final gatedSvc = PluginService(
+          ffiAdapter: gatedAdapter,
+          bundledDefs: const [],
+          isLocalOffered: () => false,
+        );
+        await gatedSvc.init(rootDir: tmp);
+        await gatedSvc.runScheduledLocalProbes(
+          container: container,
+          serverId: 'srv-gated',
+          targetOs: 'linux',
+        );
+        expect(gatedAdapter.localCalls, 0);
+
         svc.dispose();
         svc2.dispose();
+        gatedSvc.dispose();
       },
     );
 

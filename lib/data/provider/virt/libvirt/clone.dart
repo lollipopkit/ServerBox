@@ -1,6 +1,6 @@
 part of '../libvirt_backend.dart';
 
-/// Cloning; libvirt has no backups of its own.
+/// Cloning.
 mixin _Clone on _LibvirtCore, _Storage, _Hardware {
   /// Two steps, as creating is: each writable disk copied (or made empty)
   /// in the pool its source is in — or in [VirtCloneRequest.targetPool] —
@@ -51,61 +51,4 @@ mixin _Clone on _LibvirtCore, _Storage, _Hardware {
     );
     return created.uuid ?? request.name;
   }
-
-  /// libvirt has no templates: a domain is a domain, and a copy of one is a
-  /// clone. Only `VirtCapabilities.template` (PVE) reaches this.
-  @override
-  Future<void> makeTemplate(VirtGuest guest) async =>
-      throw const VirtErr(type: VirtErrType.unsupported);
-
-  @override
-  Future<List<VirtBackup>> backups(VirtGuest guest) async => _noBackups();
-
-  @override
-  Future<List<VirtBackupJob>> backupJobs(VirtGuest guest) async => const [];
-
-  @override
-  Future<List<VirtBackupJob>> allBackupJobs() async => const [];
-
-  @override
-  Future<void> editBackupJob(VirtBackupJobEdit edit) async => _noBackups();
-
-  @override
-  Future<void> deleteBackupJob(VirtBackupJob job) async => _noBackups();
-
-  @override
-  Future<VirtScheduleCheck> checkSchedule(String schedule) async =>
-      _noBackups();
-
-  @override
-  Future<List<VirtStoragePool>> backupStorages(VirtGuest guest) async =>
-      const [];
-
-  @override
-  Future<List<VirtStoragePool>> allBackupStorages() async => const [];
-
-  @override
-  Future<void> backup(VirtGuest guest, VirtBackupRequest request) async =>
-      _noBackups();
-
-  @override
-  Future<void> runBackupJob(VirtBackupJob job) async => _noBackups();
-
-  @override
-  Future<void> restoreBackup(
-    VirtGuest guest,
-    VirtBackup backup, {
-    int? vmid,
-    String? storage,
-  }) async => _noBackups();
-
-  @override
-  Future<void> editBackup(VirtBackup backup, VirtBackupEdit edit) async =>
-      _noBackups();
-
-  @override
-  Future<void> deleteBackup(VirtGuest guest, VirtBackup backup) async =>
-      _noBackups();
 }
-
-Never _noBackups() => throw const VirtErr(type: VirtErrType.unsupported);

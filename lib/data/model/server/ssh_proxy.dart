@@ -1,5 +1,6 @@
 import 'package:json_annotation/json_annotation.dart';
-import 'package:server_box/data/model/route/node.dart' show ProxyNode;
+import 'package:server_box/data/model/route/node.dart'
+    show ProxyNode, ProxyType;
 
 part 'ssh_proxy.g.dart';
 
@@ -17,6 +18,20 @@ enum SshProxyType {
     (e) => e.name == raw,
     orElse: () => socks5,
   );
+}
+
+extension ProxyTypeLegacyX on ProxyType {
+  SshProxyType toLegacy() => switch (this) {
+    ProxyType.socks5 => SshProxyType.socks5,
+    ProxyType.http => SshProxyType.http,
+  };
+}
+
+extension SshProxyTypeRouteX on SshProxyType {
+  ProxyType toProxyType() => switch (this) {
+    SshProxyType.socks5 => ProxyType.socks5,
+    SshProxyType.http => ProxyType.http,
+  };
 }
 
 /// A reusable SOCKS5 or HTTP CONNECT proxy referenced by servers via `proxyId`.

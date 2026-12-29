@@ -1,0 +1,228 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/data/file/backend/monitor.dart';
+import 'package:server_box/data/file/transfer.dart';
+import 'package:server_box/data/model/file/browse_path.dart';
+import 'package:server_box/data/model/file/file_backend.dart';
+import 'package:server_box/data/model/file/file_ref.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
+import 'package:server_box/data/provider/file_transfer.dart';
+import 'package:server_box/view/page/file/file_workspace_scope.dart';
+import 'package:server_box/view/page/file/send_to_conflicts.dart';
+import 'package:server_box/view/page/file/send_to_rules.dart';
+import 'package:server_box/view/page/file/transfer_announce.dart';
+
+/// Refuses, with a toast, what would destroy or nest [source].
+bool canSendEntry(FileRef source, FileRef destination, {required bool isDir}) {
+  // Copying a file onto itself truncates it to nothing: the write opens the
+  // destination before the read has finished with it.
+  //
+  // And a directory into its own descendant copies the tree inside itself.
+  // `planCopy` walks before it copies, so this does not run away — it just
+  // leaves a nested duplicate of everything under a folder the user was
+  // putting something *into*, which nobody means to ask for.
+  //
+  // Nor onto a directory the source is inside: replacing it takes the source.
+  if (!canTransferEntry(source, destination, isDir: isDir)) {
+    Toast.error(libL10n.fail);
+    return false;
+  }
+  return true;
+}
+
+/// Whether [error] is a cross-device rename error (POSIX EXDEV = 18,
+/// Windows ERROR_NOT_SAME_DEVICE = 17), where copy-then-delete is the right
+/// fallback. All other rename errors (existing target, permission denied,
+/// cancelled sudo, network failure) must surface rather than silently
+/// downloading, overwriting, and deleting.
+bool _isCrossDeviceError(Object error) {
+  if (error is! FileSystemException) return false;
+  final code = error.osError?.errorCode;
+  return code == 18 || code == 17;
+}
+
+/// Copies or moves [entries] from [sourceBackend]/[sourceRefOf] into
+/// [targetDir] on [targetBackend]/[targetRefOf].
+///
+/// A name already taken in [targetDir] goes through [settleTakenNames]. For
+/// same-filesystem moves, attempts an atomic [FileBackend.rename] first (one
+/// that refuses a name taken since) and falls back to a native [FileTransfer]
+/// move on cross-device link errors or a confirmed replacement. Cross-host
+/// moves run natively inside [FileTransfer] so source deletion does not depend
+/// on the originating pane staying mounted.
+Future<void> transferEntriesToDirectory(
+  BuildContext context,
+  WidgetRef ref, {
+  required List<FileDragEntry> entries,
+  required FileRef Function(String path) sourceRefOf,
+  required FileBackend sourceBackend,
+  required VoidCallback refreshSource,
+  required FileBackend targetBackend,
+  required FileRef Function(String path) targetRefOf,
+  required String targetDir,
+  required VoidCallback refreshTarget,
+  required bool move,
+  bool samePane = false,
+}) async {
+  if (entries.isEmpty) return;
+  // Before any await: the pane that asked may be gone once the stats or the
+  // sheet return.
+  final queue = ref.read(fileTransferProvider.notifier);
+
+  final windowsDest = targetBackend.traits.windowsPaths;
+  var skippedInvalid = false;
+  final validEntries = <FileDragEntry>[];
+  for (final entry in entries) {
+    if (!isValidFileEntryNameForTarget(entry.name, windows: windowsDest)) {
+      skippedInvalid = true;
+      continue;
+    }
+    validEntries.add(entry);
+  }
+  if (skippedInvalid) {
+    Toast.error(libL10n.invalid);
+  }
+  final planned = [
+    for (final entry in validEntries)
+      (
+        entry: entry,
+        from: sourceRefOf(entry.fullPath),
+        to: targetRefOf(BrowsePath.join(targetDir, entry.name)),
+      ),
+  ].where((p) => canSendEntry(p.from, p.to, isDir: p.entry.isDir)).toList();
+  if (planned.isEmpty) return;
+
+  // For route-backed Monitor targets, preflight strictly on the route captured
+  // by the target pane rather than the live browser backend so a failover
+  // cannot check filenames or queue writes on a different agent.
+  MonitorFileBackend? pinnedPreflightBackend;
+  FileBackend preflightTarget = targetBackend;
+  if (targetBackend is MonitorFileBackend &&
+      targetBackend.serverSpi != null &&
+      planned.first.to is MonitorFileRef) {
+    final targetRef = planned.first.to as MonitorFileRef;
+    if (targetRef.pinnedNodeId == null) {
+      Toast.error(libL10n.fail);
+      return;
+    }
+    pinnedPreflightBackend = MonitorFileBackend.forRef(targetRef);
+    preflightTarget = pinnedPreflightBackend;
+  }
+
+  final ({SettledNames? settled, String? pinnedNodeId, RouteGraph? pinnedGraph})
+  preflight;
+  try {
+    preflight = await settleTakenNamesPinned(
+      context,
+      preflightTarget,
+      [
+        for (final p in planned)
+          (name: p.entry.name, isDir: p.entry.isDir, path: p.to.path),
+      ],
+    );
+  } finally {
+    if (pinnedPreflightBackend != null) {
+      unawaited(pinnedPreflightBackend.close().catchError((_) {}));
+    }
+  }
+  final (:settled, :pinnedNodeId, :pinnedGraph) = preflight;
+  if (settled == null) return;
+
+  final queuedIds = <int>[];
+  var renamedAny = false;
+  MonitorFileBackend? pinnedRenameBackend;
+
+  bool sameVerifiedMonitorRoute(MonitorFileRef a, MonitorFileRef b) {
+    if (a.spi.id != b.spi.id || a.pinnedNodeId == null) return false;
+    if (a.pinnedNodeId != b.pinnedNodeId) return false;
+    final graphA = a.effectiveRouteGraph;
+    final graphB = b.effectiveRouteGraph;
+    final sigA = RouteDialService.routeChainSignatureFor(
+      graphA,
+      a.pinnedNodeId!,
+    );
+    final sigB = RouteDialService.routeChainSignatureFor(
+      graphB,
+      b.pinnedNodeId!,
+    );
+    return sigA != null && sigA == sigB;
+  }
+
+  try {
+    for (final (:entry, :from, :to) in planned) {
+      if (!settled.go.contains(to.path)) continue;
+      final approved = settled.replacing[to.path];
+      final replace = approved != null;
+      final effectiveTo =
+          to is MonitorFileRef &&
+              pinnedNodeId != null &&
+              (to.pinnedNodeId == null || to.pinnedNodeId == pinnedNodeId)
+          ? to.withPinnedNode(pinnedNodeId, routeGraph: pinnedGraph)
+          : to;
+      // A replacement goes through the transfer, which keeps what is there
+      // until the copy can take its place. For Monitor moves, only take the
+      // direct rename fast path when source and preflight destination match
+      // the exact same pinned Monitor route, and execute rename through a
+      // backend restricted to that route.
+      final canDirectMove =
+          move &&
+          !replace &&
+          sameFileSystem(from, effectiveTo) &&
+          (from is! MonitorFileRef ||
+              effectiveTo is! MonitorFileRef ||
+              sameVerifiedMonitorRoute(from, effectiveTo));
+      if (canDirectMove) {
+        try {
+          final renameBackend = effectiveTo is MonitorFileRef
+              ? (pinnedRenameBackend ??= MonitorFileBackend.forRef(effectiveTo))
+              : sourceBackend;
+          await renameBackend.rename(
+            entry.fullPath,
+            effectiveTo.path,
+            replace: false,
+          );
+          renamedAny = true;
+          continue;
+        } on DestinationExistsException {
+          Toast.error(l10n.nameAlreadyExistsFmt(entry.name));
+          continue;
+        } catch (e) {
+          if (!_isCrossDeviceError(e)) {
+            Toast.error(libL10n.fail, body: '$e');
+            continue;
+          }
+        }
+      }
+
+      queuedIds.add(
+        queue.add(
+          FileTransfer(
+            from: from,
+            to: effectiveTo,
+            isDir: entry.isDir,
+            move: move,
+            replace: replace,
+            approved: approved,
+          ),
+        ),
+      );
+    }
+  } finally {
+    await pinnedRenameBackend?.close();
+  }
+
+  if (renamedAny) {
+    refreshSource();
+    if (!samePane) refreshTarget();
+    if (queuedIds.isEmpty) Toast.success(libL10n.success);
+  }
+  if (queuedIds.isNotEmpty && context.mounted) {
+    await announceQueued(context, ref, queuedIds);
+  }
+}

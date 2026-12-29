@@ -6,7 +6,6 @@ import 'dart:math' as math;
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart';
 import 'package:server_box/core/chan.dart';
-import 'package:server_box/core/service/port_forward_keep_alive.dart';
 import 'package:server_box/core/utils/coalesced.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -77,6 +76,50 @@ class TermSessionInfo {
     'startTimeMs': startTimeMs,
     'status': status.toString(),
     'program': ?program,
+  };
+}
+
+/// Metadata for a single active port forward shared with mobile platform
+/// background keep-alive surfaces (Android `ForegroundService` notification and
+/// iOS 26 `BGContinuedProcessingTask` progress UI).
+final class PortForwardSessionInfo {
+  const PortForwardSessionInfo({
+    required this.key,
+    required this.serverId,
+    required this.serverName,
+    required this.name,
+    required this.displayAddr,
+    required this.startTimeMs,
+    required this.stop,
+  });
+
+  final String key;
+  final String serverId;
+  final String serverName;
+  final String name;
+  final String displayAddr;
+  final int startTimeMs;
+  final VoidCallback stop;
+
+  String get notificationTitle {
+    final trimmedServer = serverName.trim();
+    final trimmedName = name.trim();
+    if (trimmedServer.isEmpty) {
+      return trimmedName.isEmpty ? libL10n.portForward : trimmedName;
+    }
+    if (trimmedName.isEmpty || trimmedName == trimmedServer) {
+      return trimmedServer;
+    }
+    return '$trimmedServer · $trimmedName';
+  }
+
+  Map<String, Object> toAndroidSessionJson() => {
+    'id': 'pf:$key',
+    'title': notificationTitle,
+    'subtitle': '',
+    'startTimeMs': startTimeMs,
+    'status': TermSessionStatus.connected.toString(),
+    'program': displayAddr,
   };
 }
 
@@ -238,6 +281,17 @@ abstract final class TermSessionManager {
   static String? get _activeId => _registry.activeId;
   static Timer? _updateTimer; // Timer for iOS Live Activity updates
   static var _syncs = Coalesced(() => _push());
+  static ValueListenable<bool>? _bgRunListenable;
+  static ValueListenable<bool>? _liveActivityListenable;
+  static List<VoidCallback> Function()? _detachPortForwardStops;
+
+  /// Registers a hook used by [stopAllConnections] to detach and collect
+  /// managed port-forward stop/cancel callbacks before running teardowns.
+  static void setPortForwardStopDetacher(
+    List<VoidCallback> Function()? detacher,
+  ) {
+    _detachPortForwardStops = detacher;
+  }
 
   /// What a drain pushes each time: the platforms, outside tests.
   static Future<void> Function() _push = _syncLatest;
@@ -248,6 +302,11 @@ abstract final class TermSessionManager {
   /// Back to how the process starts: no sessions, no flags, nothing pending.
   @visibleForTesting
   static void reset() {
+    _bgRunListenable?.removeListener(_pushKeepAlive);
+    _bgRunListenable = null;
+    _liveActivityListenable?.removeListener(syncLiveActivity);
+    _liveActivityListenable = null;
+    _detachPortForwardStops = null;
     _registry = TermSessionRegistry();
     _portForwards.clear();
     _updateTimer?.cancel();
@@ -267,7 +326,7 @@ abstract final class TermSessionManager {
 
   static LiveActivitySent? _lastLiveActivity;
 
-  static Future<void> init() async {
+  static Future<void> init({VoidCallback? onPortForwardBgCancelled}) async {
     if (isAndroid || isIOS) {
       MethodChans.registerHandler(
         onStopAll: isAndroid ? stopAllConnections : null,
@@ -281,12 +340,15 @@ abstract final class TermSessionManager {
               }
             : null,
         onBackgrounded: isAndroid ? setBackgrounded : null,
-        onPortForwardBgCancelled: isIOS ? PortForwardKeepAlive.stopAll : null,
+        onPortForwardBgCancelled: isIOS ? onPortForwardBgCancelled : null,
       );
     }
     if (isAndroid) {
       _pushKeepAlive();
-      Stores.setting.bgRun.listenable().addListener(_pushKeepAlive);
+      _bgRunListenable?.removeListener(_pushKeepAlive);
+      final bgRun = Stores.setting.bgRun.listenable();
+      _bgRunListenable = bgRun;
+      bgRun.addListener(_pushKeepAlive);
     }
     if (isIOS) {
       // Turning the switch off has to take the activity off the lock screen
@@ -297,7 +359,10 @@ abstract final class TermSessionManager {
       // `StoreSwitch` runs its `callback` *before* writing the new value:
       // anything reading the setting from there reads the old one. A store
       // listener fires on the write.
-      Stores.setting.liveActivity.listenable().addListener(syncLiveActivity);
+      _liveActivityListenable?.removeListener(syncLiveActivity);
+      final liveActivity = Stores.setting.liveActivity.listenable();
+      _liveActivityListenable = liveActivity;
+      liveActivity.addListener(syncLiveActivity);
       // A Live Activity can outlive a killed process. Queue cleanup through
       // `_syncs()` so an orphan from the previous run is stopped when no
       // sessions are open, without racing a new session that connected first.
@@ -317,7 +382,8 @@ abstract final class TermSessionManager {
       _portForwards.entries.map((e) => MapEntry(e.key, e.value.stop)),
     );
     _portForwards.clear();
-    final managedStops = PortForwardKeepAlive.detachAllStops();
+    final managedStops =
+        _detachPortForwardStops?.call() ?? const <VoidCallback>[];
     // Stand down before running callbacks so re-entrant syncs never restart
     // keep-alive while backgrounded.
     _stoodDown = _backgrounded;

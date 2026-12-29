@@ -6,10 +6,7 @@ import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
-import 'package:server_box/data/provider/app_container.dart';
-import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -28,6 +25,24 @@ final class PluginRestoreReport {
   });
 }
 
+/// Callback record bridging an active [PluginService] into [PluginBackup]
+/// without creating a circular import.
+typedef PluginBackupBinding = ({
+  Object owner,
+  Directory Function() rootDir,
+  PluginStore Function() store,
+  Future<List<ffi.PluginInfo>> Function() list,
+  Future<void> Function(
+    String id, {
+    required bool enabled,
+    required bool touchBackup,
+  })
+  setEnabled,
+});
+
+/// Optional last-call hook invoked before a restored backup disables a plugin.
+typedef PluginDisablingHandler = Future<void> Function(String pluginId);
+
 /// Encrypted backup and cross-device sync codec for plugin metadata, card
 /// placement, custom catalog URL, and non-sensitive [PluginStore] KV data.
 ///
@@ -36,20 +51,25 @@ final class PluginRestoreReport {
 abstract final class PluginBackup {
   static const schemaVersion = 1;
   static const _validPlacements = {'inline', 'card', 'hidden'};
-  static PluginService? _attachedService;
+  static PluginBackupBinding? _attachedBinding;
+  static PluginDisablingHandler? _onPluginDisabling;
 
   /// Incremented synchronously whenever [restoreSnapshot] updates
   /// `pluginCustomCatalogUrls` or `pluginAutoUpdate`.
   static final catalogSettingsVersion = ValueNotifier<int>(0);
 
-  static void attachService(PluginService service) {
-    _attachedService = service;
+  static void attachBinding(PluginBackupBinding binding) {
+    _attachedBinding = binding;
   }
 
-  static void detachService(PluginService service) {
-    if (identical(_attachedService, service)) {
-      _attachedService = null;
+  static void detachBinding(Object owner) {
+    if (identical(_attachedBinding?.owner, owner)) {
+      _attachedBinding = null;
     }
+  }
+
+  static void setOnPluginDisabling(PluginDisablingHandler? handler) {
+    _onPluginDisabling = handler;
   }
 
   static void touchUpdatedAt() {
@@ -78,14 +98,14 @@ abstract final class PluginBackup {
 
   static ({Directory dir, PluginStore store}) _resolveTarget({
     Directory? rootDir,
-    PluginService? activeService,
+    PluginBackupBinding? activeBinding,
   }) {
-    if (activeService != null) {
+    if (activeBinding != null) {
       Directory? svcDir;
       PluginStore? svcStore;
       try {
-        svcDir = activeService.rootDir;
-        svcStore = activeService.store;
+        svcDir = activeBinding.rootDir();
+        svcStore = activeBinding.store();
       } on StateError {
         // Service is not initialized yet; fall back to a standalone store.
       }
@@ -152,12 +172,12 @@ abstract final class PluginBackup {
   /// `Stores.setting`.
   static Future<Map<String, Object?>> exportSnapshot({
     Directory? rootDir,
-    PluginService? service,
+    PluginBackupBinding? binding,
   }) async {
-    final activeService = service ?? _attachedService;
+    final activeBinding = binding ?? _attachedBinding;
     final target = _resolveTarget(
       rootDir: rootDir,
-      activeService: activeService,
+      activeBinding: activeBinding,
     );
     final dir = target.dir;
     final store = target.store;
@@ -180,9 +200,9 @@ abstract final class PluginBackup {
 
     final dismissed = (await tracker.loadDismissed()).toList()..sort();
     final installed = <Map<String, Object?>>[];
-    if (activeService != null) {
+    if (activeBinding != null) {
       try {
-        final list = await activeService.list();
+        final list = await activeBinding.list();
         for (final p in list) {
           if (p.isDev) continue;
           installed.add({
@@ -219,14 +239,14 @@ abstract final class PluginBackup {
     Map<String, Object?> raw, {
     bool force = false,
     Directory? rootDir,
-    PluginService? service,
+    PluginBackupBinding? binding,
     Map<String, String> serverIds = const {},
   }) async {
     if (raw.isEmpty) return const PluginRestoreReport();
-    final activeService = service ?? _attachedService;
+    final activeBinding = binding ?? _attachedBinding;
     final target = _resolveTarget(
       rootDir: rootDir,
-      activeService: activeService,
+      activeBinding: activeBinding,
     );
     final dir = target.dir;
     final store = target.store;
@@ -328,9 +348,9 @@ abstract final class PluginBackup {
     final missing = <String>[];
     final appliedEnabled = <String>[];
     final rawInstalled = raw['installed'];
-    if (rawInstalled is List && activeService != null) {
+    if (rawInstalled is List && activeBinding != null) {
       try {
-        final localById = {for (final p in await activeService.list()) p.id: p};
+        final localById = {for (final p in await activeBinding.list()) p.id: p};
         for (final item in rawInstalled) {
           if (item is! Map) continue;
           final id = item['id'];
@@ -347,18 +367,9 @@ abstract final class PluginBackup {
               !local.isDev) {
             try {
               if (!enabled) {
-                final container = AppContainer.maybeContainer;
-                if (container != null) {
-                  try {
-                    await container
-                        .read(pluginHookDispatcherProvider)
-                        .onPluginDisabling(container: container, pluginId: id);
-                  } on StateError {
-                    // Container was disposed before the last-call hook ran.
-                  }
-                }
+                await _onPluginDisabling?.call(id);
               }
-              await activeService.setEnabled(
+              await activeBinding.setEnabled(
                 id,
                 enabled: enabled,
                 touchBackup: false,
