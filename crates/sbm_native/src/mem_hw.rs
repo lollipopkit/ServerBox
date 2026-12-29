@@ -11,6 +11,68 @@ use sbm_parser::types::MemoryHardware;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 const MAX_SMBIOS_BYTES: usize = 256 * 1024;
 
+/// Maximum time a hardware probe subprocess (`dmidecode`, `system_profiler`)
+/// may run before being terminated so it can never stall native collection.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Maximum stdout bytes retained from a hardware probe subprocess (512 KiB).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const MAX_PROBE_OUTPUT_BYTES: u64 = 512 * 1024;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn run_probe_command(program: &str, args: &[&str]) -> Option<String> {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0);
+
+    let mut child = cmd.spawn().ok()?;
+    let stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.take(MAX_PROBE_OUTPUT_BYTES).read_to_end(&mut buf);
+        buf
+    });
+
+    let deadline = Instant::now() + PROBE_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() >= deadline => {
+                // SAFETY: sending SIGKILL to `-pid` targets the child's own
+                // process group created by `process_group(0)`.
+                unsafe {
+                    libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+
+    let bytes = reader.join().ok()?;
+    let status = status?;
+    if !status.success() {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn probe() -> Option<MemoryHardware> {
     use std::io::Read;
@@ -31,11 +93,7 @@ pub(crate) fn probe() -> Option<MemoryHardware> {
     // Fallback for non-root Linux agents where `/sys/firmware/dmi/tables/DMI`
     // is 0400 root-only, trying `dmidecode` or passwordless `sudo -n dmidecode`.
     let try_dmidecode = |program: &str, args: &[&str]| -> Option<MemoryHardware> {
-        let out = std::process::Command::new(program).args(args).output().ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let text = String::from_utf8(out.stdout).ok()?;
+        let text = run_probe_command(program, args)?;
         sbm_parser::mem_hw::parse_dmidecode_memory(&text)
     };
     try_dmidecode("dmidecode", &["-t", "16,17"])
@@ -45,14 +103,7 @@ pub(crate) fn probe() -> Option<MemoryHardware> {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn probe() -> Option<MemoryHardware> {
-    let out = std::process::Command::new("/usr/sbin/system_profiler")
-        .args(["SPMemoryDataType", "-json"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(out.stdout).ok()?;
+    let text = run_probe_command("/usr/sbin/system_profiler", &["SPMemoryDataType", "-json"])?;
     sbm_parser::mem_hw::parse_macos_memory_hw(&text)
 }
 

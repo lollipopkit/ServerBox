@@ -879,8 +879,8 @@ fn smbios_memory_type_name(code: u8) -> Option<&'static str> {
         0x21 => Some("HBM2"),
         0x22 => Some("DDR5"),
         0x23 => Some("LPDDR5"),
-        0x24 => Some("LPDDR5X"),
-        0x25 => Some("HBM3"),
+        0x24 => Some("HBM3"),
+        0x25 => Some("MRDIMM"),
         _ => None,
     }
 }
@@ -1026,6 +1026,12 @@ mod tests {
         assert_eq!(parse_smbios_memory(&[]), None);
         assert_eq!(parse_smbios_memory(&[17, 2, 0, 0]), None);
         assert_eq!(parse_smbios_memory(&[17, 250, 0, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn smbios_memory_type_table_matches_spec_for_hbm3_and_mrdimm() {
+        assert_eq!(smbios_memory_type_name(0x24), Some("HBM3"));
+        assert_eq!(smbios_memory_type_name(0x25), Some("MRDIMM"));
     }
 
     #[test]

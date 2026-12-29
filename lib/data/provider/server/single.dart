@@ -791,7 +791,9 @@ class ServerNotifier extends _$ServerNotifier
     _usePersistentShellForStatus = true;
     state = state.copyWith(
       spi: spi,
-      status: _copyStatus(state.status, err: null, setErr: true),
+      // Clear cached static memory hardware when destination changes so Host A's
+      // DIMM inventory is never inherited by Host B.
+      status: _copyStatus(state.status, err: null, setErr: true)..memHw = null,
       client: null,
       clientViaHop: false,
       conn: ServerConn.disconnected,
