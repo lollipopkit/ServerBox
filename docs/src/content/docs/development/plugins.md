@@ -143,6 +143,23 @@ Depend on `crates/sbm_plugin_sdk` (`0.2+`, zero host dependencies) to return typ
 - Use trailing `UiNode::empty_builder(title).subtitle(...).action(label, action).build()` for blocking states such as missing tools or `Root required` prompts so the host centers them cleanly.
 - Use `sbm_plugin_sdk::define_store!` for typed default-bucket and named-bucket access over `sbm:app/store`.
 
+### Localization (`l10n.toml`)
+
+Read the active host locale via `Lang::from_tag(&host::locale())` (`sbm_plugin_sdk::i18n::Lang` supports all 17 ServerBox locales). First-party plugins store all 17 translations in `plugins/<name>/l10n.toml` (with `{name}` placeholders and `{{`/`}}` escapes for literal braces) and reuse shared UI terms from `crates/sbm_plugin_sdk/l10n.toml` (`CommonL10n`):
+
+```sh
+# Regenerate typed `src/l10n.rs` modules and `sbm_plugin_sdk/src/i18n/common.rs`
+python3 scripts/gen-plugin-l10n.py
+
+# Validate 17-locale completeness, placeholder parity, unused keys, and generated-file sync
+python3 scripts/gen-plugin-l10n.py --check --require-all-bundled
+
+# Audit plugin catalogs against lib/l10n/glossary.json
+python3 scripts/check-l10n.py --plugins-only
+```
+
+External plugins can also pass `--plugin ./my-plugin` to `scripts/gen-plugin-l10n.py` to generate a zero-dependency typed `src/l10n.rs` module.
+
 ## Build, test, package, and hot reload
 
 Ensure the `wasm32-wasip2` target is installed (`rustup target add wasm32-wasip2`), then:

@@ -3,6 +3,8 @@
 //!
 //! Zero host crate dependencies and zero `regex` dependency.
 
+use crate::l10n::L10n;
+use sbm_plugin_sdk::i18n::Lang;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -465,19 +467,20 @@ pub enum ShareError {
 
 impl ShareError {
     pub fn message(self) -> &'static str {
+        self.localized_message(Lang::En)
+    }
+
+    pub fn localized_message(self, lang: Lang) -> &'static str {
+        let t = L10n(lang);
         match self {
-            Self::InvalidName => {
-                "Invalid share name (1–32 ASCII letters, digits, '_', '.', '-'; cannot be global/homes/printers/ipc$)"
-            }
-            Self::InvalidPath => {
-                "Invalid folder path (must be an absolute non-root path without '..' or quotes)"
-            }
-            Self::InvalidComment => "Invalid description (max 128 single-line characters)",
-            Self::InvalidUser => "Invalid Linux username",
-            Self::InvalidClient => "Invalid NFS client specification",
-            Self::InvalidSquash => "Invalid NFS squash mode (root, all, or none)",
-            Self::Duplicate => "Duplicate share name or export path",
-            Self::InvalidPassword => "Invalid Samba password (1–256 single-line characters)",
+            Self::InvalidName => t.err_invalid_name(),
+            Self::InvalidPath => t.err_invalid_path(),
+            Self::InvalidComment => t.err_invalid_comment(),
+            Self::InvalidUser => t.err_invalid_user(),
+            Self::InvalidClient => t.err_invalid_client(),
+            Self::InvalidSquash => t.err_invalid_squash(),
+            Self::Duplicate => t.err_duplicate(),
+            Self::InvalidPassword => t.err_invalid_password(),
         }
     }
 }

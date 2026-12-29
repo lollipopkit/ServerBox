@@ -120,30 +120,36 @@ pub fn run_dir(work_dir: &str) -> String {
 }
 
 pub fn validate_work_dir(work_dir: &str) -> Result<(), String> {
+    validate_work_dir_localized(work_dir, sbm_plugin_sdk::i18n::Lang::En).map_err(str::to_string)
+}
+
+pub fn validate_work_dir_localized(
+    work_dir: &str,
+    lang: sbm_plugin_sdk::i18n::Lang,
+) -> Result<(), &'static str> {
+    let t = crate::l10n::L10n(lang);
     let trimmed = work_dir.trim();
     if trimmed.is_empty() {
         return Ok(());
     }
     if trimmed.len() > MAX_WORK_DIR {
-        return Err("Working directory path is too long.".into());
+        return Err(t.err_work_dir_too_long());
     }
     if trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
-        return Err("Working directory path contains control characters.".into());
+        return Err(t.err_work_dir_control_chars());
     }
     if trimmed.starts_with('-') {
-        return Err("Working directory path must not start with '-'.".into());
+        return Err(t.err_work_dir_leading_dash());
     }
     if !trimmed.starts_with('/') && !trimmed.starts_with("$HOME/") {
-        return Err("Working directory must be an absolute path or start with '$HOME/'.".into());
+        return Err(t.err_work_dir_not_absolute());
     }
     if trimmed.split('/').any(|seg| seg == "..") {
-        return Err("Working directory must not contain '..' segments.".into());
+        return Err(t.err_work_dir_parent_ref());
     }
     let normalized = strip_trailing_slashes(trimmed);
     if matches!(normalized, "/" | "/tmp" | "/var/tmp" | "/dev/shm") {
-        return Err(
-            "Working directory cannot be root or a shared world-writable temp directory; use a private subdirectory.".into(),
-        );
+        return Err(t.err_work_dir_shared_temp());
     }
     Ok(())
 }

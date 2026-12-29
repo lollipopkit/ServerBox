@@ -143,6 +143,23 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 - 缺少依赖工具或需要 `Root` 解锁等阻塞态，请使用末尾的 `UiNode::empty_builder(title).subtitle(...).action(label, action).build()`，宿主会自动居中展示。
 - 持久化配置与缓存推荐使用 `sbm_plugin_sdk::define_store!` 封装 `sbm:app/store`。
 
+### 国际化（`l10n.toml`）
+
+通过 `Lang::from_tag(&host::locale())` 读取宿主当前语言（`sbm_plugin_sdk::i18n::Lang` 支持全部 17 种 ServerBox 语言）。内置插件在 `plugins/<name>/l10n.toml` 中维护完整的 17 语言词条（支持 `{name}` 占位符与 `{{`/`}}` 字面花括号转义），并复用 `crates/sbm_plugin_sdk/l10n.toml` 中的共享 UI 词条（`CommonL10n`）：
+
+```sh
+# 从 l10n.toml 重新生成强类型 src/l10n.rs 与 sbm_plugin_sdk/src/i18n/common.rs
+python3 scripts/gen-plugin-l10n.py
+
+# 校验 17 语言完整性、占位符一致性、无未使用 key 与生成文件同步
+python3 scripts/gen-plugin-l10n.py --check --require-all-bundled
+
+# 对照 lib/l10n/glossary.json 审计插件词条质量
+python3 scripts/check-l10n.py --plugins-only
+```
+
+第三方插件同样可以通过 `python3 scripts/gen-plugin-l10n.py --plugin ./my-plugin` 生成零依赖的强类型 `src/l10n.rs`。
+
 ## 构建、测试、打包与热重载
 
 先安装 Wasm 编译目标（`rustup target add wasm32-wasip2`），然后执行：

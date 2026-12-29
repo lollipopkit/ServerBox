@@ -10,9 +10,10 @@ Checks:
   6. English-sentence leakage in non-Latin locales
 
 Usage:
-  python3 scripts/check-l10n.py                  # audit Flutter ARB + Monitor i18n
+  python3 scripts/check-l10n.py                  # audit Flutter ARB + Monitor + Plugins
   python3 scripts/check-l10n.py --app-only       # Flutter ARB only
   python3 scripts/check-l10n.py --monitor-only   # Monitor frontend only
+  python3 scripts/check-l10n.py --plugins-only   # Bundled plugins + SDK TOML only
   python3 scripts/check-l10n.py --dump LOCALE    # print all issues for a locale as JSON
 """
 
@@ -22,11 +23,18 @@ import json
 import os
 import re
 import sys
+import tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GLOSSARY_PATH = os.path.join(ROOT, "lib", "l10n", "glossary.json")
 ARB_DIR = os.path.join(ROOT, "lib", "l10n")
 MONITOR_I18N_DIR = os.path.join(ROOT, "monitor", "frontend", "src", "i18n")
+SDK_L10N_TOML = os.path.join(ROOT, "crates", "sbm_plugin_sdk", "l10n.toml")
+PLUGINS_DIR = os.path.join(ROOT, "plugins")
+PLUGIN_LOCALES = (
+    "en", "zh", "zh-TW", "az", "de", "es", "fa", "fr",
+    "id", "it", "ja", "ko", "nl", "pt", "ru", "tr", "uk",
+)
 
 NON_LATIN_LOCALES = {"zh", "zh_tw", "zh-CN", "zh-TW", "ja", "ko", "ru", "uk", "fa"}
 ENGLISH_STOPWORDS = {
@@ -47,7 +55,7 @@ def load_glossary():
 
 
 def extract_placeholders(text):
-    """Extract ICU/typesafe-i18n placeholder names (ignoring ICU plural branch words)."""
+    """Extract ICU/typesafe-i18n/plugin placeholder names (ignoring `{{`/`}}` escapes)."""
     names = set()
     # Skip nested ICU plural/select bodies' literal text; capture top-level {name} and {name, ...}
     depth = 0
@@ -56,12 +64,18 @@ def extract_placeholders(text):
     while i < n:
         ch = text[i]
         if ch == "{":
+            if depth == 0 and i + 1 < n and text[i + 1] == "{":
+                i += 2
+                continue
             if depth == 0:
                 m = re.match(r"\{([A-Za-z_][A-Za-z0-9_]*)(?::[^}]*)?(?:,|\})", text[i:])
                 if m:
                     names.add(m.group(1))
             depth += 1
         elif ch == "}":
+            if depth == 0 and i + 1 < n and text[i + 1] == "}":
+                i += 2
+                continue
             depth = max(0, depth - 1)
         i += 1
     return names
@@ -278,6 +292,84 @@ def audit_monitor(glossary):
     return report
 
 
+def audit_plugins(glossary):
+    paths = []
+    if os.path.exists(SDK_L10N_TOML):
+        paths.append(("sdk", SDK_L10N_TOML))
+    for path in sorted(glob.glob(os.path.join(PLUGINS_DIR, "*", "l10n.toml"))):
+        plugin = os.path.basename(os.path.dirname(path))
+        paths.append((plugin, path))
+
+    report = {
+        loc: {
+            "missing": [],
+            "extra": [],
+            "untranslated": [],
+            "placeholder_mismatch": [],
+            "proper_noun_drift": [],
+            "english_leak": [],
+        }
+        for loc in PLUGIN_LOCALES
+        if loc != "en"
+    }
+    expected = set(PLUGIN_LOCALES)
+
+    for scope, path in paths:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+        for key, table in data.items():
+            full_key = f"{scope}.{key}"
+            if not isinstance(table, dict):
+                continue
+            ev = table.get("en", "")
+            en_ph = extract_placeholders(ev) if isinstance(ev, str) else set()
+            for loc in PLUGIN_LOCALES:
+                if loc == "en":
+                    continue
+                issues = report[loc]
+                if loc not in table or not isinstance(table[loc], str) or not table[loc].strip():
+                    issues["missing"].append({"key": full_key, "en": ev})
+                    continue
+                dv = table[loc]
+                dv_ph = extract_placeholders(dv)
+                if en_ph != dv_ph:
+                    issues["placeholder_mismatch"].append({
+                        "key": full_key,
+                        "en_placeholders": sorted(en_ph),
+                        "loc_placeholders": sorted(dv_ph),
+                    })
+                if dv == ev and not is_allowed_verbatim(full_key, ev, loc, "plugins", glossary):
+                    issues["untranslated"].append({"key": full_key, "en": ev})
+                pn = check_proper_nouns(full_key, ev, dv, loc, glossary)
+                if pn:
+                    issues["proper_noun_drift"].append({
+                        "key": full_key,
+                        "missing_nouns": pn,
+                        "en": ev,
+                        "val": dv,
+                    })
+                leak = check_english_leak(loc, dv, glossary)
+                if leak and dv != ev:
+                    issues["english_leak"].append({
+                        "key": full_key,
+                        "words": leak,
+                        "val": dv,
+                    })
+            for extra_loc in sorted(set(table.keys()) - expected):
+                report.setdefault(
+                    extra_loc,
+                    {
+                        "missing": [],
+                        "extra": [],
+                        "untranslated": [],
+                        "placeholder_mismatch": [],
+                        "proper_noun_drift": [],
+                        "english_leak": [],
+                    },
+                )["extra"].append(f"{full_key}.{extra_loc}")
+    return report
+
+
 def print_summary(title, report):
     print(f"=== {title} ===")
     total_issues = 0
@@ -298,23 +390,40 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--app-only", action="store_true")
     ap.add_argument("--monitor-only", action="store_true")
+    ap.add_argument("--plugins-only", action="store_true")
     ap.add_argument("--dump", help="Dump full JSON issues for a specific locale (or 'all')")
-    ap.add_argument("--domain", choices=["app", "monitor"], default="app")
+    ap.add_argument("--domain", choices=["app", "monitor", "plugins"], default=None)
     args = ap.parse_args()
 
     glossary = load_glossary()
 
     if args.dump:
-        rep = audit_arb(glossary) if args.domain == "app" else audit_monitor(glossary)
+        domain = args.domain
+        if domain is None:
+            if args.plugins_only:
+                domain = "plugins"
+            elif args.monitor_only:
+                domain = "monitor"
+            else:
+                domain = "app"
+        if domain == "app":
+            rep = audit_arb(glossary)
+        elif domain == "monitor":
+            rep = audit_monitor(glossary)
+        else:
+            rep = audit_plugins(glossary)
         out = rep if args.dump == "all" else {args.dump: rep.get(args.dump, {})}
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return
 
+    run_all = not (args.app_only or args.monitor_only or args.plugins_only)
     total = 0
-    if not args.monitor_only:
+    if run_all or args.app_only:
         total += print_summary("Flutter ARB (lib/l10n)", audit_arb(glossary))
-    if not args.app_only:
+    if run_all or args.monitor_only:
         total += print_summary("Monitor Frontend (monitor/frontend/src/i18n)", audit_monitor(glossary))
+    if run_all or args.plugins_only:
+        total += print_summary("Bundled Plugins (l10n.toml)", audit_plugins(glossary))
 
     sys.exit(1 if total > 0 else 0)
 
