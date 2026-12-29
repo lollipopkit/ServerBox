@@ -7474,7 +7474,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pluginDepsTargetChanged => '目标服务器配置已变更，请重新检测依赖后再安装。';
 
   @override
-  String get drive => '驱动器';
+  String get drive => '硬盘';
 
   @override
   String get interface => '接口';
@@ -7489,7 +7489,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get detail => '详情';
 
   @override
-  String get guest => '客户机';
+  String get guest => '虚拟机';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14982,5 +14982,5 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get detail => '詳情';
 
   @override
-  String get guest => '客體機';
+  String get guest => '虛擬機器';
 }

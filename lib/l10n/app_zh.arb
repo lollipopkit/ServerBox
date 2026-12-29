@@ -2211,10 +2211,10 @@
   "pluginDepsOpenTerminal": "终端",
   "pluginDepsAllInstalled": "所有依赖组件已就绪",
   "pluginDepsTargetChanged": "目标服务器配置已变更，请重新检测依赖后再安装。",
-  "drive": "驱动器",
+  "drive": "硬盘",
   "interface": "接口",
   "link": "链路",
   "metric": "指标",
   "detail": "详情",
-  "guest": "客户机"
+  "guest": "虚拟机"
 }
