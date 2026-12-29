@@ -40,6 +40,9 @@ MonitorMetrics _$MonitorMetricsFromJson(
           .toList() ??
       const [],
   memory: MonitorMemoryMetrics.fromJson(json['memory'] as Map<String, dynamic>),
+  memHw: json['mem_hw'] == null
+      ? null
+      : MemoryHardware.fromJson(json['mem_hw'] as Map<String, dynamic>),
   swap: MonitorSwapMetrics.fromJson(json['swap'] as Map<String, dynamic>),
   swapAreas:
       (json['swap_areas'] as List<dynamic>?)
@@ -103,6 +106,7 @@ Map<String, dynamic> _$MonitorMetricsToJson(MonitorMetrics instance) =>
       'cpu_usage': instance.cpuUsage,
       'cpu_cores': instance.cpuCores,
       'memory': instance.memory,
+      'mem_hw': instance.memHw,
       'swap': instance.swap,
       'swap_areas': instance.swapAreas,
       'disk': instance.disk,

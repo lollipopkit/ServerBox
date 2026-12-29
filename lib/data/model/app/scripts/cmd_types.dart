@@ -61,7 +61,8 @@ enum StatusCmdType implements ShellCmdType {
   host,
   diskio,
   cpuBrand,
-  ip;
+  ip,
+  memHw;
 
   @override
   CmdTypeSys get sysType => CmdTypeSys.linux;
@@ -79,7 +80,8 @@ enum BSDStatusCmdType implements ShellCmdType {
   mem,
   host,
   cpuBrand,
-  ip;
+  ip,
+  memHw;
 
   @override
   CmdTypeSys get sysType => CmdTypeSys.bsd;
@@ -100,7 +102,8 @@ enum WindowsStatusCmdType implements ShellCmdType {
   host,
   diskio,
   cpuBrand,
-  ip;
+  ip,
+  memHw;
 
   @override
   CmdTypeSys get sysType => CmdTypeSys.windows;

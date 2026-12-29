@@ -2187,5 +2187,6 @@
   "routeSwitchAdvancedTitle": "詳細モードに切り替えました",
   "routeFailedSetupHop": "プロキシ / 踏み台を設定",
   "routeFailedSetupTailscale": "Tailscale を設定",
-  "routeFailedAddFallback": "予備ルートを追加"
+  "routeFailedAddFallback": "予備ルートを追加",
+  "memSlotsFmt": "{populated}/{total} スロット"
 }

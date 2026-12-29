@@ -6,6 +6,7 @@ import 'package:server_box/data/model/server/status/conn.dart';
 import 'package:server_box/data/model/server/status/cpu.dart';
 import 'package:server_box/data/model/server/status/disk.dart';
 import 'package:server_box/data/model/server/status/memory.dart';
+import 'package:server_box/data/model/server/status/memory_hardware.dart';
 import 'package:server_box/data/model/server/status/net_speed.dart';
 import 'package:server_box/data/model/server/status/swap_area.dart';
 import 'package:server_box/data/model/server/status/temp.dart';
@@ -230,6 +231,7 @@ ServerStatus _createWorkingStatus(ServerStatus source, SystemType system) {
   // read.
   ..osId = source.osId
   ..osIdLike = source.osIdLike
+  ..memHw = source.memHw
   ..ips = source.ips
   ..kernel = source.kernel
   ..arch = source.arch
@@ -361,6 +363,23 @@ List<SingleCpuCore> _accumulatePercentCpu(
 }
 
 void _applyMemory(ServerStatus ss, ffi.StatusReport status) {
+  final hw = status.memHw;
+  if (hw != null && hw.modules.isNotEmpty) {
+    ss.memHw = MemoryHardware(
+      totalSlots: hw.totalSlots,
+      modules: [
+        for (final m in hw.modules)
+          MemoryModule(
+            locator: m.locator,
+            manufacturer: m.manufacturer,
+            partNumber: m.partNumber,
+            memType: m.memType,
+            sizeBytes: m.sizeBytes.toInt(),
+            speedMts: m.speedMts,
+          ),
+      ],
+    );
+  }
   final mem = status.mem;
   if (mem == null) return;
   ss.mem = Memory(total: mem.total.toInt(), free: mem.free.toInt(), avail: mem.avail.toInt());

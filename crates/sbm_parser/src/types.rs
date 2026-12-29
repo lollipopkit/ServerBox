@@ -114,6 +114,32 @@ impl Swap {
     }
 }
 
+/// One populated physical memory module (DIMM or unified memory package).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryModule {
+    /// Slot / locator label, e.g. `DIMM_A2`, `BANK 0/DIMM0`.
+    pub locator: Option<String>,
+    /// Manufacturer / vendor name, e.g. `Samsung`, `SK Hynix`, `Micron`.
+    pub manufacturer: Option<String>,
+    /// Model / part number, e.g. `M323R4GA3BB0-CQKOL`.
+    pub part_number: Option<String>,
+    /// Memory generation / type, e.g. `DDR5`, `DDR4`, `LPDDR5`.
+    pub mem_type: Option<String>,
+    /// Capacity in bytes (> 0 for populated modules).
+    pub size_bytes: u64,
+    /// Operating/configured speed in MT/s (falling back to rated speed when unknown).
+    pub speed_mts: Option<u32>,
+}
+
+/// Physical memory inventory for a host (slots + populated modules).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryHardware {
+    /// Total physical DIMM slots reported by the host, when available.
+    pub total_slots: Option<u32>,
+    /// Populated memory modules.
+    pub modules: Vec<MemoryModule>,
+}
+
 /// One active swap area as `/proc/swaps` lists it: a partition, a file or a
 /// zram device. Sizes in bytes, unlike [`Swap`]; [`Swap`] is their sum.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -7778,4 +7778,9 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Yedek rota ekle';
+
+  @override
+  String memSlotsFmt(int populated, int total) {
+    return '$populated/$total yuva';
+  }
 }

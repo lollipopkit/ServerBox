@@ -7832,4 +7832,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Add fallback route';
+
+  @override
+  String memSlotsFmt(int populated, int total) {
+    return '$populated/$total slots';
+  }
 }

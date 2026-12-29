@@ -7893,4 +7893,9 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Alternatieve route toevoegen';
+
+  @override
+  String memSlotsFmt(int populated, int total) {
+    return '$populated/$total sleuven';
+  }
 }

@@ -1,5 +1,6 @@
 import 'package:json_annotation/json_annotation.dart';
 import 'package:server_box/data/model/server/block_device.dart';
+import 'package:server_box/data/model/server/status/memory_hardware.dart';
 import 'package:server_box/data/model/server/status/swap_area.dart';
 
 part 'monitor_metrics.g.dart';
@@ -32,6 +33,10 @@ class MonitorMetrics {
   /// what is reported.
   final List<MonitorCpuCoreTime> cpuCores;
   final MonitorMemoryMetrics memory;
+
+  /// Physical memory inventory (slots, vendor, capacity, speed). Null on
+  /// agents predating this field or hosts without readable DMI/hardware tables.
+  final MemoryHardware? memHw;
   final MonitorSwapMetrics swap;
 
   /// Empty on agents predating the field, and on Bsd/Windows agents.
@@ -117,6 +122,7 @@ class MonitorMetrics {
     required this.cpuUsage,
     this.cpuCores = const [],
     required this.memory,
+    this.memHw,
     required this.swap,
     this.swapAreas = const [],
     required this.disk,

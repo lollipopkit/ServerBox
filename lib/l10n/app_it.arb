@@ -2187,5 +2187,6 @@
   "routeSwitchAdvancedTitle": "Passato alla modalità avanzata",
   "routeFailedSetupHop": "Configura proxy / jump",
   "routeFailedSetupTailscale": "Configura Tailscale",
-  "routeFailedAddFallback": "Aggiungi rotta alternativa"
+  "routeFailedAddFallback": "Aggiungi rotta alternativa",
+  "memSlotsFmt": "{populated}/{total} slot"
 }

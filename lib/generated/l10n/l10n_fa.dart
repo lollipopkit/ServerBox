@@ -7848,4 +7848,9 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'افزودن مسیر جایگزین';
+
+  @override
+  String memSlotsFmt(int populated, int total) {
+    return '$populated/$total اسلات';
+  }
 }

@@ -915,6 +915,18 @@ extension on _ServerDetailPageState {
   ) {
     final ss = srv.status;
     if (m.kind == ServerMetricKind.cpu) return null;
+    if (m.kind == ServerMetricKind.mem) {
+      final hw = ss.memHw;
+      if (hw == null || !hw.hasData) return null;
+      final label = switch (hw.effectiveTotalSlots) {
+        final total? => l10n.memSlotsFmt(hw.populatedSlots, total),
+        null => l10n.devicesFmt(hw.populatedSlots),
+      };
+      return ServerDetailDeviceButton(
+        label: label,
+        onTap: _showMemoryHardwareSheet,
+      );
+    }
     if (m.kind == ServerMetricKind.disk) {
       final blocks = ss.blockDevices;
       if (ss.disk.length < 2 && blocks.isEmpty) return null;
@@ -980,6 +992,41 @@ extension on _ServerDetailPageState {
     return ServerDetailDeviceButton(
       label: label,
       onTap: () => _showDevicePicker(m.kind),
+    );
+  }
+
+  Future<void> _showMemoryHardwareSheet() async {
+    final initialHw = ref.read(serverProvider(widget.args.spi.id)).status.memHw;
+    final title = switch (initialHw?.effectiveTotalSlots) {
+      final total? => l10n.memSlotsFmt(initialHw!.populatedSlots, total),
+      null => libL10n.memory,
+    };
+    await showRowsSheet<void>(
+      context,
+      title: title,
+      rows: (_) => [
+        Consumer(
+          builder: (_, sheetRef, _) {
+            final hw = sheetRef
+                .watch(serverProvider(widget.args.spi.id))
+                .status
+                .memHw;
+            if (hw == null || !hw.hasData) return UIs.placeholder;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final module in hw.modules)
+                  ListTile(
+                    title: Text(module.displayTitle),
+                    subtitle: module.displaySubtitle.isEmpty
+                        ? null
+                        : Text(module.displaySubtitle, style: UIs.text12Grey),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
     );
   }
 

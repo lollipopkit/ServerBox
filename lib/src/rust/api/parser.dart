@@ -288,6 +288,63 @@ class Memory {
           avail == other.avail;
 }
 
+class MemoryHardware {
+  final int? totalSlots;
+  final List<MemoryModule> modules;
+
+  const MemoryHardware({this.totalSlots, required this.modules});
+
+  @override
+  int get hashCode => totalSlots.hashCode ^ modules.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryHardware &&
+          runtimeType == other.runtimeType &&
+          totalSlots == other.totalSlots &&
+          modules == other.modules;
+}
+
+class MemoryModule {
+  final String? locator;
+  final String? manufacturer;
+  final String? partNumber;
+  final String? memType;
+  final BigInt sizeBytes;
+  final int? speedMts;
+
+  const MemoryModule({
+    this.locator,
+    this.manufacturer,
+    this.partNumber,
+    this.memType,
+    required this.sizeBytes,
+    this.speedMts,
+  });
+
+  @override
+  int get hashCode =>
+      locator.hashCode ^
+      manufacturer.hashCode ^
+      partNumber.hashCode ^
+      memType.hashCode ^
+      sizeBytes.hashCode ^
+      speedMts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryModule &&
+          runtimeType == other.runtimeType &&
+          locator == other.locator &&
+          manufacturer == other.manufacturer &&
+          partNumber == other.partNumber &&
+          memType == other.memType &&
+          sizeBytes == other.sizeBytes &&
+          speedMts == other.speedMts;
+}
+
 class NetIface {
   final String device;
   final BigInt rxBytes;
@@ -430,6 +487,7 @@ class StatusReport {
   /// Each CPU model and how many cores carry it.
   final List<(String, int)> cpuBrand;
   final Memory? mem;
+  final MemoryHardware? memHw;
   final Swap? swap;
   final List<SwapArea> swapAreas;
   final List<Disk> disks;
@@ -470,6 +528,7 @@ class StatusReport {
     required this.cpu,
     required this.cpuBrand,
     this.mem,
+    this.memHw,
     this.swap,
     required this.swapAreas,
     required this.disks,
@@ -502,6 +561,7 @@ class StatusReport {
       cpu.hashCode ^
       cpuBrand.hashCode ^
       mem.hashCode ^
+      memHw.hashCode ^
       swap.hashCode ^
       swapAreas.hashCode ^
       disks.hashCode ^
@@ -536,6 +596,7 @@ class StatusReport {
           cpu == other.cpu &&
           cpuBrand == other.cpuBrand &&
           mem == other.mem &&
+          memHw == other.memHw &&
           swap == other.swap &&
           swapAreas == other.swapAreas &&
           disks == other.disks &&

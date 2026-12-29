@@ -630,6 +630,7 @@ mod tests {
             cpu_usage: 0.0,
             cpu_cores: Vec::new(),
             memory: MemoryMetrics { total: 1, used: 0, free: 1, usage_percent: 0.0 },
+            mem_hw: None,
             swap: SwapMetrics { total: 0, used: 0, usage_percent: 0.0 },
             swap_areas: Vec::new(),
             disk: DiskMetrics { total: 1, used: 0, free: 1, usage_percent: 0.0 },

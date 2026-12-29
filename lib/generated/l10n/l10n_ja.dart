@@ -7502,4 +7502,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => '予備ルートを追加';
+
+  @override
+  String memSlotsFmt(int populated, int total) {
+    return '$populated/$total スロット';
+  }
 }

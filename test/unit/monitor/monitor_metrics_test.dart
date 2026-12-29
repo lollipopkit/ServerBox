@@ -5,6 +5,7 @@ import 'package:server_box/data/model/server/dist.dart';
 import 'package:server_box/data/model/server/monitor/monitor_metrics.dart';
 import 'package:server_box/data/model/server/monitor/monitor_metrics_mapper.dart';
 import 'package:server_box/data/model/server/server.dart';
+import 'package:server_box/data/model/server/status/memory_hardware.dart';
 import 'package:server_box/data/res/status.dart';
 
 import '../../helpers/rust_lib_helper.dart';
@@ -302,8 +303,68 @@ void main() {
       final metrics = MonitorMetrics.fromJson(legacyBody(const {}));
 
       expect(metrics.extendedUpdatedAt, isNull);
+      expect(metrics.memHw, isNull);
       expect(metrics.cpuCores, isEmpty);
       expect(metrics.cpuUsage, 40.0);
+    });
+
+    test('maps physical memory hardware and keeps it when absent on follow-up', () {
+      var status = applyMonitorMetrics(
+        InitStatus.status,
+        MonitorMetrics.fromJson(
+          legacyBody({
+            'mem_hw': const {
+              'total_slots': 4,
+              'modules': [
+                {
+                  'locator': 'DIMM_A2',
+                  'manufacturer': 'Samsung',
+                  'part_number': 'M323R4GA3BB0-CQKOL',
+                  'mem_type': 'DDR5',
+                  'size_bytes': 34359738368,
+                  'speed_mts': 4800,
+                },
+                {
+                  'locator': 'DIMM_B2',
+                  'manufacturer': 'Samsung',
+                  'part_number': 'M323R4GA3BB0-CQKOL',
+                  'mem_type': 'DDR5',
+                  'size_bytes': 34359738368,
+                  'speed_mts': 4800,
+                },
+              ],
+            },
+          }),
+        ),
+      );
+      expect(status.memHw?.effectiveTotalSlots, 4);
+      expect(status.memHw?.populatedSlots, 2);
+      expect(status.memHw?.emptySlots, 2);
+      expect(status.memHw?.compactSummary, '2/4 · DDR5 4800 MT/s');
+      expect(
+        status.memHw?.modules.first.displayTitle,
+        'Samsung · M323R4GA3BB0-CQKOL',
+      );
+      expect(
+        status.memHw?.modules.first.displaySubtitle,
+        contains('DDR5 · 4800 MT/s · DIMM_A2'),
+      );
+
+      // Follow-up sample without mem_hw retains the static hardware inventory.
+      status = applyMonitorMetrics(
+        status,
+        MonitorMetrics.fromJson(legacyBody(const {})),
+      );
+      expect(status.memHw?.populatedSlots, 2);
+
+      // Modules missing vendor/part/locator do not duplicate the promoted title field.
+      const sizeOnly = MemoryModule(sizeBytes: 16 << 30);
+      expect(sizeOnly.displayTitle, '16 GB');
+      expect(sizeOnly.displaySubtitle, isEmpty);
+
+      const typeAndSize = MemoryModule(memType: 'DDR4', sizeBytes: 16 << 30);
+      expect(typeAndSize.displayTitle, 'DDR4');
+      expect(typeAndSize.displaySubtitle, '16 GB');
     });
 
     test('and its aggregate CPU reports immediately on the first sample', () {

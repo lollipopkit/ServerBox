@@ -7896,4 +7896,9 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Adicionar rota alternativa';
+
+  @override
+  String memSlotsFmt(int populated, int total) {
+    return '$populated/$total slots';
+  }
 }

@@ -2187,5 +2187,6 @@
   "routeSwitchAdvancedTitle": "Переключено в расширенный режим",
   "routeFailedSetupHop": "Настроить прокси / jump",
   "routeFailedSetupTailscale": "Настроить Tailscale",
-  "routeFailedAddFallback": "Добавить запасной маршрут"
+  "routeFailedAddFallback": "Добавить запасной маршрут",
+  "memSlotsFmt": "{populated}/{total} слотов"
 }

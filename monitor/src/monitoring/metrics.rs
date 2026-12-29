@@ -6,7 +6,7 @@ use crate::{
     monitoring::timeseries::CpuCoreTime,
 };
 use chrono::{DateTime, Utc};
-use sbm_parser::types::{BlockDevice, Conn, DiskIoPiece, SwapArea, TopProcess};
+use sbm_parser::types::{BlockDevice, Conn, DiskIoPiece, MemoryHardware, SwapArea, TopProcess};
 use serde::{Deserialize, Serialize};
 
 /// The subset of `MonitoringConfig` that takes effect immediately on a
@@ -45,6 +45,9 @@ pub struct SystemMetrics {
     pub cpu_usage: f32,
     pub cpu_cores: Vec<CpuCoreTime>,
     pub memory: MemoryMetrics,
+    /// Physical memory inventory (slots, vendor, capacity, speed), when readable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mem_hw: Option<MemoryHardware>,
     pub swap: SwapMetrics,
     /// Each swap area `swap` adds up (Linux `/proc/swaps`, #1829). Sizes in
     /// bytes.

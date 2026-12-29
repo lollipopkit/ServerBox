@@ -2187,5 +2187,6 @@
   "routeSwitchAdvancedTitle": "Ətraflı rejimə keçildi",
   "routeFailedSetupHop": "Proksi / jump qur",
   "routeFailedSetupTailscale": "Tailscale qur",
-  "routeFailedAddFallback": "Ehtiyat marşrut əlavə et"
+  "routeFailedAddFallback": "Ehtiyat marşrut əlavə et",
+  "memSlotsFmt": "{populated}/{total} yuva"
 }

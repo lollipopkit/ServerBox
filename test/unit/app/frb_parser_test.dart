@@ -64,6 +64,37 @@ void main() {
     expect(status.swap?.free, BigInt.from(1048574));
   });
 
+  test('memHw section parses dmidecode modules and slots', () async {
+    const raw = '''
+Handle 0x001A, DMI type 16, 23 bytes
+Physical Memory Array
+\tUse: System Memory
+\tNumber Of Devices: 4
+
+Handle 0x001B, DMI type 17, 92 bytes
+Memory Device
+\tArray Handle: 0x001A
+\tSize: 32 GB
+\tLocator: DIMM_A2
+\tType: DDR5
+\tSpeed: 5600 MT/s
+\tManufacturer: 0x80CE
+\tPart Number: M323R4GA3BB0-CQKOL
+\tConfigured Memory Speed: 4800 MT/s
+''';
+    final status = await parseViaFfi({'memHw': raw});
+    final hw = status.memHw;
+    expect(hw, isNotNull);
+    expect(hw!.totalSlots, 4);
+    expect(hw.modules.length, 1);
+    expect(hw.modules.single.locator, 'DIMM_A2');
+    expect(hw.modules.single.manufacturer, 'Samsung');
+    expect(hw.modules.single.partNumber, 'M323R4GA3BB0-CQKOL');
+    expect(hw.modules.single.memType, 'DDR5');
+    expect(hw.modules.single.sizeBytes, BigInt.from(32) * BigInt.from(1024 * 1024 * 1024));
+    expect(hw.modules.single.speedMts, 4800);
+  });
+
   test('net section', () async {
     final net = (await parseViaFfi({'net': _netRaw})).net;
     expect(net.length, 2);

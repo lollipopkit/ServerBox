@@ -7937,4 +7937,9 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Ajouter une route de secours';
+
+  @override
+  String memSlotsFmt(int populated, int total) {
+    return '$populated/$total emplacements';
+  }
 }

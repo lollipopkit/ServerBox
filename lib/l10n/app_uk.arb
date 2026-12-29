@@ -2187,5 +2187,6 @@
   "routeSwitchAdvancedTitle": "Перемкнуто у розширений режим",
   "routeFailedSetupHop": "Налаштувати проксі / jump",
   "routeFailedSetupTailscale": "Налаштувати Tailscale",
-  "routeFailedAddFallback": "Додати резервний маршрут"
+  "routeFailedAddFallback": "Додати резервний маршрут",
+  "memSlotsFmt": "{populated}/{total} слотів"
 }

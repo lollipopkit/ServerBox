@@ -6,6 +6,7 @@ import 'package:server_box/data/model/server/status/conn.dart';
 import 'package:server_box/data/model/server/status/cpu.dart';
 import 'package:server_box/data/model/server/status/disk.dart';
 import 'package:server_box/data/model/server/status/memory.dart';
+import 'package:server_box/data/model/server/status/memory_hardware.dart';
 import 'package:server_box/data/model/server/status/net_speed.dart';
 import 'package:server_box/data/model/server/status/status_history.dart';
 import 'package:server_box/data/model/server/status/swap_area.dart';
@@ -16,6 +17,9 @@ import 'package:server_box/src/rust/api/parser.dart' show ProcSample;
 class ServerStatus {
   Cpus cpu;
   Memory mem;
+
+  /// Physical memory inventory (slots, vendor, capacity, speed), when readable.
+  MemoryHardware? memHw;
   Swap swap;
 
   /// Each swap area [swap] adds up. Linux only.

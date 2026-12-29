@@ -676,6 +676,7 @@ class ServerNotifier extends _$ServerNotifier
     );
     status.diskUsage = source.diskUsage;
     status.blockDevices = source.blockDevices;
+    status.memHw = source.memHw;
     status.swapAreas = source.swapAreas;
     status.osId = source.osId;
     status.osIdLike = source.osIdLike;

@@ -13261,6 +13261,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Add fallback route'**
   String get routeFailedAddFallback;
+
+  /// Populated versus total physical memory slots.
+  ///
+  /// In en, this message translates to:
+  /// **'{populated}/{total} slots'**
+  String memSlotsFmt(int populated, int total);
 }
 
 class _AppLocalizationsDelegate

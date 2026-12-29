@@ -2187,5 +2187,6 @@
   "routeSwitchAdvancedTitle": "Overgeschakeld naar geavanceerde modus",
   "routeFailedSetupHop": "Proxy / jump instellen",
   "routeFailedSetupTailscale": "Tailscale instellen",
-  "routeFailedAddFallback": "Alternatieve route toevoegen"
+  "routeFailedAddFallback": "Alternatieve route toevoegen",
+  "memSlotsFmt": "{populated}/{total} sleuven"
 }

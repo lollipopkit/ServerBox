@@ -169,6 +169,9 @@ void _applyMemory(ServerStatus ss, MonitorMetrics m) {
     free: _toKib(m.memory.free),
     avail: _toKib(m.memory.total - m.memory.used),
   );
+  if (m.memHw case final hw? when hw.hasData) {
+    ss.memHw = hw;
+  }
 }
 
 /// monitor doesn't report swap `cached`; set to 0 (unused by any current UI
