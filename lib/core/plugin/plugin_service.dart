@@ -2462,8 +2462,8 @@ final class PluginService {
           (user != null && _validPosixUserRe.hasMatch(user)) ? user : null;
       return (isRoot: normalized == 'root', user: normalized);
     }
-    final isLocal = exec is LocalExec;
-    if (isLocal && Platform.isWindows) {
+    final cacheLocal = exec is LocalExec && !exec.inRootfs;
+    if (exec is LocalExec && Platform.isWindows) {
       final raw = Platform.environment['USERNAME']?.trim();
       final normalized =
           (raw != null && _validPosixUserRe.hasMatch(raw)) ? raw : null;
@@ -2471,7 +2471,7 @@ final class PluginService {
     }
 
     Future<({bool isRoot, String? user})?> future;
-    final cached = isLocal ? _localIdentityCache : _execIdentityCache[exec];
+    final cached = cacheLocal ? _localIdentityCache : _execIdentityCache[exec];
     if (cached != null) {
       future = cached;
     } else {
@@ -2479,7 +2479,7 @@ final class PluginService {
         exec,
         timeout: probeTimeout ?? _identityProbeTimeout,
       );
-      if (isLocal) {
+      if (cacheLocal) {
         _localIdentityCache = future;
       } else {
         _execIdentityCache[exec] = future;
@@ -2487,7 +2487,7 @@ final class PluginService {
       unawaited(
         future.then((res) {
           if (res != null) return;
-          if (isLocal) {
+          if (cacheLocal) {
             if (identical(_localIdentityCache, future)) {
               _localIdentityCache = null;
             }
@@ -2516,12 +2516,11 @@ final class PluginService {
       if (!probeCancel.isCompleted) probeCancel.complete();
     });
     try {
-      final res = await exec
-          .run(
-            'id -u 2>/dev/null && (id -un 2>/dev/null || true)',
-            cancel: probeCancel.future,
-          )
-          .timeout(timeout);
+      final res = await _runPosixSh(
+        exec,
+        'id -u 2>/dev/null && (id -un 2>/dev/null || true)',
+        cancel: probeCancel.future,
+      ).timeout(timeout);
       if (!res.succeeded) return null;
       final lines = const LineSplitter()
           .convert(res.stdout)

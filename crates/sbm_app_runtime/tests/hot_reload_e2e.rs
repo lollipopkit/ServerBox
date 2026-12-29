@@ -2482,7 +2482,10 @@ async fn bundled_serverbox_memory_plugin_runs_end_to_end_in_wasmtime() {
     assert!(
         denied_res.patch["lockedHint"]
             .as_str()
-            .is_some_and(|s| s.contains("chgrp sbm && chmod 0440")),
+            .is_some_and(|s| s.contains("sbm")
+                && s.contains(
+                    "chgrp <group> /sys/firmware/dmi/tables/DMI && chmod 0440 /sys/firmware/dmi/tables/DMI"
+                )),
         "expected sysfs chgrp/chmod guidance for sbm, got: {:?}",
         denied_res.patch
     );

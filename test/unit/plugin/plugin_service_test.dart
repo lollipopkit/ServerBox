@@ -2862,6 +2862,7 @@ void main() {
         const ExecResult(exitCode: 0, stdout: '1002\nsbm\n', stderr: ''),
       ]);
       final id1 = await PluginService.resolveExecIdentityForRoot(nonRootExec);
+      expect(nonRootExec.lastEntry, 'sh');
       expect(id1.isRoot, isFalse);
       expect(id1.user, 'sbm');
       // Second call reuses the cached identity for the same exec instance.
@@ -2947,6 +2948,7 @@ void main() {
 final class _FakeIdentityExec implements CommandExec {
   final List<ExecResult> _responses;
   int calls = 0;
+  String? lastEntry;
 
   _FakeIdentityExec(this._responses);
 
@@ -2960,6 +2962,7 @@ final class _FakeIdentityExec implements CommandExec {
     OnExecOutput? onStderr,
     Future<void>? cancel,
   }) async {
+    lastEntry = entry;
     final idx = calls < _responses.length ? calls : _responses.length - 1;
     calls++;
     return _responses[idx];

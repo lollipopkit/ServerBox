@@ -41,15 +41,16 @@ pub fn dmi_access_hint(locked_user: Option<&str>, lang: Lang) -> String {
     if let Some(user) = locked_user.and_then(sanitize_username) {
         // Linux sysfs (`kernfs`) supports chgrp/chmod on /sys/firmware/dmi/tables/DMI
         // (unlike POSIX ACL `setfacl`, which kernfs rejects with EOPNOTSUPP).
+        // Use `<group>` rather than assuming a group shares the username.
         return match lang {
             Lang::Zh => format!(
-                "请以 root 运行、配置 sudo，或为 {user} 授予 /sys/firmware/dmi/tables/DMI 只读权限（如 chgrp {user} && chmod 0440）。"
+                "请以 root 运行、为 {user} 配置 sudo，或授予其所属组读取权限（如 chgrp <group> /sys/firmware/dmi/tables/DMI && chmod 0440 /sys/firmware/dmi/tables/DMI）。"
             ),
             Lang::ZhTw => format!(
-                "請以 root 執行、設定 sudo，或為 {user} 授予 /sys/firmware/dmi/tables/DMI 唯讀權限（如 chgrp {user} && chmod 0440）。"
+                "請以 root 執行、為 {user} 設定 sudo，或授予其所屬群組讀取權限（如 chgrp <group> /sys/firmware/dmi/tables/DMI && chmod 0440 /sys/firmware/dmi/tables/DMI）。"
             ),
             _ => format!(
-                "Run as root, configure sudo, or grant {user} read access to /sys/firmware/dmi/tables/DMI (e.g. chgrp {user} && chmod 0440)."
+                "Run as root, configure sudo for {user}, or grant a group containing {user} read access (e.g. chgrp <group> /sys/firmware/dmi/tables/DMI && chmod 0440 /sys/firmware/dmi/tables/DMI)."
             ),
         };
     }
@@ -1080,10 +1081,11 @@ mod tests {
                 .expect("zh-tw")
                 .contains("記憶體模組")
         );
-        assert!(
-            dmi_access_hint(Some("sbm"), Lang::En)
-                .contains("chgrp sbm && chmod 0440")
-        );
+        let en_hint = dmi_access_hint(Some("sbm"), Lang::En);
+        assert!(en_hint.contains("sbm"));
+        assert!(en_hint.contains(
+            "chgrp <group> /sys/firmware/dmi/tables/DMI && chmod 0440 /sys/firmware/dmi/tables/DMI"
+        ));
         assert!(
             !dmi_access_hint(Some("-R"), Lang::Zh)
                 .contains("/sys/firmware/dmi/tables/DMI")
