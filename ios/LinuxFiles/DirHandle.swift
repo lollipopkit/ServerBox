@@ -99,18 +99,22 @@ final class DirHandle {
         }
     }
 
-    /// Copies [name] to [newName] in [dir]: a link as a link, nothing that is
-    /// not a file, a directory or a link.
-    func copy(_ name: String, to dir: DirHandle, as newName: String) throws {
+    /// Copies [name] to [newName] in [dir]: a link as a link when
+    /// [allowSymlinks] is true, and nothing that is not a file, a directory,
+    /// or (when allowed) a link.
+    func copy(_ name: String, to dir: DirHandle, as newName: String, allowSymlinks: Bool = true) throws {
         switch kind(name) {
         case S_IFDIR:
             try dir.makeDirectory(newName)
             let from = try open(name)
             let into = try dir.open(newName)
-            for entry in try from.names() { try from.copy(entry, to: into, as: entry) }
+            for entry in try from.names() {
+                try from.copy(entry, to: into, as: entry, allowSymlinks: allowSymlinks)
+            }
             // Last: a read-only directory takes no children.
             try copyMode(from: from.fd, to: into.fd)
         case S_IFLNK:
+            guard allowSymlinks else { throw CocoaError(.fileReadUnsupportedScheme) }
             var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
             let length = readlinkat(fd, name, &buffer, buffer.count - 1)
             guard length >= 0 else { throw posixError() }

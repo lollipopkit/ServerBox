@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fl_tty/fl_tty.dart';
 import 'package:server_box/core/chan.dart';
+import 'package:server_box/data/res/misc.dart';
 import 'package:server_box/data/store/stores.dart';
 
 /// Hands fl_tty what it reads of ServerBox. Before `Rootfs.prepare`.
@@ -11,8 +12,9 @@ void configFlTty() {
   FlTty.brand = 'serverbox';
   FlTty.appName = 'ServerBox';
   FlTty.onSystemsChanged = () => unawaited(MethodChans.linuxSystemsChanged());
-  // Shared with `ios/LinuxFiles`, which lists the systems in the Files app.
-  FlTty.iosAppGroup = 'group.com.lollipopkit.toolbox';
+  // Shared with `ios/LinuxFiles`, which exposes `Files/` and `Linux/` in the
+  // iOS Files app.
+  FlTty.iosAppGroup = Miscs.iosAppGroup;
 }
 
 /// fl_tty's settings, in the keys ServerBox has always kept them under.

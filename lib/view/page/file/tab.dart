@@ -1016,7 +1016,11 @@ class _PickPage extends ConsumerWidget {
               CardTile(
                 icon: Icons.smartphone,
                 title: libL10n.device,
-                subtitle: Paths.file,
+                subtitle: isIOS && Paths.iosFilesApp
+                    ? (Paths.file.endsWith('/File Provider Storage/files')
+                        ? 'ServerBox/Files'
+                        : null)
+                    : Paths.file,
                 onTap: onLocal,
               ),
             for (final spi in found)

@@ -293,16 +293,22 @@ class FileTransferStatus {
   /// copy; one still recorded here is one the copy failed to put back, named
   /// in its error.
   void _discardStaging() {
-    if (_activeJob.to is! LocalFileRef) return;
+    final to = _activeJob.to;
+    if (to is! LocalFileRef) return;
     final staging = stagingPath;
     final aside = this.aside;
     stagingPath = null;
     this.aside = null;
+    if (aside == null && staging == null) return;
+    final notifyPath = LocalFileBackend.nativePath(
+      _activeJob.isDir ? to.path : to.parentPath,
+    );
     unawaited(() async {
       // First: a replaced tree whose target is missing goes back before its
       // would-be replacement is removed.
       if (aside != null) await _restoreAside(aside);
       if (staging != null) await _remove(staging);
+      LocalFileBackend.onMutated?.call(notifyPath);
     }());
   }
 
@@ -559,7 +565,7 @@ class FileTransferStatus {
   FileBackend _backendFor(FileRef ref) {
     if (backendFactory case final factory?) return factory(ref);
     return switch (ref) {
-      LocalFileRef() => const LocalFileBackend(),
+      LocalFileRef() => const LocalFileBackend(notifyMutations: false),
       MonitorFileRef() => MonitorFileBackend.forRef(ref),
       SshFileRef() => throw StateError('SFTP transfers run in an isolate'),
     };

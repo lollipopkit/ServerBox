@@ -1,8 +1,8 @@
 import FileProvider
 
 /// Lists a directory, in pages, and answers every request for changes by
-/// asking for a fresh listing: the guest changes its files without telling
-/// anyone, so there is no record of what changed to report.
+/// asking for a fresh listing: the app and guest change files without telling
+/// the extension, so there is no record of what changed to report.
 class ListingEnumerator: NSObject, NSFileProviderEnumerator {
     private static let pageSize = 200
 
@@ -43,17 +43,33 @@ class ListingEnumerator: NSObject, NSFileProviderEnumerator {
 }
 
 extension ListingEnumerator {
-    /// The installed systems.
-    static func systems() -> ListingEnumerator {
-        ListingEnumerator(names: LinuxFS.systems) { try? LinuxItem(LinuxFS.Doc(system: $0, path: "/")) }
+    /// The two fixed top-level folders under `ServerBox`: `Files` and `Linux`.
+    static func sections() -> ListingEnumerator {
+        ListingEnumerator(names: { ["files", "linux"] }) { key in
+            switch key {
+            case "files":
+                return try? LinuxItem(.files(FilesFS.Doc(path: "/")))
+            case "linux":
+                return LinuxSectionItem()
+            default:
+                return nil
+            }
+        }
     }
 
-    /// What is in [doc]. The marker at a system's top drops out: `resolve`
-    /// refuses it by where it is, however it was reached.
-    static func children(of doc: LinuxFS.Doc) -> ListingEnumerator {
+    /// The installed Linux systems under `Linux/`.
+    static func systems() -> ListingEnumerator {
+        ListingEnumerator(names: LinuxFS.systems) {
+            try? LinuxItem(.linux(LinuxFS.Doc(system: $0, path: "/")))
+        }
+    }
+
+    /// What is in [target]. The marker at a Linux system's top drops out:
+    /// `resolve` refuses it by where it is, however it was reached.
+    static func children(of target: ProviderTarget) -> ListingEnumerator {
         ListingEnumerator(
-            names: { try doc.directory().0.names().sorted() },
-            item: { try? LinuxItem(doc.child($0)) }
+            names: { try target.directory().0.names().sorted() },
+            item: { try? LinuxItem(target.child($0)) }
         )
     }
 

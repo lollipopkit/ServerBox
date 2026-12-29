@@ -215,4 +215,35 @@ void main() {
       expect(path.path, 'C:/Users/me/Documents');
     });
   });
+
+  group('replaceCurrent', () {
+    test('prunes missing subtree and prevents no-op back steps', () {
+      final path = BrowsePath(root: '/')
+        ..goTo('/x')
+        ..goTo('/a')
+        ..goTo('/a/b')
+        ..goTo('/a/b/c');
+
+      expect(path.replaceCurrent('/', missingRoot: '/a'), isTrue);
+      expect(path.path, '/');
+      // `/a` and `/a/b` were pruned; `/x` remains reachable.
+      expect(path.goBack(), isTrue);
+      expect(path.path, '/x');
+      expect(path.goBack(), isTrue);
+      expect(path.path, '/');
+      expect(path.canGoBack, isFalse);
+    });
+
+    test('single-level retreat drops matching top of history', () {
+      final path = BrowsePath(root: '/')
+        ..goTo('/a')
+        ..goTo('/a/b');
+
+      expect(path.replaceCurrent('/a', missingRoot: '/a/b'), isTrue);
+      expect(path.path, '/a');
+      expect(path.goBack(), isTrue);
+      expect(path.path, '/');
+      expect(path.canGoBack, isFalse);
+    });
+  });
 }

@@ -166,6 +166,61 @@ import UserNotifications
         return out
     }
 
+    /// Maps a local directory path under `<App Group>/File Provider Storage/files`
+    /// to its `NSFileProviderItemIdentifier` (`files:/...`) and every ancestor
+    /// up to `files:/`, checking both the lexical and symlink-resolved forms so
+    /// aliased subdirectories and newly created parents also refresh in Files.
+    private static func fileProviderFilesIdentifiers(for rawPath: String) -> [NSFileProviderItemIdentifier] {
+        guard rawPath.hasPrefix("/"),
+              let groupURL = FileManager.default.containerURL(
+                  forSecurityApplicationGroupIdentifier: appGroupId
+              )
+        else { return [] }
+
+        func normalize(_ url: URL) -> String {
+            var p = url.standardizedFileURL.path
+            if p.hasPrefix("/private/") { p = String(p.dropFirst("/private".count)) }
+            while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
+            return p
+        }
+
+        let filesURL = groupURL
+            .appendingPathComponent("File Provider Storage", isDirectory: true)
+            .appendingPathComponent("files", isDirectory: true)
+        let targetURL = URL(fileURLWithPath: rawPath)
+
+        let pairs: [(base: String, target: String)] = [
+            (normalize(filesURL), normalize(targetURL)),
+            (
+                normalize(filesURL.resolvingSymlinksInPath()),
+                normalize(targetURL.resolvingSymlinksInPath())
+            ),
+        ]
+
+        var seen = Set<String>()
+        var ids: [NSFileProviderItemIdentifier] = []
+        func append(_ raw: String) {
+            if seen.insert(raw).inserted {
+                ids.append(NSFileProviderItemIdentifier(raw))
+            }
+        }
+
+        for (base, target) in pairs {
+            if target == base {
+                append("files:/")
+                continue
+            }
+            guard target.hasPrefix(base + "/") else { continue }
+            let parts = target.dropFirst(base.count + 1).split(separator: "/")
+            for count in stride(from: parts.count, through: 1, by: -1) {
+                let rel = parts.prefix(count).joined(separator: "/")
+                append("files:/\(rel)")
+            }
+            append("files:/")
+        }
+        return ids
+    }
+
     /// The `aps-environment` of the embedded provisioning profile.
     private static func apsEnvironment() -> String {
         guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
@@ -347,9 +402,26 @@ import UserNotifications
                     DynamicIslandBrand.shared.setColors(background: bg, foreground: fg)
                 }
                 result(nil)
-            // The Files app lists the systems again (`ios/LinuxFiles`).
+            // The Files app lists installed systems under `Linux/` (`ios/LinuxFiles`).
             case "linuxSystemsChanged":
-                NSFileProviderManager.default.signalEnumerator(for: .rootContainer) { _ in }
+                NSFileProviderManager.default.signalEnumerator(
+                    for: NSFileProviderItemIdentifier("linux:")
+                ) { _ in }
+                result(nil)
+            // Refreshes the unified `ServerBox` File Provider in the iOS Files app.
+            // With a directory path argument, signals that `files:/...` container;
+            // without one, refreshes `.rootContainer` and `files:/` after migration.
+            case "fileProviderChanged":
+                if let path = call.arguments as? String {
+                    for id in Self.fileProviderFilesIdentifiers(for: path) {
+                        NSFileProviderManager.default.signalEnumerator(for: id) { _ in }
+                    }
+                } else {
+                    NSFileProviderManager.default.signalEnumerator(for: .rootContainer) { _ in }
+                    NSFileProviderManager.default.signalEnumerator(
+                        for: NSFileProviderItemIdentifier("files:/")
+                    ) { _ in }
+                }
                 result(nil)
             // Whether something is in flight that suspension would cut off:
             // see [InFlightWork].

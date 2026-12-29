@@ -76,12 +76,21 @@ abstract final class MethodChans {
   }
 
   /// Tells the system file picker the installed Linux systems changed, so the
-  /// roots it lists for them follow (`LinuxDocumentsProvider`, and the Files
-  /// app's `ios/LinuxFiles`).
+  /// roots it lists for them follow (`LinuxDocumentsProvider`, and the `Linux/`
+  /// container of `ios/LinuxFiles`).
   static Future<void> linuxSystemsChanged() => _invokeVoid(
     'linuxSystemsChanged',
     supported: isAndroid || isIOS,
     label: 'linuxSystemsChanged',
+  );
+
+  /// Signals the iOS File Provider to re-enumerate `.rootContainer` and
+  /// `Files/` (or a specific directory under `Files/` when [path] is given).
+  static Future<void> fileProviderChanged({String? path}) => _invokeVoid(
+    'fileProviderChanged',
+    supported: isIOS,
+    args: path,
+    label: 'fileProviderChanged',
   );
 
   /// Stops Android's terminal foreground service after its queued starts have

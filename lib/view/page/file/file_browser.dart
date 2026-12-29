@@ -66,6 +66,8 @@ class FileBrowserArgs {
     this.refOf,
     this.labelOf,
     this.onOpenFile,
+    this.refreshOnResume = false,
+    this.watchDirectory,
   });
 
   final FileBackend backend;
@@ -148,6 +150,13 @@ class FileBrowserArgs {
     String fullPath,
   )?
   onOpenFile;
+
+  /// Re-lists the current directory when the app returns to the foreground.
+  final bool refreshOnResume;
+
+  /// Optional live change stream for external edits inside [path] on platforms
+  /// where `dart:io` directory watching is supported (desktop and Android).
+  final Stream<void> Function(String path)? watchDirectory;
 }
 
 /// One browser over one [FileBackend].
@@ -233,6 +242,173 @@ class _FileBrowserPageState extends ConsumerState<FileBrowserPage>
   /// The workspace pane this browser last registered its live hooks with.
   FileWorkspaceScope? _workspaceScope;
 
+  AppLifecycleListener? _lifecycleListener;
+  StreamSubscription<void>? _dirWatchSub;
+  String? _watchedPath;
+  Timer? _watchDebounce;
+  late bool _watchPaused = _isBackgroundState(
+    WidgetsBinding.instance.lifecycleState,
+  );
+  bool _externalRefreshing = false;
+  bool _externalRefreshQueued = false;
+  String? _watchClosedPath;
+
+  static bool _isBackgroundState(AppLifecycleState? state) =>
+      state == AppLifecycleState.hidden ||
+      state == AppLifecycleState.paused ||
+      state == AppLifecycleState.detached;
+
+  @override
+  void initState() {
+    super.initState();
+    _configureExternalWatch();
+  }
+
+  void _configureExternalWatch() {
+    _lifecycleListener?.dispose();
+    _lifecycleListener = null;
+    _watchPaused = _isBackgroundState(WidgetsBinding.instance.lifecycleState);
+    if (widget.args.refreshOnResume || widget.args.watchDirectory != null) {
+      _lifecycleListener = AppLifecycleListener(
+        onHide: _onAppBackgrounded,
+        onPause: _onAppBackgrounded,
+        onDetach: _onAppBackgrounded,
+        onResume: _onAppResumed,
+      );
+    }
+    _syncDirectoryWatch(force: true);
+  }
+
+  void _onAppBackgrounded() {
+    _watchPaused = true;
+    _stopWatchingDirectory();
+  }
+
+  void _onAppResumed() {
+    if (!mounted) return;
+    _watchPaused = false;
+    _watchClosedPath = null;
+    _syncDirectoryWatch();
+    if (widget.args.refreshOnResume && !_busy.value) {
+      unawaited(_refreshExternal());
+    }
+  }
+
+  Future<void> _refreshExternal() async {
+    if (!mounted || _busy.value || _watchPaused) return;
+    if (_externalRefreshing) {
+      _externalRefreshQueued = true;
+      return;
+    }
+    _externalRefreshing = true;
+    try {
+      do {
+        _externalRefreshQueued = false;
+        if (!mounted || _busy.value || _watchPaused) return;
+        final startPath = _path.path;
+        var pathChanged = false;
+        if (_path.canGoUp) {
+          String? fallback;
+          String? missingRoot;
+          var probe = startPath;
+          try {
+            while (true) {
+              final entry = await backend.stat(probe, followLinks: true);
+              if (!mounted || _busy.value || _watchPaused) return;
+              if (_path.path != startPath) {
+                pathChanged = true;
+                break;
+              }
+              if (entry != null && entry.isDir) {
+                if (probe != startPath) fallback = probe;
+                break;
+              }
+              missingRoot = probe;
+              if (probe == _path.root) {
+                fallback = _path.root;
+                break;
+              }
+              final slash = probe.lastIndexOf('/');
+              final parent = slash <= 0 ? '/' : probe.substring(0, slash);
+              final next = _path.resolve(parent) ?? _path.root;
+              if (next == probe) {
+                fallback = _path.root;
+                break;
+              }
+              probe = next;
+            }
+          } catch (_) {
+            // Non-missing errors (e.g. permission denied) fall through to refresh().
+          }
+          if (!mounted || _busy.value || _watchPaused) return;
+          if (pathChanged || _path.path != startPath) continue;
+          if (fallback != null &&
+              _path.replaceCurrent(fallback, missingRoot: missingRoot)) {
+            _moved();
+          }
+        }
+        await refresh();
+      } while (_externalRefreshQueued && mounted && !_busy.value && !_watchPaused);
+    } finally {
+      _externalRefreshing = false;
+    }
+  }
+
+  void _syncDirectoryWatch({bool force = false}) {
+    final watch = widget.args.watchDirectory;
+    if (!mounted || _watchPaused || watch == null) {
+      _stopWatchingDirectory();
+      return;
+    }
+    final current = _path.path;
+    if (!force && _watchedPath == current && _dirWatchSub != null) return;
+    if (!force && _watchClosedPath == current) return;
+    _stopWatchingDirectory();
+    _watchedPath = current;
+    try {
+      var sawEvent = false;
+      late final StreamSubscription<void> sub;
+      sub = watch(current).listen(
+        (_) {
+          sawEvent = true;
+          _watchClosedPath = null;
+          _scheduleWatchRefresh();
+        },
+        onError: (Object _, StackTrace _) {},
+        onDone: () {
+          if (!identical(_dirWatchSub, sub)) return;
+          _dirWatchSub = null;
+          _watchedPath = null;
+          // If the stream closed without delivering any events, avoid looping
+          // on a failing/completing watcher until navigation or app resume.
+          if (!sawEvent) _watchClosedPath = current;
+          if (mounted && !_watchPaused) _scheduleWatchRefresh();
+        },
+        cancelOnError: false,
+      );
+      _dirWatchSub = sub;
+    } catch (_) {
+      _watchedPath = null;
+    }
+  }
+
+  void _scheduleWatchRefresh() {
+    if (!mounted || _watchPaused) return;
+    _watchDebounce?.cancel();
+    _watchDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted || _busy.value || _watchPaused) return;
+      unawaited(_refreshExternal());
+    });
+  }
+
+  void _stopWatchingDirectory() {
+    _watchDebounce?.cancel();
+    _watchDebounce = null;
+    unawaited(_dirWatchSub?.cancel());
+    _dirWatchSub = null;
+    _watchedPath = null;
+  }
+
   void _registerWithWorkspace() {
     final next = FileWorkspaceScope.readOf(context);
     if (_workspaceScope != null && _workspaceScope!.paneId != next?.paneId) {
@@ -265,6 +441,10 @@ class _FileBrowserPageState extends ConsumerState<FileBrowserPage>
     if (oldWidget.args.refOf != widget.args.refOf ||
         oldWidget.args.backend != widget.args.backend) {
       _registerWithWorkspace();
+    }
+    if (oldWidget.args.refreshOnResume != widget.args.refreshOnResume ||
+        oldWidget.args.watchDirectory != widget.args.watchDirectory) {
+      _configureExternalWatch();
     }
   }
 
@@ -301,6 +481,9 @@ class _FileBrowserPageState extends ConsumerState<FileBrowserPage>
 
   @override
   void dispose() {
+    _lifecycleListener?.dispose();
+    _lifecycleListener = null;
+    _stopWatchingDirectory();
     _workspaceScope?.onRegister(null);
     _workspaceScope = null;
     _sort.dispose();
@@ -334,7 +517,11 @@ class _FileBrowserPageState extends ConsumerState<FileBrowserPage>
 
   @override
   Future<void> refresh() async {
+    if (!mounted) return;
+    _watchDebounce?.cancel();
+    _watchDebounce = null;
     _syncPathField();
+    _syncDirectoryWatch();
     // Every mutation ends here, so this is where what a completion remembers
     // stops being true: a folder just made would not be offered, and one just
     // deleted would be. Dropped rather than reloaded — the next keystroke in
