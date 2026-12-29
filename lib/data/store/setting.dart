@@ -788,6 +788,10 @@ class SettingStore extends SqliteStore with ThemeSettings {
   /// grid, and the row of servers it turns into over an open one.
   late final serverOverview = propertyDefault('serverOverview', true);
 
+  /// Whether metric history charts draw monotone cubic splines instead of
+  /// straight line segments.
+  late final smoothChart = propertyDefault('smoothChart', true);
+
   /// Remerber pwd in memory
   /// Used for [SheetX.showPwdSheet]
   late final rememberPwdInMem = propertyDefault('rememberPwdInMem', true);

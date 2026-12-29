@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/file/transfer_status.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
@@ -76,10 +77,35 @@ class FileTransferNotifier extends _$FileTransferNotifier {
         next.settled.whenComplete(() {
           _active.remove(next);
           if (!ref.mounted) return;
+          _notifyLocalProvider(next);
           _tellPlugins(next);
           _drainQueue();
         }),
       );
+    }
+  }
+
+  void _notifyLocalProvider(FileTransferStatus ended) {
+    final onMutated = LocalFileBackend.onMutated;
+    // Notify on finished transfers, committed destinations cancelled before
+    // emitting `finished`, and errors (e.g. MoveConflictException or
+    // ReplacedAsideException) where local disk state may have changed; skip
+    // transfers cancelled before committing anything.
+    if (onMutated == null ||
+        (ended.status != FileTransferStage.finished &&
+            ended.error == null &&
+            !ended.committedToDestination)) {
+      return;
+    }
+    String targetDir(LocalFileRef ref) =>
+        LocalFileBackend.nativePath(ended.job.isDir ? ref.path : ref.parentPath);
+    if (ended.job.to case final LocalFileRef to) {
+      onMutated(targetDir(to));
+    }
+    if (ended.job.move) {
+      if (ended.job.from case final LocalFileRef from) {
+        onMutated(targetDir(from));
+      }
     }
   }
 

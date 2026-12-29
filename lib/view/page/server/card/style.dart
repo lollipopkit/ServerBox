@@ -6,6 +6,8 @@ import 'package:server_box/data/provider/server/metric.dart';
 import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/view/page/server/chart/math.dart';
+import 'package:server_box/view/page/server/detail/window_gaps.dart';
 
 /// Primary metric displayed as the headline readout on Status grid tiles.
 enum ServerGridFocusKind {
@@ -126,6 +128,10 @@ class MiniSparkline extends StatelessWidget {
     this.showEndDot = false,
     this.maxSamples = 16,
     this.ceiling = 100.0,
+    this.binary = false,
+    this.times,
+    this.timeWindow,
+    this.smooth,
   });
 
   final List<double?> samples;
@@ -133,15 +139,40 @@ class MiniSparkline extends StatelessWidget {
   final double strokeWidth;
   final bool fill;
   final bool showEndDot;
-  final int maxSamples;
-  final double? ceiling;
 
-  /// Whether the tail slice actually painted by [MiniSparkline] contains at
-  /// least one finite sample.
-  static bool hasDrawableSamples(List<double?> samples, [int maxSamples = 16]) {
-    if (maxSamples <= 0 || samples.isEmpty) return false;
-    final start = math.max(0, samples.length - maxSamples);
-    for (var i = start; i < samples.length; i++) {
+  /// Maximum trailing samples to render; `null` draws the entire [samples]
+  /// sequence so the sparkline matches a full-window companion chart.
+  final int? maxSamples;
+  final double? ceiling;
+  final bool binary;
+
+  /// Optional epoch-ms timestamps aligned with [samples]. When provided, points
+  /// are placed proportionally along [timeWindow] (or the active span) just
+  /// like [MetricChart].
+  final List<int>? times;
+  final ({int from, int to})? timeWindow;
+  final bool? smooth;
+
+  /// Whether the slice actually painted by [MiniSparkline] contains at least
+  /// one finite sample.
+  static bool hasDrawableSamples(
+    List<double?> samples, [
+    int? maxSamples = 16,
+  ]) => hasDrawableSamplesIn(samples, maxSamples: maxSamples);
+
+  /// Same as [hasDrawableSamples], also accounting for optional [times] length
+  /// alignment when timestamps are supplied.
+  static bool hasDrawableSamplesIn(
+    List<double?> samples, {
+    int? maxSamples = 16,
+    List<int>? times,
+  }) {
+    final (start, end) = _MiniSparklinePainter._sliceBounds(
+      samples,
+      maxSamples,
+      times,
+    );
+    for (var i = start; i < end; i++) {
       final v = samples[i];
       if (v != null && v.isFinite) return true;
     }
@@ -150,7 +181,7 @@ class MiniSparkline extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return RepaintBoundary(
+    Widget paint(bool isSmooth) => RepaintBoundary(
       child: CustomPaint(
         painter: _MiniSparklinePainter(
           samples: samples,
@@ -160,10 +191,19 @@ class MiniSparkline extends StatelessWidget {
           showEndDot: showEndDot,
           maxSamples: maxSamples,
           ceiling: ceiling,
+          binary: binary,
+          times: times,
+          timeWindow: timeWindow,
+          smooth: isSmooth,
         ),
         size: Size.infinite,
       ),
     );
+
+    if (smooth != null || !getIt.isRegistered<SettingStore>()) {
+      return paint(smooth ?? true);
+    }
+    return Stores.setting.smoothChart.listenable().listenVal(paint);
   }
 }
 
@@ -174,28 +214,67 @@ class _MiniSparklinePainter extends CustomPainter {
     required this.strokeWidth,
     required this.fill,
     required this.showEndDot,
-    required int maxSamples,
+    required int? maxSamples,
     required this.ceiling,
-  }) : _tail = _extractTail(samples, maxSamples);
+    required this.binary,
+    required List<int>? times,
+    required this.timeWindow,
+    required this.smooth,
+  }) : _tail = _extractTail(samples, maxSamples, times),
+       _tailTimes = _extractTailTimes(samples, maxSamples, times);
 
-  /// The tail at its positions, a missing or non-finite poll kept as null so
-  /// the line breaks there rather than joining the readings either side.
+  /// Finite samples in slice order, with missing/non-finite entries kept as
+  /// `null`. Index-only sparklines break runs at `null`; timestamped sparklines
+  /// follow `MetricChart` by skipping isolated `null`s and breaking only on
+  /// [sampleBreaks].
   final List<double?> _tail;
+  final List<int>? _tailTimes;
   final Color color;
   final double strokeWidth;
   final bool fill;
   final bool showEndDot;
   final double? ceiling;
+  final bool binary;
+  final ({int from, int to})? timeWindow;
+  final bool smooth;
+
+  static (int start, int end) _sliceBounds(
+    List<double?> samples,
+    int? limit,
+    List<int>? times,
+  ) {
+    if (samples.isEmpty || (limit != null && limit <= 0)) return (0, 0);
+    final end = times != null && times.isNotEmpty
+        ? math.min(samples.length, times.length)
+        : samples.length;
+    final start = limit == null ? 0 : math.max(0, end - limit);
+    return (start, end);
+  }
 
   /// Snapshots the tail eagerly so in-place mutable buffers (such as
   /// `StatusHistory`'s `Fifo`) always trigger repaints when new polls land.
-  static List<double?> _extractTail(List<double?> samples, int limit) {
-    if (limit <= 0 || samples.isEmpty) return const [];
-    final start = math.max(0, samples.length - limit);
+  static List<double?> _extractTail(
+    List<double?> samples,
+    int? limit,
+    List<int>? times,
+  ) {
+    final (start, end) = _sliceBounds(samples, limit, times);
+    if (end <= start) return const [];
     return [
-      for (var i = start; i < samples.length; i++)
+      for (var i = start; i < end; i++)
         if (samples[i] case final v? when v.isFinite) v else null,
     ];
+  }
+
+  static List<int>? _extractTailTimes(
+    List<double?> samples,
+    int? limit,
+    List<int>? times,
+  ) {
+    if (times == null || times.isEmpty) return null;
+    final (start, end) = _sliceBounds(samples, limit, times);
+    if (end <= start) return null;
+    return [for (var i = start; i < end; i++) times[i]];
   }
 
   @override
@@ -205,49 +284,77 @@ class _MiniSparklinePainter extends CustomPainter {
 
     final minRaw = valid.reduce(math.min);
     final peak = valid.reduce(math.max);
-    final double minVal;
-    final double maxVal;
-    if (ceiling != null && ceiling! > 0 && minRaw >= 0) {
-      minVal = 0.0;
-      maxVal = math.max(ceiling!, peak);
-    } else if (minRaw >= 0) {
-      minVal = 0.0;
-      maxVal = math.max(peak * 1.25, 1.0);
-    } else {
-      final pad = math.max((peak - minRaw) * 0.15, 1.0);
-      minVal = minRaw - pad;
-      maxVal = peak + pad;
-    }
+    final axis = niceAxis(
+      trough: minRaw,
+      peak: peak,
+      binary: binary,
+      ceiling: ceiling,
+    );
+    final minVal = axis.bottom;
+    final maxVal = axis.top;
     final range = maxVal - minVal;
     if (!range.isFinite || range <= 0) return;
 
+    final dotRadius = showEndDot ? 2.5 : 2.2;
+    final padX = math.min(math.max(strokeWidth / 2, dotRadius), size.width / 4);
     final padY = math.min(2.5, size.height / 4);
-    final plotW = math.max(1.0, size.width);
+    final plotW = math.max(1.0, size.width - padX * 2);
     final plotH = math.max(1.0, size.height - padY * 2);
 
     double yFor(double v) =>
         padY + (1 - ((v - minVal) / range).clamp(0.0, 1.0)) * plotH;
 
     final n = _tail.length;
-    double xFor(int i) =>
-        n == 1 ? (plotW - 2).clamp(0.0, size.width) : i * plotW / (n - 1);
-
-    // Consecutive measured polls, each drawn on its own.
+    final tailTimes = _tailTimes;
     final runs = <List<Offset>>[];
-    var run = <Offset>[];
     var minY = size.height;
-    for (var i = 0; i < n; i++) {
-      final v = _tail[i];
-      if (v == null) {
-        if (run.isNotEmpty) runs.add(run);
-        run = <Offset>[];
-      } else {
-        final y = yFor(v);
-        if (y < minY) minY = y;
-        run.add(Offset(xFor(i), y));
+
+    if (tailTimes != null && tailTimes.length == n) {
+      final firstFinite = _tail.indexWhere((v) => v != null);
+      final validWindow =
+          timeWindow != null && timeWindow!.to > timeWindow!.from;
+      final minX = (validWindow ? timeWindow!.from : tailTimes[firstFinite])
+          .toDouble();
+      final maxX = (validWindow ? timeWindow!.to : tailTimes.last).toDouble();
+      final spanX = maxX - minX;
+      double xForTime(double t) => spanX.isFinite && spanX > 0
+          ? padX + ((t - minX) / spanX) * plotW
+          : (padX + plotW).clamp(0.0, size.width);
+
+      final rawRuns = splitChartRuns(
+        _tail,
+        tailTimes,
+        breaks: sampleBreaks(tailTimes),
+      );
+      for (final rawRun in rawRuns) {
+        final mapped = <Offset>[];
+        for (final pt in rawRun) {
+          final y = yFor(pt.dy);
+          if (y < minY) minY = y;
+          mapped.add(Offset(xForTime(pt.dx), y));
+        }
+        if (mapped.isNotEmpty) runs.add(mapped);
       }
+    } else {
+      double xForIndex(int i) =>
+          n == 1 ? (padX + plotW).clamp(0.0, size.width) : padX + i * plotW / (n - 1);
+
+      // Consecutive measured polls, each drawn on its own.
+      var run = <Offset>[];
+      for (var i = 0; i < n; i++) {
+        final v = _tail[i];
+        if (v == null) {
+          if (run.isNotEmpty) runs.add(run);
+          run = <Offset>[];
+        } else {
+          final y = yFor(v);
+          if (y < minY) minY = y;
+          run.add(Offset(xForIndex(i), y));
+        }
+      }
+      if (run.isNotEmpty) runs.add(run);
     }
-    if (run.isNotEmpty) runs.add(run);
+    if (runs.isEmpty) return;
 
     final stroke = Paint()
       ..color = color
@@ -268,6 +375,8 @@ class _MiniSparklinePainter extends CustomPainter {
         : null;
     Paint? dotPaint;
 
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(0, 0, size.width, size.height));
     for (final points in runs) {
       if (points.length == 1) {
         dotPaint ??= Paint()..color = color;
@@ -276,7 +385,9 @@ class _MiniSparklinePainter extends CustomPainter {
         canvas.drawCircle(points.first, isEndDot ? 2.5 : 2.2, dotPaint);
         continue;
       }
-      final path = _monotoneCubicPath(points);
+      final path = smooth
+          ? buildMonotoneSmoothPath(points)
+          : buildStraightChartPath(points);
       if (fillPaint != null) {
         final area = Path.from(path)
           ..lineTo(points.last.dx, size.height)
@@ -290,51 +401,7 @@ class _MiniSparklinePainter extends CustomPainter {
       dotPaint ??= Paint()..color = color;
       canvas.drawCircle(runs.last.last, 2.5, dotPaint);
     }
-  }
-
-  /// Harmonic-mean monotone cubic Hermite spline (Fritsch-Carlson): produces
-  /// fluid C1 curves without stair-stepping or overshooting local extrema.
-  static Path _monotoneCubicPath(List<Offset> pts) {
-    final n = pts.length;
-    final path = Path()..moveTo(pts.first.dx, pts.first.dy);
-    if (n == 2) {
-      path.lineTo(pts[1].dx, pts[1].dy);
-      return path;
-    }
-
-    final secants = List<double>.filled(n - 1, 0);
-    for (var i = 0; i < n - 1; i++) {
-      final dx = pts[i + 1].dx - pts[i].dx;
-      secants[i] = dx == 0 ? 0 : (pts[i + 1].dy - pts[i].dy) / dx;
-    }
-
-    final tangents = List<double>.filled(n, 0);
-    tangents[0] = secants[0];
-    tangents[n - 1] = secants[n - 2];
-    for (var i = 1; i < n - 1; i++) {
-      final d0 = secants[i - 1];
-      final d1 = secants[i];
-      if (d0 * d1 <= 0) {
-        tangents[i] = 0;
-      } else {
-        tangents[i] = (2 * d0 * d1) / (d0 + d1);
-      }
-    }
-
-    for (var i = 0; i < n - 1; i++) {
-      final p0 = pts[i];
-      final p1 = pts[i + 1];
-      final dx = p1.dx - p0.dx;
-      path.cubicTo(
-        p0.dx + dx / 3,
-        p0.dy + tangents[i] * dx / 3,
-        p1.dx - dx / 3,
-        p1.dy - tangents[i + 1] * dx / 3,
-        p1.dx,
-        p1.dy,
-      );
-    }
-    return path;
+    canvas.restore();
   }
 
   @override
@@ -344,10 +411,23 @@ class _MiniSparklinePainter extends CustomPainter {
       old.fill != fill ||
       old.showEndDot != showEndDot ||
       old.ceiling != ceiling ||
-      !_sameValues(old._tail, _tail);
+      old.binary != binary ||
+      old.smooth != smooth ||
+      old.timeWindow != timeWindow ||
+      !_sameValues(old._tail, _tail) ||
+      !_sameInts(old._tailTimes, _tailTimes);
 
   static bool _sameValues(List<double?> a, List<double?> b) {
     if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  static bool _sameInts(List<int>? a, List<int>? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
       if (a[i] != b[i]) return false;
     }

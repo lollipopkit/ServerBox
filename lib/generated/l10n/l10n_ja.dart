@@ -7504,6 +7504,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get routeFailedAddFallback => '予備ルートを追加';
 
   @override
+  String get smoothChart => '滑らかなグラフ';
+
+  @override
+  String get smoothChartTip => 'メトリクス履歴の折れ線を直線ではなく滑らかな曲線で描画する';
+
+  @override
   String get pluginSudoAuthFailed => 'sudo 認証に失敗したか、このアカウントに sudo 権限がありません。';
 
   @override

@@ -1,43 +1,50 @@
 import FileProvider
 import UniformTypeIdentifiers
 
-/// Each installed Linux system as a folder in the Files app (#1855), served
-/// in place from the App Group: nothing is copied, and what the guest writes
-/// is what the Files app opens.
+/// Unified `ServerBox` location in the iOS Files app (#2428), served in place
+/// from the App Group's `File Provider Storage`:
+/// - `Files/` -> `File Provider Storage/files` (local files root `Paths.file`)
+/// - `Linux/` -> `File Provider Storage/linux` (installed Linux rootfs trees)
 ///
-/// Mirrors Android's `LinuxDocumentsProvider`: the whole tree from `/`, links
-/// resolved as the guest resolves them, the app's bookkeeping out of reach.
+/// Nothing is copied on read, and what the app or guest writes is what the
+/// Files app opens. Every mutation goes through [DirHandle] (`openat`/`*at`,
+/// `O_NOFOLLOW`) so symlinks cannot escape their root.
 final class FileProviderExtension: NSFileProviderExtension {
     override func item(for identifier: NSFileProviderItemIdentifier) throws -> NSFileProviderItem {
-        if identifier == .rootContainer { return RootItem() }
-        return try LinuxItem(LinuxFS.Doc(identifier))
+        switch try ProviderNode(identifier) {
+        case .root: return RootItem()
+        case .linuxSection: return LinuxSectionItem()
+        case .target(let target, let legacyIdentifier):
+            return try LinuxItem(target, identifierOverride: legacyIdentifier)
+        }
     }
 
-    /// Where the item's bytes are: through any link, since a link opened as a
-    /// host path would be resolved against the device's `/`. An item reached
-    /// through one therefore comes back from [persistentIdentifierForItem] as
-    /// the file it names, which is the same file.
+    /// Where the item's bytes live: through any link, since a link opened as a
+    /// host path would be resolved against the device's `/`.
     override func urlForItem(withPersistentIdentifier identifier: NSFileProviderItemIdentifier) -> URL? {
-        guard identifier != .rootContainer,
-              let doc = try? LinuxFS.Doc(identifier),
-              let host = try? doc.readable()
-        else { return nil }
-        return URL(fileURLWithPath: host)
+        guard let node = try? ProviderNode(identifier) else { return nil }
+        switch node {
+        case .root:
+            return nil
+        case .linuxSection:
+            try? LinuxFS.ensureContainer()
+            return ProviderStorage.kind(LinuxFS.container.path) == S_IFDIR
+                ? LinuxFS.container
+                : nil
+        case .target(let target, _):
+            guard let host = try? target.readable() else { return nil }
+            return URL(fileURLWithPath: host)
+        }
     }
 
     override func persistentIdentifierForItem(at url: URL) -> NSFileProviderItemIdentifier? {
-        let base = Self.unprefixed(LinuxFS.container.path)
-        let path = Self.unprefixed(url.standardizedFileURL.path)
-        guard path.hasPrefix(base + "/") else { return nil }
-        let rest = path.dropFirst(base.count + 1)
-        let system = String(rest.prefix { $0 != "/" })
-        guard LinuxFS.isSystem(system) else { return nil }
-        return LinuxFS.Doc(system: system, path: GuestPath.normalize(String(rest.dropFirst(system.count)))).identifier
-    }
-
-    /// `/private/var/…` and `/var/…` are one place.
-    private static func unprefixed(_ path: String) -> String {
-        path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path
+        guard let route = ProviderRoute.fromHostPath(
+            url.standardizedFileURL.path,
+            filesRoot: FilesFS.container.standardizedFileURL.path,
+            linuxRoot: LinuxFS.container.standardizedFileURL.path,
+            isSystem: LinuxFS.isSystem
+        ) else { return nil }
+        return NSFileProviderItemIdentifier(route.rawIdentifier)
     }
 
     // In place: the file is always there, so nothing is downloaded, and a
@@ -48,9 +55,33 @@ final class FileProviderExtension: NSFileProviderExtension {
     }
 
     override func startProvidingItem(at url: URL, completionHandler: @escaping (Error?) -> Void) {
-        // Only what can be read through: a FIFO would block its reader.
-        let kind = LinuxFS.kind(url.path)
-        completionHandler(kind == S_IFREG || kind == S_IFDIR ? nil : NSFileProviderError(.noSuchItem))
+        // Validate ownership and sandbox boundaries via the provider route so
+        // symlinks, `.installed`, and `.staging` cannot slip through `lstat`.
+        guard let id = persistentIdentifierForItem(at: url),
+              let node = try? ProviderNode(id)
+        else {
+            completionHandler(NSFileProviderError(.noSuchItem))
+            return
+        }
+        switch node {
+        case .root:
+            completionHandler(NSFileProviderError(.noSuchItem))
+        case .linuxSection:
+            try? LinuxFS.ensureContainer()
+            let ok = ProviderStorage.kind(LinuxFS.container.path) == S_IFDIR
+                && ProviderStorage.within(LinuxFS.container.path, url.path)
+            completionHandler(ok ? nil : NSFileProviderError(.noSuchItem))
+        case .target(let target, _):
+            // Only what can be read through: a FIFO would block its reader.
+            guard let host = try? target.readable(),
+                  let kind = ProviderStorage.kind(host),
+                  kind == S_IFREG || kind == S_IFDIR
+            else {
+                completionHandler(NSFileProviderError(.noSuchItem))
+                return
+            }
+            completionHandler(nil)
+        }
     }
 
     override func itemChanged(at url: URL) {}
@@ -58,10 +89,13 @@ final class FileProviderExtension: NSFileProviderExtension {
     override func stopProvidingItem(at url: URL) {}
 
     override func enumerator(for containerItemIdentifier: NSFileProviderItemIdentifier) throws -> NSFileProviderEnumerator {
-        switch containerItemIdentifier {
-        case .rootContainer: return ListingEnumerator.systems()
-        case .workingSet: return ListingEnumerator.empty()
-        default: return ListingEnumerator.children(of: try LinuxFS.Doc(containerItemIdentifier))
+        if containerItemIdentifier == .workingSet {
+            return ListingEnumerator.empty()
+        }
+        switch try ProviderNode(containerItemIdentifier) {
+        case .root: return ListingEnumerator.sections()
+        case .linuxSection: return ListingEnumerator.systems()
+        case .target(let target, _): return ListingEnumerator.children(of: target)
         }
     }
 
@@ -73,7 +107,7 @@ final class FileProviderExtension: NSFileProviderExtension {
         completionHandler: @escaping (NSFileProviderItem?, Error?) -> Void
     ) {
         run(completionHandler) {
-            let parent = try LinuxFS.Doc(parentItemIdentifier)
+            let parent = try ProviderNode.target(parentItemIdentifier)
             let (dir, host) = try parent.directory()
             let name = try parent.checkChild(directoryName, in: host)
             if dir.kind(name) != nil { throw NSFileProviderError(.filenameCollision) }
@@ -88,12 +122,17 @@ final class FileProviderExtension: NSFileProviderExtension {
         completionHandler: @escaping (NSFileProviderItem?, Error?) -> Void
     ) {
         run(completionHandler) {
-            let parent = try LinuxFS.Doc(parentItemIdentifier)
+            let parent = try ProviderNode.target(parentItemIdentifier)
             let (dir, host) = try parent.directory()
             let scoped = fileURL.startAccessingSecurityScopedResource()
             defer { if scoped { fileURL.stopAccessingSecurityScopedResource() } }
-            let name = LinuxFS.freeName(in: dir, try parent.checkChild(fileURL.lastPathComponent, in: host))
-            try dir.publish(name, staging: try LinuxFS.staging()) { try $0.importItem(fileURL, as: $1) }
+            let name = ProviderStorage.freeName(
+                in: dir,
+                try parent.checkChild(fileURL.lastPathComponent, in: host)
+            )
+            try dir.publish(name, staging: try ProviderStorage.staging()) {
+                try $0.importItem(fileURL, as: $1)
+            }
             return try LinuxItem(parent.child(name))
         }
     }
@@ -104,9 +143,11 @@ final class FileProviderExtension: NSFileProviderExtension {
         completionHandler: @escaping (NSFileProviderItem?, Error?) -> Void
     ) {
         run(completionHandler) {
-            let doc = try LinuxFS.Doc(itemIdentifier)
-            let parent = LinuxFS.Doc(system: doc.system, path: GuestPath.parent(doc.path))
-            return try move(doc, into: parent, as: itemName)
+            let target = try ProviderNode.target(itemIdentifier)
+            guard let parent = target.parentTarget else {
+                throw NSFileProviderError(.noSuchItem)
+            }
+            return try move(target, into: parent, as: itemName)
         }
     }
 
@@ -117,9 +158,15 @@ final class FileProviderExtension: NSFileProviderExtension {
         completionHandler: @escaping (NSFileProviderItem?, Error?) -> Void
     ) {
         run(completionHandler) {
-            let doc = try LinuxFS.Doc(itemIdentifier)
-            let parent = try LinuxFS.Doc(parentItemIdentifier)
-            return try move(doc, into: parent, as: newName ?? GuestPath.name(doc.path))
+            let target = try ProviderNode.target(itemIdentifier)
+            guard !target.isTop else { throw NSFileProviderError(.noSuchItem) }
+            let parent = try ProviderNode.target(parentItemIdentifier)
+            return try move(
+                target,
+                into: parent,
+                as: newName ?? target.name,
+                trimName: newName != nil
+            )
         }
     }
 
@@ -128,7 +175,7 @@ final class FileProviderExtension: NSFileProviderExtension {
         completionHandler: @escaping (Error?) -> Void
     ) {
         do {
-            let (dir, name, _) = try LinuxFS.Doc(itemIdentifier).entry()
+            let (dir, name, _) = try ProviderNode.target(itemIdentifier).entry()
             try dir.remove(name)
             completionHandler(nil)
         } catch {
@@ -138,22 +185,40 @@ final class FileProviderExtension: NSFileProviderExtension {
 
     // MARK: - Helpers
 
-    /// Moves the entry [doc] names itself — a link stays a link — to [name]
-    /// in [parent]. Between two systems a copy and then a delete: they are
-    /// separate trees, and the copy is whole before the original goes.
-    private func move(_ doc: LinuxFS.Doc, into parent: LinuxFS.Doc, as newName: String) throws -> NSFileProviderItem {
-        let (from, entry, fromHost) = try doc.entry()
+    /// Moves the entry [target] names itself — a link stays a link — to [newName]
+    /// in [parent]. Between two trees (`Files` <-> `Linux`, or two Linux systems)
+    /// copies atomically via staging and then removes the original.
+    private func move(
+        _ target: ProviderTarget,
+        into parent: ProviderTarget,
+        as newName: String,
+        trimName: Bool = true
+    ) throws -> NSFileProviderItem {
+        let (from, entry, fromHost) = try target.entry()
         let (into, intoHost) = try parent.directory()
-        let name = try parent.checkChild(newName, in: intoHost)
+        let name = try parent.checkChild(newName, in: intoHost, trim: trimName)
         // Not into itself: `mv a a/b` would detach the tree.
         let toHost = intoHost + "/" + name
+        if target.sameTree(as: parent), toHost == fromHost {
+            return try LinuxItem(target)
+        }
         guard toHost != fromHost, !toHost.hasPrefix(fromHost + "/") else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
-        if parent.system == doc.system {
+        if target.sameTree(as: parent) {
             try from.rename(entry, to: into, as: name)
         } else {
-            try into.publish(name, staging: try LinuxFS.staging()) { try from.copy(entry, to: $0, as: $1) }
+            // Never copy raw Linux guest symlinks into `Files/`, where the main
+            // app reads files via host `dart:io` without `GuestPath` clamping.
+            let allowSymlinks: Bool
+            if case .files = parent {
+                allowSymlinks = false
+            } else {
+                allowSymlinks = true
+            }
+            try into.publish(name, staging: try ProviderStorage.staging()) {
+                try from.copy(entry, to: $0, as: $1, allowSymlinks: allowSymlinks)
+            }
             try from.remove(entry)
         }
         return try LinuxItem(parent.child(name))

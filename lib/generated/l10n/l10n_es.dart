@@ -7933,6 +7933,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get routeFailedAddFallback => 'Añadir ruta alternativa';
 
   @override
+  String get smoothChart => 'Gráficos suavizados';
+
+  @override
+  String get smoothChartTip =>
+      'Dibujar las líneas del historial de métricas con curvas suaves en lugar de segmentos rectos';
+
+  @override
   String get pluginSudoAuthFailed =>
       'Error de autenticación con sudo o esta cuenta no tiene permiso para usar sudo.';
 

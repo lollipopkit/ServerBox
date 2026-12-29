@@ -105,8 +105,22 @@ class _MapBackend implements FileBackend {
   final occupied = <String>{};
 
   @override
-  Future<FileEntry?> stat(String path, {bool followLinks = false}) async =>
-      null;
+  Future<FileEntry?> stat(String path, {bool followLinks = false}) async {
+    if (failWith case final error?) throw error;
+    if (tree.containsKey(path)) {
+      final slash = path.lastIndexOf('/');
+      final name = slash < 0 ? path : path.substring(slash + 1);
+      return _dir(name.isEmpty ? '/' : name);
+    }
+    final slash = path.lastIndexOf('/');
+    if (slash < 0) return null;
+    final parent = slash == 0 ? '/' : path.substring(0, slash);
+    final name = path.substring(slash + 1);
+    for (final entry in tree[parent] ?? const <FileEntry>[]) {
+      if (entry.name == name) return entry;
+    }
+    return null;
+  }
 
   @override
   Future<String> resolvePath(String path) async => path;
@@ -167,6 +181,8 @@ final anySelected = find.textContaining(
     FileRef Function(String path)? refOf,
     String? Function(FileEntry entry, String fullPath)? labelOf,
     double textScale = 1,
+    bool refreshOnResume = false,
+    Stream<void> Function(String path)? watchDirectory,
   }) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -186,6 +202,8 @@ final anySelected = find.textContaining(
               root: root,
               refOf: refOf,
               labelOf: labelOf,
+              refreshOnResume: refreshOnResume,
+              watchDirectory: watchDirectory,
             ),
           ),
         ),
@@ -1626,5 +1644,369 @@ final anySelected = find.textContaining(
     backend.gate!.complete();
     await tester.pumpAndSettle();
     expect(find.text('b.txt'), findsOneWidget);
+  });
+
+  testWidgets('refreshes listing on app resume when refreshOnResume is enabled', (
+    tester,
+  ) async {
+    final backend = _MapBackend({
+      '/': [_file('a.txt')],
+    });
+    await pump(tester, backend, refreshOnResume: true);
+    expect(find.text('a.txt'), findsOneWidget);
+    expect(find.text('from-files.txt'), findsNothing);
+
+    backend.tree['/'] = [_file('a.txt'), _file('from-files.txt')];
+    for (final state in const [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.text('from-files.txt'), findsOneWidget);
+  });
+
+  testWidgets('watches directory for external edits and pauses while backgrounded', (
+    tester,
+  ) async {
+    final backend = _MapBackend({
+      '/': [_file('a.txt')],
+    });
+    var activeWatchers = 0;
+    final controllers = <StreamController<void>>[];
+
+    Stream<void> watch(String _) {
+      final ctrl = StreamController<void>.broadcast(
+        onListen: () => activeWatchers++,
+        onCancel: () => activeWatchers--,
+      );
+      controllers.add(ctrl);
+      return ctrl.stream;
+    }
+
+    await pump(
+      tester,
+      backend,
+      refreshOnResume: true,
+      watchDirectory: watch,
+    );
+    expect(activeWatchers, 1);
+
+    backend.tree['/'] = [_file('a.txt'), _file('live.txt')];
+    controllers.last.add(null);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.text('live.txt'), findsOneWidget);
+
+    // Backgrounding releases the directory watch handle; resuming reattaches.
+    for (final state in const [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    expect(activeWatchers, 0);
+
+    for (final state in const [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+    expect(activeWatchers, 1);
+
+    // Unmounting disposes the watcher cleanly.
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(activeWatchers, 0);
+
+    for (final c in controllers) {
+      await c.close();
+    }
+  });
+
+  testWidgets('retreats to nearest surviving ancestor when current dir is deleted externally', (
+    tester,
+  ) async {
+    final backend = _MapBackend({
+      '/': [_dir('parent')],
+      '/parent': [_dir('child'), _file('sibling.txt')],
+      '/parent/child': [_file('inside.txt')],
+    });
+    await pump(tester, backend, refreshOnResume: true);
+
+    await tester.tap(find.text('parent'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('child'));
+    await tester.pumpAndSettle();
+    expect(find.text('inside.txt'), findsOneWidget);
+
+    // Delete `/parent/child` externally while backgrounded.
+    backend.tree.remove('/parent/child');
+    backend.tree['/parent'] = [_file('sibling.txt')];
+
+    for (final state in const [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.text('sibling.txt'), findsOneWidget);
+    expect(find.text('inside.txt'), findsNothing);
+
+    // Back from `/parent` must jump directly to `/` (not no-op onto `/parent`
+    // or revisit the deleted `/parent/child`).
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+    expect(find.text('parent'), findsOneWidget);
+    expect(find.text('sibling.txt'), findsNothing);
+  });
+
+  testWidgets('retreats across multiple deleted ancestors and prunes back history', (
+    tester,
+  ) async {
+    final backend = _MapBackend({
+      '/': [_dir('parent'), _file('root.txt')],
+      '/parent': [_dir('child')],
+      '/parent/child': [_dir('leaf')],
+      '/parent/child/leaf': [_file('deep.txt')],
+    });
+    await pump(tester, backend, refreshOnResume: true);
+
+    await tester.tap(find.text('parent'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('child'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('leaf'));
+    await tester.pumpAndSettle();
+    expect(find.text('deep.txt'), findsOneWidget);
+
+    // Remove the entire `/parent` subtree externally.
+    backend.tree
+      ..remove('/parent/child/leaf')
+      ..remove('/parent/child')
+      ..remove('/parent');
+    backend.tree['/'] = [_file('root.txt')];
+
+    for (final state in const [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.text('root.txt'), findsOneWidget);
+    // Back button is a no-op because deleted ancestors were pruned from history.
+    final listsAtRoot = backend.listed.length;
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+    expect(backend.listed.length, listsAtRoot);
+    expect(find.text('root.txt'), findsOneWidget);
+  });
+
+  testWidgets('does not reattach directory watcher on background refresh', (
+    tester,
+  ) async {
+    final backend = _MapBackend({
+      '/': [_file('a.txt')],
+    });
+    var activeWatchers = 0;
+    final controllers = <StreamController<void>>[];
+
+    Stream<void> watch(String _) {
+      final ctrl = StreamController<void>.broadcast(
+        onListen: () => activeWatchers++,
+        onCancel: () => activeWatchers--,
+      );
+      controllers.add(ctrl);
+      return ctrl.stream;
+    }
+
+    await pump(tester, backend, refreshOnResume: true, watchDirectory: watch);
+    expect(activeWatchers, 1);
+
+    for (final state in const [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    expect(activeWatchers, 0);
+
+    // Triggering a refresh while paused must not reopen a directory watch handle.
+    await tester.tap(find.byIcon(Icons.refresh));
+    await tester.pumpAndSettle();
+    expect(activeWatchers, 0);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    for (final c in controllers) {
+      await c.close();
+    }
+  });
+
+  testWidgets('reattaches watcher after stream closes with onDone', (
+    tester,
+  ) async {
+    final backend = _MapBackend({
+      '/': [_file('a.txt')],
+    });
+    var watchCalls = 0;
+    final controllers = <StreamController<void>>[];
+
+    Stream<void> watch(String _) {
+      watchCalls++;
+      final ctrl = StreamController<void>.broadcast();
+      controllers.add(ctrl);
+      return ctrl.stream;
+    }
+
+    await pump(tester, backend, watchDirectory: watch);
+    expect(watchCalls, 1);
+
+    // Simulate an active watcher delivering an event then closing cleanly;
+    // browser schedules a refresh and reattaches a fresh watcher.
+    controllers.first.add(null);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    await controllers.first.close();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(watchCalls, greaterThanOrEqualTo(2));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    for (final c in controllers.skip(1)) {
+      await c.close();
+    }
+  });
+
+  testWidgets('external refresh surfaces non-missing stat errors instead of retreating', (
+    tester,
+  ) async {
+    final backend = _MapBackend({
+      '/': [_dir('locked')],
+      '/locked': [_file('secret.txt')],
+    });
+    await pump(tester, backend, refreshOnResume: true);
+
+    await tester.tap(find.text('locked'));
+    await tester.pumpAndSettle();
+    expect(find.text('secret.txt'), findsOneWidget);
+
+    final listsBefore = backend.listed.length;
+    backend.failWith = const FileSystemException(
+      'Permission denied',
+      '/locked',
+      OSError('EACCES', 13),
+    );
+    for (final state in const [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+
+    // Stayed on `/locked`, actually re-listed it, and surfaced the permission
+    // error rather than silently retreating to `/`.
+    expect(backend.listed.length, greaterThan(listsBefore));
+    expect(backend.listed.last, '/locked');
+    expect(find.textContaining('Permission denied'), findsOneWidget);
+  });
+
+  testWidgets('manual refresh cancels pending watch debounce', (tester) async {
+    final backend = _MapBackend({
+      '/': [_file('a.txt')],
+    });
+    final ctrl = StreamController<void>.broadcast();
+    addTearDown(ctrl.close);
+
+    await pump(
+      tester,
+      backend,
+      watchDirectory: (_) => ctrl.stream,
+    );
+    final initialLists = backend.listed.length;
+
+    // Trigger watch event then immediately manually refresh before debounce fires.
+    ctrl.add(null);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.byIcon(Icons.refresh));
+    await tester.pumpAndSettle();
+    final afterManual = backend.listed.length;
+    expect(afterManual, initialLists + 1);
+
+    // Waiting past the original 150ms debounce window does not trigger a second list.
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(backend.listed.length, afterManual);
+  });
+
+  testWidgets('retries directory watcher after leaving and returning to a closed path', (
+    tester,
+  ) async {
+    final backend = _MapBackend({
+      '/': [_dir('sub')],
+      '/sub': [_file('x.txt')],
+    });
+    final watchCounts = <String, int>{};
+    final controllers = <StreamController<void>>[];
+
+    Stream<void> watch(String path) {
+      watchCounts[path] = (watchCounts[path] ?? 0) + 1;
+      final ctrl = StreamController<void>.broadcast();
+      controllers.add(ctrl);
+      // First watch on `/` closes immediately without emitting any events.
+      if (path == '/' && watchCounts[path] == 1) {
+        unawaited(ctrl.close());
+      }
+      return ctrl.stream;
+    }
+
+    await pump(tester, backend, watchDirectory: watch);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    // Suppression prevents retry loop while staying on `/`.
+    expect(watchCounts['/'], 1);
+
+    // Navigating away clears the suppression for `/`.
+    await tester.tap(find.text('sub'));
+    await tester.pumpAndSettle();
+    expect(watchCounts['/sub'], 1);
+
+    // Returning to `/` retries watching it.
+    await tester.tap(find.text('..'));
+    await tester.pumpAndSettle();
+    expect(watchCounts['/'], 2);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    for (final c in controllers) {
+      await c.close();
+    }
   });
 }

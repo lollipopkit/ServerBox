@@ -133,5 +133,139 @@ fm.createFile(atPath: real + "/b", contents: Data([2]))
 check((try? top.rename("a", to: top, as: "b")) == nil, "rename replaced a file")
 check(fm.contents(atPath: real + "/b") == Data([2]), "rename changed the target")
 
+// Cross-tree copy with `allowSymlinks: false` refuses guest symlinks.
+try top.makeDirectory("link-src")
+try fm.createSymbolicLink(atPath: real + "/link-src/abs", withDestinationPath: "/usr/bin/mawk")
+check((try? top.copy("link-src", to: top, as: "link-dst", allowSymlinks: false)) == nil,
+      "copied symlink when allowSymlinks is false")
+try? top.remove("link-src")
+try? top.remove("link-dst")
+
+// ProviderRoute: identifier encoding, decoding, and host-path mapping.
+eq(ProviderRoute.files(path: "/").rawIdentifier, "files:/")
+eq(ProviderRoute.files(path: "srv-1//a/../b.txt").rawIdentifier, "files:/srv-1/b.txt")
+eq(ProviderRoute.linuxSection.rawIdentifier, "linux:")
+eq(ProviderRoute.linux(system: "alpine", path: "/").rawIdentifier, "linux:alpine:/")
+eq(ProviderRoute.linux(system: "alpine", path: "/etc/hosts").rawIdentifier, "linux:alpine:/etc/hosts")
+
+check(ProviderRoute.parse("files:/") == .files(path: "/"), "parse files root")
+check(ProviderRoute.parse("files:/a/b") == .files(path: "/a/b"), "parse files child")
+check(ProviderRoute.parse("files:/../a") == .files(path: "/a"), "parse files clamped")
+check(ProviderRoute.parse("files:relative") == nil, "reject non-absolute files route")
+check(ProviderRoute.parse("files:") == nil, "reject empty files route")
+check(ProviderRoute.parse("linux:") == .linuxSection, "parse linux section")
+check(ProviderRoute.parse("linux:alpine:/") == .linux(system: "alpine", path: "/"), "parse linux root")
+check(ProviderRoute.parse("linux:alpine:/etc/hosts") == .linux(system: "alpine", path: "/etc/hosts"), "parse linux child")
+check(ProviderRoute.parse("linux:alpine:") == nil, "reject empty linux path")
+check(ProviderRoute.parse("linux:alpine:relative") == nil, "reject non-absolute linux path")
+check(ProviderRoute.parse("linux:missing-colon") == nil, "reject malformed linux route")
+check(ProviderRoute.parse("linux::/etc") == nil, "reject empty linux system")
+check(ProviderRoute.parse("alpine:/etc/hosts") == nil, "canonical parse rejects legacy unprefixed linux route")
+check(ProviderRoute.parse(":/etc") == nil, "reject empty system")
+check(ProviderRoute.parse("nonsense") == nil, "reject plain string")
+
+// Legacy compatibility: previously issued `<system>:<path>` identifiers remain
+// resolvable while canonical identifiers report `isLegacy == false`.
+if let compat = ProviderRoute.parseCompatible("alpine:/etc/hosts") {
+    check(compat.route == .linux(system: "alpine", path: "/etc/hosts") && compat.isLegacy,
+          "parseCompatible resolves legacy linux child")
+} else {
+    check(false, "parseCompatible failed on legacy linux child")
+}
+if let compatRoot = ProviderRoute.parseCompatible("alpine:/") {
+    check(compatRoot.route == .linux(system: "alpine", path: "/") && compatRoot.isLegacy,
+          "parseCompatible resolves legacy linux root")
+} else {
+    check(false, "parseCompatible failed on legacy linux root")
+}
+if let compatCanonical = ProviderRoute.parseCompatible("linux:alpine:/etc/hosts") {
+    check(compatCanonical.route == .linux(system: "alpine", path: "/etc/hosts") && !compatCanonical.isLegacy,
+          "parseCompatible keeps canonical linux non-legacy")
+} else {
+    check(false, "parseCompatible failed on canonical linux")
+}
+check(ProviderRoute.parseCompatible("alpine:relative") == nil, "parseCompatible rejects relative legacy path")
+check(ProviderRoute.parseCompatible("files:relative") == nil, "parseCompatible rejects malformed files route")
+check(ProviderRoute.parseCompatible("linux:alpine:relative") == nil, "parseCompatible rejects malformed linux route")
+
+let groupBase = "/private/var/mobile/Containers/Shared/AppGroup/TEST-UUID/File Provider Storage"
+let filesBase = groupBase + "/files"
+let linuxBase = groupBase + "/linux"
+let installed: (String) -> Bool = { $0 == "alpine" || $0 == "ubuntu" }
+
+check(
+    ProviderRoute.fromHostPath(filesBase, filesRoot: filesBase, linuxRoot: linuxBase, isSystem: installed)
+        == .files(path: "/"),
+    "map files root"
+)
+check(
+    ProviderRoute.fromHostPath(
+        "/var/mobile/Containers/Shared/AppGroup/TEST-UUID/File Provider Storage/files/",
+        filesRoot: filesBase, linuxRoot: linuxBase, isSystem: installed
+    ) == .files(path: "/"),
+    "map unprefixed files root with trailing slash"
+)
+check(
+    ProviderRoute.fromHostPath(
+        filesBase + "/srv-1/log.txt",
+        filesRoot: filesBase, linuxRoot: linuxBase, isSystem: installed
+    ) == .files(path: "/srv-1/log.txt"),
+    "map files child"
+)
+check(
+    ProviderRoute.fromHostPath(
+        filesBase + "/../linux/alpine",
+        filesRoot: filesBase, linuxRoot: linuxBase, isSystem: installed
+    ) == .linux(system: "alpine", path: "/"),
+    "collapse .. before prefix matching"
+)
+check(
+    ProviderRoute.fromHostPath(
+        groupBase + "/files_other/a.txt",
+        filesRoot: filesBase, linuxRoot: linuxBase, isSystem: installed
+    ) == nil,
+    "do not match sibling prefix of files"
+)
+check(
+    ProviderRoute.fromHostPath(linuxBase, filesRoot: filesBase, linuxRoot: linuxBase, isSystem: installed)
+        == .linuxSection,
+    "map linux section root"
+)
+check(
+    ProviderRoute.fromHostPath(
+        linuxBase + "/alpine",
+        filesRoot: filesBase, linuxRoot: linuxBase, isSystem: installed
+    ) == .linux(system: "alpine", path: "/"),
+    "map linux system root"
+)
+check(
+    ProviderRoute.fromHostPath(
+        linuxBase + "/alpine/.installed",
+        filesRoot: filesBase, linuxRoot: linuxBase, isSystem: installed
+    ) == nil,
+    "reject linux .installed marker"
+)
+check(
+    ProviderRoute.fromHostPath(
+        "/var/mobile/Containers/Shared/AppGroup/TEST-UUID/File Provider Storage/linux/ubuntu/etc/hosts",
+        filesRoot: filesBase, linuxRoot: linuxBase, isSystem: installed
+    ) == .linux(system: "ubuntu", path: "/etc/hosts"),
+    "map linux system child without /private"
+)
+check(
+    ProviderRoute.fromHostPath(
+        linuxBase + "/.staging/tmp",
+        filesRoot: filesBase, linuxRoot: linuxBase, isSystem: installed
+    ) == nil,
+    "reject staging under linux"
+)
+check(
+    ProviderRoute.fromHostPath(
+        groupBase + "/.staging/tmp",
+        filesRoot: filesBase, linuxRoot: linuxBase, isSystem: installed
+    ) == nil,
+    "reject top-level staging"
+)
+
 print(failures == 0 ? "ok" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

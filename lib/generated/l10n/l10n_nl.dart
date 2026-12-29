@@ -7895,6 +7895,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get routeFailedAddFallback => 'Alternatieve route toevoegen';
 
   @override
+  String get smoothChart => 'Vloeiende grafieken';
+
+  @override
+  String get smoothChartTip =>
+      'Teken historische metrieklijnen met vloeiende curven in plaats van rechte lijnstukken';
+
+  @override
   String get pluginSudoAuthFailed =>
       'Sudo-authenticatie is mislukt of dit account mag sudo niet uitvoeren.';
 

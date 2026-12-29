@@ -2188,6 +2188,8 @@
   "routeFailedSetupHop": "配置代理 / 跳板",
   "routeFailedSetupTailscale": "配置 Tailscale",
   "routeFailedAddFallback": "添加备用路由",
+  "smoothChart": "平滑图表",
+  "smoothChartTip": "使用平滑曲线绘制指标历史折线，而非直线连接",
   "pluginSudoAuthFailed": "sudo 认证失败，或当前账号无 sudo 权限。",
   "pluginSudoAuthFailedFor": "sudo 认证失败，或账号 {user} 无 sudo 权限。",
   "pluginSudoUnavailable": "此主机无法使用 sudo。"

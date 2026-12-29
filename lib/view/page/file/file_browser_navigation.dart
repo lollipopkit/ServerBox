@@ -272,6 +272,7 @@ extension _Navigation on _FileBrowserPageState {
   /// Forgets what the listing just left behind: its names, joined onto the
   /// directory now open, are files nobody picked there.
   void _moved() {
+    _watchClosedPath = null;
     _clearSelection();
     _shown = const [];
   }

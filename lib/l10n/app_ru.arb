@@ -2188,6 +2188,8 @@
   "routeFailedSetupHop": "Настроить прокси / jump",
   "routeFailedSetupTailscale": "Настроить Tailscale",
   "routeFailedAddFallback": "Добавить запасной маршрут",
+  "smoothChart": "Плавные графики",
+  "smoothChartTip": "Рисовать линии истории метрик плавными кривыми вместо прямых отрезков",
   "pluginSudoAuthFailed": "Ошибка аутентификации sudo или у этой учётной записи нет прав sudo.",
   "pluginSudoAuthFailedFor": "Ошибка аутентификации sudo или у учётной записи {user} нет прав sudo.",
   "pluginSudoUnavailable": "sudo недоступен на этом хосте."

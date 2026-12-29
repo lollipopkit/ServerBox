@@ -10,7 +10,20 @@ import 'package:server_box/src/rust/api/file.dart' as native_file;
 /// No connection, no authentication, and no failure worth retrying: what this
 /// cannot do, it cannot do because the OS said so.
 class LocalFileBackend implements FileBackend {
-  const LocalFileBackend();
+  const LocalFileBackend({this.notifyMutations = true});
+
+  /// Whether mutations through this backend invoke [onMutated].
+  ///
+  /// Disabled by inline transfers (`FileTransferStatus`) so staging thousands
+  /// of files under `.sb-part-*` does not spam platform notifications; the
+  /// transfer notifier signals the final destination once on completion.
+  final bool notifyMutations;
+
+  /// Optional main-isolate callback notified with the affected directory path
+  /// after a local mutation (`mkdir`, `remove`, `rename`, `write`). Left null
+  /// in background transfer isolates so platform channels are never invoked off
+  /// the root isolate.
+  static void Function(String nativeDir)? onMutated;
 
   /// This device's whole filesystem, so nothing to narrow to.
   @override
@@ -151,8 +164,11 @@ class LocalFileBackend implements FileBackend {
   FileBackend withoutEscalation() => this;
 
   @override
-  Future<void> mkdir(String path) =>
-      Directory(_native(path)).create(recursive: false);
+  Future<void> mkdir(String path) async {
+    final native = _native(path);
+    await Directory(native).create(recursive: false);
+    _notifyFileProvider(p.dirname(native));
+  }
 
   @override
   Future<void> remove(String path, {bool recursive = false}) async {
@@ -160,6 +176,9 @@ class LocalFileBackend implements FileBackend {
     final type = await FileSystemEntity.type(native, followLinks: false);
     if (type == FileSystemEntityType.directory) {
       await Directory(native).delete(recursive: recursive);
+      // Report the removed directory itself so ancestor signaling covers both
+      // the directory (if open in Files) and its parent.
+      _notifyFileProvider(native);
       return;
     }
     // A link is deleted, never followed: removing what it points at is not
@@ -167,25 +186,53 @@ class LocalFileBackend implements FileBackend {
     await Link(native).exists()
         ? await Link(native).delete()
         : await File(native).delete();
+    _notifyFileProvider(p.dirname(native));
   }
 
   @override
   Future<void> rename(String from, String to, {bool replace = true}) async {
-    if (!replace) {
-      return isCaseOnlyRename(from, to)
-          ? renameCaseOnly(this, from, to)
-          : _renameNoReplace(from, to);
-    }
     final native = _native(from);
     final target = _native(to);
-    final type = await FileSystemEntity.type(native, followLinks: false);
-    if (type == FileSystemEntityType.directory) {
-      await Directory(native).rename(target);
+    final isDir =
+        await FileSystemEntity.type(native, followLinks: false) ==
+        FileSystemEntityType.directory;
+    if (!replace) {
+      if (isCaseOnlyRename(from, to)) {
+        // `renameCaseOnly` delegates to two `rename` calls on `this`, which
+        // already emit mutation notifications.
+        return renameCaseOnly(this, from, to);
+      }
+      await _renameNoReplace(from, to);
+      _notifyRenameDirs(native, target, isDir: isDir);
       return;
     }
+    if (isDir) {
+      await Directory(native).rename(target);
+      _notifyRenameDirs(native, target, isDir: true);
+      return;
+    }
+    final type = await FileSystemEntity.type(native, followLinks: false);
     await (type == FileSystemEntityType.link
         ? Link(native).rename(target)
         : File(native).rename(target));
+    _notifyRenameDirs(native, target, isDir: false);
+  }
+
+  void _notifyRenameDirs(String from, String to, {required bool isDir}) {
+    if (isDir) {
+      _notifyFileProvider(from);
+      if (to != from) _notifyFileProvider(to);
+      return;
+    }
+    final fromDir = p.dirname(from);
+    final toDir = p.dirname(to);
+    _notifyFileProvider(fromDir);
+    if (toDir != fromDir) _notifyFileProvider(toDir);
+  }
+
+  void _notifyFileProvider(String nativeDir) {
+    if (!notifyMutations) return;
+    onMutated?.call(nativeDir);
   }
 
   /// [from] to [to] unless anything is at [to] via `sbm_fs::rename_no_replace`
@@ -271,6 +318,7 @@ class LocalFileBackend implements FileBackend {
       } else {
         await _renameNoReplace(stagingPosix, path);
       }
+      _notifyFileProvider(p.dirname(native));
       if (stagedEntry != null) onWrittenEntry?.call(stagedEntry);
     } catch (_) {
       // A failed write leaves nothing behind, including its own leftovers.

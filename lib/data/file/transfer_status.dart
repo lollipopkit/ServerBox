@@ -118,6 +118,11 @@ class FileTransferStatus {
   /// transfer reported it. Null before it opens one and after it renames.
   String? stagingPath;
 
+  /// Whether an empty `TransferStaging` signal arrived, meaning the staged
+  /// payload was already renamed into the destination (even if a concurrent
+  /// cancellation stops the transfer before it emits `finished`).
+  bool committedToDestination = false;
+
   /// A replaced tree moved aside while its replacement is renamed in, as
   /// `commitStagedTree` reported it. Null outside that window, and after it
   /// only when the tree could not be put back (`ReplacedAsideException`).
@@ -293,16 +298,22 @@ class FileTransferStatus {
   /// copy; one still recorded here is one the copy failed to put back, named
   /// in its error.
   void _discardStaging() {
-    if (_activeJob.to is! LocalFileRef) return;
+    final to = _activeJob.to;
+    if (to is! LocalFileRef) return;
     final staging = stagingPath;
     final aside = this.aside;
     stagingPath = null;
     this.aside = null;
+    if (aside == null && staging == null) return;
+    final notifyPath = LocalFileBackend.nativePath(
+      _activeJob.isDir ? to.path : to.parentPath,
+    );
     unawaited(() async {
       // First: a replaced tree whose target is missing goes back before its
       // would-be replacement is removed.
       if (aside != null) await _restoreAside(aside);
       if (staging != null) await _remove(staging);
+      LocalFileBackend.onMutated?.call(notifyPath);
     }());
   }
 
@@ -559,7 +570,7 @@ class FileTransferStatus {
   FileBackend _backendFor(FileRef ref) {
     if (backendFactory case final factory?) return factory(ref);
     return switch (ref) {
-      LocalFileRef() => const LocalFileBackend(),
+      LocalFileRef() => const LocalFileBackend(notifyMutations: false),
       MonitorFileRef() => MonitorFileBackend.forRef(ref),
       SshFileRef() => throw StateError('SFTP transfers run in an isolate'),
     };
@@ -735,7 +746,12 @@ class FileTransferStatus {
         spentTime = d;
       case final TransferStaging val:
         // An empty path means "renamed into place, nothing left to clean up".
-        stagingPath = val.path.isEmpty ? null : val.path;
+        if (val.path.isEmpty) {
+          stagingPath = null;
+          committedToDestination = true;
+        } else {
+          stagingPath = val.path;
+        }
       case final TransferLeftOut val:
         leftOut = val.paths;
       case final TransferDestinationFailure val:

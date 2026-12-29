@@ -2188,6 +2188,8 @@
   "routeFailedSetupHop": "Configurer proxy / rebond",
   "routeFailedSetupTailscale": "Configurer Tailscale",
   "routeFailedAddFallback": "Ajouter une route de secours",
+  "smoothChart": "Graphiques lissés",
+  "smoothChartTip": "Tracer les lignes d’historique des métriques avec des courbes lissées plutôt que des segments droits",
   "pluginSudoAuthFailed": "Échec de l'authentification sudo ou ce compte n'est pas autorisé à utiliser sudo.",
   "pluginSudoAuthFailedFor": "Échec de l'authentification sudo ou le compte {user} n'est pas autorisé à utiliser sudo.",
   "pluginSudoUnavailable": "sudo n'est pas disponible sur cet hôte."

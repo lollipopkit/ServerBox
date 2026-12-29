@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:server_box/core/local/files.dart';
 import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
@@ -77,10 +78,16 @@ class _LocalFilePageState extends ConsumerState<LocalFilePage> {
               ? null
               : (handle, entry, path) =>
                     _openFile(handle, entry, path, forceEditor: false),
+          refreshOnResume: true,
+          watchDirectory:
+              FileSystemEntity.isWatchSupported ? _watchDirectory : null,
         ),
       ),
     );
   }
+
+  static Stream<void> _watchDirectory(String path) =>
+      Directory(LocalFileBackend.nativePath(path)).watch().map((_) {});
 
   Widget _framed(Widget child) => widget.args?.actionsSink != null
       ? child
@@ -90,7 +97,7 @@ class _LocalFilePageState extends ConsumerState<LocalFilePage> {
         );
 
   List<BarAction> _actions(FileBrowserHandle handle) => [
-    if (isDesktop)
+    if (isDesktop || isIOS)
       BarAction(
         icon: Icons.folder_open_outlined,
         label: libL10n.open,
@@ -157,6 +164,7 @@ class _LocalFilePageState extends ConsumerState<LocalFilePage> {
       await File(picked).copy(
         LocalFileBackend.nativePath('${handle.path}/$name'),
       );
+      LocalFileBackend.onMutated?.call(destination.path);
     } catch (e) {
       // Every other mutating action goes through the browser's `_run`, which
       // reports what went wrong. This one is the page's own, and without this
@@ -177,6 +185,15 @@ class _LocalFilePageState extends ConsumerState<LocalFilePage> {
     final resolved = await resolveRegularFile(_backend, entry, fullPath);
     if (resolved == null || !mounted) return;
     final native = LocalFileBackend.nativePath(fullPath);
+    String? resolvedNative;
+    if (entry.kind == FileKind.link) {
+      try {
+        resolvedNative = LocalFileBackend.nativePath(
+          await _backend.resolvePath(fullPath),
+        );
+      } catch (_) {}
+      if (!mounted) return;
+    }
 
     await openLocalPreviewOrEditor(
       context,
@@ -191,6 +208,14 @@ class _LocalFilePageState extends ConsumerState<LocalFilePage> {
           title: entry.name,
           onSave: (_) {
             Toast.show(libL10n.saved);
+            final parentDir = p.dirname(native);
+            LocalFileBackend.onMutated?.call(parentDir);
+            if (resolvedNative != null) {
+              final targetDir = p.dirname(resolvedNative);
+              if (targetDir != parentDir) {
+                LocalFileBackend.onMutated?.call(targetDir);
+              }
+            }
             handle.refresh();
             return true;
           },

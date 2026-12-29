@@ -7850,6 +7850,13 @@ class AppLocalizationsFa extends AppLocalizations {
   String get routeFailedAddFallback => 'افزودن مسیر جایگزین';
 
   @override
+  String get smoothChart => 'نمودارهای نرم';
+
+  @override
+  String get smoothChartTip =>
+      'رسم خطوط تاریخچه معیارها با منحنی‌های نرم به‌جای پاره‌خط‌های مستقیم';
+
+  @override
   String get pluginSudoAuthFailed =>
       'احراز هویت sudo ناموفق بود یا این حساب مجوز اجرای sudo را ندارد.';
 

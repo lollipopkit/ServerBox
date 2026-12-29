@@ -83,6 +83,34 @@ class BrowsePath {
     return true;
   }
 
+  /// Replaces the current path with [target] (within [root]) without pushing
+  /// the departed path onto back history, e.g. when a directory disappears
+  /// externally and the browser retreats to the nearest surviving ancestor.
+  ///
+  /// Also prunes any back-history entries under [missingRoot] (defaulting to
+  /// the departed path), collapses adjacent duplicates, and removes trailing
+  /// entries equal to the new current path so `goBack` never stalls or revisits
+  /// a deleted directory.
+  bool replaceCurrent(String target, {String? missingRoot}) {
+    final normalized = _normalize(target);
+    if (!_isWithin(normalized, root) || normalized == _path) return false;
+    final pruned = _normalize(missingRoot ?? _path);
+    _path = normalized;
+    final cleaned = <String>[];
+    for (final entry in _history) {
+      if (_isWithin(entry, pruned)) continue;
+      if (cleaned.isNotEmpty && cleaned.last == entry) continue;
+      cleaned.add(entry);
+    }
+    while (cleaned.isNotEmpty && cleaned.last == _path) {
+      cleaned.removeLast();
+    }
+    _history
+      ..clear()
+      ..addAll(cleaned);
+    return true;
+  }
+
   /// [target] as this would open it, or null when it is outside [root].
   ///
   /// What [goTo] decides, without moving — for a completion, which has to

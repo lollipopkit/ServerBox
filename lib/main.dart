@@ -36,6 +36,7 @@ import 'package:server_box/core/tty.dart';
 import 'package:server_box/core/utils/sandbox_import.dart';
 import 'package:server_box/core/utils/store_recovery.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
+import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/model/server/dist_license.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/app_mcp/app_mcp.dart';
@@ -229,8 +230,10 @@ Future<void> initApp(
   // `PathDir` belongs to other apps on fl_lib, and creating them here would
   // only leave empty directories beside the boxes.
   //
-  // `iosFilesApp`: the device's files are what the Files app lists under On My
-  // iPhone (`UIFileSharingEnabled`), so the app's own data is not there.
+  // `iosFilesApp` + `iosFileProviderAppGroup`: keeps the app's own data in
+  // Application Support and serves local user files from the App Group's
+  // `File Provider Storage/files`, unified with `Linux/` under the `ServerBox`
+  // File Provider location in the iOS Files app.
   //
   // `bakName` is versioned on purpose. Sync is a single shared file on
   // iCloud/WebDAV/LK Cloud, and a build that cannot read the
@@ -262,7 +265,13 @@ Future<void> initApp(
         dirs: const {PathDir.img, PathDir.font, PathDir.cache},
         fileInUserDocuments: false,
         iosFilesApp: true,
+        iosFileProviderAppGroup: Miscs.iosAppGroup,
       );
+      if (isIOS) {
+        LocalFileBackend.onMutated = (dir) =>
+            unawaited(MethodChans.fileProviderChanged(path: dir));
+        unawaited(MethodChans.fileProviderChanged());
+      }
       await CrashLog.attach(Paths.doc.joinPath('logs'));
     }(),
     () async {

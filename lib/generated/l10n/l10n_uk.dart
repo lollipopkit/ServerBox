@@ -7886,6 +7886,13 @@ class AppLocalizationsUk extends AppLocalizations {
   String get routeFailedAddFallback => 'Додати резервний маршрут';
 
   @override
+  String get smoothChart => 'Плавні графіки';
+
+  @override
+  String get smoothChartTip =>
+      'Малювати лінії історії метрик плавними кривими замість прямих відрізків';
+
+  @override
   String get pluginSudoAuthFailed =>
       'Помилка автентифікації sudo або цей обліковий запис не має прав sudo.';
 

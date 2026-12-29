@@ -13262,6 +13262,18 @@ abstract class AppLocalizations {
   /// **'Add fallback route'**
   String get routeFailedAddFallback;
 
+  /// Setting title for drawing metric history charts with smooth curves.
+  ///
+  /// In en, this message translates to:
+  /// **'Smooth charts'**
+  String get smoothChart;
+
+  /// Help text for the smooth charts setting.
+  ///
+  /// In en, this message translates to:
+  /// **'Draw metric history lines with smooth curves instead of straight segments'**
+  String get smoothChartTip;
+
   /// Error when sudo authentication fails or the account lacks sudo privileges for a plugin root command.
   ///
   /// In en, this message translates to:

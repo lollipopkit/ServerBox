@@ -11,7 +11,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:fl_chart/fl_chart.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,6 +30,7 @@ import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
+import 'package:server_box/view/page/server/chart.dart';
 import 'package:server_box/view/page/server/detail/detail_parts.dart';
 import 'package:server_box/view/page/server/detail/focus_parts.dart';
 import 'package:server_box/view/page/server/detail/info_card.dart';
@@ -412,7 +412,7 @@ void main() {
     // nine minutes ago, so the window is nine minutes of which all but the
     // first moments are empty: a band drawn from the samples' own extent, or
     // across the whole plot, lands somewhere else entirely.
-    final chart = find.byType(LineChart);
+    final chart = find.byType(MetricChartPlot);
     final plot = tester.getRect(chart.first);
     // The band itself, not its label: the label is centred in it and says
     // nothing about where it starts.

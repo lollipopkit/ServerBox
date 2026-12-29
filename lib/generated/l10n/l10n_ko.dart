@@ -7509,6 +7509,12 @@ class AppLocalizationsKo extends AppLocalizations {
   String get routeFailedAddFallback => '예비 경로 추가';
 
   @override
+  String get smoothChart => '부드러운 차트';
+
+  @override
+  String get smoothChartTip => '메트릭 기록 선을 직선 구간 대신 부드러운 곡선으로 그립니다';
+
+  @override
   String get pluginSudoAuthFailed => 'sudo 인증에 실패했거나 이 계정에 sudo 권한이 없습니다.';
 
   @override

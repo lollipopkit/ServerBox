@@ -91,3 +91,118 @@ enum GuestPath {
         return out
     }
 }
+
+/// Platform-independent identifier encoding, decoding, and host-path mapping
+/// for the unified `ServerBox` File Provider (`Files/` and `Linux/`).
+///
+/// Identifier layout:
+/// - `files:<path>` — local files root (`files:/`) and its descendants
+/// - `linux:` — the `Linux/` container listing installed rootfs instances
+/// - `linux:<system>:<path>` — an entry inside an installed Linux system
+enum ProviderRoute: Equatable {
+    static let filesPrefix = "files:"
+    static let linuxPrefix = "linux:"
+    static let filesRootRaw = "files:/"
+    static let linuxSectionRaw = "linux:"
+
+    case files(path: String)
+    case linuxSection
+    case linux(system: String, path: String)
+
+    var rawIdentifier: String {
+        switch self {
+        case .files(let path):
+            return "\(Self.filesPrefix)\(GuestPath.normalize(path))"
+        case .linuxSection:
+            return Self.linuxSectionRaw
+        case .linux(let system, let path):
+            return "\(Self.linuxPrefix)\(system):\(GuestPath.normalize(path))"
+        }
+    }
+
+    static func parse(_ raw: String) -> ProviderRoute? {
+        if raw == linuxSectionRaw {
+            return .linuxSection
+        }
+        if raw.hasPrefix(linuxPrefix) {
+            let rest = raw.dropFirst(linuxPrefix.count)
+            guard let at = rest.firstIndex(of: ":"), at != rest.startIndex else {
+                return nil
+            }
+            let system = String(rest[..<at])
+            let path = String(rest[rest.index(after: at)...])
+            guard path.hasPrefix("/") else { return nil }
+            return .linux(system: system, path: GuestPath.normalize(path))
+        }
+        if raw.hasPrefix(filesPrefix) {
+            let rest = String(raw.dropFirst(filesPrefix.count))
+            guard rest.hasPrefix("/") else { return nil }
+            return .files(path: GuestPath.normalize(rest))
+        }
+        return nil
+    }
+
+    /// Parses canonical identifiers and also accepts previously issued legacy
+    /// `<system>:<path>` Linux identifiers (e.g. `alpine:/etc/hosts`) so
+    /// persistent identifiers cached by iOS before the unified root remain
+    /// resolvable.
+    static func parseCompatible(_ raw: String) -> (route: ProviderRoute, isLegacy: Bool)? {
+        if let canonical = parse(raw) {
+            return (canonical, false)
+        }
+        guard !raw.hasPrefix(filesPrefix), !raw.hasPrefix(linuxPrefix) else {
+            return nil
+        }
+        guard let at = raw.firstIndex(of: ":"), at != raw.startIndex else {
+            return nil
+        }
+        let system = String(raw[..<at])
+        let path = String(raw[raw.index(after: at)...])
+        guard path.hasPrefix("/") else { return nil }
+        return (.linux(system: system, path: GuestPath.normalize(path)), true)
+    }
+
+    /// Maps a host filesystem path under `File Provider Storage/{files,linux}`
+    /// back to its provider route, or `nil` when outside both roots or
+    /// targeting a Linux system's `.installed` marker.
+    static func fromHostPath(
+        _ hostPath: String,
+        filesRoot: String,
+        linuxRoot: String,
+        linuxMarker: String = ".installed",
+        isSystem: (String) -> Bool
+    ) -> ProviderRoute? {
+        let path = canonical(hostPath)
+        let filesBase = canonical(filesRoot)
+        if path == filesBase {
+            return .files(path: "/")
+        }
+        if path.hasPrefix(filesBase + "/") {
+            let rel = String(path.dropFirst(filesBase.count))
+            return .files(path: GuestPath.normalize(rel))
+        }
+
+        let linuxBase = canonical(linuxRoot)
+        if path == linuxBase {
+            return .linuxSection
+        }
+        if path.hasPrefix(linuxBase + "/") {
+            let rest = path.dropFirst(linuxBase.count + 1)
+            let system = String(rest.prefix { $0 != "/" })
+            guard isSystem(system) else { return nil }
+            let inner = GuestPath.normalize(String(rest.dropFirst(system.count)))
+            if inner == "/\(linuxMarker)" { return nil }
+            return .linux(system: system, path: inner)
+        }
+        return nil
+    }
+
+    /// Collapses `.`/`..`/repeated separators and strips `/private`
+    /// (macOS/iOS `/private/var` == `/var`).
+    static func canonical(_ rawPath: String) -> String {
+        let normalized = GuestPath.normalize(rawPath)
+        return normalized.hasPrefix("/private/")
+            ? String(normalized.dropFirst("/private".count))
+            : normalized
+    }
+}
