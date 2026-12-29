@@ -311,6 +311,11 @@ class AppLocalizationsRu extends AppLocalizations {
       'Удалённому Monitor нужен HTTPS, если для него не разрешён HTTP.';
 
   @override
+  String monitorPlaintextNotPeer(String host, String account) {
+    return '$host is not a $account Tailscale peer, so plain HTTP there would leave the encrypted tunnel. Allow HTTP for this server, or use the peer\'s tailnet address.';
+  }
+
+  @override
   String get monitorAllowInsecureHttp => 'Разрешить HTTP';
 
   @override

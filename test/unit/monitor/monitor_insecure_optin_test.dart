@@ -77,9 +77,33 @@ void main() {
           reason: url,
         );
       }
-      // Peers unknown: fail closed.
+      // Peers unknown: no warning. A cold start has no status yet, and the
+      // dial layer still refuses plaintext it cannot prove is a peer.
       final node = monitorNodeAt('http://100.64.0.10:3770', via: hop.id);
-      expect(node.needsInsecureOptInVia(hop), isTrue);
+      expect(node.needsInsecureOptInVia(hop), isFalse);
+      expect(
+        plaintextOptIn(node.url, firstHop: hop),
+        PlaintextOptIn.unknown,
+      );
+    });
+
+    test('a decorated IP literal is a name, not a peer', () {
+      const hop = TailscaleNode(id: 'ts', accountId: 'acct');
+      const peers = {'100.64.0.10', 'fd7a:115c:a1e0::10'};
+      for (final url in [
+        'http://100.64.0.10.:3770',
+        'http://[fd7a:115c:a1e0::10%25en0]:3770',
+      ]) {
+        expect(
+          plaintextOptIn(
+            Uri.parse(url),
+            firstHop: hop,
+            tailscalePeerHostsByAccountId: const {'acct': peers},
+          ),
+          PlaintextOptIn.needed,
+          reason: url,
+        );
+      }
     });
 
     test('any other first hop still needs it', () {

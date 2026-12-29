@@ -33,7 +33,6 @@ import 'package:server_box/core/tailscale/errors.dart';
 import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/core/utils/late_value.dart';
 import 'package:server_box/core/utils/secure_endpoint.dart';
-import 'package:server_box/core/utils/tailnet.dart' show isTailnetPeerHost;
 import 'package:server_box/core/utils/transport_failover.dart'
     show isSshAuthCancelled;
 import 'package:server_box/data/file/prompt_queue.dart';
@@ -58,6 +57,7 @@ final class DialTarget {
     this.user,
     this.originalHost,
     this.hookServer,
+    this.tailscalePeerOnly = false,
   });
 
   final String host;
@@ -67,9 +67,14 @@ final class DialTarget {
   final String? originalHost;
   final Spi? hookServer;
 
+  /// Whether a `TailscaleNode` hop must prove [host] is a peer before dialing.
+  /// See [openTransportChainForNode].
+  final bool tailscalePeerOnly;
+
   factory DialTarget.forNode(
     Node node, {
     required RouteDialContext context,
+    bool tailscalePeerOnly = false,
   }) {
     switch (node) {
       case SshNode():
@@ -89,6 +94,7 @@ final class DialTarget {
           hookServer: node.ownerServerId != null
               ? context.hookServersById[node.ownerServerId!]
               : null,
+          tailscalePeerOnly: tailscalePeerOnly,
         );
       case MonitorNode():
         final useTls =
@@ -99,6 +105,7 @@ final class DialTarget {
           port: port,
           nodeId: node.id,
           originalHost: node.name ?? node.url.host,
+          tailscalePeerOnly: tailscalePeerOnly,
         );
       case ProxyNode():
         return DialTarget(
@@ -106,6 +113,7 @@ final class DialTarget {
           port: node.port,
           nodeId: node.id,
           originalHost: node.name ?? node.host,
+          tailscalePeerOnly: tailscalePeerOnly,
         );
       case TailscaleNode() ||
           TailcatNode() ||
@@ -823,6 +831,7 @@ final class TailscaleNodeDialer implements NodeDialer {
         host,
         next.port,
         timeout: dialTimeout,
+        peerOnly: next.tailscalePeerOnly,
         stateRoot: context.tailscaleStateRoot,
       );
       final sock = await _raceCancel(
@@ -832,6 +841,14 @@ final class TailscaleNodeDialer implements NodeDialer {
       );
       return SshSocketRouteTransport(sock);
     } on TailscaleErr catch (e, s) {
+      // The bridge refuses plaintext that is not a peer of this account:
+      // configuration, not a network failure, so no other route can help.
+      if (e.type == TailscaleErrType.notPeer) {
+        throw RouteConfigurationException(
+          l10n.monitorPlaintextNotPeer(host, account.name),
+          nodeId: node.id,
+        );
+      }
       final isLocalHopError =
           e.isAuthDenial || e.type == TailscaleErrType.unavailable;
       throw NodeDialFailure(
@@ -1588,6 +1605,7 @@ Future<RouteTransport> openTransportChainForNode(
   required DialCancel cancel,
   Set<String> visited = const {},
   HopTraceCallback? onHopTrace,
+  bool tailscalePeerOnly = false,
 }) async {
   cancel.throwIfCancelled();
   if (visited.contains(destination.id)) {
@@ -1608,7 +1626,11 @@ Future<RouteTransport> openTransportChainForNode(
   }
   final nextVisited = {...visited, destination.id};
   final registry = context.dialers ?? NodeDialerRegistry.shared;
-  final target = DialTarget.forNode(destination, context: context);
+  final target = DialTarget.forNode(
+    destination,
+    context: context,
+    tailscalePeerOnly: tailscalePeerOnly,
+  );
 
   final viaId = destination.via;
   if (viaId == null) {
@@ -2222,14 +2244,19 @@ MonitorHttpClient buildMonitorClientForNode(
 }) {
   final via = node.via;
   final hop = via == null ? null : context.nodesById[via];
+  // A plaintext URL is encrypted only while it stays inside WireGuard. The
+  // bridge proves the destination is one of the account's peers before it
+  // dials and then dials that peer's IP through its netstack, so the link
+  // cannot fall back to the host network. `allowInsecure` skips that on
+  // purpose.
+  final plaintextOverTailnet = hop is TailscaleNode &&
+      !node.allowInsecure &&
+      !isSecureRemoteEndpoint(node.url);
   return MonitorHttpClient(
     node,
     pwd: context.monitorCredentialOf(node)?.pwd,
     connectTimeout: context.timeout,
-    // A `TailscaleNode` first hop can carry a plaintext URL inside WireGuard,
-    // so it needs no per-server opt-in. The opener proves that the destination
-    // is a peer of the account before the request (and its token) can be sent.
-    transportEncrypted: hop is TailscaleNode,
+    transportEncrypted: plaintextOverTailnet,
     transportOpener: via == null
         ? null
         : (uri, timeout, cancel) async {
@@ -2247,72 +2274,15 @@ MonitorHttpClient buildMonitorClientForNode(
                 nodeId: node.id,
               );
             }
-            final transport = await openTransportChainForNode(
+            return openTransportChainForNode(
               node,
               context: context.withTimeout(timeout),
               cancel: cancel ?? DialCancel(),
+              tailscalePeerOnly: plaintextOverTailnet,
               onHopTrace: onHopTrace,
             );
-            // A Tailscale hop is not enough on its own: `tsnet` sends a peer
-            // through its netstack and every other address over the host
-            // network, where the same link is plaintext. Check after the chain
-            // is open (the node is up, nothing has been sent) and before the
-            // transport reaches the caller.
-            if (hop is TailscaleNode &&
-                !node.allowInsecure &&
-                !isSecureRemoteEndpoint(node.url)) {
-              try {
-                await _requireTailnetPeer(node, hop, context, timeout);
-              } catch (_) {
-                transport.destroy();
-                rethrow;
-              }
-            }
-            return transport;
           },
   );
-}
-
-/// Refuses plaintext that the built-in tailnet would not actually carry.
-///
-/// `tsnet` sends a tailnet peer through its netstack, but every other address —
-/// a LAN address, a public host, a name it cannot resolve from the netmap —
-/// over the host network, where the link is plaintext. A `TailscaleNode` hop
-/// alone therefore proves nothing about the last hop.
-Future<void> _requireTailnetPeer(
-  MonitorNode node,
-  TailscaleNode hop,
-  RouteDialContext context,
-  Duration timeout,
-) async {
-  final account = context.tailscaleAccountsById[hop.accountId];
-  if (account == null) {
-    throw RouteConfigurationException(
-      'Tailscale account ${hop.accountId} for Monitor ${node.id} is missing',
-      nodeId: hop.id,
-    );
-  }
-  final Set<String> peers;
-  try {
-    peers = await TailscaleManager.shared.peerHostsForDial(
-      account,
-      timeout: timeout,
-    );
-  } on TailscaleErr catch (e) {
-    throw RouteConfigurationException(
-      'Could not read ${account.name} peers for Monitor ${node.id}: '
-      '${e.message}',
-      nodeId: hop.id,
-    );
-  }
-  if (!isTailnetPeerHost(node.url.host, peers)) {
-    throw RouteConfigurationException(
-      '${node.url.host} is not a ${account.name} peer, so plaintext HTTP there '
-      'would leave the tailnet. Enable Allow insecure HTTP for this server, or '
-      "use the peer's tailnet address.",
-      nodeId: node.id,
-    );
-  }
 }
 
 /// [run] on a one-shot client of the first of [endpoints] whose agent

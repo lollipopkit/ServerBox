@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,6 +27,7 @@ import (
 	"tailscale.com/envknob"
 	"tailscale.com/hostinfo"
 	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/netns"
 	"tailscale.com/tsnet"
 	"tailscale.com/types/logger"
@@ -46,6 +48,7 @@ const (
 	CodeEOF            int32 = -9
 	CodeIO             int32 = -10
 	CodeInternal       int32 = -11
+	CodeNotPeer        int32 = -12
 )
 
 // controlMarker names the file in a state directory recording the control
@@ -751,7 +754,7 @@ func (n *managedNode) statusJSON(timeout time.Duration) (string, int32) {
 	return string(raw), CodeOK
 }
 
-func (n *managedNode) dialTCP(host string, port int32, timeout time.Duration) (int32, int32, string) {
+func (n *managedNode) dialTCP(host string, port int32, timeout time.Duration, peerOnly bool) (int32, int32, string) {
 	host = strings.TrimSpace(host)
 	if host == "" || port < 1 || port > 65535 {
 		return 0, CodeInvalidArg, "invalid target host or port"
@@ -772,6 +775,16 @@ func (n *managedNode) dialTCP(host string, port int32, timeout time.Duration) (i
 	ctx, cancel := context.WithTimeout(n.nodeCtx, remaining)
 	defer cancel()
 
+	if peerOnly {
+		peer, code, why := n.peerAddrForDial(ctx, host)
+		if code != CodeOK {
+			return 0, code, why
+		}
+		// Dial the canonical tailnet IP, never the name: nothing is left for
+		// a resolver, host or netmap, to answer differently.
+		host = peer.String()
+	}
+
 	addr := net.JoinHostPort(host, strconv.Itoa(int(port)))
 	c, err := n.srv.Dial(ctx, "tcp", addr)
 	if err != nil {
@@ -787,6 +800,14 @@ func (n *managedNode) dialTCP(host string, port int32, timeout time.Duration) (i
 		}
 		return 0, CodeDialFailed, err.Error()
 	}
+	// tsnet sends a peer through its netstack, but a peer that left the netmap
+	// between the check and the dial falls back to SystemDial. The local
+	// address tells the two apart: only our own tailnet IP means the bytes
+	// stayed inside WireGuard.
+	if peerOnly && !n.ownTailnetAddr(c.LocalAddr()) {
+		_ = c.Close()
+		return 0, CodeNotPeer, "dial left the tailnet"
+	}
 
 	id := registerConn(n, c)
 	if id == 0 {
@@ -794,6 +815,101 @@ func (n *managedNode) dialTCP(host string, port int32, timeout time.Duration) (i
 		return 0, CodeInvalidHandle, "node closed"
 	}
 	return id, CodeOK, ""
+}
+
+// peerAddrForDial maps host to the canonical tailnet IP of one of the
+// account's peers, or explains why it is not one.
+//
+// Only what the netmap itself names is accepted: a tailnet IP in a peer's
+// TailscaleIPs, or (while MagicDNS is enabled) a peer's FQDN. Nothing is
+// resolved through DNS here: tsnet sends an address it cannot find in the
+// netmap over SystemDial, and a name may resolve anywhere.
+func (n *managedNode) peerAddrForDial(ctx context.Context, host string) (netip.Addr, int32, string) {
+	lc, err := n.srv.LocalClient()
+	if err != nil {
+		n.setError(err)
+		return netip.Addr{}, CodeInternal, err.Error()
+	}
+	st, err := lc.Status(ctx)
+	if err != nil {
+		if n.nodeCtx.Err() != nil {
+			return netip.Addr{}, CodeInvalidHandle, "node closed"
+		}
+		n.setError(err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return netip.Addr{}, CodeTimeout, err.Error()
+		}
+		return netip.Addr{}, CodeIO, err.Error()
+	}
+	peer, why := peerAddrInStatus(st, host)
+	if !peer.IsValid() {
+		return netip.Addr{}, CodeNotPeer, why
+	}
+	return peer, CodeOK, ""
+}
+
+func peerAddrInStatus(st *ipnstate.Status, host string) (netip.Addr, string) {
+	host = strings.TrimSpace(host)
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") && len(host) > 2 {
+		host = host[1 : len(host)-1]
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		// A zone id is kept by ParseAddr but not indexed by PeerForIP, so
+		// tsnet would fall back to SystemDial with the same string.
+		if addr.Zone() != "" {
+			return netip.Addr{}, fmt.Sprintf("%s carries a zone id, which tsnet does not index", host)
+		}
+		if st != nil {
+			for _, peer := range st.Peer {
+				for _, ip := range peer.TailscaleIPs {
+					if ip == addr {
+						return ip, ""
+					}
+				}
+			}
+		}
+		return netip.Addr{}, fmt.Sprintf("%s is not a Tailscale peer", host)
+	}
+	if host == "" {
+		return netip.Addr{}, "empty target host"
+	}
+	if st == nil || st.CurrentTailnet == nil || !st.CurrentTailnet.MagicDNSEnabled {
+		return netip.Addr{}, fmt.Sprintf("%s is not a tailnet IP and MagicDNS is off", host)
+	}
+	name := strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, peer := range st.Peer {
+		if peer.DNSName == "" ||
+			strings.ToLower(strings.TrimSuffix(peer.DNSName, ".")) != name {
+			continue
+		}
+		for _, ip := range peer.TailscaleIPs {
+			if ip.Is4() {
+				return ip, ""
+			}
+		}
+		if len(peer.TailscaleIPs) > 0 {
+			return peer.TailscaleIPs[0], ""
+		}
+	}
+	return netip.Addr{}, fmt.Sprintf("%s is not a MagicDNS peer", host)
+}
+
+// ownTailnetAddr reports whether addr is one of this node's tailnet IPs, which
+// is the local address of a connection that tsnet carried through its netstack.
+func (n *managedNode) ownTailnetAddr(addr net.Addr) bool {
+	if addr == nil {
+		return false
+	}
+	host, _, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	if err != nil || ip.Zone() != "" {
+		return false
+	}
+	v4, v6 := n.srv.TailscaleIPs()
+	return (v4.IsValid() && ip == v4) || (v6.IsValid() && ip == v6)
 }
 
 func registerConn(n *managedNode, c net.Conn) int32 {

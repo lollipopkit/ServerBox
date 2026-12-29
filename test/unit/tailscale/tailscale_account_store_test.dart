@@ -180,8 +180,9 @@ final class _FakeTailscaleEngine implements TailscaleEngine {
     int handle,
     String host,
     int port,
-    Duration timeout,
-  ) async {
+    Duration timeout, {
+    bool peerOnly = false,
+  }) async {
     dialedTargets.add((handle, host, port));
     return onDial?.call(handle, host, port) ?? _FakeConn();
   }

@@ -141,6 +141,7 @@ func sbm_ts_dial_tcp(
 	host *C.char,
 	port C.int32_t,
 	timeoutMs C.int32_t,
+	peerOnly C.int32_t,
 	outConnID *C.int32_t,
 	outErr **C.char,
 ) (ret C.int32_t) {
@@ -160,6 +161,7 @@ func sbm_ts_dial_tcp(
 		goStr(host),
 		int32(port),
 		time.Duration(timeoutMs)*time.Millisecond,
+		peerOnly != 0,
 	)
 	if code != CodeOK {
 		if outErr != nil && errMsg != "" {

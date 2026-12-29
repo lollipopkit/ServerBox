@@ -16,6 +16,9 @@ enum TailscaleErrType {
   internal,
   accountNotFound,
   unavailable,
+
+  /// `tsnet` would dial this address over the host network, not the tailnet.
+  notPeer,
 }
 
 /// Typed exception raised by userspace Tailscale operations.
@@ -50,6 +53,7 @@ final class TailscaleErr implements Exception {
     -9 => TailscaleErrType.eof,
     -10 => TailscaleErrType.io,
     -11 => TailscaleErrType.internal,
+    -12 => TailscaleErrType.notPeer,
     _ => TailscaleErrType.internal,
   };
 
@@ -72,6 +76,8 @@ final class TailscaleErr implements Exception {
       'Referenced Tailscale account was not found.',
     TailscaleErrType.unavailable =>
       'Userspace Tailscale runtime is unavailable on this build.',
+    TailscaleErrType.notPeer =>
+      'The destination is not a peer of this Tailscale account.',
   };
 
   /// Whether this failure represents an authentication or authorization stop

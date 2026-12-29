@@ -366,6 +366,18 @@
   "@monitorHttpsRequired": {
     "description": "User-facing label or message for monitor HTTPS required."
   },
+  "monitorPlaintextNotPeer": "{host} is not a {account} Tailscale peer, so plain HTTP there would leave the encrypted tunnel. Allow HTTP for this server, or use the peer's tailnet address.",
+  "@monitorPlaintextNotPeer": {
+    "description": "Refusal shown when a plaintext Monitor URL would not stay inside the built-in Tailscale tunnel.",
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "account": {
+        "type": "String"
+      }
+    }
+  },
   "monitorAllowInsecureHttp": "Allow HTTP",
   "@monitorAllowInsecureHttp": {
     "description": "User-facing label or message for monitor allow insecure HTTP."

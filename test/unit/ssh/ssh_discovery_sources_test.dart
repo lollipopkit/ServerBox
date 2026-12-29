@@ -271,8 +271,9 @@ final class _FakeStatusEngine implements TailscaleEngine {
     int handle,
     String host,
     int port,
-    Duration timeout,
-  ) {
+    Duration timeout, {
+    bool peerOnly = false,
+  }) {
     throw UnimplementedError();
   }
 

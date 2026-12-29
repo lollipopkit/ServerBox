@@ -149,25 +149,33 @@ final class WidgetMonitorClient: NSObject {
     /// other network. The app's built-in tailnet never carries their requests,
     /// so such addresses still need the server's own opt-in.
     private static func isSecurePlaintextHost(_ raw: String) -> Bool {
+        var name = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if name.hasPrefix("["), name.hasSuffix("]"), name.count > 2 {
+            name = String(name.dropFirst().dropLast())
+        }
+        if name.hasSuffix(".") { name.removeLast() }
+        if name.isEmpty { return false }
+        if name == "localhost" { return true }
+        return isLoopbackHost(raw)
+    }
+
+    /// `127.0.0.0/8`, `::1`, or an IPv4-mapped loopback address.
+    ///
+    /// Read as written: `127.0.0.1.` and `::1%en0` are names to the resolver
+    /// and to a tailnet dial, so they are not loopback either.
+    private static func isLoopbackHost(_ raw: String) -> Bool {
         var host = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if host.hasPrefix("["), host.hasSuffix("]"), host.count > 2 {
             host = String(host.dropFirst().dropLast())
         }
-        if host.hasSuffix(".") { host.removeLast() }
-        if host.isEmpty { return false }
-        if host == "localhost" { return true }
+        if host.isEmpty || host.hasSuffix(".") || host.contains("%") { return false }
         var v4 = in_addr()
         if inet_pton(AF_INET, host, &v4) == 1 {
             let bytes = withUnsafeBytes(of: &v4) { Array($0) }
             return bytes[0] == 127
         }
-        // A zone id belongs to an IPv6 literal only: `127.0.0.1%en0` is a name,
-        // not loopback, so its suffix must not be stripped.
-        let literal = host.contains(":")
-            ? (host.split(separator: "%", maxSplits: 1).first.map { String($0) } ?? host)
-            : host
         var v6 = in6_addr()
-        if inet_pton(AF_INET6, literal, &v6) == 1 {
+        if inet_pton(AF_INET6, host, &v6) == 1 {
             let bytes = withUnsafeBytes(of: &v6) { Array($0) }
             if bytes[0..<15].allSatisfy({ $0 == 0 }), bytes[15] == 1 {
                 return true

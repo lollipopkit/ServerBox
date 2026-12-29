@@ -9,18 +9,21 @@ import 'dart:io';
 /// (`tailnetWithoutTailscaleOrHop`). Whether a plaintext link is safe is decided
 /// by the route and by [isTailnetPeerHost], not by the address shape.
 ///
-/// Brackets, a trailing dot and an IPv6 zone id are accepted. The bare
-/// `ts.net` apex is not a host.
+/// Brackets are accepted, and a name may end with a dot. This is the hint the
+/// UI shows, so it also accepts an IPv6 zone id (`fd7a:…%utun0`) a user may
+/// type; the proof checks do not, because `tsnet` does not index one. An IP
+/// literal written with a trailing dot is a name to the resolver, not the
+/// address it spells. The bare `ts.net` apex is not a host.
 bool isTailnetHost(String rawHost) {
-  final host = normalizeHost(rawHost);
-  if (host.isEmpty) return false;
-  if (host.endsWith('.ts.net') &&
-      host.length > '.ts.net'.length &&
-      !host.startsWith('.') &&
-      !host.contains('..')) {
+  final name = normalizeHost(rawHost);
+  if (name.isEmpty) return false;
+  if (name.endsWith('.ts.net') &&
+      name.length > '.ts.net'.length &&
+      !name.startsWith('.') &&
+      !name.contains('..')) {
     return true;
   }
-  final bytes = _ipBytes(host);
+  final bytes = _hintIpBytes(rawHost);
   if (bytes == null) return false;
   if (bytes.length == 4) return _isTailnetV4(bytes);
   if (_isV4Mapped(bytes)) return _isTailnetV4(bytes.sublist(12));
@@ -43,11 +46,16 @@ bool isTailnetHost(String rawHost) {
 /// tailnet.
 bool isTailnetPeerHost(String rawHost, Set<String> peerHosts) {
   if (peerHosts.isEmpty) return false;
-  final host = normalizeHost(rawHost);
-  if (host.isEmpty) return false;
-  if (peerHosts.contains(host)) return true;
-  final wanted = _ipBytes(host);
-  if (wanted == null) return false;
+  final name = normalizeHost(rawHost);
+  if (name.isEmpty) return false;
+  final wanted = _ipBytes(rawHost);
+  if (wanted == null) {
+    // A trailing dot or zone id on an IP literal makes it a name, which may
+    // resolve anywhere; only a name listed as a MagicDNS peer may match.
+    if (InternetAddress.tryParse(name) != null) return false;
+    return peerHosts.contains(name);
+  }
+  if (peerHosts.contains(name)) return true;
   for (final peer in peerHosts) {
     final bytes = _ipBytes(peer);
     if (bytes != null && _sameAddress(wanted, bytes)) return true;
@@ -55,40 +63,65 @@ bool isTailnetPeerHost(String rawHost, Set<String> peerHosts) {
   return false;
 }
 
-/// Checks whether a host literal or IP address is loopback (`127.0.0.0/8`,
+/// Checks whether a host written as an IP address is loopback (`127.0.0.0/8`,
 /// `::1`, or an IPv4-mapped loopback address).
+///
+/// Read from the host as written, like [isTailnetPeerHost]: `127.0.0.1.` and
+/// `::1%lo0` are names, not loopback.
 bool isLoopbackHost(String rawHost) {
-  final host = normalizeHost(rawHost);
-  if (host.isEmpty) return false;
-  final bytes = _ipBytes(host);
+  final bytes = _ipBytes(rawHost);
   if (bytes == null) return false;
   if (bytes.length == 4) return bytes[0] == 127;
   if (_isV4Mapped(bytes)) return bytes[12] == 127;
   return bytes.sublist(0, 15).every((b) => b == 0) && bytes[15] == 1;
 }
 
-/// The form the checks above compare: lowercased, without IPv6 brackets or a
-/// trailing dot. Shared so a caller that compares a host to a name (such as
-/// `localhost`) sees the same spelling.
+/// The spelling names are compared in: lowercased, without IPv6 brackets or a
+/// final dot. Not the spelling an IP literal is read from: a caller comparing
+/// a host to a literal must pass the host as written to [isLoopbackHost] or
+/// [isTailnetPeerHost].
 String normalizeHost(String rawHost) {
-  var host = rawHost.trim().toLowerCase();
-  if (host.startsWith('[') && host.endsWith(']') && host.length > 2) {
-    host = host.substring(1, host.length - 1);
-  }
+  var host = _bareHost(rawHost);
   if (host.endsWith('.')) host = host.substring(0, host.length - 1);
   return host;
 }
 
-/// [host] as address bytes, or null when it is not an IP literal.
+String _bareHost(String rawHost) {
+  var host = rawHost.trim().toLowerCase();
+  if (host.startsWith('[') && host.endsWith(']') && host.length > 2) {
+    host = host.substring(1, host.length - 1);
+  }
+  return host;
+}
+
+/// [rawHost] as address bytes for [isTailnetHost]'s hint.
 ///
-/// A zone id belongs to an IPv6 literal only: `127.0.0.1%en0` is a name (which
-/// `getaddrinfo` may reject), not loopback, so it must not be stripped.
-List<int>? _ipBytes(String host) {
+/// Unlike [_ipBytes], an IPv6 zone id is dropped: it changes the interface, not
+/// the address space, so the address still looks like a tailnet one. A trailing
+/// dot is not dropped for an IP literal: the resolver may answer that name
+/// anywhere.
+List<int>? _hintIpBytes(String rawHost) {
+  var host = _bareHost(rawHost);
+  if (host.endsWith('.')) return null;
   final zone = host.indexOf('%');
-  if (zone < 0) return InternetAddress.tryParse(host)?.rawAddress;
-  final literal = host.substring(0, zone);
-  if (!literal.contains(':')) return null;
-  return InternetAddress.tryParse(literal)?.rawAddress;
+  if (zone >= 0) {
+    final literal = host.substring(0, zone);
+    if (!literal.contains(':')) return null;
+    host = literal;
+  }
+  return InternetAddress.tryParse(host)?.rawAddress;
+}
+
+/// [rawHost] as address bytes, or null when it is not an IP literal.
+///
+/// A trailing dot or a zone id is never stripped: `127.0.0.1.` is a name the
+/// resolver may answer with anything, and `fd7a:…%en0` keeps a zone that
+/// `tsnet`'s peer lookup does not index. Either would otherwise pass a check
+/// and then dial somewhere else.
+List<int>? _ipBytes(String rawHost) {
+  final host = _bareHost(rawHost);
+  if (host.isEmpty || host.endsWith('.') || host.contains('%')) return null;
+  return InternetAddress.tryParse(host)?.rawAddress;
 }
 
 bool _isV4Mapped(List<int> bytes) =>

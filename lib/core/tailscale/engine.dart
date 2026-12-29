@@ -145,8 +145,9 @@ abstract interface class TailscaleEngine {
     int handle,
     String host,
     int port,
-    Duration timeout,
-  );
+    Duration timeout, {
+    bool peerOnly = false,
+  });
 
   /// Validates a Tailcat `tc...` address via the native bridge.
   ///
@@ -392,11 +393,18 @@ final class NativeTailscaleEngine implements TailscaleEngine {
     int handle,
     String host,
     int port,
-    Duration timeout,
-  ) {
+    Duration timeout, {
+    bool peerOnly = false,
+  }) {
     final timeoutMs = timeout.inMilliseconds;
     return _dialInIsolate((b) {
-      final (c, id, dialErr) = b.dialTcp(handle, host, port, timeoutMs);
+      final (c, id, dialErr) = b.dialTcp(
+        handle,
+        host,
+        port,
+        timeoutMs,
+        peerOnly: peerOnly,
+      );
       if (c == 0) return (0, id, null, null);
       final (_, s) = b.getStateJson(handle);
       return (c, 0, dialErr ?? b.lastError(handle), s);

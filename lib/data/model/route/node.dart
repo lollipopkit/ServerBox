@@ -339,10 +339,13 @@ final class MonitorNode extends Node {
   /// route layer only keeps plaintext inside WireGuard when the destination is
   /// one of that account's peers ([tailscalePeerHostsByAccountId]); any other
   /// address falls back to the host network, so it still needs the opt-in.
-  /// An empty map means the peers are unknown: fail closed.
+  ///
+  /// An account missing from the map means its peers are not known yet, which
+  /// answers `false`: a cold start must not call a legitimate peer route
+  /// insecure. The dial layer proves the peer before any byte leaves.
   bool needsInsecureOptInVia(
     Node? firstHop, {
-    Map<String, Set<String>> tailscalePeerHostsByAccountId = const {},
+    Map<String, Set<String>>? tailscalePeerHostsByAccountId,
   }) => plaintextNeedsOptIn(
     url,
     allowInsecure: allowInsecure,
@@ -437,28 +440,63 @@ final class MonitorNode extends Node {
   String toString() => 'MonitorNode($id, $url, via=$via)';
 }
 
-/// Whether plaintext [url] still needs a per-server opt-in.
+/// What a plaintext Monitor link needs before the App may send its password.
+enum PlaintextOptIn {
+  /// HTTPS, loopback, or a proven tailnet peer.
+  notNeeded,
+
+  /// The built-in tailnet carries it, but no status has named that account's
+  /// peers yet. A cold start knows no peers, and a peer route must not look
+  /// like a misconfiguration: neither warn nor block on this alone.
+  unknown,
+
+  /// The link would leave the encrypted overlay: ask for the per-server opt-in.
+  needed,
+}
+
+/// [PlaintextOptIn] for [url] reached through [firstHop].
 ///
-/// True only when an opt-in is what would let [url] through: HTTPS, loopback,
-/// a malformed URL and a non-HTTP scheme all answer `false`. A `TailscaleNode`
-/// [firstHop] removes the need only when [url]'s host is one of that account's
-/// peers ([tailscalePeerHostsByAccountId]); every other destination leaves the
-/// netstack for the host network, where plaintext is not encrypted.
+/// HTTPS, loopback, a malformed URL and a non-HTTP scheme are
+/// [PlaintextOptIn.notNeeded]: no opt-in would change their answer. A
+/// `TailscaleNode` [firstHop] keeps the link encrypted only when [url]'s host
+/// is one of that account's peers ([tailscalePeerHostsByAccountId]); every
+/// other destination leaves the netstack for the host network, where plaintext
+/// is not encrypted.
+PlaintextOptIn plaintextOptIn(
+  Uri url, {
+  bool allowInsecure = false,
+  Node? firstHop,
+  Map<String, Set<String>>? tailscalePeerHostsByAccountId,
+}) {
+  if (isSecureRemoteEndpoint(url, allowInsecure: allowInsecure)) {
+    return PlaintextOptIn.notNeeded;
+  }
+  if (!isSecureRemoteEndpoint(url, allowInsecure: true)) {
+    return PlaintextOptIn.notNeeded;
+  }
+  final hop = firstHop;
+  if (hop is! TailscaleNode) return PlaintextOptIn.needed;
+  final peers = tailscalePeerHostsByAccountId?[hop.accountId];
+  if (peers == null) return PlaintextOptIn.unknown;
+  return isTailnetPeerHost(url.host, peers)
+      ? PlaintextOptIn.notNeeded
+      : PlaintextOptIn.needed;
+}
+
+/// Whether plaintext [url] needs the per-server opt-in, that is
+/// [plaintextOptIn] is [PlaintextOptIn.needed].
 bool plaintextNeedsOptIn(
   Uri url, {
   bool allowInsecure = false,
   Node? firstHop,
-  Map<String, Set<String>> tailscalePeerHostsByAccountId = const {},
-}) {
-  if (isSecureRemoteEndpoint(url, allowInsecure: allowInsecure)) return false;
-  if (!isSecureRemoteEndpoint(url, allowInsecure: true)) return false;
-  final hop = firstHop;
-  return hop is! TailscaleNode ||
-      !isTailnetPeerHost(
-        url.host,
-        tailscalePeerHostsByAccountId[hop.accountId] ?? const {},
-      );
-}
+  Map<String, Set<String>>? tailscalePeerHostsByAccountId,
+}) => plaintextOptIn(
+  url,
+  allowInsecure: allowInsecure,
+  firstHop: firstHop,
+  tailscalePeerHostsByAccountId: tailscalePeerHostsByAccountId,
+) ==
+    PlaintextOptIn.needed;
 
 /// SOCKS5 or HTTP CONNECT proxy hop.
 final class ProxyNode extends Node {

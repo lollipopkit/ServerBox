@@ -167,10 +167,13 @@ class WidgetFallbackTest {
         assertTrue(WidgetApi.isLoopbackHost("127.0.0.1"))
         assertTrue(WidgetApi.isLoopbackHost("::1"))
         assertFalse(WidgetApi.isLoopbackHost("128.0.0.1"))
-        // A zone id belongs to an IPv6 literal; an IPv4 spelling with one is a
-        // name, not loopback.
+        // Read as written: a zone id or a trailing dot makes the spelling a
+        // name to the resolver and to a tailnet dial, not the address it
+        // looks like, so neither is loopback.
         assertFalse(WidgetApi.isLoopbackHost("127.0.0.1%en0"))
-        assertTrue(WidgetApi.isLoopbackHost("::1%lo0"))
+        assertFalse(WidgetApi.isLoopbackHost("::1%lo0"))
+        assertFalse(WidgetApi.isLoopbackHost("127.0.0.1."))
+        assertTrue(WidgetApi.isLoopbackHost("[::1]"))
     }
 
     @Test

@@ -1776,8 +1776,9 @@ final class _StubTailscaleEngine implements TailscaleEngine {
     int handle,
     String host,
     int port,
-    Duration timeout,
-  ) => throw UnimplementedError();
+    Duration timeout, {
+    bool peerOnly = false,
+  }) => throw UnimplementedError();
 
   @override
   bool validateTailcatAddr(String address) => false;

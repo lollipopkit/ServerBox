@@ -54,6 +54,7 @@ typedef _DialTcpNative =
       ffi.Pointer<Utf8>,
       ffi.Int32,
       ffi.Int32,
+      ffi.Int32,
       ffi.Pointer<ffi.Int32>,
       ffi.Pointer<ffi.Pointer<Utf8>>,
     );
@@ -61,6 +62,7 @@ typedef _DialTcpDart =
     int Function(
       int,
       ffi.Pointer<Utf8>,
+      int,
       int,
       int,
       ffi.Pointer<ffi.Int32>,
@@ -380,13 +382,22 @@ final class TailscaleNativeBindings {
     int handle,
     String host,
     int port,
-    int timeoutMs,
-  ) {
+    int timeoutMs, {
+    bool peerOnly = false,
+  }) {
     final hostPtr = host.toNativeUtf8();
     final outConn = calloc<ffi.Int32>();
     final outErr = calloc<ffi.Pointer<Utf8>>();
     try {
-      final code = _dialTcp(handle, hostPtr, port, timeoutMs, outConn, outErr);
+      final code = _dialTcp(
+        handle,
+        hostPtr,
+        port,
+        timeoutMs,
+        peerOnly ? 1 : 0,
+        outConn,
+        outErr,
+      );
       final errPtr = outErr.value;
       String? error;
       if (errPtr != ffi.nullptr) {

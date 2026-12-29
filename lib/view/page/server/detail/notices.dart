@@ -336,10 +336,13 @@ ${err.message ?? 'null'}
       final peersByAccount = TailscaleManager.shared.cachedPeerHostsByAccount;
       final insecure = [
         for (final n in routeNodes)
-          if (n.needsInsecureOptInVia(
-            n.via == null ? null : nodesById[n.via],
-            tailscalePeerHostsByAccountId: peersByAccount,
-          ))
+          if (plaintextOptIn(
+                n.url,
+                allowInsecure: n.allowInsecure,
+                firstHop: n.via == null ? null : nodesById[n.via],
+                tailscalePeerHostsByAccountId: peersByAccount,
+              ) !=
+              PlaintextOptIn.notNeeded)
             n,
       ];
       final targets = insecure.isNotEmpty ? insecure : routeNodes;

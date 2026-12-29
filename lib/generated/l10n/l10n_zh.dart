@@ -290,6 +290,11 @@ class AppLocalizationsZh extends AppLocalizations {
       '连接远程 Monitor 默认需要 HTTPS，除非已在设置中允许明文 HTTP。';
 
   @override
+  String monitorPlaintextNotPeer(String host, String account) {
+    return '$host 不是 $account 的 Tailscale 对等节点，明文 HTTP 会离开加密隧道。请允许此服务器使用 HTTP，或改用该节点的 tailnet 地址。';
+  }
+
+  @override
   String get monitorAllowInsecureHttp => '允许 HTTP';
 
   @override
@@ -7676,6 +7681,11 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get monitorHttpsRequired => '遠端 Monitor 必須使用 HTTPS，除非已允許它使用 HTTP。';
+
+  @override
+  String monitorPlaintextNotPeer(String host, String account) {
+    return '$host 不是 $account 的 Tailscale 對等節點，明文 HTTP 會離開加密通道。請允許此伺服器使用 HTTP，或改用該節點的 tailnet 位址。';
+  }
 
   @override
   String get monitorAllowInsecureHttp => '允許 HTTP';

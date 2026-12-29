@@ -10,8 +10,6 @@ import 'package:server_box/core/ssh/control_master.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/core/tailscale/tailcat_addr.dart';
-import 'package:server_box/core/utils/secure_endpoint.dart';
-import 'package:server_box/core/utils/tailnet.dart' show isTailnetPeerHost;
 import 'package:server_box/data/model/route/credential.dart' as rc;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
@@ -723,18 +721,13 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
         final firstHop = _viaNodeId == null
             ? null
             : allNodes.firstWhereOrNull((n) => n.id == _viaNodeId);
-        final peerHosts = firstHop is TailscaleNode
-            ? (TailscaleManager.shared
-                      .cachedPeerHostsByAccount[firstHop.accountId] ??
-                  const <String>{})
-            : const <String>{};
-        final url = Uri.tryParse(rawUrl) ?? Uri();
-        final needsInsecure = isHttp &&
-            !isSecureRemoteEndpoint(
-              url,
-              encryptedTransport: firstHop is TailscaleNode &&
-                  isTailnetPeerHost(url.host, peerHosts),
-            );
+        final needsInsecure = plaintextNeedsOptIn(
+          Uri.tryParse(rawUrl) ?? Uri(),
+          allowInsecure: _allowInsecure,
+          firstHop: firstHop,
+          tailscalePeerHostsByAccountId:
+              TailscaleManager.shared.cachedPeerHostsByAccount,
+        );
         return [
           Input(
             controller: _urlCtrl,

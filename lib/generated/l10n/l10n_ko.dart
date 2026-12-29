@@ -296,6 +296,11 @@ class AppLocalizationsKo extends AppLocalizations {
       '원격 Monitor에는 HTTPS가 필요합니다. 해당 Monitor에 HTTP를 허용한 경우는 예외입니다.';
 
   @override
+  String monitorPlaintextNotPeer(String host, String account) {
+    return '$host is not a $account Tailscale peer, so plain HTTP there would leave the encrypted tunnel. Allow HTTP for this server, or use the peer\'s tailnet address.';
+  }
+
+  @override
   String get monitorAllowInsecureHttp => 'HTTP 허용';
 
   @override

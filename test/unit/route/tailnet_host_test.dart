@@ -21,10 +21,15 @@ void main() {
         '::1',
         '[::1]',
         '::ffff:127.0.0.1',
-        '127.0.0.1.',
-        '::1%lo0',
       ]) {
         expect(isLoopbackHost(host), isTrue, reason: host);
+      }
+    });
+
+    test('reads an IP literal as written, never through a name spelling', () {
+      // `getaddrinfo` and tsnet treat both as names, so the check must too.
+      for (final host in ['127.0.0.1.', '::1%lo0', '[::1%25en0]', '::1.']) {
+        expect(isLoopbackHost(host), isFalse, reason: host);
       }
     });
 
@@ -53,6 +58,8 @@ void main() {
         '::ffff:100.64.0.1',
         'box.tail1234.ts.net',
         'box.tail1234.ts.net.',
+        // A hint, not proof: the zone changes the interface, not the space.
+        'fd7a:115c:a1e0::1%en0',
       ]) {
         expect(isTailnetHost(host), isTrue, reason: host);
       }
@@ -68,6 +75,7 @@ void main() {
         'a..ts.net',
         '.ts.net',
         'box.tail1234.ts.net.evil.com',
+        '100.64.0.1.',
       ]) {
         expect(isTailnetHost(host), isFalse, reason: host);
       }
@@ -100,6 +108,11 @@ void main() {
         'box',
         'example.com',
         '10.0.0.10',
+        // A trailing dot or zone id makes the literal a name the resolver may
+        // answer anywhere, even though it spells a peer's IP.
+        '100.64.0.10.',
+        'fd7a:115c:a1e0::10%en0',
+        '100.64.0.10%en0',
       ]) {
         expect(isTailnetPeerHost(host, peers), isFalse, reason: host);
       }

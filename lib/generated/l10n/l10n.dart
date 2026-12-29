@@ -658,6 +658,12 @@ abstract class AppLocalizations {
   /// **'A remote Monitor needs HTTPS, unless HTTP is allowed for it.'**
   String get monitorHttpsRequired;
 
+  /// Refusal shown when a plaintext Monitor URL would not stay inside the built-in Tailscale tunnel.
+  ///
+  /// In en, this message translates to:
+  /// **'{host} is not a {account} Tailscale peer, so plain HTTP there would leave the encrypted tunnel. Allow HTTP for this server, or use the peer\'s tailnet address.'**
+  String monitorPlaintextNotPeer(String host, String account);
+
   /// User-facing label or message for monitor allow insecure HTTP.
   ///
   /// In en, this message translates to:

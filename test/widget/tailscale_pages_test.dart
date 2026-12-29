@@ -507,8 +507,9 @@ final class _FakeTailscaleEngine implements TailscaleEngine {
     int handle,
     String host,
     int port,
-    Duration timeout,
-  ) {
+    Duration timeout, {
+    bool peerOnly = false,
+  }) {
     throw UnimplementedError();
   }
 

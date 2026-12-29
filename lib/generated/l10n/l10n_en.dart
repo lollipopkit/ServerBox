@@ -308,6 +308,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'A remote Monitor needs HTTPS, unless HTTP is allowed for it.';
 
   @override
+  String monitorPlaintextNotPeer(String host, String account) {
+    return '$host is not a $account Tailscale peer, so plain HTTP there would leave the encrypted tunnel. Allow HTTP for this server, or use the peer\'s tailnet address.';
+  }
+
+  @override
   String get monitorAllowInsecureHttp => 'Allow HTTP';
 
   @override

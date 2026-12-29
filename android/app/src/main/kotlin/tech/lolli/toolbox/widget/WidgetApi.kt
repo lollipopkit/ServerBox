@@ -333,10 +333,10 @@ object WidgetApi {
     /**
      * Whether this connection may carry a credential.
      *
-     * The same question the app asks before every request. Loopback and
-     * Tailscale count as secure without TLS — the reverse proxy on the same
-     * host and the tailnet tunnel really are encrypted — and everything else
-     * in plaintext needs the server's own opt-in.
+     * The same question the app asks before every request. Loopback counts as
+     * secure without TLS — the reverse proxy on the same host really is
+     * encrypted — and everything else in plaintext needs the server's own
+     * opt-in.
      *
      * Distinct from `usesCleartextTraffic` in the manifest, which answers
      * whether this *process* may speak plaintext at all. That flag is what
@@ -361,31 +361,36 @@ object WidgetApi {
      * the server's own `allowInsecure`.
      */
     internal fun isSecurePlaintextHost(rawHost: String): Boolean {
-        val host = normalizeHost(rawHost)
-        return host == "localhost" || isLoopbackHost(host)
+        val name = normalizeHostName(rawHost)
+        return name == "localhost" || isLoopbackHost(rawHost)
     }
 
-    /** Lowercased, without IPv6 brackets or a trailing dot. */
-    private fun normalizeHost(rawHost: String): String {
+    /** Lowercased, without IPv6 brackets or a trailing dot: the form names are compared in. */
+    private fun normalizeHostName(rawHost: String): String {
+        var host = bareHost(rawHost)
+        if (host.endsWith(".")) host = host.dropLast(1)
+        return host
+    }
+
+    /** Lowercased, with IPv6 brackets removed: the host as written. */
+    private fun bareHost(rawHost: String): String {
         var host = rawHost.trim().lowercase(Locale.ROOT)
         if (host.startsWith("[") && host.endsWith("]") && host.length > 2) {
             host = host.substring(1, host.length - 1)
         }
-        if (host.endsWith(".")) host = host.dropLast(1)
         return host
     }
 
     /** `127.0.0.0/8`, `::1`, or an IPv4-mapped loopback address. */
     internal fun isLoopbackHost(rawHost: String): Boolean {
-        val host = normalizeHost(rawHost)
-        if (host.isEmpty()) return false
-        // A zone id belongs to an IPv6 literal only: `127.0.0.1%en0` is a name,
-        // not loopback, so its suffix must not be stripped.
-        val literal = if (host.contains(':')) host.substringBefore('%') else host
-        if (literal.contains(':')) {
-            if (!IPV6_LITERAL_REGEX.matches(literal)) return false
+        val host = bareHost(rawHost)
+        // Read as written: `127.0.0.1.` and `::1%en0` are names to the
+        // resolver and to tsnet, so they are not loopback either.
+        if (host.isEmpty() || host.endsWith(".") || host.contains('%')) return false
+        if (host.contains(':')) {
+            if (!IPV6_LITERAL_REGEX.matches(host)) return false
             val bytes = try {
-                InetAddress.getByName(literal).address
+                InetAddress.getByName(host).address
             } catch (_: Exception) {
                 return false
             }
@@ -400,7 +405,7 @@ object WidgetApi {
             }
             return false
         }
-        val octets = parseIpv4(literal) ?: return false
+        val octets = parseIpv4(host) ?: return false
         return octets[0] == 127.toByte()
     }
 

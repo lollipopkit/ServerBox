@@ -20,5 +20,5 @@ bool isSecureRemoteEndpoint(
   if (uri.scheme.toLowerCase() != 'http') return false;
   if (allowInsecure || encryptedTransport) return true;
   final host = normalizeHost(uri.host);
-  return host == 'localhost' || isLoopbackHost(host);
+  return host == 'localhost' || isLoopbackHost(uri.host);
 }

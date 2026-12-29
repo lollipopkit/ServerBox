@@ -11,9 +11,13 @@ import 'package:server_box/core/monitor/monitor_login_devices.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/node_dialers.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/core/tailscale/engine.dart';
+import 'package:server_box/core/tailscale/errors.dart';
+import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/src/rust/api/protocol.dart';
 
 import '../../helpers/rust_lib_helper.dart';
@@ -269,10 +273,189 @@ void main() {
     );
   });
 
+  group('a plaintext Monitor through the built-in tailnet', () {
+    const account = TailscaleAccount(
+      id: 'acct',
+      name: 'Lab',
+      authMode: TailscaleAuthMode.authKey,
+      authKey: 'tskey-auth-1',
+    );
+    const hop = TailscaleNode(id: 'ts', accountId: 'acct');
+    const tsNode = {'ts': hop};
+
+    RouteDialContext context() => RouteDialContext(
+      spi: const Spi(id: 's', name: 's'),
+      nodesById: tsNode,
+      credentialsById: const {},
+      tailscaleAccountsById: const {'acct': account},
+    );
+
+    MonitorNode nodeAt(String url, {bool allowInsecure = false}) =>
+        MonitorNode(
+          id: 'mon',
+          url: Uri.parse(url),
+          credentialId: 'cred',
+          via: hop.id,
+          allowInsecure: allowInsecure,
+        );
+
+    /// Installs a manager whose dials fail: the opener opens no socket.
+    void install(TailscaleEngine engine) {
+      final previous = TailscaleManager.shared;
+      TailscaleManager.shared = TailscaleManager(
+        engine: engine,
+        stateRootResolver: () async => '/fake/ts',
+        defaultHostnameResolver: () => 'test-host',
+      );
+      addTearDown(() => TailscaleManager.shared = previous);
+    }
+
+    MonitorTransportOpener openerAt(MonitorNode node) =>
+        buildMonitorClientForNode(node, context: context()).transportOpener!;
+
+    /// Runs the opener and returns the peer-only flags the bridge was asked
+    /// for. The dial always fails, so no socket is ever opened.
+    Future<List<bool>> flagsFor(
+      String url, {
+      bool allowInsecure = false,
+    }) async {
+      final calls = <bool>[];
+      install(_FakeTsEngine(calls: calls));
+      final opener = openerAt(nodeAt(url, allowInsecure: allowInsecure));
+      await expectLater(
+        opener(Uri.parse('$url/api/v1/health'), const Duration(seconds: 1), null),
+        throwsA(isA<NodeDialFailure>()),
+      );
+      return calls;
+    }
+
+    test('plaintext asks the bridge for a peer-only dial', () async {
+      expect(await flagsFor('http://100.64.0.11:3770'), [true]);
+    });
+
+    test('https and an existing opt-in do not', () async {
+      expect(await flagsFor('https://100.64.0.11:3770'), [false]);
+      expect(
+        await flagsFor('http://100.64.0.11:3770', allowInsecure: true),
+        [false],
+      );
+    });
+
+    test('a refused peer is a configuration error with the tailnet\'s words',
+        () async {
+      final calls = <bool>[];
+      install(_FakeTsEngine(
+        failWith: TailscaleErrType.notPeer,
+        calls: calls,
+      ));
+      final opener = openerAt(nodeAt('http://100.64.0.11:3770'));
+      await expectLater(
+        opener(
+          Uri.parse('http://100.64.0.11:3770/api/v1/health'),
+          const Duration(seconds: 1),
+          null,
+        ),
+        throwsA(
+          isA<NodeDialFailure>()
+              .having(
+                (e) => e.failureClass,
+                'class',
+                DialFailureClass.configuration,
+              )
+              .having(
+                (e) => e.error,
+                'error',
+                isA<RouteConfigurationException>().having(
+                  (e) => e.message,
+                  'message',
+                  contains('not a Lab Tailscale peer'),
+                ),
+              ),
+        ),
+      );
+      expect(calls, [true]);
+    });
+  });
+
   test('no endpoint is an argument error', () {
     expect(
       () => withDirectMonitor(const [], (c) async {}),
       throwsArgumentError,
     );
   });
+}
+
+final class _FakeTsEngine implements TailscaleEngine {
+  _FakeTsEngine({
+    this.failWith = TailscaleErrType.dialFailed,
+    this.calls,
+  });
+
+  final TailscaleErrType failWith;
+  final List<bool>? calls;
+  static const _handle = 1;
+
+  @override
+  bool get isAvailable => true;
+
+  @override
+  Future<int> openNode({
+    required TailscaleAccount account,
+    required String stateDir,
+    required String defaultHostname,
+  }) async => _handle;
+
+  @override
+  int lookupNode(String accountId) => 0;
+
+  @override
+  Future<void> startNode(int handle) async {}
+
+  @override
+  Future<void> startLoginInteractive(int handle) async {}
+
+  @override
+  Future<void> waitUp(int handle, Duration timeout) async {}
+
+  @override
+  Future<TailscaleNodeState> getState(int handle) async =>
+      const TailscaleNodeState(
+        state: TailscaleBackendState.running,
+        ips: ['100.64.0.2'],
+      );
+
+  @override
+  Future<String> statusJson(int handle, Duration timeout) async => '{}';
+
+  @override
+  Future<TailscaleConn> dialTcp(
+    int handle,
+    String host,
+    int port,
+    Duration timeout, {
+    bool peerOnly = false,
+  }) async {
+    calls?.add(peerOnly);
+    throw TailscaleErr(type: failWith, message: 'fake dial');
+  }
+
+  @override
+  Future<void> logoutNode(int handle, Duration timeout) async {}
+
+  @override
+  Future<void> closeNode(int handle) async {}
+
+  @override
+  void setAccountDeleted(String accountId, {required bool deleted}) {}
+
+  @override
+  bool validateTailcatAddr(String address) => true;
+
+  @override
+  Future<TailscaleConn> dialTailcatTcp(
+    String address,
+    int port, {
+    String? derpMapUrl,
+    required Duration timeout,
+  }) => throw UnimplementedError();
 }

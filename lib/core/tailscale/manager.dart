@@ -697,26 +697,14 @@ final class TailscaleManager {
     return hosts;
   }
 
-  /// [TailscaleAccount.id] -> [peerHostsForDial]'s addresses from the last
-  /// status snapshot. Empty until a status has been seen, so callers fail
-  /// closed rather than trusting an address they cannot check.
+  /// [TailscaleAccount.id] -> the safe peer addresses from the last status
+  /// snapshot: tailnet IPs, plus MagicDNS names while MagicDNS is on. An
+  /// account with no snapshot is absent, which the UI reads as "not known
+  /// yet" rather than "not a peer".
   Map<String, Set<String>> get cachedPeerHostsByAccount => {
     for (final entry in _cachedStatus.entries)
       entry.key: _safePeerHostsOf(entry.value),
   };
-
-  /// [account]'s peer addresses, queried fresh.
-  ///
-  /// Call after the node is running (a dial that just succeeded has started
-  /// it): a cached snapshot may still list a peer that has been removed, and
-  /// removing the fallback to the host network is exactly the point.
-  Future<Set<String>> peerHostsForDial(
-    TailscaleAccount account, {
-    Duration timeout = const Duration(seconds: 5),
-  }) async {
-    final status = await fetchStatus(account, timeout: timeout);
-    return _safePeerHostsOf(status);
-  }
 
   static ts_ffi.TailscaleStatusItem _parseStatus(String raw) =>
       ts_ffi.tailscaleParseStatus(raw: raw);
@@ -730,10 +718,17 @@ final class TailscaleManager {
     int port, {
     Duration timeout = const Duration(seconds: 15),
     String? stateRoot,
+    bool peerOnly = false,
   }) async {
     final handle = await ensureRunning(account, stateRoot: stateRoot);
     try {
-      return await _engine.dialTcp(handle, host, port, timeout);
+      return await _engine.dialTcp(
+        handle,
+        host,
+        port,
+        timeout,
+        peerOnly: peerOnly,
+      );
     } finally {
       unawaited(refreshState(account.id, handle: handle).catchError((Object _) {
         return const TailscaleNodeState();
@@ -749,6 +744,7 @@ final class TailscaleManager {
     int port, {
     Duration timeout = const Duration(seconds: 15),
     String? stateRoot,
+    bool peerOnly = false,
   }) async {
     final conn = await dialTcp(
       account,
@@ -756,6 +752,7 @@ final class TailscaleManager {
       port,
       timeout: timeout,
       stateRoot: stateRoot,
+      peerOnly: peerOnly,
     );
     return TailscaleSocket(
       conn,

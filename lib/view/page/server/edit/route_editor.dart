@@ -1223,6 +1223,7 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
     final viaId = _viaNodeId;
     final needsInsecure = plaintextNeedsOptIn(
       Uri.tryParse(rawUrl) ?? Uri(),
+      allowInsecure: _allowInsecure,
       firstHop: viaId == null
           ? null
           : (mergedNodes[viaId] ?? mergedNodes[keyRemap[viaId]]),

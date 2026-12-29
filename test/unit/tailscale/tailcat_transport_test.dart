@@ -132,8 +132,9 @@ final class _FakeTailcatEngine implements TailscaleEngine {
     int handle,
     String host,
     int port,
-    Duration timeout,
-  ) => throw UnimplementedError();
+    Duration timeout, {
+    bool peerOnly = false,
+  }) => throw UnimplementedError();
 
   @override
   Future<void> logoutNode(int handle, Duration timeout) =>

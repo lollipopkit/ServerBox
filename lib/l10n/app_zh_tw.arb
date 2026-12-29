@@ -88,6 +88,7 @@
   "nTags": "{count} 個標籤",
   "remoteBackupPasswordRequired": "遠端備份需要非空的備份密碼",
   "monitorHttpsRequired": "遠端 Monitor 必須使用 HTTPS，除非已允許它使用 HTTP。",
+  "monitorPlaintextNotPeer": "{host} 不是 {account} 的 Tailscale 對等節點，明文 HTTP 會離開加密通道。請允許此伺服器使用 HTTP，或改用該節點的 tailnet 位址。",
   "monitorAllowInsecureHttp": "允許 HTTP",
   "monitorAllowInsecureHttpTip": "僅應在 HTTP 之外具備傳輸加密的可信私有網路中開啟，例如 Tailscale",
   "monitorHttpTip": "透過 **Monitor** 的 HTTP 介面讀取此伺服器的狀態，而不是透過 SSH 執行指令。\n\n請先在伺服器上安裝 Monitor。圖表、Watch App 和桌面小工具都需要它。\n\n[如何安裝 Monitor]({url})",

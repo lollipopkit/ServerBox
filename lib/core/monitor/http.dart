@@ -83,10 +83,11 @@ class MonitorHttpClient {
   }) : _legacyUser = null,
        _initialDeviceGen =
            deviceGeneration ?? MonitorLoginDevices.generationOf(node.id) {
-    assert(
-      !transportEncrypted || transportOpener != null,
-      'transportEncrypted needs the opener that keeps the link encrypted',
-    );
+    if (transportEncrypted && transportOpener == null) {
+      throw ArgumentError(
+        'transportEncrypted needs the opener that keeps the link encrypted',
+      );
+    }
   }
 
   /// For updating an agent too old for this app, which refuses it otherwise:
@@ -103,10 +104,11 @@ class MonitorHttpClient {
   }) : connectTimeout = kConnectTimeout,
        _protocolChecked = true,
        _initialDeviceGen = MonitorLoginDevices.generationOf(node.id) {
-    assert(
-      !transportEncrypted || transportOpener != null,
-      'transportEncrypted needs the opener that keeps the link encrypted',
-    );
+    if (transportEncrypted && transportOpener == null) {
+      throw ArgumentError(
+        'transportEncrypted needs the opener that keeps the link encrypted',
+      );
+    }
   }
 
   static const _sendTimeout = Duration(seconds: 30);
