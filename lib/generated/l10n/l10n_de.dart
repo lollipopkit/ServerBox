@@ -8012,4 +8012,22 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get pluginDepsAllInstalled => 'Alle Abhängigkeiten installiert';
+
+  @override
+  String get drive => 'Laufwerk';
+
+  @override
+  String get interface => 'Schnittstelle';
+
+  @override
+  String get link => 'Link';
+
+  @override
+  String get metric => 'Metrik';
+
+  @override
+  String get detail => 'Details';
+
+  @override
+  String get guest => 'Gast';
 }

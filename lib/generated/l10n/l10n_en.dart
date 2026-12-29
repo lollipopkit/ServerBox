@@ -7919,4 +7919,22 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pluginDepsAllInstalled => 'All dependencies installed';
+
+  @override
+  String get drive => 'Drive';
+
+  @override
+  String get interface => 'Interface';
+
+  @override
+  String get link => 'Link';
+
+  @override
+  String get metric => 'Metric';
+
+  @override
+  String get detail => 'Detail';
+
+  @override
+  String get guest => 'Guest';
 }

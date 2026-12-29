@@ -8025,4 +8025,22 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get pluginDepsAllInstalled => 'Toutes les dépendances sont installées';
+
+  @override
+  String get drive => 'Lecteur';
+
+  @override
+  String get interface => 'Interface';
+
+  @override
+  String get link => 'Lien';
+
+  @override
+  String get metric => 'Métrique';
+
+  @override
+  String get detail => 'Détail';
+
+  @override
+  String get guest => 'Invité';
 }

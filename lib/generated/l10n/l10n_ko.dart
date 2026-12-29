@@ -7586,4 +7586,22 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get pluginDepsAllInstalled => '모든 의존성이 설치되었습니다';
+
+  @override
+  String get drive => '드라이브';
+
+  @override
+  String get interface => '인터페이스';
+
+  @override
+  String get link => '링크';
+
+  @override
+  String get metric => '지표';
+
+  @override
+  String get detail => '세부 정보';
+
+  @override
+  String get guest => '게스트';
 }

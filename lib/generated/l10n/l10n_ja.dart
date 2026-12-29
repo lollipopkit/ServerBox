@@ -7581,4 +7581,22 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get pluginDepsAllInstalled => 'すべての依存コンポーネントが揃っています';
+
+  @override
+  String get drive => 'ドライブ';
+
+  @override
+  String get interface => 'インターフェース';
+
+  @override
+  String get link => 'リンク';
+
+  @override
+  String get metric => 'メトリック';
+
+  @override
+  String get detail => '詳細';
+
+  @override
+  String get guest => 'ゲスト';
 }

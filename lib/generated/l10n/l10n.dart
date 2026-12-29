@@ -13393,6 +13393,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'All dependencies installed'**
   String get pluginDepsAllInstalled;
+
+  /// Column header for a block device in the disk device table.
+  ///
+  /// In en, this message translates to:
+  /// **'Drive'**
+  String get drive;
+
+  /// Column header for the network interface name.
+  ///
+  /// In en, this message translates to:
+  /// **'Interface'**
+  String get interface;
+
+  /// Column header for the network interface link speed or medium badge.
+  ///
+  /// In en, this message translates to:
+  /// **'Link'**
+  String get link;
+
+  /// Column header for the metric name in the resource breakdown table.
+  ///
+  /// In en, this message translates to:
+  /// **'Metric'**
+  String get metric;
+
+  /// Column header for the metric detail in the resource breakdown table.
+  ///
+  /// In en, this message translates to:
+  /// **'Detail'**
+  String get detail;
+
+  /// Column header for a virtual machine or container in the guest list.
+  ///
+  /// In en, this message translates to:
+  /// **'Guest'**
+  String get guest;
 }
 
 class _AppLocalizationsDelegate

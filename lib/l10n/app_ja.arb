@@ -2209,5 +2209,11 @@
   "pluginDepsManualOnly": "手動のみ",
   "pluginDepsInstallFailedHint": "リポジトリに到達できないか EOL の可能性があります。コマンドをコピーしてターミナルで確認してください。",
   "pluginDepsOpenTerminal": "ターミナル",
-  "pluginDepsAllInstalled": "すべての依存コンポーネントが揃っています"
+  "pluginDepsAllInstalled": "すべての依存コンポーネントが揃っています",
+  "drive": "ドライブ",
+  "interface": "インターフェース",
+  "link": "リンク",
+  "metric": "メトリック",
+  "detail": "詳細",
+  "guest": "ゲスト"
 }

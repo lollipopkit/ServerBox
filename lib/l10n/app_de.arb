@@ -2209,5 +2209,11 @@
   "pluginDepsManualOnly": "Nur manuell",
   "pluginDepsInstallFailedHint": "Repository evtl. nicht erreichbar oder EOL — Befehl kopieren und im Terminal prüfen.",
   "pluginDepsOpenTerminal": "Terminal",
-  "pluginDepsAllInstalled": "Alle Abhängigkeiten installiert"
+  "pluginDepsAllInstalled": "Alle Abhängigkeiten installiert",
+  "drive": "Laufwerk",
+  "interface": "Schnittstelle",
+  "link": "Link",
+  "metric": "Metrik",
+  "detail": "Details",
+  "guest": "Gast"
 }

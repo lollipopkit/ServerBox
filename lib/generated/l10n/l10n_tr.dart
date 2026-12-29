@@ -7860,4 +7860,22 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get pluginDepsAllInstalled => 'Tüm bağımlılıklar kurulu';
+
+  @override
+  String get drive => 'Sürücü';
+
+  @override
+  String get interface => 'Arayüz';
+
+  @override
+  String get link => 'Bağlantı';
+
+  @override
+  String get metric => 'Metrik';
+
+  @override
+  String get detail => 'Ayrıntı';
+
+  @override
+  String get guest => 'Konuk';
 }

@@ -7971,4 +7971,22 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pluginDepsAllInstalled => 'Все зависимости установлены';
+
+  @override
+  String get drive => 'Диск';
+
+  @override
+  String get interface => 'Интерфейс';
+
+  @override
+  String get link => 'Связь';
+
+  @override
+  String get metric => 'Метрика';
+
+  @override
+  String get detail => 'Подробности';
+
+  @override
+  String get guest => 'Гость';
 }

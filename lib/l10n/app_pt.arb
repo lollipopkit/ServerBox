@@ -2209,5 +2209,11 @@
   "pluginDepsManualOnly": "Somente manual",
   "pluginDepsInstallFailedHint": "O repositório pode estar inacessível ou EOL — copie o comando para resolver no terminal.",
   "pluginDepsOpenTerminal": "Terminal",
-  "pluginDepsAllInstalled": "Todas as dependências instaladas"
+  "pluginDepsAllInstalled": "Todas as dependências instaladas",
+  "drive": "Unidade",
+  "interface": "Interface",
+  "link": "Ligação",
+  "metric": "Métrica",
+  "detail": "Detalhe",
+  "guest": "Convidado"
 }

@@ -2209,5 +2209,11 @@
   "pluginDepsManualOnly": "Лише вручну",
   "pluginDepsInstallFailedHint": "Репозиторій може бути недоступний або застарілий (EOL) — скопіюйте команду для виконання в терміналі.",
   "pluginDepsOpenTerminal": "Термінал",
-  "pluginDepsAllInstalled": "Усі залежності встановлено"
+  "pluginDepsAllInstalled": "Усі залежності встановлено",
+  "drive": "Диск",
+  "interface": "Інтерфейс",
+  "link": "Зв'язок",
+  "metric": "Метрика",
+  "detail": "Деталі",
+  "guest": "Гість"
 }

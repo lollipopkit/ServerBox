@@ -7859,4 +7859,22 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get pluginDepsAllInstalled => 'Bütün asılılıqlar quraşdırılıb';
+
+  @override
+  String get drive => 'Disk';
+
+  @override
+  String get interface => 'İnterfeys';
+
+  @override
+  String get link => 'Bağlantı';
+
+  @override
+  String get metric => 'Metrika';
+
+  @override
+  String get detail => 'Təfərrüat';
+
+  @override
+  String get guest => 'Qonaq';
 }

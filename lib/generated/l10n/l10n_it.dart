@@ -7998,4 +7998,22 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get pluginDepsAllInstalled => 'Tutte le dipendenze sono installate';
+
+  @override
+  String get drive => 'Unità';
+
+  @override
+  String get interface => 'Interfaccia';
+
+  @override
+  String get link => 'Collegamento';
+
+  @override
+  String get metric => 'Metrica';
+
+  @override
+  String get detail => 'Dettaglio';
+
+  @override
+  String get guest => 'Guest';
 }

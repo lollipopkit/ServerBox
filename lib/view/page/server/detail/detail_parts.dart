@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -1475,7 +1477,7 @@ class DetailNetTableHeader extends StatelessWidget {
     final headerStyle = TextStyle(
       fontSize: 10,
       fontWeight: FontWeight.w600,
-      letterSpacing: 0.5,
+      letterSpacing: 0.2,
       color: scheme.outline,
     );
     return LayoutBuilder(
@@ -1495,27 +1497,27 @@ class DetailNetTableHeader extends StatelessWidget {
           child: Row(
             children: [
               Expanded(
-                flex: 7,
+                flex: 8,
                 child: Text(
-                  'INTERFACE',
-                  maxLines: 1,
+                  l10n.interface,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: headerStyle,
                 ),
               ),
               if (linkVisible) ...[
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(
-                  flex: 5,
+                  flex: 6,
                   child: Text(
-                    'LINK',
-                    maxLines: 1,
+                    l10n.link,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: headerStyle,
                   ),
                 ),
               ],
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(
                 flex: 6,
                 child: Text(
@@ -1526,12 +1528,12 @@ class DetailNetTableHeader extends StatelessWidget {
                   style: headerStyle,
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(
-                flex: 6,
+                flex: 5,
                 child: Text(
-                  'TOTAL',
-                  maxLines: 1,
+                  libL10n.total,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.right,
                   style: headerStyle,
@@ -2059,15 +2061,36 @@ class DetailTopProcsTable extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final hairline = scheme.outlineVariant.withValues(alpha: 0.22);
     final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
-    final pidWidth = (56.0 * scale).clamp(52.0, 92.0);
-    final cpuWidth = (46.0 * scale).clamp(42.0, 78.0);
-    final memWidth = (42.0 * scale).clamp(38.0, 72.0);
     final headStyle = TextStyle(
       fontSize: 10,
       fontWeight: FontWeight.w600,
-      letterSpacing: 0.5,
+      letterSpacing: 0.2,
       color: scheme.outline,
     );
+    double headerWidth(String text) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: headStyle),
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width;
+    }
+
+    // The header is localized, so size each numeric column to hold its own
+    // label as well as the values below it. `MEM` used to be a fixed-width
+    // abbreviation; `Memory` / `Speicher` / `Geheugen` are wider.
+    final pidWidth = math
+        .max(56.0 * scale, headerWidth('PID') + 6)
+        .clamp(52.0, 92.0);
+    final cpuWidth = math
+        .max(46.0 * scale, headerWidth('CPU') + 6)
+        .clamp(42.0, 78.0);
+    final memWidth = math
+        .max(42.0 * scale, headerWidth(libL10n.memory) + 6)
+        .clamp(38.0, 120.0);
 
     final titleStyle = standalone
         ? const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)
@@ -2156,7 +2179,7 @@ class DetailTopProcsTable extends StatelessWidget {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  'COMMAND',
+                  libL10n.cmd,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: headStyle,
@@ -2177,7 +2200,7 @@ class DetailTopProcsTable extends StatelessWidget {
               SizedBox(
                 width: memWidth,
                 child: Text(
-                  'MEM',
+                  libL10n.memory,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.right,
@@ -2285,7 +2308,7 @@ class DetailHeroResourceTable extends StatelessWidget {
     final headStyle = TextStyle(
       fontSize: 10,
       fontWeight: FontWeight.w600,
-      letterSpacing: 0.5,
+      letterSpacing: 0.2,
       color: scheme.outline,
     );
 
@@ -2302,8 +2325,8 @@ class DetailHeroResourceTable extends StatelessWidget {
               Expanded(
                 flex: 3,
                 child: Text(
-                  'METRIC',
-                  maxLines: 1,
+                  l10n.metric,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: headStyle,
                 ),
@@ -2312,8 +2335,8 @@ class DetailHeroResourceTable extends StatelessWidget {
               Expanded(
                 flex: 5,
                 child: Text(
-                  'DETAIL',
-                  maxLines: 1,
+                  l10n.detail,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: headStyle,
                 ),
@@ -2322,8 +2345,8 @@ class DetailHeroResourceTable extends StatelessWidget {
               Expanded(
                 flex: 3,
                 child: Text(
-                  'VALUE',
-                  maxLines: 1,
+                  libL10n.value,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.right,
                   style: headStyle,
@@ -2417,7 +2440,7 @@ class DetailBlockDevicesTable extends StatelessWidget {
     final headStyle = TextStyle(
       fontSize: 10,
       fontWeight: FontWeight.w600,
-      letterSpacing: 0.5,
+      letterSpacing: 0.2,
       color: scheme.outline,
     );
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
@@ -2442,8 +2465,8 @@ class DetailBlockDevicesTable extends StatelessWidget {
                     Expanded(
                       flex: 3,
                       child: Text(
-                        'DRIVE',
-                        maxLines: 1,
+                        l10n.drive,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: headStyle,
                       ),
@@ -2453,8 +2476,8 @@ class DetailBlockDevicesTable extends StatelessWidget {
                       Expanded(
                         flex: 5,
                         child: Text(
-                          'MODEL',
-                          maxLines: 1,
+                          l10n.virtHwModel,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: headStyle,
                         ),
@@ -2464,8 +2487,8 @@ class DetailBlockDevicesTable extends StatelessWidget {
                     Expanded(
                       flex: 3,
                       child: Text(
-                        'SIZE',
-                        maxLines: 1,
+                        libL10n.size,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.right,
                         style: headStyle,
@@ -2475,8 +2498,8 @@ class DetailBlockDevicesTable extends StatelessWidget {
                     Expanded(
                       flex: 3,
                       child: Text(
-                        'BUS',
-                        maxLines: 1,
+                        l10n.virtHwBus,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.right,
                         style: headStyle,
@@ -2602,7 +2625,7 @@ class DetailPveGuestsTable extends StatelessWidget {
     final headStyle = TextStyle(
       fontSize: 10,
       fontWeight: FontWeight.w600,
-      letterSpacing: 0.5,
+      letterSpacing: 0.2,
       color: scheme.outline,
     );
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
@@ -2653,8 +2676,8 @@ class DetailPveGuestsTable extends StatelessWidget {
                     Expanded(
                       flex: 4,
                       child: Text(
-                        'GUEST',
-                        maxLines: 1,
+                        l10n.guest,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: headStyle,
                       ),
@@ -2663,8 +2686,8 @@ class DetailPveGuestsTable extends StatelessWidget {
                     Expanded(
                       flex: 2,
                       child: Text(
-                        'TYPE',
-                        maxLines: 1,
+                        libL10n.type,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: headStyle,
                       ),
@@ -2685,8 +2708,8 @@ class DetailPveGuestsTable extends StatelessWidget {
                       Expanded(
                         flex: 5,
                         child: Text(
-                          'MEMORY',
-                          maxLines: 1,
+                          libL10n.memory,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.right,
                           style: headStyle,
@@ -2697,8 +2720,8 @@ class DetailPveGuestsTable extends StatelessWidget {
                     Expanded(
                       flex: 3,
                       child: Text(
-                        'STATE',
-                        maxLines: 1,
+                        l10n.status,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.right,
                         style: headStyle,

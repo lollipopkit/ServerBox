@@ -2209,5 +2209,11 @@
   "pluginDepsManualOnly": "仅手动",
   "pluginDepsInstallFailedHint": "软件源可能已过期或不可达，可复制命令在终端手动处理。",
   "pluginDepsOpenTerminal": "终端",
-  "pluginDepsAllInstalled": "所有依赖组件已就绪"
+  "pluginDepsAllInstalled": "所有依赖组件已就绪",
+  "drive": "驱动器",
+  "interface": "接口",
+  "link": "链路",
+  "metric": "指标",
+  "detail": "详情",
+  "guest": "客户机"
 }

@@ -2220,5 +2220,11 @@
   "pluginDepsManualOnly": "فقط دستی",
   "pluginDepsInstallFailedHint": "مخزن ممکن است در دسترس نباشد یا منقضی شده باشد — دستور را برای اجرا در ترمینال کپی کنید.",
   "pluginDepsOpenTerminal": "ترمینال",
-  "pluginDepsAllInstalled": "همه وابستگی‌ها نصب شده‌اند"
+  "pluginDepsAllInstalled": "همه وابستگی‌ها نصب شده‌اند",
+  "drive": "درایو",
+  "interface": "رابط",
+  "link": "اتصال",
+  "metric": "معیار",
+  "detail": "جزئیات",
+  "guest": "مهمان"
 }

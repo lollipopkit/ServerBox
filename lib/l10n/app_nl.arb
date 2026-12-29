@@ -2209,5 +2209,11 @@
   "pluginDepsManualOnly": "Alleen handmatig",
   "pluginDepsInstallFailedHint": "Repository mogelijk onbereikbaar of EOL — kopieer het commando om in de terminal te controleren.",
   "pluginDepsOpenTerminal": "Terminal",
-  "pluginDepsAllInstalled": "Alle afhankelijkheden geïnstalleerd"
+  "pluginDepsAllInstalled": "Alle afhankelijkheden geïnstalleerd",
+  "drive": "Schijf",
+  "interface": "Interface",
+  "link": "Verbinding",
+  "metric": "Metriek",
+  "detail": "Details",
+  "guest": "Gast"
 }
