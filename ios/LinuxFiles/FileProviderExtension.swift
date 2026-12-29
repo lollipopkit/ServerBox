@@ -14,7 +14,8 @@ final class FileProviderExtension: NSFileProviderExtension {
         switch try ProviderNode(identifier) {
         case .root: return RootItem()
         case .linuxSection: return LinuxSectionItem()
-        case .target(let target): return try LinuxItem(target)
+        case .target(let target, let legacyIdentifier):
+            return try LinuxItem(target, identifierOverride: legacyIdentifier)
         }
     }
 
@@ -30,7 +31,7 @@ final class FileProviderExtension: NSFileProviderExtension {
             return ProviderStorage.kind(LinuxFS.container.path) == S_IFDIR
                 ? LinuxFS.container
                 : nil
-        case .target(let target):
+        case .target(let target, _):
             guard let host = try? target.readable() else { return nil }
             return URL(fileURLWithPath: host)
         }
@@ -70,7 +71,7 @@ final class FileProviderExtension: NSFileProviderExtension {
             let ok = ProviderStorage.kind(LinuxFS.container.path) == S_IFDIR
                 && ProviderStorage.within(LinuxFS.container.path, url.path)
             completionHandler(ok ? nil : NSFileProviderError(.noSuchItem))
-        case .target(let target):
+        case .target(let target, _):
             // Only what can be read through: a FIFO would block its reader.
             guard let host = try? target.readable(),
                   let kind = ProviderStorage.kind(host),
@@ -94,7 +95,7 @@ final class FileProviderExtension: NSFileProviderExtension {
         switch try ProviderNode(containerItemIdentifier) {
         case .root: return ListingEnumerator.sections()
         case .linuxSection: return ListingEnumerator.systems()
-        case .target(let target): return ListingEnumerator.children(of: target)
+        case .target(let target, _): return ListingEnumerator.children(of: target)
         }
     }
 

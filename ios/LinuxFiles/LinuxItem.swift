@@ -32,7 +32,10 @@ final class LinuxItem: NSObject, NSFileProviderItem {
     let contentModificationDate: Date?
     let creationDate: Date?
 
-    init(_ target: ProviderTarget) throws {
+    init(
+        _ target: ProviderTarget,
+        identifierOverride: NSFileProviderItemIdentifier? = nil
+    ) throws {
         let entry = try target.resolve(followLast: false)
         guard let entryKind = ProviderStorage.kind(entry) else {
             throw NSFileProviderError(.noSuchItem)
@@ -49,7 +52,7 @@ final class LinuxItem: NSObject, NSFileProviderItem {
         let isDir = kind == S_IFDIR
         let isTop = target.isTop
 
-        itemIdentifier = target.identifier
+        itemIdentifier = identifierOverride ?? target.identifier
         parentItemIdentifier = target.parentIdentifier
         filename = target.displayName
         contentType = isDir

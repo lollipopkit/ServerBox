@@ -87,11 +87,14 @@ class FileTransferNotifier extends _$FileTransferNotifier {
 
   void _notifyLocalProvider(FileTransferStatus ended) {
     final onMutated = LocalFileBackend.onMutated;
-    // Notify on finished transfers and on errors (e.g. MoveConflictException or
+    // Notify on finished transfers, committed destinations cancelled before
+    // emitting `finished`, and errors (e.g. MoveConflictException or
     // ReplacedAsideException) where local disk state may have changed; skip
-    // transfers cancelled before making progress.
+    // transfers cancelled before committing anything.
     if (onMutated == null ||
-        (ended.status != FileTransferStage.finished && ended.error == null)) {
+        (ended.status != FileTransferStage.finished &&
+            ended.error == null &&
+            !ended.committedToDestination)) {
       return;
     }
     String targetDir(LocalFileRef ref) =>

@@ -1966,4 +1966,47 @@ final anySelected = find.textContaining(
     await tester.pumpAndSettle();
     expect(backend.listed.length, afterManual);
   });
+
+  testWidgets('retries directory watcher after leaving and returning to a closed path', (
+    tester,
+  ) async {
+    final backend = _MapBackend({
+      '/': [_dir('sub')],
+      '/sub': [_file('x.txt')],
+    });
+    final watchCounts = <String, int>{};
+    final controllers = <StreamController<void>>[];
+
+    Stream<void> watch(String path) {
+      watchCounts[path] = (watchCounts[path] ?? 0) + 1;
+      final ctrl = StreamController<void>.broadcast();
+      controllers.add(ctrl);
+      // First watch on `/` closes immediately without emitting any events.
+      if (path == '/' && watchCounts[path] == 1) {
+        unawaited(ctrl.close());
+      }
+      return ctrl.stream;
+    }
+
+    await pump(tester, backend, watchDirectory: watch);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    // Suppression prevents retry loop while staying on `/`.
+    expect(watchCounts['/'], 1);
+
+    // Navigating away clears the suppression for `/`.
+    await tester.tap(find.text('sub'));
+    await tester.pumpAndSettle();
+    expect(watchCounts['/sub'], 1);
+
+    // Returning to `/` retries watching it.
+    await tester.tap(find.text('..'));
+    await tester.pumpAndSettle();
+    expect(watchCounts['/'], 2);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    for (final c in controllers) {
+      await c.close();
+    }
+  });
 }

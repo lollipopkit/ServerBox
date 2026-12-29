@@ -160,9 +160,33 @@ check(ProviderRoute.parse("linux:alpine:") == nil, "reject empty linux path")
 check(ProviderRoute.parse("linux:alpine:relative") == nil, "reject non-absolute linux path")
 check(ProviderRoute.parse("linux:missing-colon") == nil, "reject malformed linux route")
 check(ProviderRoute.parse("linux::/etc") == nil, "reject empty linux system")
-check(ProviderRoute.parse("alpine:/etc/hosts") == nil, "reject legacy unprefixed linux route")
+check(ProviderRoute.parse("alpine:/etc/hosts") == nil, "canonical parse rejects legacy unprefixed linux route")
 check(ProviderRoute.parse(":/etc") == nil, "reject empty system")
 check(ProviderRoute.parse("nonsense") == nil, "reject plain string")
+
+// Legacy compatibility: previously issued `<system>:<path>` identifiers remain
+// resolvable while canonical identifiers report `isLegacy == false`.
+if let compat = ProviderRoute.parseCompatible("alpine:/etc/hosts") {
+    check(compat.route == .linux(system: "alpine", path: "/etc/hosts") && compat.isLegacy,
+          "parseCompatible resolves legacy linux child")
+} else {
+    check(false, "parseCompatible failed on legacy linux child")
+}
+if let compatRoot = ProviderRoute.parseCompatible("alpine:/") {
+    check(compatRoot.route == .linux(system: "alpine", path: "/") && compatRoot.isLegacy,
+          "parseCompatible resolves legacy linux root")
+} else {
+    check(false, "parseCompatible failed on legacy linux root")
+}
+if let compatCanonical = ProviderRoute.parseCompatible("linux:alpine:/etc/hosts") {
+    check(compatCanonical.route == .linux(system: "alpine", path: "/etc/hosts") && !compatCanonical.isLegacy,
+          "parseCompatible keeps canonical linux non-legacy")
+} else {
+    check(false, "parseCompatible failed on canonical linux")
+}
+check(ProviderRoute.parseCompatible("alpine:relative") == nil, "parseCompatible rejects relative legacy path")
+check(ProviderRoute.parseCompatible("files:relative") == nil, "parseCompatible rejects malformed files route")
+check(ProviderRoute.parseCompatible("linux:alpine:relative") == nil, "parseCompatible rejects malformed linux route")
 
 let groupBase = "/private/var/mobile/Containers/Shared/AppGroup/TEST-UUID/File Provider Storage"
 let filesBase = groupBase + "/files"

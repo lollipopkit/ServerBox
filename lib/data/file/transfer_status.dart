@@ -118,6 +118,11 @@ class FileTransferStatus {
   /// transfer reported it. Null before it opens one and after it renames.
   String? stagingPath;
 
+  /// Whether an empty `TransferStaging` signal arrived, meaning the staged
+  /// payload was already renamed into the destination (even if a concurrent
+  /// cancellation stops the transfer before it emits `finished`).
+  bool committedToDestination = false;
+
   /// A replaced tree moved aside while its replacement is renamed in, as
   /// `commitStagedTree` reported it. Null outside that window, and after it
   /// only when the tree could not be put back (`ReplacedAsideException`).
@@ -741,7 +746,12 @@ class FileTransferStatus {
         spentTime = d;
       case final TransferStaging val:
         // An empty path means "renamed into place, nothing left to clean up".
-        stagingPath = val.path.isEmpty ? null : val.path;
+        if (val.path.isEmpty) {
+          stagingPath = null;
+          committedToDestination = true;
+        } else {
+          stagingPath = val.path;
+        }
       case final TransferLeftOut val:
         leftOut = val.paths;
       case final TransferDestinationFailure val:

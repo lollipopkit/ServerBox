@@ -374,17 +374,20 @@ enum ProviderNode {
 
     case root
     case linuxSection
-    case target(ProviderTarget)
+    /// `legacyIdentifier` is non-nil only when the caller passed a previously
+    /// issued `<system>:<path>` identifier so `item(for:)` can echo the same
+    /// identifier required by `NSFileProviderExtension`.
+    case target(ProviderTarget, legacyIdentifier: NSFileProviderItemIdentifier? = nil)
 
     init(_ identifier: NSFileProviderItemIdentifier) throws {
         if identifier == .rootContainer {
             self = .root
             return
         }
-        guard let route = ProviderRoute.parse(identifier.rawValue) else {
+        guard let parsed = ProviderRoute.parseCompatible(identifier.rawValue) else {
             throw NSFileProviderError(.noSuchItem)
         }
-        switch route {
+        switch parsed.route {
         case .files(let path):
             self = .target(.files(FilesFS.Doc(path: path)))
         case .linuxSection:
@@ -393,12 +396,15 @@ enum ProviderNode {
             guard LinuxFS.isSystem(system) else {
                 throw NSFileProviderError(.noSuchItem)
             }
-            self = .target(.linux(LinuxFS.Doc(system: system, path: path)))
+            self = .target(
+                .linux(LinuxFS.Doc(system: system, path: path)),
+                legacyIdentifier: parsed.isLegacy ? identifier : nil
+            )
         }
     }
 
     static func target(_ identifier: NSFileProviderItemIdentifier) throws -> ProviderTarget {
-        guard case .target(let target) = try ProviderNode(identifier) else {
+        guard case .target(let target, _) = try ProviderNode(identifier) else {
             throw NSFileProviderError(.noSuchItem)
         }
         return target

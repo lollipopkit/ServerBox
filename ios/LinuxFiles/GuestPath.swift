@@ -142,6 +142,26 @@ enum ProviderRoute: Equatable {
         return nil
     }
 
+    /// Parses canonical identifiers and also accepts previously issued legacy
+    /// `<system>:<path>` Linux identifiers (e.g. `alpine:/etc/hosts`) so
+    /// persistent identifiers cached by iOS before the unified root remain
+    /// resolvable.
+    static func parseCompatible(_ raw: String) -> (route: ProviderRoute, isLegacy: Bool)? {
+        if let canonical = parse(raw) {
+            return (canonical, false)
+        }
+        guard !raw.hasPrefix(filesPrefix), !raw.hasPrefix(linuxPrefix) else {
+            return nil
+        }
+        guard let at = raw.firstIndex(of: ":"), at != raw.startIndex else {
+            return nil
+        }
+        let system = String(raw[..<at])
+        let path = String(raw[raw.index(after: at)...])
+        guard path.hasPrefix("/") else { return nil }
+        return (.linux(system: system, path: GuestPath.normalize(path)), true)
+    }
+
     /// Maps a host filesystem path under `File Provider Storage/{files,linux}`
     /// back to its provider route, or `nil` when outside both roots or
     /// targeting a Linux system's `.installed` marker.
