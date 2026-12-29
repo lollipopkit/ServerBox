@@ -367,9 +367,10 @@ pub fn build_refresh_patch(inv: &MemoryInventory, lang: Lang) -> UiActionResult 
     let installed = inv.populated_count();
     let slots_value = match inv.effective_total_slots() {
         Some(total) => format!("{installed} / {total}"),
-        None if installed > 0 => {
+        None if inv.unified && installed > 0 => {
             pick_zh_tw(lang, "Unified", "统一内存", "統一記憶體").to_string()
         }
+        None if installed > 0 => format!("{installed}"),
         None => "--".to_string(),
     };
     let slots_delta = if let Some(total) = inv.effective_total_slots() {
@@ -704,7 +705,7 @@ mod guest {
 
     fn publish_inventory(inv: &MemoryInventory) -> Result<(), Error> {
         let installed = inv.populated_count();
-        let mut samples = vec![
+        let samples = vec![
             metrics::MetricSample {
                 key: "plugin.serverbox.memory.installed_count".into(),
                 labels: Vec::new(),
@@ -730,44 +731,43 @@ mod guest {
                 ts_ms: 0,
                 unit: None,
             },
-        ];
-        if let Some(total) = inv.effective_total_slots() {
-            samples.push(metrics::MetricSample {
+            metrics::MetricSample {
                 key: "plugin.serverbox.memory.total_slots".into(),
                 labels: Vec::new(),
-                value: metrics::MetricValue::Gauge(total as f64),
+                value: metrics::MetricValue::Gauge(
+                    inv.effective_total_slots().unwrap_or(0) as f64,
+                ),
                 ts_ms: 0,
                 unit: None,
-            });
-        }
-        let total_bytes = inv.total_installed_bytes();
-        if total_bytes > 0 {
-            samples.push(metrics::MetricSample {
+            },
+            metrics::MetricSample {
                 key: "plugin.serverbox.memory.total_bytes".into(),
                 labels: Vec::new(),
-                value: metrics::MetricValue::Gauge(total_bytes as f64),
+                value: metrics::MetricValue::Gauge(inv.total_installed_bytes() as f64),
                 ts_ms: 0,
                 unit: Some("B".into()),
-            });
-        }
-        if let Some(speed) = inv.operating_speed_mts() {
-            samples.push(metrics::MetricSample {
+            },
+            metrics::MetricSample {
                 key: "plugin.serverbox.memory.speed_mts".into(),
                 labels: Vec::new(),
-                value: metrics::MetricValue::Gauge(speed as f64),
+                value: metrics::MetricValue::Gauge(
+                    inv.operating_speed_mts().unwrap_or(0) as f64,
+                ),
                 ts_ms: 0,
                 unit: Some("MT/s".into()),
-            });
-        }
-        if let Some(summary) = inv.compact_spec() {
-            samples.push(metrics::MetricSample {
+            },
+            metrics::MetricSample {
                 key: "plugin.serverbox.memory.summary".into(),
                 labels: Vec::new(),
-                value: metrics::MetricValue::State(truncate_utf8(&summary, 96)),
+                value: metrics::MetricValue::State(
+                    inv.compact_spec()
+                        .map(|summary| truncate_utf8(&summary, 96))
+                        .unwrap_or_default(),
+                ),
                 ts_ms: 0,
                 unit: None,
-            });
-        }
+            },
+        ];
         metrics::publish(&samples)
     }
 
@@ -964,7 +964,9 @@ mod guest {
                             ) if v.is_finite() => {
                                 requires_root = *v >= 0.5;
                             }
-                            ("plugin.serverbox.memory.summary", metrics::MetricValue::State(st)) => {
+                            ("plugin.serverbox.memory.summary", metrics::MetricValue::State(st))
+                                if !st.is_empty() =>
+                            {
                                 summary = Some(st.clone());
                             }
                             _ => {}
@@ -1119,6 +1121,7 @@ mod tests {
     fn refresh_and_inspect_slot_work_with_deduped_titles() {
         let inv = MemoryInventory {
             total_slots: Some(4),
+            unified: false,
             max_capacity_bytes: Some(128 * 1024 * 1024 * 1024),
             ecc: Some("Multi-bit ECC".into()),
             slots: vec![
@@ -1194,8 +1197,10 @@ mod tests {
                 .any(|e| matches!(e, UiEffect::OpenSheet { sheet, .. } if sheet == "slot_detail"))
         );
 
-        // macOS `ecc_enabled` ("ECC") maps to "Enabled" so badge != title ("ECC").
+        // macOS `ecc_enabled` ("ECC") maps to "Enabled" so badge != title ("ECC"),
+        // and explicit `unified: true` renders "Unified" for slot count.
         let mac_inv = MemoryInventory {
+            unified: true,
             ecc: Some("ECC".into()),
             slots: vec![MemorySlot {
                 id: "slot:0".into(),
@@ -1208,6 +1213,7 @@ mod tests {
             ..MemoryInventory::default()
         };
         let mac_refresh = build_refresh_patch(&mac_inv, Lang::En);
+        assert_eq!(mac_refresh.patch["slotsValue"], "Unified");
         let mac_inspect = build_inspect_patch(
             &json!({
                 "id": "slot:0",
@@ -1217,5 +1223,21 @@ mod tests {
         );
         let facts = mac_inspect.patch["sheetFacts"].as_array().unwrap();
         assert!(facts.iter().any(|f| f["k"] == "ECC" && f["v"] == "Enabled"));
+
+        // Unknown slot count without unified flag (e.g. Windows WMI `arrays: []`)
+        // shows installed count instead of mislabeling DIMMs as "Unified".
+        let unknown_total_inv = MemoryInventory {
+            total_slots: None,
+            unified: false,
+            slots: vec![MemorySlot {
+                id: "slot:0".into(),
+                populated: true,
+                size_bytes: 16 * 1024 * 1024 * 1024,
+                ..MemorySlot::default()
+            }],
+            ..MemoryInventory::default()
+        };
+        let unknown_refresh = build_refresh_patch(&unknown_total_inv, Lang::En);
+        assert_eq!(unknown_refresh.patch["slotsValue"], "1");
     }
 }

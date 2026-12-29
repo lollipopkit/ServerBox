@@ -107,12 +107,20 @@ pub struct MemorySlot {
     pub voltage_mv: Option<u32>,
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryInventory {
     /// Total physical DIMM slots reported by the host, when applicable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_slots: Option<u32>,
+    /// True only when the host explicitly reports unified/on-package memory
+    /// (e.g. Apple Silicon `SPMemoryDataType` without a DIMM `_items` array).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unified: bool,
     /// Maximum supported memory capacity across system memory arrays (bytes).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_capacity_bytes: Option<u64>,
@@ -829,7 +837,7 @@ pub fn parse_macos_memory_hw(raw: &str) -> Option<MemoryInventory> {
         });
     }
 
-    finalize_inventory(
+    let mut inv = finalize_inventory(
         if has_slot_array && total_slots > 0 {
             Some(total_slots)
         } else {
@@ -838,7 +846,9 @@ pub fn parse_macos_memory_hw(raw: &str) -> Option<MemoryInventory> {
         None,
         ecc,
         slots,
-    )
+    )?;
+    inv.unified = !has_slot_array;
+    Some(inv)
 }
 
 /// Parses Windows PowerShell JSON emitted by `WINDOWS_MEM_HW_CMD`.
@@ -997,6 +1007,7 @@ fn finalize_inventory(
     let max_capacity_bytes = max_capacity_bytes.and_then(clean_max_capacity);
     Some(MemoryInventory {
         total_slots,
+        unified: false,
         max_capacity_bytes,
         ecc,
         slots,
@@ -1462,9 +1473,10 @@ fn smbios_memory_type_name(code: u8) -> Option<&'static str> {
 /// CIM / WMI `Win32_PhysicalMemory.FormFactor` enum (differs from SMBIOS Table 76).
 fn wmi_form_factor_name(code: u64) -> Option<&'static str> {
     match code {
-        3 => Some("Chip"),
-        4 => Some("DIP"),
-        5 => Some("ZIP"),
+        2 => Some("SIP"),
+        3 => Some("DIP"),
+        4 => Some("ZIP"),
+        5 => Some("SOJ"),
         6 => Some("Proprietary Card"),
         7 => Some("SIMM"),
         8 => Some("DIMM"),
@@ -1792,6 +1804,12 @@ mod tests {
         assert_eq!(smbios_memory_type_name(0x25), Some("MRDIMM"));
         assert_eq!(decode_jedec_manufacturer("0x86F1"), Some("Innodisk"));
         assert_eq!(decode_jedec_manufacturer("0x0898"), Some("Klevv"));
+        assert_eq!(wmi_form_factor_name(2), Some("SIP"));
+        assert_eq!(wmi_form_factor_name(3), Some("DIP"));
+        assert_eq!(wmi_form_factor_name(4), Some("ZIP"));
+        assert_eq!(wmi_form_factor_name(5), Some("SOJ"));
+        assert_eq!(wmi_form_factor_name(8), Some("DIMM"));
+        assert_eq!(wmi_form_factor_name(12), Some("SODIMM"));
 
         let apple_silicon = r#"{
   "SPMemoryDataType": [{
@@ -1802,10 +1820,17 @@ mod tests {
 }"#;
         let mac = parse_auto(apple_silicon);
         assert_eq!(mac.total_slots, None);
+        assert!(mac.unified);
         assert_eq!(mac.populated_count(), 1);
         assert_eq!(mac.slots[0].manufacturer.as_deref(), Some("Micron"));
         assert_eq!(mac.slots[0].mem_type.as_deref(), Some("LPDDR5"));
         assert_eq!(mac.slots[0].size_bytes, 64 * 1024 * 1024 * 1024);
+
+        let win_no_arrays = r#"{"arrays":[],"modules":[{"DeviceLocator":"DIMM_A1","Capacity":17179869184,"FormFactor":8}]}"#;
+        let win_unknown_slots = parse_auto(win_no_arrays);
+        assert_eq!(win_unknown_slots.total_slots, None);
+        assert!(!win_unknown_slots.unified);
+        assert_eq!(win_unknown_slots.populated_count(), 1);
 
         let win_json = "\u{FEFF}".to_string()
             + r#"{
