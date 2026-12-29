@@ -45,6 +45,9 @@
 
   let registeredApp = $derived(app(win.appId))
   let allowNetwork = $derived(registeredApp?.permissions?.includes('network') ?? false)
+  let supportsAppDeps = $derived(
+    desk.caps === undefined || (desk.caps.features?.includes('app_deps') ?? false),
+  )
 
   function resetAssetCache() {
     assetEpoch += 1
@@ -104,7 +107,11 @@
       untrack(() => {
         resetAssetCache()
         depsReport = null
+        depsProbeState = 'idle'
+        depsModalPending = false
         depsModalOpen = false
+        depsError = null
+        depsErrorPreselect = []
         void load(true)
         void loadDeps()
       })
@@ -120,7 +127,13 @@
     if (loc !== lastDepsLocale) {
       lastDepsLocale = loc
       untrack(() => {
-        if (depsReport !== null) void loadDeps()
+        if (
+          depsProbeState === 'loading' ||
+          depsProbeState === 'loaded' ||
+          depsReport !== null
+        ) {
+          void loadDeps()
+        }
       })
     }
   })
@@ -135,7 +148,9 @@
   let jobTimer: ReturnType<typeof setTimeout> | null = null
 
   let depsReport = $state<AppDepCheckReport | null>(null)
+  let depsProbeState = $state<'idle' | 'loading' | 'loaded' | 'none' | 'error'>('idle')
   let depsModalOpen = $state(false)
+  let depsModalPending = false
   let depsPreselect = $state<string[]>([])
   let depsError = $state<string | null>(null)
   let depsErrorPreselect = $state<string[]>([])
@@ -308,15 +323,38 @@
   }
 
   async function loadDeps(surfaceError = false) {
+    if (!supportsAppDeps) {
+      depsSeq += 1
+      depsModalPending = false
+      depsModalOpen = false
+      depsReport = null
+      depsProbeState = 'none'
+      depsError = null
+      return
+    }
     const mySeq = ++depsSeq
+    depsProbeState = 'loading'
     try {
       const rep = await deskApi.appDeps(desk.entry, win.appId, $locale)
       if (destroyed || mySeq !== depsSeq) return
       depsReport = rep
+      depsProbeState = rep ? 'loaded' : 'none'
       depsError = null
+      if (!rep) {
+        depsModalOpen = false
+      }
+      if (depsModalPending) {
+        depsModalPending = false
+        if (rep) {
+          depsModalOpen = true
+        }
+      }
     } catch (e) {
       if (destroyed || mySeq !== depsSeq) return
-      if (surfaceError) {
+      const pending = depsModalPending
+      depsModalPending = false
+      depsProbeState = 'error'
+      if (surfaceError || pending) {
         depsError = errorText(e)
       }
       // Background dependency probing stays non-fatal and never blocks the plugin UI.
@@ -327,12 +365,13 @@
     depsPreselect = preselect
     depsErrorPreselect = preselect
     depsError = null
-    if (!depsReport) {
-      await loadDeps(true)
-    }
-    if (!destroyed && depsReport) {
+    if (depsReport) {
+      depsModalPending = false
       depsModalOpen = true
+      return
     }
+    depsModalPending = true
+    await loadDeps(true)
   }
 
   async function handleToolbarRefresh() {
@@ -606,6 +645,7 @@
   onDestroy(() => {
     destroyed = true
     seq += 1
+    depsModalPending = false
     stopJobPoll()
     clearSudoPrompt()
     for (const url of ownedObjectUrls) {

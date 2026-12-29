@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "benchmark",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -77,7 +77,21 @@
       "purpose": {
         "en": "Execute YABS benchmark script",
         "zh": "运行 YABS 基准测试脚本",
-        "zh-TW": "執行 YABS 基準測試腳本"
+        "zh-TW": "執行 YABS 基準測試腳本",
+        "az": "YABS test skriptini işə salın",
+        "de": "YABS-Benchmark-Skript ausführen",
+        "es": "Ejecutar script de benchmark YABS",
+        "fa": "اجرای اسکریپت بنچمارک YABS",
+        "fr": "Exécuter le script de benchmark YABS",
+        "id": "Jalankan skrip benchmark YABS",
+        "it": "Esegui lo script di benchmark YABS",
+        "ja": "YABS ベンチマークスクリプトを実行",
+        "ko": "YABS 벤치마크 스크립트 실행",
+        "nl": "YABS-benchmarkscript uitvoeren",
+        "pt": "Executar script de benchmark YABS",
+        "ru": "Запуск скрипта бенчмарка YABS",
+        "tr": "YABS kıyaslama betiğini çalıştır",
+        "uk": "Запуск скрипта бенчмарку YABS"
       }
     }
   ]

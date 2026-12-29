@@ -8000,6 +8000,10 @@ class AppLocalizationsIt extends AppLocalizations {
   String get pluginDepsAllInstalled => 'Tutte le dipendenze sono installate';
 
   @override
+  String get pluginDepsTargetChanged =>
+      'La configurazione del server di destinazione è cambiata; ricontrolla le dipendenze prima di installare.';
+
+  @override
   String get drive => 'Unità';
 
   @override

@@ -7,7 +7,8 @@
 //! Task IDs embed a 64-bit content fingerprint (`line-<idx>-<fp>`) so concurrent
 //! external crontab modifications can never silently mutate or execute the wrong entry.
 
-use sbm_plugin_sdk::i18n::{Lang, pick_zh_tw};
+use crate::l10n::L10n;
+use sbm_plugin_sdk::i18n::Lang;
 use sbm_plugin_sdk::shell::quote_unix;
 use serde::{Deserialize, Serialize};
 
@@ -736,39 +737,14 @@ pub fn summarize_schedule(schedule: &str) -> String {
 }
 
 pub fn summarize_schedule_lang(schedule: &str, lang: Lang) -> String {
+    let t = L10n(lang);
     match schedule {
-        "@reboot" => return pick_zh_tw(lang, "At reboot", "重启时", "重新開機時").into(),
-        "@yearly" | "@annually" => {
-            return pick_zh_tw(
-                lang,
-                "Yearly · Jan 1 00:00",
-                "每年 · 1月1日 00:00",
-                "每年 · 1月1日 00:00",
-            )
-            .into();
-        }
-        "@monthly" => {
-            return pick_zh_tw(
-                lang,
-                "Monthly · 1st 00:00",
-                "每月 · 1日 00:00",
-                "每月 · 1日 00:00",
-            )
-            .into();
-        }
-        "@weekly" => {
-            return pick_zh_tw(
-                lang,
-                "Weekly · Sun 00:00",
-                "每周 · 周日 00:00",
-                "每週 · 週日 00:00",
-            )
-            .into();
-        }
-        "@daily" | "@midnight" => {
-            return pick_zh_tw(lang, "Daily at 00:00", "每天 00:00", "每天 00:00").into();
-        }
-        "@hourly" => return pick_zh_tw(lang, "Every hour", "每小时", "每小時").into(),
+        "@reboot" => return t.sched_at_reboot().into(),
+        "@yearly" | "@annually" => return t.sched_yearly().into(),
+        "@monthly" => return t.sched_monthly().into(),
+        "@weekly" => return t.sched_weekly().into(),
+        "@daily" | "@midnight" => return t.sched_daily("00:00"),
+        "@hourly" => return t.sched_every_hour().into(),
         _ => {}
     }
     let parts: Vec<&str> = schedule.split_whitespace().collect();
@@ -777,7 +753,7 @@ pub fn summarize_schedule_lang(schedule: &str, lang: Lang) -> String {
     }
     let (m, h, dom, mon, dow) = (parts[0], parts[1], parts[2], parts[3], parts[4]);
     if m == "*" && h == "*" && dom == "*" && mon == "*" && dow == "*" {
-        return pick_zh_tw(lang, "Every minute", "每分钟", "每分鐘").into();
+        return t.sched_every_minute().into();
     }
     if let Some(step_s) = m.strip_prefix("*/")
         && let Ok(step) = step_s.parse::<u8>()
@@ -788,13 +764,9 @@ pub fn summarize_schedule_lang(schedule: &str, lang: Lang) -> String {
         && dow == "*"
     {
         return if step == 1 {
-            pick_zh_tw(lang, "Every minute", "每分钟", "每分鐘").into()
+            t.sched_every_minute().into()
         } else {
-            match lang {
-                Lang::Zh => format!("每 {step} 分钟"),
-                Lang::ZhTw => format!("每 {step} 分鐘"),
-                _ => format!("Every {step} minutes"),
-            }
+            t.sched_every_n_minutes(step)
         };
     }
     if h == "*" && dom == "*" && mon == "*" && dow == "*"
@@ -802,13 +774,9 @@ pub fn summarize_schedule_lang(schedule: &str, lang: Lang) -> String {
         && mm <= 59
     {
         return if mm == 0 {
-            pick_zh_tw(lang, "Every hour", "每小时", "每小時").into()
+            t.sched_every_hour().into()
         } else {
-            match lang {
-                Lang::Zh => format!("每小时 :{mm:02}"),
-                Lang::ZhTw => format!("每小時 :{mm:02}"),
-                _ => format!("Hourly at :{mm:02}"),
-            }
+            t.sched_hourly_at(format!("{mm:02}"))
         };
     }
     if let Some(step_s) = h.strip_prefix("*/")
@@ -820,13 +788,9 @@ pub fn summarize_schedule_lang(schedule: &str, lang: Lang) -> String {
         && dow == "*"
     {
         return if step == 1 {
-            pick_zh_tw(lang, "Every hour", "每小时", "每小時").into()
+            t.sched_every_hour().into()
         } else {
-            match lang {
-                Lang::Zh => format!("每 {step} 小时"),
-                Lang::ZhTw => format!("每 {step} 小時"),
-                _ => format!("Every {step} hours"),
-            }
+            t.sched_every_n_hours(step)
         };
     }
     if let (Ok(mm), Ok(hh)) = (m.parse::<u8>(), h.parse::<u8>())
@@ -834,30 +798,18 @@ pub fn summarize_schedule_lang(schedule: &str, lang: Lang) -> String {
         && hh <= 23
         && mon == "*"
     {
+        let time = format!("{hh:02}:{mm:02}");
         if dom == "*" && dow == "*" {
-            return match lang {
-                Lang::Zh | Lang::ZhTw => format!("每天 {hh:02}:{mm:02}"),
-                _ => format!("Daily at {hh:02}:{mm:02}"),
-            };
+            return t.sched_daily(time);
         }
         if dom == "*" && matches!(dow, "1-5" | "mon-fri") {
-            return match lang {
-                Lang::Zh => format!("工作日 {hh:02}:{mm:02}"),
-                Lang::ZhTw => format!("平日 {hh:02}:{mm:02}"),
-                _ => format!("Weekdays at {hh:02}:{mm:02}"),
-            };
+            return t.sched_weekdays(time);
         }
         if dom == "*" {
-            return match lang {
-                Lang::Zh | Lang::ZhTw => format!("{dow} {hh:02}:{mm:02}"),
-                _ => format!("{dow} at {hh:02}:{mm:02}"),
-            };
+            return t.sched_dow_at(dow, time);
         }
         if dow == "*" && let Ok(dd) = dom.parse::<u8>() {
-            return match lang {
-                Lang::Zh | Lang::ZhTw => format!("每月 {dd} 日 {hh:02}:{mm:02}"),
-                _ => format!("Monthly on day {dd} at {hh:02}:{mm:02}"),
-            };
+            return t.sched_monthly_day(dd, time);
         }
     }
     schedule.to_string()
@@ -901,7 +853,7 @@ fn build_cron_task(
         disabled_tag: if enabled {
             String::new()
         } else {
-            pick_zh_tw(lang, "Commented out", "已注释", "已註解").into()
+            L10n(lang).commented_out().into()
         },
     }
 }
@@ -1031,55 +983,42 @@ pub fn format_next_run(now: WallClock, target: WallClock) -> String {
 }
 
 pub fn format_next_run_lang(now: WallClock, target: WallClock, lang: Lang) -> String {
+    let t = L10n(lang);
     let diff = (target.to_epoch_minutes() - now.to_epoch_minutes()).max(0);
     let rel = if diff < 60 {
-        match lang {
-            Lang::Zh => format!("{diff} 分钟后"),
-            Lang::ZhTw => format!("{diff} 分鐘後"),
-            _ => format!("in {diff}m"),
-        }
+        t.rel_in_minutes(diff)
     } else if diff < 24 * 60 {
         let h = diff / 60;
         let m = diff % 60;
         if m == 0 {
-            match lang {
-                Lang::Zh => format!("{h} 小时后"),
-                Lang::ZhTw => format!("{h} 小時後"),
-                _ => format!("in {h}h"),
-            }
+            t.rel_in_hours(h)
         } else {
-            match lang {
-                Lang::Zh => format!("{h} 小时 {m} 分钟后"),
-                Lang::ZhTw => format!("{h} 小時 {m} 分鐘後"),
-                _ => format!("in {h}h {m}m"),
-            }
+            t.rel_in_hours_minutes(h, m)
         }
     } else {
         let d = diff / (24 * 60);
-        match lang {
-            Lang::Zh => format!("{d} 天后"),
-            Lang::ZhTw => format!("{d} 天後"),
-            _ => format!("in {d}d"),
-        }
+        t.rel_in_days(d)
     };
     let now_day = days_from_civil(now.year, now.month, now.day);
     let target_day = days_from_civil(target.year, target.month, target.day);
+    let time = format!("{:02}:{:02}", target.hour, target.minute);
     let clock = if target_day == now_day {
-        format!("{:02}:{:02}", target.hour, target.minute)
+        time
     } else if target_day == now_day + 1 {
-        match lang {
-            Lang::Zh | Lang::ZhTw => format!("明天 {:02}:{:02}", target.hour, target.minute),
-            _ => format!("Tomorrow {:02}:{:02}", target.hour, target.minute),
-        }
+        t.tomorrow_at(time)
     } else if target_day - now_day < 7 {
-        let wk = match lang {
-            Lang::Zh => ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
-            Lang::ZhTw => ["週日", "週一", "週二", "週三", "週四", "週五", "週六"],
-            _ => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+        let wk = match target.weekday % 7 {
+            0 => t.weekday_sun(),
+            1 => t.weekday_mon(),
+            2 => t.weekday_tue(),
+            3 => t.weekday_wed(),
+            4 => t.weekday_thu(),
+            5 => t.weekday_fri(),
+            _ => t.weekday_sat(),
         };
-        format!("{} {:02}:{:02}", wk[usize::from(target.weekday % 7)], target.hour, target.minute)
+        format!("{wk} {time}")
     } else {
-        format!("{:02}-{:02} {:02}:{:02}", target.month, target.day, target.hour, target.minute)
+        format!("{:02}-{:02} {time}", target.month, target.day)
     };
     format!("{rel} · {clock}")
 }
@@ -1271,15 +1210,24 @@ MAILTO=ops@example.com
         assert_eq!(summarize_schedule("15 * * * *"), "Hourly at :15");
         assert_eq!(summarize_schedule("0 3 * * *"), "Daily at 03:00");
         assert_eq!(summarize_schedule("0 9 * * 1-5"), "Weekdays at 09:00");
+        assert_eq!(summarize_schedule_lang("*/5 * * * *", Lang::Ja), "5 分ごと");
+        assert_eq!(summarize_schedule_lang("0 3 * * *", Lang::De), "Täglich um 03:00");
+        assert_eq!(summarize_schedule_lang("0 9 * * 1-5", Lang::Ru), "По будням в 09:00");
 
         let now = WallClock::parse("2026 12 13 16 20 0").unwrap();
         let next_hourly = compute_next_run("0 * * * *", now).unwrap();
         assert_eq!((next_hourly.day, next_hourly.hour, next_hourly.minute), (13, 17, 0));
         assert_eq!(format_next_run(now, next_hourly), "in 40m · 17:00");
+        assert_eq!(format_next_run_lang(now, next_hourly, Lang::Ja), "40 分後 · 17:00");
 
         let next_daily = compute_next_run("0 3 * * *", now).unwrap();
         assert_eq!((next_daily.day, next_daily.hour, next_daily.minute), (14, 3, 0));
         assert_eq!(format_next_run(now, next_daily), "in 10h 40m · Tomorrow 03:00");
+        assert_eq!(format_next_run_lang(now, next_daily, Lang::De), "in 10 Std. 40 Min. · Morgen 03:00");
+
+        let next_wed = compute_next_run("0 8 * * 3", now).unwrap();
+        assert_eq!(format_next_run_lang(now, next_wed, Lang::Ja), "2 日後 · 水 08:00");
+        assert_eq!(format_next_run_lang(now, next_wed, Lang::Ru), "через 2 д · Ср 08:00");
 
         assert!(compute_next_run("@reboot", now).is_none());
 

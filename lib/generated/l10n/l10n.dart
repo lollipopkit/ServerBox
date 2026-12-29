@@ -13394,6 +13394,12 @@ abstract class AppLocalizations {
   /// **'All dependencies installed'**
   String get pluginDepsAllInstalled;
 
+  /// No description provided for @pluginDepsTargetChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Target server configuration changed; re-probe dependencies before installing.'**
+  String get pluginDepsTargetChanged;
+
   /// Column header for a block device in the disk device table.
   ///
   /// In en, this message translates to:

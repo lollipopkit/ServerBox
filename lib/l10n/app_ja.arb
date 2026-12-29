@@ -2210,6 +2210,7 @@
   "pluginDepsInstallFailedHint": "リポジトリに到達できないか EOL の可能性があります。コマンドをコピーしてターミナルで確認してください。",
   "pluginDepsOpenTerminal": "ターミナル",
   "pluginDepsAllInstalled": "すべての依存コンポーネントが揃っています",
+  "pluginDepsTargetChanged": "対象サーバーの構成が変更されました。インストール前に依存関係を再確認してください。",
   "drive": "ドライブ",
   "interface": "インターフェース",
   "link": "リンク",

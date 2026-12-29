@@ -127,6 +127,11 @@ class ServersNotifier extends _$ServersNotifier {
     }
     _tellPluginsServersChanged(added: addedIds, removed: removedIds);
     state = newState;
+    if (force) {
+      try {
+        ref.read(pluginServiceProvider).invalidateDependenciesCache();
+      } catch (_) {}
+    }
     if (refreshConnections) {
       await ref.read(serverLifecycleProvider).requestRefresh();
     }
@@ -1033,6 +1038,9 @@ class ServersNotifier extends _$ServersNotifier {
       }
     }
     for (final sid in indirectIds) {
+      try {
+        ref.read(pluginServiceProvider).invalidateDependenciesCache(serverId: sid);
+      } catch (_) {}
       final dep = newServers[sid];
       if (dep != null &&
           !newManualDisconnected.contains(sid) &&

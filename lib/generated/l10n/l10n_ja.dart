@@ -7583,6 +7583,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pluginDepsAllInstalled => 'すべての依存コンポーネントが揃っています';
 
   @override
+  String get pluginDepsTargetChanged =>
+      '対象サーバーの構成が変更されました。インストール前に依存関係を再確認してください。';
+
+  @override
   String get drive => 'ドライブ';
 
   @override

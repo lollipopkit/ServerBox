@@ -141,9 +141,9 @@ jobs:
           # themes the agent embeds or tests, sbm_virt's fixtures, the
           # clients `protocol_clients.rs` holds to the protocol number, and the
           # plugin guide `hook_contract.rs` holds to the hooks there are.
-          rust="$shared|^\.github/workflows/(monitor-release|dual-transport-e2e)\.yml$|^crates/|^third_party/|^monitor/|^plugins/|^scripts/(plugin-dev\.py|test_plugin_dev\.py|build-desk-app\.sh)$|^Cargo\.(toml|lock)$|^\.config/nextest\.toml$"
+          rust="$shared|^\.github/workflows/(monitor-release|dual-transport-e2e)\.yml$|^crates/|^third_party/|^monitor/|^plugins/|^scripts/(plugin-dev\.py|test_plugin_dev\.py|test_plugin_l10n\.py|check-l10n\.py|build-desk-app\.sh)$|^Cargo\.(toml|lock)$|^\.config/nextest\.toml$"
           rust_exclude='^monitor/(frontend|sdk)/'
-          rust_reads='^store/|^test/fixtures/(pve|virt_tls|monitor)/|^assets/catalog/|^docs/examples/|^docs/src/content/docs/(zh/)?development/plugins\.md$|^ios/(StatusWidget|WatchApp)/|^android/app/src/main/kotlin/tech/lolli/toolbox/widget/|^monitor/frontend/src/lib/protocol\.ts$'
+          rust_reads='^store/|^test/fixtures/(pve|virt_tls|monitor)/|^assets/catalog/|^docs/examples/|^docs/src/content/docs/(zh/)?development/plugins\.md$|^lib/l10n/glossary\.json$|^ios/(StatusWidget|WatchApp)/|^android/app/src/main/kotlin/tech/lolli/toolbox/widget/|^monitor/frontend/src/lib/protocol\.ts$'
           rust_files="$({ covered "$rust" "$rust_exclude"; covered "$rust_reads"; } | sort -u)"
           decide rust "$rust_files"
           if [[ -n "$strict" ]]; then
@@ -337,6 +337,10 @@ jobs:
           persist-credentials: false
       - name: Test plugin-dev script
         run: python3 -m unittest -v scripts/test_plugin_dev.py
+      - name: Verify bundled plugin l10n
+        run: |
+          python3 -m unittest -v scripts/test_plugin_l10n.py
+          python3 scripts/check-l10n.py --plugins-only
       - uses: ./.github/actions/build-desk-apps
         with:
           save-caches: ${{ github.ref == 'refs/heads/main' }}

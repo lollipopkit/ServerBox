@@ -7973,6 +7973,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pluginDepsAllInstalled => 'Все зависимости установлены';
 
   @override
+  String get pluginDepsTargetChanged =>
+      'Конфигурация целевого сервера изменилась; повторно проверьте зависимости перед установкой.';
+
+  @override
   String get drive => 'Диск';
 
   @override

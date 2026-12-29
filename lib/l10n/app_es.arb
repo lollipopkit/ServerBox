@@ -2210,6 +2210,7 @@
   "pluginDepsInstallFailedHint": "El repositorio puede estar inaccesible o EOL — copia el comando para revisarlo en la terminal.",
   "pluginDepsOpenTerminal": "Terminal",
   "pluginDepsAllInstalled": "Todas las dependencias instaladas",
+  "pluginDepsTargetChanged": "La configuración del servidor de destino cambió; vuelve a comprobar las dependencias antes de instalar.",
   "drive": "Unidad",
   "interface": "Interfaz",
   "link": "Enlace",

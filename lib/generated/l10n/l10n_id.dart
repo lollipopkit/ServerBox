@@ -7856,6 +7856,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get pluginDepsAllInstalled => 'Semua dependensi terpasang';
 
   @override
+  String get pluginDepsTargetChanged =>
+      'Konfigurasi server tujuan telah berubah; periksa ulang dependensi sebelum menginstal.';
+
+  @override
   String get drive => 'Disk';
 
   @override

@@ -72,11 +72,12 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
   String? _uiError;
   bool _loadingUi = false;
 
-  // Host-mediated dependency probe state
-  (String, String, BigInt, String?, String)? _attemptedDepsKey;
+  // Host-mediated dependency probe state (keyed by plugin, digest, generation,
+  // serverId, live destination topology identity, and locale).
+  (String, String, BigInt, String?, String?, String)? _attemptedDepsKey;
   int _depsRequestSeq = 0;
   PluginDepCheckReport? _depsReport;
-  (String, String, BigInt, String?, String)? _depsReportKey;
+  (String, String, BigInt, String?, String?, String)? _depsReportKey;
   bool _openingDepsSheet = false;
 
   // Cached reactive `PluginUiSpec`s scoped per `PluginService` (only specs with
@@ -384,18 +385,30 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     };
   }
 
-  (String, String, BigInt, String?, String) _depsIdentityKey(
+  String? _currentTargetIdentity(String? serverId) =>
+      PluginService.targetIdentityForState(ref.read(serversProvider), serverId);
+
+  (String, String, BigInt, String?, String?, String) _depsIdentityKey(
     ffi.PluginInfo plugin,
     String? serverId,
+    String? targetIdentity,
     String locale,
-  ) => (plugin.id, plugin.wasmDigest, plugin.generation, serverId, locale);
+  ) => (
+    plugin.id,
+    plugin.wasmDigest,
+    plugin.generation,
+    serverId,
+    targetIdentity,
+    locale,
+  );
 
   PluginDepCheckReport? _matchingDepsReport(
     ffi.PluginInfo plugin,
     String? serverId,
+    String? targetIdentity,
     String locale,
   ) {
-    final key = _depsIdentityKey(plugin, serverId, locale);
+    final key = _depsIdentityKey(plugin, serverId, targetIdentity, locale);
     return _depsReportKey == key ? _depsReport : null;
   }
 
@@ -407,7 +420,13 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     final targetServerId = _serverId;
     if (targetServerId == null || targetServerId.isEmpty) return;
     final locale = Localizations.localeOf(context).toLanguageTag();
-    final key = _depsIdentityKey(plugin, targetServerId, locale);
+    final targetIdentity = _currentTargetIdentity(targetServerId);
+    final key = _depsIdentityKey(
+      plugin,
+      targetServerId,
+      targetIdentity,
+      locale,
+    );
     _attemptedDepsKey = key;
     final reqSeq = ++_depsRequestSeq;
     try {
@@ -423,7 +442,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
       if (!mounted ||
           reqSeq != _depsRequestSeq ||
           _pluginId != plugin.id ||
-          _serverId != targetServerId) {
+          _serverId != targetServerId ||
+          _currentTargetIdentity(targetServerId) != targetIdentity) {
         return;
       }
       final live = ref.read(pluginsProvider).asData?.value.byId(plugin.id);
@@ -454,10 +474,17 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     _openingDepsSheet = true;
     try {
       final locale = Localizations.localeOf(context).toLanguageTag();
-      final key = _depsIdentityKey(plugin, targetServerId, locale);
+      final targetIdentity = _currentTargetIdentity(targetServerId);
+      final key = _depsIdentityKey(
+        plugin,
+        targetServerId,
+        targetIdentity,
+        locale,
+      );
       PluginDepCheckReport? report = _matchingDepsReport(
         plugin,
         targetServerId,
+        targetIdentity,
         locale,
       );
       if (report == null) {
@@ -483,7 +510,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         if (!mounted ||
             reqSeq != _depsRequestSeq ||
             _pluginId != plugin.id ||
-            _serverId != targetServerId) {
+            _serverId != targetServerId ||
+            _currentTargetIdentity(targetServerId) != targetIdentity) {
           return;
         }
         final live = ref.read(pluginsProvider).asData?.value.byId(plugin.id);
@@ -501,7 +529,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
       }
       if (!mounted ||
           _pluginId != plugin.id ||
-          _serverId != targetServerId) {
+          _serverId != targetServerId ||
+          _currentTargetIdentity(targetServerId) != targetIdentity) {
         return;
       }
       if (report == null) {
@@ -536,6 +565,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         serverId: targetServerId,
         report: report,
         expectedGeneration: plugin.generation,
+        expectedTargetIdentity: report.targetIdentity ?? targetIdentity,
         preselectTools: preselectTools,
         sudoPrompt: _sudoPrompt,
         onInstalled: handleInstalled,
@@ -1036,7 +1066,12 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
             title: Text(l10n.pluginDeps),
             trailing: () {
               final locale = Localizations.localeOf(context).toLanguageTag();
-              final rep = _matchingDepsReport(plugin, _serverId, locale);
+              final rep = _matchingDepsReport(
+                plugin,
+                _serverId,
+                _currentTargetIdentity(_serverId),
+                locale,
+              );
               if (rep == null) return null;
               final count = rep.actionableCount;
               return Text(
@@ -1363,6 +1398,11 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         .watch(serversProvider.select((s) => _TargetChoices(_targetChoices(s))))
         .items;
     _ensureTargetSelected(choices);
+    final activeTargetIdentity = ref.watch(
+      serversProvider.select(
+        (s) => PluginService.targetIdentityForState(s, _serverId),
+      ),
+    );
 
     if (plugin != null && _usageRecordedPluginId != plugin.id) {
       _usageRecordedPluginId = plugin.id;
@@ -1405,11 +1445,10 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
       final locale = Localizations.localeOf(context).toLanguageTag();
       final scheduledPluginId = plugin.id;
       final scheduledServerId = _serverId;
-      final depsKey = (
-        plugin.id,
-        plugin.wasmDigest,
-        plugin.generation,
+      final depsKey = _depsIdentityKey(
+        plugin,
         scheduledServerId,
+        activeTargetIdentity,
         locale,
       );
       if (_attemptedDepsKey != depsKey) {
@@ -1417,7 +1456,9 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted ||
               _pluginId != scheduledPluginId ||
-              _serverId != scheduledServerId) {
+              _serverId != scheduledServerId ||
+              _currentTargetIdentity(scheduledServerId) !=
+                  activeTargetIdentity) {
             return;
           }
           final fresh = ref
@@ -1605,6 +1646,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     final currentDepsReport = _matchingDepsReport(
       plugin,
       _serverId,
+      _currentTargetIdentity(_serverId),
       Localizations.localeOf(context).toLanguageTag(),
     );
     final depsBanner =

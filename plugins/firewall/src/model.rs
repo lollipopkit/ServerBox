@@ -6,6 +6,8 @@
 
 use std::net::IpAddr;
 
+use crate::l10n::L10n;
+use sbm_plugin_sdk::i18n::Lang;
 use serde::{Deserialize, Serialize};
 
 /// Where firewall binaries live: `/usr/sbin` is omitted from non-root `PATH` on Debian.
@@ -146,11 +148,16 @@ impl FirewallReach {
     }
 
     pub fn label(self) -> &'static str {
+        self.localized_label(Lang::En)
+    }
+
+    pub fn localized_label(self, lang: Lang) -> &'static str {
+        let t = L10n(lang);
         match self {
-            Self::Open => "Open",
-            Self::Limited => "Limited",
-            Self::Unknown => "Unknown",
-            Self::Blocked => "Blocked",
+            Self::Open => t.reach_open(),
+            Self::Limited => t.reach_limited(),
+            Self::Unknown => t.common().unknown(),
+            Self::Blocked => t.reach_blocked(),
         }
     }
 }
@@ -445,6 +452,8 @@ pub mod ufw {
         ENV, FirewallAccess, FirewallReach, Judged, canonical_network, decide, family_of, has_control, holds,
         normalize_newlines, port_spec_covers, shell_quote_unix as quote, valid_interface,
     };
+    use crate::l10n::L10n;
+    use sbm_plugin_sdk::i18n::Lang;
     use serde::{Deserialize, Serialize};
     use std::collections::{HashMap, HashSet};
 
@@ -999,17 +1008,22 @@ pub mod ufw {
 
     impl UfwDraftIssue {
         pub fn message(self) -> &'static str {
+            self.localized_message(Lang::En)
+        }
+
+        pub fn localized_message(self, lang: Lang) -> &'static str {
+            let t = L10n(lang);
             match self {
-                Self::NothingMatched => "Specify a port, app profile, address, or interface.",
-                Self::InvalidPort => "Invalid port or range (use 1-65535, e.g. 443 or 6000:6010).",
-                Self::TooManyPorts => "Too many ports (iptables multiport allows at most 15).",
-                Self::PortsNeedProtocol => "Multiple ports or ranges require a protocol (tcp or udp).",
-                Self::InvalidAddress => "Invalid IP address or CIDR network.",
-                Self::MixedIpVersions => "Source and destination addresses cannot mix IPv4 and IPv6.",
-                Self::InvalidInterface => "Invalid network interface name.",
-                Self::InvalidComment => "Comment cannot contain single quotes or control characters.",
-                Self::InvalidProtocol => "Unsupported protocol.",
-                Self::InvalidApp => "Invalid application profile name.",
+                Self::NothingMatched => t.err_ufw_nothing_matched(),
+                Self::InvalidPort => t.err_ufw_invalid_port(),
+                Self::TooManyPorts => t.err_ufw_too_many_ports(),
+                Self::PortsNeedProtocol => t.err_ufw_ports_need_protocol(),
+                Self::InvalidAddress => t.err_ufw_invalid_address(),
+                Self::MixedIpVersions => t.err_ufw_mixed_ip_versions(),
+                Self::InvalidInterface => t.err_invalid_interface(),
+                Self::InvalidComment => t.err_ufw_invalid_comment(),
+                Self::InvalidProtocol => t.err_ufw_invalid_protocol(),
+                Self::InvalidApp => t.err_ufw_invalid_app(),
             }
         }
     }
@@ -1609,6 +1623,8 @@ pub mod firewalld {
         ENV, FirewallAccess, FirewallReach, Judged, decide, family_of, has_control, holds,
         normalize_newlines, port_spec_covers, shell_quote_unix as quote, valid_interface,
     };
+    use crate::l10n::L10n;
+    use sbm_plugin_sdk::i18n::Lang;
     use serde::{Deserialize, Serialize};
     use std::collections::{HashMap, HashSet};
 
@@ -2206,13 +2222,18 @@ pub mod firewalld {
 
     impl FirewalldInputIssue {
         pub fn message(self) -> &'static str {
+            self.localized_message(Lang::En)
+        }
+
+        pub fn localized_message(self, lang: Lang) -> &'static str {
+            let t = L10n(lang);
             match self {
-                Self::InvalidPort => "Invalid port (use e.g. 8080/tcp or 6000-6010/udp).",
-                Self::InvalidSource => "Invalid source (IP, CIDR, MAC address, or ipset:<name>).",
-                Self::InvalidInterface => "Invalid network interface name.",
-                Self::InvalidRichRule => "Rich rule must start with `rule` and contain no control characters.",
-                Self::InvalidForwardPort => "Invalid forward port (e.g. port=80:proto=tcp:toport=8080).",
-                Self::InvalidService => "Invalid service name.",
+                Self::InvalidPort => t.err_fwd_invalid_port(),
+                Self::InvalidSource => t.err_fwd_invalid_source(),
+                Self::InvalidInterface => t.err_invalid_interface(),
+                Self::InvalidRichRule => t.err_fwd_invalid_rich_rule(),
+                Self::InvalidForwardPort => t.err_fwd_invalid_forward_port(),
+                Self::InvalidService => t.err_fwd_invalid_service(),
             }
         }
     }
@@ -2855,6 +2876,8 @@ pub mod change {
         self, UfwChain, UfwDraftIssue, UfwLogLevel, UfwPolicy, UfwRule, UfwRuleDraft, UfwSnapshot,
     };
     use super::{FirewallAccess, FirewallReach};
+    use crate::l10n::L10n;
+    use sbm_plugin_sdk::i18n::Lang;
     use serde::{Deserialize, Serialize};
 
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2895,48 +2918,51 @@ pub mod change {
 
     impl FirewallChange {
         pub fn summary_title(&self) -> String {
+            self.localized_summary_title(Lang::En)
+        }
+
+        pub fn localized_summary_title(&self, lang: Lang) -> String {
+            let t = L10n(lang);
             match self {
                 Self::Ufw(c) => match c {
-                    UfwChange::Enable => "Enable ufw".into(),
-                    UfwChange::Disable => "Disable ufw".into(),
-                    UfwChange::Reload => "Reload ufw".into(),
+                    UfwChange::Enable => t.plan_ufw_enable().into(),
+                    UfwChange::Disable => t.plan_ufw_disable().into(),
+                    UfwChange::Reload => t.plan_ufw_reload().into(),
                     UfwChange::Policy { chain, policy } => {
-                        format!("Set ufw {} policy to {}", chain.name(), policy.name())
+                        t.plan_ufw_policy(chain.name(), policy.name())
                     }
-                    UfwChange::Logging { level } => format!("Set ufw logging to {}", level.name()),
-                    UfwChange::AddRule { .. } => "Add ufw rule".into(),
-                    UfwChange::DeleteRule { .. } => "Delete ufw rule".into(),
+                    UfwChange::Logging { level } => t.plan_ufw_logging(level.name()),
+                    UfwChange::AddRule { .. } => t.add_ufw_rule().into(),
+                    UfwChange::DeleteRule { .. } => t.plan_ufw_delete_rule().into(),
                 },
                 Self::Firewalld(c) => match c {
-                    FirewalldChange::Start => "Start firewalld".into(),
-                    FirewalldChange::Stop => "Stop firewalld".into(),
-                    FirewalldChange::Reload => "Reload firewalld".into(),
-                    FirewalldChange::RuntimeToPermanent => "Save runtime to permanent".into(),
-                    FirewalldChange::PanicOff => "Disable panic mode".into(),
-                    FirewalldChange::DefaultZone { zone } => {
-                        format!("Set default zone to {zone}")
-                    }
+                    FirewalldChange::Start => t.plan_fwd_start().into(),
+                    FirewalldChange::Stop => t.plan_fwd_stop().into(),
+                    FirewalldChange::Reload => t.plan_fwd_reload().into(),
+                    FirewalldChange::RuntimeToPermanent => t.plan_fwd_save_runtime().into(),
+                    FirewalldChange::PanicOff => t.plan_fwd_panic_off().into(),
+                    FirewalldChange::DefaultZone { zone } => t.plan_fwd_default_zone(zone),
                     FirewalldChange::Target { zone, target } => {
-                        format!("Set zone {zone} target to {}", target.token())
+                        t.plan_fwd_target(zone, target.token())
                     }
                     FirewalldChange::Masquerade { zone, enabled } => {
                         if *enabled {
-                            format!("Enable masquerade on {zone}")
+                            t.plan_fwd_masquerade_enable(zone)
                         } else {
-                            format!("Disable masquerade on {zone}")
+                            t.plan_fwd_masquerade_disable(zone)
                         }
                     }
                     FirewalldChange::Add { zone, item, value } => {
-                        format!("Add {} `{value}` to {zone}", item.kind())
+                        t.plan_fwd_add_item(item.kind(), value, zone)
                     }
                     FirewalldChange::Remove { zone, item, value } => {
-                        format!("Remove {} `{value}` from {zone}", item.kind())
+                        t.plan_fwd_remove_item(item.kind(), value, zone)
                     }
                     FirewalldChange::ChangeInterface { zone, iface } => {
-                        format!("Move interface `{iface}` to {zone}")
+                        t.plan_fwd_change_interface(iface, zone)
                     }
                     FirewalldChange::RemoveInterface { zone, iface } => {
-                        format!("Remove interface `{iface}` from {zone}")
+                        t.plan_fwd_remove_interface(iface, zone)
                     }
                 },
             }
@@ -3014,12 +3040,17 @@ pub mod change {
 
     impl ChangeError {
         pub fn message(&self) -> &'static str {
+            self.localized_message(Lang::En)
+        }
+
+        pub fn localized_message(&self, lang: Lang) -> &'static str {
+            let t = L10n(lang);
             match self {
-                Self::Unchanged => "No change required.",
-                Self::Draft(i) => i.message(),
-                Self::Input(i) => i.message(),
-                Self::NoSuchRule => "Rule no longer exists.",
-                Self::NoSuchZone => "Zone does not exist.",
+                Self::Unchanged => t.err_unchanged(),
+                Self::Draft(i) => i.localized_message(lang),
+                Self::Input(i) => i.localized_message(lang),
+                Self::NoSuchRule => t.err_no_such_rule(),
+                Self::NoSuchZone => t.err_no_such_zone(),
             }
         }
     }

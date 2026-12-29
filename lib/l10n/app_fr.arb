@@ -2210,6 +2210,7 @@
   "pluginDepsInstallFailedHint": "Le dépôt est peut-être inaccessible ou en fin de vie — copiez la commande pour l'exécuter dans le terminal.",
   "pluginDepsOpenTerminal": "Terminal",
   "pluginDepsAllInstalled": "Toutes les dépendances sont installées",
+  "pluginDepsTargetChanged": "La configuration du serveur cible a changé ; revérifiez les dépendances avant d'installer.",
   "drive": "Lecteur",
   "interface": "Interface",
   "link": "Lien",

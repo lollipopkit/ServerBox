@@ -33,7 +33,6 @@ import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/plugin/deps.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
-import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -686,6 +685,7 @@ final class PluginService {
   /// Releases the dev log broadcast stream and internally owned HTTP client.
   void dispose() {
     _depsCache.clear();
+    _depsLatestReq.clear();
     _depsCacheGen++;
     PluginBackup.detachService(this);
     if (!_devLogs.isClosed) {
@@ -1275,41 +1275,59 @@ final class PluginService {
     }
   }
 
+  /// Error code emitted when a server's connection topology changes between
+  /// dependency probing and execution.
+  static const targetChangedErrorCode = 'target_changed';
+
+  static const _targetChangedPreconditionDetail = '__plugin_target_changed__';
+
+  /// Computes a canonical connection-topology fingerprint for [spi] by reusing
+  /// [SpiRouteQuery.routeSignatureOf] (covering `routes`, `dialMode`, and all
+  /// reachable `Node`, `Credential`, `TailscaleAccount`, and pending refs as a
+  /// deterministic BLAKE3 digest). Returns `null` when [spi] has no enabled
+  /// routes.
+  static String? targetIdentityOfSpi(Spi spi) {
+    if (!spi.routes.any((r) => r.enabled)) return null;
+    return SpiRouteQuery.routeSignatureOf(spi);
+  }
+
+  /// Target identity computed from a [ServersState] snapshot (suitable for
+  /// `ref.watch(serversProvider.select(...))`).
+  static String? targetIdentityForState(
+    ServersState serversState,
+    String? serverId,
+  ) {
+    if (serverId == null || serverId.isEmpty) return null;
+    if (serverId == LocalDevice.id) return LocalDevice.id;
+    final spi = serversState.servers[serverId];
+    if (spi == null) return null;
+    return targetIdentityOfSpi(spi);
+  }
+
   /// Computes a target-bound resident isolation scope for [serverId].
   ///
   /// Binding the scope to the server's active destination endpoints ensures
   /// editing a saved server to point at a different host/port/user/Monitor URL
   /// immediately misses stale resident Stores from the previous target.
-  static String? _residentScopeFor(
+  static String? targetIdentityFor(
     ProviderContainer container,
     String? serverId,
   ) {
     if (serverId == null || serverId.isEmpty) return null;
     if (serverId == LocalDevice.id) return LocalDevice.id;
-    final Spi? spi;
+    final ServersState state;
     try {
-      spi = container.read(serversProvider).servers[serverId];
+      state = container.read(serversProvider);
     } catch (_) {
       return null;
     }
-    if (spi == null) return null;
-    final endpoints = <String>[];
-    for (final node in SpiRouteQuery.enabledDestinationsOf(spi)) {
-      switch (node) {
-        case SshNode(:final host, :final port, :final credentialId, :final via):
-          final user = SpiRouteQuery.primarySshUserOf(spi) ?? '';
-          endpoints.add('ssh:$host:$port:$user:$credentialId:${via ?? ''}');
-        case MonitorNode(:final url, :final credentialId, :final via):
-          endpoints.add('mon:$url:$credentialId:${via ?? ''}');
-        case LocalNode():
-          endpoints.add('local');
-        default:
-          endpoints.add('${node.kind.name}:${node.id}');
-      }
-    }
-    if (endpoints.isEmpty) return null;
-    return '$serverId|${endpoints.join(',')}';
+    return targetIdentityForState(state, serverId);
   }
+
+  static String? _residentScopeFor(
+    ProviderContainer container,
+    String? serverId,
+  ) => targetIdentityFor(container, serverId);
 
   /// Releases idle resident Wasmtime Stores older than [maxAge] (or all idle
   /// Stores when `maxAge == Duration.zero`) to reclaim memory on backgrounding
@@ -1891,14 +1909,17 @@ final class PluginService {
     return PluginUiActionResult.fromMap(await _decodeJsonObject(raw));
   }
 
+  int _depsReqSeq = 0;
+  final Map<(String, String, String?, String), int> _depsLatestReq = {};
+
   /// Drops cached dependency probe results matching [pluginId] and/or [serverId].
   void invalidateDependenciesCache({String? pluginId, String? serverId}) {
     _depsCacheGen++;
-    _depsCache.removeWhere(
-      (k, _) =>
-          (pluginId == null || k.$1 == pluginId) &&
-          (serverId == null || k.$2 == serverId),
-    );
+    bool matches((String, String, String?, String) k) =>
+        (pluginId == null || k.$1 == pluginId) &&
+        (serverId == null || k.$2 == serverId);
+    _depsCache.removeWhere((k, _) => matches(k));
+    _depsLatestReq.removeWhere((k, _) => matches(k));
   }
 
   /// Probes server-side CLI dependencies declared in [pluginId]'s manifest
@@ -1923,66 +1944,125 @@ final class PluginService {
       return null;
     }
     await init();
-    final scope = _residentScopeFor(container, serverId);
+    final scope = targetIdentityFor(container, serverId);
     final cacheKey = (pluginId, serverId, scope, locale);
     if (!forceRefresh) {
       final cached = _depsCache[cacheKey];
       if (cached != null) return cached;
     }
     final probeGen = _depsCacheGen;
-    final script = await _ffi.depsProbeScript(pluginId);
-    if (script == null || script.isEmpty) return null;
-
-    final reply = await _handleExec(
-      container,
-      serverId,
-      script,
-      null,
-      pluginId: pluginId,
-      auditKind: 'deps-probe',
-    );
-    switch (reply) {
-      case ffi.PluginHostReply_Exec(:final stdout):
-        final text = utf8.decode(stdout, allowMalformed: true);
-        try {
-          final jsonStr = await _ffi.depsParseProbe(pluginId, text, locale);
-          final report = PluginDepCheckReport.parseJson(jsonStr);
-          // Only cache if no invalidation (install, reload, server edit) occurred
-          // while this probe was in flight.
-          if (_depsCacheGen == probeGen) {
-            _depsCache[cacheKey] = report;
-          }
-          return report;
-        } on ffi.PluginBridgeError {
-          if (throwOnError) rethrow;
-          return null;
-        }
-      case ffi.PluginHostReply_PermissionDenied(:final detail):
+    final reqToken = ++_depsReqSeq;
+    _depsLatestReq[cacheKey] = reqToken;
+    try {
+      final script = await _ffi.depsProbeScript(pluginId);
+      if (script == null || script.isEmpty) return null;
+      if (targetIdentityFor(container, serverId) != scope) {
         if (throwOnError) {
-          throw ffi.PluginBridgeError.permissionDenied(permission: detail);
-        }
-        return null;
-      case ffi.PluginHostReply_Cancelled():
-        if (throwOnError) throw const ffi.PluginBridgeError.cancelled();
-        return null;
-      case ffi.PluginHostReply_Unavailable(:final detail):
-      case ffi.PluginHostReply_Internal(:final detail):
-      case ffi.PluginHostReply_InvalidArgument(:final detail):
-      case ffi.PluginHostReply_FailedPrecondition(:final detail):
-      case ffi.PluginHostReply_ResourceExhausted(:final detail):
-      case ffi.PluginHostReply_Unimplemented(:final detail):
-        if (throwOnError) {
-          throw ffi.PluginBridgeError.appError(
-            code: 'unavailable',
-            message: detail,
+          throw const ffi.PluginBridgeError.appError(
+            code: targetChangedErrorCode,
+            message: '',
           );
         }
         return null;
-      case ffi.PluginHostReply_DeadlineExceeded():
-        if (throwOnError) throw const ffi.PluginBridgeError.deadlineExceeded();
+      }
+
+      final reply = await _handleExec(
+        container,
+        serverId,
+        script,
+        null,
+        pluginId: pluginId,
+        auditKind: 'deps-probe',
+        expectedTargetIdentity: scope,
+      );
+      if (targetIdentityFor(container, serverId) != scope) {
+        if (throwOnError) {
+          throw const ffi.PluginBridgeError.appError(
+            code: targetChangedErrorCode,
+            message: '',
+          );
+        }
         return null;
-      default:
-        return null;
+      }
+      switch (reply) {
+        case ffi.PluginHostReply_Exec(:final stdout):
+          final text = utf8.decode(stdout, allowMalformed: true);
+          try {
+            final jsonStr = await _ffi.depsParseProbe(pluginId, text, locale);
+            if (targetIdentityFor(container, serverId) != scope) {
+              if (throwOnError) {
+                throw const ffi.PluginBridgeError.appError(
+                  code: targetChangedErrorCode,
+                  message: '',
+                );
+              }
+              return null;
+            }
+            final report = PluginDepCheckReport.parseJson(
+              jsonStr,
+              targetIdentity: scope,
+            );
+            // Only cache if no invalidation (install, reload, server edit),
+            // no newer probe for the same key, and no target route change
+            // occurred while this probe was in flight.
+            if (_depsCacheGen == probeGen &&
+                _depsLatestReq[cacheKey] == reqToken &&
+                targetIdentityFor(container, serverId) == scope) {
+              _depsCache.removeWhere(
+                (k, _) =>
+                    k.$1 == pluginId &&
+                    k.$2 == serverId &&
+                    k.$4 == locale &&
+                    k.$3 != scope,
+              );
+              _depsCache[cacheKey] = report;
+            }
+            return report;
+          } on ffi.PluginBridgeError {
+            if (throwOnError) rethrow;
+            return null;
+          }
+        case ffi.PluginHostReply_FailedPrecondition(
+              detail: _targetChangedPreconditionDetail,
+            ):
+          if (throwOnError) {
+            throw const ffi.PluginBridgeError.appError(
+              code: targetChangedErrorCode,
+              message: '',
+            );
+          }
+          return null;
+        case ffi.PluginHostReply_PermissionDenied(:final detail):
+          if (throwOnError) {
+            throw ffi.PluginBridgeError.permissionDenied(permission: detail);
+          }
+          return null;
+        case ffi.PluginHostReply_Cancelled():
+          if (throwOnError) throw const ffi.PluginBridgeError.cancelled();
+          return null;
+        case ffi.PluginHostReply_Unavailable(:final detail):
+        case ffi.PluginHostReply_Internal(:final detail):
+        case ffi.PluginHostReply_InvalidArgument(:final detail):
+        case ffi.PluginHostReply_FailedPrecondition(:final detail):
+        case ffi.PluginHostReply_ResourceExhausted(:final detail):
+        case ffi.PluginHostReply_Unimplemented(:final detail):
+          if (throwOnError) {
+            throw ffi.PluginBridgeError.appError(
+              code: 'unavailable',
+              message: detail,
+            );
+          }
+          return null;
+        case ffi.PluginHostReply_DeadlineExceeded():
+          if (throwOnError) throw const ffi.PluginBridgeError.deadlineExceeded();
+          return null;
+        default:
+          return null;
+      }
+    } finally {
+      if (_depsLatestReq[cacheKey] == reqToken) {
+        _depsLatestReq.remove(cacheKey);
+      }
     }
   }
 
@@ -2019,6 +2099,7 @@ final class PluginService {
     required PluginDepCheckReport report,
     required List<String> selectedTools,
     BigInt? expectedGeneration,
+    String? expectedTargetIdentity,
     PluginSudoPrompt? sudoPrompt,
     PluginJobLineCallback? onLine,
   }) {
@@ -2037,6 +2118,27 @@ final class PluginService {
           permission: 'server:$serverId',
         );
       }
+      final expectedIdentity = expectedTargetIdentity ?? report.targetIdentity;
+      void verifyTargetUnchanged() {
+        if (expectedIdentity == null) {
+          if (serverId != LocalDevice.id) {
+            throw const ffi.PluginBridgeError.appError(
+              code: targetChangedErrorCode,
+              message: '',
+            );
+          }
+          return;
+        }
+        final currentIdentity = targetIdentityFor(container, serverId);
+        if (currentIdentity != expectedIdentity) {
+          throw const ffi.PluginBridgeError.appError(
+            code: targetChangedErrorCode,
+            message: '',
+          );
+        }
+      }
+
+      verifyTargetUnchanged();
       final plan = await planDependencyInstall(
         pluginId: pluginId,
         report: report,
@@ -2053,6 +2155,7 @@ final class PluginService {
       if (cancel.isCancelled) {
         throw const ffi.PluginBridgeError.cancelled();
       }
+      verifyTargetUnchanged();
       onLine?.call(
         report.host.isRoot
             ? '# ${plan.displayCommand}'
@@ -2070,6 +2173,7 @@ final class PluginService {
           emitCommandHeader: false,
           onJobLine: onLine,
           cancel: cancel,
+          expectedTargetIdentity: expectedIdentity,
         );
       } finally {
         // Any root execution attempt (including partial failure, cancel, or
@@ -2079,6 +2183,13 @@ final class PluginService {
       switch (reply) {
         case ffi.PluginHostReply_ExitCode(:final status):
           return status;
+        case ffi.PluginHostReply_FailedPrecondition(
+              detail: _targetChangedPreconditionDetail,
+            ):
+          throw const ffi.PluginBridgeError.appError(
+            code: targetChangedErrorCode,
+            message: '',
+          );
         case ffi.PluginHostReply_Cancelled():
           throw const ffi.PluginBridgeError.cancelled();
         case ffi.PluginHostReply_PermissionDenied(:final detail):
@@ -3024,6 +3135,7 @@ final class PluginService {
     String? pluginId,
     PluginCancelHandle? cancel,
     String auditKind = 'shell',
+    String? expectedTargetIdentity,
   }) async {
     String? stdinText;
     if (stdin != null) {
@@ -3036,10 +3148,20 @@ final class PluginService {
         );
       }
     }
+    bool targetIdentityChanged() =>
+        expectedTargetIdentity != null &&
+        targetIdentityFor(container, serverId) != expectedTargetIdentity;
     final sw = Stopwatch()..start();
     int? exitCode;
     String? errorKind;
     try {
+      if (targetIdentityChanged()) {
+        const reply = ffi.PluginHostReply.failedPrecondition(
+          detail: _targetChangedPreconditionDetail,
+        );
+        errorKind = reply.runtimeType.toString();
+        return reply;
+      }
       final target = await _resolveExecTarget(
         container,
         serverId,
@@ -3049,6 +3171,13 @@ final class PluginService {
       if (target.error case final err?) {
         errorKind = err.runtimeType.toString();
         return err;
+      }
+      if (targetIdentityChanged()) {
+        const reply = ffi.PluginHostReply.failedPrecondition(
+          detail: _targetChangedPreconditionDetail,
+        );
+        errorKind = reply.runtimeType.toString();
+        return reply;
       }
       final res = await _runPosixSh(
         target.exec!,
@@ -3169,6 +3298,7 @@ final class PluginService {
     bool emitCommandHeader = true,
     PluginJobLineCallback? onJobLine,
     PluginCancelHandle? cancel,
+    String? expectedTargetIdentity,
   }) async {
     String? stdinText;
     if (stdin != null) {
@@ -3194,7 +3324,18 @@ final class PluginService {
       return reply;
     }
 
+    bool targetIdentityChanged() =>
+        expectedTargetIdentity != null &&
+        targetIdentityFor(container, serverId) != expectedTargetIdentity;
+
     try {
+      if (targetIdentityChanged()) {
+        return recordAndReturn(
+          const ffi.PluginHostReply.failedPrecondition(
+            detail: _targetChangedPreconditionDetail,
+          ),
+        );
+      }
       final target = await _resolveExecTarget(
         container,
         serverId,
@@ -3203,6 +3344,13 @@ final class PluginService {
         forRoot: true,
       );
       if (target.error case final err?) return recordAndReturn(err);
+      if (targetIdentityChanged()) {
+        return recordAndReturn(
+          const ffi.PluginHostReply.failedPrecondition(
+            detail: _targetChangedPreconditionDetail,
+          ),
+        );
+      }
       final exec = target.exec!;
       final spi = target.spi;
       final serverNotifier = target.notifier;
@@ -3320,12 +3468,26 @@ final class PluginService {
       }
 
       if (!authed && sudoPrompt != null) {
+        if (targetIdentityChanged()) {
+          return recordAndReturn(
+            const ffi.PluginHostReply.failedPrecondition(
+              detail: _targetChangedPreconditionDetail,
+            ),
+          );
+        }
         final typed = await sudoPrompt(resolvedServerId, label);
         if (cancel?.isCancelled ?? false) {
           return recordAndReturn(const ffi.PluginHostReply.cancelled());
         }
         if (typed == null || typed.isEmpty) {
           return recordAndReturn(const ffi.PluginHostReply.cancelled());
+        }
+        if (targetIdentityChanged()) {
+          return recordAndReturn(
+            const ffi.PluginHostReply.failedPrecondition(
+              detail: _targetChangedPreconditionDetail,
+            ),
+          );
         }
         // Re-verify exec is still current after awaiting user input.
         if (spi != null &&
@@ -3373,6 +3535,13 @@ final class PluginService {
       }
 
       // 2. Run the actual plugin script exactly once with the verified auth.
+      if (targetIdentityChanged()) {
+        return recordAndReturn(
+          const ffi.PluginHostReply.failedPrecondition(
+            detail: _targetChangedPreconditionDetail,
+          ),
+        );
+      }
       if (exitCodeOnly) {
         if (emitCommandHeader) onJobLine?.call('# $script');
         final code = await PrivilegedExec.streamVerified(

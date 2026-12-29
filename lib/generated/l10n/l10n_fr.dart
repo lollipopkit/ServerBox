@@ -8027,6 +8027,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get pluginDepsAllInstalled => 'Toutes les dépendances sont installées';
 
   @override
+  String get pluginDepsTargetChanged =>
+      'La configuration du serveur cible a changé ; revérifiez les dépendances avant d\'installer.';
+
+  @override
   String get drive => 'Lecteur';
 
   @override

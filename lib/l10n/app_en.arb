@@ -9428,6 +9428,7 @@
   "pluginDepsInstallFailedHint": "Repository may be unreachable or EOL — copy the command to troubleshoot in terminal.",
   "pluginDepsOpenTerminal": "Terminal",
   "pluginDepsAllInstalled": "All dependencies installed",
+  "pluginDepsTargetChanged": "Target server configuration changed; re-probe dependencies before installing.",
   "drive": "Drive",
   "@drive": {
     "description": "Column header for a block device in the disk device table."

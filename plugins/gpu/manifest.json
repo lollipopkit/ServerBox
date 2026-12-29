@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "gpu",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -74,7 +74,21 @@
       "purpose": {
         "en": "Identify AMD and Intel GPU model names from PCI devices",
         "zh": "通过 PCI 设备识别 AMD 与 Intel GPU 型号名称",
-        "zh-TW": "透過 PCI 裝置識別 AMD 與 Intel GPU 型號名稱"
+        "zh-TW": "透過 PCI 裝置識別 AMD 與 Intel GPU 型號名稱",
+        "az": "PCI cihazlarından AMD və Intel GPU modellərini müəyyən edin",
+        "de": "AMD- und Intel-GPU-Modelle über PCI-Geräte erkennen",
+        "es": "Identificar modelos de GPU AMD e Intel desde dispositivos PCI",
+        "fa": "شناسایی مدل GPUهای AMD و Intel از طریق دستگاه‌های PCI",
+        "fr": "Identifier les modèles de GPU AMD et Intel via PCI",
+        "id": "Identifikasi nama model GPU AMD dan Intel dari perangkat PCI",
+        "it": "Identifica i modelli di GPU AMD e Intel dai dispositivi PCI",
+        "ja": "PCI デバイスから AMD/Intel GPU モデル名を識別",
+        "ko": "PCI 장치에서 AMD 및 Intel GPU 모델명 식별",
+        "nl": "AMD- en Intel-GPU-modellen herkennen via PCI-apparaten",
+        "pt": "Identificar modelos de GPU AMD e Intel por dispositivos PCI",
+        "ru": "Определение моделей GPU AMD и Intel по PCI-устройствам",
+        "tr": "PCI aygıtlarından AMD ve Intel GPU modellerini belirle",
+        "uk": "Визначення моделей GPU AMD та Intel за PCI-пристроями"
       }
     },
     {
@@ -84,7 +98,21 @@
       "purpose": {
         "en": "Sample Intel GPU engine utilization",
         "zh": "采集 Intel GPU 引擎利用率",
-        "zh-TW": "擷取 Intel GPU 引擎使用率"
+        "zh-TW": "擷取 Intel GPU 引擎使用率",
+        "az": "Intel GPU mühərrik yüklənməsini ölçün",
+        "de": "Auslastung der Intel-GPU-Engines erfassen",
+        "es": "Muestrear el uso de los motores de GPU Intel",
+        "fa": "نمونه‌برداری از میزان استفاده موتور GPU Intel",
+        "fr": "Mesurer l'utilisation des moteurs GPU Intel",
+        "id": "Ambil sampel utilisasi mesin GPU Intel",
+        "it": "Campiona l'utilizzo dei motori GPU Intel",
+        "ja": "Intel GPU エンジンの使用率を計測",
+        "ko": "Intel GPU 엔진 사용률 수집",
+        "nl": "Gebruik van Intel-GPU-engines meten",
+        "pt": "Amostrar uso dos mecanismos de GPU Intel",
+        "ru": "Замер загрузки движков GPU Intel",
+        "tr": "Intel GPU motor kullanımını örnekle",
+        "uk": "Вимірювання завантаження рушіїв GPU Intel"
       }
     }
   ]

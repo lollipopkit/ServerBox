@@ -7967,6 +7967,10 @@ class AppLocalizationsUk extends AppLocalizations {
   String get pluginDepsAllInstalled => 'Усі залежності встановлено';
 
   @override
+  String get pluginDepsTargetChanged =>
+      'Конфігурацію цільового сервера змінено; повторно перевірте залежності перед встановленням.';
+
+  @override
   String get drive => 'Диск';
 
   @override

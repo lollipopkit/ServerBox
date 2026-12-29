@@ -8020,6 +8020,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get pluginDepsAllInstalled => 'Todas las dependencias instaladas';
 
   @override
+  String get pluginDepsTargetChanged =>
+      'La configuración del servidor de destino cambió; vuelve a comprobar las dependencias antes de instalar.';
+
+  @override
   String get drive => 'Unidad';
 
   @override

@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "firewall",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -79,7 +79,21 @@
       "purpose": {
         "en": "Uncomplicated Firewall (recommended on Debian/Ubuntu/Alpine)",
         "zh": "简易防火墙（Debian/Ubuntu/Alpine 推荐）",
-        "zh-TW": "簡易防火牆（Debian/Ubuntu/Alpine 推薦）"
+        "zh-TW": "簡易防火牆（Debian/Ubuntu/Alpine 推薦）",
+        "az": "Sadə təhlükəsizlik divarı (Debian/Ubuntu/Alpine üçün tövsiyə olunur)",
+        "de": "Uncomplicated Firewall (empfohlen für Debian/Ubuntu/Alpine)",
+        "es": "Cortafuegos sencillo (recomendado en Debian/Ubuntu/Alpine)",
+        "fa": "فایروال ساده (پیشنهادی برای Debian/Ubuntu/Alpine)",
+        "fr": "Pare-feu simplifié (recommandé sur Debian/Ubuntu/Alpine)",
+        "id": "Firewall sederhana (direkomendasikan di Debian/Ubuntu/Alpine)",
+        "it": "Firewall semplificato (consigliato su Debian/Ubuntu/Alpine)",
+        "ja": "簡易ファイアウォール（Debian/Ubuntu/Alpine 推奨）",
+        "ko": "간편 방화벽 (Debian/Ubuntu/Alpine 권장)",
+        "nl": "Eenvoudige firewall (aanbevolen op Debian/Ubuntu/Alpine)",
+        "pt": "Firewall descomplicado (recomendado no Debian/Ubuntu/Alpine)",
+        "ru": "Простой файрвол (рекомендуется для Debian/Ubuntu/Alpine)",
+        "tr": "Basit güvenlik duvarı (Debian/Ubuntu/Alpine için önerilir)",
+        "uk": "Простий брандмауер (рекомендовано для Debian/Ubuntu/Alpine)"
       }
     },
     {
@@ -90,7 +104,21 @@
       "purpose": {
         "en": "Zone-based firewall daemon (recommended on RHEL/Fedora/openSUSE)",
         "zh": "基于区域的防火墙（RHEL/Fedora/openSUSE 推荐）",
-        "zh-TW": "基於區域的防火牆（RHEL/Fedora/openSUSE 推薦）"
+        "zh-TW": "基於區域的防火牆（RHEL/Fedora/openSUSE 推薦）",
+        "az": "Zona əsaslı təhlükəsizlik divarı (RHEL/Fedora/openSUSE üçün tövsiyə olunur)",
+        "de": "Zonenbasierter Firewall-Daemon (empfohlen für RHEL/Fedora/openSUSE)",
+        "es": "Demonio de cortafuegos por zonas (recomendado en RHEL/Fedora/openSUSE)",
+        "fa": "سرویس فایروال مبتنی بر منطقه (پیشنهادی برای RHEL/Fedora/openSUSE)",
+        "fr": "Démon pare-feu par zones (recommandé sur RHEL/Fedora/openSUSE)",
+        "id": "Daemon firewall berbasis zona (direkomendasikan di RHEL/Fedora/openSUSE)",
+        "it": "Demone firewall basato su zone (consigliato su RHEL/Fedora/openSUSE)",
+        "ja": "ゾーンベースファイアウォール（RHEL/Fedora/openSUSE 推奨）",
+        "ko": "영역 기반 방화벽 데몬 (RHEL/Fedora/openSUSE 권장)",
+        "nl": "Zonegebaseerde firewall-daemon (aanbevolen op RHEL/Fedora/openSUSE)",
+        "pt": "Daemon de firewall por zonas (recomendado no RHEL/Fedora/openSUSE)",
+        "ru": "Зональный демон файрвола (рекомендуется для RHEL/Fedora/openSUSE)",
+        "tr": "Bölge tabanlı güvenlik duvarı (RHEL/Fedora/openSUSE için önerilir)",
+        "uk": "Зональний демон брандмауера (рекомендовано для RHEL/Fedora/openSUSE)"
       }
     }
   ]

@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "sensors",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -73,7 +73,21 @@
       "purpose": {
         "en": "Read detailed hardware temperatures, fan speeds, voltages, and power",
         "zh": "读取详细硬件温度、风扇转速、电压与功耗",
-        "zh-TW": "讀取詳細硬體溫度、風扇轉速、電壓與功耗"
+        "zh-TW": "讀取詳細硬體溫度、風扇轉速、電壓與功耗",
+        "az": "Ətraflı temperatur, fan sürəti, gərginlik və enerji göstəricilərini oxuyun",
+        "de": "Detaillierte Temperaturen, Lüfterdrehzahlen, Spannungen und Leistung lesen",
+        "es": "Leer temperaturas, velocidades de ventiladores, voltajes y potencia",
+        "fa": "خواندن جزئیات دما، سرعت فن، ولتاژ و توان سخت‌افزار",
+        "fr": "Lire températures, vitesses de ventilateurs, tensions et puissances",
+        "id": "Baca detail suhu, kecepatan kipas, tegangan, dan daya perangkat keras",
+        "it": "Leggi temperature, velocità ventole, tensioni e potenza hardware",
+        "ja": "詳細な温度・ファン回転数・電圧・電力を取得",
+        "ko": "상세 하드웨어 온도, 팬 속도, 전압 및 전력 읽기",
+        "nl": "Gedetailleerde temperaturen, ventilatorsnelheden, spanningen en vermogen lezen",
+        "pt": "Ler temperaturas, velocidades de ventoinhas, tensões e potência",
+        "ru": "Чтение температур, скоростей вентиляторов, напряжений и мощности",
+        "tr": "Ayrıntılı sıcaklık, fan hızı, voltaj ve güç değerlerini oku",
+        "uk": "Читання температур, швидкостей вентиляторів, напруг і потужності"
       }
     }
   ]
