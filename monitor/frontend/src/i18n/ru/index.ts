@@ -2031,7 +2031,7 @@ const ru = {
 	deskDepsAllInstalled: 'Все зависимости установлены',
 	deskDepsInstallFailedHint: 'Репозиторий может быть недоступен или устарел (EOL) — скопируйте команду для запуска в терминале.',
   deskJobEnded: 'Задача завершена или Monitor перезапущен',
-  deskJobRetrying: 'Соединение прервано, повторная попытка... ({error:string})',
+  deskJobRetrying: 'Соединение прервано, повторная попытка... ({error})',
 } satisfies Translation
 
 export default ru

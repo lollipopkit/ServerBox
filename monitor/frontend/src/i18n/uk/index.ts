@@ -2031,7 +2031,7 @@ const uk = {
 	deskDepsAllInstalled: 'Усі залежності встановлено',
 	deskDepsInstallFailedHint: 'Репозиторій може бути недоступний або застарілий (EOL) — скопіюйте команду для виконання в терміналі.',
   deskJobEnded: 'Завдання завершено або Monitor перезапущено',
-  deskJobRetrying: 'З’єднання перервано, повторна спроба... ({error:string})',
+  deskJobRetrying: 'З’єднання перервано, повторна спроба... ({error})',
 } satisfies Translation
 
 export default uk

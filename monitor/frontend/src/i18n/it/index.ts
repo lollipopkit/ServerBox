@@ -2031,7 +2031,7 @@ const it = {
 	deskDepsAllInstalled: 'Tutte le dipendenze sono installate',
 	deskDepsInstallFailedHint: 'Il repository potrebbe essere irraggiungibile o EOL — copia il comando per risolverlo da terminale.',
   deskJobEnded: 'Attività terminata o Monitor riavviato',
-  deskJobRetrying: 'Connessione interrotta, nuovo tentativo... ({error:string})',
+  deskJobRetrying: 'Connessione interrotta, nuovo tentativo... ({error})',
 } satisfies Translation
 
 export default it

@@ -2031,7 +2031,7 @@ const ja = {
 	deskDepsAllInstalled: 'すべての依存コンポーネントが揃っています',
 	deskDepsInstallFailedHint: 'リポジトリに到達できないか EOL の可能性があります。コマンドをコピーしてターミナルで確認してください。',
   deskJobEnded: 'ジョブが終了したか Monitor が再起動しました',
-  deskJobRetrying: '接続が中断されました。再試行中... ({error:string})',
+  deskJobRetrying: '接続が中断されました。再試行中... ({error})',
 } satisfies Translation
 
 export default ja

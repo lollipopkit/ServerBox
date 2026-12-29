@@ -2031,7 +2031,7 @@ const zh_TW = {
 	deskDepsAllInstalled: '所有依賴元件已就緒',
 	deskDepsInstallFailedHint: '軟體源可能已過期或無法連線，可複製命令在終端機手動處理。',
   deskJobEnded: '工作已結束或 Monitor 已重新啟動',
-  deskJobRetrying: '連線中斷，正在重試... ({error:string})',
+  deskJobRetrying: '連線中斷，正在重試... ({error})',
 } satisfies Translation
 
 export default zh_TW

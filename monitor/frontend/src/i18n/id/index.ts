@@ -2031,7 +2031,7 @@ const id = {
 	deskDepsAllInstalled: 'Semua dependensi terpasang',
 	deskDepsInstallFailedHint: 'Repositori mungkin tidak dapat dijangkau atau EOL — salin perintah untuk dijalankan di terminal.',
   deskJobEnded: 'Tugas berakhir atau Monitor dimulai ulang',
-  deskJobRetrying: 'Koneksi terputus, mencoba lagi... ({error:string})',
+  deskJobRetrying: 'Koneksi terputus, mencoba lagi... ({error})',
 } satisfies Translation
 
 export default id

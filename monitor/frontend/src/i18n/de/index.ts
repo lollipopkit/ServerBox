@@ -2031,7 +2031,7 @@ const de = {
 	deskDepsAllInstalled: 'Alle Abhängigkeiten installiert',
 	deskDepsInstallFailedHint: 'Repository evtl. nicht erreichbar oder EOL — Befehl kopieren und im Terminal prüfen.',
   deskJobEnded: 'Auftrag beendet oder Monitor neu gestartet',
-  deskJobRetrying: 'Verbindung unterbrochen, erneuter Versuch... ({error:string})',
+  deskJobRetrying: 'Verbindung unterbrochen, erneuter Versuch... ({error})',
 } satisfies Translation
 
 export default de

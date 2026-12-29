@@ -2031,7 +2031,7 @@ const ko = {
 	deskDepsAllInstalled: '모든 의존성이 설치되었습니다',
 	deskDepsInstallFailedHint: '저장소에 연결할 수 없거나 EOL일 수 있습니다. 명령을 복사해 터미널에서 확인하세요.',
   deskJobEnded: '작업이 종료되었거나 Monitor가 재시작되었습니다',
-  deskJobRetrying: '연결이 끊어졌습니다. 다시 시도 중... ({error:string})',
+  deskJobRetrying: '연결이 끊어졌습니다. 다시 시도 중... ({error})',
 } satisfies Translation
 
 export default ko

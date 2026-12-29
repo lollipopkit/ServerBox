@@ -2031,7 +2031,7 @@ const tr = {
 	deskDepsAllInstalled: 'Tüm bağımlılıklar kurulu',
 	deskDepsInstallFailedHint: 'Depo erişilemiyor veya destek süresi dolmuş olabilir — terminalde incelemek için komutu kopyalayın.',
   deskJobEnded: 'Görev sona erdi veya Monitor yeniden başlatıldı',
-  deskJobRetrying: 'Bağlantı kesildi, yeniden deneniyor... ({error:string})',
+  deskJobRetrying: 'Bağlantı kesildi, yeniden deneniyor... ({error})',
 } satisfies Translation
 
 export default tr

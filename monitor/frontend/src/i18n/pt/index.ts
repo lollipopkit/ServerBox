@@ -2031,7 +2031,7 @@ const pt = {
 	deskDepsAllInstalled: 'Todas as dependências instaladas',
 	deskDepsInstallFailedHint: 'O repositório pode estar inacessível ou EOL — copie o comando para resolver no terminal.',
   deskJobEnded: 'Tarefa encerrada ou Monitor reiniciado',
-  deskJobRetrying: 'Conexão interrompida, tentando novamente... ({error:string})',
+  deskJobRetrying: 'Conexão interrompida, tentando novamente... ({error})',
 } satisfies Translation
 
 export default pt

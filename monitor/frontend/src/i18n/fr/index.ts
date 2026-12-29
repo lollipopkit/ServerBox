@@ -2031,7 +2031,7 @@ const fr = {
 	deskDepsAllInstalled: 'Toutes les dépendances sont installées',
 	deskDepsInstallFailedHint: 'Le dépôt est peut-être inaccessible ou en fin de vie — copiez la commande pour l\'exécuter dans le terminal.',
   deskJobEnded: 'Tâche terminée ou Monitor redémarré',
-  deskJobRetrying: 'Connexion interrompue, nouvelle tentative... ({error:string})',
+  deskJobRetrying: 'Connexion interrompue, nouvelle tentative... ({error})',
 } satisfies Translation
 
 export default fr

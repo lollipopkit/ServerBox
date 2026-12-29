@@ -2031,7 +2031,7 @@ const nl = {
 	deskDepsAllInstalled: 'Alle afhankelijkheden geïnstalleerd',
 	deskDepsInstallFailedHint: 'Repository mogelijk onbereikbaar of EOL — kopieer het commando om in de terminal te controleren.',
   deskJobEnded: 'Taak beëindigd of Monitor herstart',
-  deskJobRetrying: 'Verbinding verbroken, opnieuw proberen... ({error:string})',
+  deskJobRetrying: 'Verbinding verbroken, opnieuw proberen... ({error})',
 } satisfies Translation
 
 export default nl

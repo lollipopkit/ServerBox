@@ -2030,7 +2030,7 @@ const zh_CN = {
 	deskDepsAllInstalled: '所有依赖组件已就绪',
 	deskDepsInstallFailedHint: '软件源可能已过期或不可达，可复制命令在终端手动处理。',
   deskJobEnded: '任务已结束或 Monitor 已重启',
-  deskJobRetrying: '连接中断，正在重试... ({error:string})',
+  deskJobRetrying: '连接中断，正在重试... ({error})',
 } satisfies Translation
 
 export default zh_CN
