@@ -7775,6 +7775,13 @@ class AppLocalizationsId extends AppLocalizations {
   String get routeFailedAddFallback => 'Tambah rute cadangan';
 
   @override
+  String get smoothChart => 'Grafik halus';
+
+  @override
+  String get smoothChartTip =>
+      'Gambar garis riwayat metrik dengan kurva halus, bukan segmen garis lurus';
+
+  @override
   String get pluginDeps => 'Dependensi';
 
   @override

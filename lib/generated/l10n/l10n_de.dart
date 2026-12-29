@@ -7926,6 +7926,13 @@ class AppLocalizationsDe extends AppLocalizations {
   String get routeFailedAddFallback => 'Ausweichroute hinzufügen';
 
   @override
+  String get smoothChart => 'Geglättete Diagramme';
+
+  @override
+  String get smoothChartTip =>
+      'Verlaufslinien von Metriken mit weichen Kurven statt gerader Segmente zeichnen';
+
+  @override
   String get pluginDeps => 'Abhängigkeiten';
 
   @override

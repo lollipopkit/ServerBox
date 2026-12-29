@@ -223,6 +223,8 @@ class DetailKpiStrip extends StatelessWidget {
     required this.onSelect,
     this.status,
     this.staleAt,
+    this.times,
+    this.windowOf,
   });
 
   final List<DetailMetric> metrics;
@@ -230,6 +232,8 @@ class DetailKpiStrip extends StatelessWidget {
   final ValueChanged<ServerMetricKind> onSelect;
   final ServerStatus? status;
   final DateTime? staleAt;
+  final List<int>? times;
+  final ({int from, int to})? Function(DetailMetric m)? windowOf;
 
   static List<DetailMetric> pickTop4(List<DetailMetric> views) {
     final byKind = {for (final m in views) m.kind: m};
@@ -347,7 +351,11 @@ class DetailKpiStrip extends StatelessWidget {
       final primarySeries = m.series.firstOrNull;
       final samples =
           m.sparkSamples ?? primarySeries?.values ?? const <double?>[];
-      final hasSpark = MiniSparkline.hasDrawableSamples(samples, 24);
+      final hasSpark = MiniSparkline.hasDrawableSamplesIn(
+        samples,
+        maxSamples: null,
+        times: times,
+      );
       final lineColor = _sparkColor(m, scheme, staleAt, primarySeries?.color);
       final sub = _kpiSubtitle(m, staleClock);
 
@@ -357,11 +365,14 @@ class DetailKpiStrip extends StatelessWidget {
           height: 28,
           child: MiniSparkline(
             samples: samples,
+            times: times,
+            timeWindow: windowOf?.call(m),
             color: lineColor,
-            strokeWidth: 1.75,
+            strokeWidth: 1.5,
             fill: true,
-            maxSamples: 24,
+            maxSamples: null,
             ceiling: m.format == ReadingFmt.pct ? 100.0 : null,
+            binary: m.binary,
           ),
         );
       } else if (m.percent case final p?) {

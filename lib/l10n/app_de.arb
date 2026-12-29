@@ -2188,6 +2188,8 @@
   "routeFailedSetupHop": "Proxy / Jump einrichten",
   "routeFailedSetupTailscale": "Tailscale einrichten",
   "routeFailedAddFallback": "Ausweichroute hinzufügen",
+  "smoothChart": "Geglättete Diagramme",
+  "smoothChartTip": "Verlaufslinien von Metriken mit weichen Kurven statt gerader Segmente zeichnen",
   "pluginDeps": "Abhängigkeiten",
   "pluginDepsMissingRequired": "Erforderliche Tools fehlen: {tools}",
   "pluginDepsMissingOptionalCount": "{count, plural, =1{1 optionales Tool fehlt} other{{count} optionale Tools fehlen}}",

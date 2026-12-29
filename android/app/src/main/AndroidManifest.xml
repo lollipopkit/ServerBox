@@ -239,7 +239,7 @@
             android:exported="false">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keep user-initiated interactive SSH terminal sessions, live server status sessions, and active file transfers alive while the app is in the background." />
+                android:value="Keep user-initiated interactive SSH terminal sessions, live server status sessions, active port forwarding tunnels, and active file transfers alive while the app is in the background." />
         </service>
 
         <!-- Shares and selected text from other apps (`IncomingActivity`),

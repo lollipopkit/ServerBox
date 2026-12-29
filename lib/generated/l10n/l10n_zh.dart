@@ -7393,6 +7393,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get routeFailedAddFallback => '添加备用路由';
 
   @override
+  String get smoothChart => '平滑图表';
+
+  @override
+  String get smoothChartTip => '使用平滑曲线绘制指标历史折线，而非直线连接';
+
+  @override
   String get pluginDeps => '依赖组件';
 
   @override
@@ -14846,6 +14852,12 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get routeFailedAddFallback => '新增備用路由';
+
+  @override
+  String get smoothChart => '平滑圖表';
+
+  @override
+  String get smoothChartTip => '使用平滑曲線繪製指標歷史折線，而非直線連接';
 
   @override
   String get pluginDeps => '依賴元件';

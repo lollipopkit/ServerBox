@@ -367,6 +367,7 @@ class _MatrixTile extends StatelessWidget {
             binaryScale: b.sparkline!.binaryScale,
             height: 36,
             axis: 0,
+            animate: false,
           )
         : null;
 
@@ -483,6 +484,7 @@ class _Section extends StatelessWidget {
             times: b.chart!.times,
             binaryScale: b.chart!.binaryScale,
             height: b.chart!.height,
+            animate: false,
           )
         : null;
 

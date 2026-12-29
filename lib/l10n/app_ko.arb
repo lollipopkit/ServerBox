@@ -2188,6 +2188,8 @@
   "routeFailedSetupHop": "프록시 / 점프 구성",
   "routeFailedSetupTailscale": "Tailscale 구성",
   "routeFailedAddFallback": "예비 경로 추가",
+  "smoothChart": "부드러운 차트",
+  "smoothChartTip": "메트릭 기록 선을 직선 구간 대신 부드러운 곡선으로 그립니다",
   "pluginDeps": "의존성",
   "pluginDepsMissingRequired": "필수 도구가 없습니다: {tools}",
   "pluginDepsMissingOptionalCount": "선택 도구 {count}개 미설치",

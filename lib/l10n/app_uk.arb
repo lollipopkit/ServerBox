@@ -2188,6 +2188,8 @@
   "routeFailedSetupHop": "Налаштувати проксі / jump",
   "routeFailedSetupTailscale": "Налаштувати Tailscale",
   "routeFailedAddFallback": "Додати резервний маршрут",
+  "smoothChart": "Плавні графіки",
+  "smoothChartTip": "Малювати лінії історії метрик плавними кривими замість прямих відрізків",
   "pluginDeps": "Залежності",
   "pluginDepsMissingRequired": "Відсутні обов'язкові утиліти: {tools}",
   "pluginDepsMissingOptionalCount": "Відсутньо опціональних утиліт: {count}",

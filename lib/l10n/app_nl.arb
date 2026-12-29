@@ -2188,6 +2188,8 @@
   "routeFailedSetupHop": "Proxy / jump instellen",
   "routeFailedSetupTailscale": "Tailscale instellen",
   "routeFailedAddFallback": "Alternatieve route toevoegen",
+  "smoothChart": "Vloeiende grafieken",
+  "smoothChartTip": "Teken historische metrieklijnen met vloeiende curven in plaats van rechte lijnstukken",
   "pluginDeps": "Afhankelijkheden",
   "pluginDepsMissingRequired": "Vereiste tools ontbreken: {tools}",
   "pluginDepsMissingOptionalCount": "{count, plural, =1{1 optionele tool ontbreekt} other{{count} optionele tools ontbreken}}",

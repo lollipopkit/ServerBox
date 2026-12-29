@@ -9351,6 +9351,14 @@
   "@routeFailedAddFallback": {
     "description": "Action button on a failed private-LAN connection notice to add a WAN fallback route."
   },
+  "smoothChart": "Smooth charts",
+  "@smoothChart": {
+    "description": "Setting title for drawing metric history charts with smooth curves."
+  },
+  "smoothChartTip": "Draw metric history lines with smooth curves instead of straight segments",
+  "@smoothChartTip": {
+    "description": "Help text for the smooth charts setting."
+  },
   "pluginDeps": "Dependencies",
   "pluginDepsMissingRequired": "Missing required tools: {tools}",
   "@pluginDepsMissingRequired": {

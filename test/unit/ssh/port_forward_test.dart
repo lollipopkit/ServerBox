@@ -10,14 +10,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/monitor/listener.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/core/service/in_flight_work.dart';
+import 'package:server_box/core/service/port_forward_keep_alive.dart';
 import 'package:server_box/core/ssh/local_tunnel.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/port_forward.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/port_forward.dart';
+import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/session_manager.dart';
 
 import '../../helpers/fake_agent_health.dart';
 import '../../helpers/idle_ssh_socket.dart';
@@ -993,6 +997,278 @@ void main() {
         }
       });
     }
+  });
+
+  group('PortForwardNotifier background keep-alive lifecycle', () {
+    setUp(() {
+      TermSessionManager.reset();
+      PortForwardKeepAlive.reset();
+      TermSessionManager.push = () async {};
+      PortForwardKeepAlive.iosBgTaskSync = ({
+        required active,
+        required title,
+        required subtitle,
+        required transferredBytes,
+      }) async {};
+    });
+
+    tearDown(() {
+      PortForwardKeepAlive.reset();
+      TermSessionManager.reset();
+    });
+
+    test('start registers keep-alive and TermSessionManager.stopAllConnections stops the forward', () async {
+      final client = _PendingRemoteSshClient();
+      final (config, provider) = await sshRemoteProvider(client);
+      const timeout = Duration(seconds: 1);
+
+      final start = provider.startForward(config.id);
+      await client.setupStarted.future.timeout(timeout);
+      client.setup.complete(_FakeRemoteForward(client));
+      await start.timeout(timeout);
+
+      expect(provider.state.activeForwards[config.id]?.isActive, isTrue);
+      expect(PortForwardKeepAlive.activeCount, 1);
+      expect(TermSessionManager.serviceWantedForTesting, isTrue);
+      expect(InFlightWork.holds, 1);
+
+      TermSessionManager.stopAllConnections();
+      await client.cancelStarted.future.timeout(timeout);
+      client.cancelReply.complete(true);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(PortForwardKeepAlive.activeCount, 0);
+      expect(TermSessionManager.serviceWantedForTesting, isFalse);
+      expect(InFlightWork.holds, 0);
+      expect(provider.state.activeForwards[config.id]?.isActive, isFalse);
+    });
+
+    test('SSH remote forward with remotePort 0 shows server-allocated port and releases when listener stream ends', () async {
+      await openTestDb();
+      final client = _PendingRemoteSshClient();
+      final spi = seedSshServer(name: 'SSH', id: 'ssh-ephemeral', host: '127.0.0.1');
+      const config = PortForwardConfig(
+        id: 'ephemeral-remote',
+        serverId: 'ssh-ephemeral',
+        name: 'ephemeral',
+        type: PortForwardType.remote,
+        localPort: 8080,
+        remoteHost: '127.0.0.1',
+        remotePort: 0,
+      );
+      Stores.portForward.put(config);
+      final server = _FixedServerNotifier(
+        ServerState(spi: spi, status: InitStatus.status, client: client),
+      );
+      final container = ProviderContainer(
+        overrides: [serverProvider(spi.id).overrideWith(() => server)],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await getIt.reset();
+        await closeTestDb();
+      });
+
+      final provider = container.read(portForwardProvider(spi.id).notifier);
+      const timeout = Duration(seconds: 1);
+      final start = provider.startForward(config.id);
+      await client.setupStarted.future.timeout(timeout);
+      final fakeForward = _FakeRemoteForward(client);
+      client.setup.complete(fakeForward);
+      await start.timeout(timeout);
+
+      // `_FakeRemoteForward` binds port 9090 even though config asked for 0.
+      expect(
+        TermSessionManager.portForwards['${spi.id}:${config.id}']?.displayAddr,
+        '127.0.0.1:9090 → localhost:8080',
+      );
+      expect(PortForwardKeepAlive.activeCount, 1);
+
+      // Server-side close ends `forward.connections`, which must drop keep-alive.
+      fakeForward.close();
+      await pumpEventQueue();
+      expect(PortForwardKeepAlive.activeCount, 0);
+      expect(InFlightWork.holds, 0);
+      expect(provider.state.activeForwards[config.id]?.isActive, isFalse);
+    });
+
+    test('onBeforeRename stops active forwards and releases keep-alive without deleting saved configs', () async {
+      await openTestDb();
+      final client = _PendingRemoteSshClient();
+      final spi = seedSshServer(name: 'OldName', id: 'old-id', host: '127.0.0.1');
+      const config = PortForwardConfig(
+        id: 'pf-rename',
+        serverId: 'old-id',
+        name: 'web',
+        type: PortForwardType.remote,
+        localPort: 8080,
+        remoteHost: '127.0.0.1',
+        remotePort: 9090,
+      );
+      Stores.portForward.put(config);
+      final server = _FixedServerNotifier(
+        ServerState(spi: spi, status: InitStatus.status, client: client),
+      );
+      final container = ProviderContainer(
+        overrides: [serverProvider(spi.id).overrideWith(() => server)],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await getIt.reset();
+        await closeTestDb();
+      });
+
+      final provider = container.read(portForwardProvider(spi.id).notifier);
+      const timeout = Duration(seconds: 1);
+      final start = provider.startForward(config.id);
+      await client.setupStarted.future.timeout(timeout);
+      client.setup.complete(_FakeRemoteForward(client));
+      await start.timeout(timeout);
+
+      expect(PortForwardKeepAlive.activeCount, 1);
+
+      final lifecycle = container.read(serverLifecycleProvider);
+      final renaming = lifecycle.beforeRename('old-id', 'new-id');
+      await client.cancelStarted.future.timeout(timeout);
+      client.cancelReply.complete(true);
+      await renaming.timeout(timeout);
+
+      expect(PortForwardKeepAlive.activeCount, 0);
+      expect(InFlightWork.holds, 0);
+      expect(provider.state.activeForwards, isEmpty);
+      // Saved DB config must stay intact for migration to `new-id`.
+      expect(Stores.portForward.forServer('old-id'), hasLength(1));
+    });
+
+    test('PortForwardKeepAlive.stopAll stops active PortForwardNotifier forwards', () async {
+      final client = _PendingRemoteSshClient();
+      final (config, provider) = await sshRemoteProvider(client);
+      const timeout = Duration(seconds: 1);
+
+      final start = provider.startForward(config.id);
+      await client.setupStarted.future.timeout(timeout);
+      client.setup.complete(_FakeRemoteForward(client));
+      await start.timeout(timeout);
+      expect(PortForwardKeepAlive.activeCount, 1);
+
+      PortForwardKeepAlive.stopAll();
+      await client.cancelStarted.future.timeout(timeout);
+      client.cancelReply.complete(true);
+      await pumpEventQueue();
+
+      expect(PortForwardKeepAlive.activeCount, 0);
+      expect(provider.state.activeForwards[config.id]?.isActive, isFalse);
+    });
+
+    test('TermSessionManager.stopAllConnections cancels a pending start so late setup cannot activate or restore keep-alive', () async {
+      final client = _PendingRemoteSshClient();
+      final (config, provider) = await sshRemoteProvider(client);
+      const timeout = Duration(seconds: 1);
+
+      final start = provider.startForward(config.id);
+      await client.setupStarted.future.timeout(timeout);
+
+      // Tap Stop All while connection setup is still in flight.
+      TermSessionManager.stopAllConnections();
+
+      final lateForward = _FakeRemoteForward(client);
+      client.setup.complete(lateForward);
+      await client.cancelStarted.future.timeout(timeout);
+      client.cancelReply.complete(true);
+      await start.timeout(timeout);
+      await pumpEventQueue();
+
+      expect(lateForward.closed, isTrue);
+      expect(PortForwardKeepAlive.activeCount, 0);
+      expect(TermSessionManager.serviceWantedForTesting, isFalse);
+      expect(InFlightWork.holds, 0);
+      expect(provider.state.activeForwards[config.id]?.isActive ?? false, isFalse);
+    });
+
+    test('onBeforeRename blocks overlapping start/remove/stop and joins concurrent calls while local teardown awaits', () async {
+      await openTestDb();
+      final client = _PendingRemoteSshClient();
+      final spi = seedSshServer(name: 'OldName', id: 'old-id-2', host: '127.0.0.1');
+      const configA = PortForwardConfig(
+        id: 'pf-a',
+        serverId: 'old-id-2',
+        name: 'a',
+        type: PortForwardType.remote,
+        localPort: 8080,
+        remoteHost: '127.0.0.1',
+        remotePort: 9090,
+      );
+      const configB = PortForwardConfig(
+        id: 'pf-b',
+        serverId: 'old-id-2',
+        name: 'b',
+        type: PortForwardType.remote,
+        localPort: 8081,
+        remoteHost: '127.0.0.1',
+        remotePort: 9091,
+      );
+      Stores.portForward.put(configA);
+      Stores.portForward.put(configB);
+      final server = _FixedServerNotifier(
+        ServerState(spi: spi, status: InitStatus.status, client: client),
+      );
+      final container = ProviderContainer(
+        overrides: [serverProvider(spi.id).overrideWith(() => server)],
+      );
+      final localClose = Completer<void>();
+      addTearDown(() async {
+        if (!localClose.isCompleted) localClose.complete();
+        container.dispose();
+        await getIt.reset();
+        await closeTestDb();
+      });
+
+      final provider = container.read(portForwardProvider(spi.id).notifier);
+      const timeout = Duration(seconds: 1);
+      final startA = provider.startForward(configA.id);
+      await client.setupStarted.future.timeout(timeout);
+      client.setup.complete(
+        _FakeRemoteForward(client, onCancel: () => localClose.future),
+      );
+      await startA.timeout(timeout);
+      expect(client.requests, 1);
+
+      final lifecycle = container.read(serverLifecycleProvider);
+      var firstDone = false;
+      var secondDone = false;
+      final renaming = lifecycle.beforeRename('old-id-2', 'new-id-2').then((_) {
+        firstDone = true;
+      });
+      await client.cancelStarted.future.timeout(timeout);
+      await pumpEventQueue();
+      // Local teardown is still suspended on localClose, so rename must wait.
+      expect(firstDone, isFalse);
+
+      // Concurrent beforeRename joins the in-flight teardown instead of returning early.
+      final renaming2 = lifecycle.beforeRename('old-id-2', 'new-id-2').then((_) {
+        secondDone = true;
+      });
+      await pumpEventQueue();
+      expect(secondDone, isFalse);
+
+      // Overlapping start/stop/remove during rename teardown must be ignored so
+      // no orphan listener binds and no DB config is deleted before migration.
+      await provider.startForward(configB.id);
+      await provider.stopForward(configA.id);
+      await provider.removeConfig(configB.id);
+      expect(client.requests, 1);
+      expect(Stores.portForward.forServer('old-id-2'), hasLength(2));
+
+      localClose.complete();
+      client.cancelReply.complete(true);
+      await Future.wait([renaming, renaming2]).timeout(timeout);
+
+      expect(firstDone, isTrue);
+      expect(secondDone, isTrue);
+      expect(PortForwardKeepAlive.activeCount, 0);
+      expect(provider.state.activeForwards, isEmpty);
+      expect(Stores.portForward.forServer('old-id-2'), hasLength(2));
+    });
   });
 }
 

@@ -2199,6 +2199,8 @@
   "routeFailedSetupHop": "تنظیم پروکسی / جامپ",
   "routeFailedSetupTailscale": "تنظیم Tailscale",
   "routeFailedAddFallback": "افزودن مسیر جایگزین",
+  "smoothChart": "نمودارهای نرم",
+  "smoothChartTip": "رسم خطوط تاریخچه معیارها با منحنی‌های نرم به‌جای پاره‌خط‌های مستقیم",
   "pluginDeps": "وابستگی‌ها",
   "pluginDepsMissingRequired": "ابزارهای ضروری یافت نشد: {tools}",
   "pluginDepsMissingOptionalCount": "{count} ابزار اختیاری نصب نیست",

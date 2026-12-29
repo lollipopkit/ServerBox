@@ -7780,6 +7780,13 @@ class AppLocalizationsAz extends AppLocalizations {
   String get routeFailedAddFallback => 'Ehtiyat marşrut əlavə et';
 
   @override
+  String get smoothChart => 'Hamar qrafiklər';
+
+  @override
+  String get smoothChartTip =>
+      'Metrika tarixçəsi xətlərini düz parçalar əvəzinə hamar əyrilərlə çək';
+
+  @override
   String get pluginDeps => 'Asılılıqlar';
 
   @override

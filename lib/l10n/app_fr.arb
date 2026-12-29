@@ -2188,6 +2188,8 @@
   "routeFailedSetupHop": "Configurer proxy / rebond",
   "routeFailedSetupTailscale": "Configurer Tailscale",
   "routeFailedAddFallback": "Ajouter une route de secours",
+  "smoothChart": "Graphiques lissés",
+  "smoothChartTip": "Tracer les lignes d’historique des métriques avec des courbes lissées plutôt que des segments droits",
   "pluginDeps": "Dépendances",
   "pluginDepsMissingRequired": "Outils requis manquants : {tools}",
   "pluginDepsMissingOptionalCount": "{count, plural, =1{1 outil optionnel manquant} other{{count} outils optionnels manquants}}",

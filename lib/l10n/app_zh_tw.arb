@@ -2188,6 +2188,8 @@
   "routeFailedSetupHop": "設定代理 / 跳板",
   "routeFailedSetupTailscale": "設定 Tailscale",
   "routeFailedAddFallback": "新增備用路由",
+  "smoothChart": "平滑圖表",
+  "smoothChartTip": "使用平滑曲線繪製指標歷史折線，而非直線連接",
   "pluginDeps": "依賴元件",
   "pluginDepsMissingRequired": "缺少必需元件：{tools}",
   "pluginDepsMissingOptionalCount": "缺少 {count} 個可選元件",

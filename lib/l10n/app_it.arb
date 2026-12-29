@@ -2188,6 +2188,8 @@
   "routeFailedSetupHop": "Configura proxy / jump",
   "routeFailedSetupTailscale": "Configura Tailscale",
   "routeFailedAddFallback": "Aggiungi rotta alternativa",
+  "smoothChart": "Grafici smussati",
+  "smoothChartTip": "Disegna le linee della cronologia delle metriche con curve morbide anziché segmenti dritti",
   "pluginDeps": "Dipendenze",
   "pluginDepsMissingRequired": "Strumenti richiesti mancanti: {tools}",
   "pluginDepsMissingOptionalCount": "{count, plural, =1{1 strumento opzionale mancante} other{{count} strumenti opzionali mancanti}}",

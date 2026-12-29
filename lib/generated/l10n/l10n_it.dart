@@ -7913,6 +7913,13 @@ class AppLocalizationsIt extends AppLocalizations {
   String get routeFailedAddFallback => 'Aggiungi rotta alternativa';
 
   @override
+  String get smoothChart => 'Grafici smussati';
+
+  @override
+  String get smoothChartTip =>
+      'Disegna le linee della cronologia delle metriche con curve morbide anziché segmenti dritti';
+
+  @override
   String get pluginDeps => 'Dipendenze';
 
   @override

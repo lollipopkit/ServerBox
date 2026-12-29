@@ -279,6 +279,8 @@ extension on _ServerDetailPageState {
           selected: focus.kind,
           status: srv.status,
           staleAt: serverStaleSince(srv),
+          times: window.times,
+          windowOf: (m) => _chartWindow(srv, m, window).window,
           onSelect: _selectMetric,
         ),
         if (wide && hasCompanion)
@@ -890,6 +892,7 @@ extension on _ServerDetailPageState {
         visible: !widget.hideChart,
         child: RepaintBoundary(
           child: MetricChart(
+            key: ValueKey(m.kind),
             MetricChartSpec(
               series: m.series,
               format: m.format,
@@ -900,6 +903,7 @@ extension on _ServerDetailPageState {
               height: height,
               fill: true,
               singleLegendExcept: {m.label, libL10n.total},
+              animate: _custom == null && _range == HistoryRange.live,
             ),
           ),
         ),
