@@ -246,7 +246,7 @@ pub fn build_spec(lang: Lang) -> UiSpec {
                     .icon("speed")
                     .action(
                         pick_zh_tw(lang, "Install", "安装", "安裝"),
-                        UiActionSpec::open_deps(["iperf3"]),
+                        UiActionSpec::open_deps(["iperf3", "iperf"]),
                     )
                     .build(),
                 ])

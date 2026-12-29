@@ -1,7 +1,7 @@
 {
   "publisher": "serverbox",
   "name": "iperf",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "api": 2,
   "kind": "wasm",
   "title": {
@@ -74,11 +74,23 @@
     {
       "tool": "iperf3",
       "required": true,
+      "group": "iperf",
       "os": ["linux", "macos"],
       "purpose": {
-        "en": "Run TCP/UDP bandwidth and latency tests",
-        "zh": "运行 TCP/UDP 带宽与延迟测试",
-        "zh-TW": "執行 TCP/UDP 頻寬與延遲測試"
+        "en": "Run TCP/UDP bandwidth and latency tests (recommended)",
+        "zh": "运行 TCP/UDP 带宽与延迟测试（推荐）",
+        "zh-TW": "執行 TCP/UDP 頻寬與延遲測試（推薦）"
+      }
+    },
+    {
+      "tool": "iperf",
+      "required": true,
+      "group": "iperf",
+      "os": ["linux", "macos"],
+      "purpose": {
+        "en": "Legacy iPerf v2 compatibility fallback for v2 servers",
+        "zh": "旧版 iPerf v2 兼容工具（用于对接 v2 服务端）",
+        "zh-TW": "舊版 iPerf v2 相容工具（用於對接 v2 伺服端）"
       }
     }
   ]

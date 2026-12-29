@@ -1107,6 +1107,7 @@ missing smartctl
 missing zpool
 ### checks
 lsblk outdated
+### end
 ";
         let report = parse_probe_output(&deps, stdout, "en").expect("probe parse");
 

@@ -461,6 +461,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         locale,
       );
       if (report == null) {
+        final reqSeq = ++_depsRequestSeq;
         try {
           report = await ref
               .read(pluginServiceProvider)
@@ -480,6 +481,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
           return;
         }
         if (!mounted ||
+            reqSeq != _depsRequestSeq ||
             _pluginId != plugin.id ||
             _serverId != targetServerId) {
           return;
@@ -517,6 +519,16 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         unawaited(_reactiveController.refresh());
       }
 
+      void handleExecutionFinished() {
+        if (refreshedAfterInstall || !mounted) return;
+        if (_pluginId != plugin.id || _serverId != targetServerId) return;
+        final live = ref.read(pluginsProvider).asData?.value.byId(plugin.id);
+        if (live == null || !live.enabled) return;
+        // Re-probe after failed or cancelled attempts too, since a package
+        // manager may have partially installed packages before aborting.
+        unawaited(_loadDeps(live, forceRefresh: true));
+      }
+
       final installed = await showPluginDepsSheet(
         context,
         pluginId: plugin.id,
@@ -527,6 +539,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         preselectTools: preselectTools,
         sudoPrompt: _sudoPrompt,
         onInstalled: handleInstalled,
+        onExecutionFinished: handleExecutionFinished,
       );
       if (installed) {
         handleInstalled();

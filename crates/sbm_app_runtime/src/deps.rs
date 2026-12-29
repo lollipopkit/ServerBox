@@ -96,7 +96,10 @@ pub fn validate_tool_name(tool: &str) -> Result<(), String> {
 /// Validates a distro package name against strict non-flag, shell-safe ASCII characters.
 ///
 /// Specifically blocks `apt-get(8)` uninstall modifiers (trailing `-`),
-/// POSIX ERE regex patterns (`.+`, trailing `.`), and flag injection (`-x`).
+/// obvious regex quantifiers (`.+`, trailing `.`), and flag injection (`-x`).
+/// Note: APT also treats dotted names like `l.b` as regexes when no exact
+/// package exists; exact-match enforcement for dotted APT package names is
+/// handled in the APT command generators via `apt-cache pkgnames`.
 pub fn validate_package_name(pkg: &str) -> Result<(), String> {
     if pkg.is_empty() || pkg.len() > MAX_PACKAGE_NAME_BYTES {
         return Err("invalid package name length".into());
@@ -121,7 +124,8 @@ pub fn validate_package_name(pkg: &str) -> Result<(), String> {
             return Err(format!("package name `{pkg}` contains forbidden characters"));
         }
         // Dots are only allowed between two ASCII alphanumerics (e.g. `python3.12`),
-        // blocking `apt-get` POSIX ERE regex expansion such as `a.+` or `a.+-`.
+        // rejecting malformed forms such as `a.+` or `a.+-` (exact APT package
+        // existence for dotted names is verified at install time via `apt-cache pkgnames`).
         if b == b'.'
             && (i == 0
                 || i + 1 >= bytes.len()
@@ -536,6 +540,18 @@ const BUILTIN_TOOLS: &[BuiltinTool] = &[
         pkg: &["iperf3"],
     },
     BuiltinTool {
+        tool: "iperf",
+        manual_only: false,
+        apt: &["iperf"],
+        dnf: &["iperf"],
+        yum: &["iperf"],
+        apk: &["iperf"],
+        pacman: &["iperf"],
+        zypper: &["iperf"],
+        brew: &["iperf"],
+        pkg: &["iperf"],
+    },
+    BuiltinTool {
         tool: "ufw",
         manual_only: false,
         apt: &["ufw"],
@@ -713,7 +729,7 @@ pub fn build_probe_script(deps: &[ManifestDependency]) -> Result<String, String>
              fi\n",
         );
     }
-    script.push_str("true");
+    script.push_str("echo '### end'\ntrue");
     Ok(script)
 }
 
@@ -804,14 +820,34 @@ fn is_manual_only_tool(dep: &ManifestDependency) -> bool {
 }
 
 fn is_recommended_in_group(dep: &ManifestDependency, pm: Option<PackageManager>) -> bool {
-    if dep.group.as_deref() != Some("firewall") {
-        return false;
+    match dep.group.as_deref() {
+        Some("firewall") => matches!(
+            (dep.tool.as_str(), pm),
+            ("firewalld", Some(PackageManager::Dnf | PackageManager::Yum | PackageManager::Zypper))
+                | ("ufw", Some(PackageManager::Apt | PackageManager::Apk | PackageManager::Pacman))
+        ),
+        Some("iperf") => dep.tool == "iperf3",
+        _ => false,
     }
-    matches!(
-        (dep.tool.as_str(), pm),
-        ("firewalld", Some(PackageManager::Dnf | PackageManager::Yum | PackageManager::Zypper))
-            | ("ufw", Some(PackageManager::Apt | PackageManager::Apk | PackageManager::Pacman))
-    )
+}
+
+/// Builds a shell check verifying that every dotted APT package name has an
+/// exact literal entry in `apt-cache pkgnames` so APT never falls back to regex
+/// expansion (e.g. `l.b` matching hundreds of packages) while still permitting
+/// legitimate versioned packages such as `python3.12`.
+fn apt_dotted_exact_guard(pkgs: &[String]) -> Option<String> {
+    let dotted: Vec<&str> = pkgs
+        .iter()
+        .map(String::as_str)
+        .filter(|p| p.contains('.'))
+        .collect();
+    if dotted.is_empty() {
+        return None;
+    }
+    let dotted_list = dotted.join(" ");
+    Some(format!(
+        "for _p in {dotted_list}; do apt-cache pkgnames \"$_p\" | grep -Fxq -- \"$_p\" || {{ echo \"Package not found: $_p\" >&2; exit 1; }}; done"
+    ))
 }
 
 fn format_display_install(pm: PackageManager, pkgs: &[String], is_root: bool) -> String {
@@ -819,19 +855,23 @@ fn format_display_install(pm: PackageManager, pkgs: &[String], is_root: bool) ->
     let sudo = if is_root { "" } else { "sudo " };
     match pm {
         PackageManager::Apt => {
+            let guard = apt_dotted_exact_guard(pkgs)
+                .map(|g| format!(" && {g}"))
+                .unwrap_or_default();
             if is_root {
-                format!("DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y -- {list}")
+                format!("DEBIAN_FRONTEND=noninteractive apt-get update{guard} && DEBIAN_FRONTEND=noninteractive apt-get install -y -- {list}")
             } else {
                 // `sudo env VAR=...` avoids requiring SETENV in restrictive sudoers configs.
-                format!("sudo apt-get update && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -- {list}")
+                format!("sudo apt-get update{guard} && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -- {list}")
             }
         }
         PackageManager::Dnf => format!("{sudo}dnf install -y -- {list}"),
         PackageManager::Yum => format!("{sudo}yum install -y -- {list}"),
         PackageManager::Apk => format!("{sudo}apk add --update -- {list}"),
-        // Note: `pacman -Sy` refreshes sync DBs without a full `-Syu` upgrade
-        // so installing a single tool does not unexpectedly upgrade the entire system.
-        PackageManager::Pacman => format!("{sudo}pacman -Sy --noconfirm --needed -- {list}"),
+        // Never run `pacman -Sy <pkg>`: Arch explicitly treats refreshing the
+        // sync database without a full `-Syu` upgrade as an unsupported partial
+        // upgrade that can break shared-library consumers.
+        PackageManager::Pacman => format!("{sudo}pacman -S --noconfirm --needed -- {list}"),
         PackageManager::Zypper => format!("{sudo}zypper --non-interactive install -- {list}"),
         // Homebrew forbids root execution.
         PackageManager::Brew => format!("brew install {list}"),
@@ -845,13 +885,18 @@ fn format_root_install_script(pm: PackageManager, pkgs: &[String]) -> Option<Str
     }
     let list = pkgs.join(" ");
     Some(match pm {
-        PackageManager::Apt => format!(
-            "set -e\nexport DEBIAN_FRONTEND=noninteractive\napt-get update\napt-get install -y -- {list}"
-        ),
+        PackageManager::Apt => {
+            let guard = apt_dotted_exact_guard(pkgs)
+                .map(|g| format!("\n{g}"))
+                .unwrap_or_default();
+            format!(
+                "set -e\nexport DEBIAN_FRONTEND=noninteractive\napt-get update{guard}\napt-get install -y -- {list}"
+            )
+        }
         PackageManager::Dnf => format!("set -e\ndnf install -y -- {list}"),
         PackageManager::Yum => format!("set -e\nyum install -y -- {list}"),
         PackageManager::Apk => format!("set -e\napk add --update -- {list}"),
-        PackageManager::Pacman => format!("set -e\npacman -Sy --noconfirm --needed -- {list}"),
+        PackageManager::Pacman => format!("set -e\npacman -S --noconfirm --needed -- {list}"),
         PackageManager::Zypper => format!("set -e\nzypper --non-interactive install -- {list}"),
         PackageManager::Brew | PackageManager::Pkg => return None,
     })
@@ -862,10 +907,13 @@ fn format_upgrade_command(pm: PackageManager, pkgs: &[String], is_root: bool) ->
     let sudo = if is_root { "" } else { "sudo " };
     match pm {
         PackageManager::Apt => {
+            let guard = apt_dotted_exact_guard(pkgs)
+                .map(|g| format!(" && {g}"))
+                .unwrap_or_default();
             if is_root {
-                format!("DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --only-upgrade -y -- {list}")
+                format!("DEBIAN_FRONTEND=noninteractive apt-get update{guard} && DEBIAN_FRONTEND=noninteractive apt-get install --only-upgrade -y -- {list}")
             } else {
-                format!("sudo apt-get update && sudo env DEBIAN_FRONTEND=noninteractive apt-get install --only-upgrade -y -- {list}")
+                format!("sudo apt-get update{guard} && sudo env DEBIAN_FRONTEND=noninteractive apt-get install --only-upgrade -y -- {list}")
             }
         }
         PackageManager::Dnf => format!("{sudo}dnf upgrade -y -- {list}"),
@@ -980,6 +1028,9 @@ pub fn parse_probe_output(
 
     if !sections.contains_key("tools") {
         return Err("dependency probe output missing expected `### tools` section".into());
+    }
+    if !sections.contains_key("end") {
+        return Err("dependency probe output truncated (missing `### end` marker)".into());
     }
 
     let os_raw = sections
@@ -1461,6 +1512,7 @@ missing wipefs
 missing smartctl
 missing zpool
 ### checks
+### end
 ";
         let report = parse_probe_output(&deps, stdout, "en").expect("parse");
         assert_eq!(report.host.os, "linux");
@@ -1552,6 +1604,7 @@ ok lsblk
 missing smartctl
 ### checks
 lsblk outdated
+### end
 ";
         let report = parse_probe_output(&deps, stdout, "zh").expect("parse");
         assert_eq!(report.outdated_required_count, 1);
@@ -1586,6 +1639,7 @@ dnf
 missing ufw
 missing firewalld
 ### checks
+### end
 ";
         let rep = parse_probe_output(&deps, missing_fedora, "en").expect("parse");
         assert_eq!(rep.missing_required_count, 1); // counted once for the group!
@@ -1606,6 +1660,7 @@ apt-get
 ok ufw
 missing firewalld
 ### checks
+### end
 ";
         let rep_ok = parse_probe_output(&deps, installed_ufw, "en").expect("parse");
         assert_eq!(rep_ok.missing_required_count, 0);
@@ -1629,6 +1684,7 @@ brew
 missing lsblk
 missing smartctl
 ### checks
+### end
 ";
         let rep = parse_probe_output(&deps, stdout, "en").expect("parse");
         assert_eq!(rep.host.os, "macos");
@@ -1648,10 +1704,77 @@ missing smartctl
     }
 
     #[test]
-    fn rejects_non_posix_or_empty_probe_output() {
+    fn rejects_non_posix_truncated_or_empty_probe_output() {
         let deps = vec![dep("lsblk", true)];
         assert!(parse_probe_output(&deps, "", "en").is_err());
         assert!(parse_probe_output(&deps, "'uname' is not recognized", "en").is_err());
+        // Truncated stdout after `### tools` (missing `### end`) must be rejected so
+        // partial output is never cached as missing tools or missed BusyBox checks.
+        let truncated = "### os\nLinux\n### uid\n0\n### pm\napk\n### tools\nok lsblk\n";
+        assert!(parse_probe_output(&deps, truncated, "en").is_err());
+    }
+
+    #[test]
+    fn apt_dotted_package_adds_exact_match_guard_in_all_commands() {
+        let mut py = dep("python3.12", true);
+        py.packages.insert("apt".into(), vec!["python3.12".into()]);
+        let deps = vec![py];
+        let stdout = "\
+### os
+Linux
+### uid
+0
+### os_release
+ID=debian
+PRETTY_NAME=\"Debian 12\"
+### pm
+apt-get
+### tools
+missing python3.12
+### checks
+### end
+";
+        let rep = parse_probe_output(&deps, stdout, "en").expect("parse");
+        let plan = plan_install(&rep, &["python3.12".into()]).expect("plan");
+        assert!(plan.display_command.contains("apt-cache pkgnames \"$_p\" | grep -Fxq -- \"$_p\""));
+        assert!(plan.root_script.as_deref().unwrap().contains("apt-cache pkgnames \"$_p\" | grep -Fxq -- \"$_p\""));
+        let upg = format_upgrade_command(PackageManager::Apt, &["python3.12".into()], false);
+        assert!(upg.contains("apt-cache pkgnames \"$_p\" | grep -Fxq -- \"$_p\""));
+    }
+
+    #[test]
+    fn iperf_group_accepts_v2_and_recommends_iperf3() {
+        let mut v3 = dep("iperf3", true);
+        v3.group = Some("iperf".into());
+        let mut v2 = dep("iperf", true);
+        v2.group = Some("iperf".into());
+        let deps = vec![v3, v2];
+
+        let only_v2 = "\
+### os
+Linux
+### uid
+0
+### os_release
+ID=debian
+PRETTY_NAME=\"Debian 12\"
+### pm
+apt-get
+### tools
+missing iperf3
+ok iperf
+### checks
+### end
+";
+        let rep_v2 = parse_probe_output(&deps, only_v2, "en").expect("parse");
+        assert_eq!(rep_v2.missing_required_count, 0);
+        assert!(rep_v2.items.iter().all(|i| i.group_satisfied));
+
+        let none = only_v2.replace("ok iperf", "missing iperf");
+        let rep_none = parse_probe_output(&deps, &none, "en").expect("parse");
+        assert_eq!(rep_none.missing_required_count, 1);
+        assert!(rep_none.items.iter().find(|i| i.tool == "iperf3").unwrap().recommended);
+        assert!(!rep_none.items.iter().find(|i| i.tool == "iperf").unwrap().recommended);
     }
 
     #[test]
@@ -1674,6 +1797,7 @@ pacman
 missing mytool
 missing sensors
 ### checks
+### end
 ";
         let rep = parse_probe_output(&deps, stdout, "zh").expect("parse");
         assert_eq!(rep.items[0].purpose.as_deref(), Some("自定义工具"));
@@ -1686,7 +1810,7 @@ missing sensors
         assert_eq!(plan.packages, vec!["my-custom-pkg", "lm_sensors"]);
         assert_eq!(
             plan.display_command,
-            "pacman -Sy --noconfirm --needed -- my-custom-pkg lm_sensors"
+            "pacman -S --noconfirm --needed -- my-custom-pkg lm_sensors"
         );
     }
 
@@ -1724,6 +1848,7 @@ apk
 ok lsblk
 ### checks
 lsblk busybox
+### end
 ";
         let rep = parse_probe_output(&deps, busybox_stdout, "en").expect("parse");
         assert_eq!(rep.missing_required_count, 1);

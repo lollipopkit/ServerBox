@@ -166,16 +166,31 @@
     }
     return [...report.items].sort((a, b) => rank(a) - rank(b))
   })
+
+  let dialogEl = $state<HTMLDivElement | null>(null)
+
+  $effect(() => {
+    dialogEl?.focus()
+  })
+
+  function handleDialogKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.stopPropagation()
+      onclose()
+    }
+  }
 </script>
 
-<svelte:window
-  onkeydown={(e) => {
-    if (e.key === 'Escape') onclose()
-  }}
-/>
-
-<div class="deps-backdrop" role="dialog" aria-modal="true" aria-labelledby="deps-modal-title">
-  <div class="deps-modal">
+<div class="deps-backdrop">
+  <div
+    bind:this={dialogEl}
+    class="deps-modal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="deps-modal-title"
+    tabindex="-1"
+    onkeydown={handleDialogKeydown}
+  >
     <div class="deps-head">
       <strong id="deps-modal-title">{$LL.deskDeps()} · {title}</strong>
       <Button variant="ghost" onclick={onclose}>✕</Button>
@@ -325,23 +340,26 @@
 
 <style>
   .deps-backdrop {
-    position: fixed;
+    position: absolute;
     inset: 0;
     background: var(--scrim);
     display: flex;
     align-items: center;
     justify-content: center;
     z-index: 45;
-    padding: var(--space-17);
+    padding: var(--space-11);
+    box-sizing: border-box;
   }
 
   .deps-modal {
     width: min(560px, 100%);
-    max-height: 82vh;
+    max-height: 100%;
+    outline: none;
     background: var(--surface-window);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-card);
     padding: var(--space-13);
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     gap: var(--space-11);
@@ -372,11 +390,12 @@
   }
 
   .deps-list {
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: var(--space-7);
-    min-height: 60px;
   }
 
   .deps-empty {

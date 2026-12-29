@@ -137,6 +137,8 @@
   let depsReport = $state<AppDepCheckReport | null>(null)
   let depsModalOpen = $state(false)
   let depsPreselect = $state<string[]>([])
+  let depsError = $state<string | null>(null)
+  let depsErrorPreselect = $state<string[]>([])
   let depsSeq = 0
   let depsActionableCount = $derived(
     depsReport
@@ -305,21 +307,28 @@
     }
   }
 
-  async function loadDeps() {
+  async function loadDeps(surfaceError = false) {
     const mySeq = ++depsSeq
     try {
       const rep = await deskApi.appDeps(desk.entry, win.appId, $locale)
       if (destroyed || mySeq !== depsSeq) return
       depsReport = rep
-    } catch {
-      // Non-fatal: dependency probing never blocks rendering the plugin UI.
+      depsError = null
+    } catch (e) {
+      if (destroyed || mySeq !== depsSeq) return
+      if (surfaceError) {
+        depsError = errorText(e)
+      }
+      // Background dependency probing stays non-fatal and never blocks the plugin UI.
     }
   }
 
   async function openDepsModal(preselect: string[] = []) {
     depsPreselect = preselect
+    depsErrorPreselect = preselect
+    depsError = null
     if (!depsReport) {
-      await loadDeps()
+      await loadDeps(true)
     }
     if (!destroyed && depsReport) {
       depsModalOpen = true
@@ -492,6 +501,7 @@
       return
     }
     if (destroyed || myRun !== jobRunSeq) return
+    const startedJobId = started.id
     let since = started.next
     const startedLines = started.lines.map((l) => l.text)
     activeJob = {
@@ -517,7 +527,9 @@
         try {
           const view = await deskApi.appJob(desk.entry, win.appId, since)
           if (destroyed || myRun !== jobRunSeq || !activeJob) return
-          if (!view) {
+          if (!view || view.id !== startedJobId) {
+            // Stop cleanly without copying another job's lines/outcome if the
+            // app's latest job slot was replaced between polls.
             activeJob = { ...activeJob, running: false, error: $LL.deskJobEnded() }
             void loadDeps()
             return
@@ -604,6 +616,7 @@
   })
 </script>
 
+<div class="native-app-shell">
 <AppToolbar title={appTitle()}>
   {#snippet actions()}
     {#if depsReport}
@@ -616,6 +629,20 @@
 </AppToolbar>
 
 <div class="native-app-body">
+  {#if depsError}
+    <div class="deps-banner danger">
+      <div class="deps-banner-body">
+        <strong>{$LL.deskDeps()}</strong>
+        <span class="deps-banner-sub">{depsError}</span>
+      </div>
+      <div class="deps-banner-actions">
+        <Button variant="ghost" onclick={() => void openDepsModal(depsErrorPreselect)}>
+          {$LL.refresh()}
+        </Button>
+        <Button variant="ghost" onclick={() => (depsError = null)}>✕</Button>
+      </div>
+    </div>
+  {/if}
   {#if depsReport}
     {#if depsReport.outdatedRequiredCount > 0}
       {@const outdated = depsReport.items.find((i) => i.required && i.status.kind === 'outdated' && !i.groupSatisfied)}
@@ -685,17 +712,6 @@
     />
   {/if}
 
-  {#if depsModalOpen && depsReport}
-    <PluginDepsModal
-      title={appTitle()}
-      report={depsReport}
-      preselectTools={depsPreselect}
-      onplan={(tools) => deskApi.planAppDeps(desk.entry, win.appId, tools, $locale)}
-      oninstall={(tools, displayCmd, pkgs) => void handleInstallDeps(tools, displayCmd, pkgs)}
-      onclose={() => (depsModalOpen = false)}
-    />
-  {/if}
-
   {#if activeJob}
     <div class="native-job-backdrop" role="dialog" aria-modal="true">
       <div class="native-job-modal">
@@ -732,6 +748,18 @@
   {/if}
 </div>
 
+  {#if depsModalOpen && depsReport}
+    <PluginDepsModal
+      title={appTitle()}
+      report={depsReport}
+      preselectTools={depsPreselect}
+      onplan={(tools) => deskApi.planAppDeps(desk.entry, win.appId, tools, $locale)}
+      oninstall={(tools, displayCmd, pkgs) => void handleInstallDeps(tools, displayCmd, pkgs)}
+      onclose={() => (depsModalOpen = false)}
+    />
+  {/if}
+</div>
+
 <AppSudoDialog
   app={appTitle()}
   ask={sudoPrompt?.ask ?? null}
@@ -741,6 +769,15 @@
 />
 
 <style>
+  .native-app-shell {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
   .native-app-body {
     flex: 1;
     min-height: 0;
@@ -843,6 +880,13 @@
     flex-direction: column;
     gap: var(--space-3);
     min-width: 0;
+  }
+
+  .deps-banner-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-5);
+    flex-shrink: 0;
   }
 
   .deps-banner-sub {

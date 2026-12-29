@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "sbm-plugin-iperf"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "sbm_plugin_sdk",
  "serde",

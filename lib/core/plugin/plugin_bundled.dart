@@ -84,7 +84,7 @@ const kBundledPlugins = <BundledPluginDef>[
   ),
   BundledPluginDef(
     id: 'serverbox.iperf',
-    version: '0.2.4',
+    version: '0.2.5',
     assetPath: 'assets/plugins/serverbox.iperf.fsba',
   ),
   BundledPluginDef(

@@ -195,6 +195,7 @@ Future<bool> showPluginDepsSheet(
   List<String> preselectTools = const [],
   PluginSudoPrompt? sudoPrompt,
   VoidCallback? onInstalled,
+  VoidCallback? onExecutionFinished,
 }) async {
   if (!context.mounted) return false;
   final result = await context.showSheet<bool>(
@@ -207,6 +208,7 @@ Future<bool> showPluginDepsSheet(
       preselectTools: preselectTools,
       sudoPrompt: sudoPrompt,
       onInstalled: onInstalled,
+      onExecutionFinished: onExecutionFinished,
     ),
   );
   return result == true;
@@ -222,6 +224,7 @@ class _PluginDepsSheetBody extends ConsumerStatefulWidget {
   final List<String> preselectTools;
   final PluginSudoPrompt? sudoPrompt;
   final VoidCallback? onInstalled;
+  final VoidCallback? onExecutionFinished;
 
   const _PluginDepsSheetBody({
     required this.pluginId,
@@ -231,6 +234,7 @@ class _PluginDepsSheetBody extends ConsumerStatefulWidget {
     required this.preselectTools,
     this.sudoPrompt,
     this.onInstalled,
+    this.onExecutionFinished,
   });
 
   @override
@@ -364,6 +368,9 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
         _selected.remove(item.tool);
       }
       _planLoading = _selected.isNotEmpty;
+      _plan = null;
+      _plannedTools = const [];
+      _planError = null;
     });
     unawaited(_refreshPlan());
   }
@@ -385,9 +392,11 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
       }
       return;
     }
-    if (mounted && !_planLoading) {
+    if (mounted && (!_planLoading || _plan != null)) {
       setState(() {
         _planLoading = true;
+        _plan = null;
+        _plannedTools = const [];
         _planError = null;
       });
     }
@@ -539,6 +548,7 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
     } finally {
       _cancel?.dispose();
       _cancel = null;
+      widget.onExecutionFinished?.call();
     }
   }
 
@@ -650,8 +660,10 @@ class _PluginDepsSheetBodyState extends ConsumerState<_PluginDepsSheetBody> {
             ),
           ),
 
-          // Live exact command preview
-          if (plan != null && plan.displayCommand.isNotEmpty)
+          // Live exact command preview (hidden while a new selection is being planned)
+          if (plan != null &&
+              _planMatchesSelection &&
+              plan.displayCommand.isNotEmpty)
             Container(
               padding: const EdgeInsets.fromLTRB(10, 8, 8, 10),
               decoration: BoxDecoration(
