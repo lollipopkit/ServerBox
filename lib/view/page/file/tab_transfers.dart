@@ -232,12 +232,18 @@ final class _GlobalTransfersButton extends StatelessWidget {
     required this.hasError,
     required this.selected,
     required this.onTap,
+    this.showCount = true,
   });
 
   final int activeCount;
   final bool hasError;
   final bool selected;
   final VoidCallback onTap;
+
+  /// When false (very narrow side rail), collapses the inline count into a
+  /// compact corner indicator dot so the toolbar stays single-row without
+  /// overflowing the adjacent search pill.
+  final bool showCount;
 
   @override
   Widget build(BuildContext context) {
@@ -251,44 +257,74 @@ final class _GlobalTransfersButton extends StatelessWidget {
         : scheme.onSurfaceVariant;
 
     final countLabel = activeCount > 99 ? '99+' : '$activeCount';
+    final showInlineCount = showCount && activeCount > 0;
+    final showCompactDot = !showCount && activeCount > 0;
+    final tooltip = showCompactDot
+        ? '${libL10n.mission} ($countLabel)'
+        : libL10n.mission;
 
-    return Tooltip(
-      message: libL10n.mission,
-      child: Hover(
-        builder: (hovered) => Material(
-          color: selected
-              ? scheme.primaryContainer
-              : hovered
-              ? scheme.surfaceContainerHigh
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Tooltip(
+        message: tooltip,
+        child: Hover(
+          builder: (hovered) => Material(
+            color: selected
+                ? scheme.primaryContainer
+                : hovered
+                ? scheme.surfaceContainerHigh
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(showInlineCount ? 8 : 30),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              child: Stack(
+                alignment: Alignment.center,
                 children: [
-                  Icon(Icons.downloading, size: 17, color: fg),
-                  if (activeCount > 0) ...[
-                    const SizedBox(width: 3),
-                    MediaQuery.withClampedTextScaling(
-                      maxScaleFactor: 1.3,
-                      child: Text(
-                        countLabel,
-                        maxLines: 1,
-                        softWrap: false,
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
+                  Padding(
+                    padding: showInlineCount
+                        ? const EdgeInsets.symmetric(horizontal: 6, vertical: 7)
+                        : const EdgeInsets.all(7),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.downloading, size: 18, color: fg),
+                        if (showInlineCount) ...[
+                          const SizedBox(width: 3),
+                          MediaQuery.withClampedTextScaling(
+                            maxScaleFactor: 1.3,
+                            child: Text(
+                              countLabel,
+                              maxLines: 1,
+                              softWrap: false,
+                              style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: fg,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (showCompactDot)
+                    PositionedDirectional(
+                      top: 5,
+                      end: 5,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
                           color: fg,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                          shape: BoxShape.circle,
                         ),
+                        child: const SizedBox.square(dimension: 6),
                       ),
                     ),
-                  ],
                 ],
               ),
             ),

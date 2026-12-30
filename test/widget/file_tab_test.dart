@@ -233,7 +233,7 @@ void main() {
       // Use an in-memory pending backend so all 12 transfers stay genuinely
       // active without touching the host filesystem.
       final pendingBackend = _PendingTransferBackend(gate.future);
-      Stores.setting.paneListWidth.put(160.0);
+      Stores.setting.paneListWidth.put(220.0);
       for (var i = 0; i < 12; i++) {
         queue.add(
           FileTransfer(
@@ -252,14 +252,22 @@ void main() {
         textScale: 2.0,
       );
       expect(tester.takeException(), isNull);
+      // Sort button sits in the rail's top AppBar, matching the SSH tab.
+      expect(
+        find.descendant(
+          of: find.byType(AppBar).first,
+          matching: find.byKey(const ValueKey('file-server-sort')),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('12'), findsOneWidget);
-      // Verify the active transfer count sits completely inside the 160px rail
+      // Verify the active transfer count sits completely inside the 220px rail
       // without clipping against the right rail edge.
       final countRect = tester.getRect(find.text('12'));
-      expect(countRect.right, lessThanOrEqualTo(160.0));
+      expect(countRect.right, lessThanOrEqualTo(220.0));
 
       // Typing into the rail SearchPill reveals its clear button; verify zero
-      // overflow at 160px min rail width and 2.0x textScale.
+      // overflow at 220px rail width and 2.0x textScale.
       await tester.enterText(find.byType(TextField).first, 'a');
       await tester.pump();
       expect(tester.takeException(), isNull);
@@ -279,7 +287,7 @@ void main() {
       expect(railYOf('srv-z'), lessThan(railYOf('srv-m')));
       expect(railYOf('srv-m'), lessThan(railYOf('srv-a')));
 
-      // Switch to By name (A-Z) via the rail sort button.
+      // Switch to By name (A-Z) via the top rail sort button.
       await tester.tap(
         find.byKey(const ValueKey('file-server-sort')).hitTestable().first,
       );
@@ -331,8 +339,8 @@ void main() {
       }
 
       // RTL layout + tagged servers (showTagStrip == true): tagManage appears
-      // once (in the tag strip), '99+' stays unclipped at 160px @ 2.0x with
-      // non-empty search text, and tapping tagManage opens the sheet.
+      // once (in the tag strip), '99+' stays unclipped at 196px threshold @ 2.0x
+      // with non-empty search text, and tapping tagManage opens the sheet.
       for (var i = 12; i < 105; i++) {
         queue.add(
           FileTransfer(
@@ -343,6 +351,7 @@ void main() {
           backendFactory: (_) => pendingBackend,
         );
       }
+      Stores.setting.paneListWidth.put(196.0);
       await tester.pumpWidget(const SizedBox.shrink());
       seedSortableServers(tags: const ['prod']);
       Stores.setting.ensureServerTagsRegistered(const ['prod']);
@@ -359,12 +368,34 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('prod'), findsOneWidget);
       expect(find.text('99+'), findsOneWidget);
-      // In RTL the rail is on the right edge ([1040, 1200]); verify '99+' stays
+      // In RTL the rail is on the right edge ([1004, 1200]); verify '99+' stays
       // completely inside the rail bounds.
       final badge99Rect = tester.getRect(find.text('99+'));
-      expect(badge99Rect.left, greaterThanOrEqualTo(1040.0));
+      expect(badge99Rect.left, greaterThanOrEqualTo(1004.0));
       expect(badge99Rect.right, lessThanOrEqualTo(1200.0));
 
+      await tester.enterText(find.byType(TextField).first, 'a');
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.enterText(find.byType(TextField).first, '');
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      // Dragged down to 160px min rail width: transfers button collapses its
+      // inline count to a compact indicator + count tooltip while keeping both
+      // sort and search pill in the top AppBar with zero overflow at 2.0x.
+      Stores.setting.paneListWidth.put(160.0);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.text('99+'), findsNothing);
+      expect(find.byTooltip('${libL10n.mission} (99+)'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar).first,
+          matching: find.byKey(const ValueKey('file-server-sort')),
+        ),
+        findsOneWidget,
+      );
       await tester.enterText(find.byType(TextField).first, 'a');
       await tester.pump();
       expect(tester.takeException(), isNull);

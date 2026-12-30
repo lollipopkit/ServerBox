@@ -391,7 +391,7 @@ class _FileTabPageState extends ConsumerState<FileTabPage>
           sessions: _sessions,
           visiblePaneIds: tabState.paneIds,
           refreshListenable: _railVersion,
-          sortListenable: _sortListenable,
+          sortAction: _sortAction,
           search: _search,
           tag: _tag,
           canSplitMore: tabState.paneIds.length < _kMaxSplitPanes,
