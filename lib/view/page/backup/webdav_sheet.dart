@@ -10,6 +10,7 @@ import 'package:server_box/core/sync/file_log.dart';
 import 'package:server_box/core/sync/remotes.dart';
 import 'package:server_box/core/sync/sync.dart';
 import 'package:server_box/core/utils/app_auth.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 
 enum WebdavEditOutcome { saved, removed }
 
@@ -97,6 +98,10 @@ final class _WebdavSheetNotifier extends Notifier<_WebdavSheetState> {
 
   void finishCommitting() {
     state = state.copyWith(committing: false);
+  }
+
+  void cancelCommitting() {
+    state = state.copyWith(busy: false, committing: false);
   }
 
   void commitFailed(String error) {
@@ -256,6 +261,11 @@ final class _WebdavSettingSheetState
       return;
     } finally {
       if (identical(_activeCancel, cancel)) _activeCancel = null;
+    }
+    if (!mounted || cancel.isCancelled) return;
+    if (!await ensureVaultPersisted(context)) {
+      if (mounted) _notifier.cancelCommitting();
+      return;
     }
     if (!mounted || cancel.isCancelled) return;
     _notifier.startCommitting();

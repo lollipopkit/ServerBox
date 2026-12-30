@@ -18,6 +18,7 @@ import 'package:server_box/data/provider/private_key.dart';
 import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/view/page/server/edit/edit.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 
 /// Handing one server to another device, and taking one in.
 ///
@@ -318,6 +319,7 @@ abstract final class ServerShareUi {
       actions: Btnx.cancelOk,
     );
     if (confirmed != true || !context.mounted) return;
+    if (!await ensureVaultPersisted(context) || !context.mounted) return;
 
     try {
       final result = ServerShareInstaller.install(share);

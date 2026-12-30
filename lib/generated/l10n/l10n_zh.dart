@@ -7490,6 +7490,195 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get guest => '虚拟机';
+
+  @override
+  String get vaultTitle => '密钥存储';
+
+  @override
+  String get vaultModePassphrase => '主密码加密';
+
+  @override
+  String get vaultModeKeyfile => '本地密钥文件';
+
+  @override
+  String get vaultModeEphemeral => '临时会话';
+
+  @override
+  String get vaultSetupAction => '配置';
+
+  @override
+  String get vaultChooseTitle => '本地数据保护';
+
+  @override
+  String get vaultChooseForSaveNote => '保存前请先选择本地加密保护方式。';
+
+  @override
+  String get vaultOptPassphraseDesc =>
+      '通过 scrypt 派生密钥加密 vault.enc，启动时输入主密码解锁，不依赖系统密钥库。';
+
+  @override
+  String get vaultOptKeyfileDesc => '将随机密钥保存在本地密钥文件中以实现免密启动，隔离强度低于系统密钥库或主密码。';
+
+  @override
+  String get vaultKeyfileRisk =>
+      '仅依赖系统文件权限（POSIX 下为 0600）：可访问应用数据目录的进程或备份工具都能读取 vault.key 与 store.db。';
+
+  @override
+  String get vaultKeyfileAck => '我了解上述风险，希望通过本地密钥文件自动解锁';
+
+  @override
+  String get vaultKeyfileBannerTitle => '正在使用本地密钥文件';
+
+  @override
+  String get vaultKeyfileBannerBody =>
+      '可访问应用数据的进程均可读取 vault.key。建议升级为主密码或迁回系统密钥库以获得更强隔离。';
+
+  @override
+  String get vaultKeyfilePermTightened => '检测到文件权限过宽，已自动收紧为 0600。';
+
+  @override
+  String get vaultUpgradeAction => '升级';
+
+  @override
+  String get vaultPassphraseLabel => '主密码';
+
+  @override
+  String get vaultPassphraseConfirm => '确认主密码';
+
+  @override
+  String get vaultPassphraseCurrent => '当前主密码';
+
+  @override
+  String get vaultPassphraseNew => '新主密码';
+
+  @override
+  String get vaultPassphraseMinLen => '至少 8 位字符';
+
+  @override
+  String get vaultPassphraseMismatch => '两次输入的主密码不一致';
+
+  @override
+  String get vaultPassphraseWrong => '主密码不正确';
+
+  @override
+  String get vaultUnlockTitle => '解锁 ServerBox';
+
+  @override
+  String get vaultUnlockBody => '输入本地主密码以解密凭据与服务器配置。';
+
+  @override
+  String get vaultUnlockAction => '解锁';
+
+  @override
+  String get vaultLockNow => '立即锁定';
+
+  @override
+  String get vaultChangePassphrase => '修改主密码';
+
+  @override
+  String get vaultForgotPassphrase => '忘记主密码？';
+
+  @override
+  String get vaultResetTitle => '归档旧库并重新开始';
+
+  @override
+  String get vaultResetBody => '主密码不会上传或留存备份。现有 store.db 与保险箱文件将被归档移出后再重新开始。';
+
+  @override
+  String get vaultAutoLock => '自动锁定';
+
+  @override
+  String get vaultAutoLockLaunch => '仅启动时';
+
+  @override
+  String get vaultAutoLock15m => '闲置 15 分钟';
+
+  @override
+  String get vaultAutoLock60m => '闲置 1 小时';
+
+  @override
+  String get vaultSwitchToPassphrase => '切换为主密码加密';
+
+  @override
+  String get vaultSwitchToKeyfile => '切换为本地密钥文件';
+
+  @override
+  String get vaultRecommended => '推荐';
+
+  @override
+  String get vaultEnabledPassphrase => '已启用主密码加密';
+
+  @override
+  String get vaultEnabledKeyfile => '已启用本地密钥文件';
+
+  @override
+  String get vaultPassphraseChanged => '主密码已更新';
+
+  @override
+  String get vaultModeSystem => '系统密钥库';
+
+  @override
+  String get vaultNoKeystoreTitle => '未检测到系统密钥库';
+
+  @override
+  String get vaultNoKeystoreBody => '在选择本地存储保护方式前，当前会话仅保存在内存中。';
+
+  @override
+  String get vaultKeystoreLockedTitle => '系统密钥库已锁定';
+
+  @override
+  String get vaultOptSystemReadyDesc => '使用操作系统内置密钥库保管密钥。';
+
+  @override
+  String get vaultOptSystemMissingDesc => '系统密钥库当前不可用，请解锁或启用后重新检测。';
+
+  @override
+  String get vaultSystemReadyBannerTitle => '系统密钥库已可用';
+
+  @override
+  String get vaultSystemReadyBannerBody => '可将本地密钥迁移回系统密钥库，无需重新加密 store.db。';
+
+  @override
+  String get vaultMigrateSystem => '迁回系统密钥库';
+
+  @override
+  String get vaultRecheckKeystore => '重新检测';
+
+  @override
+  String get vaultKeystoreNotFound => '系统密钥库仍不可用';
+
+  @override
+  String get vaultKeystoreDetected => '系统密钥库已就绪';
+
+  @override
+  String get vaultExistingKeystoreTitle => '系统密钥库不可用';
+
+  @override
+  String get vaultExistingKeystoreBody =>
+      '检测到已有加密的 store.db，但系统密钥库当前不可用。请解锁或启用系统密钥库后重试；ServerBox 不会静默降级或覆盖现有数据库。';
+
+  @override
+  String get vaultExistingKeystoreReset => '归档现有数据库并选择其他模式';
+
+  @override
+  String get vaultMigratedSystem => '已迁移至系统密钥库';
+
+  @override
+  String get vaultKeystoreResetBody =>
+      'ServerBox 会将现有 store.db 移至备份归档，以便你改用其他存储保护方式。归档文件会保留在应用数据目录中。';
+
+  @override
+  String get vaultOptSystemUnknownDesc => '切回操作系统内置密钥库（切换时将检测其可用性）。';
+
+  @override
+  String get vaultResetAndroidKeystore => '重置 Android Keystore';
+
+  @override
+  String get vaultResetAndroidKeystoreConfirm =>
+      '此操作会清空已损坏的 Android Keystore 条目，以便 ServerBox 创建新密钥。当前使用的本地密钥库文件不会被修改。';
+
+  @override
+  String get vaultResetAndroidKeystoreDone => '已重置 Android Keystore';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14983,4 +15172,193 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get guest => '虛擬機器';
+
+  @override
+  String get vaultTitle => '金鑰儲存';
+
+  @override
+  String get vaultModePassphrase => '主密碼加密';
+
+  @override
+  String get vaultModeKeyfile => '本機金鑰檔';
+
+  @override
+  String get vaultModeEphemeral => '暫時工作階段';
+
+  @override
+  String get vaultSetupAction => '設定';
+
+  @override
+  String get vaultChooseTitle => '本機資料保護';
+
+  @override
+  String get vaultChooseForSaveNote => '儲存前請先選擇本機加密保護方式。';
+
+  @override
+  String get vaultOptPassphraseDesc =>
+      '透過 scrypt 衍生金鑰加密 vault.enc，啟動時輸入主密碼解鎖，不依賴系統金鑰庫。';
+
+  @override
+  String get vaultOptKeyfileDesc => '將隨機金鑰儲存在本機金鑰檔以實現免密碼啟動，隔離強度低於系統金鑰庫或主密碼。';
+
+  @override
+  String get vaultKeyfileRisk =>
+      '僅依賴系統檔案權限（POSIX 為 0600）：能存取應用程式資料目錄的程序或備份工具皆可讀取 vault.key 與 store.db。';
+
+  @override
+  String get vaultKeyfileAck => '我瞭解上述風險，並希望透過本機金鑰檔自動解鎖';
+
+  @override
+  String get vaultKeyfileBannerTitle => '正在使用本機金鑰檔';
+
+  @override
+  String get vaultKeyfileBannerBody =>
+      '能存取應用程式資料的程序皆可讀取 vault.key。建議升級為主密碼或移回系統金鑰庫以獲得更強隔離。';
+
+  @override
+  String get vaultKeyfilePermTightened => '偵測到檔案權限過寬，已自動收緊為 0600。';
+
+  @override
+  String get vaultUpgradeAction => '升級';
+
+  @override
+  String get vaultPassphraseLabel => '主密碼';
+
+  @override
+  String get vaultPassphraseConfirm => '確認主密碼';
+
+  @override
+  String get vaultPassphraseCurrent => '目前主密碼';
+
+  @override
+  String get vaultPassphraseNew => '新主密碼';
+
+  @override
+  String get vaultPassphraseMinLen => '至少 8 個字元';
+
+  @override
+  String get vaultPassphraseMismatch => '兩次輸入的主密碼不一致';
+
+  @override
+  String get vaultPassphraseWrong => '主密碼不正確';
+
+  @override
+  String get vaultUnlockTitle => '解鎖 ServerBox';
+
+  @override
+  String get vaultUnlockBody => '輸入本機主密碼以解密憑證與伺服器設定。';
+
+  @override
+  String get vaultUnlockAction => '解鎖';
+
+  @override
+  String get vaultLockNow => '立即鎖定';
+
+  @override
+  String get vaultChangePassphrase => '變更主密碼';
+
+  @override
+  String get vaultForgotPassphrase => '忘記主密碼？';
+
+  @override
+  String get vaultResetTitle => '封存舊庫並重新開始';
+
+  @override
+  String get vaultResetBody => '主密碼不會上傳或留存備份。現有 store.db 與保險箱檔案將先封存移出再重新開始。';
+
+  @override
+  String get vaultAutoLock => '自動鎖定';
+
+  @override
+  String get vaultAutoLockLaunch => '僅啟動時';
+
+  @override
+  String get vaultAutoLock15m => '閒置 15 分鐘';
+
+  @override
+  String get vaultAutoLock60m => '閒置 1 小時';
+
+  @override
+  String get vaultSwitchToPassphrase => '切換為主密碼加密';
+
+  @override
+  String get vaultSwitchToKeyfile => '切換為本機金鑰檔';
+
+  @override
+  String get vaultRecommended => '推薦';
+
+  @override
+  String get vaultEnabledPassphrase => '已啟用主密碼加密';
+
+  @override
+  String get vaultEnabledKeyfile => '已啟用本機金鑰檔';
+
+  @override
+  String get vaultPassphraseChanged => '主密碼已更新';
+
+  @override
+  String get vaultModeSystem => '系統金鑰庫';
+
+  @override
+  String get vaultNoKeystoreTitle => '未偵測到系統金鑰庫';
+
+  @override
+  String get vaultNoKeystoreBody => '在選擇本機儲存保護方式前，目前工作階段僅保留於記憶體中。';
+
+  @override
+  String get vaultKeystoreLockedTitle => '系統金鑰庫已鎖定';
+
+  @override
+  String get vaultOptSystemReadyDesc => '使用作業系統內建金鑰庫保管金鑰。';
+
+  @override
+  String get vaultOptSystemMissingDesc => '系統金鑰庫目前無法使用，請解鎖或啟用後重新偵測。';
+
+  @override
+  String get vaultSystemReadyBannerTitle => '系統金鑰庫已可使用';
+
+  @override
+  String get vaultSystemReadyBannerBody => '可將本機金鑰移回系統金鑰庫，無需重新加密 store.db。';
+
+  @override
+  String get vaultMigrateSystem => '移回系統金鑰庫';
+
+  @override
+  String get vaultRecheckKeystore => '重新偵測';
+
+  @override
+  String get vaultKeystoreNotFound => '系統金鑰庫仍無法使用';
+
+  @override
+  String get vaultKeystoreDetected => '系統金鑰庫已就緒';
+
+  @override
+  String get vaultExistingKeystoreTitle => '系統金鑰庫無法使用';
+
+  @override
+  String get vaultExistingKeystoreBody =>
+      '偵測到既有加密的 store.db，但系統金鑰庫目前無法使用。請解鎖或啟用系統金鑰庫後重試；ServerBox 不會靜默降級或覆寫現有資料庫。';
+
+  @override
+  String get vaultExistingKeystoreReset => '封存現有資料庫並選擇其他模式';
+
+  @override
+  String get vaultMigratedSystem => '已移回系統金鑰庫';
+
+  @override
+  String get vaultKeystoreResetBody =>
+      'ServerBox 會將現有 store.db 移至備份封存，讓你可以改用其他儲存保護方式。封存檔案會保留在應用程式資料目錄中。';
+
+  @override
+  String get vaultOptSystemUnknownDesc => '切回作業系統內建金鑰庫（切換時將偵測可用性）。';
+
+  @override
+  String get vaultResetAndroidKeystore => '重設 Android Keystore';
+
+  @override
+  String get vaultResetAndroidKeystoreConfirm =>
+      '此操作會清除已損毀的 Android Keystore 項目，以便 ServerBox 建立新金鑰。目前使用中的本機金鑰庫檔案不受影響。';
+
+  @override
+  String get vaultResetAndroidKeystoreDone => '已重設 Android Keystore';
 }

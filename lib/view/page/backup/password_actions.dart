@@ -9,6 +9,7 @@ import 'package:server_box/core/sync/file_log.dart';
 import 'package:server_box/core/sync/lkc_log.dart';
 import 'package:server_box/core/sync/sync.dart';
 import 'package:server_box/core/utils/app_auth.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 
 abstract final class BackupPasswordActions {
   static void showLkcErr(
@@ -139,7 +140,11 @@ abstract final class BackupPasswordActions {
       Toast.show(emptyMessage ?? libL10n.empty);
       return false;
     }
-    final previous = currentPwd;
+    if (!await ensureVaultPersisted(context) || !context.mounted) return false;
+    // Re-read after promotion/backend switch in case migrating to the system
+    // keystore or deferred legacy adoption surfaced an existing password.
+    final previous = await SecureStoreProps.bakPwd.read(limited: false);
+    if (!context.mounted) return false;
     final hadMismatch = SyncCoordinator.hasPasswordMismatch;
     if (previous != pwd) {
       // First: the remotes' keys are still sealed with it, and a restart

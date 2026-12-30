@@ -12,6 +12,7 @@ import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/model/app/bak/backup_reader.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/view/page/backup/source.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 import 'package:server_box/view/widget/proxy_command_sheet.dart';
 
 /// Coordinates backup and restore operations with their UI feedback.
@@ -210,6 +211,9 @@ class BackupService {
         Btn.cancel(),
         Btn.ok(
           onTap: () async {
+            if (!await ensureVaultPersisted(context) || !context.mounted) {
+              return;
+            }
             try {
               final payload = backup.$1;
               ThemeRestoreReport? themes;

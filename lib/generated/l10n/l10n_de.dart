@@ -8034,4 +8034,209 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get guest => 'Gast';
+
+  @override
+  String get vaultTitle => 'Schlüsselspeicher';
+
+  @override
+  String get vaultModePassphrase => 'Master-Passphrase';
+
+  @override
+  String get vaultModeKeyfile => 'Lokale Schlüsseldatei';
+
+  @override
+  String get vaultModeEphemeral => 'Temporäre Sitzung';
+
+  @override
+  String get vaultSetupAction => 'Einrichten';
+
+  @override
+  String get vaultChooseTitle => 'Lokaler Datenschutz';
+
+  @override
+  String get vaultChooseForSaveNote =>
+      'Wählen Sie vor dem Speichern eine lokale Schutzmethode.';
+
+  @override
+  String get vaultOptPassphraseDesc =>
+      'Leitet per scrypt einen Schlüssel ab, um vault.enc zu verschlüsseln. Fordert beim Start eine Passphrase ohne System-Schlüsselspeicher.';
+
+  @override
+  String get vaultOptKeyfileDesc =>
+      'Speichert einen zufälligen Schlüssel in einer lokalen Schlüsseldatei für passwortlosen Start. Weniger isoliert als System-Schlüsselspeicher oder Passphrase.';
+
+  @override
+  String get vaultKeyfileRisk =>
+      'Verlässt sich nur auf OS-Dateiberechtigungen (0600 unter POSIX): Prozesse oder Backups mit Zugriff auf das App-Datenverzeichnis können vault.key und store.db lesen.';
+
+  @override
+  String get vaultKeyfileAck =>
+      'Ich verstehe das Risiko und möchte automatische Entsperrung per lokaler Schlüsseldatei';
+
+  @override
+  String get vaultKeyfileBannerTitle => 'Lokale Schlüsseldatei aktiv';
+
+  @override
+  String get vaultKeyfileBannerBody =>
+      'Prozesse mit Zugriff auf Ihre App-Daten können vault.key lesen. Wechseln Sie für stärkere Isolation auf eine Master-Passphrase oder den System-Schlüsselspeicher.';
+
+  @override
+  String get vaultKeyfilePermTightened =>
+      'Zu offene Dateirechte wurden auf 0600 zurückgesetzt.';
+
+  @override
+  String get vaultUpgradeAction => 'Hochstufen';
+
+  @override
+  String get vaultPassphraseLabel => 'Master-Passphrase';
+
+  @override
+  String get vaultPassphraseConfirm => 'Passphrase bestätigen';
+
+  @override
+  String get vaultPassphraseCurrent => 'Aktuelle Passphrase';
+
+  @override
+  String get vaultPassphraseNew => 'Neue Passphrase';
+
+  @override
+  String get vaultPassphraseMinLen => 'Mindestens 8 Zeichen';
+
+  @override
+  String get vaultPassphraseMismatch => 'Passphrasen stimmen nicht überein';
+
+  @override
+  String get vaultPassphraseWrong => 'Falsche Passphrase';
+
+  @override
+  String get vaultUnlockTitle => 'ServerBox entsperren';
+
+  @override
+  String get vaultUnlockBody =>
+      'Master-Passphrase eingeben, um den lokalen Speicher zu entschlüsseln.';
+
+  @override
+  String get vaultUnlockAction => 'Entsperren';
+
+  @override
+  String get vaultLockNow => 'Jetzt sperren';
+
+  @override
+  String get vaultChangePassphrase => 'Passphrase ändern';
+
+  @override
+  String get vaultForgotPassphrase => 'Passphrase vergessen?';
+
+  @override
+  String get vaultResetTitle => 'Archivieren & neu starten';
+
+  @override
+  String get vaultResetBody =>
+      'Passphrasen werden nie gesichert. Bestehende store.db- und Vault-Dateien werden vor dem Neustart archiviert.';
+
+  @override
+  String get vaultAutoLock => 'Automatische Sperre';
+
+  @override
+  String get vaultAutoLockLaunch => 'Nur beim Start';
+
+  @override
+  String get vaultAutoLock15m => '15 Min. inaktiv';
+
+  @override
+  String get vaultAutoLock60m => '1 Std. inaktiv';
+
+  @override
+  String get vaultSwitchToPassphrase => 'Zur Master-Passphrase wechseln';
+
+  @override
+  String get vaultSwitchToKeyfile => 'Zur lokalen Schlüsseldatei wechseln';
+
+  @override
+  String get vaultRecommended => 'Empfohlen';
+
+  @override
+  String get vaultEnabledPassphrase => 'Master-Passphrase aktiviert';
+
+  @override
+  String get vaultEnabledKeyfile => 'Lokale Schlüsseldatei aktiviert';
+
+  @override
+  String get vaultPassphraseChanged => 'Master-Passphrase aktualisiert';
+
+  @override
+  String get vaultModeSystem => 'System-Schlüsselspeicher';
+
+  @override
+  String get vaultNoKeystoreTitle => 'Kein System-Schlüsselspeicher erkannt';
+
+  @override
+  String get vaultNoKeystoreBody =>
+      'Diese Sitzung bleibt im Arbeitsspeicher, bis Sie einen lokalen Speicherschutz wählen.';
+
+  @override
+  String get vaultKeystoreLockedTitle =>
+      'System-Schlüsselspeicher ist gesperrt';
+
+  @override
+  String get vaultOptSystemReadyDesc =>
+      'Integrierten Schlüsselspeicher des Betriebssystems verwenden.';
+
+  @override
+  String get vaultOptSystemMissingDesc =>
+      'Der System-Schlüsselspeicher ist derzeit nicht verfügbar. Entsperren oder aktivieren Sie ihn und prüfen Sie erneut.';
+
+  @override
+  String get vaultSystemReadyBannerTitle =>
+      'System-Schlüsselspeicher ist verfügbar';
+
+  @override
+  String get vaultSystemReadyBannerBody =>
+      'Lokalen Schlüssel ohne Neuverschlüsselung von store.db in den System-Schlüsselspeicher verschieben.';
+
+  @override
+  String get vaultMigrateSystem => 'In System-Schlüsselspeicher migrieren';
+
+  @override
+  String get vaultRecheckKeystore => 'Erneut prüfen';
+
+  @override
+  String get vaultKeystoreNotFound =>
+      'System-Schlüsselspeicher weiterhin nicht verfügbar';
+
+  @override
+  String get vaultKeystoreDetected => 'System-Schlüsselspeicher ist bereit';
+
+  @override
+  String get vaultExistingKeystoreTitle =>
+      'System-Schlüsselspeicher nicht verfügbar';
+
+  @override
+  String get vaultExistingKeystoreBody =>
+      'Eine verschlüsselte store.db existiert bereits, aber der System-Schlüsselspeicher ist nicht verfügbar. Entsperren oder starten Sie ihn und versuchen Sie es erneut; ServerBox überschreibt Ihre Datenbank nicht stillschweigend.';
+
+  @override
+  String get vaultExistingKeystoreReset =>
+      'Vorhandene DB archivieren & anderen Modus wählen';
+
+  @override
+  String get vaultMigratedSystem => 'In den System-Schlüsselspeicher migriert';
+
+  @override
+  String get vaultKeystoreResetBody =>
+      'ServerBox verschiebt die vorhandene store.db als Sicherungsarchiv beiseite, damit Sie einen anderen Speichermodus einrichten können. Die archivierten Dateien bleiben im App-Datenverzeichnis erhalten.';
+
+  @override
+  String get vaultOptSystemUnknownDesc =>
+      'Zum integrierten Schlüsselspeicher des Betriebssystems zurückwechseln (Verfügbarkeit wird geprüft).';
+
+  @override
+  String get vaultResetAndroidKeystore => 'Android Keystore zurücksetzen';
+
+  @override
+  String get vaultResetAndroidKeystoreConfirm =>
+      'Dadurch werden beschädigte Android-Keystore-Einträge gelöscht, damit ServerBox einen neuen Schlüssel anlegen kann. Ihre aktiven lokalen Tresordateien bleiben unberührt.';
+
+  @override
+  String get vaultResetAndroidKeystoreDone => 'Android Keystore zurückgesetzt';
 }

@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:fl_lib/fl_lib.dart' show Paths;
+import 'package:fl_lib/fl_lib.dart' show LocalVault, Paths;
 import 'package:fl_tty/fl_tty.dart' show LocalExec;
 import 'package:flutter/foundation.dart' show ValueNotifier, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -311,6 +311,12 @@ Future<void> _handle(
       // A registry with a typo is no token's fault.
       case ffi.AppMcpAuth.unreadable:
         return await answer(503);
+    }
+    if (LocalVault.isLocked) {
+      return await answer(
+        423,
+        jsonEncode({'error': 'ServerBox vault is locked'}),
+      );
     }
     final protocolVersions = request.headers['mcp-protocol-version'];
     if (protocolVersions != null && protocolVersions.length > 1) {

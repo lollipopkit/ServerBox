@@ -8047,4 +8047,207 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get guest => 'Invité';
+
+  @override
+  String get vaultTitle => 'Stockage des clés';
+
+  @override
+  String get vaultModePassphrase => 'Phrase secrète principale';
+
+  @override
+  String get vaultModeKeyfile => 'Fichier clé local';
+
+  @override
+  String get vaultModeEphemeral => 'Session temporaire';
+
+  @override
+  String get vaultSetupAction => 'Configurer';
+
+  @override
+  String get vaultChooseTitle => 'Protection des données locales';
+
+  @override
+  String get vaultChooseForSaveNote =>
+      'Choisissez comment protéger vos secrets locaux avant d\'enregistrer.';
+
+  @override
+  String get vaultOptPassphraseDesc =>
+      'Dérive une clé via scrypt pour sceller vault.enc. Demande un déverrouillage au lancement sans dépendre du trousseau système.';
+
+  @override
+  String get vaultOptKeyfileDesc =>
+      'Stocke une clé aléatoire dans un fichier clé local pour démarrer sans mot de passe. Moins isolé que le trousseau système ou une phrase secrète.';
+
+  @override
+  String get vaultKeyfileRisk =>
+      'Repose uniquement sur les permissions de fichiers du système (0600 sous POSIX) : tout processus ou sauvegarde accédant aux données de l’application peut lire vault.key et store.db.';
+
+  @override
+  String get vaultKeyfileAck =>
+      'Je comprends le risque et souhaite le déverrouillage automatique par fichier clé local';
+
+  @override
+  String get vaultKeyfileBannerTitle => 'Fichier clé local actif';
+
+  @override
+  String get vaultKeyfileBannerBody =>
+      'Les processus ayant accès aux données de l’application peuvent lire vault.key. Passez à une phrase secrète ou au trousseau système pour une meilleure isolation.';
+
+  @override
+  String get vaultKeyfilePermTightened =>
+      'Des permissions trop larges ont été resserrées à 0600.';
+
+  @override
+  String get vaultUpgradeAction => 'Améliorer';
+
+  @override
+  String get vaultPassphraseLabel => 'Phrase secrète principale';
+
+  @override
+  String get vaultPassphraseConfirm => 'Confirmer la phrase secrète';
+
+  @override
+  String get vaultPassphraseCurrent => 'Phrase secrète actuelle';
+
+  @override
+  String get vaultPassphraseNew => 'Nouvelle phrase secrète';
+
+  @override
+  String get vaultPassphraseMinLen => 'Au moins 8 caractères';
+
+  @override
+  String get vaultPassphraseMismatch =>
+      'Les phrases secrètes ne correspondent pas';
+
+  @override
+  String get vaultPassphraseWrong => 'Phrase secrète incorrecte';
+
+  @override
+  String get vaultUnlockTitle => 'Déverrouiller ServerBox';
+
+  @override
+  String get vaultUnlockBody =>
+      'Saisissez votre phrase secrète principale pour déchiffrer le stockage local.';
+
+  @override
+  String get vaultUnlockAction => 'Déverrouiller';
+
+  @override
+  String get vaultLockNow => 'Verrouiller maintenant';
+
+  @override
+  String get vaultChangePassphrase => 'Changer la phrase secrète';
+
+  @override
+  String get vaultForgotPassphrase => 'Phrase secrète oubliée ?';
+
+  @override
+  String get vaultResetTitle => 'Archiver et recommencer';
+
+  @override
+  String get vaultResetBody =>
+      'Les phrases secrètes ne sont jamais sauvegardées. Les fichiers store.db et coffre existants seront archivés avant de repartir à zéro.';
+
+  @override
+  String get vaultAutoLock => 'Verrouillage auto';
+
+  @override
+  String get vaultAutoLockLaunch => 'Au démarrage uniquement';
+
+  @override
+  String get vaultAutoLock15m => '15 min d\'inactivité';
+
+  @override
+  String get vaultAutoLock60m => '1 h d\'inactivité';
+
+  @override
+  String get vaultSwitchToPassphrase => 'Passer à la phrase secrète principale';
+
+  @override
+  String get vaultSwitchToKeyfile => 'Passer au fichier clé local';
+
+  @override
+  String get vaultRecommended => 'Recommandé';
+
+  @override
+  String get vaultEnabledPassphrase => 'Phrase secrète principale activée';
+
+  @override
+  String get vaultEnabledKeyfile => 'Fichier clé local activé';
+
+  @override
+  String get vaultPassphraseChanged => 'Phrase secrète mise à jour';
+
+  @override
+  String get vaultModeSystem => 'Trousseau système';
+
+  @override
+  String get vaultNoKeystoreTitle => 'Aucun trousseau système détecté';
+
+  @override
+  String get vaultNoKeystoreBody =>
+      'Cette session reste en mémoire jusqu’à ce que vous choisissiez une protection locale.';
+
+  @override
+  String get vaultKeystoreLockedTitle => 'Le trousseau système est verrouillé';
+
+  @override
+  String get vaultOptSystemReadyDesc =>
+      'Utiliser le trousseau de clés intégré au système d’exploitation.';
+
+  @override
+  String get vaultOptSystemMissingDesc =>
+      'Le trousseau système est actuellement indisponible. Déverrouillez-le ou activez-le puis revérifiez.';
+
+  @override
+  String get vaultSystemReadyBannerTitle =>
+      'Le trousseau système est disponible';
+
+  @override
+  String get vaultSystemReadyBannerBody =>
+      'Déplacez la clé locale dans le trousseau système sans rechiffrer store.db.';
+
+  @override
+  String get vaultMigrateSystem => 'Migrer vers le trousseau système';
+
+  @override
+  String get vaultRecheckKeystore => 'Revérifier';
+
+  @override
+  String get vaultKeystoreNotFound => 'Le trousseau système reste indisponible';
+
+  @override
+  String get vaultKeystoreDetected => 'Le trousseau système est prêt';
+
+  @override
+  String get vaultExistingKeystoreTitle => 'Trousseau système indisponible';
+
+  @override
+  String get vaultExistingKeystoreBody =>
+      'Une base store.db chiffrée existe déjà, mais le trousseau système est indisponible. Déverrouillez ou activez le trousseau système puis réessayez ; ServerBox n’écrasera pas vos données.';
+
+  @override
+  String get vaultExistingKeystoreReset =>
+      'Archiver la base existante et choisir un autre mode';
+
+  @override
+  String get vaultMigratedSystem => 'Migré vers le trousseau système';
+
+  @override
+  String get vaultKeystoreResetBody =>
+      'ServerBox déplacera le fichier store.db existant dans une archive de sauvegarde afin que vous puissiez configurer un autre mode de stockage. Vos fichiers archivés restent dans le dossier de données de l’application.';
+
+  @override
+  String get vaultOptSystemUnknownDesc =>
+      'Revenir au trousseau intégré du système d’exploitation (sa disponibilité sera vérifiée).';
+
+  @override
+  String get vaultResetAndroidKeystore => 'Réinitialiser Android Keystore';
+
+  @override
+  String get vaultResetAndroidKeystoreConfirm =>
+      'Cela efface les entrées corrompues d’Android Keystore afin que ServerBox puisse créer une nouvelle clé. Vos fichiers de coffre local actifs ne sont pas modifiés.';
+
+  @override
+  String get vaultResetAndroidKeystoreDone => 'Android Keystore réinitialisé';
 }

@@ -488,6 +488,7 @@ extension _SaveActions on _ServerEditPageState {
     required PveConfig? pve,
     required BmcCfg? bmc,
   }) async {
+    if (!await ensureVaultPersisted(context) || !mounted) return false;
     final sudoPassword = _pendingSudoPassword;
     final updateSudoPassword = _sudoPasswordDirty;
     final authoredCommands = _routeDraft.value.authoredProxyCommands;

@@ -22,6 +22,7 @@ import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/store_reload.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/backup/service.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 import 'package:server_box/view/widget/proxy_command_sheet.dart';
 
 /// A v53 route-native bulk server import bundle (`servers`, `nodes`,
@@ -164,6 +165,7 @@ abstract final class BackupImportActions {
       actions: Btn.ok().toList,
     );
     if (confirmed != true || !context.mounted) return;
+    if (!await ensureVaultPersisted(context) || !context.mounted) return;
     try {
       ref.read(snippetProvider.notifier).addAll(snippets);
     } catch (e, s) {
@@ -333,6 +335,7 @@ abstract final class BackupImportActions {
         if (sure != true || !context.mounted) return;
         allowProxyCommand = false;
       }
+      if (!await ensureVaultPersisted(context) || !context.mounted) return;
       final (suc, saveErr) = await context.showLoadingSheet(
         fn: () async {
           switch (parsed) {

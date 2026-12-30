@@ -49,6 +49,7 @@ import 'package:server_box/data/provider/store_reload.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/data/res/misc.dart';
 import 'package:server_box/data/res/terminal.dart';
+import 'package:server_box/data/store/local_vault_service.dart';
 import 'package:server_box/data/store/migrations/all.dart';
 import 'package:server_box/data/store/migrations/build_features.dart';
 import 'package:server_box/data/store/migrations/m003_hive_to_sqlite.dart';
@@ -65,6 +66,7 @@ import 'package:server_box/src/rust/frb_generated.dart';
 import 'package:server_box/view/agent/host.dart';
 import 'package:server_box/view/page/file/file_edit.dart';
 import 'package:server_box/view/page/rescue/launch_failed.dart';
+import 'package:server_box/view/page/rescue/local_vault_unlock.dart';
 import 'package:server_box/view/page/rescue/rescue_app.dart';
 import 'package:server_box/view/page/rescue/schema_too_new.dart';
 import 'package:server_box/view/page/rescue/store_key_lost.dart';
@@ -282,13 +284,29 @@ Future<void> initApp(
     }(),
     () async {
       await PrefStore.shared.init();
-      await SecureStoreProps.migrateLegacyPrefs();
+      LocalVaultService.loadPrefs();
     }(),
     () async {
       // TODO: drop once extended_image_library creates its folder recursively.
       await (await getTemporaryDirectory()).create(recursive: true);
     }(),
   ]);
+  // Probe and initialize the unified local vault (1A passphrase / 1B keyfile
+  // / ephemeral fallback when the OS keystore is unavailable) BEFORE touching
+  // `SecureStore` or opening SQLite, so launches without an OS keystore never
+  // crash and Mode 1A/1B installs never trigger an unsolicited OS unlock prompt.
+  await _prepareLocalVault();
+  if (LocalVault.isEphemeral) {
+    LocalVaultService.onPromotedFromEphemeral = () async {
+      await SecureStoreProps.migrateLegacyPrefs();
+      await SyncRemotes.adopt();
+      await KeyPassphrases.init();
+      await SudoPassword.adoptKeychain();
+    };
+  } else {
+    LocalVaultService.onPromotedFromEphemeral = null;
+    await SecureStoreProps.migrateLegacyPrefs();
+  }
   // Which release a report came from is the first thing asked about one and
   // the thing users most often leave out.
   Diag.tag(SbDiagTag.build, '${BuildData.build}');
@@ -306,7 +324,9 @@ Future<void> initApp(
       }
     }(),
     () async {
-      imported = await SandboxImport.run();
+      imported = LocalVault.isEphemeral
+          ? SandboxImportResult.notFound
+          : await SandboxImport.run();
     }(),
   ]);
   // Every SSH connection this isolate opens computes AES and HMAC through the
@@ -354,8 +374,88 @@ Future<void> initApp(
   );
 }
 
+/// Probes and resolves the local/system vault backend before stores open.
+Future<void> _prepareLocalVault() async {
+  String? lastArchiveErr;
+  while (true) {
+    final storeDir = await Paths.storeDir;
+    final probe = await LocalVault.probe(storeDir);
+    switch (probe) {
+      case LocalVaultProbe.useSystem ||
+          LocalVaultProbe.readyKeyfile ||
+          LocalVaultProbe.freshNoKeystore:
+        return;
+      case LocalVaultProbe.needsPassphraseUnlock:
+        final unlocked = await _askVaultPassphraseUnlock();
+        if (unlocked) return;
+      case LocalVaultProbe.existingDbKeystoreUnavailable:
+        final detail =
+            lastArchiveErr ?? LocalVault.status.value.lastKeystoreError;
+        lastArchiveErr = null;
+        final retry = await _askExistingDbKeystoreGuard(detail);
+        if (retry) continue;
+        try {
+          await LocalVaultService.archiveAndReset();
+        } catch (e, s) {
+          Loggers.app.warning('Archive & reset failed', e, s);
+          lastArchiveErr = '$e';
+        }
+    }
+  }
+}
+
+/// Shows [LocalVaultUnlockPage] until the user unlocks Mode 1A (`true`) or
+/// explicitly archives & resets (`false`, prompting another probe pass).
+Future<bool> _askVaultPassphraseUnlock() async {
+  final done = Completer<bool>();
+  await _showRescueWindow();
+  runApp(
+    RescueApp(
+      page: LocalVaultUnlockPage(
+        onUnlock: (passphrase) async {
+          if (done.isCompleted) return;
+          await LocalVault.unlockWithPassphrase(passphrase);
+          if (!done.isCompleted) done.complete(true);
+        },
+        onArchiveAndReset: () async {
+          if (done.isCompleted) return;
+          await LocalVaultService.archiveAndReset();
+          if (!done.isCompleted) done.complete(false);
+        },
+      ),
+    ),
+  );
+  return done.future;
+}
+
+/// Shows [LocalVaultKeystoreGuardPage] when an existing encrypted `store.db`
+/// cannot reach the operating system's built-in keystore.
+Future<bool> _askExistingDbKeystoreGuard(String? detail) async {
+  Loggers.app.warning('Existing store.db cannot access system keystore');
+  final choice = Completer<bool>();
+  await _showRescueWindow();
+  void onChoice(bool retry) {
+    if (!choice.isCompleted) choice.complete(retry);
+  }
+
+  runApp(
+    RescueApp(
+      page: LocalVaultKeystoreGuardPage(
+        key: UniqueKey(),
+        detail: detail,
+        onChoice: onChoice,
+      ),
+    ),
+  );
+  return choice.future;
+}
+
 /// `Stores.init`, and what to do when the database there does not open.
 Future<void> _openStores({required bool fromImport}) async {
+  if (LocalVault.isEphemeral && !SqliteDb.isOpen) {
+    SqliteDb.openEphemeral();
+    LocalVaultService.syncDbEphemeral();
+  }
   try {
     await Stores.init();
   } catch (e, s) {
@@ -419,7 +519,9 @@ Future<void> _initData({
   await _openStores(fromImport: fromImport);
 
   await _migrateStorage();
-  await SyncRemotes.adopt();
+  if (!LocalVault.isEphemeral) {
+    await SyncRemotes.adopt();
+  }
   await SyncRemotes.dropRetired();
 
   if (Stores.setting.betaTest.fetch()) AppUpdate.chan = AppUpdateChan.beta;
@@ -599,8 +701,10 @@ void _startBackgroundServices({bool enableCloudSync = true}) {
     SyncSkills.follow();
     SyncThemes.follow();
   }
-  unawaited(KeyPassphrases.init());
-  unawaited(SudoPassword.adoptKeychain());
+  if (!LocalVault.isEphemeral) {
+    unawaited(KeyPassphrases.init());
+    unawaited(SudoPassword.adoptKeychain());
+  }
 
   // The watch app used to learn about servers only while the user sat on the
   // iOS settings page. Pushing at launch is what makes a freshly installed or

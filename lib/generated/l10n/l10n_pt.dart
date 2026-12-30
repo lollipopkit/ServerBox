@@ -8005,4 +8005,209 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get guest => 'Convidado';
+
+  @override
+  String get vaultTitle => 'Armazenamento de chaves';
+
+  @override
+  String get vaultModePassphrase => 'Frase secreta mestra';
+
+  @override
+  String get vaultModeKeyfile => 'Arquivo de chave local';
+
+  @override
+  String get vaultModeEphemeral => 'Sessão temporária';
+
+  @override
+  String get vaultSetupAction => 'Configurar';
+
+  @override
+  String get vaultChooseTitle => 'Proteção de dados locais';
+
+  @override
+  String get vaultChooseForSaveNote =>
+      'Escolha como proteger seus segredos locais antes de salvar.';
+
+  @override
+  String get vaultOptPassphraseDesc =>
+      'Deriva uma chave via scrypt para proteger vault.enc. Pede desbloqueio ao iniciar sem depender do cofre do sistema.';
+
+  @override
+  String get vaultOptKeyfileDesc =>
+      'Armazena uma chave aleatória em um arquivo de chave local para inicialização sem senha. Menos isolado que o cofre do sistema ou uma senha mestra.';
+
+  @override
+  String get vaultKeyfileRisk =>
+      'Depende apenas das permissões de arquivo do sistema (0600 no POSIX): processos ou backups com acesso aos dados do app podem ler vault.key e store.db.';
+
+  @override
+  String get vaultKeyfileAck =>
+      'Entendo o risco e quero desbloqueio automático via arquivo de chave local';
+
+  @override
+  String get vaultKeyfileBannerTitle => 'Usando arquivo de chave local';
+
+  @override
+  String get vaultKeyfileBannerBody =>
+      'Processos com acesso aos dados do app podem ler vault.key. Atualize para senha mestra ou cofre do sistema para maior isolamento.';
+
+  @override
+  String get vaultKeyfilePermTightened =>
+      'Permissões amplas foram ajustadas de volta para 0600.';
+
+  @override
+  String get vaultUpgradeAction => 'Atualizar';
+
+  @override
+  String get vaultPassphraseLabel => 'Frase secreta mestra';
+
+  @override
+  String get vaultPassphraseConfirm => 'Confirmar frase';
+
+  @override
+  String get vaultPassphraseCurrent => 'Frase atual';
+
+  @override
+  String get vaultPassphraseNew => 'Nova frase';
+
+  @override
+  String get vaultPassphraseMinLen => 'Pelo menos 8 caracteres';
+
+  @override
+  String get vaultPassphraseMismatch => 'As frases não coincidem';
+
+  @override
+  String get vaultPassphraseWrong => 'Frase incorreta';
+
+  @override
+  String get vaultUnlockTitle => 'Desbloquear ServerBox';
+
+  @override
+  String get vaultUnlockBody =>
+      'Digite sua frase secreta mestra para descriptografar o armazenamento local.';
+
+  @override
+  String get vaultUnlockAction => 'Desbloquear';
+
+  @override
+  String get vaultLockNow => 'Bloquear agora';
+
+  @override
+  String get vaultChangePassphrase => 'Alterar frase secreta';
+
+  @override
+  String get vaultForgotPassphrase => 'Esqueceu a frase?';
+
+  @override
+  String get vaultResetTitle => 'Arquivar e recomeçar';
+
+  @override
+  String get vaultResetBody =>
+      'Frases secretas nunca têm backup. Os arquivos store.db e cofre existentes serão arquivados antes de recomeçar.';
+
+  @override
+  String get vaultAutoLock => 'Bloqueio automático';
+
+  @override
+  String get vaultAutoLockLaunch => 'Apenas ao iniciar';
+
+  @override
+  String get vaultAutoLock15m => '15 min inativo';
+
+  @override
+  String get vaultAutoLock60m => '1 hora inativo';
+
+  @override
+  String get vaultSwitchToPassphrase => 'Alternar para frase mestra';
+
+  @override
+  String get vaultSwitchToKeyfile => 'Alternar para arquivo de chave local';
+
+  @override
+  String get vaultRecommended => 'Recomendado';
+
+  @override
+  String get vaultEnabledPassphrase => 'Frase secreta mestra ativada';
+
+  @override
+  String get vaultEnabledKeyfile => 'Arquivo de chave local ativado';
+
+  @override
+  String get vaultPassphraseChanged => 'Frase secreta atualizada';
+
+  @override
+  String get vaultModeSystem => 'Cofre de chaves do sistema';
+
+  @override
+  String get vaultNoKeystoreTitle =>
+      'Nenhum cofre de chaves do sistema detectado';
+
+  @override
+  String get vaultNoKeystoreBody =>
+      'Esta sessão permanece na memória até você escolher uma proteção de armazenamento local.';
+
+  @override
+  String get vaultKeystoreLockedTitle => 'Cofre de chaves do sistema bloqueado';
+
+  @override
+  String get vaultOptSystemReadyDesc =>
+      'Usar o cofre de chaves integrado do sistema operacional.';
+
+  @override
+  String get vaultOptSystemMissingDesc =>
+      'O cofre de chaves do sistema está indisponível. Desbloqueie ou ative-o e verifique novamente.';
+
+  @override
+  String get vaultSystemReadyBannerTitle =>
+      'Cofre de chaves do sistema disponível';
+
+  @override
+  String get vaultSystemReadyBannerBody =>
+      'Mova a chave local para o cofre de chaves do sistema sem recriptografar store.db.';
+
+  @override
+  String get vaultMigrateSystem => 'Migrar para o cofre do sistema';
+
+  @override
+  String get vaultRecheckKeystore => 'Verificar novamente';
+
+  @override
+  String get vaultKeystoreNotFound =>
+      'Cofre de chaves do sistema continua indisponível';
+
+  @override
+  String get vaultKeystoreDetected => 'Cofre de chaves do sistema pronto';
+
+  @override
+  String get vaultExistingKeystoreTitle =>
+      'Cofre de chaves do sistema indisponível';
+
+  @override
+  String get vaultExistingKeystoreBody =>
+      'Já existe um store.db criptografado, mas o cofre de chaves do sistema não responde. Desbloqueie ou ative-o e tente novamente; o ServerBox não sobrescreverá seu banco de dados.';
+
+  @override
+  String get vaultExistingKeystoreReset =>
+      'Arquivar BD existente e escolher outro modo';
+
+  @override
+  String get vaultMigratedSystem => 'Migrado para o cofre de chaves do sistema';
+
+  @override
+  String get vaultKeystoreResetBody =>
+      'O ServerBox moverá o store.db existente para um arquivo de backup para que você possa configurar outro modo de armazenamento. Os arquivos arquivados permanecem no diretório de dados do app.';
+
+  @override
+  String get vaultOptSystemUnknownDesc =>
+      'Voltar ao cofre de chaves integrado do sistema operacional (a disponibilidade será verificada).';
+
+  @override
+  String get vaultResetAndroidKeystore => 'Redefinir Android Keystore';
+
+  @override
+  String get vaultResetAndroidKeystoreConfirm =>
+      'Isso limpa entradas corrompidas do Android Keystore para que o ServerBox possa criar uma nova chave. Seus arquivos ativos do cofre local não são alterados.';
+
+  @override
+  String get vaultResetAndroidKeystoreDone => 'Android Keystore redefinido';
 }

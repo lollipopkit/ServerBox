@@ -4,6 +4,7 @@ import 'package:dynamic_color/dynamic_color.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/theme.dart';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show LlmL10nX;
+import 'package:flutter/services.dart' show PredictiveBackEvent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/app_navigator.dart';
@@ -29,6 +30,7 @@ import 'package:server_box/view/page/file/local.dart';
 import 'package:server_box/view/page/file/server_file.dart';
 import 'package:server_box/view/page/home.dart';
 import 'package:server_box/view/page/plugin/run.dart';
+import 'package:server_box/view/page/rescue/local_vault_unlock.dart';
 import 'package:server_box/view/page/route/credentials_page.dart';
 import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/server/edit/edit.dart';
@@ -42,6 +44,7 @@ import 'package:server_box/view/widget/column_inset.dart';
 import 'package:server_box/view/widget/diagnostics_level_picker.dart';
 import 'package:server_box/view/widget/grant_permission_sheet.dart';
 import 'package:server_box/view/widget/linux_renderer_warmup.dart';
+import 'package:server_box/view/widget/local_vault_lock_gate.dart';
 import 'package:server_box/view/widget/shared_credential_tile.dart';
 import 'package:server_box/view/widget/snow/view.dart';
 import 'package:server_box/view/widget/ssh_discovery/view.dart';
@@ -142,6 +145,21 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
     super.didChangeAppLifecycleState(state);
     // TODO(#2423): remove once flutter/flutter#99330 is fixed upstream.
     releaseStaleModifiersForLifecycle(state);
+  }
+
+  @override
+  Future<bool> didPopRoute() {
+    // Registered ahead of [MaterialApp]'s internal observer so system back
+    // presses on Android never pop underlying routes or inject ESC into an
+    // active SSH terminal while Mode 1A is locked.
+    if (LocalVault.isLocked) return Future<bool>.value(true);
+    return super.didPopRoute();
+  }
+
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent backEvent) {
+    if (LocalVault.isLocked) return true;
+    return super.handleStartBackGesture(backEvent);
   }
 
   void _syncLocale(AppLocalizations? appL10n) {
@@ -280,14 +298,20 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
         // it came from the setting or from the system.
         ChartPalette.resolve(UIs.colorSeed, dark: ctx.isDark);
         // Above everything that reads the padding, toasts included — see
-        // [WindowCornerInsets].
+        // [WindowCornerInsets]. [LocalVaultLockGate] wraps [ToastHost] so
+        // background notifications never leak over the Mode 1A lock screen.
         final content = WindowCornerInsets(
-          child: ToastHost(
-            // Under the host, whose toasts it raises, and over every page:
-            // a remote session closes as idle whichever page is showing.
-            child: SessionKeepAliveNotices(
-              child: TerminalColorSchemeSync(
-                child: ResponsivePoints.builder(ctx, child),
+          child: LocalVaultLockGate(
+            unlockBuilder: (_) => LocalVaultUnlockPage(
+              onUnlock: LocalVault.unlockWithPassphrase,
+            ),
+            child: ToastHost(
+              // Under the host, whose toasts it raises, and over every page:
+              // a remote session closes as idle whichever page is showing.
+              child: SessionKeepAliveNotices(
+                child: TerminalColorSchemeSync(
+                  child: ResponsivePoints.builder(ctx, child),
+                ),
               ),
             ),
           ),

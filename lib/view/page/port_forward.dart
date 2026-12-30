@@ -14,6 +14,7 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 import 'package:server_box/view/widget/master_detail_editor_slot.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
@@ -291,8 +292,11 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
             },
             onSave: (config) async {
               final selectionAtStart = _slot.selected;
-              await _saveConfig(isCreating ? null : selected, config);
-              if (!mounted) return;
+              final saved = await _saveConfig(
+                isCreating ? null : selected,
+                config,
+              );
+              if (!saved || !mounted) return false;
               Toast.success(libL10n.saved);
               final stillPresent = ref
                   .read(portForwardProvider(widget.args.spi.id))
@@ -301,6 +305,7 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
               if (_slot.selected == selectionAtStart && stillPresent) {
                 _selectTarget(config.id);
               }
+              return true;
             },
             onDelete: isCreating || selected == null
                 ? null
@@ -632,10 +637,11 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
     }
   }
 
-  Future<void> _saveConfig(
+  Future<bool> _saveConfig(
     PortForwardConfig? existing,
     PortForwardConfig config,
   ) async {
+    if (!await ensureVaultPersisted(context) || !mounted) return false;
     if (existing == null) {
       _notifier.addConfig(config);
     } else {
@@ -650,6 +656,7 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
         await _notifier.startForward(config.id);
       }
     }
+    return true;
   }
 
   void _showConfigSheet(PortForwardConfig? existing) {
@@ -706,7 +713,7 @@ class _PortForwardConfigSheet extends StatefulWidget {
   final String serverId;
   final ({bool relay, bool listen}) kinds;
   final String? listenUnavailable;
-  final Future<void> Function(PortForwardConfig config) onSave;
+  final Future<bool> Function(PortForwardConfig config) onSave;
 
   const _PortForwardConfigSheet({
     required this.existing,
@@ -749,8 +756,9 @@ class _PortForwardConfigSheetState extends State<_PortForwardConfigSheet> {
             }
           },
           onSave: (config) async {
-            await widget.onSave(config);
-            if (context.mounted) context.popSheet();
+            final saved = await widget.onSave(config);
+            if (saved && context.mounted) context.popSheet();
+            return saved;
           },
         ),
       ),
@@ -770,7 +778,7 @@ class _PortForwardEditorForm extends ConsumerStatefulWidget {
   /// [portForwardUnavailable].
   final String? listenUnavailable;
   final bool inline;
-  final Future<void> Function(PortForwardConfig config) onSave;
+  final Future<bool> Function(PortForwardConfig config) onSave;
   final ValueChanged<bool>? onSavingChanged;
   final ValueChanged<bool>? onDirtyChanged;
   final VoidCallback? onDelete;
@@ -1178,8 +1186,8 @@ class _PortForwardEditorFormState
         remotePort: selectedType == PortForwardType.dynamic ? null : remotePort,
       );
 
-      await widget.onSave(config);
-      if (mounted) {
+      final saved = await widget.onSave(config);
+      if (saved && mounted) {
         _syncFromExisting(config);
       }
     } catch (e, s) {

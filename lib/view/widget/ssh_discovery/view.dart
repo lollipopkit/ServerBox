@@ -28,6 +28,7 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/widget/column_inset.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 import 'package:server_box/view/widget/proxy_command_sheet.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/tailscale_auth_url.dart';

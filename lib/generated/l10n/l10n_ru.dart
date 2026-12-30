@@ -7993,4 +7993,209 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get guest => 'Гость';
+
+  @override
+  String get vaultTitle => 'Хранилище ключей';
+
+  @override
+  String get vaultModePassphrase => 'Мастер-пароль';
+
+  @override
+  String get vaultModeKeyfile => 'Локальный файл ключа';
+
+  @override
+  String get vaultModeEphemeral => 'Временная сессия';
+
+  @override
+  String get vaultSetupAction => 'Настроить';
+
+  @override
+  String get vaultChooseTitle => 'Защита локальных данных';
+
+  @override
+  String get vaultChooseForSaveNote =>
+      'Перед сохранением выберите способ защиты локальных секретов.';
+
+  @override
+  String get vaultOptPassphraseDesc =>
+      'Выводит ключ через scrypt для защиты vault.enc. Запрашивает разблокировку при запуске без системного хранилища ключей.';
+
+  @override
+  String get vaultOptKeyfileDesc =>
+      'Хранит случайный ключ в локальном файле ключа для запуска без пароля. Меньшая изоляция, чем у системного хранилища или мастер-фразы.';
+
+  @override
+  String get vaultKeyfileRisk =>
+      'Полагается только на права доступа ОС (0600 в POSIX): процессы или резервные копии с доступом к данным приложения могут прочитать vault.key и store.db.';
+
+  @override
+  String get vaultKeyfileAck =>
+      'Я понимаю риск и хочу автоматическую разблокировку через локальный файл ключа';
+
+  @override
+  String get vaultKeyfileBannerTitle => 'Используется локальный файл ключа';
+
+  @override
+  String get vaultKeyfileBannerBody =>
+      'Процессы с доступом к данным приложения могут прочитать vault.key. Перейдите на мастер-фразу или системное хранилище для более сильной изоляции.';
+
+  @override
+  String get vaultKeyfilePermTightened =>
+      'Слишком широкие права файлов автоматически ужесточены до 0600.';
+
+  @override
+  String get vaultUpgradeAction => 'Усилить';
+
+  @override
+  String get vaultPassphraseLabel => 'Мастер-пароль';
+
+  @override
+  String get vaultPassphraseConfirm => 'Подтвердите пароль';
+
+  @override
+  String get vaultPassphraseCurrent => 'Текущий пароль';
+
+  @override
+  String get vaultPassphraseNew => 'Новый пароль';
+
+  @override
+  String get vaultPassphraseMinLen => 'Минимум 8 символов';
+
+  @override
+  String get vaultPassphraseMismatch => 'Пароли не совпадают';
+
+  @override
+  String get vaultPassphraseWrong => 'Неверный пароль';
+
+  @override
+  String get vaultUnlockTitle => 'Разблокировать ServerBox';
+
+  @override
+  String get vaultUnlockBody =>
+      'Введите мастер-пароль для расшифровки локального хранилища.';
+
+  @override
+  String get vaultUnlockAction => 'Разблокировать';
+
+  @override
+  String get vaultLockNow => 'Заблокировать';
+
+  @override
+  String get vaultChangePassphrase => 'Сменить мастер-пароль';
+
+  @override
+  String get vaultForgotPassphrase => 'Забыли пароль?';
+
+  @override
+  String get vaultResetTitle => 'Архивировать и начать заново';
+
+  @override
+  String get vaultResetBody =>
+      'Мастер-пароль нигде не сохраняется. Существующие store.db и файлы хранилища будут перенесены в архив перед сбросом.';
+
+  @override
+  String get vaultAutoLock => 'Автоблокировка';
+
+  @override
+  String get vaultAutoLockLaunch => 'Только при запуске';
+
+  @override
+  String get vaultAutoLock15m => '15 мин простоя';
+
+  @override
+  String get vaultAutoLock60m => '1 час простоя';
+
+  @override
+  String get vaultSwitchToPassphrase => 'Перейти на мастер-пароль';
+
+  @override
+  String get vaultSwitchToKeyfile => 'Перейти на локальный файл ключа';
+
+  @override
+  String get vaultRecommended => 'Рекомендуется';
+
+  @override
+  String get vaultEnabledPassphrase => 'Мастер-пароль включён';
+
+  @override
+  String get vaultEnabledKeyfile => 'Локальный файл ключа включён';
+
+  @override
+  String get vaultPassphraseChanged => 'Мастер-пароль обновлён';
+
+  @override
+  String get vaultModeSystem => 'Системное хранилище ключей';
+
+  @override
+  String get vaultNoKeystoreTitle => 'Системное хранилище ключей не обнаружено';
+
+  @override
+  String get vaultNoKeystoreBody =>
+      'Эта сессия остаётся в памяти, пока вы не выберете локальный способ защиты данных.';
+
+  @override
+  String get vaultKeystoreLockedTitle =>
+      'Системное хранилище ключей заблокировано';
+
+  @override
+  String get vaultOptSystemReadyDesc =>
+      'Использовать встроенное хранилище ключей операционной системы.';
+
+  @override
+  String get vaultOptSystemMissingDesc =>
+      'Системное хранилище ключей сейчас недоступно. Разблокируйте или включите его и проверьте снова.';
+
+  @override
+  String get vaultSystemReadyBannerTitle =>
+      'Системное хранилище ключей доступно';
+
+  @override
+  String get vaultSystemReadyBannerBody =>
+      'Перенесите локальный ключ в системное хранилище без повторного шифрования store.db.';
+
+  @override
+  String get vaultMigrateSystem => 'Перенести в системное хранилище';
+
+  @override
+  String get vaultRecheckKeystore => 'Проверить снова';
+
+  @override
+  String get vaultKeystoreNotFound =>
+      'Системное хранилище ключей всё ещё недоступно';
+
+  @override
+  String get vaultKeystoreDetected => 'Системное хранилище ключей готово';
+
+  @override
+  String get vaultExistingKeystoreTitle =>
+      'Системное хранилище ключей недоступно';
+
+  @override
+  String get vaultExistingKeystoreBody =>
+      'Зашифрованная база store.db уже существует, но системное хранилище ключей недоступно. Разблокируйте или включите его и повторите попытку; ServerBox не перезапишет ваши данные.';
+
+  @override
+  String get vaultExistingKeystoreReset =>
+      'Архивировать текущую БД и выбрать другой режим';
+
+  @override
+  String get vaultMigratedSystem => 'Перенесено в системное хранилище ключей';
+
+  @override
+  String get vaultKeystoreResetBody =>
+      'ServerBox перенесёт существующий файл store.db в резервный архив, чтобы вы могли выбрать другой режим хранения. Архивированные файлы останутся в каталоге данных приложения.';
+
+  @override
+  String get vaultOptSystemUnknownDesc =>
+      'Вернуться к встроенному хранилищу ключей операционной системы (будет выполнена проверка доступности).';
+
+  @override
+  String get vaultResetAndroidKeystore => 'Сбросить Android Keystore';
+
+  @override
+  String get vaultResetAndroidKeystoreConfirm =>
+      'Очищает повреждённые записи Android Keystore, чтобы ServerBox мог создать новый ключ. Активные файлы локального хранилища не затрагиваются.';
+
+  @override
+  String get vaultResetAndroidKeystoreDone => 'Android Keystore сброшен';
 }

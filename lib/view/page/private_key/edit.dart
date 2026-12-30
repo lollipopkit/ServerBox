@@ -25,6 +25,7 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/embedded_edit_scaffold.dart';
 import 'package:server_box/view/widget/group_title.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 
 const _format = 'text/plain';
@@ -763,6 +764,7 @@ extension _Actions on _PrivateKeyEditPageState {
       Toast.show(libL10n.empty);
       return;
     }
+    if (!await ensureVaultPersisted(context) || !mounted) return;
     FocusScope.of(context).unfocus();
     _saving.value = true;
     PrivateKeyInfo? saved;

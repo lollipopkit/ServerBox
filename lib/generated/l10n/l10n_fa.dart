@@ -7951,4 +7951,205 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get guest => 'مهمان';
+
+  @override
+  String get vaultTitle => 'ذخیره‌سازی کلید';
+
+  @override
+  String get vaultModePassphrase => 'گذرواژه اصلی';
+
+  @override
+  String get vaultModeKeyfile => 'فایل کلید محلی';
+
+  @override
+  String get vaultModeEphemeral => 'نشست موقت';
+
+  @override
+  String get vaultSetupAction => 'تنظیم';
+
+  @override
+  String get vaultChooseTitle => 'محافظت از داده‌های محلی';
+
+  @override
+  String get vaultChooseForSaveNote =>
+      'پیش از ذخیره، روش محافظت از اطلاعات حساس محلی را انتخاب کنید.';
+
+  @override
+  String get vaultOptPassphraseDesc =>
+      'با scrypt کلید تولید کرده و vault.enc را رمزنگاری می‌کند. هنگام اجرا بدون نیاز به مخزن کلید سیستم، عبارت عبور می‌خواهد.';
+
+  @override
+  String get vaultOptKeyfileDesc =>
+      'کلید تصادفی را در فایل کلید محلی برای اجرای بدون رمز ذخیره می‌کند. ایزوله‌سازی آن کمتر از مخزن کلید سیستم یا عبارت عبور است.';
+
+  @override
+  String get vaultKeyfileRisk =>
+      'فقط به مجوزهای فایل سیستم‌عامل (0600 در POSIX) متکی است: هر فرایند یا پشتیبان‌گیری با دسترسی به پوشه داده‌های برنامه می‌تواند vault.key و store.db را بخواند.';
+
+  @override
+  String get vaultKeyfileAck =>
+      'خطر را می‌فهمم و بازگشایی خودکار با فایل کلید محلی را می‌خواهم';
+
+  @override
+  String get vaultKeyfileBannerTitle => 'در حال استفاده از فایل کلید محلی';
+
+  @override
+  String get vaultKeyfileBannerBody =>
+      'فرایندهایی که به داده‌های برنامه دسترسی دارند می‌توانند vault.key را بخوانند. برای ایزوله‌سازی قوی‌تر به عبارت عبور اصلی یا مخزن کلید سیستم ارتقا دهید.';
+
+  @override
+  String get vaultKeyfilePermTightened =>
+      'مجوزهای باز فایل‌ها دوباره به 0600 محدود شد.';
+
+  @override
+  String get vaultUpgradeAction => 'ارتقا';
+
+  @override
+  String get vaultPassphraseLabel => 'گذرواژه اصلی';
+
+  @override
+  String get vaultPassphraseConfirm => 'تأیید گذرواژه';
+
+  @override
+  String get vaultPassphraseCurrent => 'گذرواژه فعلی';
+
+  @override
+  String get vaultPassphraseNew => 'گذرواژه جدید';
+
+  @override
+  String get vaultPassphraseMinLen => 'حداقل ۸ نویسه';
+
+  @override
+  String get vaultPassphraseMismatch => 'گذرواژه‌ها یکسان نیستند';
+
+  @override
+  String get vaultPassphraseWrong => 'گذرواژه نادرست است';
+
+  @override
+  String get vaultUnlockTitle => 'باز کردن قفل ServerBox';
+
+  @override
+  String get vaultUnlockBody =>
+      'برای رمزگشایی حافظه محلی، گذرواژه اصلی را وارد کنید.';
+
+  @override
+  String get vaultUnlockAction => 'باز کردن قفل';
+
+  @override
+  String get vaultLockNow => 'قفل فوری';
+
+  @override
+  String get vaultChangePassphrase => 'تغییر گذرواژه اصلی';
+
+  @override
+  String get vaultForgotPassphrase => 'گذرواژه را فراموش کرده‌اید؟';
+
+  @override
+  String get vaultResetTitle => 'بایگانی و شروع دوباره';
+
+  @override
+  String get vaultResetBody =>
+      'عبارت‌های عبور هرگز پشتیبان‌گیری نمی‌شوند. فایل‌های store.db و گاوصندوق فعلی پیش از شروع تازه بایگانی می‌شوند.';
+
+  @override
+  String get vaultAutoLock => 'قفل خودکار';
+
+  @override
+  String get vaultAutoLockLaunch => 'فقط هنگام اجرا';
+
+  @override
+  String get vaultAutoLock15m => '۱۵ دقیقه بیکاری';
+
+  @override
+  String get vaultAutoLock60m => '۱ ساعت بیکاری';
+
+  @override
+  String get vaultSwitchToPassphrase => 'تغییر به گذرواژه اصلی';
+
+  @override
+  String get vaultSwitchToKeyfile => 'تغییر به فایل کلید محلی';
+
+  @override
+  String get vaultRecommended => 'پیشنهادی';
+
+  @override
+  String get vaultEnabledPassphrase => 'گذرواژه اصلی فعال شد';
+
+  @override
+  String get vaultEnabledKeyfile => 'فایل کلید محلی فعال شد';
+
+  @override
+  String get vaultPassphraseChanged => 'گذرواژه اصلی به‌روزرسانی شد';
+
+  @override
+  String get vaultModeSystem => 'مخزن کلید سیستم';
+
+  @override
+  String get vaultNoKeystoreTitle => 'مخزن کلید سیستم یافت نشد';
+
+  @override
+  String get vaultNoKeystoreBody =>
+      'تا زمانی که روش محافظت محلی را انتخاب نکنید، این نشست فقط در حافظه باقی می‌ماند.';
+
+  @override
+  String get vaultKeystoreLockedTitle => 'مخزن کلید سیستم قفل است';
+
+  @override
+  String get vaultOptSystemReadyDesc =>
+      'استفاده از مخزن کلید داخلی سیستم‌عامل.';
+
+  @override
+  String get vaultOptSystemMissingDesc =>
+      'مخزن کلید سیستم در حال حاضر در دسترس نیست. آن را باز یا فعال کرده و دوباره بررسی کنید.';
+
+  @override
+  String get vaultSystemReadyBannerTitle => 'مخزن کلید سیستم در دسترس است';
+
+  @override
+  String get vaultSystemReadyBannerBody =>
+      'کلید محلی را بدون رمزنگاری مجدد store.db به مخزن کلید سیستم منتقل کنید.';
+
+  @override
+  String get vaultMigrateSystem => 'انتقال به مخزن کلید سیستم';
+
+  @override
+  String get vaultRecheckKeystore => 'بررسی مجدد';
+
+  @override
+  String get vaultKeystoreNotFound => 'مخزن کلید سیستم همچنان در دسترس نیست';
+
+  @override
+  String get vaultKeystoreDetected => 'مخزن کلید سیستم آماده است';
+
+  @override
+  String get vaultExistingKeystoreTitle => 'مخزن کلید سیستم در دسترس نیست';
+
+  @override
+  String get vaultExistingKeystoreBody =>
+      'پایگاه‌داده رمزنگاری‌شده store.db از قبل وجود دارد اما مخزن کلید سیستم در دسترس نیست. مخزن کلید سیستم را باز یا فعال کرده و دوباره تلاش کنید؛ ServerBox داده‌های شما را بازنویسی نمی‌کند.';
+
+  @override
+  String get vaultExistingKeystoreReset =>
+      'بایگانی پایگاه‌داده فعلی و انتخاب روش دیگر';
+
+  @override
+  String get vaultMigratedSystem => 'به مخزن کلید سیستم منتقل شد';
+
+  @override
+  String get vaultKeystoreResetBody =>
+      'برنامه ServerBox فایل store.db موجود را به عنوان بایگانی پشتیبان کنار می‌گذارد تا بتوانید حالت ذخیره‌سازی دیگری را تنظیم کنید. فایل‌های بایگانی‌شده در پوشه داده‌های برنامه باقی می‌مانند.';
+
+  @override
+  String get vaultOptSystemUnknownDesc =>
+      'بازگشت به مخزن کلید داخلی سیستم‌عامل (در دسترس بودن آن بررسی می‌شود).';
+
+  @override
+  String get vaultResetAndroidKeystore => 'بازنشانی Android Keystore';
+
+  @override
+  String get vaultResetAndroidKeystoreConfirm =>
+      'این کار ورودی‌های خراب Android Keystore را پاک می‌کند تا ServerBox بتواند کلید جدیدی بسازد. فایل‌های فعال گاوصندوق محلی شما دست‌نخورده می‌مانند.';
+
+  @override
+  String get vaultResetAndroidKeystoreDone => 'Android Keystore بازنشانی شد';
 }

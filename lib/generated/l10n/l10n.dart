@@ -13435,6 +13435,372 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Guest'**
   String get guest;
+
+  /// Settings section title for local/system key vault storage.
+  ///
+  /// In en, this message translates to:
+  /// **'Key Storage'**
+  String get vaultTitle;
+
+  /// Vault mode protected by a user-chosen master passphrase.
+  ///
+  /// In en, this message translates to:
+  /// **'Master passphrase'**
+  String get vaultModePassphrase;
+
+  /// Vault mode using a local keyfile for passwordless startup.
+  ///
+  /// In en, this message translates to:
+  /// **'Local keyfile'**
+  String get vaultModeKeyfile;
+
+  /// In-memory session active before a persistent vault backend is chosen.
+  ///
+  /// In en, this message translates to:
+  /// **'Temporary session'**
+  String get vaultModeEphemeral;
+
+  /// Action button to configure local vault protection.
+  ///
+  /// In en, this message translates to:
+  /// **'Set up'**
+  String get vaultSetupAction;
+
+  /// Sheet title for choosing a local/system key protection mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Local data protection'**
+  String get vaultChooseTitle;
+
+  /// Note shown when prompting for vault setup prior to saving data.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose how to protect local secrets before saving.'**
+  String get vaultChooseForSaveNote;
+
+  /// Description of the master passphrase vault option.
+  ///
+  /// In en, this message translates to:
+  /// **'Derives a key via scrypt to seal vault.enc. Prompts to unlock on launch without relying on the system keystore.'**
+  String get vaultOptPassphraseDesc;
+
+  /// Description of the local keyfile vault option.
+  ///
+  /// In en, this message translates to:
+  /// **'Stores a random key in a local keyfile for passwordless startup. Less isolated than the system keystore or a passphrase.'**
+  String get vaultOptKeyfileDesc;
+
+  /// Risk warning shown before enabling local keyfile mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Relies only on OS file permissions (0600 on POSIX): processes or backups with access to your app data directory can read vault.key and store.db.'**
+  String get vaultKeyfileRisk;
+
+  /// Checkbox label acknowledging local keyfile security trade-off.
+  ///
+  /// In en, this message translates to:
+  /// **'I understand the risk and want automatic unlock via a local keyfile'**
+  String get vaultKeyfileAck;
+
+  /// Banner title while local keyfile mode is active.
+  ///
+  /// In en, this message translates to:
+  /// **'Using local keyfile'**
+  String get vaultKeyfileBannerTitle;
+
+  /// Banner body explaining local keyfile trade-off.
+  ///
+  /// In en, this message translates to:
+  /// **'Processes with access to your app data can read vault.key. Upgrade to a master passphrase or system keystore for stronger isolation.'**
+  String get vaultKeyfileBannerBody;
+
+  /// Notice when overly broad permissions on vault files were tightened on startup.
+  ///
+  /// In en, this message translates to:
+  /// **'Broad permissions were tightened back to 0600.'**
+  String get vaultKeyfilePermTightened;
+
+  /// Button label to upgrade from local keyfile to stronger protection.
+  ///
+  /// In en, this message translates to:
+  /// **'Upgrade'**
+  String get vaultUpgradeAction;
+
+  /// Input label for master passphrase.
+  ///
+  /// In en, this message translates to:
+  /// **'Master passphrase'**
+  String get vaultPassphraseLabel;
+
+  /// Input label for confirming master passphrase.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm passphrase'**
+  String get vaultPassphraseConfirm;
+
+  /// Input label for current master passphrase.
+  ///
+  /// In en, this message translates to:
+  /// **'Current passphrase'**
+  String get vaultPassphraseCurrent;
+
+  /// Input label for new master passphrase.
+  ///
+  /// In en, this message translates to:
+  /// **'New passphrase'**
+  String get vaultPassphraseNew;
+
+  /// Validation message or hint for minimum passphrase length.
+  ///
+  /// In en, this message translates to:
+  /// **'At least 8 characters'**
+  String get vaultPassphraseMinLen;
+
+  /// Validation message when passphrase confirmation does not match.
+  ///
+  /// In en, this message translates to:
+  /// **'Passphrases do not match'**
+  String get vaultPassphraseMismatch;
+
+  /// Validation message when unlocking or rotating with wrong passphrase.
+  ///
+  /// In en, this message translates to:
+  /// **'Incorrect passphrase'**
+  String get vaultPassphraseWrong;
+
+  /// Title of the master passphrase unlock screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock ServerBox'**
+  String get vaultUnlockTitle;
+
+  /// Prompt text on the master passphrase unlock screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter your master passphrase to decrypt local storage.'**
+  String get vaultUnlockBody;
+
+  /// Primary button on the master passphrase unlock screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock'**
+  String get vaultUnlockAction;
+
+  /// Action to immediately lock the passphrase vault.
+  ///
+  /// In en, this message translates to:
+  /// **'Lock now'**
+  String get vaultLockNow;
+
+  /// Action to rotate the master passphrase.
+  ///
+  /// In en, this message translates to:
+  /// **'Change passphrase'**
+  String get vaultChangePassphrase;
+
+  /// Secondary button on unlock screen for reset guidance.
+  ///
+  /// In en, this message translates to:
+  /// **'Forgot passphrase?'**
+  String get vaultForgotPassphrase;
+
+  /// Confirmation title for archiving an unreadable or locked vault.
+  ///
+  /// In en, this message translates to:
+  /// **'Archive & start fresh'**
+  String get vaultResetTitle;
+
+  /// Warning explaining archival behavior when resetting vault.
+  ///
+  /// In en, this message translates to:
+  /// **'Passphrases are never backed up. Existing store.db and vault files will be archived aside before starting fresh.'**
+  String get vaultResetBody;
+
+  /// Settings label for passphrase vault auto-lock policy.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-lock'**
+  String get vaultAutoLock;
+
+  /// Auto-lock option: lock only on app launch.
+  ///
+  /// In en, this message translates to:
+  /// **'Launch only'**
+  String get vaultAutoLockLaunch;
+
+  /// Auto-lock option: lock after 15 minutes of inactivity.
+  ///
+  /// In en, this message translates to:
+  /// **'15 min idle'**
+  String get vaultAutoLock15m;
+
+  /// Auto-lock option: lock after 1 hour of inactivity.
+  ///
+  /// In en, this message translates to:
+  /// **'1 hour idle'**
+  String get vaultAutoLock60m;
+
+  /// Settings row title to switch to master passphrase mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to master passphrase'**
+  String get vaultSwitchToPassphrase;
+
+  /// Settings row title to switch to local keyfile mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to local keyfile'**
+  String get vaultSwitchToKeyfile;
+
+  /// Short badge marking recommended vault mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Recommended'**
+  String get vaultRecommended;
+
+  /// Toast confirming passphrase vault activation.
+  ///
+  /// In en, this message translates to:
+  /// **'Master passphrase enabled'**
+  String get vaultEnabledPassphrase;
+
+  /// Toast confirming keyfile vault activation.
+  ///
+  /// In en, this message translates to:
+  /// **'Local keyfile enabled'**
+  String get vaultEnabledKeyfile;
+
+  /// Toast confirming passphrase rotation.
+  ///
+  /// In en, this message translates to:
+  /// **'Master passphrase updated'**
+  String get vaultPassphraseChanged;
+
+  /// Vault mode using the operating system built-in keystore.
+  ///
+  /// In en, this message translates to:
+  /// **'System keystore'**
+  String get vaultModeSystem;
+
+  /// Banner title on fresh launch when the system keystore is unavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'No system keystore detected'**
+  String get vaultNoKeystoreTitle;
+
+  /// Banner description explaining that data stays in memory until protection is configured.
+  ///
+  /// In en, this message translates to:
+  /// **'This session stays in memory until you choose local storage protection.'**
+  String get vaultNoKeystoreBody;
+
+  /// Banner title when the system keystore is locked.
+  ///
+  /// In en, this message translates to:
+  /// **'System keystore is locked'**
+  String get vaultKeystoreLockedTitle;
+
+  /// Description of system keystore option when available.
+  ///
+  /// In en, this message translates to:
+  /// **'Use the operating system built-in keystore.'**
+  String get vaultOptSystemReadyDesc;
+
+  /// Description of system keystore option when unavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The system keystore is currently unavailable. Unlock or enable it, then recheck.'**
+  String get vaultOptSystemMissingDesc;
+
+  /// Banner title when the system keystore becomes available during fallback mode.
+  ///
+  /// In en, this message translates to:
+  /// **'System keystore is available'**
+  String get vaultSystemReadyBannerTitle;
+
+  /// Banner body offering lossless migration back to system keystore.
+  ///
+  /// In en, this message translates to:
+  /// **'Move the local key into the system keystore without re-encrypting store.db.'**
+  String get vaultSystemReadyBannerBody;
+
+  /// Button label to migrate secrets into system keystore.
+  ///
+  /// In en, this message translates to:
+  /// **'Migrate to system keystore'**
+  String get vaultMigrateSystem;
+
+  /// Button label to re-probe system keystore availability.
+  ///
+  /// In en, this message translates to:
+  /// **'Recheck'**
+  String get vaultRecheckKeystore;
+
+  /// Toast shown when rechecking still does not find the system keystore.
+  ///
+  /// In en, this message translates to:
+  /// **'System keystore is still unavailable'**
+  String get vaultKeystoreNotFound;
+
+  /// Toast shown when the system keystore becomes available.
+  ///
+  /// In en, this message translates to:
+  /// **'System keystore is ready'**
+  String get vaultKeystoreDetected;
+
+  /// Rescue title when an existing store.db cannot access the system keystore.
+  ///
+  /// In en, this message translates to:
+  /// **'System keystore unavailable'**
+  String get vaultExistingKeystoreTitle;
+
+  /// Rescue explanation for existing database without system keystore.
+  ///
+  /// In en, this message translates to:
+  /// **'An encrypted store.db already exists, but the system keystore is unavailable. Unlock or enable your system keystore and retry; ServerBox will not silently downgrade or overwrite your database.'**
+  String get vaultExistingKeystoreBody;
+
+  /// Button to archive existing database and pick another vault backend.
+  ///
+  /// In en, this message translates to:
+  /// **'Archive existing DB & choose another mode'**
+  String get vaultExistingKeystoreReset;
+
+  /// Toast confirming migration back to system keystore.
+  ///
+  /// In en, this message translates to:
+  /// **'Migrated to system keystore'**
+  String get vaultMigratedSystem;
+
+  /// No description provided for @vaultKeystoreResetBody.
+  ///
+  /// In en, this message translates to:
+  /// **'ServerBox will move the existing store.db aside as a backup archive so you can set up another storage mode. Your archived files remain in the app data directory.'**
+  String get vaultKeystoreResetBody;
+
+  /// No description provided for @vaultOptSystemUnknownDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch back to the operating system built-in keystore (availability will be checked).'**
+  String get vaultOptSystemUnknownDesc;
+
+  /// No description provided for @vaultResetAndroidKeystore.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset Android Keystore'**
+  String get vaultResetAndroidKeystore;
+
+  /// No description provided for @vaultResetAndroidKeystoreConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'This clears broken Android Keystore entries so ServerBox can create a new key. Your active local vault files are not touched.'**
+  String get vaultResetAndroidKeystoreConfirm;
+
+  /// No description provided for @vaultResetAndroidKeystoreDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Android Keystore reset'**
+  String get vaultResetAndroidKeystoreDone;
 }
 
 class _AppLocalizationsDelegate

@@ -84,21 +84,25 @@ abstract final class MonitorLoginDevices {
   static Future<Map<String, String>> _all({bool autoUpgrade = true}) async {
     var cached = _cache;
     if (cached == null) {
+      // Never poison `_cache` with an empty map while Mode 1A is locked or
+      // when storage throws a transient error; otherwise a later `remember()`
+      // after unlock would overwrite previously saved device tokens.
+      if (LocalVault.isLocked) return {};
       final loading = _loading ??= () async {
-        Map<String, String> loaded;
         try {
-          loaded = await store.read() ?? {};
+          final loaded = await store.read() ?? {};
+          return _cache ??= loaded;
         } catch (e, s) {
           Loggers.app.warning('Read monitor device tokens', e, s);
-          loaded = {};
+          return <String, String>{};
         }
-        return _cache ??= loaded;
       }();
       try {
         cached = await loading;
       } finally {
         if (identical(_loading, loading)) _loading = null;
       }
+      if (_cache == null) return cached;
     }
     if (autoUpgrade && !_upgraded && getIt.isRegistered<NodeStore>()) {
       _upgraded = true;
@@ -156,6 +160,7 @@ abstract final class MonitorLoginDevices {
   /// normalized URL matches, removing migrated legacy keys.
   static Future<void> upgradeFromNodes(Iterable<MonitorNode> nodes) async {
     final all = await _all(autoUpgrade: false);
+    if (_cache == null) return;
     if (_applyUpgrade(all, nodes)) {
       await _writes;
     }
@@ -270,7 +275,11 @@ abstract final class MonitorLoginDevices {
       }
     }
     if (expected != null && generationOf(nodeId) != expected) return;
+    if (LocalVault.isLocked) return;
     final all = await _all();
+    // Never overwrite persisted tokens with a partial map when storage could
+    // not be loaded (e.g. locked vault or transient read error).
+    if (_cache == null) return;
     // Re-check after awaiting `_all()` in case `dropForNode(nodeId)` ran
     // while reading from storage.
     if (expected != null && generationOf(nodeId) != expected) return;
@@ -300,6 +309,7 @@ abstract final class MonitorLoginDevices {
     // Run upgrade first so sibling nodes sharing a legacy endpoint keep their
     // migrated tokens before we remove [nodeId]'s entries.
     final all = await _all();
+    if (_cache == null) return;
     final toRemove = <String>[];
     for (final k in all.keys) {
       final parsed = _parseNodeKey(k);

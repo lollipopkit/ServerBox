@@ -8002,4 +8002,208 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get guest => 'Gast';
+
+  @override
+  String get vaultTitle => 'Sleutelopslag';
+
+  @override
+  String get vaultModePassphrase => 'Hoofdwachtwoordzin';
+
+  @override
+  String get vaultModeKeyfile => 'Lokaal sleutelbestand';
+
+  @override
+  String get vaultModeEphemeral => 'Tijdelijke sessie';
+
+  @override
+  String get vaultSetupAction => 'Instellen';
+
+  @override
+  String get vaultChooseTitle => 'Lokale gegevensbescherming';
+
+  @override
+  String get vaultChooseForSaveNote =>
+      'Kies hoe lokale geheimen worden beschermd voordat je opslaat.';
+
+  @override
+  String get vaultOptPassphraseDesc =>
+      'Leidt via scrypt een sleutel af om vault.enc te versleutelen. Vraagt bij het starten om ontgrendeling zonder systeemsleutelopslag.';
+
+  @override
+  String get vaultOptKeyfileDesc =>
+      'Slaat een willekeurige sleutel op in een lokaal sleutelbestand om zonder wachtwoord te starten. Minder geïsoleerd dan systeemsleutelopslag of wachtwoordzin.';
+
+  @override
+  String get vaultKeyfileRisk =>
+      'Vertrouwt alleen op bestandsrechten van het OS (0600 op POSIX): processen of back-ups met toegang tot de app-gegevensmap kunnen vault.key en store.db lezen.';
+
+  @override
+  String get vaultKeyfileAck =>
+      'Ik begrijp het risico en wil automatisch ontgrendelen via een lokaal sleutelbestand';
+
+  @override
+  String get vaultKeyfileBannerTitle => 'Lokaal sleutelbestand actief';
+
+  @override
+  String get vaultKeyfileBannerBody =>
+      'Processen met toegang tot je app-gegevens kunnen vault.key lezen. Upgrade naar een hoofdwachtwoordzin of systeemsleutelopslag voor sterkere isolatie.';
+
+  @override
+  String get vaultKeyfilePermTightened =>
+      'Te ruime bestandsrechten zijn aangescherpt naar 0600.';
+
+  @override
+  String get vaultUpgradeAction => 'Upgraden';
+
+  @override
+  String get vaultPassphraseLabel => 'Hoofdwachtwoordzin';
+
+  @override
+  String get vaultPassphraseConfirm => 'Bevestig wachtwoordzin';
+
+  @override
+  String get vaultPassphraseCurrent => 'Huidige wachtwoordzin';
+
+  @override
+  String get vaultPassphraseNew => 'Nieuwe wachtwoordzin';
+
+  @override
+  String get vaultPassphraseMinLen => 'Minimaal 8 tekens';
+
+  @override
+  String get vaultPassphraseMismatch => 'Wachtwoordzinnen komen niet overeen';
+
+  @override
+  String get vaultPassphraseWrong => 'Onjuiste wachtwoordzin';
+
+  @override
+  String get vaultUnlockTitle => 'ServerBox ontgrendelen';
+
+  @override
+  String get vaultUnlockBody =>
+      'Voer je hoofdwachtwoordzin in om lokale opslag te ontsleutelen.';
+
+  @override
+  String get vaultUnlockAction => 'Ontgrendelen';
+
+  @override
+  String get vaultLockNow => 'Nu vergrendelen';
+
+  @override
+  String get vaultChangePassphrase => 'Wachtwoordzin wijzigen';
+
+  @override
+  String get vaultForgotPassphrase => 'Wachtwoordzin vergeten?';
+
+  @override
+  String get vaultResetTitle => 'Archiveren en opnieuw beginnen';
+
+  @override
+  String get vaultResetBody =>
+      'Wachtwoordzinnen worden nooit geback-upt. Bestaande store.db- en kluisbestanden worden gearchiveerd voor een schone start.';
+
+  @override
+  String get vaultAutoLock => 'Automatisch vergrendelen';
+
+  @override
+  String get vaultAutoLockLaunch => 'Alleen bij start';
+
+  @override
+  String get vaultAutoLock15m => '15 min inactief';
+
+  @override
+  String get vaultAutoLock60m => '1 uur inactief';
+
+  @override
+  String get vaultSwitchToPassphrase => 'Overschakelen naar hoofdwachtwoordzin';
+
+  @override
+  String get vaultSwitchToKeyfile => 'Overschakelen naar lokaal sleutelbestand';
+
+  @override
+  String get vaultRecommended => 'Aanbevolen';
+
+  @override
+  String get vaultEnabledPassphrase => 'Hoofdwachtwoordzin ingeschakeld';
+
+  @override
+  String get vaultEnabledKeyfile => 'Lokaal sleutelbestand ingeschakeld';
+
+  @override
+  String get vaultPassphraseChanged => 'Hoofdwachtwoordzin bijgewerkt';
+
+  @override
+  String get vaultModeSystem => 'Systeemsleutelopslag';
+
+  @override
+  String get vaultNoKeystoreTitle => 'Geen systeemsleutelopslag gedetecteerd';
+
+  @override
+  String get vaultNoKeystoreBody =>
+      'Deze sessie blijft in het geheugen totdat je lokale opslagbeveiliging kiest.';
+
+  @override
+  String get vaultKeystoreLockedTitle => 'Systeemsleutelopslag is vergrendeld';
+
+  @override
+  String get vaultOptSystemReadyDesc =>
+      'Gebruik de ingebouwde sleutelopslag van het besturingssysteem.';
+
+  @override
+  String get vaultOptSystemMissingDesc =>
+      'De systeemsleutelopslag is momenteel niet beschikbaar. Ontgrendel of schakel deze in en controleer opnieuw.';
+
+  @override
+  String get vaultSystemReadyBannerTitle =>
+      'Systeemsleutelopslag is beschikbaar';
+
+  @override
+  String get vaultSystemReadyBannerBody =>
+      'Verplaats de lokale sleutel naar de systeemsleutelopslag zonder store.db opnieuw te versleutelen.';
+
+  @override
+  String get vaultMigrateSystem => 'Migreren naar systeemsleutelopslag';
+
+  @override
+  String get vaultRecheckKeystore => 'Opnieuw controleren';
+
+  @override
+  String get vaultKeystoreNotFound =>
+      'Systeemsleutelopslag nog steeds niet beschikbaar';
+
+  @override
+  String get vaultKeystoreDetected => 'Systeemsleutelopslag is gereed';
+
+  @override
+  String get vaultExistingKeystoreTitle =>
+      'Systeemsleutelopslag niet beschikbaar';
+
+  @override
+  String get vaultExistingKeystoreBody =>
+      'Er bestaat al een versleutelde store.db, maar de systeemsleutelopslag is niet beschikbaar. Ontgrendel of schakel deze in en probeer opnieuw; ServerBox overschrijft je database niet.';
+
+  @override
+  String get vaultExistingKeystoreReset =>
+      'Bestaande DB archiveren en andere modus kiezen';
+
+  @override
+  String get vaultMigratedSystem => 'Gemigreerd naar systeemsleutelopslag';
+
+  @override
+  String get vaultKeystoreResetBody =>
+      'ServerBox verplaatst het bestaande store.db-bestand naar een back-uparchief zodat je een andere opslagmodus kunt instellen. Je gearchiveerde bestanden blijven in de gegevensmap van de app staan.';
+
+  @override
+  String get vaultOptSystemUnknownDesc =>
+      'Terugschakelen naar de ingebouwde sleutelopslag van het besturingssysteem (beschikbaarheid wordt gecontroleerd).';
+
+  @override
+  String get vaultResetAndroidKeystore => 'Android Keystore resetten';
+
+  @override
+  String get vaultResetAndroidKeystoreConfirm =>
+      'Hiermee worden beschadigde Android Keystore-vermeldingen gewist zodat ServerBox een nieuwe sleutel kan aanmaken. Je actieve lokale kluisbestanden blijven onaangeroerd.';
+
+  @override
+  String get vaultResetAndroidKeystoreDone => 'Android Keystore gereset';
 }

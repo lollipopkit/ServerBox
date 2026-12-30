@@ -28,6 +28,7 @@ import 'package:server_box/view/widget/cert_sheet.dart';
 import 'package:server_box/view/widget/cloudflare_node_fields.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/embedded_edit_scaffold.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 import 'package:server_box/view/widget/master_detail_editor_slot.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/search_pill.dart';
@@ -1144,6 +1145,8 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
       case NodeKind.local:
         return;
     }
+
+    if (!await ensureVaultPersisted(context) || !mounted) return;
 
     if (_existing != null) {
       Node? observedNode = _existing;

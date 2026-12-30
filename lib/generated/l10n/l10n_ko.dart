@@ -7608,4 +7608,198 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get guest => '게스트';
+
+  @override
+  String get vaultTitle => '키 저장소';
+
+  @override
+  String get vaultModePassphrase => '마스터 암호';
+
+  @override
+  String get vaultModeKeyfile => '로컬 키 파일';
+
+  @override
+  String get vaultModeEphemeral => '임시 세션';
+
+  @override
+  String get vaultSetupAction => '설정';
+
+  @override
+  String get vaultChooseTitle => '로컬 데이터 보호';
+
+  @override
+  String get vaultChooseForSaveNote => '저장하기 전에 로컬 암호화 보호 방식을 선택하세요.';
+
+  @override
+  String get vaultOptPassphraseDesc =>
+      'scrypt로 키를 파생해 vault.enc를 보호합니다. 시스템 키 저장소 없이 실행 시 마스터 암호로 잠금 해제합니다.';
+
+  @override
+  String get vaultOptKeyfileDesc =>
+      '무작위 키를 로컬 키 파일에 저장해 암호 없이 시작합니다. 시스템 키 저장소나 마스터 암호보다 격리 수준이 낮습니다.';
+
+  @override
+  String get vaultKeyfileRisk =>
+      'OS 파일 권한(POSIX 0600)에만 의존합니다. 앱 데이터 디렉터리에 접근할 수 있는 프로세스나 백업이 vault.key와 store.db를 읽을 수 있습니다.';
+
+  @override
+  String get vaultKeyfileAck => '위험을 이해했으며 로컬 키 파일로 자동 잠금 해제를 사용하겠습니다';
+
+  @override
+  String get vaultKeyfileBannerTitle => '로컬 키 파일 사용 중';
+
+  @override
+  String get vaultKeyfileBannerBody =>
+      '앱 데이터에 접근하는 프로세스가 vault.key를 읽을 수 있습니다. 더 강한 보호를 위해 마스터 암호나 시스템 키 저장소로 전환하세요.';
+
+  @override
+  String get vaultKeyfilePermTightened => '넓은 파일 권한을 0600으로 자동 강화했습니다.';
+
+  @override
+  String get vaultUpgradeAction => '업그레이드';
+
+  @override
+  String get vaultPassphraseLabel => '마스터 암호';
+
+  @override
+  String get vaultPassphraseConfirm => '암호 확인';
+
+  @override
+  String get vaultPassphraseCurrent => '현재 암호';
+
+  @override
+  String get vaultPassphraseNew => '새 암호';
+
+  @override
+  String get vaultPassphraseMinLen => '최소 8자 이상';
+
+  @override
+  String get vaultPassphraseMismatch => '암호가 일치하지 않습니다';
+
+  @override
+  String get vaultPassphraseWrong => '암호가 올바르지 않습니다';
+
+  @override
+  String get vaultUnlockTitle => 'ServerBox 잠금 해제';
+
+  @override
+  String get vaultUnlockBody => '로컬 저장소를 복호화하려면 마스터 암호를 입력하세요.';
+
+  @override
+  String get vaultUnlockAction => '잠금 해제';
+
+  @override
+  String get vaultLockNow => '지금 잠그기';
+
+  @override
+  String get vaultChangePassphrase => '암호 변경';
+
+  @override
+  String get vaultForgotPassphrase => '암호를 잊으셨나요?';
+
+  @override
+  String get vaultResetTitle => '보관 후 새로 시작';
+
+  @override
+  String get vaultResetBody =>
+      '암호는 백업되지 않습니다. 기존 store.db와 볼트 파일을 별도로 보관한 뒤 새로 시작합니다.';
+
+  @override
+  String get vaultAutoLock => '자동 잠금';
+
+  @override
+  String get vaultAutoLockLaunch => '시작 시에만';
+
+  @override
+  String get vaultAutoLock15m => '15분 유휴 후';
+
+  @override
+  String get vaultAutoLock60m => '1시간 유휴 후';
+
+  @override
+  String get vaultSwitchToPassphrase => '마스터 암호로 전환';
+
+  @override
+  String get vaultSwitchToKeyfile => '로컬 키 파일로 전환';
+
+  @override
+  String get vaultRecommended => '권장';
+
+  @override
+  String get vaultEnabledPassphrase => '마스터 암호가 활성화되었습니다';
+
+  @override
+  String get vaultEnabledKeyfile => '로컬 키 파일이 활성화되었습니다';
+
+  @override
+  String get vaultPassphraseChanged => '마스터 암호가 업데이트되었습니다';
+
+  @override
+  String get vaultModeSystem => '시스템 키 저장소';
+
+  @override
+  String get vaultNoKeystoreTitle => '시스템 키 저장소가 감지되지 않았습니다';
+
+  @override
+  String get vaultNoKeystoreBody => '로컬 저장소 보호 방식을 선택하기 전까지 이 세션은 메모리에만 유지됩니다.';
+
+  @override
+  String get vaultKeystoreLockedTitle => '시스템 키 저장소가 잠겨 있습니다';
+
+  @override
+  String get vaultOptSystemReadyDesc => '운영체제 기본 키 저장소를 사용합니다.';
+
+  @override
+  String get vaultOptSystemMissingDesc =>
+      '시스템 키 저장소를 현재 사용할 수 없습니다. 잠금 해제하거나 활성화한 뒤 다시 확인하세요.';
+
+  @override
+  String get vaultSystemReadyBannerTitle => '시스템 키 저장소를 사용할 수 있습니다';
+
+  @override
+  String get vaultSystemReadyBannerBody =>
+      'store.db를 다시 암호화하지 않고 로컬 키를 시스템 키 저장소로 이전합니다.';
+
+  @override
+  String get vaultMigrateSystem => '시스템 키 저장소로 이전';
+
+  @override
+  String get vaultRecheckKeystore => '다시 확인';
+
+  @override
+  String get vaultKeystoreNotFound => '시스템 키 저장소를 아직 사용할 수 없습니다';
+
+  @override
+  String get vaultKeystoreDetected => '시스템 키 저장소가 준비되었습니다';
+
+  @override
+  String get vaultExistingKeystoreTitle => '시스템 키 저장소를 사용할 수 없음';
+
+  @override
+  String get vaultExistingKeystoreBody =>
+      '암호화된 store.db가 이미 존재하지만 시스템 키 저장소에 접근할 수 없습니다. 시스템 키 저장소를 잠금 해제하거나 활성화한 뒤 다시 시도하세요. ServerBox는 데이터베이스를 임의로 다운그레이드하거나 덮어쓰지 않습니다.';
+
+  @override
+  String get vaultExistingKeystoreReset => '기존 DB 보관 후 다른 방식 선택';
+
+  @override
+  String get vaultMigratedSystem => '시스템 키 저장소로 이전되었습니다';
+
+  @override
+  String get vaultKeystoreResetBody =>
+      'ServerBox가 기존 store.db를 백업 보관함으로 옮겨 다른 저장 보호 방식을 설정할 수 있게 합니다. 보관된 파일은 앱 데이터 디렉터리에 유지됩니다.';
+
+  @override
+  String get vaultOptSystemUnknownDesc =>
+      '운영체제 기본 키 저장소로 다시 전환합니다(전환 시 사용 가능 여부를 확인합니다).';
+
+  @override
+  String get vaultResetAndroidKeystore => 'Android Keystore 재설정';
+
+  @override
+  String get vaultResetAndroidKeystoreConfirm =>
+      '손상된 Android Keystore 항목을 지워 ServerBox가 새 키를 생성할 수 있게 합니다. 현재 사용 중인 로컬 보관함 파일은 변경되지 않습니다.';
+
+  @override
+  String get vaultResetAndroidKeystoreDone => 'Android Keystore가 재설정되었습니다';
 }

@@ -15,6 +15,7 @@ import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/view/page/snippet/batch_run.dart';
 import 'package:server_box/view/widget/app_link.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 import 'package:server_box/view/widget/server_picker.dart';
 import 'package:server_box/view/widget/tag_manager_sheet.dart';
 
@@ -361,6 +362,8 @@ class _SnippetEditPageState extends ConsumerState<SnippetEditPage> {
   }
 
   Future<void> _save() async {
+    if (_draft() == null) return;
+    if (!await ensureVaultPersisted(context) || !mounted) return;
     final draft = _draft();
     if (draft == null) return;
     final oldSnippet = widget.args?.snippet;

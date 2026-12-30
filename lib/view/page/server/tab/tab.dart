@@ -81,6 +81,7 @@ import 'package:server_box/view/page/uptimer/detail.dart';
 import 'package:server_box/view/page/uptimer/edit.dart';
 import 'package:server_box/view/widget/chart/metric_chart.dart';
 import 'package:server_box/view/widget/dist_icon.dart';
+import 'package:server_box/view/widget/local_vault_banner.dart';
 import 'package:server_box/view/widget/pane_settings.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/server_picker.dart';
@@ -1065,21 +1066,21 @@ class _ServerPageState extends ConsumerState<ServerPage>
       },
       onAdd: _onTapAddServer,
     );
-    if (!signedIn || error == null) {
-      return empty;
-    }
+    final hasUptimerErr = signedIn && error != null;
     return KeyedSubtree(
-      key: const ValueKey('empty-uptimer-err'),
+      key: hasUptimerErr ? const ValueKey('empty-uptimer-err') : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          UptimerSyncErrorBanner(
-            error: error,
-            loading: isLoading,
-            onRetry: () => unawaited(
-              ref.read(uptimerProvider.notifier).refresh(force: true),
+          const LocalVaultBanner(),
+          if (hasUptimerErr)
+            UptimerSyncErrorBanner(
+              error: error,
+              loading: isLoading,
+              onRetry: () => unawaited(
+                ref.read(uptimerProvider.notifier).refresh(force: true),
+              ),
             ),
-          ),
           Expanded(child: empty),
         ],
       ),

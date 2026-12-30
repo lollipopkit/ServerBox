@@ -25,12 +25,18 @@ class MacOSMenuBarManager {
         menus: [
           PlatformMenuItem(
             label: libL10n.about,
-            onSelected: () => _showAboutDialog(),
+            onSelected: () {
+              if (LocalVault.isLocked) return;
+              _showAboutDialog();
+            },
           ),
           PlatformMenuItem(
             label: libL10n.menuSettings,
             shortcut: settingsShortcut,
-            onSelected: onSettings,
+            onSelected: () {
+              if (LocalVault.isLocked) return;
+              onSettings();
+            },
           ),
           PlatformMenuItem(
             label: libL10n.menuQuit,
@@ -51,11 +57,17 @@ class MacOSMenuBarManager {
         menus: [
           PlatformMenuItem(
             label: l10n.menuGitHubRepository,
-            onSelected: Urls.thisRepo.launchUrl,
+            onSelected: () {
+              if (LocalVault.isLocked) return;
+              Urls.thisRepo.launchUrl();
+            },
           ),
           PlatformMenuItem(
             label: libL10n.menuHelp,
-            onSelected: Urls.appHelp.launchUrl,
+            onSelected: () {
+              if (LocalVault.isLocked) return;
+              Urls.appHelp.launchUrl();
+            },
           ),
         ],
       ),
@@ -81,7 +93,10 @@ class MacOSMenuBarManager {
           shortcut: shortcutKey != null
               ? SingleActivator(shortcutKey, meta: true)
               : null,
-          onSelected: () => onTabChanged(i),
+          onSelected: () {
+            if (LocalVault.isLocked) return;
+            onTabChanged(i);
+          },
         ),
       );
     }

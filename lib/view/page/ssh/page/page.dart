@@ -1753,6 +1753,7 @@ class SSHPageState extends ConsumerState<SSHPage>
   /// (so a pushed `SettingsPage`, dialog, or sibling tab/pane blocks focus)
   /// alongside the tab's own selection state.
   bool get _isVisibleSessionPage {
+    if (LocalVault.isLocked) return false;
     if (!context.isOnScreen) return false;
     if (widget.args.notFromTab) return true;
     if (widget.args.visibleListenable?.value != true) return false;
@@ -1818,6 +1819,7 @@ class SSHPageState extends ConsumerState<SSHPage>
     _visibilityListener = listener;
     visibleListenable.addListener(listener);
     AgentScreen.pageRouteChanges.addListener(listener);
+    LocalVault.status.addListener(listener);
     // The other half of the same question. Leaving the terminal page takes
     // this shell off screen exactly as selecting another tab within it does,
     // and nothing was telling the session manager so — which left the Live
@@ -1836,6 +1838,7 @@ class SSHPageState extends ConsumerState<SSHPage>
     }
     if (listener != null) {
       AgentScreen.pageRouteChanges.removeListener(listener);
+      LocalVault.status.removeListener(listener);
     }
     _visibilityListener = null;
   }

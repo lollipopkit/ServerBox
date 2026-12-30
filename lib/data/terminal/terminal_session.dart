@@ -29,6 +29,7 @@ import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
+import 'package:server_box/data/store/local_vault_service.dart';
 import 'package:server_box/data/terminal/monitor_terminal.dart';
 import 'package:server_box/data/terminal/redrawing_shell.dart';
 import 'package:server_box/data/terminal/shell_pin.dart';
@@ -1130,7 +1131,10 @@ class TerminalSession {
           !_writingOutput &&
           _pendingTerminalInputs.isNotEmpty &&
           identical(_pendingTerminalInputs.last, data);
-      if (isInput) _pendingTerminalInputs.removeLast();
+      if (isInput) {
+        _pendingTerminalInputs.removeLast();
+        if (!_typingAsApp) LocalVaultService.recordUserActivity();
+      }
       if (session case final MoshShellSession mosh) {
         if (!_writingOutput) drainOutput();
         _syncMoshCursor(mosh);

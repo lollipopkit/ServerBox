@@ -9452,5 +9452,234 @@
   "guest": "Guest",
   "@guest": {
     "description": "Column header for a virtual machine or container in the guest list."
-  }
+  },
+  "vaultTitle": "Key Storage",
+  "@vaultTitle": {
+    "description": "Settings section title for local/system key vault storage."
+  },
+  "vaultModePassphrase": "Master passphrase",
+  "@vaultModePassphrase": {
+    "description": "Vault mode protected by a user-chosen master passphrase."
+  },
+  "vaultModeKeyfile": "Local keyfile",
+  "@vaultModeKeyfile": {
+    "description": "Vault mode using a local keyfile for passwordless startup."
+  },
+  "vaultModeEphemeral": "Temporary session",
+  "@vaultModeEphemeral": {
+    "description": "In-memory session active before a persistent vault backend is chosen."
+  },
+  "vaultSetupAction": "Set up",
+  "@vaultSetupAction": {
+    "description": "Action button to configure local vault protection."
+  },
+  "vaultChooseTitle": "Local data protection",
+  "@vaultChooseTitle": {
+    "description": "Sheet title for choosing a local/system key protection mode."
+  },
+  "vaultChooseForSaveNote": "Choose how to protect local secrets before saving.",
+  "@vaultChooseForSaveNote": {
+    "description": "Note shown when prompting for vault setup prior to saving data."
+  },
+  "vaultOptPassphraseDesc": "Derives a key via scrypt to seal vault.enc. Prompts to unlock on launch without relying on the system keystore.",
+  "@vaultOptPassphraseDesc": {
+    "description": "Description of the master passphrase vault option."
+  },
+  "vaultOptKeyfileDesc": "Stores a random key in a local keyfile for passwordless startup. Less isolated than the system keystore or a passphrase.",
+  "@vaultOptKeyfileDesc": {
+    "description": "Description of the local keyfile vault option."
+  },
+  "vaultKeyfileRisk": "Relies only on OS file permissions (0600 on POSIX): processes or backups with access to your app data directory can read vault.key and store.db.",
+  "@vaultKeyfileRisk": {
+    "description": "Risk warning shown before enabling local keyfile mode."
+  },
+  "vaultKeyfileAck": "I understand the risk and want automatic unlock via a local keyfile",
+  "@vaultKeyfileAck": {
+    "description": "Checkbox label acknowledging local keyfile security trade-off."
+  },
+  "vaultKeyfileBannerTitle": "Using local keyfile",
+  "@vaultKeyfileBannerTitle": {
+    "description": "Banner title while local keyfile mode is active."
+  },
+  "vaultKeyfileBannerBody": "Processes with access to your app data can read vault.key. Upgrade to a master passphrase or system keystore for stronger isolation.",
+  "@vaultKeyfileBannerBody": {
+    "description": "Banner body explaining local keyfile trade-off."
+  },
+  "vaultKeyfilePermTightened": "Broad permissions were tightened back to 0600.",
+  "@vaultKeyfilePermTightened": {
+    "description": "Notice when overly broad permissions on vault files were tightened on startup."
+  },
+  "vaultUpgradeAction": "Upgrade",
+  "@vaultUpgradeAction": {
+    "description": "Button label to upgrade from local keyfile to stronger protection."
+  },
+  "vaultPassphraseLabel": "Master passphrase",
+  "@vaultPassphraseLabel": {
+    "description": "Input label for master passphrase."
+  },
+  "vaultPassphraseConfirm": "Confirm passphrase",
+  "@vaultPassphraseConfirm": {
+    "description": "Input label for confirming master passphrase."
+  },
+  "vaultPassphraseCurrent": "Current passphrase",
+  "@vaultPassphraseCurrent": {
+    "description": "Input label for current master passphrase."
+  },
+  "vaultPassphraseNew": "New passphrase",
+  "@vaultPassphraseNew": {
+    "description": "Input label for new master passphrase."
+  },
+  "vaultPassphraseMinLen": "At least 8 characters",
+  "@vaultPassphraseMinLen": {
+    "description": "Validation message or hint for minimum passphrase length."
+  },
+  "vaultPassphraseMismatch": "Passphrases do not match",
+  "@vaultPassphraseMismatch": {
+    "description": "Validation message when passphrase confirmation does not match."
+  },
+  "vaultPassphraseWrong": "Incorrect passphrase",
+  "@vaultPassphraseWrong": {
+    "description": "Validation message when unlocking or rotating with wrong passphrase."
+  },
+  "vaultUnlockTitle": "Unlock ServerBox",
+  "@vaultUnlockTitle": {
+    "description": "Title of the master passphrase unlock screen."
+  },
+  "vaultUnlockBody": "Enter your master passphrase to decrypt local storage.",
+  "@vaultUnlockBody": {
+    "description": "Prompt text on the master passphrase unlock screen."
+  },
+  "vaultUnlockAction": "Unlock",
+  "@vaultUnlockAction": {
+    "description": "Primary button on the master passphrase unlock screen."
+  },
+  "vaultLockNow": "Lock now",
+  "@vaultLockNow": {
+    "description": "Action to immediately lock the passphrase vault."
+  },
+  "vaultChangePassphrase": "Change passphrase",
+  "@vaultChangePassphrase": {
+    "description": "Action to rotate the master passphrase."
+  },
+  "vaultForgotPassphrase": "Forgot passphrase?",
+  "@vaultForgotPassphrase": {
+    "description": "Secondary button on unlock screen for reset guidance."
+  },
+  "vaultResetTitle": "Archive & start fresh",
+  "@vaultResetTitle": {
+    "description": "Confirmation title for archiving an unreadable or locked vault."
+  },
+  "vaultResetBody": "Passphrases are never backed up. Existing store.db and vault files will be archived aside before starting fresh.",
+  "@vaultResetBody": {
+    "description": "Warning explaining archival behavior when resetting vault."
+  },
+  "vaultAutoLock": "Auto-lock",
+  "@vaultAutoLock": {
+    "description": "Settings label for passphrase vault auto-lock policy."
+  },
+  "vaultAutoLockLaunch": "Launch only",
+  "@vaultAutoLockLaunch": {
+    "description": "Auto-lock option: lock only on app launch."
+  },
+  "vaultAutoLock15m": "15 min idle",
+  "@vaultAutoLock15m": {
+    "description": "Auto-lock option: lock after 15 minutes of inactivity."
+  },
+  "vaultAutoLock60m": "1 hour idle",
+  "@vaultAutoLock60m": {
+    "description": "Auto-lock option: lock after 1 hour of inactivity."
+  },
+  "vaultSwitchToPassphrase": "Switch to master passphrase",
+  "@vaultSwitchToPassphrase": {
+    "description": "Settings row title to switch to master passphrase mode."
+  },
+  "vaultSwitchToKeyfile": "Switch to local keyfile",
+  "@vaultSwitchToKeyfile": {
+    "description": "Settings row title to switch to local keyfile mode."
+  },
+  "vaultRecommended": "Recommended",
+  "@vaultRecommended": {
+    "description": "Short badge marking recommended vault mode."
+  },
+  "vaultEnabledPassphrase": "Master passphrase enabled",
+  "@vaultEnabledPassphrase": {
+    "description": "Toast confirming passphrase vault activation."
+  },
+  "vaultEnabledKeyfile": "Local keyfile enabled",
+  "@vaultEnabledKeyfile": {
+    "description": "Toast confirming keyfile vault activation."
+  },
+  "vaultPassphraseChanged": "Master passphrase updated",
+  "@vaultPassphraseChanged": {
+    "description": "Toast confirming passphrase rotation."
+  },
+  "vaultModeSystem": "System keystore",
+  "@vaultModeSystem": {
+    "description": "Vault mode using the operating system built-in keystore."
+  },
+  "vaultNoKeystoreTitle": "No system keystore detected",
+  "@vaultNoKeystoreTitle": {
+    "description": "Banner title on fresh launch when the system keystore is unavailable."
+  },
+  "vaultNoKeystoreBody": "This session stays in memory until you choose local storage protection.",
+  "@vaultNoKeystoreBody": {
+    "description": "Banner description explaining that data stays in memory until protection is configured."
+  },
+  "vaultKeystoreLockedTitle": "System keystore is locked",
+  "@vaultKeystoreLockedTitle": {
+    "description": "Banner title when the system keystore is locked."
+  },
+  "vaultOptSystemReadyDesc": "Use the operating system built-in keystore.",
+  "@vaultOptSystemReadyDesc": {
+    "description": "Description of system keystore option when available."
+  },
+  "vaultOptSystemMissingDesc": "The system keystore is currently unavailable. Unlock or enable it, then recheck.",
+  "@vaultOptSystemMissingDesc": {
+    "description": "Description of system keystore option when unavailable."
+  },
+  "vaultSystemReadyBannerTitle": "System keystore is available",
+  "@vaultSystemReadyBannerTitle": {
+    "description": "Banner title when the system keystore becomes available during fallback mode."
+  },
+  "vaultSystemReadyBannerBody": "Move the local key into the system keystore without re-encrypting store.db.",
+  "@vaultSystemReadyBannerBody": {
+    "description": "Banner body offering lossless migration back to system keystore."
+  },
+  "vaultMigrateSystem": "Migrate to system keystore",
+  "@vaultMigrateSystem": {
+    "description": "Button label to migrate secrets into system keystore."
+  },
+  "vaultRecheckKeystore": "Recheck",
+  "@vaultRecheckKeystore": {
+    "description": "Button label to re-probe system keystore availability."
+  },
+  "vaultKeystoreNotFound": "System keystore is still unavailable",
+  "@vaultKeystoreNotFound": {
+    "description": "Toast shown when rechecking still does not find the system keystore."
+  },
+  "vaultKeystoreDetected": "System keystore is ready",
+  "@vaultKeystoreDetected": {
+    "description": "Toast shown when the system keystore becomes available."
+  },
+  "vaultExistingKeystoreTitle": "System keystore unavailable",
+  "@vaultExistingKeystoreTitle": {
+    "description": "Rescue title when an existing store.db cannot access the system keystore."
+  },
+  "vaultExistingKeystoreBody": "An encrypted store.db already exists, but the system keystore is unavailable. Unlock or enable your system keystore and retry; ServerBox will not silently downgrade or overwrite your database.",
+  "@vaultExistingKeystoreBody": {
+    "description": "Rescue explanation for existing database without system keystore."
+  },
+  "vaultExistingKeystoreReset": "Archive existing DB & choose another mode",
+  "@vaultExistingKeystoreReset": {
+    "description": "Button to archive existing database and pick another vault backend."
+  },
+  "vaultMigratedSystem": "Migrated to system keystore",
+  "@vaultMigratedSystem": {
+    "description": "Toast confirming migration back to system keystore."
+  },
+  "vaultKeystoreResetBody": "ServerBox will move the existing store.db aside as a backup archive so you can set up another storage mode. Your archived files remain in the app data directory.",
+  "vaultOptSystemUnknownDesc": "Switch back to the operating system built-in keystore (availability will be checked).",
+  "vaultResetAndroidKeystore": "Reset Android Keystore",
+  "vaultResetAndroidKeystoreConfirm": "This clears broken Android Keystore entries so ServerBox can create a new key. Your active local vault files are not touched.",
+  "vaultResetAndroidKeystoreDone": "Android Keystore reset"
 }

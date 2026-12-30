@@ -18,6 +18,7 @@ import 'package:server_box/view/page/bmc/common.dart';
 import 'package:server_box/view/page/bmc/credential/edit.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 import 'package:server_box/view/widget/marked_title.dart';
 import 'package:server_box/view/widget/server_picker.dart';
 import 'package:server_box/view/widget/tag_manager_sheet.dart';
@@ -624,7 +625,33 @@ final class _BmcTargetEditPageState extends ConsumerState<BmcTargetEditPage> {
     );
   }
 
-  void _onSave() {
+  Future<void> _onSave() async {
+    // Capture basic validation before prompting to persist an ephemeral local
+    // vault, then re-read live provider state after any async vault sheet so
+    // concurrent sync updates to unedited fields are never overwritten.
+    if (LocalVault.isEphemeral || SqliteDb.isEphemeral) {
+      final addr0 = _addrCtrl.text.trim();
+      final s0 = _editState;
+      final existing0 = _existing;
+      final checkAddr = existing0 != null && addr0 == existing0.addr.trim()
+          ? existing0.addr
+          : addr0;
+      if (BmcCfg.parseUri(checkAddr) == null) {
+        Toast.error(l10n.bmcAddrInvalid);
+        return;
+      }
+      final creds0 = ref.read(bmcCredentialProvider).creds;
+      final checkCredId = existing0 != null && s0.credId == existing0.credId
+          ? existing0.credId
+          : s0.credId;
+      if (checkCredId == null ||
+          checkCredId.isEmpty ||
+          !creds0.any((c) => c.id == checkCredId)) {
+        Toast.error(l10n.bmcAccountMissing);
+        return;
+      }
+      if (!await ensureVaultPersisted(context) || !mounted) return;
+    }
     final s = _editState;
     final addr = _addrCtrl.text.trim();
     final effectiveCertSha256 = s.certAddr == addr ? s.certSha256 : null;

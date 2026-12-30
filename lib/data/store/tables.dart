@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:server_box/data/store/db.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -23,6 +24,22 @@ Future<void> createTables(Database db) async {
   // `onCreate`. Idempotent after that: Drift records its own version in
   // `user_version` and `createAll` is `IF NOT EXISTS` regardless.
   await _appDb!.customStatement('SELECT 1;');
+}
+
+/// Creates the Drift entity schema on a transient [db] connection without
+/// mutating the module-global [_appDb] handle.
+Future<void> prepareTablesOn(Database db) async {
+  // Staging an encrypted disk copy briefly opens a second AppDb wrapper on a
+  // distinct SQLite connection while the ephemeral AppDb remains alive.
+  final prev = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  final tmp = AppDb(NativeDatabase.opened(db, closeUnderlyingOnClose: false));
+  try {
+    await tmp.customStatement('SELECT 1;');
+  } finally {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = prev;
+    await tmp.close();
+  }
 }
 
 /// Closes the Drift wrapper without closing the raw SQLite handle it borrows.

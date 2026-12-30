@@ -7941,4 +7941,205 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get guest => 'Guest';
+
+  @override
+  String get vaultTitle => 'Key Storage';
+
+  @override
+  String get vaultModePassphrase => 'Master passphrase';
+
+  @override
+  String get vaultModeKeyfile => 'Local keyfile';
+
+  @override
+  String get vaultModeEphemeral => 'Temporary session';
+
+  @override
+  String get vaultSetupAction => 'Set up';
+
+  @override
+  String get vaultChooseTitle => 'Local data protection';
+
+  @override
+  String get vaultChooseForSaveNote =>
+      'Choose how to protect local secrets before saving.';
+
+  @override
+  String get vaultOptPassphraseDesc =>
+      'Derives a key via scrypt to seal vault.enc. Prompts to unlock on launch without relying on the system keystore.';
+
+  @override
+  String get vaultOptKeyfileDesc =>
+      'Stores a random key in a local keyfile for passwordless startup. Less isolated than the system keystore or a passphrase.';
+
+  @override
+  String get vaultKeyfileRisk =>
+      'Relies only on OS file permissions (0600 on POSIX): processes or backups with access to your app data directory can read vault.key and store.db.';
+
+  @override
+  String get vaultKeyfileAck =>
+      'I understand the risk and want automatic unlock via a local keyfile';
+
+  @override
+  String get vaultKeyfileBannerTitle => 'Using local keyfile';
+
+  @override
+  String get vaultKeyfileBannerBody =>
+      'Processes with access to your app data can read vault.key. Upgrade to a master passphrase or system keystore for stronger isolation.';
+
+  @override
+  String get vaultKeyfilePermTightened =>
+      'Broad permissions were tightened back to 0600.';
+
+  @override
+  String get vaultUpgradeAction => 'Upgrade';
+
+  @override
+  String get vaultPassphraseLabel => 'Master passphrase';
+
+  @override
+  String get vaultPassphraseConfirm => 'Confirm passphrase';
+
+  @override
+  String get vaultPassphraseCurrent => 'Current passphrase';
+
+  @override
+  String get vaultPassphraseNew => 'New passphrase';
+
+  @override
+  String get vaultPassphraseMinLen => 'At least 8 characters';
+
+  @override
+  String get vaultPassphraseMismatch => 'Passphrases do not match';
+
+  @override
+  String get vaultPassphraseWrong => 'Incorrect passphrase';
+
+  @override
+  String get vaultUnlockTitle => 'Unlock ServerBox';
+
+  @override
+  String get vaultUnlockBody =>
+      'Enter your master passphrase to decrypt local storage.';
+
+  @override
+  String get vaultUnlockAction => 'Unlock';
+
+  @override
+  String get vaultLockNow => 'Lock now';
+
+  @override
+  String get vaultChangePassphrase => 'Change passphrase';
+
+  @override
+  String get vaultForgotPassphrase => 'Forgot passphrase?';
+
+  @override
+  String get vaultResetTitle => 'Archive & start fresh';
+
+  @override
+  String get vaultResetBody =>
+      'Passphrases are never backed up. Existing store.db and vault files will be archived aside before starting fresh.';
+
+  @override
+  String get vaultAutoLock => 'Auto-lock';
+
+  @override
+  String get vaultAutoLockLaunch => 'Launch only';
+
+  @override
+  String get vaultAutoLock15m => '15 min idle';
+
+  @override
+  String get vaultAutoLock60m => '1 hour idle';
+
+  @override
+  String get vaultSwitchToPassphrase => 'Switch to master passphrase';
+
+  @override
+  String get vaultSwitchToKeyfile => 'Switch to local keyfile';
+
+  @override
+  String get vaultRecommended => 'Recommended';
+
+  @override
+  String get vaultEnabledPassphrase => 'Master passphrase enabled';
+
+  @override
+  String get vaultEnabledKeyfile => 'Local keyfile enabled';
+
+  @override
+  String get vaultPassphraseChanged => 'Master passphrase updated';
+
+  @override
+  String get vaultModeSystem => 'System keystore';
+
+  @override
+  String get vaultNoKeystoreTitle => 'No system keystore detected';
+
+  @override
+  String get vaultNoKeystoreBody =>
+      'This session stays in memory until you choose local storage protection.';
+
+  @override
+  String get vaultKeystoreLockedTitle => 'System keystore is locked';
+
+  @override
+  String get vaultOptSystemReadyDesc =>
+      'Use the operating system built-in keystore.';
+
+  @override
+  String get vaultOptSystemMissingDesc =>
+      'The system keystore is currently unavailable. Unlock or enable it, then recheck.';
+
+  @override
+  String get vaultSystemReadyBannerTitle => 'System keystore is available';
+
+  @override
+  String get vaultSystemReadyBannerBody =>
+      'Move the local key into the system keystore without re-encrypting store.db.';
+
+  @override
+  String get vaultMigrateSystem => 'Migrate to system keystore';
+
+  @override
+  String get vaultRecheckKeystore => 'Recheck';
+
+  @override
+  String get vaultKeystoreNotFound => 'System keystore is still unavailable';
+
+  @override
+  String get vaultKeystoreDetected => 'System keystore is ready';
+
+  @override
+  String get vaultExistingKeystoreTitle => 'System keystore unavailable';
+
+  @override
+  String get vaultExistingKeystoreBody =>
+      'An encrypted store.db already exists, but the system keystore is unavailable. Unlock or enable your system keystore and retry; ServerBox will not silently downgrade or overwrite your database.';
+
+  @override
+  String get vaultExistingKeystoreReset =>
+      'Archive existing DB & choose another mode';
+
+  @override
+  String get vaultMigratedSystem => 'Migrated to system keystore';
+
+  @override
+  String get vaultKeystoreResetBody =>
+      'ServerBox will move the existing store.db aside as a backup archive so you can set up another storage mode. Your archived files remain in the app data directory.';
+
+  @override
+  String get vaultOptSystemUnknownDesc =>
+      'Switch back to the operating system built-in keystore (availability will be checked).';
+
+  @override
+  String get vaultResetAndroidKeystore => 'Reset Android Keystore';
+
+  @override
+  String get vaultResetAndroidKeystoreConfirm =>
+      'This clears broken Android Keystore entries so ServerBox can create a new key. Your active local vault files are not touched.';
+
+  @override
+  String get vaultResetAndroidKeystoreDone => 'Android Keystore reset';
 }

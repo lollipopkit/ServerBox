@@ -19,6 +19,7 @@ import 'package:server_box/src/rust/api/desktop.dart' as ffi;
 import 'package:server_box/view/page/ssh/present_server.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 import 'package:server_box/view/widget/server_picker.dart';
 
 /// One profile's form: the fields, and the ways out of it.
@@ -779,7 +780,9 @@ extension _Actions on _RemoteDesktopProfileEditPageState {
     ];
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_draft() == null) return;
+    if (!await ensureVaultPersisted(context) || !mounted) return;
     final profile = _draft();
     if (profile == null) return;
     final existing = widget.args.profile;

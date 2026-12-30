@@ -130,6 +130,7 @@ extension _Grid on _ServerPageState {
               ),
             ),
           ),
+        ServerHeadFold(open: _open, child: const LocalVaultBanner()),
         Expanded(
           child: _buildPanes(
             filtered: filtered,

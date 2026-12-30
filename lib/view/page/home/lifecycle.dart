@@ -133,6 +133,7 @@ extension _HomePageLifecycle on _HomePageState {
       // channel round trip, so the rest of that method — including assigning
       // the new [_authed] — has run by the time this line does.
       await _authed;
+      await LocalVaultService.waitUntilUnlocked();
       if (!mounted) return;
       if (hasText) {
         await ServerShareUi.consume(context, ref, text, digitsOnly: false);
@@ -183,6 +184,14 @@ extension _HomePageLifecycle on _HomePageState {
     // with nothing that would ever take it off, since the next trip out and
     // back returns at exactly the same place.
     _releasePrivacyCover();
+
+    // Do not push biometric/PIN auth underneath the full-screen Mode 1A vault
+    // unlock overlay: wait for the passphrase vault to unlock first so both
+    // lock screens never race or overlap on mobile resume.
+    if (LocalVault.isLocked) {
+      await LocalVaultService.waitUntilUnlocked();
+      if (!mounted) return;
+    }
 
     if (!Stores.setting.useBioAuth.fetch()) return;
     if (LocalAuthPage.route.alreadyIn) return;

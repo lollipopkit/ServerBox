@@ -5,6 +5,8 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:dio/dio.dart';
 import 'package:fl_lib/fl_lib.dart'
     show
+        LocalVaultErrorKind,
+        LocalVaultException,
         LkcException,
         RemoteChangedException,
         SyncEngineErrorKind,
@@ -71,6 +73,8 @@ abstract final class ReportFilter {
     // LK Cloud: unreachable, signed out, a plan without sync or its space
     // used up; and another device writing first three times in a row.
     LkcException() || RemoteChangedException() => false,
+    // Mode 1A vault locked intentionally by the user or idle auto-lock.
+    LocalVaultException(kind: LocalVaultErrorKind.vaultLocked) => false,
     // Userspace Tailscale network, auth, or account-configuration failures
     // are external/user conditions rather than app defects.
     TailscaleErr(:final type) when _tailscaleNonDefect.contains(type) => false,

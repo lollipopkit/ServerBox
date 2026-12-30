@@ -7881,4 +7881,206 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get guest => 'Qonaq';
+
+  @override
+  String get vaultTitle => 'Açar Saxlama';
+
+  @override
+  String get vaultModePassphrase => 'Əsas parol';
+
+  @override
+  String get vaultModeKeyfile => 'Yerli açar faylı';
+
+  @override
+  String get vaultModeEphemeral => 'Müvəqqəti sessiya';
+
+  @override
+  String get vaultSetupAction => 'Qur';
+
+  @override
+  String get vaultChooseTitle => 'Yerli məlumat qorunması';
+
+  @override
+  String get vaultChooseForSaveNote =>
+      'Yadda saxlamazdan əvvəl yerli sirlərin qorunma üsulunu seçin.';
+
+  @override
+  String get vaultOptPassphraseDesc =>
+      'vault.enc faylını qorumaq üçün scrypt ilə açar yaradır. Sistem açar anbarı olmadan işə salındıqda əsas parol istəyir.';
+
+  @override
+  String get vaultOptKeyfileDesc =>
+      'Parolsuz başlamaq üçün yerli açar faylında təsadüfi açar saxlayır. Sistem açar anbarı və ya əsas paroldan daha az izolyasiyalıdır.';
+
+  @override
+  String get vaultKeyfileRisk =>
+      'Yalnız OS fayl icazələrinə güvənir (POSIX-də 0600): tətbiq məlumat qovluğuna çıxışı olan proseslər və ya ehtiyat nüsxələr vault.key və store.db fayllarını oxuya bilər.';
+
+  @override
+  String get vaultKeyfileAck =>
+      'Riski anlayıram və yerli açar faylı ilə avtomatik kilid açmanı istəyirəm';
+
+  @override
+  String get vaultKeyfileBannerTitle => 'Yerli açar faylı istifadə olunur';
+
+  @override
+  String get vaultKeyfileBannerBody =>
+      'Tətbiq məlumatlarına çıxışı olan proseslər vault.key faylını oxuya bilər. Daha güclü izolyasiya üçün əsas parol və ya sistem açar anbarına keçin.';
+
+  @override
+  String get vaultKeyfilePermTightened =>
+      'Geniş fayl icazələri 0600 olaraq məhdudlaşdırıldı.';
+
+  @override
+  String get vaultUpgradeAction => 'Yüksəlt';
+
+  @override
+  String get vaultPassphraseLabel => 'Əsas parol';
+
+  @override
+  String get vaultPassphraseConfirm => 'Parolu təsdiqlə';
+
+  @override
+  String get vaultPassphraseCurrent => 'Cari parol';
+
+  @override
+  String get vaultPassphraseNew => 'Yeni parol';
+
+  @override
+  String get vaultPassphraseMinLen => 'Ən azı 8 simvol';
+
+  @override
+  String get vaultPassphraseMismatch => 'Parollar uyğun gəlmir';
+
+  @override
+  String get vaultPassphraseWrong => 'Parol yanlışdır';
+
+  @override
+  String get vaultUnlockTitle => 'ServerBox kilidini aç';
+
+  @override
+  String get vaultUnlockBody =>
+      'Yerli yaddaşı deşifrələmək üçün əsas parolunuzu daxil edin.';
+
+  @override
+  String get vaultUnlockAction => 'Kilidi aç';
+
+  @override
+  String get vaultLockNow => 'İndi kilidlə';
+
+  @override
+  String get vaultChangePassphrase => 'Parolu dəyiş';
+
+  @override
+  String get vaultForgotPassphrase => 'Parolu unutmusunuz?';
+
+  @override
+  String get vaultResetTitle => 'Arxivlə və yenidən başla';
+
+  @override
+  String get vaultResetBody =>
+      'Parollar heç vaxt ehtiyat nüsxələnmir. Mövcud store.db və kassa faylları arxivlənərək yenidən başlanacaq.';
+
+  @override
+  String get vaultAutoLock => 'Avtomatik kilid';
+
+  @override
+  String get vaultAutoLockLaunch => 'Yalnız açılışda';
+
+  @override
+  String get vaultAutoLock15m => '15 dəq boşda';
+
+  @override
+  String get vaultAutoLock60m => '1 saat boşda';
+
+  @override
+  String get vaultSwitchToPassphrase => 'Əsas parol rejiminə keç';
+
+  @override
+  String get vaultSwitchToKeyfile => 'Yerli açar faylına keç';
+
+  @override
+  String get vaultRecommended => 'Tövsiyə olunur';
+
+  @override
+  String get vaultEnabledPassphrase => 'Əsas parol aktivləşdirildi';
+
+  @override
+  String get vaultEnabledKeyfile => 'Yerli açar faylı aktivləşdirildi';
+
+  @override
+  String get vaultPassphraseChanged => 'Əsas parol yeniləndi';
+
+  @override
+  String get vaultModeSystem => 'Sistem açar anbarı';
+
+  @override
+  String get vaultNoKeystoreTitle => 'Sistem açar anbarı aşkarlanmadı';
+
+  @override
+  String get vaultNoKeystoreBody =>
+      'Yerli yaddaş qorunması seçilənə qədər bu sessiya yalnız yaddaşda qalır.';
+
+  @override
+  String get vaultKeystoreLockedTitle => 'Sistem açar anbarı kilidlidir';
+
+  @override
+  String get vaultOptSystemReadyDesc =>
+      'Əməliyyat sisteminin daxili açar anbarından istifadə et.';
+
+  @override
+  String get vaultOptSystemMissingDesc =>
+      'Sistem açar anbarı hazırda əlçatan deyil. Kilidi açın və ya aktivləşdirib yenidən yoxlayın.';
+
+  @override
+  String get vaultSystemReadyBannerTitle => 'Sistem açar anbarı əlçatandır';
+
+  @override
+  String get vaultSystemReadyBannerBody =>
+      'store.db faylını yenidən şifrələmədən yerli açarı sistem açar anbarına köçürün.';
+
+  @override
+  String get vaultMigrateSystem => 'Sistem açar anbarına köçür';
+
+  @override
+  String get vaultRecheckKeystore => 'Yenidən yoxla';
+
+  @override
+  String get vaultKeystoreNotFound =>
+      'Sistem açar anbarı hələ də əlçatan deyil';
+
+  @override
+  String get vaultKeystoreDetected => 'Sistem açar anbarı hazırdır';
+
+  @override
+  String get vaultExistingKeystoreTitle => 'Sistem açar anbarı əlçatan deyil';
+
+  @override
+  String get vaultExistingKeystoreBody =>
+      'Şifrələnmiş store.db artıq mövcuddur, lakin sistem açar anbarı cavab vermir. Sistem açar anbarının kilidini açın və ya işə salıb yenidən cəhd edin; ServerBox verilənlər bazanızı üzərinə yazmayacaq.';
+
+  @override
+  String get vaultExistingKeystoreReset =>
+      'Mövcud bazanı arxivlə və başqa rejim seç';
+
+  @override
+  String get vaultMigratedSystem => 'Sistem açar anbarına köçürüldü';
+
+  @override
+  String get vaultKeystoreResetBody =>
+      'ServerBox başqa yaddaş rejimi seçə bilməyiniz üçün mövcud store.db faylını ehtiyat arxivə köçürəcək. Arxivlənmiş fayllar tətbiq məlumat qovluğunda qalacaq.';
+
+  @override
+  String get vaultOptSystemUnknownDesc =>
+      'Əməliyyat sisteminin daxili açar anbarına qayıt (əlçatanlıq yoxlanılacaq).';
+
+  @override
+  String get vaultResetAndroidKeystore => 'Android Keystore-u sıfırla';
+
+  @override
+  String get vaultResetAndroidKeystoreConfirm =>
+      'ServerBox-un yeni açar yarada bilməsi üçün zədələnmiş Android Keystore qeydlərini təmizləyir. Aktiv yerli kassa fayllarınıza toxunulmur.';
+
+  @override
+  String get vaultResetAndroidKeystoreDone => 'Android Keystore sıfırlandı';
 }

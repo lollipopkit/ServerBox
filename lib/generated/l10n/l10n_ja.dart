@@ -7603,4 +7603,198 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get guest => 'ゲスト';
+
+  @override
+  String get vaultTitle => 'キーストレージ';
+
+  @override
+  String get vaultModePassphrase => 'マスターパスフレーズ';
+
+  @override
+  String get vaultModeKeyfile => 'ローカルキーファイル';
+
+  @override
+  String get vaultModeEphemeral => '一時セッション';
+
+  @override
+  String get vaultSetupAction => '設定';
+
+  @override
+  String get vaultChooseTitle => 'ローカルデータ保護';
+
+  @override
+  String get vaultChooseForSaveNote => '保存する前にローカルの保護方式を選択してください。';
+
+  @override
+  String get vaultOptPassphraseDesc =>
+      'scrypt で鍵を導出し vault.enc を保護します。システムキーストアを使わず起動時にパスフレーズでロック解除します。';
+
+  @override
+  String get vaultOptKeyfileDesc =>
+      'ランダム鍵をローカルキーファイルに保存してパスワードレス起動します。システムキーストアやパスフレーズより隔離性は低くなります。';
+
+  @override
+  String get vaultKeyfileRisk =>
+      'OS のファイル権限（POSIX では 0600）のみに依存します。アプリデータディレクトリにアクセスできるプロセスやバックアップは vault.key と store.db を読み取れます。';
+
+  @override
+  String get vaultKeyfileAck => 'リスクを理解し、ローカルキーファイルによる自動ロック解除を使用します';
+
+  @override
+  String get vaultKeyfileBannerTitle => 'ローカルキーファイルを使用中';
+
+  @override
+  String get vaultKeyfileBannerBody =>
+      'アプリデータにアクセスできるプロセスが vault.key を読み取れます。より強い保護のためマスターパスフレーズやシステムキーストアへの移行を推奨します。';
+
+  @override
+  String get vaultKeyfilePermTightened => '緩いファイル権限を0600に自動で修正しました。';
+
+  @override
+  String get vaultUpgradeAction => 'アップグレード';
+
+  @override
+  String get vaultPassphraseLabel => 'マスターパスフレーズ';
+
+  @override
+  String get vaultPassphraseConfirm => 'パスフレーズの確認';
+
+  @override
+  String get vaultPassphraseCurrent => '現在のパスフレーズ';
+
+  @override
+  String get vaultPassphraseNew => '新しいパスフレーズ';
+
+  @override
+  String get vaultPassphraseMinLen => '8文字以上';
+
+  @override
+  String get vaultPassphraseMismatch => 'パスフレーズが一致しません';
+
+  @override
+  String get vaultPassphraseWrong => 'パスフレーズが正しくありません';
+
+  @override
+  String get vaultUnlockTitle => 'ServerBoxのロック解除';
+
+  @override
+  String get vaultUnlockBody => 'ローカルストレージを復号するためマスターパスフレーズを入力してください。';
+
+  @override
+  String get vaultUnlockAction => 'ロック解除';
+
+  @override
+  String get vaultLockNow => '今すぐロック';
+
+  @override
+  String get vaultChangePassphrase => 'パスフレーズを変更';
+
+  @override
+  String get vaultForgotPassphrase => 'パスフレーズを忘れた場合';
+
+  @override
+  String get vaultResetTitle => 'アーカイブして新規開始';
+
+  @override
+  String get vaultResetBody =>
+      'パスフレーズはバックアップされません。既存のstore.dbとボールトファイルを退避してから新しく開始します。';
+
+  @override
+  String get vaultAutoLock => '自動ロック';
+
+  @override
+  String get vaultAutoLockLaunch => '起動時のみ';
+
+  @override
+  String get vaultAutoLock15m => '15分無操作';
+
+  @override
+  String get vaultAutoLock60m => '1時間無操作';
+
+  @override
+  String get vaultSwitchToPassphrase => 'マスターパスフレーズに切り替え';
+
+  @override
+  String get vaultSwitchToKeyfile => 'ローカルキーファイルに切り替え';
+
+  @override
+  String get vaultRecommended => '推奨';
+
+  @override
+  String get vaultEnabledPassphrase => 'マスターパスフレーズを有効にしました';
+
+  @override
+  String get vaultEnabledKeyfile => 'ローカルキーファイルを有効化しました';
+
+  @override
+  String get vaultPassphraseChanged => 'マスターパスフレーズを更新しました';
+
+  @override
+  String get vaultModeSystem => 'システムキーストア';
+
+  @override
+  String get vaultNoKeystoreTitle => 'システムキーストアが検出されません';
+
+  @override
+  String get vaultNoKeystoreBody => 'ローカル保護方式を選択するまで、このセッションはメモリ内にのみ保持されます。';
+
+  @override
+  String get vaultKeystoreLockedTitle => 'システムキーストアがロックされています';
+
+  @override
+  String get vaultOptSystemReadyDesc => 'OS 組み込みのキーストアを使用します。';
+
+  @override
+  String get vaultOptSystemMissingDesc =>
+      'システムキーストアは現在利用できません。ロック解除または有効化してから再確認してください。';
+
+  @override
+  String get vaultSystemReadyBannerTitle => 'システムキーストアが利用可能です';
+
+  @override
+  String get vaultSystemReadyBannerBody =>
+      'store.db を再暗号化せずにローカル鍵をシステムキーストアへ移行できます。';
+
+  @override
+  String get vaultMigrateSystem => 'システムキーストアへ移行';
+
+  @override
+  String get vaultRecheckKeystore => '再確認';
+
+  @override
+  String get vaultKeystoreNotFound => 'システムキーストアはまだ利用できません';
+
+  @override
+  String get vaultKeystoreDetected => 'システムキーストアの準備が整いました';
+
+  @override
+  String get vaultExistingKeystoreTitle => 'システムキーストアが利用できません';
+
+  @override
+  String get vaultExistingKeystoreBody =>
+      '暗号化された store.db がすでに存在しますが、システムキーストアにアクセスできません。ロック解除または有効化してから再試行してください。ServerBox はデータベースを無断でダウングレード・上書きしません。';
+
+  @override
+  String get vaultExistingKeystoreReset => '既存 DB をアーカイブして別の方式を選択';
+
+  @override
+  String get vaultMigratedSystem => 'システムキーストアへ移行しました';
+
+  @override
+  String get vaultKeystoreResetBody =>
+      'ServerBox は既存の store.db をバックアップアーカイブへ退避し、別の保護方式を設定できるようにします。アーカイブファイルはアプリデータディレクトリに残ります。';
+
+  @override
+  String get vaultOptSystemUnknownDesc =>
+      'OS 組み込みのキーストアへ戻します（切り替え時に利用可能か確認します）。';
+
+  @override
+  String get vaultResetAndroidKeystore => 'Android Keystore をリセット';
+
+  @override
+  String get vaultResetAndroidKeystoreConfirm =>
+      '破損した Android Keystore のエントリを消去し、ServerBox が新しい鍵を作成できるようにします。現在有効なローカルボールトファイルには触れません。';
+
+  @override
+  String get vaultResetAndroidKeystoreDone => 'Android Keystore をリセットしました';
 }

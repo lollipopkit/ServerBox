@@ -70,10 +70,12 @@ extension _Actions on _SshDiscoveryViewState {
   /// checked at several addresses becomes one server, its other address the
   /// alternate, as the user picks.
   Future<void> _addSelected() async {
+    if (_ui.adding) return;
     _notifier.setAdding(true);
-    final notifier = ref.read(serversProvider.notifier);
     var added = 0;
     try {
+      if (!await ensureVaultPersisted(context) || !mounted) return;
+      final notifier = ref.read(serversProvider.notifier);
       if (_ui.selfSelected) {
         final currentServers = ref.read(serversProvider).servers.values;
         final nodesById = SpiRouteQuery.nodesByIdFor(

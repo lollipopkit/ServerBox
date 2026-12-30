@@ -99,6 +99,7 @@ class TrayService with WidgetsBindingObserver {
       ..addListener(_syncDockIconMode);
     RNodes.app.addListener(_onThemeChanged);
     ThemePackages.preview.addListener(_onThemeChanged);
+    LocalVault.status.addListener(_onVaultStatusChanged);
 
     _watchedAll = _ref.listen<ServersState>(
       serversProvider,
@@ -118,6 +119,7 @@ class TrayService with WidgetsBindingObserver {
     _dockIconModeListenable?.removeListener(_syncDockIconMode);
     RNodes.app.removeListener(_onThemeChanged);
     ThemePackages.preview.removeListener(_onThemeChanged);
+    LocalVault.status.removeListener(_onVaultStatusChanged);
     for (final sub in _watched.values) {
       sub.close();
     }
@@ -206,6 +208,11 @@ class TrayService with WidgetsBindingObserver {
 
   void _onThemeChanged() => _schedule();
 
+  void _onVaultStatusChanged() {
+    _shown = null;
+    _schedule();
+  }
+
   @override
   void didChangeLocales(List<Locale>? locales) => _onLocaleChanged();
 
@@ -257,29 +264,31 @@ class TrayService with WidgetsBindingObserver {
     if (_disposed || !isDesktop) return;
 
     final settings = config;
-    final state = _ref.read(serversProvider);
     final lines = <TrayLine>[];
-    for (final id in state.serverOrder) {
-      final spi = state.servers[id];
-      if (spi == null) continue;
-      final server = _ref.read(serverProvider(id));
-      final up = trayStateOf(server.conn) == TrayLineState.ok;
-      lines.add(
-        TrayLine(
-          id: id,
-          name: spi.name,
-          state: trayStateOf(server.conn),
-          // Only for a machine that answered. A row for one that is down says
-          // so in its dot, and readings left over from before it went down
-          // would be the wrong kind of reassuring.
-          readings: up
-              ? trayReadings(status: server.status, metrics: settings.metrics)
-              : const [],
-          chart: up && settings.drawsChart
-              ? trayChart(status: server.status, metric: settings.chart)
-              : const [],
-        ),
-      );
+    if (!LocalVault.isLocked) {
+      final state = _ref.read(serversProvider);
+      for (final id in state.serverOrder) {
+        final spi = state.servers[id];
+        if (spi == null) continue;
+        final server = _ref.read(serverProvider(id));
+        final up = trayStateOf(server.conn) == TrayLineState.ok;
+        lines.add(
+          TrayLine(
+            id: id,
+            name: spi.name,
+            state: trayStateOf(server.conn),
+            // Only for a machine that answered. A row for one that is down says
+            // so in its dot, and readings left over from before it went down
+            // would be the wrong kind of reassuring.
+            readings: up
+                ? trayReadings(status: server.status, metrics: settings.metrics)
+                : const [],
+            chart: up && settings.drawsChart
+                ? trayChart(status: server.status, metric: settings.chart)
+                : const [],
+          ),
+        );
+      }
     }
 
     final model = TrayModel(
@@ -313,15 +322,23 @@ class TrayService with WidgetsBindingObserver {
       case 'open':
         _showWindow();
       case 'settings':
-        _openSettings();
+        if (LocalVault.isLocked) {
+          _showWindow();
+        } else {
+          _openSettings();
+        }
       case 'quit':
         // Past the keep-running interception, which is the point of the item:
         // the window hides on close while the app is meant to stay resident,
         // and this is the way out that leaves.
         _quitWindow();
       case 'server':
-        final id = call.arguments;
-        if (id is String) _openServer(id);
+        if (LocalVault.isLocked) {
+          _showWindow();
+        } else {
+          final id = call.arguments;
+          if (id is String) _openServer(id);
+        }
     }
     return null;
   }

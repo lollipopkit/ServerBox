@@ -99,6 +99,7 @@ extension _HomePageTabs on _HomePageState {
   }
 
   void _onDestinationSelected(int index) {
+    if (LocalVault.isLocked) return;
     if (index < 0 || index >= _tabs.length) return;
     // A tab is a tab even when the settings are the thing on screen: picking
     // one has to put them away, which is the same move as picking the tab you

@@ -20,6 +20,7 @@ import 'package:server_box/view/page/setting/platform/platform_pub.dart';
 import 'package:server_box/view/page/setting/tiles.dart';
 import 'package:server_box/view/widget/crash_report_sheet.dart';
 import 'package:server_box/view/widget/diagnostics_level_picker.dart';
+import 'package:server_box/view/widget/local_vault_settings_tile.dart';
 
 extension AppSettingEntries on AppSettingsHost {
   void _showInvalidSheet() {
@@ -177,6 +178,14 @@ extension AppSettingEntries on AppSettingsHost {
         // control here that acts on this moment instead — who can read the
         // screen.
         ?PlatformPublicSettings.privacyBlur?.row,
+      ]),
+      SettingsGroup(l10n.vaultTitle, [
+        SettingsRow(
+          l10n.vaultTitle,
+          () => const LocalVaultSettingsTile(),
+          keywords:
+              '${l10n.vaultTitle} ${l10n.vaultModeSystem} ${l10n.vaultModePassphrase} ${l10n.vaultModeKeyfile} keychain keystore keyring libsecret dpapi passphrase keyfile 0600 vault',
+        ),
       ]),
     ];
   }

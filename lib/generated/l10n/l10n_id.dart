@@ -7876,4 +7876,208 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get guest => 'Guest';
+
+  @override
+  String get vaultTitle => 'Penyimpanan Kunci';
+
+  @override
+  String get vaultModePassphrase => 'Frasa sandi utama';
+
+  @override
+  String get vaultModeKeyfile => 'File kunci lokal';
+
+  @override
+  String get vaultModeEphemeral => 'Sesi sementara';
+
+  @override
+  String get vaultSetupAction => 'Atur';
+
+  @override
+  String get vaultChooseTitle => 'Perlindungan data lokal';
+
+  @override
+  String get vaultChooseForSaveNote =>
+      'Pilih cara melindungi rahasia lokal sebelum menyimpan.';
+
+  @override
+  String get vaultOptPassphraseDesc =>
+      'Menurunkan kunci melalui scrypt untuk melindungi vault.enc. Meminta frasa sandi saat diluncurkan tanpa bergantung pada penyimpanan kunci sistem.';
+
+  @override
+  String get vaultOptKeyfileDesc =>
+      'Menyimpan kunci acak di berkas kunci lokal untuk mulai tanpa sandi. Isolasi lebih rendah dibanding penyimpanan kunci sistem atau frasa sandi.';
+
+  @override
+  String get vaultKeyfileRisk =>
+      'Hanya mengandalkan izin berkas OS (0600 di POSIX): proses atau pencadangan yang dapat mengakses direktori data aplikasi dapat membaca vault.key dan store.db.';
+
+  @override
+  String get vaultKeyfileAck =>
+      'Saya memahami risikonya dan ingin buka kunci otomatis dengan berkas kunci lokal';
+
+  @override
+  String get vaultKeyfileBannerTitle => 'Menggunakan berkas kunci lokal';
+
+  @override
+  String get vaultKeyfileBannerBody =>
+      'Proses dengan akses ke data aplikasi dapat membaca vault.key. Tingkatkan ke frasa sandi utama atau penyimpanan kunci sistem untuk isolasi lebih kuat.';
+
+  @override
+  String get vaultKeyfilePermTightened =>
+      'Izin file yang terlalu longgar telah diperketat kembali ke 0600.';
+
+  @override
+  String get vaultUpgradeAction => 'Tingkatkan';
+
+  @override
+  String get vaultPassphraseLabel => 'Frasa sandi utama';
+
+  @override
+  String get vaultPassphraseConfirm => 'Konfirmasi frasa sandi';
+
+  @override
+  String get vaultPassphraseCurrent => 'Frasa sandi saat ini';
+
+  @override
+  String get vaultPassphraseNew => 'Frasa sandi baru';
+
+  @override
+  String get vaultPassphraseMinLen => 'Minimal 8 karakter';
+
+  @override
+  String get vaultPassphraseMismatch => 'Frasa sandi tidak cocok';
+
+  @override
+  String get vaultPassphraseWrong => 'Frasa sandi salah';
+
+  @override
+  String get vaultUnlockTitle => 'Buka kunci ServerBox';
+
+  @override
+  String get vaultUnlockBody =>
+      'Masukkan frasa sandi utama untuk mendekripsi penyimpanan lokal.';
+
+  @override
+  String get vaultUnlockAction => 'Buka kunci';
+
+  @override
+  String get vaultLockNow => 'Kunci sekarang';
+
+  @override
+  String get vaultChangePassphrase => 'Ubah frasa sandi';
+
+  @override
+  String get vaultForgotPassphrase => 'Lupa frasa sandi?';
+
+  @override
+  String get vaultResetTitle => 'Arsipkan & mulai baru';
+
+  @override
+  String get vaultResetBody =>
+      'Frasa sandi tidak pernah dicadangkan. File store.db dan brankas yang ada akan diarsipkan sebelum mulai baru.';
+
+  @override
+  String get vaultAutoLock => 'Kunci otomatis';
+
+  @override
+  String get vaultAutoLockLaunch => 'Hanya saat mulai';
+
+  @override
+  String get vaultAutoLock15m => '15 mnt diam';
+
+  @override
+  String get vaultAutoLock60m => '1 jam diam';
+
+  @override
+  String get vaultSwitchToPassphrase => 'Beralih ke frasa sandi utama';
+
+  @override
+  String get vaultSwitchToKeyfile => 'Beralih ke file kunci lokal';
+
+  @override
+  String get vaultRecommended => 'Disarankan';
+
+  @override
+  String get vaultEnabledPassphrase => 'Frasa sandi utama diaktifkan';
+
+  @override
+  String get vaultEnabledKeyfile => 'Berkas kunci lokal diaktifkan';
+
+  @override
+  String get vaultPassphraseChanged => 'Frasa sandi utama diperbarui';
+
+  @override
+  String get vaultModeSystem => 'Penyimpanan kunci sistem';
+
+  @override
+  String get vaultNoKeystoreTitle =>
+      'Penyimpanan kunci sistem tidak terdeteksi';
+
+  @override
+  String get vaultNoKeystoreBody =>
+      'Sesi ini tetap di memori sampai Anda memilih perlindungan penyimpanan lokal.';
+
+  @override
+  String get vaultKeystoreLockedTitle => 'Penyimpanan kunci sistem terkunci';
+
+  @override
+  String get vaultOptSystemReadyDesc =>
+      'Gunakan penyimpanan kunci bawaan sistem operasi.';
+
+  @override
+  String get vaultOptSystemMissingDesc =>
+      'Penyimpanan kunci sistem sedang tidak tersedia. Buka kunci atau aktifkan, lalu periksa kembali.';
+
+  @override
+  String get vaultSystemReadyBannerTitle => 'Penyimpanan kunci sistem tersedia';
+
+  @override
+  String get vaultSystemReadyBannerBody =>
+      'Pindahkan kunci lokal ke penyimpanan kunci sistem tanpa mengenkripsi ulang store.db.';
+
+  @override
+  String get vaultMigrateSystem => 'Migrasikan ke penyimpanan kunci sistem';
+
+  @override
+  String get vaultRecheckKeystore => 'Periksa ulang';
+
+  @override
+  String get vaultKeystoreNotFound =>
+      'Penyimpanan kunci sistem masih belum tersedia';
+
+  @override
+  String get vaultKeystoreDetected => 'Penyimpanan kunci sistem siap';
+
+  @override
+  String get vaultExistingKeystoreTitle =>
+      'Penyimpanan kunci sistem tidak tersedia';
+
+  @override
+  String get vaultExistingKeystoreBody =>
+      'Basis data terenkripsi store.db sudah ada, tetapi penyimpanan kunci sistem tidak tersedia. Buka kunci atau aktifkan lalu coba lagi; ServerBox tidak akan menimpa basis data Anda.';
+
+  @override
+  String get vaultExistingKeystoreReset =>
+      'Arsipkan DB saat ini & pilih mode lain';
+
+  @override
+  String get vaultMigratedSystem => 'Dimigrasikan ke penyimpanan kunci sistem';
+
+  @override
+  String get vaultKeystoreResetBody =>
+      'ServerBox akan memindahkan store.db yang ada ke arsip cadangan agar Anda dapat menyiapkan mode penyimpanan lain. Berkas arsip tetap berada di direktori data aplikasi.';
+
+  @override
+  String get vaultOptSystemUnknownDesc =>
+      'Beralih kembali ke penyimpanan kunci bawaan sistem operasi (ketersediaan akan diperiksa).';
+
+  @override
+  String get vaultResetAndroidKeystore => 'Reset Android Keystore';
+
+  @override
+  String get vaultResetAndroidKeystoreConfirm =>
+      'Ini menghapus entri Android Keystore yang rusak agar ServerBox dapat membuat kunci baru. Berkas brankas lokal aktif Anda tidak akan diubah.';
+
+  @override
+  String get vaultResetAndroidKeystoreDone => 'Android Keystore direset';
 }

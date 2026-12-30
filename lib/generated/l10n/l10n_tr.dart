@@ -7882,4 +7882,208 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get guest => 'Konuk';
+
+  @override
+  String get vaultTitle => 'Anahtar Depolama';
+
+  @override
+  String get vaultModePassphrase => 'Ana parola';
+
+  @override
+  String get vaultModeKeyfile => 'Yerel anahtar dosyası';
+
+  @override
+  String get vaultModeEphemeral => 'Geçici oturum';
+
+  @override
+  String get vaultSetupAction => 'Ayarla';
+
+  @override
+  String get vaultChooseTitle => 'Yerel veri koruması';
+
+  @override
+  String get vaultChooseForSaveNote =>
+      'Kaydetmeden önce yerel sırları nasıl koruyacağınızı seçin.';
+
+  @override
+  String get vaultOptPassphraseDesc =>
+      'vault.enc dosyasını korumak için scrypt ile anahtar türetir. Sistem anahtar deposuna ihtiyaç duymadan açılışta parola ister.';
+
+  @override
+  String get vaultOptKeyfileDesc =>
+      'Parolasız başlatma için yerel anahtar dosyasında rastgele bir anahtar saklar. Sistem anahtar deposu veya ana paroladan daha düşük yalıtım sunar.';
+
+  @override
+  String get vaultKeyfileRisk =>
+      'Yalnızca işletim sistemi dosya izinlerine dayanır (POSIX’te 0600): uygulama veri dizinine erişebilen işlemler veya yedekler vault.key ve store.db dosyalarını okuyabilir.';
+
+  @override
+  String get vaultKeyfileAck =>
+      'Riski anlıyorum ve yerel anahtar dosyasıyla otomatik kilit açma istiyorum';
+
+  @override
+  String get vaultKeyfileBannerTitle => 'Yerel anahtar dosyası kullanılıyor';
+
+  @override
+  String get vaultKeyfileBannerBody =>
+      'Uygulama verilerine erişen işlemler vault.key dosyasını okuyabilir. Daha güçlü yalıtım için ana parolaya veya sistem anahtar deposuna geçin.';
+
+  @override
+  String get vaultKeyfilePermTightened =>
+      'Geniş dosya izinleri 0600 olarak sıkılaştırıldı.';
+
+  @override
+  String get vaultUpgradeAction => 'Yükselt';
+
+  @override
+  String get vaultPassphraseLabel => 'Ana parola';
+
+  @override
+  String get vaultPassphraseConfirm => 'Parolayı onayla';
+
+  @override
+  String get vaultPassphraseCurrent => 'Mevcut parola';
+
+  @override
+  String get vaultPassphraseNew => 'Yeni parola';
+
+  @override
+  String get vaultPassphraseMinLen => 'En az 8 karakter';
+
+  @override
+  String get vaultPassphraseMismatch => 'Parolalar eşleşmiyor';
+
+  @override
+  String get vaultPassphraseWrong => 'Parola hatalı';
+
+  @override
+  String get vaultUnlockTitle => 'ServerBox Kilidini Aç';
+
+  @override
+  String get vaultUnlockBody =>
+      'Yerel depolamayı çözmek için ana parolanızı girin.';
+
+  @override
+  String get vaultUnlockAction => 'Kilidi aç';
+
+  @override
+  String get vaultLockNow => 'Şimdi kilitle';
+
+  @override
+  String get vaultChangePassphrase => 'Parolayı değiştir';
+
+  @override
+  String get vaultForgotPassphrase => 'Parolayı mı unuttunuz?';
+
+  @override
+  String get vaultResetTitle => 'Arşivle ve sıfırdan başla';
+
+  @override
+  String get vaultResetBody =>
+      'Parolalar asla yedeklenmez. Mevcut store.db ve kasa dosyaları arşivlenip yeni başlanır.';
+
+  @override
+  String get vaultAutoLock => 'Otomatik kilitleme';
+
+  @override
+  String get vaultAutoLockLaunch => 'Yalnızca açılışta';
+
+  @override
+  String get vaultAutoLock15m => '15 dk boşta';
+
+  @override
+  String get vaultAutoLock60m => '1 saat boşta';
+
+  @override
+  String get vaultSwitchToPassphrase => 'Ana parolaya geç';
+
+  @override
+  String get vaultSwitchToKeyfile => 'Yerel anahtar dosyasına geç';
+
+  @override
+  String get vaultRecommended => 'Önerilen';
+
+  @override
+  String get vaultEnabledPassphrase => 'Ana parola etkinleştirildi';
+
+  @override
+  String get vaultEnabledKeyfile => 'Yerel anahtar dosyası etkinleştirildi';
+
+  @override
+  String get vaultPassphraseChanged => 'Ana parola güncellendi';
+
+  @override
+  String get vaultModeSystem => 'Sistem anahtar deposu';
+
+  @override
+  String get vaultNoKeystoreTitle => 'Sistem anahtar deposu algılanmadı';
+
+  @override
+  String get vaultNoKeystoreBody =>
+      'Yerel depolama koruması seçilene kadar bu oturum yalnızca bellekte kalır.';
+
+  @override
+  String get vaultKeystoreLockedTitle => 'Sistem anahtar deposu kilitli';
+
+  @override
+  String get vaultOptSystemReadyDesc =>
+      'İşletim sisteminin yerleşik anahtar deposunu kullan.';
+
+  @override
+  String get vaultOptSystemMissingDesc =>
+      'Sistem anahtar deposu şu anda kullanılamıyor. Kilidi açın veya etkinleştirip yeniden kontrol edin.';
+
+  @override
+  String get vaultSystemReadyBannerTitle =>
+      'Sistem anahtar deposu kullanılabilir';
+
+  @override
+  String get vaultSystemReadyBannerBody =>
+      'store.db yeniden şifrelenmeden yerel anahtarı sistem anahtar deposuna taşıyın.';
+
+  @override
+  String get vaultMigrateSystem => 'Sistem anahtar deposuna taşı';
+
+  @override
+  String get vaultRecheckKeystore => 'Yeniden kontrol et';
+
+  @override
+  String get vaultKeystoreNotFound =>
+      'Sistem anahtar deposu hâlâ kullanılamıyor';
+
+  @override
+  String get vaultKeystoreDetected => 'Sistem anahtar deposu hazır';
+
+  @override
+  String get vaultExistingKeystoreTitle =>
+      'Sistem anahtar deposu kullanılamıyor';
+
+  @override
+  String get vaultExistingKeystoreBody =>
+      'Şifreli bir store.db zaten var ancak sistem anahtar deposuna erişilemiyor. Sistem anahtar deposunun kilidini açın veya etkinleştirip tekrar deneyin; ServerBox veritabanınızı sessizce üzerine yazmaz.';
+
+  @override
+  String get vaultExistingKeystoreReset =>
+      'Mevcut veritabanını arşivle ve başka mod seç';
+
+  @override
+  String get vaultMigratedSystem => 'Sistem anahtar deposuna taşındı';
+
+  @override
+  String get vaultKeystoreResetBody =>
+      'ServerBox, başka bir depolama modu seçebilmeniz için mevcut store.db dosyasını yedek arşive taşır. Arşivlenen dosyalarınız uygulama veri dizininde kalır.';
+
+  @override
+  String get vaultOptSystemUnknownDesc =>
+      'İşletim sisteminin yerleşik anahtar deposuna geri dön (kullanılabilirlik kontrol edilecektir).';
+
+  @override
+  String get vaultResetAndroidKeystore => 'Android Keystore’u sıfırla';
+
+  @override
+  String get vaultResetAndroidKeystoreConfirm =>
+      'ServerBox’ın yeni bir anahtar oluşturabilmesi için bozuk Android Keystore kayıtlarını temizler. Etkin yerel kasa dosyalarınıza dokunulmaz.';
+
+  @override
+  String get vaultResetAndroidKeystoreDone => 'Android Keystore sıfırlandı';
 }

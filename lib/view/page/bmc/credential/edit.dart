@@ -11,6 +11,7 @@ import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/embedded_edit_scaffold.dart';
 import 'package:server_box/view/widget/group_title.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 
 final class BmcCredentialEditPageArgs {
   /// The account being edited, or null to create one.
@@ -307,13 +308,14 @@ class _BmcCredentialEditPageState extends ConsumerState<BmcCredentialEditPage> {
 }
 
 extension on _BmcCredentialEditPageState {
-  void _onSave() {
+  Future<void> _onSave() async {
     final name = _nameCtrl.text.trim();
     final user = _userCtrl.text.trim();
     if (name.isEmpty || user.isEmpty) {
       Toast.error(libL10n.fail, body: libL10n.empty);
       return;
     }
+    if (!await ensureVaultPersisted(context) || !mounted) return;
     final pwd = _pwdCtrl.text.selfNotEmptyOrNull;
 
     final existing = cred;

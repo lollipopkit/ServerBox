@@ -147,6 +147,7 @@ final class BakSyncer extends SyncIface<MergeableBackup, Object?> {
   /// again, and a burst of edits asks the keychain once.
   @override
   Future<bool> prepare(RemoteStorage<Object?> rs) async {
+    if (LocalVault.isLocked) return false;
     final pwd = await SecureStoreProps.bakPwd.read(limited: false);
     if (pwd == null || pwd.isEmpty) {
       Diag.crumb(SbDiag.sync, 'skipped', data: {'why': 'no password'});

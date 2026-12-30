@@ -22,6 +22,7 @@ import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/embedded_edit_scaffold.dart';
 import 'package:server_box/view/widget/group_title.dart';
+import 'package:server_box/view/widget/local_vault_sheet.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/ssh_discovery/view.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
@@ -1029,10 +1030,21 @@ extension on _TailscaleAccountEditPageState {
     );
   }
 
-  void _onSave() {
+  Future<void> _onSave() async {
+    if (_validateAndBuild() == null) return;
+    if (!await ensureVaultPersisted(context) || !mounted) return;
+    // Rebuild after any async vault prompt so concurrent sync updates applied
+    // via `didUpdateWidget` while the sheet was open are preserved.
     final saved = _validateAndBuild();
     if (saved == null) return;
     final existing = _account;
+    if (existing != null && saved == existing) {
+      _syncFromAccount(existing);
+      if (mounted) _setState(() {});
+      Toast.success(libL10n.saved);
+      widget.args?.onSaved?.call(existing);
+      return;
+    }
     try {
       if (existing != null) {
         _notifier.update(existing, saved);

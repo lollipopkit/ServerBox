@@ -68,6 +68,7 @@ extension _HomePageSettings on _HomePageState {
   }
 
   void _openSettings() {
+    if (LocalVault.isLocked) return;
     if (_settingsOpen) return;
     final nav = _areaNavKey.currentState;
     if (nav == null) return;
