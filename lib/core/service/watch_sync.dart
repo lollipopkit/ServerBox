@@ -44,6 +44,7 @@ final class WatchSync {
 
   @visibleForTesting
   WatchSync.forTest({
+    bool this._enabled = true,
     this._readContext,
     this._writeContext,
     this._createWatchConnectivity,
@@ -56,8 +57,7 @@ final class WatchSync {
     this._revokeRetryDelay = Duration.zero,
     this._revokeCredentialTtl = _defaultRevokeCredentialTtl,
     this._mintWait = _defaultMintWait,
-  }) : _enabled = true,
-       _now = now ?? DateTime.now;
+  }) : _now = now ?? DateTime.now;
 
   static final instance = WatchSync._();
 
@@ -884,6 +884,8 @@ final class WatchSync {
     );
   }
 
+  bool get _storesReady => Stores.isRegistered && SqliteDb.isOpen;
+
   void _reconcileSlot(_EndpointTokenSlot slot) {
     if (_disposed) return;
     if (slot.retryTimer != null) return;
@@ -899,7 +901,8 @@ final class WatchSync {
         _reconcileSlot(slot);
       } else if (slot.isSettled &&
           identical(_slots[slot.key], slot) &&
-          _lookupDirectEndpoint(slot.serverId, slot.nodeId) == null) {
+          (!_isEnabled ||
+              _lookupDirectEndpoint(slot.serverId, slot.nodeId) == null)) {
         _slots.remove(slot.key);
       }
     });
@@ -909,6 +912,7 @@ final class WatchSync {
     String serverId,
     String nodeId,
   ) {
+    if (!_storesReady) return null;
     final spi = Stores.server.fetchOneRaw(serverId);
     if (spi == null) return null;
     for (final ep in SpiRouteQuery.directMonitorEndpointsOf(spi)) {
@@ -939,11 +943,11 @@ final class WatchSync {
 
       // 2. Check desired state from the store.
       final found = _lookupDirectEndpoint(slot.serverId, slot.nodeId);
-      final excluded = Stores.setting.watchExcludedServerIds
-          .fetch()
-          .contains(slot.serverId);
-
-      if (found == null || excluded) {
+      if (found == null ||
+          !_storesReady ||
+          Stores.setting.watchExcludedServerIds
+              .fetch()
+              .contains(slot.serverId)) {
         slot.clearActive();
         slot.phase = _SlotPhase.idle;
         return;
@@ -999,9 +1003,11 @@ final class WatchSync {
 
       // Re-check latest selection and credentials before activating.
       final latestFound = _lookupDirectEndpoint(slot.serverId, slot.nodeId);
-      final latestExcluded = Stores.setting.watchExcludedServerIds
-          .fetch()
-          .contains(slot.serverId);
+      final latestExcluded =
+          !_storesReady ||
+          Stores.setting.watchExcludedServerIds
+              .fetch()
+              .contains(slot.serverId);
       if (latestFound == null ||
           latestExcluded ||
           slot.deleting ||
@@ -1603,7 +1609,11 @@ final class WatchSync {
   /// after commit, while leaving live credentials untouched if the deletion
   /// impact check rejects the transaction.
   void Function() beginServerDeletion(Spi spi) {
-    if (!_isEnabled || _disposed) return () {};
+    // Capture pre-cascade endpoints and clean up synced exclusions even when
+    // `_isEnabled` is false (non-iOS platforms): `revokeServer` still revokes
+    // deterministic watch tokens on the remote agent after SQLite cascades
+    // owned nodes/credentials, while `push()` stays gated by `_isEnabled`.
+    if (_disposed) return () {};
     final id = spi.id;
     final guardToken = Object();
     (_deletionGuards[id] ??= <Object>{}).add(guardToken);
@@ -1628,10 +1638,9 @@ final class WatchSync {
       }
       if (_isDeleting(id)) return;
       _deletionSnapshots.remove(id);
-      final deleted =
-          getIt.isRegistered<ServerStore>() &&
-          Stores.server.fetchOneRaw(id) == null;
-      if (deleted && Stores.isRegistered) {
+      final hasStores = _storesReady;
+      final deleted = hasStores && Stores.server.fetchOneRaw(id) == null;
+      if (deleted) {
         final excluded = Stores.setting.watchExcludedServerIds.fetch();
         if (excluded.contains(id)) {
           Stores.setting.watchExcludedServerIds.put(
@@ -1645,7 +1654,7 @@ final class WatchSync {
         _reconcileSlot(entry.value);
       }
       final skippedPush = _guardedDuringPush.remove(id);
-      if (!deleted && skippedPush) {
+      if (hasStores && !deleted && skippedPush) {
         unawaited(push());
       }
     };

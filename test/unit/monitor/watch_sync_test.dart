@@ -2032,6 +2032,119 @@ void main() {
       expect(sync.hasSlotFor(doomed.id), isFalse);
     });
 
+    test('beginServerDeletion snapshots credentials and prunes exclusions when watch sync is disabled (non-iOS)', () async {
+      final doomed = monitorSpi(
+        id: 'srv-cascade-non-ios',
+        name: 'CascadeNonIos',
+        addr: 'https://10.0.0.73:3770',
+        pwd: 'owned-secret-non-ios',
+      );
+      Stores.setting.watchExcludedServerIds.put([doomed.id, 'keep-other']);
+
+      final revoked = <(String, String?)>[];
+      final revokeStarted = Completer<void>();
+      final releaseRevoke = Completer<void>();
+      var pushWrites = 0;
+      final sync = WatchSync.forTest(
+        enabled: false,
+        now: () => now,
+        readContext: () async => null,
+        writeContext: (_) async => pushWrites++,
+        issueEndpointToken: (_, _, _) async =>
+            fail('unexpected mint when watch sync is disabled'),
+        revokeEndpointToken: (_, ep, clientId, _) async {
+          revoked.add((clientId, ep.pwd));
+          if (!revokeStarted.isCompleted) revokeStarted.complete();
+          await releaseRevoke.future;
+        },
+      );
+      addTearDown(sync.dispose);
+
+      // Mirror `ServersNotifier._delServer`: capture snapshot, cascade delete,
+      // queue revoke, and release the deletion guard while HTTP DELETE is still
+      // in flight.
+      final finishDeletion = sync.beginServerDeletion(doomed);
+      Stores.server.deleteById(doomed.id);
+      expect(SpiRouteQuery.directMonitorEndpointsOf(doomed), isEmpty);
+
+      sync.revokeServer(doomed);
+      await revokeStarted.future.timeout(const Duration(seconds: 2));
+      finishDeletion();
+      expect(Stores.setting.watchExcludedServerIds.fetch(), ['keep-other']);
+
+      releaseRevoke.complete();
+      await pumpEventQueue();
+      expect(revoked, [
+        (
+          WatchSync.watchClientId(doomed.id, RouteIds.monitorNode(doomed.id)),
+          'owned-secret-non-ios',
+        ),
+      ]);
+      expect(sync.hasSlotFor(doomed.id), isFalse);
+      expect(pushWrites, 0);
+    });
+
+    test('disabled watch sync handles aborted deletion and post-teardown revoke completion cleanly', () async {
+      final kept = monitorSpi(
+        id: 'srv-abort-non-ios',
+        name: 'AbortNonIos',
+        addr: 'https://10.0.0.74:3770',
+        pwd: 'kept-secret',
+      );
+      final doomed = monitorSpi(
+        id: 'srv-teardown-non-ios',
+        name: 'TeardownNonIos',
+        addr: 'https://10.0.0.75:3770',
+        pwd: 'teardown-secret',
+      );
+      Stores.setting.watchExcludedServerIds.put([kept.id, doomed.id]);
+
+      final revoked = <String>[];
+      final revokeStarted = Completer<void>();
+      final releaseRevoke = Completer<void>();
+      var pushWrites = 0;
+      final sync = WatchSync.forTest(
+        enabled: false,
+        now: () => now,
+        readContext: () async => null,
+        writeContext: (_) async => pushWrites++,
+        issueEndpointToken: (_, _, _) async =>
+            fail('unexpected mint when watch sync is disabled'),
+        revokeEndpointToken: (_, _, clientId, _) async {
+          revoked.add(clientId);
+          if (!revokeStarted.isCompleted) revokeStarted.complete();
+          await releaseRevoke.future;
+        },
+      );
+      addTearDown(sync.dispose);
+
+      // Aborted deletion leaves exclusions, revokes, and slots untouched.
+      final finishAborted = sync.beginServerDeletion(kept);
+      finishAborted();
+      await pumpEventQueue();
+      expect(Stores.setting.watchExcludedServerIds.fetch(), [kept.id, doomed.id]);
+      expect(revoked, isEmpty);
+      expect(sync.hasSlotFor(kept.id), isFalse);
+      expect(pushWrites, 0);
+
+      // In-flight revoke completing after stores/DB tear down must not throw
+      // and must still evict the settled slot.
+      final finishTeardown = sync.beginServerDeletion(doomed);
+      Stores.server.deleteById(doomed.id);
+      sync.revokeServer(doomed);
+      await revokeStarted.future.timeout(const Duration(seconds: 2));
+      finishTeardown();
+
+      await closeTestDb();
+      releaseRevoke.complete();
+      await pumpEventQueue();
+      expect(revoked, [
+        WatchSync.watchClientId(doomed.id, RouteIds.monitorNode(doomed.id)),
+      ]);
+      expect(sync.hasSlotFor(doomed.id), isFalse);
+      expect(pushWrites, 0);
+    });
+
     test('aborted beginServerDeletion leaves live credentials intact and re-pushes if a push was guarded', () async {
       final spi = monitorSpi(
         id: 'srv-watch-abort',
